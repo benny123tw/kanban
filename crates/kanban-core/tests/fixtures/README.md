@@ -11,7 +11,8 @@ Fixture text is in English. Non-ASCII coverage lives in the unit tests instead: 
 
 ## Shapes taken from real sessions (M0)
 
-`claude_permission_denied.jsonl`, `claude_transcript_denied.jsonl`, `claude_denied_by_rule.jsonl`, `codex_interrupt.jsonl`
+`claude_permission_denied.jsonl`, `claude_transcript_denied.jsonl`, `claude_denied_by_rule.jsonl`, `codex_interrupt.jsonl`,
+`claude_parallel_tools.jsonl` (interleaved `PreToolUse` / `PostToolUse` around an open approval)
 and the `/clear`, subagent and no-`SessionStart` fixtures follow the event order and field names observed in real
 Claude Code 2.1.x and Codex 0.173 sessions on 2026-12-03 (see DESIGN §14). Ids, paths and prompts are invented; no real
 prompt text, token or secret is in this repository.
