@@ -2,7 +2,7 @@
 
 use crate::schema::{Agent, Event, Kind};
 use serde::{Deserialize, Serialize};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::io::{Read, Seek, SeekFrom};
 use std::path::Path;
 
@@ -63,6 +63,9 @@ pub struct Session {
     pub last_error: Option<String>,
     pub tmux_pane: Option<String>,
     pub event_count: u64,
+    /// Codex `turn_id`s that already ended (`Stop`, `StopFailure`, `Interrupt`). A `PermissionRequest` for one of
+    /// them is a delayed async hook and must not reopen the dialog.
+    pub ended_turns: HashSet<String>,
 }
 
 impl Session {
@@ -92,6 +95,7 @@ impl Session {
             last_error: None,
             tmux_pane: None,
             event_count: 0,
+            ended_turns: HashSet::new(),
         }
     }
 
@@ -107,6 +111,10 @@ impl Session {
 /// Apply one event.
 pub fn apply(s: &mut Session, ev: &Event) {
     s.event_count += 1;
+    if late_blocked(s, ev) {
+        // Dropped whole: it says nothing about the session now, so it does not count as activity either
+        return;
+    }
     s.last_event_ms = s.last_event_ms.max(ev.ts_ms);
     if !ev.cwd.is_empty() {
         s.cwd = ev.cwd.clone();
@@ -157,9 +165,7 @@ pub fn apply(s: &mut Session, ev: &Event) {
             }
         }
         Kind::Blocked => {
-            s.ended = false;
-            s.end_reason = None;
-            s.ended_ms = None;
+            // Never revives an ended session (`late_blocked` drops it): a prompt or SessionStart must come first
             s.raw_state = SessionState::NeedsInput;
             s.blocked_reason = Some(blocked_reason(ev));
         }
@@ -176,6 +182,7 @@ pub fn apply(s: &mut Session, ev: &Event) {
             }
         }
         Kind::TurnEnd => {
+            end_turn(s, ev);
             s.raw_state = SessionState::Idle;
             s.blocked_reason = None;
             if let Some(m) = ev.detail.last_message.as_ref() {
@@ -185,11 +192,13 @@ pub fn apply(s: &mut Session, ev: &Event) {
             }
         }
         Kind::TurnError => {
+            end_turn(s, ev);
             s.raw_state = SessionState::Idle;
             s.blocked_reason = None;
             s.last_error = ev.detail.error.clone().or_else(|| Some("error".into()));
         }
         Kind::Interrupted => {
+            end_turn(s, ev);
             s.raw_state = SessionState::Idle;
             s.blocked_reason = None;
             s.interrupted = true;
@@ -208,6 +217,21 @@ pub fn apply(s: &mut Session, ev: &Event) {
                 s.raw_state = SessionState::Working;
             }
         }
+    }
+}
+
+/// A `blocked` event that cannot be current:
+/// - its Codex `turn_id` already ended. The recommended Codex config runs `PermissionRequest` async and `Interrupt`
+///   sync, and the shim stamps `ts_ms` when it runs, so a delayed request can sort after the `Interrupt` of its own
+///   turn. A request for a new turn is still accepted.
+/// - the session has ended. Only a prompt or `SessionStart` (a new lifecycle) revives an ended session.
+fn late_blocked(s: &Session, ev: &Event) -> bool {
+    ev.kind() == Kind::Blocked && (s.ended || ev.turn_id.as_deref().is_some_and(|t| s.ended_turns.contains(t)))
+}
+
+fn end_turn(s: &mut Session, ev: &Event) {
+    if let Some(t) = ev.turn_id.as_deref().filter(|t| !t.trim().is_empty()) {
+        s.ended_turns.insert(t.to_string());
     }
 }
 

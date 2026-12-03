@@ -245,6 +245,64 @@ fn codex_interrupt_event_moves_needs_input_to_idle_without_a_session_start() {
 }
 
 #[test]
+fn late_codex_permission_request_after_interrupt_does_not_reopen_the_dialog() {
+    // Recommended Codex config: PermissionRequest async, Interrupt sync. The shim stamps ts_ms when it runs, so the
+    // delayed request for turn-1 sorts after turn-1's Interrupt.
+    let ev = load_fixture("codex_interrupt.jsonl", None);
+    let interrupt = ev[4].clone();
+    assert_eq!(interrupt.event, "Interrupt");
+    let mut late = ev[3].clone();
+    assert_eq!((late.event.as_str(), late.turn_id.as_deref()), ("PermissionRequest", Some("turn-1")));
+    late.ts_ms = interrupt.ts_ms + 300;
+    let mut events = ev[..3].to_vec();
+    events.push(interrupt.clone());
+    events.push(late.clone());
+    let s = one(&events);
+    assert_eq!(s.raw_state, SessionState::Idle, "a late request for an interrupted turn is dropped");
+    assert_eq!(s.blocked_reason, None);
+    assert_eq!(s.last_event_ms, interrupt.ts_ms, "a dropped event is not activity");
+
+    // The next turn asks for permission: that one is real
+    let mut prompt = ev[0].clone();
+    prompt.turn_id = Some("turn-2".into());
+    prompt.ts_ms = late.ts_ms + 5_000;
+    let mut fresh = late.clone();
+    fresh.turn_id = Some("turn-2".into());
+    fresh.ts_ms = prompt.ts_ms + 2_000;
+    events.push(prompt);
+    events.push(fresh.clone());
+    assert_eq!(one(&events).raw_state, SessionState::NeedsInput, "a request for a new turn_id still counts");
+    // A Stop also ends its turn for this purpose
+    let mut stop = fresh.clone();
+    stop.event = "Stop".into();
+    stop.ts_ms = fresh.ts_ms + 1_000;
+    let mut again = fresh.clone();
+    again.ts_ms = stop.ts_ms + 1_000;
+    events.push(stop);
+    events.push(again);
+    assert_eq!(one(&events).raw_state, SessionState::Idle);
+}
+
+#[test]
+fn permission_request_does_not_reopen_an_ended_session() {
+    let sid = "019ae000-0000-7000-8000-000000000003";
+    let mk = |name: &str, ts: u64| ev_at("codex", sid, "/work/api", name, T0 + ts);
+    let mut end = mk("SessionEnd", 1_000);
+    end.detail.reason = Some("other".into());
+    let events = vec![mk("UserPromptSubmit", 0), mk("Stop", 500), end, blocked("codex", sid, "/work/api", T0 + 2_000)];
+    let s = one(&events);
+    assert!(s.ended, "no new lifecycle: the session stays ended");
+    assert_eq!(effective_state(&s, T0 + 3_000, &StateConfig::default(), &|_| false), SessionState::Completed);
+    // A prompt is evidence of a new lifecycle; after it, a permission request counts again
+    let mut events = events;
+    events.push(mk("UserPromptSubmit", 3_000));
+    events.push(blocked("codex", sid, "/work/api", T0 + 4_000));
+    let s = one(&events);
+    assert!(!s.ended);
+    assert_eq!(s.raw_state, SessionState::NeedsInput);
+}
+
+#[test]
 fn needs_input_also_goes_stale() {
     let ev = load_fixture("codex_basic.jsonl", None);
     let s = one(&ev[..3]);
