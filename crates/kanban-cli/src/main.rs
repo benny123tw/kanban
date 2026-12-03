@@ -31,7 +31,8 @@ Usage:
 
 Common options:
   --json               Output JSON (for agents to parse)
-  --session <agent:id> Pick the session (otherwise KANBAN_SESSION, then cwd)
+  --session <agent:id> Pick the session (otherwise KANBAN_SESSION, then CLAUDE_CODE_SESSION_ID /
+                       CODEX_SESSION_ID, then cwd; with both agent variables set, --session is required)
   --task <task>        Target a task directly for note/block/unblock/done (no session needed)
 
 Data dir: $KANBAN_HOME, or the platform default if unset.

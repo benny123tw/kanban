@@ -139,6 +139,45 @@ fn session_resolution_sources_and_precedence() {
 }
 
 #[test]
+fn nested_agent_shell_must_name_the_session() {
+    // Codex started from inside a Claude shell: CLAUDE_CODE_SESSION_ID is inherited from the parent (claude:s1, which
+    // is logged and holds KAN-1); the child's first hook is not in the log yet.
+    let env = setup();
+    seed(&env);
+    ab_json(&env, &env.repo, &["new", "login page redirect"]);
+    ab(&env, &env.wt, &["claim", "KAN-1"], &[("CLAUDE_CODE_SESSION_ID", "s1")]);
+    let nested = [("CLAUDE_CODE_SESSION_ID", "s1"), ("CODEX_SESSION_ID", "child-1")];
+
+    for args in [&["note", "written by the child"][..], &["done"], &["claim", "KAN-1"], &["release"]] {
+        let mut a = args.to_vec();
+        a.push("--json");
+        let (code, out, _) = ab(&env, &env.wt, &a, &nested);
+        assert_eq!(code, 1, "{args:?}: {out}");
+        let v: Value = serde_json::from_str(&out).unwrap();
+        let msg = v["error"].as_str().unwrap();
+        assert!(msg.contains("--session") && msg.contains("claude:s1") && msg.contains("codex:child-1"), "{msg}");
+    }
+    // Nothing was written against the parent's task
+    let v = ab_json(&env, &env.repo, &["show", "KAN-1"]);
+    assert_eq!(v["task"]["status"], "open");
+    let ops: Vec<&str> = v["task"]["activity"].as_array().unwrap().iter().map(|a| a["op"].as_str().unwrap()).collect();
+    assert_eq!(ops, vec!["claim"]);
+    let v = ab_json(&env, &env.repo, &["list"]);
+    let s1 = v["tasks"][0]["sessions"].as_array().unwrap().iter().find(|s| s["key"] == "claude:s1").unwrap();
+    assert_eq!(s1["assignment"], "claimed", "the parent's claim was not released");
+
+    // Naming the session works, with --session or a KANBAN_SESSION you set yourself
+    let (code, out, _) = ab(&env, &env.wt, &["whoami", "--json", "--session", "codex:child-1"], &nested);
+    assert_eq!(code, 0, "{out}");
+    let mut with_override = nested.to_vec();
+    with_override.push(("KANBAN_SESSION", "codex:child-1"));
+    let (code, out, _) = ab(&env, &env.wt, &["whoami", "--json"], &with_override);
+    assert_eq!(code, 0, "{out}");
+    let v: Value = serde_json::from_str(&out).unwrap();
+    assert_eq!((v["session"].as_str(), v["via"].as_str()), (Some("codex:child-1"), Some("KANBAN_SESSION")));
+}
+
+#[test]
 fn agent_workflow_claim_note_block_done() {
     let env = setup();
     seed(&env);

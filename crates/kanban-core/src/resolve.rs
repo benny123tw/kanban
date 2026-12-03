@@ -1,9 +1,10 @@
 //! Resolve "which session am I" for the CLI, in this order:
 //! 1. `--session` (full key `claude:<id>`, a session id, or a unique prefix)
-//! 2. Env `KANBAN_SESSION` (explicit override; also what the shim exports through `CLAUDE_ENV_FILE`)
+//! 2. Env `KANBAN_SESSION` (an override you set yourself; nothing sets it automatically)
 //! 3. The agent's own session variable, which both agents put in the shell they run commands in
 //!    (✅ verified in M0): `CLAUDE_CODE_SESSION_ID` (== the hook `session_id`, agent claude) and
-//!    `CODEX_SESSION_ID` (== the hook `session_id`, agent codex)
+//!    `CODEX_SESSION_ID` (== the hook `session_id`, agent codex). If **both** are set (one agent started inside the
+//!    other's shell), this is an error asking for `--session`: the inherited parent variable must never win silently.
 //! 4. cwd: unfinished sessions in the same git worktree (or the same directory / a subdirectory if there is no git);
 //!    prefer working / needs_input (an agent running the CLI is necessarily working)
 
@@ -118,8 +119,9 @@ pub fn describe(s: &SessionView) -> String {
     )
 }
 
-/// Resolve from the agent's own session variable(s). Normally exactly one is set. If both are (an agent started
-/// from inside another agent's shell), prefer the one that is in the log, then the most recently active.
+/// Resolve from the agent's own session variable(s). Normally exactly one is set. If both are, one agent was started
+/// from inside the other's shell and inherited its variable, so either could be "me": the parent may be the one in
+/// the log, or the more recently active, while the command really runs in the child. Refuse to guess.
 fn from_agent_env(snap: &BoardSnapshot, env: &SessionEnv) -> Result<Option<ResolvedSession>, BoardError> {
     let mut cands: Vec<ResolvedSession> = Vec::new();
     for (agent, id, via) in [
@@ -134,19 +136,13 @@ fn from_agent_env(snap: &BoardSnapshot, env: &SessionEnv) -> Result<Option<Resol
     match cands.len() {
         0 => Ok(None),
         1 => Ok(cands.pop()),
-        _ => {
-            let mut known: Vec<ResolvedSession> = cands.iter().filter(|c| c.view.is_some()).cloned().collect();
-            known.sort_by_key(|c| std::cmp::Reverse(c.view.as_ref().map(|v| v.last_event_ms)));
-            match known.len() {
-                0 => Err(BoardError::Ambiguous {
-                    message: format!(
-                        "both {CLAUDE_SESSION_ENV} and {CODEX_SESSION_ENV} are set and neither session is in the log; pass --session:"
-                    ),
-                    candidates: cands.iter().map(|c| c.key.clone()).collect(),
-                }),
-                _ => Ok(Some(known.remove(0))),
-            }
-        }
+        _ => Err(BoardError::Ambiguous {
+            message: format!(
+                "both {CLAUDE_SESSION_ENV} and {CODEX_SESSION_ENV} are set (one agent runs inside the other's shell); \
+                 pass --session or set {SESSION_ENV}:"
+            ),
+            candidates: cands.iter().map(|c| c.key.clone()).collect(),
+        }),
     }
 }
 
@@ -226,16 +222,22 @@ mod tests {
     }
 
     #[test]
-    fn both_agent_vars_prefer_the_logged_and_most_recent_session() {
+    fn both_agent_vars_require_an_explicit_session() {
         let s = snap(&[ev("claude", "c1", "UserPromptSubmit", 1_000_000), ev("codex", "x1", "UserPromptSubmit", 1_500_000)]);
-        let env = SessionEnv { claude_session_id: Some("c1".into()), codex_session_id: Some("x1".into()), ..Default::default() };
-        let r = resolve_session(&s, None, &env, "/elsewhere", &NoGit).unwrap();
-        assert_eq!((r.key.as_str(), r.via), ("codex:x1", ResolvedVia::CodexEnv));
-        // only one of them is in the log: that one wins
-        let env = SessionEnv { claude_session_id: Some("ghost".into()), codex_session_id: Some("x1".into()), ..Default::default() };
-        assert_eq!(resolve_session(&s, None, &env, "/elsewhere", &NoGit).unwrap().key, "codex:x1");
-        // neither is in the log: ambiguous, ask for --session
-        let env = SessionEnv { claude_session_id: Some("g1".into()), codex_session_id: Some("g2".into()), ..Default::default() };
-        assert!(matches!(resolve_session(&s, None, &env, "/elsewhere", &NoGit), Err(BoardError::Ambiguous { .. })));
+        let ambiguous = |env: &SessionEnv| {
+            matches!(resolve_session(&s, None, env, "/w", &NoGit), Err(BoardError::Ambiguous { .. }))
+        };
+        // both in the log, one in the log (child not logged yet), or neither: never guess
+        for (c, x) in [("c1", "x1"), ("c1", "child"), ("ghost", "x1"), ("g1", "g2")] {
+            let env = SessionEnv { claude_session_id: Some(c.into()), codex_session_id: Some(x.into()), ..Default::default() };
+            assert!(ambiguous(&env), "{c} / {x}");
+        }
+        // --session or a user-set KANBAN_SESSION settles it
+        let env = SessionEnv { claude_session_id: Some("c1".into()), codex_session_id: Some("child".into()), ..Default::default() };
+        let r = resolve_session(&s, Some("codex:child"), &env, "/w", &NoGit).unwrap();
+        assert_eq!((r.key.as_str(), r.via), ("codex:child", ResolvedVia::Flag));
+        let env = SessionEnv { kanban_session: Some("codex:child".into()), ..env };
+        let r = resolve_session(&s, None, &env, "/w", &NoGit).unwrap();
+        assert_eq!((r.key.as_str(), r.via), ("codex:child", ResolvedVia::Env));
     }
 }
