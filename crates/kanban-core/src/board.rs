@@ -2,7 +2,8 @@
 //!
 //! Assignment rules (highest priority first):
 //! 1. The task this session last explicitly `claim`ed. A session that starts with `source: "clear"` inherits the
-//!    claim of the session that was just closed by `/clear` (same agent, same worktree), unless it released it.
+//!    claim that the session just closed by `/clear` (same agent, same worktree, unambiguous match) held at that
+//!    moment, unless the new session claimed or released on its own (see [`clear_handoffs`]).
 //! 2. The session's (repo, branch) matches an open task binding (most recent binding wins)
 //! 3. Unassigned: shown collapsed, **never notifies**
 
@@ -190,44 +191,105 @@ fn session_title(s: &Session) -> String {
 /// Window in which a `clear` start follows the `clear` end it continues.
 pub const CLEAR_CONTINUITY_MS: u64 = 60_000;
 
+/// One `/clear` boundary of one session, with its place resolved.
+struct Boundary<'a> {
+    key: &'a str,
+    agent: crate::schema::Agent,
+    place: String,
+    ts_ms: u64,
+    tmux_pane: Option<&'a str>,
+}
+
+/// `/clear` handoffs: successor key → (predecessor key, the predecessor's `clear` end time).
+///
+/// Each `clear` start (in time order) is paired with a `clear` end of another session of the same agent in the same
+/// worktree (same directory without git) that is **at or before** the start and at most [`CLEAR_CONTINUITY_MS`]
+/// earlier. When both sides know their tmux pane, the panes must match. Each end is used at most once. If more than
+/// one unused end qualifies, the start is left unmatched: guessing could hand a task to the wrong session.
+/// Both sides use the event-time records (`Session::clear_start` / `clear_ends`), so later activity of either session
+/// (resume, more events, another `/clear`) cannot rewrite a pairing.
+pub fn clear_handoffs<'a>(sessions: &'a [Session], git: &dyn GitResolver) -> HashMap<&'a str, (&'a str, u64)> {
+    let mut places: HashMap<&str, String> = HashMap::new();
+    let mut place = |cwd: &'a str| -> String {
+        places
+            .entry(cwd)
+            .or_insert_with(|| {
+                git.resolve(cwd).map(|g| g.worktree).unwrap_or_else(|| cwd.trim_end_matches('/').to_string())
+            })
+            .clone()
+    };
+    let mut ends: Vec<Boundary> = Vec::new();
+    let mut starts: Vec<Boundary> = Vec::new();
+    for s in sessions {
+        let mut mark = |m: &'a crate::session::ClearMark| Boundary {
+            key: &s.key,
+            agent: s.agent,
+            place: place(&m.cwd),
+            ts_ms: m.ts_ms,
+            tmux_pane: m.tmux_pane.as_deref().filter(|p| !p.is_empty()),
+        };
+        ends.extend(s.clear_ends.iter().map(&mut mark));
+        starts.extend(s.clear_start.iter().map(&mut mark));
+    }
+    starts.sort_by(|a, b| a.ts_ms.cmp(&b.ts_ms).then(a.key.cmp(b.key)));
+    let mut used = vec![false; ends.len()];
+    let mut out = HashMap::new();
+    for st in &starts {
+        let mut fits = ends.iter().enumerate().filter(|(i, e)| {
+            !used[*i]
+                && e.key != st.key
+                && e.agent == st.agent
+                && e.place == st.place
+                && e.ts_ms <= st.ts_ms
+                && st.ts_ms - e.ts_ms <= CLEAR_CONTINUITY_MS
+                && match (e.tmux_pane, st.tmux_pane) {
+                    (Some(a), Some(b)) => a == b,
+                    _ => true,
+                }
+        });
+        if let (Some((i, e)), None) = (fits.next(), fits.next()) {
+            used[i] = true;
+            out.insert(st.key, (e.key, e.ts_ms));
+        }
+    }
+    out
+}
+
+/// A session's claim as it stood at `at_ms`: its last explicit claim / release at or before then, otherwise what it
+/// had inherited across its own `/clear` (read at that handoff's time, recursively).
+fn claim_as_of(
+    key: &str,
+    at_ms: u64,
+    ledger: &TaskLedger,
+    handoffs: &HashMap<&str, (&str, u64)>,
+    depth: usize,
+) -> Option<String> {
+    if let Some((_, claim)) = ledger.history.get(key).and_then(|h| h.iter().rev().find(|(ts, _)| *ts <= at_ms)) {
+        return claim.clone();
+    }
+    let (pred, end_ms) = handoffs.get(key)?;
+    if depth == 0 {
+        return None;
+    }
+    claim_as_of(pred, *end_ms, ledger, handoffs, depth - 1)
+}
+
 /// Effective claims: explicit claims, plus claims inherited across `/clear`. Chains work (`/clear` twice).
+/// The successor's own claim or release always wins; the inherited task is the predecessor's claim **as of the
+/// handoff**, so releasing, reclaiming or resuming the predecessor later does not change the successor's task.
 pub fn effective_claims(
     sessions: &[Session],
     ledger: &TaskLedger,
     git: &dyn GitResolver,
 ) -> HashMap<String, String> {
-    let place: HashMap<&str, String> = sessions
-        .iter()
-        .map(|s| {
-            let p = git.resolve(&s.cwd).map(|g| g.worktree).unwrap_or_else(|| s.cwd.trim_end_matches('/').to_string());
-            (s.key.as_str(), p)
-        })
-        .collect();
-    let mut order: Vec<&Session> = sessions.iter().collect();
-    order.sort_by_key(|s| s.started_ms);
+    let handoffs = clear_handoffs(sessions, git);
     let mut eff: HashMap<String, String> = ledger.claims.clone();
-    for s in order {
-        if eff.contains_key(&s.key)
-            || ledger.released.contains(&s.key)
-            || s.start_source.as_deref() != Some("clear")
-        {
+    for (succ, (pred, end_ms)) in &handoffs {
+        if eff.contains_key(*succ) || ledger.released.contains(*succ) {
             continue;
         }
-        let pred = sessions
-            .iter()
-            .filter(|p| {
-                p.key != s.key
-                    && p.agent == s.agent
-                    && p.ended
-                    && p.end_reason.as_deref() == Some("clear")
-                    && place.get(p.key.as_str()) == place.get(s.key.as_str())
-                    && p.ended_ms.is_some_and(|e| {
-                        e <= s.started_ms + CLEAR_CONTINUITY_MS && s.started_ms <= e + CLEAR_CONTINUITY_MS
-                    })
-            })
-            .max_by_key(|p| p.ended_ms);
-        if let Some(task) = pred.and_then(|p| eff.get(&p.key)).cloned() {
-            eff.insert(s.key.clone(), task);
+        if let Some(task) = claim_as_of(pred, *end_ms, ledger, &handoffs, sessions.len()) {
+            eff.insert(succ.to_string(), task);
         }
     }
     eff

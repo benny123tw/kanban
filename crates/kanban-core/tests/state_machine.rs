@@ -612,6 +612,179 @@ fn clear_successor_own_claim_and_release_win() {
     assert_eq!(task_of(&snap, "claude:new"), (None, Assignment::Unassigned));
 }
 
+fn board_at(events: &[Event], ops: &[TaskOp], now: u64) -> kanban_core::board::BoardSnapshot {
+    build_board(&fold_sessions(events), &fold_tasks(ops), &git(), now, &StateConfig::default(), &|_| false)
+}
+
+fn two_tasks_claimed_by(a: &str, b: &str) -> Vec<TaskOp> {
+    vec![
+        op(TaskOpKind::Create, T0, Some("KAN-1"), None, Some("rate limiting")),
+        op(TaskOpKind::Create, T0, Some("KAN-2"), None, Some("audit log")),
+        op(TaskOpKind::Claim, T0 + 1, Some("KAN-1"), Some(a), None),
+        op(TaskOpKind::Claim, T0 + 2, Some("KAN-2"), Some(b), None),
+    ]
+}
+
+#[test]
+fn interleaved_clears_in_one_worktree_pair_each_start_with_its_own_end() {
+    let w = "/work/api";
+    let t = T0 + MIN;
+    let mut events = vec![
+        start_with("claude", "x", w, T0, "startup"),
+        start_with("claude", "y", w, T0 + 10, "startup"),
+        // x clears, then y clears a second later: each start has exactly one unused end before it
+        end_with("claude", "x", w, t, "clear"),
+        start_with("claude", "x2", w, t + 300, "clear"),
+        end_with("claude", "y", w, t + 1_000, "clear"),
+        start_with("claude", "y2", w, t + 1_300, "clear"),
+    ];
+    let ops = two_tasks_claimed_by("claude:x", "claude:y");
+    let snap = board_at(&events, &ops, t + 5_000);
+    assert_eq!(task_of(&snap, "claude:x2"), (Some("KAN-1".into()), Assignment::Claimed));
+    assert_eq!(task_of(&snap, "claude:y2"), (Some("KAN-2".into()), Assignment::Claimed));
+
+    // Both clear before either new session starts: two ends qualify for each start → leave both unmatched
+    events[4].ts_ms = t + 100;
+    events[3].ts_ms = t + 200;
+    events[5].ts_ms = t + 300;
+    let snap = board_at(&events, &ops, t + 5_000);
+    assert_eq!(task_of(&snap, "claude:x2"), (None, Assignment::Unassigned));
+    assert_eq!(task_of(&snap, "claude:y2"), (None, Assignment::Unassigned));
+
+    // …unless the tmux pane tells them apart
+    for (i, pane) in [(2, "%1"), (3, "%1"), (4, "%2"), (5, "%2")] {
+        events[i].env.tmux_pane = Some(pane.into());
+    }
+    let snap = board_at(&events, &ops, t + 5_000);
+    assert_eq!(task_of(&snap, "claude:x2").0.as_deref(), Some("KAN-1"));
+    assert_eq!(task_of(&snap, "claude:y2").0.as_deref(), Some("KAN-2"));
+}
+
+#[test]
+fn clear_with_equal_timestamps() {
+    let w = "/work/api";
+    let t = T0 + MIN;
+    let ops = two_tasks_claimed_by("claude:x", "claude:y");
+    // An end and its start in the same millisecond still pair
+    let events = vec![
+        start_with("claude", "x", w, T0, "startup"),
+        end_with("claude", "x", w, t, "clear"),
+        start_with("claude", "x2", w, t, "clear"),
+    ];
+    assert_eq!(task_of(&board_at(&events, &ops, t + 1_000), "claude:x2").0.as_deref(), Some("KAN-1"));
+    // Two ends in the same millisecond: no way to tell which one a start continues → unmatched
+    let events = vec![
+        start_with("claude", "x", w, T0, "startup"),
+        start_with("claude", "y", w, T0, "startup"),
+        end_with("claude", "x", w, t, "clear"),
+        end_with("claude", "y", w, t, "clear"),
+        start_with("claude", "n", w, t + 200, "clear"),
+    ];
+    assert_eq!(task_of(&board_at(&events, &ops, t + 1_000), "claude:n"), (None, Assignment::Unassigned));
+}
+
+#[test]
+fn three_clears_within_a_minute_each_inherit_from_their_own_predecessor() {
+    let w = "/work/api";
+    let t = T0 + MIN;
+    let events = vec![
+        start_with("claude", "a", w, T0, "startup"),
+        end_with("claude", "a", w, t, "clear"),
+        start_with("claude", "b", w, t + 500, "clear"),
+        end_with("claude", "b", w, t + 10_000, "clear"),
+        start_with("claude", "c", w, t + 10_500, "clear"),
+        end_with("claude", "c", w, t + 20_000, "clear"),
+        start_with("claude", "d", w, t + 20_500, "clear"),
+    ];
+    // a holds KAN-1; b switches to KAN-2 before its own /clear
+    let ops = vec![
+        op(TaskOpKind::Create, T0, Some("KAN-1"), None, Some("rate limiting")),
+        op(TaskOpKind::Create, T0, Some("KAN-2"), None, Some("audit log")),
+        op(TaskOpKind::Claim, T0 + 1, Some("KAN-1"), Some("claude:a"), None),
+        op(TaskOpKind::Claim, t + 5_000, Some("KAN-2"), Some("claude:b"), None),
+    ];
+    let snap = board_at(&events, &ops, t + 30_000);
+    assert_eq!(task_of(&snap, "claude:a").0.as_deref(), Some("KAN-1"));
+    assert_eq!(task_of(&snap, "claude:b").0.as_deref(), Some("KAN-2"), "b's own claim");
+    assert_eq!(task_of(&snap, "claude:c").0.as_deref(), Some("KAN-2"), "c continues b, not a");
+    assert_eq!(task_of(&snap, "claude:d").0.as_deref(), Some("KAN-2"), "d continues c, never looks forward");
+
+    // Without b's own claim, the whole chain carries a's task
+    let snap = board_at(&events, &ops[..3], t + 30_000);
+    for k in ["claude:b", "claude:c", "claude:d"] {
+        assert_eq!(task_of(&snap, k), (Some("KAN-1".into()), Assignment::Claimed), "{k}");
+    }
+}
+
+#[test]
+fn clear_handoff_survives_later_release_reclaim_and_resume_of_the_old_session() {
+    let w = "/work/app-login";
+    let base = clear_board(("claude", "old", w), "clear", ("claude", "new", w), "clear", vec![]);
+    assert_eq!(task_of(&base, "claude:new").0.as_deref(), Some("KAN-1"));
+    let later = T0 + 5 * MIN + 10_000;
+    let ops = |extra: Vec<TaskOp>| {
+        let mut v = vec![op(TaskOpKind::Create, T0 + 3000, Some("KAN-2"), None, Some("other"))];
+        v.extend(extra);
+        v
+    };
+    // `kan release --session claude:old` after the handoff
+    let snap = clear_board(
+        ("claude", "old", w),
+        "clear",
+        ("claude", "new", w),
+        "clear",
+        ops(vec![op(TaskOpKind::Release, later, None, Some("claude:old"), None)]),
+    );
+    assert_eq!(task_of(&snap, "claude:new"), (Some("KAN-1".into()), Assignment::Claimed));
+    // `kan claim KAN-2 --session claude:old` after the handoff
+    let snap = clear_board(
+        ("claude", "old", w),
+        "clear",
+        ("claude", "new", w),
+        "clear",
+        ops(vec![op(TaskOpKind::Claim, later, Some("KAN-2"), Some("claude:old"), None)]),
+    );
+    assert_eq!(task_of(&snap, "claude:old").0.as_deref(), Some("KAN-2"));
+    assert_eq!(task_of(&snap, "claude:new"), (Some("KAN-1".into()), Assignment::Claimed));
+
+    // `claude --resume old` later: the old session lives again (same id) and its end markers are cleared
+    let events = vec![
+        start_with("claude", "old", w, T0, "startup"),
+        end_with("claude", "old", w, T0 + 5 * MIN, "clear"),
+        start_with("claude", "new", w, T0 + 5 * MIN + 1000, "clear"),
+        start_with("claude", "old", w, T0 + 20 * MIN, "resume"),
+        ev_at("claude", "old", w, "UserPromptSubmit", T0 + 20 * MIN + 1000),
+    ];
+    let ops = vec![
+        op(TaskOpKind::Create, T0, Some("KAN-1"), None, Some("rate limiting")),
+        op(TaskOpKind::Claim, T0 + 2000, Some("KAN-1"), Some("claude:old"), None),
+    ];
+    let sessions = fold_sessions(&events);
+    let old = sessions.iter().find(|s| s.key == "claude:old").unwrap();
+    assert!(!old.ended && old.end_reason.is_none(), "resume clears the live end markers");
+    assert_eq!(old.clear_ends.len(), 1, "…but not the /clear record");
+    let snap = board_at(&events, &ops, T0 + 21 * MIN);
+    assert_eq!(task_of(&snap, "claude:new"), (Some("KAN-1".into()), Assignment::Claimed));
+}
+
+#[test]
+fn a_repeated_clear_end_is_handed_off_once() {
+    // The same SessionEnd(clear) logged twice (hook registered at two layers) must not feed a second, unrelated start
+    let w = "/work/api";
+    let t = T0 + MIN;
+    let events = vec![
+        start_with("claude", "a", w, T0, "startup"),
+        end_with("claude", "a", w, t, "clear"),
+        end_with("claude", "a", w, t + 5, "clear"),
+        start_with("claude", "b", w, t + 300, "clear"),
+        start_with("claude", "z", w, t + 20_000, "clear"),
+    ];
+    let ops = two_tasks_claimed_by("claude:a", "claude:other");
+    let snap = board_at(&events, &ops, t + 30_000);
+    assert_eq!(task_of(&snap, "claude:b").0.as_deref(), Some("KAN-1"));
+    assert_eq!(task_of(&snap, "claude:z"), (None, Assignment::Unassigned));
+}
+
 // ───────────── reading: skip bad lines ─────────────
 
 #[test]

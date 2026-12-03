@@ -70,6 +70,26 @@ pub struct Session {
     pub in_flight_tools: Vec<(String, Option<String>)>,
     /// The tool call the open approval waits on, when known (only while needs_input)
     pub pending_tool: Option<String>,
+    /// The first `SessionStart` with source `clear`, as it was at event time
+    pub clear_start: Option<ClearMark>,
+    /// Every `SessionEnd` with reason `clear`, as it was at event time. Never erased by a later resume, so a `/clear`
+    /// handoff cannot be rewritten by later activity of the old session.
+    pub clear_ends: Vec<ClearMark>,
+}
+
+/// Where and when a `/clear` boundary happened (DESIGN §5.5).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ClearMark {
+    pub ts_ms: u64,
+    pub cwd: String,
+    /// `TMUX_PANE` of the hook process, when known: the same terminal on both sides of a `/clear`
+    pub tmux_pane: Option<String>,
+}
+
+impl ClearMark {
+    fn of(s: &Session, ev: &Event) -> Self {
+        ClearMark { ts_ms: ev.ts_ms, cwd: s.cwd.clone(), tmux_pane: ev.env.tmux_pane.clone() }
+    }
 }
 
 impl Session {
@@ -102,6 +122,8 @@ impl Session {
             ended_turns: HashSet::new(),
             in_flight_tools: Vec::new(),
             pending_tool: None,
+            clear_start: None,
+            clear_ends: Vec::new(),
         }
     }
 
@@ -142,6 +164,9 @@ pub fn apply(s: &mut Session, ev: &Event) {
             s.ended_ms = None;
             if s.start_source.is_none() {
                 s.start_source = ev.detail.source.clone();
+            }
+            if s.clear_start.is_none() && ev.detail.source.as_deref() == Some("clear") {
+                s.clear_start = Some(ClearMark::of(s, ev));
             }
             s.raw_state = SessionState::Idle;
             s.blocked_reason = None;
@@ -228,6 +253,10 @@ pub fn apply(s: &mut Session, ev: &Event) {
             s.interrupted = true;
         }
         Kind::SessionEnd => {
+            // A repeated end with no new lifecycle in between (a hook registered twice) is the same boundary
+            if ev.detail.reason.as_deref() == Some("clear") && !(s.ended && s.end_reason.as_deref() == Some("clear")) {
+                s.clear_ends.push(ClearMark::of(s, ev));
+            }
             if !s.ended {
                 s.state_before_end = Some(s.raw_state);
             }
