@@ -1,0 +1,8 @@
+{"v":1,"ts_ms":1000,"agent":"claude","event":"SessionStart","session_id":"good-1","cwd":"/w"}
+this is not json
+{"v":1,"ts_ms":1001,"agent":"claude","event":"UserPromptSubmit","session_id":"good-1","cwd":"/w","detail":{"prompt":"hi"}}
+[1,2,3]
+{"v":1,"ts_ms":1002,"agent":"claude","event":"Stop"}
+
+{"v":99,"ts_ms":1003,"agent":"codex","event":"SessionStart","session_id":"future-1","cwd":"/w","brand_new_field":{"x":1}}
+{"v":1,"ts_ms":1004,"agent":"claude","event":"PostToolUse","session_id":"good-1","cwd":"/w"

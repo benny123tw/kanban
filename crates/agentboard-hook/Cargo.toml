@@ -1,0 +1,19 @@
+[package]
+name = "agentboard-hook"
+description = "AgentBoard hook shim：讀 stdin、寫一行事件、永遠 exit 0"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "agentboard-hook"
+path = "src/main.rs"
+
+[dependencies]
+agentboard-core = { path = "../agentboard-core" }
+serde_json.workspace = true
+
+[dev-dependencies]
+serde_json.workspace = true
+tempfile.workspace = true

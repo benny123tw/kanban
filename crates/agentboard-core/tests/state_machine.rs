@@ -1,0 +1,492 @@
+//! 狀態機與看板的整合測試（合成 fixture，模仿官方文件的 hook payload）。
+
+use agentboard_core::board::{build_board, new_notifications, Assignment, NotificationKind, TaskRollup};
+use agentboard_core::reader::{parse_events, read_events_file, Tailer};
+use agentboard_core::schema::{normalize, to_line, EnvInfo, Event, NormalizeOptions};
+use agentboard_core::session::{
+    claude_transcript_shows_interrupt, effective_state, fold_sessions, Session, SessionState, StateConfig,
+};
+use agentboard_core::task::{fold_tasks, TaskOp, TaskOpKind, TaskStatus};
+use agentboard_core::{AgentBoard, ClaimTarget, GitInfo, NoGit, StaticGitResolver};
+use serde_json::Value;
+use std::path::PathBuf;
+
+const T0: u64 = 1_800_000_000_000;
+const MIN: u64 = 60_000;
+
+fn fixture_path(name: &str) -> PathBuf {
+    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures").join(name)
+}
+
+/// 把 fixture（hook stdin + 相對秒數）轉成事件；`__TRANSCRIPT__` 換成實際路徑。
+fn load_fixture(name: &str, transcript: Option<&str>) -> Vec<Event> {
+    let mut text = std::fs::read_to_string(fixture_path(name)).unwrap();
+    if let Some(t) = transcript {
+        text = text.replace("__TRANSCRIPT__", t);
+    }
+    text.lines()
+        .filter(|l| !l.trim().is_empty())
+        .map(|l| {
+            let v: Value = serde_json::from_str(l).unwrap();
+            let at = v["at"].as_u64().unwrap();
+            let agent = v["agent"].as_str().unwrap();
+            normalize(agent, &v["payload"], T0 + at * 1000, EnvInfo::default(), &NormalizeOptions::default())
+                .unwrap()
+        })
+        .collect()
+}
+
+/// 套用前 n 個事件後的狀態。
+fn state_after(events: &[Event], n: usize, now: u64) -> SessionState {
+    let sessions = fold_sessions(&events[..n]);
+    assert_eq!(sessions.len(), 1);
+    effective_state(&sessions[0], now, &StateConfig::default(), &|_| false)
+}
+
+fn one(events: &[Event]) -> Session {
+    let mut s = fold_sessions(events);
+    assert_eq!(s.len(), 1);
+    s.remove(0)
+}
+
+// ───────────── 狀態轉換 ─────────────
+
+#[test]
+fn claude_transitions_working_needs_input_idle() {
+    let ev = load_fixture("claude_basic.jsonl", None);
+    let now = |i: usize| ev[i - 1].ts_ms + 1000;
+    assert_eq!(state_after(&ev, 1, now(1)), SessionState::Idle, "SessionStart → idle");
+    assert_eq!(state_after(&ev, 2, now(2)), SessionState::Working, "prompt → working");
+    assert_eq!(state_after(&ev, 3, now(3)), SessionState::Working, "tool_done 維持 working");
+    assert_eq!(state_after(&ev, 4, now(4)), SessionState::NeedsInput, "PermissionRequest → needs_input");
+    assert_eq!(state_after(&ev, 5, now(5)), SessionState::NeedsInput, "Notification(permission_prompt) 仍是 needs_input");
+    assert_eq!(state_after(&ev, 6, now(6)), SessionState::Working, "核准後 PostToolUse → working");
+    assert_eq!(state_after(&ev, 7, now(7)), SessionState::Idle, "Stop → idle");
+    assert_eq!(state_after(&ev, 8, now(8)), SessionState::Idle, "idle_prompt 維持 idle");
+
+    let s = one(&ev);
+    assert_eq!(s.next_step.as_deref(), Some("補一個 e2e 測試"));
+    assert_eq!(s.first_prompt.as_deref(), Some("修好登入頁的 redirect bug，跑測試確認"));
+    assert_eq!(s.resume_command().as_deref(), Some("claude --resume c1111111-aaaa"));
+}
+
+#[test]
+fn claude_blocked_reason_uses_description() {
+    let ev = load_fixture("claude_basic.jsonl", None);
+    let s = one(&ev[..4]);
+    assert_eq!(s.blocked_reason.as_deref(), Some("PermissionRequest: Run the test suite"));
+}
+
+#[test]
+fn codex_needs_input_comes_from_permission_request() {
+    let ev = load_fixture("codex_basic.jsonl", None);
+    // Codex 沒有 Notification 事件：fixture 裡也沒有，needs_input 只能來自 PermissionRequest
+    assert!(ev.iter().all(|e| e.event != "Notification"));
+    let now = |i: usize| ev[i - 1].ts_ms + 1000;
+    assert_eq!(state_after(&ev, 2, now(2)), SessionState::Working);
+    assert_eq!(state_after(&ev, 3, now(3)), SessionState::NeedsInput);
+    let s = one(&ev[..3]);
+    assert_eq!(s.blocked_reason.as_deref(), Some("PermissionRequest: Add the governor crate (needs network)"));
+    assert_eq!(state_after(&ev, 4, now(4)), SessionState::Working);
+    assert_eq!(state_after(&ev, 5, now(5)), SessionState::Idle, "Stop → idle");
+    assert!(one(&ev[..5]).last_turn_ended_with_question);
+    assert_eq!(state_after(&ev, 6, now(6)), SessionState::Working);
+    assert_eq!(state_after(&ev, 7, now(7)), SessionState::Idle, "Interrupt → idle");
+    assert!(one(&ev[..7]).interrupted);
+    assert_eq!(ev[0].turn_id, None);
+    assert_eq!(ev[1].turn_id.as_deref(), Some("turn_1"));
+    assert_eq!(ev[0].detail.model.as_deref(), Some("gpt-5-codex"));
+}
+
+#[test]
+fn session_end_done_vs_half_done() {
+    let ev = load_fixture("codex_basic.jsonl", None);
+    let s = one(&ev);
+    assert!(s.ended);
+    // 最後一輪被中斷前問了問題 → 做到一半 → 顯示 idle（不是 completed）
+    let st = effective_state(&s, ev.last().unwrap().ts_ms + 1000, &StateConfig::default(), &|_| false);
+    assert_eq!(st, SessionState::Idle);
+
+    // 乾淨結束：Stop 帶 NEXT: done → completed
+    let mut clean = load_fixture("claude_basic.jsonl", None);
+    clean.truncate(7);
+    clean[6].detail.last_message = Some("全部完成。\nNEXT: done".into());
+    let mut end = clean[0].clone();
+    end.event = "SessionEnd".into();
+    end.ts_ms = clean[6].ts_ms + 1000;
+    end.detail.reason = Some("prompt_input_exit".into());
+    clean.push(end);
+    let s = one(&clean);
+    assert_eq!(effective_state(&s, T0 + 10 * MIN, &StateConfig::default(), &|_| false), SessionState::Completed);
+
+    // 在 working 中途結束 → 做到一半
+    let mut mid = load_fixture("claude_basic.jsonl", None);
+    mid.truncate(3);
+    let mut end = mid[0].clone();
+    end.event = "SessionEnd".into();
+    end.ts_ms = mid[2].ts_ms + 1000;
+    mid.push(end);
+    let s = one(&mid);
+    assert_eq!(s.state_before_end, Some(SessionState::Working));
+    assert_eq!(effective_state(&s, T0 + MIN, &StateConfig::default(), &|_| false), SessionState::Idle);
+}
+
+#[test]
+fn stop_failure_goes_idle_with_error() {
+    let mut ev = load_fixture("claude_basic.jsonl", None);
+    ev.truncate(3);
+    let mut f = ev[0].clone();
+    f.event = "StopFailure".into();
+    f.ts_ms = ev[2].ts_ms + 1000;
+    f.detail.error = Some("rate_limit".into());
+    ev.push(f);
+    let s = one(&ev);
+    assert_eq!(s.raw_state, SessionState::Idle);
+    assert_eq!(s.last_error.as_deref(), Some("rate_limit"));
+}
+
+// ───────────── Claude Esc 中斷：沒有 Stop ─────────────
+
+#[test]
+fn claude_esc_interrupt_goes_stale_without_transcript() {
+    let ev = load_fixture("claude_esc_interrupt.jsonl", Some("/nonexistent/transcript.jsonl"));
+    assert!(ev.iter().all(|e| e.event != "Stop"), "Esc 中斷沒有 Stop 事件");
+    let s = one(&ev);
+    let last = s.last_event_ms;
+    let cfg = StateConfig::default();
+    let probe = claude_transcript_shows_interrupt;
+    assert_eq!(effective_state(&s, last + 30_000, &cfg, &probe), SessionState::Working);
+    assert_eq!(effective_state(&s, last + 5 * MIN, &cfg, &probe), SessionState::Working);
+    assert_eq!(effective_state(&s, last + 11 * MIN, &cfg, &probe), SessionState::Stale, "10 分鐘沒事件 → stale");
+}
+
+#[test]
+fn claude_esc_interrupt_detected_from_transcript_tail() {
+    let tp = fixture_path("claude_transcript_interrupted.jsonl");
+    let ev = load_fixture("claude_esc_interrupt.jsonl", Some(tp.to_str().unwrap()));
+    let s = one(&ev);
+    let cfg = StateConfig::default();
+    let probe = claude_transcript_shows_interrupt;
+    // 90 秒內不看 transcript
+    assert_eq!(effective_state(&s, s.last_event_ms + 30_000, &cfg, &probe), SessionState::Working);
+    // 超過 90 秒，transcript 尾端是中斷記號 → idle
+    assert_eq!(effective_state(&s, s.last_event_ms + 2 * MIN, &cfg, &probe), SessionState::Idle);
+
+    let running = fixture_path("claude_transcript_running.jsonl");
+    assert!(!claude_transcript_shows_interrupt(running.to_str().unwrap()));
+    assert!(claude_transcript_shows_interrupt(tp.to_str().unwrap()));
+}
+
+#[test]
+fn needs_input_also_goes_stale() {
+    let ev = load_fixture("codex_basic.jsonl", None);
+    let s = one(&ev[..3]);
+    let cfg = StateConfig::default();
+    assert_eq!(effective_state(&s, s.last_event_ms + 11 * MIN, &cfg, &|_| false), SessionState::Stale);
+}
+
+#[test]
+fn late_async_tool_done_does_not_reopen_idle_turn() {
+    // async hook 的 PostToolUse 晚於 Stop 寫入，但時間戳較早 → 依 ts 排序後仍是 idle
+    let ev = load_fixture("claude_basic.jsonl", None);
+    let mut shuffled: Vec<Event> = ev[..7].to_vec();
+    let late = shuffled.remove(5); // PostToolUse(at 50)
+    shuffled.push(late);
+    assert_eq!(one(&shuffled).raw_state, SessionState::Idle);
+    // 真的比 Stop 晚的 tool_done 也不會把 idle 拉回 working
+    let mut after = ev[..7].to_vec();
+    let mut td = ev[5].clone();
+    td.ts_ms = ev[6].ts_ms + 500;
+    after.push(td);
+    assert_eq!(one(&after).raw_state, SessionState::Idle);
+}
+
+// ───────────── 讀取：壞行跳過 ─────────────
+
+#[test]
+fn bad_lines_are_skipped_and_counted() {
+    let out = read_events_file(&fixture_path("bad_lines.jsonl")).unwrap();
+    assert_eq!(out.events.len(), 3);
+    assert_eq!(out.bad_lines, 4);
+    let sessions = fold_sessions(&out.events);
+    assert_eq!(sessions.len(), 2);
+    let good = sessions.iter().find(|s| s.session_id == "good-1").unwrap();
+    assert_eq!(good.raw_state, SessionState::Working);
+    // 未來版本（v99）的事件照樣處理已知欄位
+    assert!(sessions.iter().any(|s| s.session_id == "future-1"));
+}
+
+#[test]
+fn missing_file_is_empty() {
+    let out = read_events_file(&PathBuf::from("/nonexistent/events.jsonl")).unwrap();
+    assert!(out.events.is_empty());
+}
+
+#[test]
+fn tailer_handles_partial_lines_and_truncation() {
+    use std::io::Write;
+    let dir = tempfile::tempdir().unwrap();
+    let p = dir.path().join("events.jsonl");
+    let ev = load_fixture("claude_basic.jsonl", None);
+    let l0 = to_line(&ev[0]);
+    let l1 = to_line(&ev[1]);
+    let mut t = Tailer::new(&p);
+    assert!(t.poll().unwrap().is_empty(), "檔案不存在 → 空");
+
+    let mut f = std::fs::OpenOptions::new().create(true).append(true).open(&p).unwrap();
+    f.write_all(l0.as_bytes()).unwrap();
+    f.write_all(&l1.as_bytes()[..10]).unwrap(); // 半行
+    assert_eq!(t.poll().unwrap().len(), 1);
+    f.write_all(&l1.as_bytes()[10..]).unwrap();
+    f.write_all(b"garbage line\n").unwrap();
+    let got = t.poll().unwrap();
+    assert_eq!(got.len(), 1);
+    assert_eq!(got[0].event, "UserPromptSubmit");
+    assert_eq!(t.bad_lines(), 1);
+
+    // 輪替／截斷：檔案變短 → 從頭讀
+    std::fs::write(&p, to_line(&ev[6])).unwrap();
+    let got = t.poll().unwrap();
+    assert_eq!(got.len(), 1);
+    assert_eq!(got[0].event, "Stop");
+}
+
+#[test]
+fn parse_events_counts_non_objects() {
+    let out = parse_events("{}\n42\nnull\n");
+    assert_eq!(out.events.len(), 0);
+    assert_eq!(out.bad_lines, 3);
+}
+
+// ───────────── 任務：claim、branch 分組、未指派、通知 ─────────────
+
+fn op(kind: TaskOpKind, ts: u64, task: Option<&str>, session: Option<&str>, text: Option<&str>) -> TaskOp {
+    let mut o = TaskOp::new(kind, ts);
+    o.task = task.map(Into::into);
+    o.session = session.map(Into::into);
+    o.text = text.map(Into::into);
+    o
+}
+
+/// 兩個 repo、三個 worktree：
+/// /work/app（main）、/work/app-login（feature/login）、/work/api（feature/ratelimit）
+fn git() -> StaticGitResolver {
+    StaticGitResolver::default()
+        .with("/work/app", "/work/app/.git", "/work/app", Some("main"))
+        .with("/work/app-login", "/work/app/.git", "/work/app-login", Some("feature/login"))
+        .with("/work/api", "/work/api/.git", "/work/api", Some("feature/ratelimit"))
+}
+
+fn ev_at(agent: &str, sid: &str, cwd: &str, name: &str, ts: u64) -> Event {
+    Event {
+        v: 1,
+        ts_ms: ts,
+        agent: agent.into(),
+        event: name.into(),
+        session_id: sid.into(),
+        cwd: cwd.into(),
+        ..Default::default()
+    }
+}
+
+fn blocked(agent: &str, sid: &str, cwd: &str, ts: u64) -> Event {
+    let mut e = ev_at(agent, sid, cwd, "PermissionRequest", ts);
+    e.detail.tool_name = Some("Bash".into());
+    e
+}
+
+#[test]
+fn branch_grouping_and_claim_override() {
+    let mut create = op(TaskOpKind::Create, T0, Some("AB-1"), None, Some("登入頁 redirect"));
+    create.repo_id = Some("/work/app/.git".into());
+    create.branch = Some("feature/login".into());
+    let ops = vec![
+        create,
+        op(TaskOpKind::Create, T0 + 1, Some("AB-2"), None, Some("rate limit")),
+        // s3 在 feature/login，但明確 claim AB-2 → 覆蓋 branch 規則
+        op(TaskOpKind::Claim, T0 + 2, Some("AB-2"), Some("claude:s3"), None),
+    ];
+    let ledger = fold_tasks(&ops);
+    let events = vec![
+        ev_at("claude", "s1", "/work/app-login", "UserPromptSubmit", T0 + 10),
+        ev_at("codex", "s2", "/work/app-login", "UserPromptSubmit", T0 + 20),
+        ev_at("claude", "s3", "/work/app-login", "UserPromptSubmit", T0 + 30),
+        ev_at("claude", "s4", "/work/app", "UserPromptSubmit", T0 + 40), // main：不自動綁
+        ev_at("codex", "s5", "/tmp/scratch", "UserPromptSubmit", T0 + 50), // 不是 git
+    ];
+    let snap = build_board(&fold_sessions(&events), &ledger, &git(), T0 + 60, &StateConfig::default(), &|_| false);
+
+    let ab1 = snap.task("AB-1").unwrap();
+    let keys: Vec<&str> = ab1.sessions.iter().map(|s| s.key.as_str()).collect();
+    assert_eq!(keys, vec!["codex:s2", "claude:s1"], "同 branch 的 Claude 與 Codex session 歸到同一任務");
+    assert!(ab1.sessions.iter().all(|s| s.assignment == Assignment::Branch));
+
+    let ab2 = snap.task("AB-2").unwrap();
+    assert_eq!(ab2.sessions.len(), 1);
+    assert_eq!(ab2.sessions[0].key, "claude:s3");
+    assert_eq!(ab2.sessions[0].assignment, Assignment::Claimed);
+
+    let un: Vec<&str> = snap.unassigned.iter().map(|s| s.key.as_str()).collect();
+    assert_eq!(un, vec!["codex:s5", "claude:s4"]);
+    assert!(snap.unassigned.iter().all(|s| s.task_id.is_none() && s.assignment == Assignment::Unassigned));
+}
+
+#[test]
+fn claim_on_feature_branch_binds_later_sessions() {
+    let dir = tempfile::tempdir().unwrap();
+    let board = AgentBoard::open(dir.path());
+    let id = board.create_task("登入頁 redirect", "user", None, T0).unwrap();
+    assert_eq!(id, "AB-1");
+    let gi = GitInfo {
+        repo_id: "/work/app/.git".into(),
+        worktree: "/work/app-login".into(),
+        branch: Some("feature/login".into()),
+    };
+    board.claim("claude:s1", ClaimTarget::Existing("ab-1".into()), Some(&gi), T0 + 1).unwrap();
+    let ledger = board.store().load().unwrap();
+    assert_eq!(ledger.claims.get("claude:s1").map(String::as_str), Some("AB-1"));
+    assert_eq!(ledger.tasks[0].bindings.len(), 1);
+
+    // 之後在同 branch 開的 Codex session 自動歸到 AB-1
+    let events = vec![ev_at("codex", "later", "/work/app-login", "SessionStart", T0 + 100)];
+    let snap = build_board(&fold_sessions(&events), &ledger, &git(), T0 + 200, &StateConfig::default(), &|_| false);
+    assert_eq!(snap.task("AB-1").unwrap().sessions[0].key, "codex:later");
+
+    // main 上的 claim 不綁 branch
+    let main = GitInfo { repo_id: "/work/app/.git".into(), worktree: "/work/app".into(), branch: Some("main".into()) };
+    let id2 = board.claim("claude:s9", ClaimTarget::New("main 上的小修".into()), Some(&main), T0 + 2).unwrap();
+    assert_eq!(id2, "AB-2");
+    assert!(board.store().load().unwrap().get("AB-2").unwrap().bindings.is_empty());
+
+    // 不存在的任務 → 錯誤，不會偷偷建立
+    assert!(board.claim("claude:s1", ClaimTarget::Existing("AB-99".into()), None, T0 + 3).is_err());
+}
+
+#[test]
+fn done_task_releases_branch_binding() {
+    let mut create = op(TaskOpKind::Create, T0, Some("AB-1"), None, Some("x"));
+    create.repo_id = Some("/work/api/.git".into());
+    create.branch = Some("feature/ratelimit".into());
+    let ops = vec![create, op(TaskOpKind::Done, T0 + 5, Some("AB-1"), None, None)];
+    let ledger = fold_tasks(&ops);
+    assert_eq!(ledger.tasks[0].status, TaskStatus::Done);
+    let events = vec![ev_at("codex", "n1", "/work/api", "SessionStart", T0 + 10)];
+    let snap = build_board(&fold_sessions(&events), &ledger, &git(), T0 + 20, &StateConfig::default(), &|_| false);
+    assert_eq!(snap.unassigned.len(), 1, "任務完成後，同 branch 的新 session 回到未指派");
+}
+
+#[test]
+fn unassigned_sessions_never_notify() {
+    let ops = vec![
+        op(TaskOpKind::Create, T0, Some("AB-1"), None, Some("rate limit")),
+        op(TaskOpKind::Claim, T0 + 1, Some("AB-1"), Some("codex:mine"), None),
+    ];
+    let ledger = fold_tasks(&ops);
+    let events = vec![
+        ev_at("codex", "mine", "/work/api", "UserPromptSubmit", T0 + 10),
+        ev_at("claude", "stray", "/tmp/x", "UserPromptSubmit", T0 + 10),
+    ];
+    let cfg = StateConfig::default();
+    let before = build_board(&fold_sessions(&events), &ledger, &NoGit, T0 + 20, &cfg, &|_| false);
+    assert!(before.notifications().is_empty());
+
+    let mut events2 = events.clone();
+    events2.push(blocked("codex", "mine", "/work/api", T0 + 30));
+    events2.push(blocked("claude", "stray", "/tmp/x", T0 + 30));
+    let after = build_board(&fold_sessions(&events2), &ledger, &NoGit, T0 + 40, &cfg, &|_| false);
+
+    let stray = after.unassigned.iter().find(|s| s.key == "claude:stray").unwrap();
+    assert_eq!(stray.state, SessionState::NeedsInput);
+    assert!(!stray.notifiable, "未指派的 session 即使 needs_input 也不通知");
+
+    let fresh = new_notifications(Some(&before), &after);
+    assert_eq!(fresh.len(), 1);
+    assert_eq!(fresh[0].kind, NotificationKind::SessionNeedsInput);
+    assert_eq!(fresh[0].session_key.as_deref(), Some("codex:mine"));
+    assert_eq!(after.task("AB-1").unwrap().rollup, TaskRollup::NeedsYou);
+
+    // 同一個狀態再算一次 → 不重複通知
+    assert!(new_notifications(Some(&after), &after).is_empty());
+}
+
+#[test]
+fn done_task_sessions_do_not_notify() {
+    let ops = vec![
+        op(TaskOpKind::Create, T0, Some("AB-1"), None, Some("x")),
+        op(TaskOpKind::Claim, T0 + 1, Some("AB-1"), Some("codex:a"), None),
+        op(TaskOpKind::Done, T0 + 2, Some("AB-1"), Some("codex:a"), None),
+    ];
+    let ledger = fold_tasks(&ops);
+    let events = vec![blocked("codex", "a", "/w", T0 + 10)];
+    let snap = build_board(&fold_sessions(&events), &ledger, &NoGit, T0 + 20, &StateConfig::default(), &|_| false);
+    assert_eq!(snap.task("AB-1").unwrap().sessions.len(), 1);
+    assert!(snap.notifications().is_empty());
+}
+
+#[test]
+fn block_note_done_lifecycle() {
+    let ops = vec![
+        op(TaskOpKind::Create, T0, Some("AB-1"), None, Some("x")),
+        op(TaskOpKind::Claim, T0 + 1, Some("AB-1"), Some("claude:a"), None),
+        op(TaskOpKind::Note, T0 + 2, Some("AB-1"), Some("claude:a"), Some("先看 middleware")),
+        op(TaskOpKind::Block, T0 + 3, Some("AB-1"), Some("claude:a"), Some("需要 staging 的 API key")),
+    ];
+    let ledger = fold_tasks(&ops);
+    let t = ledger.get("AB-1").unwrap();
+    assert_eq!(t.status, TaskStatus::Blocked);
+    assert_eq!(t.activity.len(), 3);
+    let snap = build_board(&[], &ledger, &NoGit, T0 + 10, &StateConfig::default(), &|_| false);
+    let n = snap.notifications();
+    assert_eq!(n.len(), 1);
+    assert_eq!(n[0].kind, NotificationKind::TaskBlocked);
+
+    let mut ops2 = ops.clone();
+    ops2.push(op(TaskOpKind::Unblock, T0 + 4, Some("AB-1"), None, None));
+    ops2.push(op(TaskOpKind::Done, T0 + 5, Some("AB-1"), None, None));
+    let l2 = fold_tasks(&ops2);
+    assert_eq!(l2.get("AB-1").unwrap().status, TaskStatus::Done);
+    ops2.push(op(TaskOpKind::Reopen, T0 + 6, Some("AB-1"), None, None));
+    assert_eq!(fold_tasks(&ops2).get("AB-1").unwrap().status, TaskStatus::Open);
+}
+
+#[test]
+fn release_removes_claim() {
+    let ops = vec![
+        op(TaskOpKind::Create, T0, Some("AB-1"), None, Some("x")),
+        op(TaskOpKind::Claim, T0 + 1, Some("AB-1"), Some("claude:a"), None),
+        op(TaskOpKind::Release, T0 + 2, None, Some("claude:a"), None),
+    ];
+    let ledger = fold_tasks(&ops);
+    assert!(ledger.claims.is_empty());
+}
+
+#[test]
+fn task_ids_are_sequential_under_lock() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().to_path_buf();
+    let handles: Vec<_> = (0..8)
+        .map(|i| {
+            let p = path.clone();
+            std::thread::spawn(move || AgentBoard::open(p).create_task(&format!("t{i}"), "user", None, T0).unwrap())
+        })
+        .collect();
+    let mut ids: Vec<String> = handles.into_iter().map(|h| h.join().unwrap()).collect();
+    ids.sort();
+    ids.dedup();
+    assert_eq!(ids.len(), 8, "並行建立不會撞號");
+}
+
+#[test]
+fn claude_notification_alone_triggers_needs_input() {
+    let ev = load_fixture("claude_basic.jsonl", None);
+    // 只有 prompt + Notification(permission_prompt)，沒有 PermissionRequest
+    let events = vec![ev[1].clone(), ev[4].clone()];
+    assert_eq!(events[1].event, "Notification");
+    let s = one(&events);
+    assert_eq!(s.raw_state, SessionState::NeedsInput);
+    let r = s.blocked_reason.clone().unwrap_or_default();
+    assert!(r.starts_with("permission_prompt"), "{r}");
+    // idle_prompt 讓漏掉 Stop 的 working 轉 idle
+    let events = vec![ev[1].clone(), ev[7].clone()];
+    assert_eq!(one(&events).raw_state, SessionState::Idle);
+}

@@ -1,0 +1,14 @@
+[package]
+name = "agentboard-core"
+description = "AgentBoard 核心：事件 schema、讀取、session 狀態機、任務模型（無 UI）"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[dependencies]
+serde.workspace = true
+serde_json.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true
