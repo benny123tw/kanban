@@ -106,6 +106,9 @@ pub struct Event {
     pub event: String,
     pub session_id: String,
     pub cwd: String,
+    /// Worktree root resolved by the hook for a `/clear` boundary.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub worktree: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub transcript_path: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -240,6 +243,7 @@ pub fn normalize(
         event: s(p, "hook_event_name").unwrap_or("unknown").to_string(),
         session_id: s(p, "session_id").unwrap_or("").to_string(),
         cwd: s(p, "cwd").unwrap_or("").to_string(),
+        worktree: None,
         transcript_path: s(p, "transcript_path").map(str::to_string),
         turn_id: s(p, "turn_id").map(str::to_string),
         detail: Detail {
@@ -305,6 +309,7 @@ pub fn enforce_line_cap(ev: &mut Event, cap: usize) {
     }
     // Last resort: paths that are still too long
     ev.transcript_path = None;
+    ev.worktree = None;
     ev.cwd = trunc_chars(&ev.cwd, 1024);
     ev.session_id = trunc_chars(&ev.session_id, 256);
 }

@@ -84,14 +84,23 @@ pub struct Session {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ClearMark {
     pub ts_ms: u64,
+    /// Position in the log when folded together with the other sessions.
+    pub event_order: Option<usize>,
     pub cwd: String,
+    pub worktree: Option<String>,
     /// `TMUX_PANE` of the hook process, when known: the same terminal on both sides of a `/clear`
     pub tmux_pane: Option<String>,
 }
 
 impl ClearMark {
-    fn of(s: &Session, ev: &Event) -> Self {
-        ClearMark { ts_ms: ev.ts_ms, cwd: s.cwd.clone(), tmux_pane: ev.env.tmux_pane.clone() }
+    fn of(s: &Session, ev: &Event, event_order: Option<usize>) -> Self {
+        ClearMark {
+            ts_ms: ev.ts_ms,
+            event_order,
+            cwd: s.cwd.clone(),
+            worktree: ev.worktree.clone(),
+            tmux_pane: ev.env.tmux_pane.clone().filter(|p| !p.is_empty()),
+        }
     }
 }
 
@@ -143,6 +152,10 @@ impl Session {
 
 /// Apply one event.
 pub fn apply(s: &mut Session, ev: &Event) {
+    apply_event(s, ev, None);
+}
+
+fn apply_event(s: &mut Session, ev: &Event, event_order: Option<usize>) {
     s.event_count += 1;
     let kind = ev.kind();
     let turn = ev.turn_id.as_deref().filter(|t| !t.trim().is_empty());
@@ -187,7 +200,7 @@ pub fn apply(s: &mut Session, ev: &Event) {
                 s.start_source = ev.detail.source.clone();
             }
             if s.clear_start.is_none() && ev.detail.source.as_deref() == Some("clear") {
-                s.clear_start = Some(ClearMark::of(s, ev));
+                s.clear_start = Some(ClearMark::of(s, ev, event_order));
             }
             if ev.detail.session_title.is_some() {
                 s.session_title = ev.detail.session_title.clone();
@@ -287,7 +300,7 @@ pub fn apply(s: &mut Session, ev: &Event) {
             s.ended_turns.extend(s.live_turns.drain());
             // A repeated end with no new lifecycle in between (a hook registered twice) is the same boundary
             if ev.detail.reason.as_deref() == Some("clear") && !(s.ended && s.end_reason.as_deref() == Some("clear")) {
-                s.clear_ends.push(ClearMark::of(s, ev));
+                s.clear_ends.push(ClearMark::of(s, ev, event_order));
             }
             if !s.ended {
                 s.state_before_end = Some(s.raw_state);
@@ -408,17 +421,17 @@ fn ends_with_question(msg: &str) -> bool {
 /// Fold events into sessions by time (stable file order when timestamps tie).
 /// 💡 Sort by timestamp because an async hook may be written out of occurrence order.
 pub fn fold_sessions(events: &[Event]) -> Vec<Session> {
-    let mut order: Vec<&Event> = events.iter().filter(|e| e.is_usable()).collect();
-    order.sort_by_key(|e| e.ts_ms); // stable
+    let mut order: Vec<_> = events.iter().enumerate().filter(|(_, e)| e.is_usable()).collect();
+    order.sort_by_key(|(_, e)| e.ts_ms); // stable
     let mut map: HashMap<String, Session> = HashMap::new();
     let mut keys: Vec<String> = Vec::new();
-    for ev in order {
+    for (i, ev) in order {
         let key = ev.session_key();
         let s = map.entry(key.clone()).or_insert_with(|| {
             keys.push(key.clone());
             Session::new(ev)
         });
-        apply(s, ev);
+        apply_event(s, ev, Some(i));
     }
     keys.into_iter().filter_map(|k| map.remove(&k)).collect()
 }

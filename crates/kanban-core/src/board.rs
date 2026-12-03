@@ -9,10 +9,11 @@
 
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
+use std::path::Path;
 
 use crate::git::GitResolver;
 use crate::schema::trunc_chars;
-use crate::session::{effective_state, half_done, Session, SessionState, StateConfig};
+use crate::session::{effective_state, half_done, ClearMark, Session, SessionState, StateConfig};
 use crate::task::{Binding, Task, TaskLedger, TaskNote, TaskStatus};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -191,65 +192,71 @@ fn session_title(s: &Session) -> String {
 /// Window in which a `clear` start follows the `clear` end it continues.
 pub const CLEAR_CONTINUITY_MS: u64 = 60_000;
 
-/// One `/clear` boundary of one session, with its place resolved.
+/// One recorded `/clear` boundary of one session.
 struct Boundary<'a> {
     key: &'a str,
     agent: crate::schema::Agent,
-    place: String,
-    ts_ms: u64,
-    tmux_pane: Option<&'a str>,
+    mark: &'a ClearMark,
+}
+
+impl Boundary<'_> {
+    fn follows(&self, end: &Self) -> bool {
+        let (start, end_mark) = (self.mark, end.mark);
+        let follows = start.ts_ms > end_mark.ts_ms
+            || (start.ts_ms == end_mark.ts_ms
+                && matches!((end_mark.event_order, start.event_order), (Some(e), Some(s)) if e < s));
+        let same_place = match (&start.worktree, &end_mark.worktree) {
+            (Some(a), Some(b)) => Path::new(a) == Path::new(b),
+            _ => !start.cwd.is_empty() && Path::new(&start.cwd) == Path::new(&end_mark.cwd),
+        };
+        let different_panes = matches!((&start.tmux_pane, &end_mark.tmux_pane), (Some(a), Some(b)) if a != b);
+        follows
+            && start.ts_ms - end_mark.ts_ms <= CLEAR_CONTINUITY_MS
+            && self.key != end.key
+            && self.agent == end.agent
+            && same_place
+            && !different_panes
+    }
 }
 
 /// `/clear` handoffs: successor key → (predecessor key, the predecessor's `clear` end time).
 ///
-/// Each `clear` start (in time order) is paired with a `clear` end of another session of the same agent in the same
-/// worktree (same directory without git) that is **at or before** the start and at most [`CLEAR_CONTINUITY_MS`]
-/// earlier. When both sides know their tmux pane, the panes must match. Each end is used at most once. If more than
-/// one unused end qualifies, the start is left unmatched: guessing could hand a task to the wrong session.
-/// Both sides use the event-time records (`Session::clear_start` / `clear_ends`), so later activity of either session
-/// (resume, more events, another `/clear`) cannot rewrite a pairing.
-pub fn clear_handoffs<'a>(sessions: &'a [Session], git: &dyn GitResolver) -> HashMap<&'a str, (&'a str, u64)> {
-    let mut places: HashMap<&str, String> = HashMap::new();
-    let mut place = |cwd: &'a str| -> String {
-        places
-            .entry(cwd)
-            .or_insert_with(|| {
-                git.resolve(cwd).map(|g| g.worktree).unwrap_or_else(|| cwd.trim_end_matches('/').to_string())
-            })
-            .clone()
-    };
+/// Process starts in timestamp order and use log order to tell whether a same-millisecond end preceded a start.
+/// A pair must be unique among unused ends and all starts in the same millisecond. Both sides use the saved
+/// `/clear` records, so neither later session activity nor the current filesystem changes a pairing.
+pub fn clear_handoffs(sessions: &[Session]) -> HashMap<&str, (&str, u64)> {
     let mut ends: Vec<Boundary> = Vec::new();
     let mut starts: Vec<Boundary> = Vec::new();
     for s in sessions {
-        let mut mark = |m: &'a crate::session::ClearMark| Boundary {
+        let mark = |m| Boundary {
             key: &s.key,
             agent: s.agent,
-            place: place(&m.cwd),
-            ts_ms: m.ts_ms,
-            tmux_pane: m.tmux_pane.as_deref().filter(|p| !p.is_empty()),
+            mark: m,
         };
-        ends.extend(s.clear_ends.iter().map(&mut mark));
-        starts.extend(s.clear_start.iter().map(&mut mark));
+        ends.extend(s.clear_ends.iter().map(mark));
+        starts.extend(s.clear_start.iter().map(mark));
     }
-    starts.sort_by(|a, b| a.ts_ms.cmp(&b.ts_ms).then(a.key.cmp(b.key)));
+    starts.sort_unstable_by_key(|b| b.mark.ts_ms);
     let mut used = vec![false; ends.len()];
     let mut out = HashMap::new();
-    for st in &starts {
-        let mut fits = ends.iter().enumerate().filter(|(i, e)| {
-            !used[*i]
-                && e.key != st.key
-                && e.agent == st.agent
-                && e.place == st.place
-                && e.ts_ms <= st.ts_ms
-                && st.ts_ms - e.ts_ms <= CLEAR_CONTINUITY_MS
-                && match (e.tmux_pane, st.tmux_pane) {
-                    (Some(a), Some(b)) => a == b,
-                    _ => true,
+    for group in starts.chunk_by(|a, b| a.mark.ts_ms == b.mark.ts_ms) {
+        let mut contenders = vec![0; ends.len()];
+        let mut pairs = Vec::new();
+        for start in group {
+            let mut fits = ends.iter().enumerate()
+                .filter(|(i, end)| !used[*i] && start.follows(end))
+                .inspect(|(i, _)| contenders[*i] += 1);
+            if let Some((i, _)) = fits.next() {
+                if fits.count() == 0 {
+                    pairs.push((start.key, i));
                 }
-        });
-        if let (Some((i, e)), None) = (fits.next(), fits.next()) {
-            used[i] = true;
-            out.insert(st.key, (e.key, e.ts_ms));
+            }
+        }
+        for (start, i) in pairs {
+            if contenders[i] == 1 {
+                used[i] = true;
+                out.insert(start, (ends[i].key, ends[i].mark.ts_ms));
+            }
         }
     }
     out
@@ -277,12 +284,8 @@ fn claim_as_of(
 /// Effective claims: explicit claims, plus claims inherited across `/clear`. Chains work (`/clear` twice).
 /// The successor's own claim or release always wins; the inherited task is the predecessor's claim **as of the
 /// handoff**, so releasing, reclaiming or resuming the predecessor later does not change the successor's task.
-pub fn effective_claims(
-    sessions: &[Session],
-    ledger: &TaskLedger,
-    git: &dyn GitResolver,
-) -> HashMap<String, String> {
-    let handoffs = clear_handoffs(sessions, git);
+pub fn effective_claims(sessions: &[Session], ledger: &TaskLedger) -> HashMap<String, String> {
+    let handoffs = clear_handoffs(sessions);
     let mut eff: HashMap<String, String> = ledger.claims.clone();
     for (succ, (pred, end_ms)) in &handoffs {
         if eff.contains_key(*succ) || ledger.released.contains(*succ) {
@@ -325,7 +328,7 @@ pub fn build_board(
         .map(|(i, t)| (t.id.to_ascii_uppercase(), i))
         .collect();
 
-    let claims = effective_claims(sessions, ledger, git);
+    let claims = effective_claims(sessions, ledger);
     let mut per_task: Vec<Vec<SessionView>> = vec![Vec::new(); ledger.tasks.len()];
     let mut unassigned = Vec::new();
 

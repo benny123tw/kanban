@@ -200,6 +200,48 @@ fn claude_session_start_does_not_touch_the_env_file() {
     assert_eq!(lines(d.path()).len(), 1, "the event itself is still recorded");
 }
 
+#[test]
+fn clear_handoff_survives_removal_of_the_successors_directory() {
+    use kanban_core::{now_ms, Assignment, ClaimTarget, Kanban};
+
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().canonicalize().unwrap();
+    let worktree = root.join("worktree");
+    let subdir = worktree.join("src");
+    let home = root.join("data");
+    std::fs::create_dir_all(&subdir).unwrap();
+    assert!(Command::new("git").args(["init", "-q"]).arg(&worktree).status().unwrap().success());
+
+    let kanban = Kanban::open(&home);
+    let task = kanban.create_task("Fix tests", "user", None, 1).unwrap();
+    kanban.claim("claude:old", ClaimTarget::Existing(task.clone()), None, 2).unwrap();
+    for (session_id, cwd, event, kind) in [
+        ("old", &worktree, "SessionEnd", "reason"),
+        ("new", &subdir, "SessionStart", "source"),
+    ] {
+        let payload = serde_json::json!({
+            "session_id": session_id, "cwd": cwd, "hook_event_name": event, (kind): "clear",
+        });
+        let out = run(&home, &["--agent", "claude"], payload.to_string().as_bytes(), &[]);
+        assert_valid_json_stdout(&out);
+    }
+    let recorded = lines(&home);
+    assert_eq!(recorded.len(), 2);
+    for event in &recorded {
+        assert_eq!(event["worktree"].as_str(), worktree.to_str());
+    }
+
+    let assert_inherited = || {
+        let snapshot = kanban.snapshot(now_ms()).unwrap();
+        let successor = snapshot.all_sessions().find(|s| s.session_id == "new").unwrap();
+        assert_eq!(successor.task_id.as_deref(), Some(task.as_str()));
+        assert_eq!(successor.assignment, Assignment::Claimed);
+    };
+    assert_inherited();
+    std::fs::remove_dir(&subdir).unwrap();
+    assert_inherited();
+}
+
 #[cfg(unix)]
 #[test]
 fn new_log_file_is_0600() {

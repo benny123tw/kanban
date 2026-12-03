@@ -603,13 +603,16 @@ fn clear_successor_inherits_the_explicit_claim() {
 #[test]
 fn clear_inheritance_is_chained_and_matches_by_worktree() {
     // Two /clear in a row; the second one starts from a subdirectory of the same worktree
-    let events = vec![
+    let mut events = vec![
         start_with("claude", "a", "/work/app-login", T0, "startup"),
         end_with("claude", "a", "/work/app-login", T0 + MIN, "clear"),
         start_with("claude", "b", "/work/app-login", T0 + MIN + 500, "clear"),
         end_with("claude", "b", "/work/app-login", T0 + 2 * MIN, "clear"),
         start_with("claude", "c", "/work/app-login/src", T0 + 2 * MIN + 500, "clear"),
     ];
+    for boundary in &mut events[1..] {
+        boundary.worktree = Some("/work/app-login".into());
+    }
     let ledger = fold_tasks(&[
         op(TaskOpKind::Create, T0, Some("KAN-1"), None, Some("rate limiting")),
         op(TaskOpKind::Claim, T0 + 1, Some("KAN-1"), Some("claude:a"), None),
@@ -620,6 +623,11 @@ fn clear_inheritance_is_chained_and_matches_by_worktree() {
     let snap = build_board(&fold_sessions(&events), &ledger, &g, T0 + 3 * MIN, &StateConfig::default(), &|_| false);
     assert_eq!(task_of(&snap, "claude:c").0.as_deref(), Some("KAN-1"));
     assert_eq!(task_of(&snap, "claude:b").1, Assignment::Claimed);
+
+    events[4].worktree = None;
+    let snap = build_board(&fold_sessions(&events), &ledger, &g, T0 + 3 * MIN, &StateConfig::default(), &|_| false);
+    assert_eq!(task_of(&snap, "claude:b").1, Assignment::Claimed);
+    assert_eq!(task_of(&snap, "claude:c"), (None, Assignment::Unassigned));
 }
 
 #[test]
@@ -747,6 +755,37 @@ fn clear_with_equal_timestamps() {
         start_with("claude", "n", w, t + 200, "clear"),
     ];
     assert_eq!(task_of(&board_at(&events, &ops, t + 1_000), "claude:n"), (None, Assignment::Unassigned));
+}
+
+#[test]
+fn a_clear_start_cannot_pair_with_an_end_logged_later_in_the_same_millisecond() {
+    let w = "/work/api";
+    let t = T0 + MIN;
+    let events = [
+        start_with("claude", "old", w, T0, "startup"),
+        start_with("claude", "new", w, t, "clear"),
+        end_with("claude", "old", w, t, "clear"),
+    ];
+    let ops = two_tasks_claimed_by("claude:old", "claude:other");
+    let snap = board_at(&events, &ops, t + 1_000);
+    assert_eq!(task_of(&snap, "claude:new"), (None, Assignment::Unassigned));
+}
+
+#[test]
+fn two_same_millisecond_clear_starts_competing_for_one_end_are_unmatched() {
+    let w = "/work/api";
+    let t = T0 + MIN;
+    let events = [
+        start_with("claude", "old", w, T0, "startup"),
+        end_with("claude", "old", w, t, "clear"),
+        start_with("claude", "z", w, t, "clear"),
+        start_with("claude", "a", w, t, "clear"),
+    ];
+    let ops = two_tasks_claimed_by("claude:old", "claude:other");
+    let snap = board_at(&events, &ops, t + 1_000);
+    for key in ["claude:z", "claude:a"] {
+        assert_eq!(task_of(&snap, key), (None, Assignment::Unassigned));
+    }
 }
 
 #[test]

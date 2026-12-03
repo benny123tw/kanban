@@ -10,8 +10,8 @@
 //!
 //! Usage: `kanban-hook --agent claude|codex`
 
-use kanban_core::schema::{normalize, to_line, EnvInfo, NormalizeOptions};
-use kanban_core::{now_ms, paths};
+use kanban_core::schema::{enforce_line_cap, normalize, to_line, EnvInfo, Kind, NormalizeOptions, MAX_LINE_BYTES};
+use kanban_core::{git, now_ms, paths};
 use serde_json::Value;
 use std::io::{Read, Write};
 use std::time::Duration;
@@ -70,7 +70,16 @@ fn run() {
         term_program: std::env::var("TERM_PROGRAM").ok(),
     };
     let opts = NormalizeOptions { store_text: !env_flag("KANBAN_NO_TEXT") };
-    let Some(ev) = normalize(&agent, &payload, now_ms(), env, &opts) else { return };
+    let Some(mut ev) = normalize(&agent, &payload, now_ms(), env, &opts) else { return };
+    let clear_kind = match ev.kind() {
+        Kind::SessionStart => ev.detail.source.as_deref(),
+        Kind::SessionEnd => ev.detail.reason.as_deref(),
+        _ => None,
+    };
+    if clear_kind == Some("clear") {
+        ev.worktree = git::worktree_root(&ev.cwd);
+        enforce_line_cap(&mut ev, MAX_LINE_BYTES);
+    }
 
     // The only side effect. The shim does not export KANBAN_SESSION through CLAUDE_ENV_FILE: `kan` reads the agent's
     // own CLAUDE_CODE_SESSION_ID, and an exported override would be inherited by an agent started from this shell
