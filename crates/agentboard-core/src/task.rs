@@ -1,7 +1,7 @@
-//! 任務層（新方向）：使用者開任務、agent 用 CLI claim／note／block／done。
+//! Task layer (new direction): humans open tasks; agents call the CLI to claim / note / block / done.
 //!
-//! 儲存：`tasks.jsonl`，append-only，每行一個 [`TaskOp`]。重播即可得到所有任務與
-//! claim 對照表，跟 `events.jsonl` 同一套思路（容易測、容易除錯、不會寫壞舊資料）。
+//! Storage: append-only `tasks.jsonl`, one [`TaskOp`] per line. Replaying it rebuilds every task and
+//! the claim map — the same idea as `events.jsonl` (easy to test and debug; old data is never overwritten).
 
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
@@ -29,20 +29,20 @@ pub enum TaskOpKind {
     Reopen,
 }
 
-/// `tasks.jsonl` 的一行。欄位依 op 不同而選填。
+/// One line of `tasks.jsonl`. Fields are optional depending on the op.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct TaskOp {
     #[serde(default)]
     pub v: u32,
     pub ts_ms: u64,
     pub op: TaskOpKind,
-    /// 任務 id（release 可以沒有）
+    /// Task id (optional for release)
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub task: Option<String>,
-    /// 執行的 session 鍵 "claude:<id>"；人從終端機下指令時為 None
+    /// Session key that performed the op, "claude:<id>"; None when a human ran it from a terminal
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub session: Option<String>,
-    /// create 的標題、note 內文、block 理由
+    /// create title, note body, or block reason
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub text: Option<String>,
     /// "agent" | "user"
@@ -81,7 +81,7 @@ pub enum TaskStatus {
     Done,
 }
 
-/// 任務綁定的 (repo, branch)。同 repo 同 branch 的 session 自動歸到這個任務。
+/// (repo, branch) binding. Sessions on the same repo and branch are auto-assigned to this task.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct Binding {
     pub repo_id: String,
@@ -89,7 +89,7 @@ pub struct Binding {
     pub bound_ms: u64,
 }
 
-/// 任務的活動紀錄（note、block、claim…），給 `show` 和 UI 時間軸用。
+/// Task activity (note, block, claim, …) for `show` and the UI timeline.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct TaskNote {
     pub ts_ms: u64,
@@ -112,12 +112,12 @@ pub struct Task {
     pub activity: Vec<TaskNote>,
 }
 
-/// 重播結果。
+/// Result of replaying the log.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct TaskLedger {
-    /// 依建立順序
+    /// In creation order
     pub tasks: Vec<Task>,
-    /// session 鍵 → 任務 id（最後一次 claim 為準）
+    /// session key → task id (last claim wins)
     pub claims: HashMap<String, String>,
     pub bad_lines: u64,
 }
@@ -127,7 +127,7 @@ impl TaskLedger {
         self.tasks.iter().find(|t| t.id.eq_ignore_ascii_case(id))
     }
 
-    /// 下一個 `AB-n`。
+    /// Next `AB-n`.
     pub fn next_id(&self) -> String {
         let max = self
             .tasks
@@ -155,7 +155,7 @@ pub fn parse_task_ops(text: &str) -> (Vec<TaskOp>, u64) {
     (ops, bad)
 }
 
-/// 重播 ops（檔案順序即時間順序：CLI 在鎖內 append）。
+/// Replay ops (file order is time order: the CLI appends under the lock).
 pub fn fold_tasks(ops: &[TaskOp]) -> TaskLedger {
     let mut ledger = TaskLedger::default();
     let mut index: HashMap<String, usize> = HashMap::new();
@@ -164,7 +164,7 @@ pub fn fold_tasks(ops: &[TaskOp]) -> TaskLedger {
         if op.op == TaskOpKind::Create {
             let (Some(id), Some(k)) = (op.task.clone(), key) else { continue };
             if index.contains_key(&k) {
-                continue; // 重複建立：第一個為準
+                continue; // Duplicate create: the first one wins
             }
             let mut task = Task {
                 id,
@@ -243,7 +243,7 @@ fn add_binding(task: &mut Task, op: &TaskOp) {
     }
 }
 
-/// `tasks.jsonl` 的讀寫。所有寫入都拿 `tasks.lock`（O_EXCL 建檔當鎖，標準庫即可）。
+/// Read/write `tasks.jsonl`. Every write takes `tasks.lock` (O_EXCL create as a lock; std only).
 #[derive(Debug, Clone)]
 pub struct TaskStore {
     dir: PathBuf,
@@ -273,7 +273,7 @@ impl TaskStore {
         Ok(l)
     }
 
-    /// 在鎖內讀出目前狀態、用 `f` 決定要寫哪些 op、append。回傳 `f` 的結果。
+    /// Under the lock, read current state, let `f` decide which ops to append, then append. Returns `f`'s result.
     pub fn transact<T>(
         &self,
         f: impl FnOnce(&TaskLedger) -> Result<(Vec<TaskOp>, T), BoardError>,
@@ -295,7 +295,7 @@ impl TaskStore {
     }
 }
 
-/// 以 append 開檔，新檔權限 0600（DESIGN §11 隱私）。
+/// Open for append; new files are mode 0600 (DESIGN §11 privacy).
 pub fn open_append(path: &Path) -> io::Result<std::fs::File> {
     let mut o = OpenOptions::new();
     o.create(true).append(true);
@@ -321,7 +321,7 @@ impl FileLock {
                     return Ok(FileLock { path: path.to_path_buf() });
                 }
                 Err(e) if e.kind() == io::ErrorKind::AlreadyExists => {
-                    // 超過 10 秒的鎖視為殘留（程序被殺）
+                    // A lock older than 10 seconds is treated as stale (process was killed)
                     let stale = std::fs::metadata(path)
                         .and_then(|m| m.modified())
                         .ok()

@@ -1,4 +1,4 @@
-//! 狀態機與看板的整合測試（合成 fixture，模仿官方文件的 hook payload）。
+//! Integration tests for the state machine and the board (synthetic fixtures modelled on official hook payloads).
 
 use agentboard_core::board::{build_board, new_notifications, Assignment, NotificationKind, TaskRollup};
 use agentboard_core::reader::{parse_events, read_events_file, Tailer};
@@ -18,7 +18,7 @@ fn fixture_path(name: &str) -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures").join(name)
 }
 
-/// 把 fixture（hook stdin + 相對秒數）轉成事件；`__TRANSCRIPT__` 換成實際路徑。
+/// Turn a fixture (hook stdin + relative seconds) into events; `__TRANSCRIPT__` is replaced with a real path.
 fn load_fixture(name: &str, transcript: Option<&str>) -> Vec<Event> {
     let mut text = std::fs::read_to_string(fixture_path(name)).unwrap();
     if let Some(t) = transcript {
@@ -36,7 +36,7 @@ fn load_fixture(name: &str, transcript: Option<&str>) -> Vec<Event> {
         .collect()
 }
 
-/// 套用前 n 個事件後的狀態。
+/// State after applying the first n events.
 fn state_after(events: &[Event], n: usize, now: u64) -> SessionState {
     let sessions = fold_sessions(&events[..n]);
     assert_eq!(sessions.len(), 1);
@@ -49,7 +49,7 @@ fn one(events: &[Event]) -> Session {
     s.remove(0)
 }
 
-// ───────────── 狀態轉換 ─────────────
+// ───────────── state transitions ─────────────
 
 #[test]
 fn claude_transitions_working_needs_input_idle() {
@@ -57,12 +57,12 @@ fn claude_transitions_working_needs_input_idle() {
     let now = |i: usize| ev[i - 1].ts_ms + 1000;
     assert_eq!(state_after(&ev, 1, now(1)), SessionState::Idle, "SessionStart → idle");
     assert_eq!(state_after(&ev, 2, now(2)), SessionState::Working, "prompt → working");
-    assert_eq!(state_after(&ev, 3, now(3)), SessionState::Working, "tool_done 維持 working");
+    assert_eq!(state_after(&ev, 3, now(3)), SessionState::Working, "tool_done stays working");
     assert_eq!(state_after(&ev, 4, now(4)), SessionState::NeedsInput, "PermissionRequest → needs_input");
-    assert_eq!(state_after(&ev, 5, now(5)), SessionState::NeedsInput, "Notification(permission_prompt) 仍是 needs_input");
-    assert_eq!(state_after(&ev, 6, now(6)), SessionState::Working, "核准後 PostToolUse → working");
+    assert_eq!(state_after(&ev, 5, now(5)), SessionState::NeedsInput, "Notification(permission_prompt) stays needs_input");
+    assert_eq!(state_after(&ev, 6, now(6)), SessionState::Working, "PostToolUse after approval → working");
     assert_eq!(state_after(&ev, 7, now(7)), SessionState::Idle, "Stop → idle");
-    assert_eq!(state_after(&ev, 8, now(8)), SessionState::Idle, "idle_prompt 維持 idle");
+    assert_eq!(state_after(&ev, 8, now(8)), SessionState::Idle, "idle_prompt stays idle");
 
     let s = one(&ev);
     assert_eq!(s.next_step.as_deref(), Some("補一個 e2e 測試"));
@@ -80,7 +80,7 @@ fn claude_blocked_reason_uses_description() {
 #[test]
 fn codex_needs_input_comes_from_permission_request() {
     let ev = load_fixture("codex_basic.jsonl", None);
-    // Codex 沒有 Notification 事件：fixture 裡也沒有，needs_input 只能來自 PermissionRequest
+    // Codex has no Notification event: the fixture has none either, so needs_input can only come from PermissionRequest
     assert!(ev.iter().all(|e| e.event != "Notification"));
     let now = |i: usize| ev[i - 1].ts_ms + 1000;
     assert_eq!(state_after(&ev, 2, now(2)), SessionState::Working);
@@ -103,11 +103,11 @@ fn session_end_done_vs_half_done() {
     let ev = load_fixture("codex_basic.jsonl", None);
     let s = one(&ev);
     assert!(s.ended);
-    // 最後一輪被中斷前問了問題 → 做到一半 → 顯示 idle（不是 completed）
+    // Last turn asked a question before being interrupted → half-done → shown as idle (not completed)
     let st = effective_state(&s, ev.last().unwrap().ts_ms + 1000, &StateConfig::default(), &|_| false);
     assert_eq!(st, SessionState::Idle);
 
-    // 乾淨結束：Stop 帶 NEXT: done → completed
+    // Clean end: Stop with NEXT: done → completed
     let mut clean = load_fixture("claude_basic.jsonl", None);
     clean.truncate(7);
     clean[6].detail.last_message = Some("全部完成。\nNEXT: done".into());
@@ -119,7 +119,7 @@ fn session_end_done_vs_half_done() {
     let s = one(&clean);
     assert_eq!(effective_state(&s, T0 + 10 * MIN, &StateConfig::default(), &|_| false), SessionState::Completed);
 
-    // 在 working 中途結束 → 做到一半
+    // Ended while still working → half-done
     let mut mid = load_fixture("claude_basic.jsonl", None);
     mid.truncate(3);
     let mut end = mid[0].clone();
@@ -145,19 +145,19 @@ fn stop_failure_goes_idle_with_error() {
     assert_eq!(s.last_error.as_deref(), Some("rate_limit"));
 }
 
-// ───────────── Claude Esc 中斷：沒有 Stop ─────────────
+// ───────────── Claude Esc interrupt: no Stop ─────────────
 
 #[test]
 fn claude_esc_interrupt_goes_stale_without_transcript() {
     let ev = load_fixture("claude_esc_interrupt.jsonl", Some("/nonexistent/transcript.jsonl"));
-    assert!(ev.iter().all(|e| e.event != "Stop"), "Esc 中斷沒有 Stop 事件");
+    assert!(ev.iter().all(|e| e.event != "Stop"), "Esc interrupt has no Stop event");
     let s = one(&ev);
     let last = s.last_event_ms;
     let cfg = StateConfig::default();
     let probe = claude_transcript_shows_interrupt;
     assert_eq!(effective_state(&s, last + 30_000, &cfg, &probe), SessionState::Working);
     assert_eq!(effective_state(&s, last + 5 * MIN, &cfg, &probe), SessionState::Working);
-    assert_eq!(effective_state(&s, last + 11 * MIN, &cfg, &probe), SessionState::Stale, "10 分鐘沒事件 → stale");
+    assert_eq!(effective_state(&s, last + 11 * MIN, &cfg, &probe), SessionState::Stale, "no events for 10 minutes → stale");
 }
 
 #[test]
@@ -167,9 +167,9 @@ fn claude_esc_interrupt_detected_from_transcript_tail() {
     let s = one(&ev);
     let cfg = StateConfig::default();
     let probe = claude_transcript_shows_interrupt;
-    // 90 秒內不看 transcript
+    // Do not inspect the transcript within 90 seconds
     assert_eq!(effective_state(&s, s.last_event_ms + 30_000, &cfg, &probe), SessionState::Working);
-    // 超過 90 秒，transcript 尾端是中斷記號 → idle
+    // After 90 seconds, an interrupt marker at the transcript tail → idle
     assert_eq!(effective_state(&s, s.last_event_ms + 2 * MIN, &cfg, &probe), SessionState::Idle);
 
     let running = fixture_path("claude_transcript_running.jsonl");
@@ -187,13 +187,13 @@ fn needs_input_also_goes_stale() {
 
 #[test]
 fn late_async_tool_done_does_not_reopen_idle_turn() {
-    // async hook 的 PostToolUse 晚於 Stop 寫入，但時間戳較早 → 依 ts 排序後仍是 idle
+    // An async PostToolUse is written after Stop but has an earlier timestamp → still idle after sorting by ts
     let ev = load_fixture("claude_basic.jsonl", None);
     let mut shuffled: Vec<Event> = ev[..7].to_vec();
     let late = shuffled.remove(5); // PostToolUse(at 50)
     shuffled.push(late);
     assert_eq!(one(&shuffled).raw_state, SessionState::Idle);
-    // 真的比 Stop 晚的 tool_done 也不會把 idle 拉回 working
+    // A tool_done that is genuinely later than Stop also does not pull idle back to working
     let mut after = ev[..7].to_vec();
     let mut td = ev[5].clone();
     td.ts_ms = ev[6].ts_ms + 500;
@@ -201,7 +201,7 @@ fn late_async_tool_done_does_not_reopen_idle_turn() {
     assert_eq!(one(&after).raw_state, SessionState::Idle);
 }
 
-// ───────────── 讀取：壞行跳過 ─────────────
+// ───────────── reading: skip bad lines ─────────────
 
 #[test]
 fn bad_lines_are_skipped_and_counted() {
@@ -212,7 +212,7 @@ fn bad_lines_are_skipped_and_counted() {
     assert_eq!(sessions.len(), 2);
     let good = sessions.iter().find(|s| s.session_id == "good-1").unwrap();
     assert_eq!(good.raw_state, SessionState::Working);
-    // 未來版本（v99）的事件照樣處理已知欄位
+    // A future-version (v99) event is still processed for known fields
     assert!(sessions.iter().any(|s| s.session_id == "future-1"));
 }
 
@@ -231,11 +231,11 @@ fn tailer_handles_partial_lines_and_truncation() {
     let l0 = to_line(&ev[0]);
     let l1 = to_line(&ev[1]);
     let mut t = Tailer::new(&p);
-    assert!(t.poll().unwrap().is_empty(), "檔案不存在 → 空");
+    assert!(t.poll().unwrap().is_empty(), "missing file → empty");
 
     let mut f = std::fs::OpenOptions::new().create(true).append(true).open(&p).unwrap();
     f.write_all(l0.as_bytes()).unwrap();
-    f.write_all(&l1.as_bytes()[..10]).unwrap(); // 半行
+    f.write_all(&l1.as_bytes()[..10]).unwrap(); // partial line
     assert_eq!(t.poll().unwrap().len(), 1);
     f.write_all(&l1.as_bytes()[10..]).unwrap();
     f.write_all(b"garbage line\n").unwrap();
@@ -244,7 +244,7 @@ fn tailer_handles_partial_lines_and_truncation() {
     assert_eq!(got[0].event, "UserPromptSubmit");
     assert_eq!(t.bad_lines(), 1);
 
-    // 輪替／截斷：檔案變短 → 從頭讀
+    // Rotation / truncation: the file shrank → reread from the start
     std::fs::write(&p, to_line(&ev[6])).unwrap();
     let got = t.poll().unwrap();
     assert_eq!(got.len(), 1);
@@ -258,7 +258,7 @@ fn parse_events_counts_non_objects() {
     assert_eq!(out.bad_lines, 3);
 }
 
-// ───────────── 任務：claim、branch 分組、未指派、通知 ─────────────
+// ───────────── tasks: claim, branch grouping, unassigned, notifications ─────────────
 
 fn op(kind: TaskOpKind, ts: u64, task: Option<&str>, session: Option<&str>, text: Option<&str>) -> TaskOp {
     let mut o = TaskOp::new(kind, ts);
@@ -268,7 +268,7 @@ fn op(kind: TaskOpKind, ts: u64, task: Option<&str>, session: Option<&str>, text
     o
 }
 
-/// 兩個 repo、三個 worktree：
+/// Two repos, three worktrees:
 /// /work/app（main）、/work/app-login（feature/login）、/work/api（feature/ratelimit）
 fn git() -> StaticGitResolver {
     StaticGitResolver::default()
@@ -303,7 +303,7 @@ fn branch_grouping_and_claim_override() {
     let ops = vec![
         create,
         op(TaskOpKind::Create, T0 + 1, Some("AB-2"), None, Some("rate limit")),
-        // s3 在 feature/login，但明確 claim AB-2 → 覆蓋 branch 規則
+        // s3 is on feature/login but explicitly claims AB-2 → overrides the branch rule
         op(TaskOpKind::Claim, T0 + 2, Some("AB-2"), Some("claude:s3"), None),
     ];
     let ledger = fold_tasks(&ops);
@@ -311,14 +311,14 @@ fn branch_grouping_and_claim_override() {
         ev_at("claude", "s1", "/work/app-login", "UserPromptSubmit", T0 + 10),
         ev_at("codex", "s2", "/work/app-login", "UserPromptSubmit", T0 + 20),
         ev_at("claude", "s3", "/work/app-login", "UserPromptSubmit", T0 + 30),
-        ev_at("claude", "s4", "/work/app", "UserPromptSubmit", T0 + 40), // main：不自動綁
-        ev_at("codex", "s5", "/tmp/scratch", "UserPromptSubmit", T0 + 50), // 不是 git
+        ev_at("claude", "s4", "/work/app", "UserPromptSubmit", T0 + 40), // main: not auto-bound
+        ev_at("codex", "s5", "/tmp/scratch", "UserPromptSubmit", T0 + 50), // not a git repo
     ];
     let snap = build_board(&fold_sessions(&events), &ledger, &git(), T0 + 60, &StateConfig::default(), &|_| false);
 
     let ab1 = snap.task("AB-1").unwrap();
     let keys: Vec<&str> = ab1.sessions.iter().map(|s| s.key.as_str()).collect();
-    assert_eq!(keys, vec!["codex:s2", "claude:s1"], "同 branch 的 Claude 與 Codex session 歸到同一任務");
+    assert_eq!(keys, vec!["codex:s2", "claude:s1"], "Claude and Codex sessions on the same branch belong to the same task");
     assert!(ab1.sessions.iter().all(|s| s.assignment == Assignment::Branch));
 
     let ab2 = snap.task("AB-2").unwrap();
@@ -347,18 +347,18 @@ fn claim_on_feature_branch_binds_later_sessions() {
     assert_eq!(ledger.claims.get("claude:s1").map(String::as_str), Some("AB-1"));
     assert_eq!(ledger.tasks[0].bindings.len(), 1);
 
-    // 之後在同 branch 開的 Codex session 自動歸到 AB-1
+    // A later Codex session on the same branch is auto-assigned to AB-1
     let events = vec![ev_at("codex", "later", "/work/app-login", "SessionStart", T0 + 100)];
     let snap = build_board(&fold_sessions(&events), &ledger, &git(), T0 + 200, &StateConfig::default(), &|_| false);
     assert_eq!(snap.task("AB-1").unwrap().sessions[0].key, "codex:later");
 
-    // main 上的 claim 不綁 branch
+    // A claim on main does not bind the branch
     let main = GitInfo { repo_id: "/work/app/.git".into(), worktree: "/work/app".into(), branch: Some("main".into()) };
     let id2 = board.claim("claude:s9", ClaimTarget::New("main 上的小修".into()), Some(&main), T0 + 2).unwrap();
     assert_eq!(id2, "AB-2");
     assert!(board.store().load().unwrap().get("AB-2").unwrap().bindings.is_empty());
 
-    // 不存在的任務 → 錯誤，不會偷偷建立
+    // Unknown task → error, never created silently
     assert!(board.claim("claude:s1", ClaimTarget::Existing("AB-99".into()), None, T0 + 3).is_err());
 }
 
@@ -372,7 +372,7 @@ fn done_task_releases_branch_binding() {
     assert_eq!(ledger.tasks[0].status, TaskStatus::Done);
     let events = vec![ev_at("codex", "n1", "/work/api", "SessionStart", T0 + 10)];
     let snap = build_board(&fold_sessions(&events), &ledger, &git(), T0 + 20, &StateConfig::default(), &|_| false);
-    assert_eq!(snap.unassigned.len(), 1, "任務完成後，同 branch 的新 session 回到未指派");
+    assert_eq!(snap.unassigned.len(), 1, "after the task is done, a new session on the same branch goes back to unassigned");
 }
 
 #[test]
@@ -397,7 +397,7 @@ fn unassigned_sessions_never_notify() {
 
     let stray = after.unassigned.iter().find(|s| s.key == "claude:stray").unwrap();
     assert_eq!(stray.state, SessionState::NeedsInput);
-    assert!(!stray.notifiable, "未指派的 session 即使 needs_input 也不通知");
+    assert!(!stray.notifiable, "an unassigned session does not notify even when it needs_input");
 
     let fresh = new_notifications(Some(&before), &after);
     assert_eq!(fresh.len(), 1);
@@ -405,7 +405,7 @@ fn unassigned_sessions_never_notify() {
     assert_eq!(fresh[0].session_key.as_deref(), Some("codex:mine"));
     assert_eq!(after.task("AB-1").unwrap().rollup, TaskRollup::NeedsYou);
 
-    // 同一個狀態再算一次 → 不重複通知
+    // Recompute the same state → no duplicate notifications
     assert!(new_notifications(Some(&after), &after).is_empty());
 }
 
@@ -473,20 +473,20 @@ fn task_ids_are_sequential_under_lock() {
     let mut ids: Vec<String> = handles.into_iter().map(|h| h.join().unwrap()).collect();
     ids.sort();
     ids.dedup();
-    assert_eq!(ids.len(), 8, "並行建立不會撞號");
+    assert_eq!(ids.len(), 8, "parallel creates do not collide on ids");
 }
 
 #[test]
 fn claude_notification_alone_triggers_needs_input() {
     let ev = load_fixture("claude_basic.jsonl", None);
-    // 只有 prompt + Notification(permission_prompt)，沒有 PermissionRequest
+    // Only a prompt + Notification(permission_prompt); no PermissionRequest
     let events = vec![ev[1].clone(), ev[4].clone()];
     assert_eq!(events[1].event, "Notification");
     let s = one(&events);
     assert_eq!(s.raw_state, SessionState::NeedsInput);
     let r = s.blocked_reason.clone().unwrap_or_default();
     assert!(r.starts_with("permission_prompt"), "{r}");
-    // idle_prompt 讓漏掉 Stop 的 working 轉 idle
+    // idle_prompt turns a working session that missed Stop into idle
     let events = vec![ev[1].clone(), ev[7].clone()];
     assert_eq!(one(&events).raw_state, SessionState::Idle);
 }

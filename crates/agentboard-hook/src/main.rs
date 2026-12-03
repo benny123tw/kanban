@@ -1,14 +1,14 @@
-//! agentboard-hook：Claude Code／Codex 的 hook shim（DESIGN §4）。
+//! agentboard-hook: hook shim for Claude Code / Codex (DESIGN §4).
 //!
-//! 保證：
-//! - 一開始就印出 `{}` 並 flush，之後不管發生什麼（panic、逾時、寫檔失敗）stdout 都是合法 JSON。
-//!   ✅ Codex `Stop`／`Interrupt` 要求 exit 0 時 stdout 是 JSON。
-//! - 800ms watchdog，永遠 exit 0。
-//! - `AGENTBOARD_INTERNAL` 有設就什麼都不記（防摘要程序遞迴）。
-//! - 資料目錄：`AGENTBOARD_HOME` 優先，否則平台預設（見 agentboard_core::paths）。
-//! - 只寫一行（單次 write + O_APPEND，≤ 8KB），新檔權限 0600。
+//! Guarantees:
+//! - Print `{}` and flush immediately, so stdout is valid JSON no matter what happens later (panic, timeout, write failure).
+//!   ✅ Codex `Stop` / `Interrupt` require JSON on stdout when exiting 0.
+//! - 800ms watchdog; always exit 0.
+//! - If `AGENTBOARD_INTERNAL` is set, record nothing (prevents a summarizer loop).
+//! - Data dir: `AGENTBOARD_HOME` wins, otherwise the platform default (see agentboard_core::paths).
+//! - Write exactly one line (a single write + O_APPEND, ≤ 8KB); new files are mode 0600.
 //!
-//! 用法：`agentboard-hook --agent claude|codex`
+//! Usage: `agentboard-hook --agent claude|codex`
 
 use agentboard_core::schema::{normalize, to_line, EnvInfo, NormalizeOptions};
 use agentboard_core::{now_ms, paths};
@@ -20,7 +20,7 @@ const WATCHDOG_MS: u64 = 800;
 const MAX_STDIN: u64 = 1 << 20;
 
 fn main() {
-    // 1) 先輸出合法 JSON
+    // 1) Emit valid JSON first
     {
         let mut out = std::io::stdout().lock();
         let _ = out.write_all(b"{}\n");
@@ -35,7 +35,7 @@ fn main() {
         std::thread::sleep(Duration::from_millis(ms));
         std::process::exit(0);
     });
-    // 3) 主要工作；panic 也吞掉（release 是 panic=abort，exit code 會非 0，所以主邏輯不使用 unwrap）
+    // 3) Main work; swallow panics (release used to be panic=abort, which would exit non-zero, so the body avoids unwrap)
     let _ = std::panic::catch_unwind(run);
     std::process::exit(0);
 }
@@ -75,13 +75,13 @@ fn run() {
     let dir = paths::data_dir();
     if std::fs::create_dir_all(&dir).is_ok() {
         if let Ok(mut f) = agentboard_core::task::open_append(&dir.join(paths::EVENTS_FILE)) {
-            let _ = f.write_all(to_line(&ev).as_bytes()); // 單次 write
+            let _ = f.write_all(to_line(&ev).as_bytes()); // single write
         }
     }
 
-    // Claude：SessionStart 時把 session 鍵寫進 CLAUDE_ENV_FILE，之後 agent 跑的
-    // `agentboard` 指令就知道自己是哪個 session（✅ 文件：SessionStart hook 可寫此檔；
-    // ⚠️ 未實測，且 async hook 可能來不及，README 建議 SessionStart 用同步）。
+    // Claude: on SessionStart, append the session key to CLAUDE_ENV_FILE so later
+    // `agentboard` commands know which session they are (✅ docs: SessionStart hooks may write this file;
+    // ⚠️ unverified, and an async hook may be too late; the README recommends a synchronous SessionStart).
     if ev.event == "SessionStart" && ev.agent == "claude" && !ev.session_id.is_empty() {
         if let Some(p) = std::env::var_os("CLAUDE_ENV_FILE").filter(|p| !p.is_empty()) {
             if ev.session_id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_') {

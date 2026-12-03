@@ -1,15 +1,15 @@
-//! 錯誤型別：只用字串欄位，之後好映射成 UniFFI 的 error enum。
+//! Error type: string fields only, so it maps cleanly onto a UniFFI error enum later.
 
 use std::fmt;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum BoardError {
     Io(String),
-    /// 找不到任務或 session
+    /// Task or session not found
     NotFound(String),
-    /// 輸入不合法
+    /// Invalid input
     Invalid(String),
-    /// 由 cwd 推不出唯一的 session；附候選清單
+    /// cwd does not resolve to a unique session; includes candidates
     Ambiguous { message: String, candidates: Vec<String> },
 }
 

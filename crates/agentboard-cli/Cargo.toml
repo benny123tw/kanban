@@ -1,6 +1,6 @@
 [package]
 name = "agentboard-cli"
-description = "AgentBoard CLI：給 agent 與人用的 list / claim / note / block / done"
+description = "AgentBoard CLI for agents and humans: list, claim, note, block, done"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

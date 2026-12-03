@@ -1,44 +1,44 @@
-# M0：在你自己的 Mac 上驗證 hooks
+# M0: verify hooks on your own Mac
 
-這個資料夾給你**自己**在 Mac 上跑。我（Grok Bot）只在 Linux box 上用假資料測過 shim 本身，**沒有在任何機器上安裝過 hook，也沒有跑過真的 Claude Code 或 Codex**。
+This folder is for **you** to run on a Mac. I (Grok Bot) only tested the shim itself on a Linux box with fake data. **No hook was installed on any machine, and no real Claude Code or Codex session was run.**
 
-目標：花 1–2 小時，用真實 session 確認 DESIGN §3 的事件與欄位，特別是下面「觀察清單」那幾項。M1 的 Rust shim 與狀態機都建立在這些假設上。
+Goal: spend 1–2 hours with real sessions confirming the events and fields in DESIGN §3, especially the items on the observation checklist below. The M1 Rust shim and state machine are built on these assumptions.
 
-## 檔案
+## Files
 
-| 檔案 | 用途 |
+| File | Purpose |
 |---|---|
-| `agentboard-m0-shim.sh` | POSIX shell shim：把 hook 的原始 stdin 加上時間戳，附加一行到 `$AGENTBOARD_HOME/raw-events.jsonl`；永遠 exit 0、stdout 印 `{}` |
+| `agentboard-m0-shim.sh` | POSIX shell shim: appends the hook's raw stdin plus a timestamp as one line to `$AGENTBOARD_HOME/raw-events.jsonl`; always exits 0 and prints `{}` on stdout |
 
-每一行長這樣（`raw` 是 agent 送來的 JSON，原封不動）：
+Each line looks like this (`raw` is the JSON the agent sent, unchanged):
 
 ```json
 {"ts":"2026-12-03T09:19:38Z","epoch":1796289578,"agent":"claude","pid":250726,"env_names":"CLAUDE_ENV_FILE CLAUDE_PROJECT_DIR ","raw":{"session_id":"…","hook_event_name":"PermissionRequest", …}}
 ```
 
-- `env_names`：hook 程序看得到的環境變數**名稱**（只列 `CLAUDE*`、`CODEX*`、`AGENTBOARD*`、`TMUX_PANE`、`TERM_PROGRAM`），不記值。
-- stdin 不是合法 JSON 時，那一行也會壞掉（M0 刻意不處理，Rust 核心讀檔時會跳過壞行）。用下面的 `jq -R 'fromjson?'` 讀就不會卡住。
-- `AGENTBOARD_INTERNAL` 有設時不記錄。
-- ⚠️ 它會記下完整的 prompt 與工具輸入（包含 `tool_input`），只在你自己的機器上，驗證完請刪掉 `raw-events.jsonl`。Rust shim（M1）會截斷並且不存 `tool_input`。
+- `env_names`: **names** of environment variables the hook process can see (only `CLAUDE*`, `CODEX*`, `AGENTBOARD*`, `TMUX_PANE`, `TERM_PROGRAM`). Values are not stored.
+- If stdin is not valid JSON, that line is also broken (M0 deliberately does not try to fix it; the Rust core skips bad lines when reading). Use `jq -R 'fromjson?'` below so it does not stall.
+- Nothing is recorded when `AGENTBOARD_INTERNAL` is set.
+- ⚠️ It stores full prompts and tool input (including `tool_input`). This is only for your machine; delete `raw-events.jsonl` when you are done verifying. The M1 Rust shim truncates and does not store `tool_input`.
 
-## 1. 安裝 shim（你自己執行）
+## 1. Install the shim (you run this)
 
 ```sh
 mkdir -p ~/.agentboard/bin
 cp agentboard-m0-shim.sh ~/.agentboard/bin/
 chmod +x ~/.agentboard/bin/agentboard-m0-shim.sh
 
-# 先自己試一次，不碰真實資料夾
+# Try it once yourself, without touching the real data dir
 echo '{"session_id":"t","hook_event_name":"Stop","cwd":"/tmp"}' \
   | AGENTBOARD_HOME=/tmp/ab-m0 ~/.agentboard/bin/agentboard-m0-shim.sh claude
 cat /tmp/ab-m0/raw-events.jsonl
 ```
 
-預設寫到 `~/Library/Application Support/AgentBoard/raw-events.jsonl`。
+By default it writes to `~/Library/Application Support/AgentBoard/raw-events.jsonl`.
 
-## 2. Claude Code：`~/.claude/settings.json`
+## 2. Claude Code: `~/.claude/settings.json`
 
-把 `hooks` 合併進現有設定（已經有 `hooks` 的話，逐個事件加進去，不要整段覆蓋）。M0 刻意全部用**同步**（不加 `async`），這樣事件順序就是真實順序；shell shim 很快，不會拖慢。
+Merge `hooks` into your existing settings (if you already have `hooks`, add each event; do not overwrite the whole file). M0 is deliberately **synchronous** (no `async`) so event order is the real order. The shell shim is fast and should not slow things down.
 
 ```json
 {
@@ -57,11 +57,11 @@ cat /tmp/ab-m0/raw-events.jsonl
 }
 ```
 
-裝完在 Claude Code 裡打 `/hooks` 確認每個事件都有出現。（`PreToolUse` 只在 M0 用來對照 `PermissionRequest` 的時機，M1 不需要。）
+After installing, type `/hooks` in Claude Code and confirm every event is listed. (`PreToolUse` is only in M0 so we can compare timing against `PermissionRequest`; M1 does not need it.)
 
-## 3. Codex：`~/.codex/hooks.json`
+## 3. Codex: `~/.codex/hooks.json`
 
-如果你有設 `CODEX_HOME`，檔案在 `$CODEX_HOME/hooks.json`。不要同時在 `config.toml` 的 `[hooks]` 再寫一份（Codex 會兩份都跑並警告）。
+If you set `CODEX_HOME`, the file is `$CODEX_HOME/hooks.json`. Do not also declare hooks under `[hooks]` in `config.toml` (Codex will run both and warn).
 
 ```json
 {
@@ -79,53 +79,53 @@ cat /tmp/ab-m0/raw-events.jsonl
 }
 ```
 
-**信任步驟（一定要做）：** 非託管的 hook 要先審核才會跑（✅ 官方文件）。啟動 `codex` 後如果看到「hooks 需要審核」的警告，打 `/hooks`，逐一檢視並信任。Codex 是對「hook 定義」記 hash，**之後改了上面的 JSON 就要重新信任**，沒信任的會被跳過（不會報錯，只是不記）。`Interrupt` 與 `SessionEnd` 的 timeout 上限是 3 秒。
+**Trust step (required):** non-managed hooks must be reviewed before they run (✅ official docs). After starting `codex`, if you see a warning that hooks need review, type `/hooks`, inspect each one, and trust it. Codex hashes the hook **definition**. **If you later change the JSON above, you must re-trust**; untrusted hooks are skipped (no error, they just do not record). Timeout for `Interrupt` and `SessionEnd` is capped at 3 seconds.
 
-## 4. 看 log
+## 4. Reading the log
 
 ```sh
 LOG="$HOME/Library/Application Support/AgentBoard/raw-events.jsonl"
-# 即時看：時間、agent、事件、session、通知類型、工具
+# Live view: time, agent, event, session, notification type, tool
 tail -f "$LOG" | jq -R -c 'fromjson? | [.ts, .agent, .raw.hook_event_name, (.raw.session_id // "" | .[0:8]), .raw.notification_type, .raw.tool_name] '
-# 看某一種事件的完整欄位
+# List fields for one event type
 jq -R -c 'fromjson? | select(.raw.hook_event_name=="PermissionRequest") | .raw | keys' "$LOG"
 ```
 
-秒級時間戳不夠細時，用行的先後順序判斷（同步 hook 下就是發生順序）。
+When the timestamp is only second-resolution, use line order (with synchronous hooks, that is occurrence order).
 
-## 5. 觀察清單（請把結果貼回來）
+## 5. Observation checklist (please paste the results back)
 
-每項跑一次就好。打勾或寫下你看到的實際值。
+Run each item once. Tick it off or write down the values you actually saw.
 
 **Claude Code**
 
-- [ ] **PermissionRequest 時機**：叫它跑一個需要核准的 Bash 指令，等 10 秒再按核准。看 `PermissionRequest` 是不是在對話框出現時就記錄、`Notification(permission_prompt)` 是不是晚約 6 秒。核准後下一行是不是 `PostToolUse`？**拒絕**的話接下來是什麼事件？
-- [ ] **自動核准的工具**（已在允許清單）會不會觸發 `PermissionRequest`？（預期不會）
-- [ ] **Esc 中斷**：在工具執行中按 Esc。確認**沒有** `Stop`。然後 `tail -3` 該 session 的 `transcript_path`，看最後是不是 `[Request interrupted by user…]` 的 user 訊息。另外在**權限對話框**按 Esc，看接下來記到什麼。
-- [ ] **idle_prompt**：一輪結束後放著不動，約 60 秒後有沒有 `Notification(idle_prompt)`？
-- [ ] **SessionEnd 預算**：分別用 `/exit`、Ctrl-D、`/clear` 結束，每種都有 `SessionEnd` 嗎？`reason` 是什麼？
-- [ ] **resume**：`claude --resume <id>` 後的 `SessionStart`，`source` 是 `resume` 嗎？`session_id` 跟原本**一樣還是新的**？
-- [ ] **CLAUDE_ENV_FILE**：`SessionStart` 那行的 `env_names` 有沒有 `CLAUDE_ENV_FILE`？（M1 的 Rust shim 靠它把 session id 傳給 `agentboard` CLI）
-- [ ] **Subagent**：叫它開一個 subagent（Task），subagent 裡的工具事件 `session_id` 跟主 session 一樣嗎？
+- [ ] **PermissionRequest timing:** Ask it to run a Bash command that needs approval, wait 10 seconds, then approve. Does `PermissionRequest` get recorded when the dialog appears, and is `Notification(permission_prompt)` about 6 seconds later? After approval, is the next line a `PostToolUse`? If you **deny**, what event comes next?
+- [ ] **Auto-approved tools** (already on the allow list): do they still fire `PermissionRequest`? (Expected: no.)
+- [ ] **Esc interrupt:** Press Esc while a tool is running. Confirm there is **no** `Stop`. Then `tail -3` that session's `transcript_path` and check whether the last message is a user message `[Request interrupted by user…]`. Also press Esc on a **permission dialog** and note what is recorded next.
+- [ ] **idle_prompt:** After a turn ends, leave it alone. Does `Notification(idle_prompt)` appear after about 60 seconds?
+- [ ] **SessionEnd budget:** End with `/exit`, Ctrl-D, and `/clear` separately. Does each produce a `SessionEnd`? What is `reason`?
+- [ ] **resume:** After `claude --resume <id>`, is `SessionStart.source` `resume`? Is `session_id` the **same as before, or new**?
+- [ ] **CLAUDE_ENV_FILE:** Does the `SessionStart` line's `env_names` include `CLAUDE_ENV_FILE`? (The M1 Rust shim uses this to pass the session id to the `agentboard` CLI.)
+- [ ] **Subagent:** Ask it to start a subagent (Task). Do tool events inside the subagent share the parent `session_id`?
 
 **Codex**
 
-- [ ] **信任流程**：第一次啟動有沒有提示？`/hooks` 信任後才開始記錄嗎？**只改 shim 檔案內容、不改 hooks.json**，還需要重新信任嗎？（DESIGN 推論不用，⚠️ 沒實測）
-- [ ] **PermissionRequest**：需要核准的指令（例如需要網路或寫 sandbox 外）有觸發嗎？欄位有 `turn_id`、`tool_input.description` 嗎？
-- [ ] **Interrupt**：回合進行中按 Esc，有沒有 `Interrupt`？之後還有 `Stop` 嗎？
-- [ ] **SessionEnd**：`/exit` 與 Ctrl-C 各有沒有 `SessionEnd`？`reason` 是不是 `other`？
-- [ ] **transcript_path**：是 `null` 還是路徑？
+- [ ] **Trust flow:** Is there a prompt on first launch? Do records start only after you trust in `/hooks`? If you **change only the shim file, not hooks.json**, do you have to re-trust? (DESIGN infers no; ⚠️ unverified.)
+- [ ] **PermissionRequest:** Does a command that needs approval (e.g. network, or writing outside the sandbox) fire it? Are `turn_id` and `tool_input.description` present?
+- [ ] **Interrupt:** Press Esc during a turn. Is there an `Interrupt`? Is there a `Stop` after that?
+- [ ] **SessionEnd:** Do `/exit` and Ctrl-C each produce a `SessionEnd`? Is `reason` always `other`?
+- [ ] **transcript_path:** `null`, or a path?
 
-**兩邊共同**
+**Both**
 
-- [ ] **欄位名比對**：各挑一個 `Stop`、`PermissionRequest`、`UserPromptSubmit`，用上面的 `keys` 指令列出欄位，貼給我。特別看 Claude 有沒有 `prompt_id`、Codex 有沒有 `model`／`permission_mode`。
-- [ ] **環境變數**：`env_names` 有沒有 `TMUX_PANE`、`TERM_PROGRAM`？有沒有任何 `CODEX_*` 變數？
-- [ ] **agent 執行指令時的環境**（給 CLI 用，很重要）：在兩邊各叫 agent 執行 `env | cut -d= -f1 | grep -iE 'claude|codex|agentboard'`，貼結果。我要知道 agent 跑的 shell 裡有沒有能辨識 session 的變數（Codex 目前完全沒查到）。
-- [ ] **桌面版**：如果你們也用 Claude／Codex 的桌面 app 或 IDE 外掛，在那邊開一個 session，hooks 有沒有觸發？
+- [ ] **Field-name comparison:** Pick one `Stop`, one `PermissionRequest`, and one `UserPromptSubmit` from each, list the fields with the `keys` command above, and paste them. Especially: does Claude have `prompt_id`? Does Codex have `model` / `permission_mode`?
+- [ ] **Environment variables:** Do `env_names` include `TMUX_PANE` or `TERM_PROGRAM`? Any `CODEX_*` variables?
+- [ ] **Environment when the agent runs a command** (important for the CLI): on both sides, ask the agent to run `env | cut -d= -f1 | grep -iE 'claude|codex|agentboard'` and paste the result. I need to know whether the agent's shell has a variable that identifies the session (nothing of the kind has been found for Codex so far).
+- [ ] **Desktop apps:** If you also use the Claude or Codex desktop app or IDE extension, open a session there. Do the hooks fire?
 
-## 6. 移除
+## 6. Removal
 
-把上面加進 `~/.claude/settings.json` 和 `~/.codex/hooks.json` 的項目刪掉，然後：
+Delete the entries you added to `~/.claude/settings.json` and `~/.codex/hooks.json`, then:
 
 ```sh
 rm ~/.agentboard/bin/agentboard-m0-shim.sh

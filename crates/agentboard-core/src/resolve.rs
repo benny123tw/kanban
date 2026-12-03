@@ -1,8 +1,8 @@
-//! CLI 的「我是哪個 session」解析。順序：
-//! 1. `--session`（完整鍵 `claude:<id>`、session id、或唯一前綴）
-//! 2. 環境變數 `AGENTBOARD_SESSION`（Claude：shim 在 SessionStart 寫進 `CLAUDE_ENV_FILE`，⚠️ 未實測）
-//! 3. cwd：同一個 git worktree（沒有 git 就同目錄或子目錄）裡、還沒結束的 session；
-//!    優先 working／needs_input（agent 正在執行 CLI，所以它一定在 working）
+//! Resolve "which session am I" for the CLI, in this order:
+//! 1. `--session` (full key `claude:<id>`, a session id, or a unique prefix)
+//! 2. Env `AGENTBOARD_SESSION` (Claude: the shim writes this into `CLAUDE_ENV_FILE` on SessionStart; ⚠️ unverified)
+//! 3. cwd: unfinished sessions in the same git worktree (or the same directory / a subdirectory if there is no git);
+//!    prefer working / needs_input (an agent running the CLI is necessarily working)
 
 use crate::board::{BoardSnapshot, SessionView};
 use crate::error::BoardError;
@@ -22,7 +22,7 @@ pub enum ResolvedVia {
 pub struct ResolvedSession {
     pub key: String,
     pub via: ResolvedVia,
-    /// log 裡有沒有這個 session（hook 還沒裝時可能沒有）
+    /// Whether this session appears in the log (it may not, if the hook is not installed yet)
     pub view: Option<SessionView>,
 }
 
@@ -49,7 +49,7 @@ fn explicit(snap: &BoardSnapshot, raw: &str, via: ResolvedVia) -> Result<Resolve
     if let Some(v) = lookup(snap, raw)? {
         return Ok(ResolvedSession { key: v.key.clone(), via, view: Some(v) });
     }
-    // log 裡沒有：只接受完整格式 agent:id
+    // Not in the log: only a full agent:id is accepted
     match raw.split_once(':') {
         Some((a, id)) if !a.is_empty() && !id.is_empty() => Ok(ResolvedSession {
             key: crate::schema::session_key(a, id),

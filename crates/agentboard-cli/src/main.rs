@@ -1,8 +1,8 @@
-//! `agentboard`：給 agent 與人用的 CLI。
+//! `agentboard`: CLI for agents and humans.
 //!
-//! agent 用：claim／note／block／unblock／done／release／whoami
-//! 人用：list／show／new／reopen（以及加 `--task` 的 note／block／done）
-//! 所有指令都支援 `--json`。資料目錄：`AGENTBOARD_HOME` 或平台預設。
+//! For agents: claim / note / block / unblock / done / release / whoami
+//! For humans: list / show / new / reopen (and note / block / done with `--task`)
+//! Every command accepts `--json`. Data dir: `AGENTBOARD_HOME` or the platform default.
 
 use agentboard_core::resolve::{resolve_session, ResolvedSession, ResolvedVia, SESSION_ENV};
 use agentboard_core::{
@@ -314,7 +314,7 @@ fn cmd_show(ctx: &Ctx, a: &Args) -> Result<(), BoardError> {
     Ok(())
 }
 
-// ───────────── 寫入指令 ─────────────
+// ───────────── write commands ─────────────
 
 fn cmd_new(ctx: &Ctx, a: &Args) -> Result<(), BoardError> {
     let title = text_arg(a, "任務標題")?;
@@ -339,7 +339,7 @@ fn cmd_claim(ctx: &Ctx, a: &Args) -> Result<(), BoardError> {
     };
     let snap = ctx.snapshot()?;
     let who = ctx.resolve(&snap, a.session.as_deref())?;
-    // 綁 branch：優先用 session 自己的 worktree，否則用 CLI 的 cwd
+    // Bind the branch: prefer the session's own worktree, otherwise the CLI cwd
     let git = who
         .view
         .as_ref()
@@ -384,7 +384,7 @@ fn cmd_task_op(ctx: &Ctx, a: &Args, kind: TaskOpKind) -> Result<(), BoardError> 
     let snap = ctx.snapshot()?;
     let (task_id, session_key, by) = match &a.task {
         Some(t) => {
-            // 人從終端機下指令；有解析到 session 就順便記下
+            // Issued from a human terminal; record the session if one can be resolved
             let who = ctx.resolve(&snap, a.session.as_deref()).ok();
             let by = if who.is_some() { "agent" } else { "user" };
             (t.clone(), who.map(|w| w.key), by)

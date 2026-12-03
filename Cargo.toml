@@ -13,10 +13,10 @@ serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 tempfile = "3"
 
-# shim 要小、啟動快（DESIGN §4.2，Tauri 縮小設定）
+# Keep the shim small and fast to start (DESIGN §4.2, Tauri size settings)
 [profile.release]
 opt-level = "s"
 lto = true
 codegen-units = 1
-# 不用 panic = "abort"：shim 要靠 catch_unwind 保證 exit 0
+# Do not use panic = "abort": the shim relies on catch_unwind so it can always exit 0
 strip = true

@@ -1,6 +1,6 @@
 [package]
 name = "agentboard-core"
-description = "AgentBoard 核心：事件 schema、讀取、session 狀態機、任務模型（無 UI）"
+description = "AgentBoard core: event schema, log reader, session state machine, task model (no UI)"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
