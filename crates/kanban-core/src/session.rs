@@ -63,10 +63,13 @@ pub struct Session {
     pub last_error: Option<String>,
     pub tmux_pane: Option<String>,
     pub event_count: u64,
-    /// Codex `turn_id`s that already ended (`Stop`, `StopFailure`, `Interrupt`). A `PermissionRequest` for one of
-    /// them is a delayed async hook and must not reopen the dialog.
+    /// Codex `turn_id`s that ended. A delayed `PermissionRequest` for one of them cannot reopen the dialog.
     pub ended_turns: HashSet<String>,
-    /// `(tool_use_id, tool_name)` of `PreToolUse` calls without a completion yet (oldest first, capped)
+    /// Turn IDs observed in the current lifecycle that have yet to end.
+    live_turns: HashSet<String>,
+    /// Turn ID of the open approval, when known.
+    pending_turn: Option<String>,
+    /// Unpaired `(tool_use_id, tool_name)` of `PreToolUse` calls without a completion (oldest first, capped).
     pub in_flight_tools: Vec<(String, Option<String>)>,
     /// The tool call the open approval waits on, when known (only while needs_input)
     pub pending_tool: Option<String>,
@@ -120,6 +123,8 @@ impl Session {
             tmux_pane: None,
             event_count: 0,
             ended_turns: HashSet::new(),
+            live_turns: HashSet::new(),
+            pending_turn: None,
             in_flight_tools: Vec::new(),
             pending_tool: None,
             clear_start: None,
@@ -139,7 +144,14 @@ impl Session {
 /// Apply one event.
 pub fn apply(s: &mut Session, ev: &Event) {
     s.event_count += 1;
-    if late_blocked(s, ev) {
+    let kind = ev.kind();
+    let turn = ev.turn_id.as_deref().filter(|t| !t.trim().is_empty());
+    let live_turn = turn.filter(|t| !s.ended_turns.contains(*t));
+    let late_blocked = match turn {
+        Some(_) => live_turn.is_none(),
+        None => s.ended,
+    };
+    if kind == Kind::Blocked && late_blocked {
         // Dropped whole: it says nothing about the session now, so it does not count as activity either
         return;
     }
@@ -156,9 +168,18 @@ pub fn apply(s: &mut Session, ev: &Event) {
     if ev.env.tmux_pane.is_some() {
         s.tmux_pane = ev.env.tmux_pane.clone();
     }
-    match ev.kind() {
+    let revives = matches!(kind, Kind::Blocked | Kind::Prompt | Kind::SessionStart);
+    if let Some(turn) = live_turn.filter(|_| !s.ended || revives) {
+        s.live_turns.insert(turn.to_owned());
+    }
+    match kind {
         Kind::SessionStart => {
-            // After resume / clear the same id may be reused: start over
+            // An async Codex start can follow activity from its first turn.
+            if s.ended || s.live_turns.is_empty() {
+                s.raw_state = SessionState::Idle;
+                s.blocked_reason = None;
+                s.in_flight_tools.clear();
+            }
             s.ended = false;
             s.end_reason = None;
             s.ended_ms = None;
@@ -168,8 +189,6 @@ pub fn apply(s: &mut Session, ev: &Event) {
             if s.clear_start.is_none() && ev.detail.source.as_deref() == Some("clear") {
                 s.clear_start = Some(ClearMark::of(s, ev));
             }
-            s.raw_state = SessionState::Idle;
-            s.blocked_reason = None;
             if ev.detail.session_title.is_some() {
                 s.session_title = ev.detail.session_title.clone();
             }
@@ -181,9 +200,12 @@ pub fn apply(s: &mut Session, ev: &Event) {
             s.ended = false;
             s.end_reason = None;
             s.ended_ms = None;
-            s.raw_state = SessionState::Working;
+            if live_turn.is_none() || live_turn != s.pending_turn.as_deref() {
+                s.raw_state = SessionState::Working;
+                s.blocked_reason = None;
+                s.in_flight_tools.clear();
+            }
             s.interrupted = false;
-            s.blocked_reason = None;
             s.last_error = None;
             // Synthetic prompts are not the user's intent
             if let Some(p) = ev
@@ -199,14 +221,22 @@ pub fn apply(s: &mut Session, ev: &Event) {
             }
         }
         Kind::Blocked => {
-            // Never revives an ended session (`late_blocked` drops it): a prompt or SessionStart must come first
+            // An identified live turn is evidence of a resume, even before the lifecycle hooks arrive.
+            s.ended = false;
+            s.end_reason = None;
+            s.ended_ms = None;
+            s.interrupted = false;
             let pending = pending_tool_of(s, ev);
+            if let Some(id) = &pending {
+                s.in_flight_tools.retain(|(tool, _)| tool != id);
+            }
             // A follow-up without identity (Notification(permission_prompt) after PermissionRequest) keeps the
             // identity of the request it repeats
-            if pending.is_some() || s.raw_state != SessionState::NeedsInput {
+            if pending.is_some() || ev.event != "Notification" || s.raw_state != SessionState::NeedsInput {
                 s.pending_tool = pending;
             }
             s.raw_state = SessionState::NeedsInput;
+            s.pending_turn = live_turn.map(str::to_owned);
             s.blocked_reason = Some(blocked_reason(ev));
         }
         Kind::ToolDone => {
@@ -231,7 +261,7 @@ pub fn apply(s: &mut Session, ev: &Event) {
             }
         }
         Kind::TurnEnd => {
-            end_turn(s, ev);
+            end_turn(s, turn);
             s.raw_state = SessionState::Idle;
             s.blocked_reason = None;
             if let Some(m) = ev.detail.last_message.as_ref() {
@@ -241,18 +271,20 @@ pub fn apply(s: &mut Session, ev: &Event) {
             }
         }
         Kind::TurnError => {
-            end_turn(s, ev);
+            end_turn(s, turn);
             s.raw_state = SessionState::Idle;
             s.blocked_reason = None;
             s.last_error = ev.detail.error.clone().or_else(|| Some("error".into()));
         }
         Kind::Interrupted => {
-            end_turn(s, ev);
+            end_turn(s, turn);
             s.raw_state = SessionState::Idle;
             s.blocked_reason = None;
             s.interrupted = true;
         }
         Kind::SessionEnd => {
+            end_turn(s, turn);
+            s.ended_turns.extend(s.live_turns.drain());
             // A repeated end with no new lifecycle in between (a hook registered twice) is the same boundary
             if ev.detail.reason.as_deref() == Some("clear") && !(s.ended && s.end_reason.as_deref() == Some("clear")) {
                 s.clear_ends.push(ClearMark::of(s, ev));
@@ -279,16 +311,16 @@ pub fn apply(s: &mut Session, ev: &Event) {
             }
         }
     }
-    if s.raw_state != SessionState::NeedsInput {
+    if s.ended || s.raw_state != SessionState::NeedsInput {
         s.pending_tool = None;
+        s.pending_turn = None;
     }
 }
 
 /// Cap on remembered in-flight tool calls per session.
 const MAX_IN_FLIGHT: usize = 32;
 
-/// Which tool call a `blocked` event waits on: its own `tool_use_id` if it has one, otherwise the only in-flight
-/// `PreToolUse` with the same tool name. Two in-flight calls of the same tool are ambiguous → unknown.
+/// An approval uses its own tool ID or the only unpaired in-flight call with the same tool name.
 fn pending_tool_of(s: &Session, ev: &Event) -> Option<String> {
     if let Some(id) = ev.detail.tool_use_id.as_deref().filter(|id| !id.trim().is_empty()) {
         return Some(id.to_string());
@@ -301,19 +333,12 @@ fn pending_tool_of(s: &Session, ev: &Event) -> Option<String> {
     }
 }
 
-/// A `blocked` event that cannot be current:
-/// - its Codex `turn_id` already ended. The recommended Codex config runs `PermissionRequest` async and `Interrupt`
-///   sync, and the shim stamps `ts_ms` when it runs, so a delayed request can sort after the `Interrupt` of its own
-///   turn. A request for a new turn is still accepted.
-/// - the session has ended. Only a prompt or `SessionStart` (a new lifecycle) revives an ended session.
-fn late_blocked(s: &Session, ev: &Event) -> bool {
-    ev.kind() == Kind::Blocked && (s.ended || ev.turn_id.as_deref().is_some_and(|t| s.ended_turns.contains(t)))
-}
-
-fn end_turn(s: &mut Session, ev: &Event) {
-    if let Some(t) = ev.turn_id.as_deref().filter(|t| !t.trim().is_empty()) {
+fn end_turn(s: &mut Session, turn: Option<&str>) {
+    if let Some(t) = turn {
+        s.live_turns.remove(t);
         s.ended_turns.insert(t.to_string());
     }
+    s.in_flight_tools.clear();
 }
 
 /// A tool event emitted by a subagent (extra `agent_id` field, ✅ M0). Subagents share the parent `session_id`, so

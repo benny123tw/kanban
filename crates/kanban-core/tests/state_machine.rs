@@ -203,6 +203,36 @@ fn claude_denied_permission_dialog_resolves_to_idle_via_transcript() {
 }
 
 #[test]
+fn a_denied_tool_cannot_capture_the_next_claude_permission_request() {
+    let denied = fixture_path("claude_transcript_denied.jsonl");
+    let mut events = load_fixture("claude_permission_denied.jsonl", Some(denied.to_str().unwrap()));
+    let old = one(&events);
+    assert_eq!(old.pending_tool.as_deref(), Some("toolu_10"));
+    assert_eq!(effective_state(&old, old.last_event_ms + 5_000, &StateConfig::default(),
+                               &claude_transcript_shows_interrupt), SessionState::Idle);
+
+    let mut prompt = events[1].clone();
+    prompt.ts_ms = old.last_event_ms + 10_000;
+    prompt.detail.prompt = Some("Run the build".into());
+    let mut request = events[3].clone();
+    request.ts_ms = prompt.ts_ms + 1_000;
+    let mut pre = events[2].clone();
+    pre.ts_ms = request.ts_ms + 100;
+    pre.detail.tool_use_id = Some("toolu_11".into());
+    let mut done = pre.clone();
+    done.event = "PostToolUse".into();
+    done.ts_ms += 1_000;
+
+    events.extend([prompt, request, pre, done]);
+    let waiting = one(&events[..events.len() - 1]);
+    assert_eq!(waiting.raw_state, SessionState::NeedsInput);
+    assert_ne!(waiting.pending_tool, old.pending_tool);
+    let finished = one(&events);
+    assert_eq!(finished.raw_state, SessionState::Working);
+    assert_eq!(finished.blocked_reason, None);
+}
+
+#[test]
 fn claude_open_permission_dialog_stays_needs_input() {
     // While the dialog is still open the transcript tail is the assistant's tool call, not an interrupt
     let open = fixture_path("claude_transcript_permission_open.jsonl");
@@ -300,6 +330,42 @@ fn permission_request_does_not_reopen_an_ended_session() {
     let s = one(&events);
     assert!(!s.ended);
     assert_eq!(s.raw_state, SessionState::NeedsInput);
+}
+
+#[test]
+fn a_resumed_codex_turn_can_request_permission_before_its_lifecycle_hooks() {
+    let ev = load_fixture("codex_basic.jsonl", None);
+    let mut old_prompt = ev[1].clone();
+    let mut end = ev[7].clone();
+    old_prompt.ts_ms = T0;
+    end.ts_ms = T0 + 1_000;
+    let mut request = ev[2].clone();
+    request.ts_ms = end.ts_ms + 1_000;
+    let mut late_old = request.clone();
+    late_old.ts_ms += 100;
+    assert!(one(&[old_prompt.clone(), end.clone(), late_old.clone()]).ended,
+            "SessionEnd without a turn ID closes the observed turn");
+
+    request.turn_id = Some("resumed-turn".into());
+    let mut prompt = ev[1].clone();
+    prompt.turn_id = request.turn_id.clone();
+    prompt.ts_ms = request.ts_ms + 200;
+    let mut start = ev[0].clone();
+    start.detail.source = Some("resume".into());
+    start.ts_ms = request.ts_ms + 300;
+
+    let mut resumed = vec![end, request, prompt, start];
+    for n in 2..=4 {
+        let s = one(&resumed[..n]);
+        assert!(!s.ended);
+        assert_eq!(effective_state(&s, s.last_event_ms, &StateConfig::default(), &|_| false),
+                   SessionState::NeedsInput);
+        assert_eq!(s.blocked_reason.as_deref(), Some("PermissionRequest: Add the governor crate (needs network)"));
+    }
+    resumed.insert(0, old_prompt);
+    late_old.ts_ms = resumed.last().unwrap().ts_ms + 1_000;
+    resumed.push(late_old);
+    assert_eq!(one(&resumed).last_event_ms, resumed[4].ts_ms, "late requests remain stale after resume");
 }
 
 #[test]
