@@ -2,7 +2,7 @@
 
 use crate::schema::{Agent, Event, Kind};
 use serde::{Deserialize, Serialize};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::io::{Read, Seek, SeekFrom};
 use std::path::Path;
 
@@ -47,6 +47,10 @@ pub struct Session {
     pub raw_state: SessionState,
     pub ended: bool,
     pub end_reason: Option<String>,
+    /// When the last `SessionEnd` arrived (`None` while the session is live)
+    pub ended_ms: Option<u64>,
+    /// `source` of the `SessionStart` that began this session: startup / resume / clear / compact
+    pub start_source: Option<String>,
     pub state_before_end: Option<SessionState>,
     pub interrupted: bool,
     pub first_prompt: Option<String>,
@@ -59,6 +63,45 @@ pub struct Session {
     pub last_error: Option<String>,
     pub tmux_pane: Option<String>,
     pub event_count: u64,
+    /// Codex `turn_id`s that ended. A delayed `PermissionRequest` for one of them cannot reopen the dialog.
+    pub ended_turns: HashSet<String>,
+    /// Turn IDs observed in the current lifecycle that have yet to end.
+    live_turns: HashSet<String>,
+    /// Turn ID of the open approval, when known.
+    pending_turn: Option<String>,
+    /// Unpaired `(tool_use_id, tool_name)` of `PreToolUse` calls without a completion (oldest first, capped).
+    pub in_flight_tools: Vec<(String, Option<String>)>,
+    /// The tool call the open approval waits on, when known (only while needs_input)
+    pub pending_tool: Option<String>,
+    /// The first `SessionStart` with source `clear`, as it was at event time
+    pub clear_start: Option<ClearMark>,
+    /// Every `SessionEnd` with reason `clear`, as it was at event time. Never erased by a later resume, so a `/clear`
+    /// handoff cannot be rewritten by later activity of the old session.
+    pub clear_ends: Vec<ClearMark>,
+}
+
+/// Where and when a `/clear` boundary happened (DESIGN §5.5).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ClearMark {
+    pub ts_ms: u64,
+    /// Position in the log when folded together with the other sessions.
+    pub event_order: Option<usize>,
+    pub cwd: String,
+    pub worktree: Option<String>,
+    /// `TMUX_PANE` of the hook process, when known: the same terminal on both sides of a `/clear`
+    pub tmux_pane: Option<String>,
+}
+
+impl ClearMark {
+    fn of(s: &Session, ev: &Event, event_order: Option<usize>) -> Self {
+        ClearMark {
+            ts_ms: ev.ts_ms,
+            event_order,
+            cwd: s.cwd.clone(),
+            worktree: ev.worktree.clone(),
+            tmux_pane: ev.env.tmux_pane.clone().filter(|p| !p.is_empty()),
+        }
+    }
 }
 
 impl Session {
@@ -74,6 +117,8 @@ impl Session {
             raw_state: SessionState::Idle,
             ended: false,
             end_reason: None,
+            ended_ms: None,
+            start_source: None,
             state_before_end: None,
             interrupted: false,
             first_prompt: None,
@@ -86,6 +131,13 @@ impl Session {
             last_error: None,
             tmux_pane: None,
             event_count: 0,
+            ended_turns: HashSet::new(),
+            live_turns: HashSet::new(),
+            pending_turn: None,
+            in_flight_tools: Vec::new(),
+            pending_tool: None,
+            clear_start: None,
+            clear_ends: Vec::new(),
         }
     }
 
@@ -100,8 +152,26 @@ impl Session {
 
 /// Apply one event.
 pub fn apply(s: &mut Session, ev: &Event) {
+    apply_event(s, ev, None);
+}
+
+fn apply_event(s: &mut Session, ev: &Event, event_order: Option<usize>) {
     s.event_count += 1;
-    s.last_event_ms = s.last_event_ms.max(ev.ts_ms);
+    let kind = ev.kind();
+    let turn = ev.turn_id.as_deref().filter(|t| !t.trim().is_empty());
+    let live_turn = turn.filter(|t| !s.ended_turns.contains(*t));
+    let late_blocked = match turn {
+        Some(_) => live_turn.is_none(),
+        None => s.ended,
+    };
+    if kind == Kind::Blocked && late_blocked {
+        // Dropped whole: it says nothing about the session now, so it does not count as activity either
+        return;
+    }
+    if !is_idle_notice(ev) {
+        // `idle_prompt` reports the absence of activity; letting it bump the clock would delay stale detection
+        s.last_event_ms = s.last_event_ms.max(ev.ts_ms);
+    }
     if !ev.cwd.is_empty() {
         s.cwd = ev.cwd.clone();
     }
@@ -111,23 +181,52 @@ pub fn apply(s: &mut Session, ev: &Event) {
     if ev.env.tmux_pane.is_some() {
         s.tmux_pane = ev.env.tmux_pane.clone();
     }
-    match ev.kind() {
+    let revives = matches!(kind, Kind::Blocked | Kind::Prompt | Kind::SessionStart);
+    if let Some(turn) = live_turn.filter(|_| !s.ended || revives) {
+        s.live_turns.insert(turn.to_owned());
+    }
+    match kind {
         Kind::SessionStart => {
-            // After resume / clear the same id may be reused: start over
+            // An async Codex start can follow activity from its first turn.
+            if s.ended || s.live_turns.is_empty() {
+                s.raw_state = SessionState::Idle;
+                s.blocked_reason = None;
+                s.in_flight_tools.clear();
+            }
             s.ended = false;
             s.end_reason = None;
-            s.raw_state = SessionState::Idle;
-            s.blocked_reason = None;
+            s.ended_ms = None;
+            if s.start_source.is_none() {
+                s.start_source = ev.detail.source.clone();
+            }
+            if s.clear_start.is_none() && ev.detail.source.as_deref() == Some("clear") {
+                s.clear_start = Some(ClearMark::of(s, ev, event_order));
+            }
             if ev.detail.session_title.is_some() {
                 s.session_title = ev.detail.session_title.clone();
             }
         }
         Kind::Prompt => {
-            s.raw_state = SessionState::Working;
+            // Stop is not final (✅ M0): a background subagent or task keeps going and later reports back with a
+            // synthetic prompt, so any prompt returns the session to working. A session that only ever got
+            // SessionEnd (resumed) comes back to life the same way.
+            s.ended = false;
+            s.end_reason = None;
+            s.ended_ms = None;
+            if live_turn.is_none() || live_turn != s.pending_turn.as_deref() {
+                s.raw_state = SessionState::Working;
+                s.blocked_reason = None;
+                s.in_flight_tools.clear();
+            }
             s.interrupted = false;
-            s.blocked_reason = None;
             s.last_error = None;
-            if let Some(p) = ev.detail.prompt.as_ref().filter(|p| !p.trim().is_empty()) {
+            // Synthetic prompts are not the user's intent
+            if let Some(p) = ev
+                .detail
+                .prompt
+                .as_ref()
+                .filter(|p| !p.trim().is_empty() && !is_synthetic_prompt(p))
+            {
                 if s.first_prompt.is_none() {
                     s.first_prompt = Some(p.clone());
                 }
@@ -135,18 +234,47 @@ pub fn apply(s: &mut Session, ev: &Event) {
             }
         }
         Kind::Blocked => {
+            // An identified live turn is evidence of a resume, even before the lifecycle hooks arrive.
+            s.ended = false;
+            s.end_reason = None;
+            s.ended_ms = None;
+            s.interrupted = false;
+            let pending = pending_tool_of(s, ev);
+            if let Some(id) = &pending {
+                s.in_flight_tools.retain(|(tool, _)| tool != id);
+            }
+            // A follow-up without identity (Notification(permission_prompt) after PermissionRequest) keeps the
+            // identity of the request it repeats
+            if pending.is_some() || ev.event != "Notification" || s.raw_state != SessionState::NeedsInput {
+                s.pending_tool = pending;
+            }
             s.raw_state = SessionState::NeedsInput;
+            s.pending_turn = live_turn.map(str::to_owned);
             s.blocked_reason = Some(blocked_reason(ev));
         }
         Kind::ToolDone => {
             // 💡 Only working / needs_input are affected by tool_done; idle is left unchanged,
             // because an async hook may arrive late (✅ Codex docs: background hooks may finish out of order).
+            // Exception: a tool event from a subagent (carries `agent_id`) means work continues after the
+            // main turn's Stop (✅ M0), and a brand-new session whose first event is a tool event is mid-turn.
+            let done = ev.detail.tool_use_id.as_deref().filter(|id| !id.trim().is_empty());
+            if let Some(id) = done {
+                s.in_flight_tools.retain(|(t, _)| t != id);
+            }
             if s.raw_state == SessionState::NeedsInput {
+                // Parallel tool calls (✅ M0): another call finishing does not answer the open approval. Only when
+                // both identities are known and differ; without identity any completion clears it, as before.
+                let other_call = matches!((s.pending_tool.as_deref(), done), (Some(p), Some(d)) if p != d);
+                if !other_call {
+                    s.raw_state = SessionState::Working;
+                    s.blocked_reason = None;
+                }
+            } else if s.raw_state == SessionState::Idle && (subagent_activity(ev) || first_event_mid_turn(s, ev)) {
                 s.raw_state = SessionState::Working;
-                s.blocked_reason = None;
             }
         }
         Kind::TurnEnd => {
+            end_turn(s, turn);
             s.raw_state = SessionState::Idle;
             s.blocked_reason = None;
             if let Some(m) = ev.detail.last_message.as_ref() {
@@ -156,30 +284,104 @@ pub fn apply(s: &mut Session, ev: &Event) {
             }
         }
         Kind::TurnError => {
+            end_turn(s, turn);
             s.raw_state = SessionState::Idle;
             s.blocked_reason = None;
             s.last_error = ev.detail.error.clone().or_else(|| Some("error".into()));
         }
         Kind::Interrupted => {
+            end_turn(s, turn);
             s.raw_state = SessionState::Idle;
             s.blocked_reason = None;
             s.interrupted = true;
         }
-        Kind::IdleHint => {
-            // Claude idle_prompt ~60s after a reply: if still working, a Stop was missed.
-            if s.raw_state == SessionState::Working {
-                s.raw_state = SessionState::Idle;
-            }
-        }
         Kind::SessionEnd => {
+            end_turn(s, turn);
+            s.ended_turns.extend(s.live_turns.drain());
+            // A repeated end with no new lifecycle in between (a hook registered twice) is the same boundary
+            if ev.detail.reason.as_deref() == Some("clear") && !(s.ended && s.end_reason.as_deref() == Some("clear")) {
+                s.clear_ends.push(ClearMark::of(s, ev, event_order));
+            }
             if !s.ended {
                 s.state_before_end = Some(s.raw_state);
             }
             s.ended = true;
             s.end_reason = ev.detail.reason.clone();
+            s.ended_ms = Some(ev.ts_ms);
         }
-        Kind::Ignored => {}
+        Kind::Ignored => {
+            // PreToolUse and friends: unknown or uninteresting, but they still prove the agent is active
+            if ev.event == "PreToolUse" {
+                if let Some(id) = ev.detail.tool_use_id.as_deref().filter(|id| !id.trim().is_empty()) {
+                    if s.in_flight_tools.len() >= MAX_IN_FLIGHT {
+                        s.in_flight_tools.remove(0); // a lost PostToolUse must not grow this forever
+                    }
+                    s.in_flight_tools.push((id.to_string(), ev.detail.tool_name.clone()));
+                }
+            }
+            if s.raw_state == SessionState::Idle && (subagent_activity(ev) || first_event_mid_turn(s, ev)) {
+                s.raw_state = SessionState::Working;
+            }
+        }
     }
+    if s.ended || s.raw_state != SessionState::NeedsInput {
+        s.pending_tool = None;
+        s.pending_turn = None;
+    }
+}
+
+/// Cap on remembered in-flight tool calls per session.
+const MAX_IN_FLIGHT: usize = 32;
+
+/// An approval uses its own tool ID or the only unpaired in-flight call with the same tool name.
+fn pending_tool_of(s: &Session, ev: &Event) -> Option<String> {
+    if let Some(id) = ev.detail.tool_use_id.as_deref().filter(|id| !id.trim().is_empty()) {
+        return Some(id.to_string());
+    }
+    let name = ev.detail.tool_name.as_deref()?;
+    let mut hits = s.in_flight_tools.iter().filter(|(_, n)| n.as_deref() == Some(name));
+    match (hits.next(), hits.next()) {
+        (Some((id, _)), None) => Some(id.clone()),
+        _ => None,
+    }
+}
+
+fn end_turn(s: &mut Session, turn: Option<&str>) {
+    if let Some(t) = turn {
+        s.live_turns.remove(t);
+        s.ended_turns.insert(t.to_string());
+    }
+    s.in_flight_tools.clear();
+}
+
+/// A tool event emitted by a subagent (extra `agent_id` field, ✅ M0). Subagents share the parent `session_id`, so
+/// this is activity of the same session, never a separate one. Only recognized tool events count: `SubagentStop`
+/// also carries `agent_id`, but it reports that a subagent finished, not that work continues.
+fn subagent_activity(ev: &Event) -> bool {
+    is_tool_event(ev) && !is_blank(ev.detail.agent_id.as_deref())
+}
+
+fn is_tool_event(ev: &Event) -> bool {
+    matches!(ev.event.as_str(), "PreToolUse" | "PostToolUse" | "PostToolUseFailure")
+}
+
+fn is_idle_notice(ev: &Event) -> bool {
+    ev.event == "Notification" && ev.detail.notification_type.as_deref() == Some("idle_prompt")
+}
+
+fn is_blank(v: Option<&str>) -> bool {
+    v.map(|x| x.trim().is_empty()).unwrap_or(true)
+}
+
+/// Codex often emits no `SessionStart` (✅ M0), so the first event we see for a session can be a tool event.
+fn first_event_mid_turn(s: &Session, ev: &Event) -> bool {
+    s.event_count == 1 && is_tool_event(ev)
+}
+
+/// Claude injects `<task-notification>` / `<agent-message …>` prompts when a background task or subagent reports back.
+fn is_synthetic_prompt(p: &str) -> bool {
+    let t = p.trim_start();
+    t.starts_with("<task-notification") || t.starts_with("<agent-message")
 }
 
 fn blocked_reason(ev: &Event) -> String {
@@ -219,17 +421,17 @@ fn ends_with_question(msg: &str) -> bool {
 /// Fold events into sessions by time (stable file order when timestamps tie).
 /// 💡 Sort by timestamp because an async hook may be written out of occurrence order.
 pub fn fold_sessions(events: &[Event]) -> Vec<Session> {
-    let mut order: Vec<&Event> = events.iter().filter(|e| e.is_usable()).collect();
-    order.sort_by_key(|e| e.ts_ms); // stable
+    let mut order: Vec<_> = events.iter().enumerate().filter(|(_, e)| e.is_usable()).collect();
+    order.sort_by_key(|(_, e)| e.ts_ms); // stable
     let mut map: HashMap<String, Session> = HashMap::new();
     let mut keys: Vec<String> = Vec::new();
-    for ev in order {
+    for (i, ev) in order {
         let key = ev.session_key();
         let s = map.entry(key.clone()).or_insert_with(|| {
             keys.push(key.clone());
             Session::new(ev)
         });
-        apply(s, ev);
+        apply_event(s, ev, Some(i));
     }
     keys.into_iter().filter_map(|k| map.remove(&k)).collect()
 }
@@ -240,11 +442,18 @@ pub struct StateConfig {
     pub stale_after_ms: u64,
     /// If Claude stays working this long with no events, inspect the transcript tail for an interrupt marker
     pub transcript_check_after_ms: u64,
+    /// Same check for a Claude session sitting in needs_input. Shorter, because denying (or Esc at) a permission
+    /// dialog emits no hook event at all (✅ M0) and the transcript is the only signal that the dialog is gone.
+    pub needs_input_check_after_ms: u64,
 }
 
 impl Default for StateConfig {
     fn default() -> Self {
-        StateConfig { stale_after_ms: 10 * 60 * 1000, transcript_check_after_ms: 90 * 1000 }
+        StateConfig {
+            stale_after_ms: 10 * 60 * 1000,
+            transcript_check_after_ms: 90 * 1000,
+            needs_input_check_after_ms: 5 * 1000,
+        }
     }
 }
 
@@ -272,17 +481,33 @@ pub fn effective_state(
         return if half_done(s) { SessionState::Idle } else { SessionState::Completed };
     }
     let quiet = now_ms.saturating_sub(s.last_event_ms);
+    let interrupted_in_transcript =
+        || s.transcript_path.as_deref().map(interrupt_probe).unwrap_or(false);
     match s.raw_state {
         SessionState::Working
             if s.agent == Agent::Claude && quiet >= cfg.transcript_check_after_ms =>
         {
             // ✅ Claude Esc does not fire Stop. Check whether the transcript tail is an interrupt marker.
-            if s.transcript_path.as_deref().map(interrupt_probe).unwrap_or(false) {
+            if interrupted_in_transcript() {
                 SessionState::Idle
             } else if quiet > cfg.stale_after_ms {
                 SessionState::Stale
             } else {
                 SessionState::Working
+            }
+        }
+        SessionState::NeedsInput
+            if s.agent == Agent::Claude && quiet >= cfg.needs_input_check_after_ms =>
+        {
+            // ✅ M0: deny or Esc at a permission dialog emits no event; the transcript gets
+            // "[Request interrupted by user for tool use]". While the dialog is still open the tail is the
+            // assistant's tool call, so this only fires once the dialog is gone.
+            if interrupted_in_transcript() {
+                SessionState::Idle
+            } else if quiet > cfg.stale_after_ms {
+                SessionState::Stale
+            } else {
+                SessionState::NeedsInput
             }
         }
         SessionState::Working | SessionState::NeedsInput if quiet > cfg.stale_after_ms => {
@@ -293,8 +518,9 @@ pub fn effective_state(
 }
 
 /// Read the tail of a Claude transcript (up to 64KB). Returns true if the last user / assistant message is
-/// `[Request interrupted by user…]` (approach and string taken from Pitwall's
-/// `ClaudeTranscript.swift` ✅; ⚠️ the transcript format is not a stable interface — if it breaks we just fall back to stale).
+/// `[Request interrupted by user…]`, including `… for tool use]` (approach and string from Pitwall's
+/// `ClaudeTranscript.swift` ✅; the `for tool use` variant for a denied permission dialog ✅ verified in M0;
+/// ⚠️ the transcript format is not a stable interface — if it breaks we just fall back to stale).
 pub fn claude_transcript_shows_interrupt(path: &str) -> bool {
     tail_shows_interrupt(Path::new(path)).unwrap_or(false)
 }

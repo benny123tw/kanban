@@ -1,0 +1,3 @@
+{"at":0,"agent":"claude","payload":{"session_id":"c4444444-dddd","cwd":"/work/app","permission_mode":"default","hook_event_name":"UserPromptSubmit","prompt":"Print the environment"}}
+{"at":4,"agent":"claude","payload":{"session_id":"c4444444-dddd","cwd":"/work/app","permission_mode":"default","hook_event_name":"PreToolUse","tool_name":"Bash","tool_input":{"command":"env"},"tool_use_id":"toolu_20"}}
+{"at":4,"agent":"claude","payload":{"session_id":"c4444444-dddd","cwd":"/work/app","permission_mode":"default","hook_event_name":"PostToolUseFailure","tool_name":"Bash","tool_input":{"command":"env"},"tool_use_id":"toolu_20","error":"Permission to use Bash has been denied."}}

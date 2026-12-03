@@ -1,6 +1,10 @@
 # M0: verify hooks on your own Mac
 
-This folder is for **you** to run on a Mac. I (Grok Bot) only tested the shim itself on a Linux box with fake data. **No hook was installed on any machine, and no real Claude Code or Codex session was run.**
+> **Status: M0 was run on 2026-12-03** (Claude Code 2.1.335, codex-cli 0.173.0, macOS 26.5.1). The results are in `docs/DESIGN.md` §14 and are already applied to the code. This kit and the checklist below stay in the repo for re-runs, most importantly for the items still open: the **Claude and Codex desktop apps** (do they read the same hook config and fire the same events?), Esc during a *running* Claude tool, Ctrl-D / Ctrl-C exits, and whether changing only the Codex shim binary needs re-trust.
+>
+> What M0 settled, in one line each: deny / Esc at a Claude permission dialog emits **no** event (the transcript gets `[Request interrupted by user for tool use]`); Codex emits `Interrupt` for deny / Esc; `/clear` starts a **new** Claude `session_id` (`SessionStart` source `clear`); `--resume` keeps the same id; Codex almost never emits `SessionStart`; `Stop` is not final (background subagents, `<task-notification>` prompts); `Notification(idle_prompt)` never appeared; both agents export their session id to the shell (`CLAUDE_CODE_SESSION_ID`, `CODEX_SESSION_ID`).
+
+This folder is for **you** to run on a Mac. I (Grok Bot) only tested the shim itself on a Linux box with fake data. (That sentence described the kit as written; M0 itself has since been run on a Mac by Benny.)
 
 Goal: spend 1–2 hours with real sessions confirming the events and fields in DESIGN §3, especially the items on the observation checklist below. The M1 Rust shim and state machine are built on these assumptions.
 
@@ -105,7 +109,7 @@ Run each item once. Tick it off or write down the values you actually saw.
 - [ ] **idle_prompt:** After a turn ends, leave it alone. Does `Notification(idle_prompt)` appear after about 60 seconds?
 - [ ] **SessionEnd budget:** End with `/exit`, Ctrl-D, and `/clear` separately. Does each produce a `SessionEnd`? What is `reason`?
 - [ ] **resume:** After `claude --resume <id>`, is `SessionStart.source` `resume`? Is `session_id` the **same as before, or new**?
-- [ ] **CLAUDE_ENV_FILE:** Does the `SessionStart` line's `env_names` include `CLAUDE_ENV_FILE`? (The M1 Rust shim uses this to pass the session id to the `kan` CLI.)
+- [ ] **CLAUDE_ENV_FILE:** Does the `SessionStart` line's `env_names` include `CLAUDE_ENV_FILE`? (The first M1 Rust shim used this to pass the session id to the `kan` CLI; it no longer does, see DESIGN §4.1.)
 - [ ] **Subagent:** Ask it to start a subagent (Task). Do tool events inside the subagent share the parent `session_id`?
 
 **Codex**

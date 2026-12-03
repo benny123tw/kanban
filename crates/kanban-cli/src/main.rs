@@ -4,7 +4,7 @@
 //! For humans: list / show / new / reopen (and note / block / done with `--task`)
 //! Every command accepts `--json`. Data dir: `KANBAN_HOME` or the platform default.
 
-use kanban_core::resolve::{resolve_session, ResolvedSession, ResolvedVia, SESSION_ENV};
+use kanban_core::resolve::{resolve_session, ResolvedSession, SessionEnv};
 use kanban_core::{
     now_ms, Kanban, BoardError, BoardSnapshot, ClaimTarget, CommandGitResolver, GitResolver,
     SessionState, SessionView, TaskOpKind, TaskRollup, TaskStatus, TaskView,
@@ -31,7 +31,8 @@ Usage:
 
 Common options:
   --json               Output JSON (for agents to parse)
-  --session <agent:id> Pick the session (otherwise KANBAN_SESSION, then cwd)
+  --session <agent:id> Pick the session (otherwise KANBAN_SESSION, then CLAUDE_CODE_SESSION_ID /
+                       CODEX_SESSION_ID, then cwd; with both agent variables set, --session is required)
   --task <task>        Target a task directly for note/block/unblock/done (no session needed)
 
 Data dir: $KANBAN_HOME, or the platform default if unset.
@@ -125,8 +126,7 @@ impl Ctx {
     }
 
     fn resolve(&self, snap: &BoardSnapshot, flag: Option<&str>) -> Result<ResolvedSession, BoardError> {
-        let env = std::env::var(SESSION_ENV).ok();
-        resolve_session(snap, flag, env.as_deref(), &self.cwd, &self.git)
+        resolve_session(snap, flag, &SessionEnv::from_process(), &self.cwd, &self.git)
     }
 }
 
@@ -430,11 +430,7 @@ fn cmd_reopen(ctx: &Ctx, a: &Args) -> Result<(), BoardError> {
 fn cmd_whoami(ctx: &Ctx, a: &Args) -> Result<(), BoardError> {
     let snap = ctx.snapshot()?;
     let who = ctx.resolve(&snap, a.session.as_deref())?;
-    let via = match who.via {
-        ResolvedVia::Flag => "--session",
-        ResolvedVia::Env => SESSION_ENV,
-        ResolvedVia::Cwd => "cwd",
-    };
+    let via = who.via.label();
     let task = who.view.as_ref().and_then(|v| v.task_id.clone());
     if a.json {
         println!(

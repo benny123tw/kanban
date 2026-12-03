@@ -1,4 +1,4 @@
-//! Git resolution: cwd → (repo, worktree, branch). The shim does not do this; the core or CLI does (DESIGN §5.3).
+//! Git resolution for board views and event-time `/clear` worktree roots.
 
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -99,6 +99,14 @@ fn git(cwd: &str, args: &[&str]) -> Option<String> {
         return None;
     }
     Some(String::from_utf8_lossy(&out.stdout).to_string())
+}
+
+/// Resolve only the worktree root for a hook's recorded working directory.
+pub fn worktree_root(cwd: &str) -> Option<String> {
+    if cwd.is_empty() {
+        return None;
+    }
+    git(cwd, &["rev-parse", "--show-toplevel"]).map(|out| out.strip_suffix('\n').unwrap_or(&out).to_owned())
 }
 
 impl GitResolver for CommandGitResolver {

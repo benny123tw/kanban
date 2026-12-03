@@ -75,6 +75,13 @@ pub struct Detail {
     pub model: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub session_title: Option<String>,
+    /// Present on tool events that come from a subagent (✅ M0: they share the parent `session_id`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub agent_id: Option<String>,
+    /// Tool-call identity (`tool_use_id`) on tool events. Claude's `PermissionRequest` does not carry it (✅ M0), so
+    /// the fold pairs a request with the in-flight `PreToolUse` of the same tool (see `session::apply`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub tool_use_id: Option<String>,
 }
 
 /// Terminal environment seen by the hook process (⚠️ unverified that hook children inherit it).
@@ -99,6 +106,9 @@ pub struct Event {
     pub event: String,
     pub session_id: String,
     pub cwd: String,
+    /// Worktree root resolved by the hook for a `/clear` boundary.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub worktree: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub transcript_path: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -118,8 +128,6 @@ pub enum Kind {
     TurnEnd,
     TurnError,
     Interrupted,
-    /// Claude `Notification` with `idle_prompt`
-    IdleHint,
     SessionEnd,
     /// Unknown or uninteresting event: kept in the log, ignored by fold
     Ignored,
@@ -152,7 +160,8 @@ impl Event {
             "PermissionRequest" | "Elicitation" => Kind::Blocked,
             "Notification" => match self.detail.notification_type.as_deref() {
                 Some(t) if BLOCKING_NOTIFICATIONS.contains(&t) => Kind::Blocked,
-                Some("idle_prompt") => Kind::IdleHint,
+                // `idle_prompt` was never observed in M0 (not after ~4 minutes idle): nothing may depend on it, and
+                // it is not activity either (the fold does not let it advance the inactivity clock).
                 _ => Kind::Ignored,
             },
             "PostToolUse" | "PostToolUseFailure" => Kind::ToolDone,
@@ -234,6 +243,7 @@ pub fn normalize(
         event: s(p, "hook_event_name").unwrap_or("unknown").to_string(),
         session_id: s(p, "session_id").unwrap_or("").to_string(),
         cwd: s(p, "cwd").unwrap_or("").to_string(),
+        worktree: None,
         transcript_path: s(p, "transcript_path").map(str::to_string),
         turn_id: s(p, "turn_id").map(str::to_string),
         detail: Detail {
@@ -257,6 +267,8 @@ pub fn normalize(
             permission_mode: short(p, "permission_mode"),
             model: short(p, "model"),
             session_title: if text { short(p, "session_title") } else { None },
+            agent_id: short(p, "agent_id"),
+            tool_use_id: short(p, "tool_use_id"),
         },
         env,
     };
@@ -297,6 +309,7 @@ pub fn enforce_line_cap(ev: &mut Event, cap: usize) {
     }
     // Last resort: paths that are still too long
     ev.transcript_path = None;
+    ev.worktree = None;
     ev.cwd = trunc_chars(&ev.cwd, 1024);
     ev.session_id = trunc_chars(&ev.session_id, 256);
 }
@@ -347,7 +360,7 @@ mod tests {
             ..Default::default()
         };
         assert_eq!(mk("Notification", Some("permission_prompt")).kind(), Kind::Blocked);
-        assert_eq!(mk("Notification", Some("idle_prompt")).kind(), Kind::IdleHint);
+        assert_eq!(mk("Notification", Some("idle_prompt")).kind(), Kind::Ignored, "not relied on (M0)");
         assert_eq!(mk("Notification", Some("auth_success")).kind(), Kind::Ignored);
         assert_eq!(mk("PermissionRequest", None).kind(), Kind::Blocked);
         assert_eq!(mk("Interrupt", None).kind(), Kind::Interrupted);

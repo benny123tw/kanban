@@ -4,7 +4,7 @@
 //! the claim map — the same idea as `events.jsonl` (easy to test and debug; old data is never overwritten).
 
 use serde::{Deserialize, Serialize};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::fs::OpenOptions;
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
@@ -119,6 +119,12 @@ pub struct TaskLedger {
     pub tasks: Vec<Task>,
     /// session key → task id (last claim wins)
     pub claims: HashMap<String, String>,
+    /// Sessions that ran `release` after their last claim. An explicit release must stick: it also stops
+    /// a `/clear` successor from inheriting a claim (see `board::effective_claims`).
+    pub released: HashSet<String>,
+    /// Per session, every explicit claim (`Some(task id)`) and release (`None`) with its time, in order. Lets a
+    /// `/clear` handoff read the old session's claim as it was at the handoff, unaffected by later ops.
+    pub history: HashMap<String, Vec<(u64, Option<String>)>>,
     pub bad_lines: u64,
 }
 
@@ -186,6 +192,8 @@ pub fn fold_tasks(ops: &[TaskOp]) -> TaskLedger {
         if op.op == TaskOpKind::Release {
             if let Some(s) = &op.session {
                 ledger.claims.remove(s);
+                ledger.released.insert(s.clone());
+                ledger.history.entry(s.clone()).or_default().push((op.ts_ms, None));
             }
             continue;
         }
@@ -196,6 +204,8 @@ pub fn fold_tasks(ops: &[TaskOp]) -> TaskLedger {
             TaskOpKind::Claim => {
                 if let Some(s) = &op.session {
                     ledger.claims.insert(s.clone(), task.id.clone());
+                    ledger.released.remove(s);
+                    ledger.history.entry(s.clone()).or_default().push((op.ts_ms, Some(task.id.clone())));
                 }
                 add_binding(task, op);
             }

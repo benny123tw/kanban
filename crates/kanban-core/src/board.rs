@@ -1,16 +1,19 @@
 //! Board snapshot: sessions + tasks → sessions under each task, the unassigned list, and notifiable items.
 //!
 //! Assignment rules (highest priority first):
-//! 1. The task this session last explicitly `claim`ed
+//! 1. The task this session last explicitly `claim`ed. A session that starts with `source: "clear"` inherits the
+//!    claim that the session just closed by `/clear` (same agent, same worktree, unambiguous match) held at that
+//!    moment, unless the new session claimed or released on its own (see [`clear_handoffs`]).
 //! 2. The session's (repo, branch) matches an open task binding (most recent binding wins)
 //! 3. Unassigned: shown collapsed, **never notifies**
 
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
+use std::path::Path;
 
 use crate::git::GitResolver;
 use crate::schema::trunc_chars;
-use crate::session::{effective_state, half_done, Session, SessionState, StateConfig};
+use crate::session::{effective_state, half_done, ClearMark, Session, SessionState, StateConfig};
 use crate::task::{Binding, Task, TaskLedger, TaskNote, TaskStatus};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -184,6 +187,117 @@ fn session_title(s: &Session) -> String {
     if base.is_empty() { "(untitled)".into() } else { format!("({base})") }
 }
 
+/// A `/clear` continues the same piece of work under a brand-new `session_id` (✅ M0: the old session ends with
+/// reason `clear`, then a new session starts with source `clear`). The new session must keep the old one's task.
+/// Window in which a `clear` start follows the `clear` end it continues.
+pub const CLEAR_CONTINUITY_MS: u64 = 60_000;
+
+/// One recorded `/clear` boundary of one session.
+struct Boundary<'a> {
+    key: &'a str,
+    agent: crate::schema::Agent,
+    mark: &'a ClearMark,
+}
+
+impl Boundary<'_> {
+    fn follows(&self, end: &Self) -> bool {
+        let (start, end_mark) = (self.mark, end.mark);
+        let follows = start.ts_ms > end_mark.ts_ms
+            || (start.ts_ms == end_mark.ts_ms
+                && matches!((end_mark.event_order, start.event_order), (Some(e), Some(s)) if e < s));
+        let same_place = match (&start.worktree, &end_mark.worktree) {
+            (Some(a), Some(b)) => Path::new(a) == Path::new(b),
+            _ => !start.cwd.is_empty() && Path::new(&start.cwd) == Path::new(&end_mark.cwd),
+        };
+        let different_panes = matches!((&start.tmux_pane, &end_mark.tmux_pane), (Some(a), Some(b)) if a != b);
+        follows
+            && start.ts_ms - end_mark.ts_ms <= CLEAR_CONTINUITY_MS
+            && self.key != end.key
+            && self.agent == end.agent
+            && same_place
+            && !different_panes
+    }
+}
+
+/// `/clear` handoffs: successor key → (predecessor key, the predecessor's `clear` end time).
+///
+/// Process starts in timestamp order and use log order to tell whether a same-millisecond end preceded a start.
+/// A pair must be unique among unused ends and all starts in the same millisecond. Both sides use the saved
+/// `/clear` records, so neither later session activity nor the current filesystem changes a pairing.
+pub fn clear_handoffs(sessions: &[Session]) -> HashMap<&str, (&str, u64)> {
+    let mut ends: Vec<Boundary> = Vec::new();
+    let mut starts: Vec<Boundary> = Vec::new();
+    for s in sessions {
+        let mark = |m| Boundary {
+            key: &s.key,
+            agent: s.agent,
+            mark: m,
+        };
+        ends.extend(s.clear_ends.iter().map(mark));
+        starts.extend(s.clear_start.iter().map(mark));
+    }
+    starts.sort_unstable_by_key(|b| b.mark.ts_ms);
+    let mut used = vec![false; ends.len()];
+    let mut out = HashMap::new();
+    for group in starts.chunk_by(|a, b| a.mark.ts_ms == b.mark.ts_ms) {
+        let mut contenders = vec![0; ends.len()];
+        let mut pairs = Vec::new();
+        for start in group {
+            let mut fits = ends.iter().enumerate()
+                .filter(|(i, end)| !used[*i] && start.follows(end))
+                .inspect(|(i, _)| contenders[*i] += 1);
+            if let Some((i, _)) = fits.next() {
+                if fits.count() == 0 {
+                    pairs.push((start.key, i));
+                }
+            }
+        }
+        for (start, i) in pairs {
+            if contenders[i] == 1 {
+                used[i] = true;
+                out.insert(start, (ends[i].key, ends[i].mark.ts_ms));
+            }
+        }
+    }
+    out
+}
+
+/// A session's claim as it stood at `at_ms`: its last explicit claim / release at or before then, otherwise what it
+/// had inherited across its own `/clear` (read at that handoff's time, recursively).
+fn claim_as_of(
+    key: &str,
+    at_ms: u64,
+    ledger: &TaskLedger,
+    handoffs: &HashMap<&str, (&str, u64)>,
+    depth: usize,
+) -> Option<String> {
+    if let Some((_, claim)) = ledger.history.get(key).and_then(|h| h.iter().rev().find(|(ts, _)| *ts <= at_ms)) {
+        return claim.clone();
+    }
+    let (pred, end_ms) = handoffs.get(key)?;
+    if depth == 0 {
+        return None;
+    }
+    claim_as_of(pred, *end_ms, ledger, handoffs, depth - 1)
+}
+
+/// Effective claims: explicit claims, plus claims inherited across `/clear`. Chains work (`/clear` twice).
+/// The successor's own claim or release always wins; the inherited task is the predecessor's claim **as of the
+/// handoff**, so releasing, reclaiming or resuming the predecessor later does not change the successor's task.
+pub fn effective_claims(sessions: &[Session], ledger: &TaskLedger) -> HashMap<String, String> {
+    let handoffs = clear_handoffs(sessions);
+    let mut eff: HashMap<String, String> = ledger.claims.clone();
+    for (succ, (pred, end_ms)) in &handoffs {
+        if eff.contains_key(*succ) || ledger.released.contains(*succ) {
+            continue;
+        }
+        if let Some(task) = claim_as_of(pred, *end_ms, ledger, &handoffs, sessions.len()) {
+            eff.insert(succ.to_string(), task);
+        }
+    }
+    eff
+}
+
 /// Build the snapshot.
 pub fn build_board(
     sessions: &[Session],
@@ -214,14 +328,14 @@ pub fn build_board(
         .map(|(i, t)| (t.id.to_ascii_uppercase(), i))
         .collect();
 
+    let claims = effective_claims(sessions, ledger);
     let mut per_task: Vec<Vec<SessionView>> = vec![Vec::new(); ledger.tasks.len()];
     let mut unassigned = Vec::new();
 
     for s in sessions {
         let gi = git.resolve(&s.cwd);
         let state = effective_state(s, now_ms, cfg, interrupt_probe);
-        let claimed = ledger
-            .claims
+        let claimed = claims
             .get(&s.key)
             .and_then(|id| task_index.get(&id.to_ascii_uppercase()).copied());
         let (task_idx, assignment) = match claimed {

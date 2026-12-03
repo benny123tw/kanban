@@ -178,6 +178,225 @@ fn claude_esc_interrupt_detected_from_transcript_tail() {
 }
 
 #[test]
+fn claude_denied_permission_dialog_resolves_to_idle_via_transcript() {
+    // Deny / Esc at the dialog emits no hook event; the transcript tail gets "[Request interrupted by user for tool use]"
+    let denied = fixture_path("claude_transcript_denied.jsonl");
+    let ev = load_fixture("claude_permission_denied.jsonl", Some(denied.to_str().unwrap()));
+    assert!(ev.iter().all(|e| e.event != "Stop" && e.event != "PostToolUse"), "no event follows the denial");
+    let s = one(&ev);
+    assert_eq!(s.raw_state, SessionState::NeedsInput);
+    let cfg = StateConfig::default();
+    let probe = claude_transcript_shows_interrupt;
+    // Right after the dialog opens we do not look at the transcript
+    assert_eq!(effective_state(&s, s.last_event_ms + 1_000, &cfg, &probe), SessionState::NeedsInput);
+    // A few seconds later the interrupt marker at the tail means the dialog is gone
+    assert_eq!(effective_state(&s, s.last_event_ms + 10_000, &cfg, &probe), SessionState::Idle);
+    assert_eq!(effective_state(&s, s.last_event_ms + 3 * MIN, &cfg, &probe), SessionState::Idle);
+
+    // Board level: the denied session stops notifying
+    let ledger = fold_tasks(&[
+        op(TaskOpKind::Create, T0, Some("KAN-1"), None, Some("cleanup")),
+        op(TaskOpKind::Claim, T0 + 1, Some("KAN-1"), Some(&s.key), None),
+    ]);
+    let snap = build_board(std::slice::from_ref(&s), &ledger, &NoGit, s.last_event_ms + 10_000, &cfg, &probe);
+    assert!(snap.notifications().is_empty(), "{:?}", snap.notifications());
+}
+
+#[test]
+fn a_denied_tool_cannot_capture_the_next_claude_permission_request() {
+    let denied = fixture_path("claude_transcript_denied.jsonl");
+    let mut events = load_fixture("claude_permission_denied.jsonl", Some(denied.to_str().unwrap()));
+    let old = one(&events);
+    assert_eq!(old.pending_tool.as_deref(), Some("toolu_10"));
+    assert_eq!(effective_state(&old, old.last_event_ms + 5_000, &StateConfig::default(),
+                               &claude_transcript_shows_interrupt), SessionState::Idle);
+
+    let mut prompt = events[1].clone();
+    prompt.ts_ms = old.last_event_ms + 10_000;
+    prompt.detail.prompt = Some("Run the build".into());
+    let mut request = events[3].clone();
+    request.ts_ms = prompt.ts_ms + 1_000;
+    let mut pre = events[2].clone();
+    pre.ts_ms = request.ts_ms + 100;
+    pre.detail.tool_use_id = Some("toolu_11".into());
+    let mut done = pre.clone();
+    done.event = "PostToolUse".into();
+    done.ts_ms += 1_000;
+
+    events.extend([prompt, request, pre, done]);
+    let waiting = one(&events[..events.len() - 1]);
+    assert_eq!(waiting.raw_state, SessionState::NeedsInput);
+    assert_ne!(waiting.pending_tool, old.pending_tool);
+    let finished = one(&events);
+    assert_eq!(finished.raw_state, SessionState::Working);
+    assert_eq!(finished.blocked_reason, None);
+}
+
+#[test]
+fn claude_open_permission_dialog_stays_needs_input() {
+    // While the dialog is still open the transcript tail is the assistant's tool call, not an interrupt
+    let open = fixture_path("claude_transcript_permission_open.jsonl");
+    let ev = load_fixture("claude_permission_denied.jsonl", Some(open.to_str().unwrap()));
+    let s = one(&ev);
+    let cfg = StateConfig::default();
+    let probe = claude_transcript_shows_interrupt;
+    assert_eq!(effective_state(&s, s.last_event_ms + 60_000, &cfg, &probe), SessionState::NeedsInput);
+    assert_eq!(effective_state(&s, s.last_event_ms + 11 * MIN, &cfg, &probe), SessionState::Stale);
+}
+
+#[test]
+fn codex_needs_input_is_not_probed_in_a_transcript() {
+    // Codex reports Interrupt as an event, so the probe must never be consulted for it
+    let ev = load_fixture("codex_basic.jsonl", None);
+    let s = one(&ev[..3]);
+    assert_eq!(s.raw_state, SessionState::NeedsInput);
+    let never = |_: &str| -> bool { panic!("transcript probe must not run for Codex") };
+    assert_eq!(effective_state(&s, s.last_event_ms + MIN, &StateConfig::default(), &never), SessionState::NeedsInput);
+}
+
+#[test]
+fn codex_interrupt_event_moves_needs_input_to_idle_without_a_session_start() {
+    // Real Codex order: sandbox attempt (Pre/Post), then PermissionRequest for the escalation; deny / Esc → Interrupt, no Stop.
+    // Also: this session has no SessionStart at all (Codex rarely emits one), so the first event creates it.
+    let ev = load_fixture("codex_interrupt.jsonl", None);
+    assert!(ev.iter().all(|e| e.event != "SessionStart" && e.event != "Stop"));
+    let state = |n: usize| {
+        let s = one(&ev[..n]);
+        effective_state(&s, s.last_event_ms + 1_000, &StateConfig::default(), &|_| false)
+    };
+    assert_eq!(state(1), SessionState::Working, "UserPromptSubmit creates the session");
+    assert_eq!(state(3), SessionState::Working, "sandbox failure PostToolUse is not an input request");
+    assert_eq!(state(4), SessionState::NeedsInput, "PermissionRequest escalation");
+    assert_eq!(state(5), SessionState::Idle, "Interrupt → idle");
+    let s = one(&ev);
+    assert!(s.interrupted);
+    assert_eq!(s.blocked_reason, None);
+    assert_eq!(s.agent.as_str(), "codex");
+}
+
+#[test]
+fn late_codex_permission_request_after_interrupt_does_not_reopen_the_dialog() {
+    // Recommended Codex config: PermissionRequest async, Interrupt sync. The shim stamps ts_ms when it runs, so the
+    // delayed request for turn-1 sorts after turn-1's Interrupt.
+    let ev = load_fixture("codex_interrupt.jsonl", None);
+    let interrupt = ev[4].clone();
+    assert_eq!(interrupt.event, "Interrupt");
+    let mut late = ev[3].clone();
+    assert_eq!((late.event.as_str(), late.turn_id.as_deref()), ("PermissionRequest", Some("turn-1")));
+    late.ts_ms = interrupt.ts_ms + 300;
+    let mut events = ev[..3].to_vec();
+    events.push(interrupt.clone());
+    events.push(late.clone());
+    let s = one(&events);
+    assert_eq!(s.raw_state, SessionState::Idle, "a late request for an interrupted turn is dropped");
+    assert_eq!(s.blocked_reason, None);
+    assert_eq!(s.last_event_ms, interrupt.ts_ms, "a dropped event is not activity");
+
+    // The next turn asks for permission: that one is real
+    let mut prompt = ev[0].clone();
+    prompt.turn_id = Some("turn-2".into());
+    prompt.ts_ms = late.ts_ms + 5_000;
+    let mut fresh = late.clone();
+    fresh.turn_id = Some("turn-2".into());
+    fresh.ts_ms = prompt.ts_ms + 2_000;
+    events.push(prompt);
+    events.push(fresh.clone());
+    assert_eq!(one(&events).raw_state, SessionState::NeedsInput, "a request for a new turn_id still counts");
+    // A Stop also ends its turn for this purpose
+    let mut stop = fresh.clone();
+    stop.event = "Stop".into();
+    stop.ts_ms = fresh.ts_ms + 1_000;
+    let mut again = fresh.clone();
+    again.ts_ms = stop.ts_ms + 1_000;
+    events.push(stop);
+    events.push(again);
+    assert_eq!(one(&events).raw_state, SessionState::Idle);
+}
+
+#[test]
+fn permission_request_does_not_reopen_an_ended_session() {
+    let sid = "019ae000-0000-7000-8000-000000000003";
+    let mk = |name: &str, ts: u64| ev_at("codex", sid, "/work/api", name, T0 + ts);
+    let mut end = mk("SessionEnd", 1_000);
+    end.detail.reason = Some("other".into());
+    let events = vec![mk("UserPromptSubmit", 0), mk("Stop", 500), end, blocked("codex", sid, "/work/api", T0 + 2_000)];
+    let s = one(&events);
+    assert!(s.ended, "no new lifecycle: the session stays ended");
+    assert_eq!(effective_state(&s, T0 + 3_000, &StateConfig::default(), &|_| false), SessionState::Completed);
+    // A prompt is evidence of a new lifecycle; after it, a permission request counts again
+    let mut events = events;
+    events.push(mk("UserPromptSubmit", 3_000));
+    events.push(blocked("codex", sid, "/work/api", T0 + 4_000));
+    let s = one(&events);
+    assert!(!s.ended);
+    assert_eq!(s.raw_state, SessionState::NeedsInput);
+}
+
+#[test]
+fn a_resumed_codex_turn_can_request_permission_before_its_lifecycle_hooks() {
+    let ev = load_fixture("codex_basic.jsonl", None);
+    let mut old_prompt = ev[1].clone();
+    let mut end = ev[7].clone();
+    old_prompt.ts_ms = T0;
+    end.ts_ms = T0 + 1_000;
+    let mut request = ev[2].clone();
+    request.ts_ms = end.ts_ms + 1_000;
+    let mut late_old = request.clone();
+    late_old.ts_ms += 100;
+    assert!(one(&[old_prompt.clone(), end.clone(), late_old.clone()]).ended,
+            "SessionEnd without a turn ID closes the observed turn");
+
+    request.turn_id = Some("resumed-turn".into());
+    let mut prompt = ev[1].clone();
+    prompt.turn_id = request.turn_id.clone();
+    prompt.ts_ms = request.ts_ms + 200;
+    let mut start = ev[0].clone();
+    start.detail.source = Some("resume".into());
+    start.ts_ms = request.ts_ms + 300;
+
+    let mut resumed = vec![end, request, prompt, start];
+    for n in 2..=4 {
+        let s = one(&resumed[..n]);
+        assert!(!s.ended);
+        assert_eq!(effective_state(&s, s.last_event_ms, &StateConfig::default(), &|_| false),
+                   SessionState::NeedsInput);
+        assert_eq!(s.blocked_reason.as_deref(), Some("PermissionRequest: Add the governor crate (needs network)"));
+    }
+    resumed.insert(0, old_prompt);
+    late_old.ts_ms = resumed.last().unwrap().ts_ms + 1_000;
+    resumed.push(late_old);
+    assert_eq!(one(&resumed).last_event_ms, resumed[4].ts_ms, "late requests remain stale after resume");
+}
+
+#[test]
+fn parallel_tool_completion_does_not_dismiss_an_open_approval() {
+    // Bash (needs approval) and Read run in parallel; Read finishes while the Bash dialog is still open
+    let ev = load_fixture("claude_parallel_tools.jsonl", None);
+    let at = |n: usize| one(&ev[..n]).raw_state;
+    assert_eq!(at(5), SessionState::NeedsInput, "PermissionRequest for Bash");
+    assert_eq!(one(&ev[..5]).pending_tool.as_deref(), Some("toolu_30"), "paired with the in-flight Bash call");
+    assert_eq!(at(6), SessionState::NeedsInput, "Read (toolu_31) finishing does not answer the Bash dialog");
+    assert_eq!(one(&ev[..6]).blocked_reason.as_deref(), Some("PermissionRequest: Run the linter"));
+    assert_eq!(at(7), SessionState::NeedsInput, "the follow-up Notification keeps the pairing");
+    assert_eq!(one(&ev[..7]).pending_tool.as_deref(), Some("toolu_30"));
+    assert_eq!(at(8), SessionState::Working, "Bash (toolu_30) completing means it was approved");
+    let s = one(&ev);
+    assert_eq!(s.raw_state, SessionState::Idle);
+    assert!(s.in_flight_tools.is_empty());
+    assert_eq!(s.pending_tool, None);
+
+    // Without identity we cannot tell the calls apart, so any completion clears it, as before
+    let mut anon = ev[..6].to_vec();
+    anon[5].detail.tool_use_id = None;
+    assert_eq!(one(&anon).raw_state, SessionState::Working);
+    // Two in-flight calls of the same tool are ambiguous: no pairing, so any completion clears it
+    let mut twin = ev[..6].to_vec();
+    twin[3].detail.tool_name = Some("Bash".into());
+    assert_eq!(one(&twin[..5]).pending_tool, None);
+    assert_eq!(one(&twin).raw_state, SessionState::Working);
+}
+
+#[test]
 fn needs_input_also_goes_stale() {
     let ev = load_fixture("codex_basic.jsonl", None);
     let s = one(&ev[..3]);
@@ -199,6 +418,476 @@ fn late_async_tool_done_does_not_reopen_idle_turn() {
     td.ts_ms = ev[6].ts_ms + 500;
     after.push(td);
     assert_eq!(one(&after).raw_state, SessionState::Idle);
+}
+
+// ───────────── M0: sessions without SessionStart, Stop is not final, subagents ─────────────
+
+#[test]
+fn stop_is_not_final_for_subagent_activity_and_synthetic_prompts() {
+    let ev = load_fixture("claude_subagent.jsonl", None);
+    let at = |n: usize| {
+        let s = one(&ev[..n]);
+        (s.raw_state, s.first_prompt.clone(), s.last_prompt.clone())
+    };
+    let intent = Some("Survey the module layout in the background".to_string());
+    assert_eq!(at(3).0, SessionState::Idle, "Stop → idle");
+    // Subagent tool events carry agent_id and share the parent session_id: they revive the session
+    assert_eq!(at(4).0, SessionState::Working, "subagent PreToolUse after Stop");
+    assert_eq!(at(6).0, SessionState::Working, "SubagentHandback tool event");
+    // SubagentStop is unknown to us: ignored, and it neither creates a session nor changes the state
+    assert_eq!(at(7).0, SessionState::Working);
+    // The synthetic prompt keeps it working and never replaces the user's intent
+    let (st, first, last) = at(8);
+    assert_eq!((st, first.clone(), last.clone()), (SessionState::Working, intent.clone(), intent.clone()));
+    // The final Stop settles it
+    let s = one(&ev);
+    assert_eq!(s.raw_state, SessionState::Idle);
+    assert_eq!(s.next_step.as_deref(), Some("done"));
+    assert_eq!(fold_sessions(&ev).len(), 1, "no separate session for the subagent");
+}
+
+#[test]
+fn plain_tool_done_after_stop_still_does_not_reopen_the_turn() {
+    // Only subagent events (agent_id) revive an idle session; an ordinary late async PostToolUse does not
+    let ev = load_fixture("claude_subagent.jsonl", None);
+    let mut events = ev[..3].to_vec();
+    let mut late = ev[4].clone();
+    late.detail.agent_id = None;
+    late.ts_ms = ev[2].ts_ms + 100;
+    events.push(late);
+    assert_eq!(one(&events).raw_state, SessionState::Idle);
+}
+
+#[test]
+fn subagent_stop_alone_does_not_revive_an_idle_session() {
+    // Stop → SubagentStop: SubagentStop carries agent_id, but it is not a tool event, so the session stays idle
+    let ev = load_fixture("claude_subagent.jsonl", None);
+    let mut events = ev[..3].to_vec();
+    let mut sub_stop = ev[6].clone();
+    assert_eq!(sub_stop.event, "SubagentStop");
+    assert!(sub_stop.detail.agent_id.is_some());
+    sub_stop.ts_ms = ev[2].ts_ms + 1_000;
+    events.push(sub_stop);
+    assert_eq!(one(&events).raw_state, SessionState::Idle);
+}
+
+#[test]
+fn idle_prompt_does_not_advance_the_inactivity_clock() {
+    let ev = load_fixture("claude_basic.jsonl", None);
+    assert_eq!(ev[7].detail.notification_type.as_deref(), Some("idle_prompt"));
+    // After Stop: the clock stays at the Stop
+    let s = one(&ev);
+    assert_eq!(s.last_event_ms, ev[6].ts_ms);
+    // While a turn is running: an idle_prompt does not postpone stale
+    let mut idle = ev[7].clone();
+    idle.ts_ms = ev[1].ts_ms + 9 * MIN;
+    let s = one(&[ev[1].clone(), idle]);
+    assert_eq!(s.last_event_ms, ev[1].ts_ms);
+    let cfg = StateConfig::default();
+    assert_eq!(effective_state(&s, ev[1].ts_ms + 11 * MIN, &cfg, &|_| false), SessionState::Stale);
+    // After a transcript-derived idle the needs_input check window does not restart either
+    let blocked_at = ev[3].clone();
+    let mut later = ev[7].clone();
+    later.ts_ms = blocked_at.ts_ms + 30_000;
+    let s = one(&[ev[1].clone(), blocked_at.clone(), later]);
+    assert_eq!(s.last_event_ms, blocked_at.ts_ms);
+    assert_eq!(effective_state(&s, blocked_at.ts_ms + 31_000, &cfg, &|_| true), SessionState::Idle);
+}
+
+#[test]
+fn any_event_can_create_a_session() {
+    let sid = "019ae000-0000-7000-8000-000000000002";
+    let mk = |name: &str, ts: u64| ev_at("codex", sid, "/work/api", name, T0 + ts);
+    // A tool event first (Codex without SessionStart): mid-turn → working
+    assert_eq!(one(&[mk("PreToolUse", 0)]).raw_state, SessionState::Working);
+    assert_eq!(one(&[mk("PostToolUse", 0)]).raw_state, SessionState::Working);
+    // PermissionRequest first → needs_input
+    assert_eq!(one(&[blocked("codex", sid, "/work/api", T0)]).raw_state, SessionState::NeedsInput);
+    // Stop or Interrupt first → idle
+    assert_eq!(one(&[mk("Stop", 0)]).raw_state, SessionState::Idle);
+    assert_eq!(one(&[mk("Interrupt", 0)]).raw_state, SessionState::Idle);
+    // A resumed Codex session may emit only SessionEnd: it still shows up, ended, nothing unfinished
+    let only_end = one(&[mk("SessionEnd", 0)]);
+    assert!(only_end.ended);
+    assert_eq!(
+        effective_state(&only_end, T0 + 1000, &StateConfig::default(), &|_| false),
+        SessionState::Completed
+    );
+    // …and a prompt later brings the same session back (no SessionStart needed)
+    let back = one(&[mk("SessionEnd", 0), mk("UserPromptSubmit", 5_000)]);
+    assert!(!back.ended);
+    assert_eq!(back.raw_state, SessionState::Working);
+    // Unknown events with a known session id are folded into it, never into a new session
+    assert_eq!(fold_sessions(&[mk("UserPromptSubmit", 0), mk("SomethingNew", 1000)]).len(), 1);
+}
+
+#[test]
+fn post_tool_use_failure_from_a_deny_rule_keeps_working() {
+    // Claude: a settings deny rule gives PreToolUse then PostToolUseFailure, with no PermissionRequest and no dialog
+    let ev = load_fixture("claude_denied_by_rule.jsonl", None);
+    assert!(ev.iter().all(|e| e.event != "PermissionRequest"));
+    let s = one(&ev);
+    assert_eq!(s.raw_state, SessionState::Working);
+    assert_eq!(s.blocked_reason, None);
+    assert_eq!(effective_state(&s, s.last_event_ms + 1000, &StateConfig::default(), &|_| false), SessionState::Working);
+}
+
+#[test]
+fn unknown_fields_are_ignored_and_agent_id_is_kept() {
+    let payload = serde_json::json!({
+        "session_id": "c9", "cwd": "/w", "hook_event_name": "PostToolUse", "tool_name": "SubagentHandback",
+        "agent_id": "agent-1", "agent_type": "x", "brand_new_field": {"nested": [1, 2, 3]}
+    });
+    let ev = normalize("claude", &payload, T0, EnvInfo::default(), &NormalizeOptions::default()).unwrap();
+    assert_eq!(ev.detail.agent_id.as_deref(), Some("agent-1"));
+    assert_eq!(ev.session_key(), "claude:c9");
+    // And it survives a round trip through the log line
+    let line = to_line(&ev);
+    let back: Event = serde_json::from_str(line.trim()).unwrap();
+    assert_eq!(back, ev);
+}
+
+// ───────────── M0: /clear continuity ─────────────
+
+fn start_with(agent: &str, sid: &str, cwd: &str, ts: u64, source: &str) -> Event {
+    let mut e = ev_at(agent, sid, cwd, "SessionStart", ts);
+    e.detail.source = Some(source.into());
+    e
+}
+
+fn end_with(agent: &str, sid: &str, cwd: &str, ts: u64, reason: &str) -> Event {
+    let mut e = ev_at(agent, sid, cwd, "SessionEnd", ts);
+    e.detail.reason = Some(reason.into());
+    e
+}
+
+/// Old session `old` claims KAN-1 and ends with `reason`; `new` starts with `source` a second later.
+fn clear_board(
+    old: (&str, &str, &str),
+    reason: &str,
+    new: (&str, &str, &str),
+    source: &str,
+    extra_ops: Vec<TaskOp>,
+) -> kanban_core::board::BoardSnapshot {
+    let events = vec![
+        start_with(old.0, old.1, old.2, T0, "startup"),
+        ev_at(old.0, old.1, old.2, "UserPromptSubmit", T0 + 1000),
+        end_with(old.0, old.1, old.2, T0 + 5 * MIN, reason),
+        start_with(new.0, new.1, new.2, T0 + 5 * MIN + 1000, source),
+        ev_at(new.0, new.1, new.2, "UserPromptSubmit", T0 + 5 * MIN + 2000),
+    ];
+    let mut ops = vec![
+        op(TaskOpKind::Create, T0, Some("KAN-1"), None, Some("rate limiting")),
+        op(TaskOpKind::Claim, T0 + 2000, Some("KAN-1"), Some(&format!("{}:{}", old.0, old.1)), None),
+    ];
+    ops.extend(extra_ops);
+    let ledger = fold_tasks(&ops);
+    build_board(&fold_sessions(&events), &ledger, &git(), T0 + 6 * MIN, &StateConfig::default(), &|_| false)
+}
+
+fn task_of(snap: &kanban_core::board::BoardSnapshot, key: &str) -> (Option<String>, Assignment) {
+    let v = snap.all_sessions().find(|s| s.key == key).unwrap_or_else(|| panic!("{key} missing"));
+    (v.task_id.clone(), v.assignment)
+}
+
+#[test]
+fn clear_successor_inherits_the_explicit_claim() {
+    let w = "/work/app-login";
+    let snap = clear_board(("claude", "old", w), "clear", ("claude", "new", w), "clear", vec![]);
+    assert_eq!(task_of(&snap, "claude:new"), (Some("KAN-1".into()), Assignment::Claimed));
+    assert_eq!(task_of(&snap, "claude:old"), (Some("KAN-1".into()), Assignment::Claimed));
+    // /clear is a continuation, not new work: the new session is under the task, nothing is unassigned
+    assert!(snap.unassigned.is_empty());
+}
+
+#[test]
+fn clear_inheritance_is_chained_and_matches_by_worktree() {
+    // Two /clear in a row; the second one starts from a subdirectory of the same worktree
+    let mut events = vec![
+        start_with("claude", "a", "/work/app-login", T0, "startup"),
+        end_with("claude", "a", "/work/app-login", T0 + MIN, "clear"),
+        start_with("claude", "b", "/work/app-login", T0 + MIN + 500, "clear"),
+        end_with("claude", "b", "/work/app-login", T0 + 2 * MIN, "clear"),
+        start_with("claude", "c", "/work/app-login/src", T0 + 2 * MIN + 500, "clear"),
+    ];
+    for boundary in &mut events[1..] {
+        boundary.worktree = Some("/work/app-login".into());
+    }
+    let ledger = fold_tasks(&[
+        op(TaskOpKind::Create, T0, Some("KAN-1"), None, Some("rate limiting")),
+        op(TaskOpKind::Claim, T0 + 1, Some("KAN-1"), Some("claude:a"), None),
+    ]);
+    let g = StaticGitResolver::default()
+        .with("/work/app-login", "/work/app/.git", "/work/app-login", Some("feature/login"))
+        .with("/work/app-login/src", "/work/app/.git", "/work/app-login", Some("feature/login"));
+    let snap = build_board(&fold_sessions(&events), &ledger, &g, T0 + 3 * MIN, &StateConfig::default(), &|_| false);
+    assert_eq!(task_of(&snap, "claude:c").0.as_deref(), Some("KAN-1"));
+    assert_eq!(task_of(&snap, "claude:b").1, Assignment::Claimed);
+
+    events[4].worktree = None;
+    let snap = build_board(&fold_sessions(&events), &ledger, &g, T0 + 3 * MIN, &StateConfig::default(), &|_| false);
+    assert_eq!(task_of(&snap, "claude:b").1, Assignment::Claimed);
+    assert_eq!(task_of(&snap, "claude:c"), (None, Assignment::Unassigned));
+}
+
+#[test]
+fn clear_inheritance_has_strict_conditions() {
+    let w = "/work/app-login";
+    // A different agent does not inherit
+    let snap = clear_board(("claude", "old", w), "clear", ("codex", "new", w), "clear", vec![]);
+    assert_eq!(task_of(&snap, "codex:new"), (None, Assignment::Unassigned));
+    // A different worktree does not inherit (and /work/api has no binding)
+    let snap = clear_board(("claude", "old", w), "clear", ("claude", "new", "/work/api"), "clear", vec![]);
+    assert_eq!(task_of(&snap, "claude:new"), (None, Assignment::Unassigned));
+    // /exit (prompt_input_exit) is not a /clear: a fresh session stays unassigned
+    let snap = clear_board(("claude", "old", w), "prompt_input_exit", ("claude", "new", "/work/api"), "clear", vec![]);
+    assert_eq!(task_of(&snap, "claude:new"), (None, Assignment::Unassigned));
+    let snap = clear_board(("claude", "old", "/work/api"), "prompt_input_exit", ("claude", "new", "/work/api"), "clear", vec![]);
+    assert_eq!(task_of(&snap, "claude:new"), (None, Assignment::Unassigned));
+    // A start that is not source "clear" (startup / resume) never inherits
+    let snap = clear_board(("claude", "old", "/work/api"), "clear", ("claude", "new", "/work/api"), "startup", vec![]);
+    assert_eq!(task_of(&snap, "claude:new"), (None, Assignment::Unassigned));
+    // No claim on the old session → nothing to inherit
+    let events = vec![
+        start_with("claude", "old", "/work/api", T0, "startup"),
+        end_with("claude", "old", "/work/api", T0 + MIN, "clear"),
+        start_with("claude", "new", "/work/api", T0 + MIN + 500, "clear"),
+    ];
+    let ledger = fold_tasks(&[op(TaskOpKind::Create, T0, Some("KAN-1"), None, Some("x"))]);
+    let snap = build_board(&fold_sessions(&events), &ledger, &git(), T0 + 2 * MIN, &StateConfig::default(), &|_| false);
+    assert_eq!(task_of(&snap, "claude:new"), (None, Assignment::Unassigned));
+    // The clear start must follow the clear end closely: a stale end from long ago does not count
+    let events = vec![
+        start_with("claude", "old", "/work/api", T0, "startup"),
+        end_with("claude", "old", "/work/api", T0 + MIN, "clear"),
+        start_with("claude", "new", "/work/api", T0 + 3_600_000, "clear"),
+    ];
+    let ledger = fold_tasks(&[
+        op(TaskOpKind::Create, T0, Some("KAN-1"), None, Some("x")),
+        op(TaskOpKind::Claim, T0 + 1, Some("KAN-1"), Some("claude:old"), None),
+    ]);
+    let snap = build_board(&fold_sessions(&events), &ledger, &git(), T0 + 3_700_000, &StateConfig::default(), &|_| false);
+    assert_eq!(task_of(&snap, "claude:new"), (None, Assignment::Unassigned));
+}
+
+#[test]
+fn clear_successor_own_claim_and_release_win() {
+    let w = "/work/app-login";
+    // Own explicit claim on another task wins over inheritance
+    let ops = vec![
+        op(TaskOpKind::Create, T0 + 3000, Some("KAN-2"), None, Some("other")),
+        op(TaskOpKind::Claim, T0 + 5 * MIN + 3000, Some("KAN-2"), Some("claude:new"), None),
+    ];
+    let snap = clear_board(("claude", "old", w), "clear", ("claude", "new", w), "clear", ops);
+    assert_eq!(task_of(&snap, "claude:new"), (Some("KAN-2".into()), Assignment::Claimed));
+    // An explicit release on the successor sticks (it falls back to branch assignment, not to the old claim)
+    let ops = vec![op(TaskOpKind::Release, T0 + 5 * MIN + 3000, None, Some("claude:new"), None)];
+    let snap = clear_board(("claude", "old", "/work/api"), "clear", ("claude", "new", "/work/api"), "clear", ops);
+    assert_eq!(task_of(&snap, "claude:new"), (None, Assignment::Unassigned));
+}
+
+fn board_at(events: &[Event], ops: &[TaskOp], now: u64) -> kanban_core::board::BoardSnapshot {
+    build_board(&fold_sessions(events), &fold_tasks(ops), &git(), now, &StateConfig::default(), &|_| false)
+}
+
+fn two_tasks_claimed_by(a: &str, b: &str) -> Vec<TaskOp> {
+    vec![
+        op(TaskOpKind::Create, T0, Some("KAN-1"), None, Some("rate limiting")),
+        op(TaskOpKind::Create, T0, Some("KAN-2"), None, Some("audit log")),
+        op(TaskOpKind::Claim, T0 + 1, Some("KAN-1"), Some(a), None),
+        op(TaskOpKind::Claim, T0 + 2, Some("KAN-2"), Some(b), None),
+    ]
+}
+
+#[test]
+fn interleaved_clears_in_one_worktree_pair_each_start_with_its_own_end() {
+    let w = "/work/api";
+    let t = T0 + MIN;
+    let mut events = vec![
+        start_with("claude", "x", w, T0, "startup"),
+        start_with("claude", "y", w, T0 + 10, "startup"),
+        // x clears, then y clears a second later: each start has exactly one unused end before it
+        end_with("claude", "x", w, t, "clear"),
+        start_with("claude", "x2", w, t + 300, "clear"),
+        end_with("claude", "y", w, t + 1_000, "clear"),
+        start_with("claude", "y2", w, t + 1_300, "clear"),
+    ];
+    let ops = two_tasks_claimed_by("claude:x", "claude:y");
+    let snap = board_at(&events, &ops, t + 5_000);
+    assert_eq!(task_of(&snap, "claude:x2"), (Some("KAN-1".into()), Assignment::Claimed));
+    assert_eq!(task_of(&snap, "claude:y2"), (Some("KAN-2".into()), Assignment::Claimed));
+
+    // Both clear before either new session starts: two ends qualify for each start → leave both unmatched
+    events[4].ts_ms = t + 100;
+    events[3].ts_ms = t + 200;
+    events[5].ts_ms = t + 300;
+    let snap = board_at(&events, &ops, t + 5_000);
+    assert_eq!(task_of(&snap, "claude:x2"), (None, Assignment::Unassigned));
+    assert_eq!(task_of(&snap, "claude:y2"), (None, Assignment::Unassigned));
+
+    // …unless the tmux pane tells them apart
+    for (i, pane) in [(2, "%1"), (3, "%1"), (4, "%2"), (5, "%2")] {
+        events[i].env.tmux_pane = Some(pane.into());
+    }
+    let snap = board_at(&events, &ops, t + 5_000);
+    assert_eq!(task_of(&snap, "claude:x2").0.as_deref(), Some("KAN-1"));
+    assert_eq!(task_of(&snap, "claude:y2").0.as_deref(), Some("KAN-2"));
+}
+
+#[test]
+fn clear_with_equal_timestamps() {
+    let w = "/work/api";
+    let t = T0 + MIN;
+    let ops = two_tasks_claimed_by("claude:x", "claude:y");
+    // An end and its start in the same millisecond still pair
+    let events = vec![
+        start_with("claude", "x", w, T0, "startup"),
+        end_with("claude", "x", w, t, "clear"),
+        start_with("claude", "x2", w, t, "clear"),
+    ];
+    assert_eq!(task_of(&board_at(&events, &ops, t + 1_000), "claude:x2").0.as_deref(), Some("KAN-1"));
+    // Two ends in the same millisecond: no way to tell which one a start continues → unmatched
+    let events = vec![
+        start_with("claude", "x", w, T0, "startup"),
+        start_with("claude", "y", w, T0, "startup"),
+        end_with("claude", "x", w, t, "clear"),
+        end_with("claude", "y", w, t, "clear"),
+        start_with("claude", "n", w, t + 200, "clear"),
+    ];
+    assert_eq!(task_of(&board_at(&events, &ops, t + 1_000), "claude:n"), (None, Assignment::Unassigned));
+}
+
+#[test]
+fn a_clear_start_cannot_pair_with_an_end_logged_later_in_the_same_millisecond() {
+    let w = "/work/api";
+    let t = T0 + MIN;
+    let events = [
+        start_with("claude", "old", w, T0, "startup"),
+        start_with("claude", "new", w, t, "clear"),
+        end_with("claude", "old", w, t, "clear"),
+    ];
+    let ops = two_tasks_claimed_by("claude:old", "claude:other");
+    let snap = board_at(&events, &ops, t + 1_000);
+    assert_eq!(task_of(&snap, "claude:new"), (None, Assignment::Unassigned));
+}
+
+#[test]
+fn two_same_millisecond_clear_starts_competing_for_one_end_are_unmatched() {
+    let w = "/work/api";
+    let t = T0 + MIN;
+    let events = [
+        start_with("claude", "old", w, T0, "startup"),
+        end_with("claude", "old", w, t, "clear"),
+        start_with("claude", "z", w, t, "clear"),
+        start_with("claude", "a", w, t, "clear"),
+    ];
+    let ops = two_tasks_claimed_by("claude:old", "claude:other");
+    let snap = board_at(&events, &ops, t + 1_000);
+    for key in ["claude:z", "claude:a"] {
+        assert_eq!(task_of(&snap, key), (None, Assignment::Unassigned));
+    }
+}
+
+#[test]
+fn three_clears_within_a_minute_each_inherit_from_their_own_predecessor() {
+    let w = "/work/api";
+    let t = T0 + MIN;
+    let events = vec![
+        start_with("claude", "a", w, T0, "startup"),
+        end_with("claude", "a", w, t, "clear"),
+        start_with("claude", "b", w, t + 500, "clear"),
+        end_with("claude", "b", w, t + 10_000, "clear"),
+        start_with("claude", "c", w, t + 10_500, "clear"),
+        end_with("claude", "c", w, t + 20_000, "clear"),
+        start_with("claude", "d", w, t + 20_500, "clear"),
+    ];
+    // a holds KAN-1; b switches to KAN-2 before its own /clear
+    let ops = vec![
+        op(TaskOpKind::Create, T0, Some("KAN-1"), None, Some("rate limiting")),
+        op(TaskOpKind::Create, T0, Some("KAN-2"), None, Some("audit log")),
+        op(TaskOpKind::Claim, T0 + 1, Some("KAN-1"), Some("claude:a"), None),
+        op(TaskOpKind::Claim, t + 5_000, Some("KAN-2"), Some("claude:b"), None),
+    ];
+    let snap = board_at(&events, &ops, t + 30_000);
+    assert_eq!(task_of(&snap, "claude:a").0.as_deref(), Some("KAN-1"));
+    assert_eq!(task_of(&snap, "claude:b").0.as_deref(), Some("KAN-2"), "b's own claim");
+    assert_eq!(task_of(&snap, "claude:c").0.as_deref(), Some("KAN-2"), "c continues b, not a");
+    assert_eq!(task_of(&snap, "claude:d").0.as_deref(), Some("KAN-2"), "d continues c, never looks forward");
+
+    // Without b's own claim, the whole chain carries a's task
+    let snap = board_at(&events, &ops[..3], t + 30_000);
+    for k in ["claude:b", "claude:c", "claude:d"] {
+        assert_eq!(task_of(&snap, k), (Some("KAN-1".into()), Assignment::Claimed), "{k}");
+    }
+}
+
+#[test]
+fn clear_handoff_survives_later_release_reclaim_and_resume_of_the_old_session() {
+    let w = "/work/app-login";
+    let base = clear_board(("claude", "old", w), "clear", ("claude", "new", w), "clear", vec![]);
+    assert_eq!(task_of(&base, "claude:new").0.as_deref(), Some("KAN-1"));
+    let later = T0 + 5 * MIN + 10_000;
+    let ops = |extra: Vec<TaskOp>| {
+        let mut v = vec![op(TaskOpKind::Create, T0 + 3000, Some("KAN-2"), None, Some("other"))];
+        v.extend(extra);
+        v
+    };
+    // `kan release --session claude:old` after the handoff
+    let snap = clear_board(
+        ("claude", "old", w),
+        "clear",
+        ("claude", "new", w),
+        "clear",
+        ops(vec![op(TaskOpKind::Release, later, None, Some("claude:old"), None)]),
+    );
+    assert_eq!(task_of(&snap, "claude:new"), (Some("KAN-1".into()), Assignment::Claimed));
+    // `kan claim KAN-2 --session claude:old` after the handoff
+    let snap = clear_board(
+        ("claude", "old", w),
+        "clear",
+        ("claude", "new", w),
+        "clear",
+        ops(vec![op(TaskOpKind::Claim, later, Some("KAN-2"), Some("claude:old"), None)]),
+    );
+    assert_eq!(task_of(&snap, "claude:old").0.as_deref(), Some("KAN-2"));
+    assert_eq!(task_of(&snap, "claude:new"), (Some("KAN-1".into()), Assignment::Claimed));
+
+    // `claude --resume old` later: the old session lives again (same id) and its end markers are cleared
+    let events = vec![
+        start_with("claude", "old", w, T0, "startup"),
+        end_with("claude", "old", w, T0 + 5 * MIN, "clear"),
+        start_with("claude", "new", w, T0 + 5 * MIN + 1000, "clear"),
+        start_with("claude", "old", w, T0 + 20 * MIN, "resume"),
+        ev_at("claude", "old", w, "UserPromptSubmit", T0 + 20 * MIN + 1000),
+    ];
+    let ops = vec![
+        op(TaskOpKind::Create, T0, Some("KAN-1"), None, Some("rate limiting")),
+        op(TaskOpKind::Claim, T0 + 2000, Some("KAN-1"), Some("claude:old"), None),
+    ];
+    let sessions = fold_sessions(&events);
+    let old = sessions.iter().find(|s| s.key == "claude:old").unwrap();
+    assert!(!old.ended && old.end_reason.is_none(), "resume clears the live end markers");
+    assert_eq!(old.clear_ends.len(), 1, "…but not the /clear record");
+    let snap = board_at(&events, &ops, T0 + 21 * MIN);
+    assert_eq!(task_of(&snap, "claude:new"), (Some("KAN-1".into()), Assignment::Claimed));
+}
+
+#[test]
+fn a_repeated_clear_end_is_handed_off_once() {
+    // The same SessionEnd(clear) logged twice (hook registered at two layers) must not feed a second, unrelated start
+    let w = "/work/api";
+    let t = T0 + MIN;
+    let events = vec![
+        start_with("claude", "a", w, T0, "startup"),
+        end_with("claude", "a", w, t, "clear"),
+        end_with("claude", "a", w, t + 5, "clear"),
+        start_with("claude", "b", w, t + 300, "clear"),
+        start_with("claude", "z", w, t + 20_000, "clear"),
+    ];
+    let ops = two_tasks_claimed_by("claude:a", "claude:other");
+    let snap = board_at(&events, &ops, t + 30_000);
+    assert_eq!(task_of(&snap, "claude:b").0.as_deref(), Some("KAN-1"));
+    assert_eq!(task_of(&snap, "claude:z"), (None, Assignment::Unassigned));
 }
 
 // ───────────── reading: skip bad lines ─────────────
@@ -486,7 +1175,8 @@ fn claude_notification_alone_triggers_needs_input() {
     assert_eq!(s.raw_state, SessionState::NeedsInput);
     let r = s.blocked_reason.clone().unwrap_or_default();
     assert!(r.starts_with("permission_prompt"), "{r}");
-    // idle_prompt turns a working session that missed Stop into idle
+    // Notification(idle_prompt) was never seen in M0, so nothing depends on it: a working session stays working
     let events = vec![ev[1].clone(), ev[7].clone()];
-    assert_eq!(one(&events).raw_state, SessionState::Idle);
+    assert_eq!(ev[7].detail.notification_type.as_deref(), Some("idle_prompt"));
+    assert_eq!(one(&events).raw_state, SessionState::Working);
 }
