@@ -10,8 +10,7 @@ const BIN: &str = env!("CARGO_BIN_EXE_kan");
 
 fn git(dir: &Path, args: &[&str]) {
     let st = Command::new("git")
-        .args(["-c", "user.name=t", "-c", "user.email=t@example.invalid", "-c", "init.defaultBranch=main"])
-        .args(args)
+        .args(["-c", "user.name=t", "-c", "user.email=t@example.invalid", "-c", "init.defaultBranch=main"])        .args(args)
         .current_dir(dir)
         .output()
         .unwrap();
@@ -175,6 +174,46 @@ fn nested_agent_shell_must_name_the_session() {
     assert_eq!(code, 0, "{out}");
     let v: Value = serde_json::from_str(&out).unwrap();
     assert_eq!((v["session"].as_str(), v["via"].as_str()), (Some("codex:child-1"), Some("KANBAN_SESSION")));
+}
+
+#[test]
+fn clear_successor_release_falls_back_to_the_branch_and_reclaim_restores_the_claim() {
+    let env = setup();
+    let wt = env.wt.to_str().unwrap();
+    let t = now() - 60_000;
+    hook(&env, "claude", json!({"session_id":"old","cwd":wt,"hook_event_name":"SessionStart","source":"startup"}), t);
+    hook(&env, "claude", json!({"session_id":"old","cwd":wt,"hook_event_name":"UserPromptSubmit","prompt":"x"}), t + 1000);
+    // The old session claims KAN-1 from the worktree, which binds feature/login
+    let old = [("CLAUDE_CODE_SESSION_ID", "old")];
+    ab(&env, &env.repo, &["new", "login page redirect"], &[]);
+    let (code, out, err) = ab(&env, &env.wt, &["claim", "KAN-1", "--json"], &old);
+    assert_eq!(code, 0, "{out}{err}");
+    // …then /clear: the old id ends with reason clear and a new id starts with source clear
+    let c = now();
+    hook(&env, "claude", json!({"session_id":"old","cwd":wt,"hook_event_name":"SessionEnd","reason":"clear"}), c);
+    hook(&env, "claude", json!({"session_id":"new","cwd":wt,"hook_event_name":"SessionStart","source":"clear"}), c + 200);
+    hook(&env, "claude", json!({"session_id":"new","cwd":wt,"hook_event_name":"UserPromptSubmit","prompt":"y"}), c + 400);
+
+    let new = [("CLAUDE_CODE_SESSION_ID", "new")];
+    let me = |vars: &[(&str, &str)]| -> (String, String) {
+        let v = whoami(&env, &env.wt, &[], vars);
+        (v["task"].as_str().unwrap_or("-").to_string(), v["assignment"].as_str().unwrap_or("-").to_string())
+    };
+    let pair = |a: &str, b: &str| (a.to_string(), b.to_string());
+    assert_eq!(me(&new), pair("KAN-1", "claimed"), "inherited across /clear");
+
+    // Releasing or reclaiming the old session afterwards does not touch the successor
+    ab(&env, &env.wt, &["release", "--session", "claude:old"], &[]);
+    assert_eq!(me(&new), pair("KAN-1", "claimed"));
+
+    // The successor's own release sticks: it falls back to the bound branch, not to the old claim
+    let (code, _, err) = ab(&env, &env.wt, &["release"], &new);
+    assert_eq!(code, 0, "{err}");
+    assert_eq!(me(&new), pair("KAN-1", "branch"));
+    // …and its own claim brings the explicit claim back
+    let (code, _, err) = ab(&env, &env.wt, &["claim", "KAN-1"], &new);
+    assert_eq!(code, 0, "{err}");
+    assert_eq!(me(&new), pair("KAN-1", "claimed"));
 }
 
 #[test]
