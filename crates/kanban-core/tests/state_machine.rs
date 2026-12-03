@@ -303,6 +303,34 @@ fn permission_request_does_not_reopen_an_ended_session() {
 }
 
 #[test]
+fn parallel_tool_completion_does_not_dismiss_an_open_approval() {
+    // Bash (needs approval) and Read run in parallel; Read finishes while the Bash dialog is still open
+    let ev = load_fixture("claude_parallel_tools.jsonl", None);
+    let at = |n: usize| one(&ev[..n]).raw_state;
+    assert_eq!(at(5), SessionState::NeedsInput, "PermissionRequest for Bash");
+    assert_eq!(one(&ev[..5]).pending_tool.as_deref(), Some("toolu_30"), "paired with the in-flight Bash call");
+    assert_eq!(at(6), SessionState::NeedsInput, "Read (toolu_31) finishing does not answer the Bash dialog");
+    assert_eq!(one(&ev[..6]).blocked_reason.as_deref(), Some("PermissionRequest: Run the linter"));
+    assert_eq!(at(7), SessionState::NeedsInput, "the follow-up Notification keeps the pairing");
+    assert_eq!(one(&ev[..7]).pending_tool.as_deref(), Some("toolu_30"));
+    assert_eq!(at(8), SessionState::Working, "Bash (toolu_30) completing means it was approved");
+    let s = one(&ev);
+    assert_eq!(s.raw_state, SessionState::Idle);
+    assert!(s.in_flight_tools.is_empty());
+    assert_eq!(s.pending_tool, None);
+
+    // Without identity we cannot tell the calls apart, so any completion clears it, as before
+    let mut anon = ev[..6].to_vec();
+    anon[5].detail.tool_use_id = None;
+    assert_eq!(one(&anon).raw_state, SessionState::Working);
+    // Two in-flight calls of the same tool are ambiguous: no pairing, so any completion clears it
+    let mut twin = ev[..6].to_vec();
+    twin[3].detail.tool_name = Some("Bash".into());
+    assert_eq!(one(&twin[..5]).pending_tool, None);
+    assert_eq!(one(&twin).raw_state, SessionState::Working);
+}
+
+#[test]
 fn needs_input_also_goes_stale() {
     let ev = load_fixture("codex_basic.jsonl", None);
     let s = one(&ev[..3]);

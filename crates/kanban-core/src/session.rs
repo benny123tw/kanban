@@ -66,6 +66,10 @@ pub struct Session {
     /// Codex `turn_id`s that already ended (`Stop`, `StopFailure`, `Interrupt`). A `PermissionRequest` for one of
     /// them is a delayed async hook and must not reopen the dialog.
     pub ended_turns: HashSet<String>,
+    /// `(tool_use_id, tool_name)` of `PreToolUse` calls without a completion yet (oldest first, capped)
+    pub in_flight_tools: Vec<(String, Option<String>)>,
+    /// The tool call the open approval waits on, when known (only while needs_input)
+    pub pending_tool: Option<String>,
 }
 
 impl Session {
@@ -96,6 +100,8 @@ impl Session {
             tmux_pane: None,
             event_count: 0,
             ended_turns: HashSet::new(),
+            in_flight_tools: Vec::new(),
+            pending_tool: None,
         }
     }
 
@@ -169,6 +175,12 @@ pub fn apply(s: &mut Session, ev: &Event) {
         }
         Kind::Blocked => {
             // Never revives an ended session (`late_blocked` drops it): a prompt or SessionStart must come first
+            let pending = pending_tool_of(s, ev);
+            // A follow-up without identity (Notification(permission_prompt) after PermissionRequest) keeps the
+            // identity of the request it repeats
+            if pending.is_some() || s.raw_state != SessionState::NeedsInput {
+                s.pending_tool = pending;
+            }
             s.raw_state = SessionState::NeedsInput;
             s.blocked_reason = Some(blocked_reason(ev));
         }
@@ -177,9 +189,18 @@ pub fn apply(s: &mut Session, ev: &Event) {
             // because an async hook may arrive late (✅ Codex docs: background hooks may finish out of order).
             // Exception: a tool event from a subagent (carries `agent_id`) means work continues after the
             // main turn's Stop (✅ M0), and a brand-new session whose first event is a tool event is mid-turn.
+            let done = ev.detail.tool_use_id.as_deref().filter(|id| !id.trim().is_empty());
+            if let Some(id) = done {
+                s.in_flight_tools.retain(|(t, _)| t != id);
+            }
             if s.raw_state == SessionState::NeedsInput {
-                s.raw_state = SessionState::Working;
-                s.blocked_reason = None;
+                // Parallel tool calls (✅ M0): another call finishing does not answer the open approval. Only when
+                // both identities are known and differ; without identity any completion clears it, as before.
+                let other_call = matches!((s.pending_tool.as_deref(), done), (Some(p), Some(d)) if p != d);
+                if !other_call {
+                    s.raw_state = SessionState::Working;
+                    s.blocked_reason = None;
+                }
             } else if s.raw_state == SessionState::Idle && (subagent_activity(ev) || first_event_mid_turn(s, ev)) {
                 s.raw_state = SessionState::Working;
             }
@@ -216,10 +237,38 @@ pub fn apply(s: &mut Session, ev: &Event) {
         }
         Kind::Ignored => {
             // PreToolUse and friends: unknown or uninteresting, but they still prove the agent is active
+            if ev.event == "PreToolUse" {
+                if let Some(id) = ev.detail.tool_use_id.as_deref().filter(|id| !id.trim().is_empty()) {
+                    if s.in_flight_tools.len() >= MAX_IN_FLIGHT {
+                        s.in_flight_tools.remove(0); // a lost PostToolUse must not grow this forever
+                    }
+                    s.in_flight_tools.push((id.to_string(), ev.detail.tool_name.clone()));
+                }
+            }
             if s.raw_state == SessionState::Idle && (subagent_activity(ev) || first_event_mid_turn(s, ev)) {
                 s.raw_state = SessionState::Working;
             }
         }
+    }
+    if s.raw_state != SessionState::NeedsInput {
+        s.pending_tool = None;
+    }
+}
+
+/// Cap on remembered in-flight tool calls per session.
+const MAX_IN_FLIGHT: usize = 32;
+
+/// Which tool call a `blocked` event waits on: its own `tool_use_id` if it has one, otherwise the only in-flight
+/// `PreToolUse` with the same tool name. Two in-flight calls of the same tool are ambiguous → unknown.
+fn pending_tool_of(s: &Session, ev: &Event) -> Option<String> {
+    if let Some(id) = ev.detail.tool_use_id.as_deref().filter(|id| !id.trim().is_empty()) {
+        return Some(id.to_string());
+    }
+    let name = ev.detail.tool_name.as_deref()?;
+    let mut hits = s.in_flight_tools.iter().filter(|(_, n)| n.as_deref() == Some(name));
+    match (hits.next(), hits.next()) {
+        (Some((id, _)), None) => Some(id.clone()),
+        _ => None,
     }
 }
 

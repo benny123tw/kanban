@@ -78,6 +78,10 @@ pub struct Detail {
     /// Present on tool events that come from a subagent (✅ M0: they share the parent `session_id`).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub agent_id: Option<String>,
+    /// Tool-call identity (`tool_use_id`) on tool events. Claude's `PermissionRequest` does not carry it (✅ M0), so
+    /// the fold pairs a request with the in-flight `PreToolUse` of the same tool (see `session::apply`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub tool_use_id: Option<String>,
 }
 
 /// Terminal environment seen by the hook process (⚠️ unverified that hook children inherit it).
@@ -260,6 +264,7 @@ pub fn normalize(
             model: short(p, "model"),
             session_title: if text { short(p, "session_title") } else { None },
             agent_id: short(p, "agent_id"),
+            tool_use_id: short(p, "tool_use_id"),
         },
         env,
     };
