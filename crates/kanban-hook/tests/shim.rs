@@ -1,4 +1,4 @@
-//! Black-box tests of the compiled shim. Always point AGENTBOARD_HOME at a temp dir.
+//! Black-box tests of the compiled shim. Always point KANBAN_HOME at a temp dir.
 
 use serde_json::Value;
 use std::io::Write;
@@ -6,7 +6,7 @@ use std::path::Path;
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
-const BIN: &str = env!("CARGO_BIN_EXE_agentboard-hook");
+const BIN: &str = env!("CARGO_BIN_EXE_kanban-hook");
 
 struct Out {
     code: i32,
@@ -18,7 +18,7 @@ fn run(home: &Path, args: &[&str], stdin: &[u8], extra_env: &[(&str, &str)]) -> 
     let mut cmd = Command::new(BIN);
     cmd.args(args)
         .env_clear()
-        .env("AGENTBOARD_HOME", home)
+        .env("KANBAN_HOME", home)
         .env("PATH", std::env::var("PATH").unwrap_or_default())
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
@@ -103,7 +103,7 @@ fn internal_guard_skips_logging() {
         d.path(),
         &["--agent", "claude"],
         br#"{"session_id":"s","hook_event_name":"Stop","cwd":"/w"}"#,
-        &[("AGENTBOARD_INTERNAL", "1")],
+        &[("KANBAN_INTERNAL", "1")],
     );
     assert_valid_json_stdout(&o);
     assert!(!d.path().join("events.jsonl").exists());
@@ -139,7 +139,7 @@ fn no_text_env_drops_prompt() {
         d.path(),
         &["--agent", "codex"],
         br#"{"session_id":"s","cwd":"/w","hook_event_name":"UserPromptSubmit","prompt":"secret plan"}"#,
-        &[("AGENTBOARD_NO_TEXT", "1")],
+        &[("KANBAN_NO_TEXT", "1")],
     );
     let raw = std::fs::read_to_string(d.path().join("events.jsonl")).unwrap();
     assert!(!raw.contains("secret"));
@@ -150,8 +150,8 @@ fn watchdog_exits_0_when_stdin_never_closes() {
     let d = tempfile::tempdir().unwrap();
     let mut child = Command::new(BIN)
         .args(["--agent", "claude"])
-        .env("AGENTBOARD_HOME", d.path())
-        .env("AGENTBOARD_HOOK_WATCHDOG_MS", "300")
+        .env("KANBAN_HOME", d.path())
+        .env("KANBAN_HOOK_WATCHDOG_MS", "300")
         .stdin(Stdio::piped()) // leave stdin open
         .stdout(Stdio::piped())
         .spawn()
@@ -175,7 +175,7 @@ fn watchdog_exits_0_when_stdin_never_closes() {
 #[test]
 fn unwritable_home_still_exit_0() {
     let o = run(
-        Path::new("/proc/agentboard-cannot-write"),
+        Path::new("/proc/kanban-cannot-write"),
         &["--agent", "claude"],
         br#"{"session_id":"s","cwd":"/w","hook_event_name":"Stop"}"#,
         &[],
@@ -196,7 +196,7 @@ fn claude_session_start_writes_env_file() {
     assert_valid_json_stdout(&o);
     assert_eq!(
         std::fs::read_to_string(&envf).unwrap(),
-        "export AGENTBOARD_SESSION=claude:c1111111-aaaa\n"
+        "export KANBAN_SESSION=claude:c1111111-aaaa\n"
     );
     // Do not write a session id with unusual characters (avoid shell injection)
     let envf2 = d.path().join("claude-env2.sh");

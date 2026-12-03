@@ -1,19 +1,19 @@
 [package]
-name = "agentboard-hook"
-description = "AgentBoard hook shim: read stdin, append one event line, always exit 0"
+name = "kanban-cli"
+description = "kanban CLI for agents and humans: list, claim, note, block, done"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
 
 [[bin]]
-name = "agentboard-hook"
+name = "kan"
 path = "src/main.rs"
 
 [dependencies]
-agentboard-core = { path = "../agentboard-core" }
+kanban-core = { path = "../kanban-core" }
+serde.workspace = true
 serde_json.workspace = true
 
 [dev-dependencies]
-serde_json.workspace = true
 tempfile.workspace = true

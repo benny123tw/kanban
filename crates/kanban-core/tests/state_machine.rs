@@ -1,13 +1,13 @@
 //! Integration tests for the state machine and the board (synthetic fixtures modelled on official hook payloads).
 
-use agentboard_core::board::{build_board, new_notifications, Assignment, NotificationKind, TaskRollup};
-use agentboard_core::reader::{parse_events, read_events_file, Tailer};
-use agentboard_core::schema::{normalize, to_line, EnvInfo, Event, NormalizeOptions};
-use agentboard_core::session::{
+use kanban_core::board::{build_board, new_notifications, Assignment, NotificationKind, TaskRollup};
+use kanban_core::reader::{parse_events, read_events_file, Tailer};
+use kanban_core::schema::{normalize, to_line, EnvInfo, Event, NormalizeOptions};
+use kanban_core::session::{
     claude_transcript_shows_interrupt, effective_state, fold_sessions, Session, SessionState, StateConfig,
 };
-use agentboard_core::task::{fold_tasks, TaskOp, TaskOpKind, TaskStatus};
-use agentboard_core::{AgentBoard, ClaimTarget, GitInfo, NoGit, StaticGitResolver};
+use kanban_core::task::{fold_tasks, TaskOp, TaskOpKind, TaskStatus};
+use kanban_core::{Kanban, ClaimTarget, GitInfo, NoGit, StaticGitResolver};
 use serde_json::Value;
 use std::path::PathBuf;
 
@@ -297,14 +297,14 @@ fn blocked(agent: &str, sid: &str, cwd: &str, ts: u64) -> Event {
 
 #[test]
 fn branch_grouping_and_claim_override() {
-    let mut create = op(TaskOpKind::Create, T0, Some("AB-1"), None, Some("login page redirect"));
+    let mut create = op(TaskOpKind::Create, T0, Some("KAN-1"), None, Some("login page redirect"));
     create.repo_id = Some("/work/app/.git".into());
     create.branch = Some("feature/login".into());
     let ops = vec![
         create,
-        op(TaskOpKind::Create, T0 + 1, Some("AB-2"), None, Some("rate limit")),
-        // s3 is on feature/login but explicitly claims AB-2 → overrides the branch rule
-        op(TaskOpKind::Claim, T0 + 2, Some("AB-2"), Some("claude:s3"), None),
+        op(TaskOpKind::Create, T0 + 1, Some("KAN-2"), None, Some("rate limit")),
+        // s3 is on feature/login but explicitly claims KAN-2 → overrides the branch rule
+        op(TaskOpKind::Claim, T0 + 2, Some("KAN-2"), Some("claude:s3"), None),
     ];
     let ledger = fold_tasks(&ops);
     let events = vec![
@@ -316,12 +316,12 @@ fn branch_grouping_and_claim_override() {
     ];
     let snap = build_board(&fold_sessions(&events), &ledger, &git(), T0 + 60, &StateConfig::default(), &|_| false);
 
-    let ab1 = snap.task("AB-1").unwrap();
+    let ab1 = snap.task("KAN-1").unwrap();
     let keys: Vec<&str> = ab1.sessions.iter().map(|s| s.key.as_str()).collect();
     assert_eq!(keys, vec!["codex:s2", "claude:s1"], "Claude and Codex sessions on the same branch belong to the same task");
     assert!(ab1.sessions.iter().all(|s| s.assignment == Assignment::Branch));
 
-    let ab2 = snap.task("AB-2").unwrap();
+    let ab2 = snap.task("KAN-2").unwrap();
     assert_eq!(ab2.sessions.len(), 1);
     assert_eq!(ab2.sessions[0].key, "claude:s3");
     assert_eq!(ab2.sessions[0].assignment, Assignment::Claimed);
@@ -334,40 +334,40 @@ fn branch_grouping_and_claim_override() {
 #[test]
 fn claim_on_feature_branch_binds_later_sessions() {
     let dir = tempfile::tempdir().unwrap();
-    let board = AgentBoard::open(dir.path());
+    let board = Kanban::open(dir.path());
     let id = board.create_task("login page redirect", "user", None, T0).unwrap();
-    assert_eq!(id, "AB-1");
+    assert_eq!(id, "KAN-1");
     let gi = GitInfo {
         repo_id: "/work/app/.git".into(),
         worktree: "/work/app-login".into(),
         branch: Some("feature/login".into()),
     };
-    board.claim("claude:s1", ClaimTarget::Existing("ab-1".into()), Some(&gi), T0 + 1).unwrap();
+    board.claim("claude:s1", ClaimTarget::Existing("kan-1".into()), Some(&gi), T0 + 1).unwrap();
     let ledger = board.store().load().unwrap();
-    assert_eq!(ledger.claims.get("claude:s1").map(String::as_str), Some("AB-1"));
+    assert_eq!(ledger.claims.get("claude:s1").map(String::as_str), Some("KAN-1"));
     assert_eq!(ledger.tasks[0].bindings.len(), 1);
 
-    // A later Codex session on the same branch is auto-assigned to AB-1
+    // A later Codex session on the same branch is auto-assigned to KAN-1
     let events = vec![ev_at("codex", "later", "/work/app-login", "SessionStart", T0 + 100)];
     let snap = build_board(&fold_sessions(&events), &ledger, &git(), T0 + 200, &StateConfig::default(), &|_| false);
-    assert_eq!(snap.task("AB-1").unwrap().sessions[0].key, "codex:later");
+    assert_eq!(snap.task("KAN-1").unwrap().sessions[0].key, "codex:later");
 
     // A claim on main does not bind the branch
     let main = GitInfo { repo_id: "/work/app/.git".into(), worktree: "/work/app".into(), branch: Some("main".into()) };
     let id2 = board.claim("claude:s9", ClaimTarget::New("small fix on main".into()), Some(&main), T0 + 2).unwrap();
-    assert_eq!(id2, "AB-2");
-    assert!(board.store().load().unwrap().get("AB-2").unwrap().bindings.is_empty());
+    assert_eq!(id2, "KAN-2");
+    assert!(board.store().load().unwrap().get("KAN-2").unwrap().bindings.is_empty());
 
     // Unknown task → error, never created silently
-    assert!(board.claim("claude:s1", ClaimTarget::Existing("AB-99".into()), None, T0 + 3).is_err());
+    assert!(board.claim("claude:s1", ClaimTarget::Existing("KAN-99".into()), None, T0 + 3).is_err());
 }
 
 #[test]
 fn done_task_releases_branch_binding() {
-    let mut create = op(TaskOpKind::Create, T0, Some("AB-1"), None, Some("x"));
+    let mut create = op(TaskOpKind::Create, T0, Some("KAN-1"), None, Some("x"));
     create.repo_id = Some("/work/api/.git".into());
     create.branch = Some("feature/ratelimit".into());
-    let ops = vec![create, op(TaskOpKind::Done, T0 + 5, Some("AB-1"), None, None)];
+    let ops = vec![create, op(TaskOpKind::Done, T0 + 5, Some("KAN-1"), None, None)];
     let ledger = fold_tasks(&ops);
     assert_eq!(ledger.tasks[0].status, TaskStatus::Done);
     let events = vec![ev_at("codex", "n1", "/work/api", "SessionStart", T0 + 10)];
@@ -378,8 +378,8 @@ fn done_task_releases_branch_binding() {
 #[test]
 fn unassigned_sessions_never_notify() {
     let ops = vec![
-        op(TaskOpKind::Create, T0, Some("AB-1"), None, Some("rate limit")),
-        op(TaskOpKind::Claim, T0 + 1, Some("AB-1"), Some("codex:mine"), None),
+        op(TaskOpKind::Create, T0, Some("KAN-1"), None, Some("rate limit")),
+        op(TaskOpKind::Claim, T0 + 1, Some("KAN-1"), Some("codex:mine"), None),
     ];
     let ledger = fold_tasks(&ops);
     let events = vec![
@@ -403,7 +403,7 @@ fn unassigned_sessions_never_notify() {
     assert_eq!(fresh.len(), 1);
     assert_eq!(fresh[0].kind, NotificationKind::SessionNeedsInput);
     assert_eq!(fresh[0].session_key.as_deref(), Some("codex:mine"));
-    assert_eq!(after.task("AB-1").unwrap().rollup, TaskRollup::NeedsYou);
+    assert_eq!(after.task("KAN-1").unwrap().rollup, TaskRollup::NeedsYou);
 
     // Recompute the same state → no duplicate notifications
     assert!(new_notifications(Some(&after), &after).is_empty());
@@ -412,27 +412,27 @@ fn unassigned_sessions_never_notify() {
 #[test]
 fn done_task_sessions_do_not_notify() {
     let ops = vec![
-        op(TaskOpKind::Create, T0, Some("AB-1"), None, Some("x")),
-        op(TaskOpKind::Claim, T0 + 1, Some("AB-1"), Some("codex:a"), None),
-        op(TaskOpKind::Done, T0 + 2, Some("AB-1"), Some("codex:a"), None),
+        op(TaskOpKind::Create, T0, Some("KAN-1"), None, Some("x")),
+        op(TaskOpKind::Claim, T0 + 1, Some("KAN-1"), Some("codex:a"), None),
+        op(TaskOpKind::Done, T0 + 2, Some("KAN-1"), Some("codex:a"), None),
     ];
     let ledger = fold_tasks(&ops);
     let events = vec![blocked("codex", "a", "/w", T0 + 10)];
     let snap = build_board(&fold_sessions(&events), &ledger, &NoGit, T0 + 20, &StateConfig::default(), &|_| false);
-    assert_eq!(snap.task("AB-1").unwrap().sessions.len(), 1);
+    assert_eq!(snap.task("KAN-1").unwrap().sessions.len(), 1);
     assert!(snap.notifications().is_empty());
 }
 
 #[test]
 fn block_note_done_lifecycle() {
     let ops = vec![
-        op(TaskOpKind::Create, T0, Some("AB-1"), None, Some("x")),
-        op(TaskOpKind::Claim, T0 + 1, Some("AB-1"), Some("claude:a"), None),
-        op(TaskOpKind::Note, T0 + 2, Some("AB-1"), Some("claude:a"), Some("check the middleware first")),
-        op(TaskOpKind::Block, T0 + 3, Some("AB-1"), Some("claude:a"), Some("need the staging API key")),
+        op(TaskOpKind::Create, T0, Some("KAN-1"), None, Some("x")),
+        op(TaskOpKind::Claim, T0 + 1, Some("KAN-1"), Some("claude:a"), None),
+        op(TaskOpKind::Note, T0 + 2, Some("KAN-1"), Some("claude:a"), Some("check the middleware first")),
+        op(TaskOpKind::Block, T0 + 3, Some("KAN-1"), Some("claude:a"), Some("need the staging API key")),
     ];
     let ledger = fold_tasks(&ops);
-    let t = ledger.get("AB-1").unwrap();
+    let t = ledger.get("KAN-1").unwrap();
     assert_eq!(t.status, TaskStatus::Blocked);
     assert_eq!(t.activity.len(), 3);
     let snap = build_board(&[], &ledger, &NoGit, T0 + 10, &StateConfig::default(), &|_| false);
@@ -441,19 +441,19 @@ fn block_note_done_lifecycle() {
     assert_eq!(n[0].kind, NotificationKind::TaskBlocked);
 
     let mut ops2 = ops.clone();
-    ops2.push(op(TaskOpKind::Unblock, T0 + 4, Some("AB-1"), None, None));
-    ops2.push(op(TaskOpKind::Done, T0 + 5, Some("AB-1"), None, None));
+    ops2.push(op(TaskOpKind::Unblock, T0 + 4, Some("KAN-1"), None, None));
+    ops2.push(op(TaskOpKind::Done, T0 + 5, Some("KAN-1"), None, None));
     let l2 = fold_tasks(&ops2);
-    assert_eq!(l2.get("AB-1").unwrap().status, TaskStatus::Done);
-    ops2.push(op(TaskOpKind::Reopen, T0 + 6, Some("AB-1"), None, None));
-    assert_eq!(fold_tasks(&ops2).get("AB-1").unwrap().status, TaskStatus::Open);
+    assert_eq!(l2.get("KAN-1").unwrap().status, TaskStatus::Done);
+    ops2.push(op(TaskOpKind::Reopen, T0 + 6, Some("KAN-1"), None, None));
+    assert_eq!(fold_tasks(&ops2).get("KAN-1").unwrap().status, TaskStatus::Open);
 }
 
 #[test]
 fn release_removes_claim() {
     let ops = vec![
-        op(TaskOpKind::Create, T0, Some("AB-1"), None, Some("x")),
-        op(TaskOpKind::Claim, T0 + 1, Some("AB-1"), Some("claude:a"), None),
+        op(TaskOpKind::Create, T0, Some("KAN-1"), None, Some("x")),
+        op(TaskOpKind::Claim, T0 + 1, Some("KAN-1"), Some("claude:a"), None),
         op(TaskOpKind::Release, T0 + 2, None, Some("claude:a"), None),
     ];
     let ledger = fold_tasks(&ops);
@@ -467,7 +467,7 @@ fn task_ids_are_sequential_under_lock() {
     let handles: Vec<_> = (0..8)
         .map(|i| {
             let p = path.clone();
-            std::thread::spawn(move || AgentBoard::open(p).create_task(&format!("t{i}"), "user", None, T0).unwrap())
+            std::thread::spawn(move || Kanban::open(p).create_task(&format!("t{i}"), "user", None, T0).unwrap())
         })
         .collect();
     let mut ids: Vec<String> = handles.into_iter().map(|h| h.join().unwrap()).collect();

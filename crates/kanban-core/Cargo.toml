@@ -1,6 +1,6 @@
 [package]
-name = "agentboard-core"
-description = "AgentBoard core: event schema, log reader, session state machine, task model (no UI)"
+name = "kanban-core"
+description = "kanban core: event schema, log reader, session state machine, task model (no UI)"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

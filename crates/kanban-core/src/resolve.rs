@@ -1,6 +1,6 @@
 //! Resolve "which session am I" for the CLI, in this order:
 //! 1. `--session` (full key `claude:<id>`, a session id, or a unique prefix)
-//! 2. Env `AGENTBOARD_SESSION` (Claude: the shim writes this into `CLAUDE_ENV_FILE` on SessionStart; ⚠️ unverified)
+//! 2. Env `KANBAN_SESSION` (Claude: the shim writes this into `CLAUDE_ENV_FILE` on SessionStart; ⚠️ unverified)
 //! 3. cwd: unfinished sessions in the same git worktree (or the same directory / a subdirectory if there is no git);
 //!    prefer working / needs_input (an agent running the CLI is necessarily working)
 
@@ -9,7 +9,7 @@ use crate::error::BoardError;
 use crate::git::GitResolver;
 use crate::session::SessionState;
 
-pub const SESSION_ENV: &str = "AGENTBOARD_SESSION";
+pub const SESSION_ENV: &str = "KANBAN_SESSION";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ResolvedVia {

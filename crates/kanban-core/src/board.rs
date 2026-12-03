@@ -16,7 +16,7 @@ use crate::task::{Binding, Task, TaskLedger, TaskNote, TaskStatus};
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Assignment {
-    /// The agent ran `agentboard claim`
+    /// The agent ran `kan claim`
     Claimed,
     /// Inferred from the git branch / worktree
     Branch,
@@ -275,7 +275,7 @@ pub fn build_board(
         .iter()
         .zip(per_task)
         .map(|(t, mut sessions)| {
-            sessions.sort_by(|a, b| b.last_event_ms.cmp(&a.last_event_ms));
+            sessions.sort_by_key(|session| std::cmp::Reverse(session.last_event_ms));
             let rollup = rollup(t, &sessions);
             let updated_ms = sessions.iter().map(|s| s.last_event_ms).fold(t.updated_ms, u64::max);
             TaskView {
@@ -294,7 +294,7 @@ pub fn build_board(
         })
         .collect();
     tasks.sort_by(|a, b| a.rollup.cmp(&b.rollup).then(b.updated_ms.cmp(&a.updated_ms)));
-    unassigned.sort_by(|a, b| b.last_event_ms.cmp(&a.last_event_ms));
+    unassigned.sort_by_key(|session| std::cmp::Reverse(session.last_event_ms));
 
     BoardSnapshot { now_ms, tasks, unassigned, bad_event_lines: 0, bad_task_lines: ledger.bad_lines }
 }

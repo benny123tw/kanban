@@ -1,11 +1,11 @@
-//! Data directory. `AGENTBOARD_HOME` always wins (tests always set it and never touch real dirs).
+//! Data directory. `KANBAN_HOME` always wins (tests always set it and never touch real dirs).
 //!
-//! - macOS: `~/Library/Application Support/AgentBoard` (⚠️ this branch cannot be executed on Linux)
-//! - Linux / other: `$XDG_DATA_HOME/agentboard`, or `~/.local/share/agentboard` if unset
+//! - macOS: `~/Library/Application Support/kanban` (⚠️ this branch cannot be executed on Linux)
+//! - Linux / other: `$XDG_DATA_HOME/kanban`, or `~/.local/share/kanban` if unset
 
 use std::path::PathBuf;
 
-pub const HOME_ENV: &str = "AGENTBOARD_HOME";
+pub const HOME_ENV: &str = "KANBAN_HOME";
 pub const EVENTS_FILE: &str = "events.jsonl";
 /// Rotated log (M1 does not yet rotate; we only read it).
 pub const EVENTS_ROTATED_FILE: &str = "events.1.jsonl";
@@ -25,11 +25,11 @@ pub fn data_dir() -> PathBuf {
 
 /// Pure-function variant, for tests.
 pub fn data_dir_from(
-    agentboard_home: Option<PathBuf>,
+    kanban_home: Option<PathBuf>,
     home: Option<PathBuf>,
     xdg_data_home: Option<PathBuf>,
 ) -> PathBuf {
-    if let Some(p) = agentboard_home.filter(|p| !p.as_os_str().is_empty()) {
+    if let Some(p) = kanban_home.filter(|p| !p.as_os_str().is_empty()) {
         return p;
     }
     let home = home.unwrap_or_else(|| PathBuf::from("."));
@@ -38,14 +38,14 @@ pub fn data_dir_from(
 
 #[cfg(target_os = "macos")]
 fn default_dir(home: PathBuf, _xdg: Option<PathBuf>) -> PathBuf {
-    home.join("Library/Application Support/AgentBoard")
+    home.join("Library/Application Support/kanban")
 }
 
 #[cfg(not(target_os = "macos"))]
 fn default_dir(home: PathBuf, xdg: Option<PathBuf>) -> PathBuf {
     match xdg.filter(|p| p.is_absolute()) {
-        Some(x) => x.join("agentboard"),
-        None => home.join(".local/share/agentboard"),
+        Some(x) => x.join("kanban"),
+        None => home.join(".local/share/kanban"),
     }
 }
 
@@ -64,16 +64,16 @@ mod tests {
     fn linux_xdg_default() {
         assert_eq!(
             data_dir_from(None, Some("/home/u".into()), None),
-            PathBuf::from("/home/u/.local/share/agentboard")
+            PathBuf::from("/home/u/.local/share/kanban")
         );
         assert_eq!(
             data_dir_from(None, Some("/home/u".into()), Some("/xdg".into())),
-            PathBuf::from("/xdg/agentboard")
+            PathBuf::from("/xdg/kanban")
         );
         // A relative XDG_DATA_HOME must be ignored per the spec
         assert_eq!(
             data_dir_from(None, Some("/home/u".into()), Some("rel".into())),
-            PathBuf::from("/home/u/.local/share/agentboard")
+            PathBuf::from("/home/u/.local/share/kanban")
         );
     }
 }

@@ -8,7 +8,7 @@ Goal: spend 1–2 hours with real sessions confirming the events and fields in D
 
 | File | Purpose |
 |---|---|
-| `agentboard-m0-shim.sh` | POSIX shell shim: appends the hook's raw stdin plus a timestamp as one line to `$AGENTBOARD_HOME/raw-events.jsonl`; always exits 0 and prints `{}` on stdout |
+| `kanban-m0-shim.sh` | POSIX shell shim: appends the hook's raw stdin plus a timestamp as one line to `$KANBAN_HOME/raw-events.jsonl`; always exits 0 and prints `{}` on stdout |
 
 Each line looks like this (`raw` is the JSON the agent sent, unchanged):
 
@@ -16,25 +16,25 @@ Each line looks like this (`raw` is the JSON the agent sent, unchanged):
 {"ts":"2026-12-03T09:19:38Z","epoch":1796289578,"agent":"claude","pid":250726,"env_names":"CLAUDE_ENV_FILE CLAUDE_PROJECT_DIR ","raw":{"session_id":"…","hook_event_name":"PermissionRequest", …}}
 ```
 
-- `env_names`: **names** of environment variables the hook process can see (only `CLAUDE*`, `CODEX*`, `AGENTBOARD*`, `TMUX_PANE`, `TERM_PROGRAM`). Values are not stored.
+- `env_names`: **names** of environment variables the hook process can see (only `CLAUDE*`, `CODEX*`, `KANBAN*`, `TMUX_PANE`, `TERM_PROGRAM`). Values are not stored.
 - If stdin is not valid JSON, that line is also broken (M0 deliberately does not try to fix it; the Rust core skips bad lines when reading). Use `jq -R 'fromjson?'` below so it does not stall.
-- Nothing is recorded when `AGENTBOARD_INTERNAL` is set.
+- Nothing is recorded when `KANBAN_INTERNAL` is set.
 - ⚠️ It stores full prompts and tool input (including `tool_input`). This is only for your machine; delete `raw-events.jsonl` when you are done verifying. The M1 Rust shim truncates and does not store `tool_input`.
 
 ## 1. Install the shim (you run this)
 
 ```sh
-mkdir -p ~/.agentboard/bin
-cp agentboard-m0-shim.sh ~/.agentboard/bin/
-chmod +x ~/.agentboard/bin/agentboard-m0-shim.sh
+mkdir -p ~/.kanban/bin
+cp kanban-m0-shim.sh ~/.kanban/bin/
+chmod +x ~/.kanban/bin/kanban-m0-shim.sh
 
 # Try it once yourself, without touching the real data dir
 echo '{"session_id":"t","hook_event_name":"Stop","cwd":"/tmp"}' \
-  | AGENTBOARD_HOME=/tmp/ab-m0 ~/.agentboard/bin/agentboard-m0-shim.sh claude
-cat /tmp/ab-m0/raw-events.jsonl
+  | KANBAN_HOME=/tmp/kan-m0 ~/.kanban/bin/kanban-m0-shim.sh claude
+cat /tmp/kan-m0/raw-events.jsonl
 ```
 
-By default it writes to `~/Library/Application Support/AgentBoard/raw-events.jsonl`.
+By default it writes to `~/Library/Application Support/kanban/raw-events.jsonl`.
 
 ## 2. Claude Code: `~/.claude/settings.json`
 
@@ -43,16 +43,16 @@ Merge `hooks` into your existing settings (if you already have `hooks`, add each
 ```json
 {
   "hooks": {
-    "SessionStart":       [{ "hooks": [{ "type": "command", "timeout": 5, "command": "$HOME/.agentboard/bin/agentboard-m0-shim.sh claude" }] }],
-    "UserPromptSubmit":   [{ "hooks": [{ "type": "command", "timeout": 5, "command": "$HOME/.agentboard/bin/agentboard-m0-shim.sh claude" }] }],
-    "PreToolUse":         [{ "hooks": [{ "type": "command", "timeout": 5, "command": "$HOME/.agentboard/bin/agentboard-m0-shim.sh claude" }] }],
-    "PermissionRequest":  [{ "hooks": [{ "type": "command", "timeout": 5, "command": "$HOME/.agentboard/bin/agentboard-m0-shim.sh claude" }] }],
-    "PostToolUse":        [{ "hooks": [{ "type": "command", "timeout": 5, "command": "$HOME/.agentboard/bin/agentboard-m0-shim.sh claude" }] }],
-    "PostToolUseFailure": [{ "hooks": [{ "type": "command", "timeout": 5, "command": "$HOME/.agentboard/bin/agentboard-m0-shim.sh claude" }] }],
-    "Notification":       [{ "hooks": [{ "type": "command", "timeout": 5, "command": "$HOME/.agentboard/bin/agentboard-m0-shim.sh claude" }] }],
-    "Stop":               [{ "hooks": [{ "type": "command", "timeout": 5, "command": "$HOME/.agentboard/bin/agentboard-m0-shim.sh claude" }] }],
-    "StopFailure":        [{ "hooks": [{ "type": "command", "timeout": 5, "command": "$HOME/.agentboard/bin/agentboard-m0-shim.sh claude" }] }],
-    "SessionEnd":         [{ "hooks": [{ "type": "command", "timeout": 2, "command": "$HOME/.agentboard/bin/agentboard-m0-shim.sh claude" }] }]
+    "SessionStart":       [{ "hooks": [{ "type": "command", "timeout": 5, "command": "$HOME/.kanban/bin/kanban-m0-shim.sh claude" }] }],
+    "UserPromptSubmit":   [{ "hooks": [{ "type": "command", "timeout": 5, "command": "$HOME/.kanban/bin/kanban-m0-shim.sh claude" }] }],
+    "PreToolUse":         [{ "hooks": [{ "type": "command", "timeout": 5, "command": "$HOME/.kanban/bin/kanban-m0-shim.sh claude" }] }],
+    "PermissionRequest":  [{ "hooks": [{ "type": "command", "timeout": 5, "command": "$HOME/.kanban/bin/kanban-m0-shim.sh claude" }] }],
+    "PostToolUse":        [{ "hooks": [{ "type": "command", "timeout": 5, "command": "$HOME/.kanban/bin/kanban-m0-shim.sh claude" }] }],
+    "PostToolUseFailure": [{ "hooks": [{ "type": "command", "timeout": 5, "command": "$HOME/.kanban/bin/kanban-m0-shim.sh claude" }] }],
+    "Notification":       [{ "hooks": [{ "type": "command", "timeout": 5, "command": "$HOME/.kanban/bin/kanban-m0-shim.sh claude" }] }],
+    "Stop":               [{ "hooks": [{ "type": "command", "timeout": 5, "command": "$HOME/.kanban/bin/kanban-m0-shim.sh claude" }] }],
+    "StopFailure":        [{ "hooks": [{ "type": "command", "timeout": 5, "command": "$HOME/.kanban/bin/kanban-m0-shim.sh claude" }] }],
+    "SessionEnd":         [{ "hooks": [{ "type": "command", "timeout": 2, "command": "$HOME/.kanban/bin/kanban-m0-shim.sh claude" }] }]
   }
 }
 ```
@@ -65,16 +65,16 @@ If you set `CODEX_HOME`, the file is `$CODEX_HOME/hooks.json`. Do not also decla
 
 ```json
 {
-  "description": "AgentBoard M0 raw logger",
+  "description": "kanban M0 raw logger",
   "hooks": {
-    "SessionStart":      [{ "hooks": [{ "type": "command", "timeout": 5, "command": "$HOME/.agentboard/bin/agentboard-m0-shim.sh codex" }] }],
-    "UserPromptSubmit":  [{ "hooks": [{ "type": "command", "timeout": 5, "command": "$HOME/.agentboard/bin/agentboard-m0-shim.sh codex" }] }],
-    "PreToolUse":        [{ "hooks": [{ "type": "command", "timeout": 5, "command": "$HOME/.agentboard/bin/agentboard-m0-shim.sh codex" }] }],
-    "PermissionRequest": [{ "hooks": [{ "type": "command", "timeout": 5, "command": "$HOME/.agentboard/bin/agentboard-m0-shim.sh codex" }] }],
-    "PostToolUse":       [{ "hooks": [{ "type": "command", "timeout": 5, "command": "$HOME/.agentboard/bin/agentboard-m0-shim.sh codex" }] }],
-    "Stop":              [{ "hooks": [{ "type": "command", "timeout": 5, "command": "$HOME/.agentboard/bin/agentboard-m0-shim.sh codex" }] }],
-    "Interrupt":         [{ "hooks": [{ "type": "command", "timeout": 2, "command": "$HOME/.agentboard/bin/agentboard-m0-shim.sh codex" }] }],
-    "SessionEnd":        [{ "hooks": [{ "type": "command", "timeout": 2, "command": "$HOME/.agentboard/bin/agentboard-m0-shim.sh codex" }] }]
+    "SessionStart":      [{ "hooks": [{ "type": "command", "timeout": 5, "command": "$HOME/.kanban/bin/kanban-m0-shim.sh codex" }] }],
+    "UserPromptSubmit":  [{ "hooks": [{ "type": "command", "timeout": 5, "command": "$HOME/.kanban/bin/kanban-m0-shim.sh codex" }] }],
+    "PreToolUse":        [{ "hooks": [{ "type": "command", "timeout": 5, "command": "$HOME/.kanban/bin/kanban-m0-shim.sh codex" }] }],
+    "PermissionRequest": [{ "hooks": [{ "type": "command", "timeout": 5, "command": "$HOME/.kanban/bin/kanban-m0-shim.sh codex" }] }],
+    "PostToolUse":       [{ "hooks": [{ "type": "command", "timeout": 5, "command": "$HOME/.kanban/bin/kanban-m0-shim.sh codex" }] }],
+    "Stop":              [{ "hooks": [{ "type": "command", "timeout": 5, "command": "$HOME/.kanban/bin/kanban-m0-shim.sh codex" }] }],
+    "Interrupt":         [{ "hooks": [{ "type": "command", "timeout": 2, "command": "$HOME/.kanban/bin/kanban-m0-shim.sh codex" }] }],
+    "SessionEnd":        [{ "hooks": [{ "type": "command", "timeout": 2, "command": "$HOME/.kanban/bin/kanban-m0-shim.sh codex" }] }]
   }
 }
 ```
@@ -84,7 +84,7 @@ If you set `CODEX_HOME`, the file is `$CODEX_HOME/hooks.json`. Do not also decla
 ## 4. Reading the log
 
 ```sh
-LOG="$HOME/Library/Application Support/AgentBoard/raw-events.jsonl"
+LOG="$HOME/Library/Application Support/kanban/raw-events.jsonl"
 # Live view: time, agent, event, session, notification type, tool
 tail -f "$LOG" | jq -R -c 'fromjson? | [.ts, .agent, .raw.hook_event_name, (.raw.session_id // "" | .[0:8]), .raw.notification_type, .raw.tool_name] '
 # List fields for one event type
@@ -105,7 +105,7 @@ Run each item once. Tick it off or write down the values you actually saw.
 - [ ] **idle_prompt:** After a turn ends, leave it alone. Does `Notification(idle_prompt)` appear after about 60 seconds?
 - [ ] **SessionEnd budget:** End with `/exit`, Ctrl-D, and `/clear` separately. Does each produce a `SessionEnd`? What is `reason`?
 - [ ] **resume:** After `claude --resume <id>`, is `SessionStart.source` `resume`? Is `session_id` the **same as before, or new**?
-- [ ] **CLAUDE_ENV_FILE:** Does the `SessionStart` line's `env_names` include `CLAUDE_ENV_FILE`? (The M1 Rust shim uses this to pass the session id to the `agentboard` CLI.)
+- [ ] **CLAUDE_ENV_FILE:** Does the `SessionStart` line's `env_names` include `CLAUDE_ENV_FILE`? (The M1 Rust shim uses this to pass the session id to the `kan` CLI.)
 - [ ] **Subagent:** Ask it to start a subagent (Task). Do tool events inside the subagent share the parent `session_id`?
 
 **Codex**
@@ -120,7 +120,7 @@ Run each item once. Tick it off or write down the values you actually saw.
 
 - [ ] **Field-name comparison:** Pick one `Stop`, one `PermissionRequest`, and one `UserPromptSubmit` from each, list the fields with the `keys` command above, and paste them. Especially: does Claude have `prompt_id`? Does Codex have `model` / `permission_mode`?
 - [ ] **Environment variables:** Do `env_names` include `TMUX_PANE` or `TERM_PROGRAM`? Any `CODEX_*` variables?
-- [ ] **Environment when the agent runs a command** (important for the CLI): on both sides, ask the agent to run `env | cut -d= -f1 | grep -iE 'claude|codex|agentboard'` and paste the result. I need to know whether the agent's shell has a variable that identifies the session (nothing of the kind has been found for Codex so far).
+- [ ] **Environment when the agent runs a command** (important for the CLI): on both sides, ask the agent to run `env | cut -d= -f1 | grep -iE 'claude|codex|kan'` and paste the result. I need to know whether the agent's shell has a variable that identifies the session (nothing of the kind has been found for Codex so far).
 - [ ] **Desktop apps:** If you also use the Claude or Codex desktop app or IDE extension, open a session there. Do the hooks fire?
 
 ## 6. Removal
@@ -128,6 +128,6 @@ Run each item once. Tick it off or write down the values you actually saw.
 Delete the entries you added to `~/.claude/settings.json` and `~/.codex/hooks.json`, then:
 
 ```sh
-rm ~/.agentboard/bin/agentboard-m0-shim.sh
-rm "$HOME/Library/Application Support/AgentBoard/raw-events.jsonl"
+rm ~/.kanban/bin/kanban-m0-shim.sh
+rm "$HOME/Library/Application Support/kanban/raw-events.jsonl"
 ```

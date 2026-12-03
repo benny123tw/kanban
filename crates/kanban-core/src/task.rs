@@ -14,7 +14,7 @@ use crate::error::BoardError;
 use crate::paths::{TASKS_FILE, TASKS_LOCK_FILE};
 
 pub const TASK_SCHEMA_VERSION: u32 = 1;
-pub const TASK_ID_PREFIX: &str = "AB-";
+pub const TASK_ID_PREFIX: &str = "KAN-";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -127,7 +127,7 @@ impl TaskLedger {
         self.tasks.iter().find(|t| t.id.eq_ignore_ascii_case(id))
     }
 
-    /// Next `AB-n`.
+    /// Next `KAN-n`.
     pub fn next_id(&self) -> String {
         let max = self
             .tasks

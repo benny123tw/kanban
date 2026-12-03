@@ -1,40 +1,40 @@
-//! `agentboard`: CLI for agents and humans.
+//! `kan`: CLI for agents and humans.
 //!
 //! For agents: claim / note / block / unblock / done / release / whoami
 //! For humans: list / show / new / reopen (and note / block / done with `--task`)
-//! Every command accepts `--json`. Data dir: `AGENTBOARD_HOME` or the platform default.
+//! Every command accepts `--json`. Data dir: `KANBAN_HOME` or the platform default.
 
-use agentboard_core::resolve::{resolve_session, ResolvedSession, ResolvedVia, SESSION_ENV};
-use agentboard_core::{
-    now_ms, AgentBoard, BoardError, BoardSnapshot, ClaimTarget, CommandGitResolver, GitResolver,
+use kanban_core::resolve::{resolve_session, ResolvedSession, ResolvedVia, SESSION_ENV};
+use kanban_core::{
+    now_ms, Kanban, BoardError, BoardSnapshot, ClaimTarget, CommandGitResolver, GitResolver,
     SessionState, SessionView, TaskOpKind, TaskRollup, TaskStatus, TaskView,
 };
 use serde_json::json;
 use std::process::ExitCode;
 
 const HELP: &str = "\
-agentboard — AgentBoard CLI (an agent-first kanban board)
+kan — kanban CLI (an agent-first kanban board)
 
 Usage:
-  agentboard list [--all]               List tasks and their sessions (--all includes done tasks and unassigned details)
-  agentboard show <task>                Show task details and activity
-  agentboard new <title> [--here]       Create a task (--here: bind it to the current git branch)
-  agentboard claim <task>               Claim a task for the current session
-  agentboard claim --new <title>        Create a task and claim it
-  agentboard release                    Release the current session's claim
-  agentboard note <text>                Add a note to the current task
-  agentboard block <reason>             Mark the task as blocked (sends a notification)
-  agentboard unblock                    Clear the blocked state
-  agentboard done                       Mark the task as done
-  agentboard reopen <task>              Reopen a task
-  agentboard whoami                     Show the resolved session and task
+  kan list [--all]               List tasks and their sessions (--all includes done tasks and unassigned details)
+  kan show <task>                Show task details and activity
+  kan new <title> [--here]       Create a task (--here: bind it to the current git branch)
+  kan claim <task>               Claim a task for the current session
+  kan claim --new <title>        Create a task and claim it
+  kan release                    Release the current session's claim
+  kan note <text>                Add a note to the current task
+  kan block <reason>             Mark the task as blocked (sends a notification)
+  kan unblock                    Clear the blocked state
+  kan done                       Mark the task as done
+  kan reopen <task>              Reopen a task
+  kan whoami                     Show the resolved session and task
 
 Common options:
   --json               Output JSON (for agents to parse)
-  --session <agent:id> Pick the session (otherwise AGENTBOARD_SESSION, then cwd)
+  --session <agent:id> Pick the session (otherwise KANBAN_SESSION, then cwd)
   --task <task>        Target a task directly for note/block/unblock/done (no session needed)
 
-Data dir: $AGENTBOARD_HOME, or the platform default if unset.
+Data dir: $KANBAN_HOME, or the platform default if unset.
 ";
 
 struct Args {
@@ -101,7 +101,7 @@ fn main() -> ExitCode {
             if json {
                 println!("{}", json!({"ok": false, "error": e.to_string()}));
             } else {
-                eprintln!("agentboard: {e}");
+                eprintln!("kan: {e}");
             }
             ExitCode::from(1)
         }
@@ -109,7 +109,7 @@ fn main() -> ExitCode {
 }
 
 struct Ctx {
-    board: AgentBoard,
+    board: Kanban,
     git: CommandGitResolver,
     cwd: String,
     now: u64,
@@ -120,7 +120,7 @@ impl Ctx {
         self.board.snapshot_with(
             self.now,
             &self.git,
-            &agentboard_core::session::claude_transcript_shows_interrupt,
+            &kanban_core::session::claude_transcript_shows_interrupt,
         )
     }
 
@@ -132,7 +132,7 @@ impl Ctx {
 
 fn run(a: Args) -> Result<(), BoardError> {
     let ctx = Ctx {
-        board: AgentBoard::open_default(),
+        board: Kanban::open_default(),
         git: CommandGitResolver::new(),
         cwd: std::env::current_dir()
             .map(|p| p.to_string_lossy().to_string())
@@ -155,7 +155,7 @@ fn run(a: Args) -> Result<(), BoardError> {
         "done" => cmd_task_op(&ctx, &a, TaskOpKind::Done),
         "reopen" => cmd_reopen(&ctx, &a),
         "whoami" => cmd_whoami(&ctx, &a),
-        other => Err(BoardError::Invalid(format!("unknown command '{other}'; see agentboard --help"))),
+        other => Err(BoardError::Invalid(format!("unknown command '{other}'; see kan --help"))),
     }
 }
 
@@ -240,7 +240,7 @@ fn cmd_list(ctx: &Ctx, a: &Args) -> Result<(), BoardError> {
     let open: Vec<&TaskView> = snap.tasks.iter().filter(|t| t.status != TaskStatus::Done).collect();
     let done: Vec<&TaskView> = snap.tasks.iter().filter(|t| t.status == TaskStatus::Done).collect();
     if open.is_empty() {
-        println!("(no open tasks; create one with agentboard new \"title\")");
+        println!("(no open tasks; create one with kan new \"title\")");
     }
     let print_task = |t: &TaskView| {
         println!("{:<7} {:<12} {}  · {}", t.id, rollup_label(t.rollup), t.title, ago(snap.now_ms, t.updated_ms));
@@ -353,7 +353,7 @@ fn cmd_claim(ctx: &Ctx, a: &Args) -> Result<(), BoardError> {
     } else {
         println!("{} claimed {id}", who.key);
         match branch {
-            Some(b) if !agentboard_core::git::is_default_branch(&b) => {
+            Some(b) if !kanban_core::git::is_default_branch(&b) => {
                 println!("(future sessions on branch {b} will be assigned to {id} automatically)")
             }
             Some(b) => println!("({b} is a default branch and is not bound automatically; other sessions must claim on their own)"),
@@ -393,7 +393,7 @@ fn cmd_task_op(ctx: &Ctx, a: &Args, kind: TaskOpKind) -> Result<(), BoardError> 
             let who = ctx.resolve(&snap, a.session.as_deref())?;
             let tid = who.view.as_ref().and_then(|v| v.task_id.clone()).ok_or_else(|| {
                 BoardError::NotFound(format!(
-                    "{} has no task yet; run agentboard claim <task> or claim --new \"title\" first",
+                    "{} has no task yet; run kan claim <task> or claim --new \"title\" first",
                     who.key
                 ))
             })?;
