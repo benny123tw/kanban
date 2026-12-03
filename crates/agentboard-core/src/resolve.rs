@@ -1,8 +1,8 @@
-//! CLI 的「我是哪個 session」解析。順序：
-//! 1. `--session`（完整鍵 `claude:<id>`、session id、或唯一前綴）
-//! 2. 環境變數 `AGENTBOARD_SESSION`（Claude：shim 在 SessionStart 寫進 `CLAUDE_ENV_FILE`，⚠️ 未實測）
-//! 3. cwd：同一個 git worktree（沒有 git 就同目錄或子目錄）裡、還沒結束的 session；
-//!    優先 working／needs_input（agent 正在執行 CLI，所以它一定在 working）
+//! Resolve "which session am I" for the CLI, in this order:
+//! 1. `--session` (full key `claude:<id>`, a session id, or a unique prefix)
+//! 2. Env `AGENTBOARD_SESSION` (Claude: the shim writes this into `CLAUDE_ENV_FILE` on SessionStart; ⚠️ unverified)
+//! 3. cwd: unfinished sessions in the same git worktree (or the same directory / a subdirectory if there is no git);
+//!    prefer working / needs_input (an agent running the CLI is necessarily working)
 
 use crate::board::{BoardSnapshot, SessionView};
 use crate::error::BoardError;
@@ -22,7 +22,7 @@ pub enum ResolvedVia {
 pub struct ResolvedSession {
     pub key: String,
     pub via: ResolvedVia,
-    /// log 裡有沒有這個 session（hook 還沒裝時可能沒有）
+    /// Whether this session appears in the log (it may not, if the hook is not installed yet)
     pub view: Option<SessionView>,
 }
 
@@ -39,7 +39,7 @@ fn lookup(snap: &BoardSnapshot, needle: &str) -> Result<Option<SessionView>, Boa
         0 => Ok(None),
         1 => Ok(Some(hits[0].clone())),
         _ => Err(BoardError::Ambiguous {
-            message: format!("「{needle}」對到多個 session，請給完整的 id："),
+            message: format!("'{needle}' matches multiple sessions; give the full id:"),
             candidates: hits.iter().map(|s| describe(s)).collect(),
         }),
     }
@@ -49,7 +49,7 @@ fn explicit(snap: &BoardSnapshot, raw: &str, via: ResolvedVia) -> Result<Resolve
     if let Some(v) = lookup(snap, raw)? {
         return Ok(ResolvedSession { key: v.key.clone(), via, view: Some(v) });
     }
-    // log 裡沒有：只接受完整格式 agent:id
+    // Not in the log: only a full agent:id is accepted
     match raw.split_once(':') {
         Some((a, id)) if !a.is_empty() && !id.is_empty() => Ok(ResolvedSession {
             key: crate::schema::session_key(a, id),
@@ -57,7 +57,7 @@ fn explicit(snap: &BoardSnapshot, raw: &str, via: ResolvedVia) -> Result<Resolve
             view: None,
         }),
         _ => Err(BoardError::NotFound(format!(
-            "session「{raw}」不在事件紀錄裡；請用完整格式，例如 claude:<session_id>"
+            "session '{raw}' is not in the event log; use the full form, e.g. claude:<session_id>"
         ))),
     }
 }
@@ -117,12 +117,12 @@ pub fn resolve_session(
     }
     if live.is_empty() {
         return Err(BoardError::NotFound(format!(
-            "在 {cwd} 找不到進行中的 session。請用 --session <agent:id> 或設定 {SESSION_ENV}"
+            "no active session found in {cwd}; use --session <agent:id> or set {SESSION_ENV}"
         )));
     }
     let list = if active.len() > 1 { active } else { live };
     Err(BoardError::Ambiguous {
-        message: format!("{cwd} 有多個進行中的 session，請用 --session 指定："),
+        message: format!("multiple active sessions in {cwd}; pick one with --session:"),
         candidates: list.iter().map(|s| describe(s)).collect(),
     })
 }

@@ -1,24 +1,24 @@
-//! 錯誤型別：只用字串欄位，之後好映射成 UniFFI 的 error enum。
+//! Error type: string fields only, so it maps cleanly onto a UniFFI error enum later.
 
 use std::fmt;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum BoardError {
     Io(String),
-    /// 找不到任務或 session
+    /// Task or session not found
     NotFound(String),
-    /// 輸入不合法
+    /// Invalid input
     Invalid(String),
-    /// 由 cwd 推不出唯一的 session；附候選清單
+    /// cwd does not resolve to a unique session; includes candidates
     Ambiguous { message: String, candidates: Vec<String> },
 }
 
 impl fmt::Display for BoardError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            BoardError::Io(m) => write!(f, "檔案錯誤：{m}"),
-            BoardError::NotFound(m) => write!(f, "找不到：{m}"),
-            BoardError::Invalid(m) => write!(f, "輸入不合法：{m}"),
+            BoardError::Io(m) => write!(f, "I/O error: {m}"),
+            BoardError::NotFound(m) => write!(f, "not found: {m}"),
+            BoardError::Invalid(m) => write!(f, "invalid input: {m}"),
             BoardError::Ambiguous { message, candidates } => {
                 write!(f, "{message}")?;
                 for c in candidates {

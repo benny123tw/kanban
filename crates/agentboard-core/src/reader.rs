@@ -1,7 +1,7 @@
-//! 讀 `events.jsonl`：整檔重播與增量 tailer（DESIGN §7.4）。
+//! Read `events.jsonl`: full-file replay and an incremental tailer (DESIGN §7.4).
 //!
-//! M1 只做「輪詢式」tailer（呼叫端定時 `poll()`）。FSEvents／`notify` 監看留到
-//! M2 的 app 再接，⚠️ 在 Linux box 上無法驗證 FSEvents。
+//! M1 only has a polling tailer (the caller calls `poll()` on a timer). FSEvents / `notify` watching is left for
+//! the M2 app; ⚠️ FSEvents cannot be verified on the Linux box.
 
 use crate::schema::Event;
 use std::fs::File;
@@ -11,11 +11,11 @@ use std::path::{Path, PathBuf};
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct ParseOutcome {
     pub events: Vec<Event>,
-    /// 壞掉、不是物件、或缺 session_id／事件名的行數。跳過，不 panic。
+    /// Count of lines that are corrupt, not an object, or missing session_id / event name. Skipped; never panics.
     pub bad_lines: u64,
 }
 
-/// 單行解析結果。
+/// Result of parsing one line.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Line {
     Empty,
@@ -23,7 +23,7 @@ pub enum Line {
     Bad,
 }
 
-/// 解析一行：空白、事件、或壞行（壞 JSON、不是物件、缺 session_id／事件名）。
+/// Parse one line: empty, an event, or a bad line (bad JSON, not an object, missing session_id / event name).
 pub fn parse_line(line: &str) -> Line {
     let t = line.trim();
     if t.is_empty() {
@@ -47,7 +47,7 @@ pub fn parse_events(text: &str) -> ParseOutcome {
     out
 }
 
-/// 讀整個檔；檔案不存在視為空。非 UTF-8 位元組以替代字元處理（該行多半會變壞行）。
+/// Read the whole file; missing file is empty. Non-UTF-8 bytes become replacement chars (that line usually becomes bad).
 pub fn read_events_file(path: &Path) -> io::Result<ParseOutcome> {
     match std::fs::read(path) {
         Ok(bytes) => Ok(parse_events(&String::from_utf8_lossy(&bytes))),
@@ -56,7 +56,7 @@ pub fn read_events_file(path: &Path) -> io::Result<ParseOutcome> {
     }
 }
 
-/// 讀資料目錄下所有事件：先輪替檔再主檔。
+/// Read every event in the data dir: the rotated file first, then the main file.
 pub fn read_all_events(dir: &Path) -> io::Result<ParseOutcome> {
     let mut out = read_events_file(&dir.join(crate::paths::EVENTS_ROTATED_FILE))?;
     let main = read_events_file(&dir.join(crate::paths::EVENTS_FILE))?;
@@ -65,7 +65,7 @@ pub fn read_all_events(dir: &Path) -> io::Result<ParseOutcome> {
     Ok(out)
 }
 
-/// 增量讀取：記住 offset，最後一行沒換行先暫存，檔案變短就從頭讀。
+/// Incremental read: remember the offset, buffer a trailing partial line, rewind if the file shrinks.
 #[derive(Debug)]
 pub struct Tailer {
     path: PathBuf,
@@ -87,7 +87,7 @@ impl Tailer {
         self.bad_lines
     }
 
-    /// 讀到 EOF，回傳新的完整事件。
+    /// Read to EOF and return newly completed events.
     pub fn poll(&mut self) -> io::Result<Vec<Event>> {
         let mut f = match File::open(&self.path) {
             Ok(f) => f,
@@ -96,7 +96,7 @@ impl Tailer {
         };
         let len = f.metadata()?.len();
         if len < self.offset {
-            // 被輪替或截斷 → 從頭來
+            // Rotated or truncated → start over
             self.offset = 0;
             self.partial.clear();
         }

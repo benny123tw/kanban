@@ -1,4 +1,4 @@
-//! CLI 端到端測試：真的 git repo + worktree（暫存目錄），事件用 core 的 normalize 產生。
+//! CLI end-to-end tests: a real git repo + worktree (temp dir). Events are produced with core's normalize().
 
 use agentboard_core::schema::{normalize, to_line, EnvInfo, NormalizeOptions};
 use serde_json::{json, Value};
@@ -72,7 +72,7 @@ fn ab_json(env: &Env, cwd: &Path, args: &[&str]) -> Value {
     let mut a = args.to_vec();
     a.push("--json");
     let (code, out, err) = ab(env, cwd, &a, &[]);
-    let v: Value = serde_json::from_str(&out).unwrap_or_else(|_| panic!("不是 JSON：{out}\n{err}"));
+    let v: Value = serde_json::from_str(&out).unwrap_or_else(|_| panic!("not JSON: {out}\n{err}"));
     assert_eq!(code, if v["ok"] == true { 0 } else { 1 });
     v
 }
@@ -81,9 +81,9 @@ fn seed(env: &Env) {
     let t = now() - 60_000;
     let wt = env.wt.to_str().unwrap();
     hook(env, "claude", json!({"session_id":"s1","cwd":wt,"hook_event_name":"SessionStart","source":"startup"}), t);
-    hook(env, "claude", json!({"session_id":"s1","cwd":wt,"hook_event_name":"UserPromptSubmit","prompt":"修登入 redirect"}), t + 1000);
+    hook(env, "claude", json!({"session_id":"s1","cwd":wt,"hook_event_name":"UserPromptSubmit","prompt":"fix the login redirect"}), t + 1000);
     hook(env, "codex", json!({"session_id":"s2","cwd":wt,"hook_event_name":"SessionStart","model":"gpt-5-codex"}), t + 2000);
-    hook(env, "claude", json!({"session_id":"s3","cwd":env.scratch.to_str().unwrap(),"hook_event_name":"UserPromptSubmit","prompt":"隨便問問"}), t + 3000);
+    hook(env, "claude", json!({"session_id":"s3","cwd":env.scratch.to_str().unwrap(),"hook_event_name":"UserPromptSubmit","prompt":"just a quick question"}), t + 3000);
 }
 
 #[test]
@@ -91,10 +91,10 @@ fn agent_workflow_claim_note_block_done() {
     let env = setup();
     seed(&env);
 
-    let v = ab_json(&env, &env.repo, &["new", "登入頁 redirect"]);
+    let v = ab_json(&env, &env.repo, &["new", "login page redirect"]);
     assert_eq!(v["task"], "AB-1");
 
-    // agent 在 worktree 裡呼叫，靠 cwd 找到唯一 working 的 s1
+    // The agent runs the CLI inside the worktree; cwd finds the only working session s1
     let v = ab_json(&env, &env.wt, &["claim", "AB-1"]);
     assert_eq!(v["session"], "claude:s1");
     assert_eq!(v["branch"], "feature/login");
@@ -104,7 +104,7 @@ fn agent_workflow_claim_note_block_done() {
     assert_eq!(v["via"], "cwd");
     assert_eq!(v["assignment"], "claimed");
 
-    // 同 branch 的 Codex session 自動歸到 AB-1；scratch 的 session 未指派
+    // A Codex session on the same branch is auto-assigned to AB-1; the scratch session stays unassigned
     let v = ab_json(&env, &env.repo, &["list"]);
     let t = &v["tasks"][0];
     assert_eq!(t["id"], "AB-1");
@@ -115,9 +115,9 @@ fn agent_workflow_claim_note_block_done() {
     assert_eq!(v["unassigned"][0]["key"], "claude:s3");
     assert_eq!(v["notifications"].as_array().unwrap().len(), 0);
 
-    let v = ab_json(&env, &env.wt, &["note", "redirect", "在", "middleware"]);
+    let v = ab_json(&env, &env.wt, &["note", "redirect", "is in", "middleware"]);
     assert_eq!(v["op"], "note");
-    ab_json(&env, &env.wt, &["block", "需要 staging API key"]);
+    ab_json(&env, &env.wt, &["block", "need the staging API key"]);
     let v = ab_json(&env, &env.repo, &["list"]);
     assert_eq!(v["tasks"][0]["status"], "blocked");
     assert_eq!(v["notifications"][0]["kind"], "task_blocked");
@@ -129,7 +129,7 @@ fn agent_workflow_claim_note_block_done() {
     let ops: Vec<&str> = v["task"]["activity"].as_array().unwrap().iter().map(|a| a["op"].as_str().unwrap()).collect();
     assert_eq!(ops, vec!["claim", "note", "block", "unblock", "done"]);
 
-    // 完成的任務預設不列出
+    // Completed tasks are hidden by default
     let v = ab_json(&env, &env.repo, &["list"]);
     assert_eq!(v["tasks"].as_array().unwrap().len(), 0);
     let v = ab_json(&env, &env.repo, &["list", "--all"]);
@@ -140,22 +140,22 @@ fn agent_workflow_claim_note_block_done() {
 fn plain_list_collapses_unassigned() {
     let env = setup();
     seed(&env);
-    ab_json(&env, &env.repo, &["new", "登入頁 redirect", "--here"]).get("task").unwrap();
+    ab_json(&env, &env.repo, &["new", "login page redirect", "--here"]).get("task").unwrap();
     let (code, out, _) = ab(&env, &env.repo, &["list"], &[]);
     assert_eq!(code, 0);
     assert!(out.contains("AB-1"), "{out}");
-    assert!(out.contains("未指派：3 個 session"), "main 上 --here 不綁定，所以全部未指派：{out}");
-    assert!(!out.contains("隨便問問"), "未指派預設收合：{out}");
+    assert!(out.contains("unassigned: 3 session(s)"), "--here on main does not bind, so everything is unassigned: {out}");
+    assert!(!out.contains("just a quick question"), "unassigned is collapsed by default: {out}");
     let (_, out, _) = ab(&env, &env.repo, &["list", "--all"], &[]);
-    assert!(out.contains("隨便問問"), "{out}");
+    assert!(out.contains("just a quick question"), "{out}");
 }
 
 #[test]
 fn claim_new_and_env_session() {
     let env = setup();
     seed(&env);
-    // scratch 不是 git；用環境變數指定 session
-    let (code, out, err) = ab(&env, &env.scratch, &["claim", "--new", "研究 rate limit", "--json"], &[("AGENTBOARD_SESSION", "claude:s3")]);
+    // scratch is not a git repo; pin the session with an env var
+    let (code, out, err) = ab(&env, &env.scratch, &["claim", "--new", "research rate limits", "--json"], &[("AGENTBOARD_SESSION", "claude:s3")]);
     assert_eq!(code, 0, "{err}");
     let v: Value = serde_json::from_str(&out).unwrap();
     assert_eq!(v["task"], "AB-1");
@@ -169,19 +169,19 @@ fn claim_new_and_env_session() {
 fn errors_are_clear() {
     let env = setup();
     seed(&env);
-    // 不存在的任務
+    // Unknown task
     let v = ab_json(&env, &env.wt, &["claim", "AB-42"]);
     assert_eq!(v["ok"], false);
     assert!(v["error"].as_str().unwrap().contains("AB-42"));
-    // 沒有任務就 note
+    // note without a task
     let v = ab_json(&env, &env.wt, &["note", "hi"]);
     assert_eq!(v["ok"], false);
     assert!(v["error"].as_str().unwrap().contains("claim"));
-    // 不在任何 session 的目錄
+    // Directory that belongs to no session
     let v = ab_json(&env, &env.repo, &["whoami"]);
     assert_eq!(v["ok"], false);
 
-    // 同一個 worktree 兩個 working session → 要求 --session
+    // Two working sessions in one worktree → --session is required
     hook(&env, "codex", json!({"session_id":"s2","cwd":env.wt.to_str().unwrap(),"hook_event_name":"UserPromptSubmit","prompt":"x"}), now());
     let v = ab_json(&env, &env.wt, &["whoami"]);
     assert_eq!(v["ok"], false);
@@ -190,7 +190,7 @@ fn errors_are_clear() {
     let v = ab_json(&env, &env.wt, &["whoami", "--session", "s2"]);
     assert_eq!(v["session"], "codex:s2");
 
-    // 未知指令與選項
+    // Unknown command and option
     let (code, _, _) = ab(&env, &env.repo, &["frobnicate"], &[]);
     assert_eq!(code, 1);
     let (code, _, _) = ab(&env, &env.repo, &["list", "--bogus"], &[]);
@@ -200,8 +200,8 @@ fn errors_are_clear() {
 #[test]
 fn user_can_target_task_directly() {
     let env = setup();
-    ab_json(&env, &env.repo, &["new", "手動任務"]);
-    let v = ab_json(&env, &env.repo, &["note", "--task", "AB-1", "從終端機加的"]);
+    ab_json(&env, &env.repo, &["new", "manual task"]);
+    let v = ab_json(&env, &env.repo, &["note", "--task", "AB-1", "added from the terminal"]);
     assert_eq!(v["ok"], true);
     assert!(v["session"].is_null());
     ab_json(&env, &env.repo, &["done", "--task", "AB-1"]);

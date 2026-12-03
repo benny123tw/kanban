@@ -1,9 +1,9 @@
-//! 看板快照：sessions + 任務 → 每個任務底下的 sessions、未指派清單、可通知項目。
+//! Board snapshot: sessions + tasks → sessions under each task, the unassigned list, and notifiable items.
 //!
-//! 指派規則（優先順序）：
-//! 1. 這個 session 明確 `claim` 過的任務（最後一次為準）
-//! 2. session 的 (repo, branch) 符合某個未完成任務的綁定（最近綁定者優先）
-//! 3. 未指派：收合顯示，**永遠不通知**
+//! Assignment rules (highest priority first):
+//! 1. The task this session last explicitly `claim`ed
+//! 2. The session's (repo, branch) matches an open task binding (most recent binding wins)
+//! 3. Unassigned: shown collapsed, **never notifies**
 
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
@@ -16,14 +16,14 @@ use crate::task::{Binding, Task, TaskLedger, TaskNote, TaskStatus};
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Assignment {
-    /// agent 呼叫 `agentboard claim`
+    /// The agent ran `agentboard claim`
     Claimed,
-    /// 由 git branch／worktree 推得
+    /// Inferred from the git branch / worktree
     Branch,
     Unassigned,
 }
 
-/// 給 UI／CLI 的 session（純資料，之後可直接標成 UniFFI Record）。
+/// Session as seen by the UI / CLI (plain data; can later be marked as a UniFFI Record).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct SessionView {
     pub key: String,
@@ -47,11 +47,11 @@ pub struct SessionView {
     pub resume_command: Option<String>,
     pub task_id: Option<String>,
     pub assignment: Assignment,
-    /// 只有「屬於未完成任務」且 needs_input 時為 true
+    /// True only when the session belongs to an unfinished task and is in needs_input
     pub notifiable: bool,
 }
 
-/// 任務整體看起來的狀態（排序與顏色用）。
+/// Rolled-up task status (used for sort order and color).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum TaskRollup {
@@ -102,7 +102,7 @@ pub enum NotificationKind {
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct BoardNotification {
-    /// 合併用的識別碼（UNUserNotificationCenter identifier）
+    /// Dedup identifier (UNUserNotificationCenter identifier)
     pub id: String,
     pub kind: NotificationKind,
     pub task_id: String,
@@ -129,7 +129,7 @@ impl BoardSnapshot {
         self.tasks.iter().find(|t| t.id.eq_ignore_ascii_case(id))
     }
 
-    /// 現在應該亮著的通知。未指派的 session 不在裡面。
+    /// Notifications that should be showing now. Unassigned sessions are never included.
     pub fn notifications(&self) -> Vec<BoardNotification> {
         let mut out = Vec::new();
         for t in &self.tasks {
@@ -142,7 +142,7 @@ impl BoardSnapshot {
                     kind: NotificationKind::TaskBlocked,
                     task_id: t.id.clone(),
                     session_key: None,
-                    title: format!("{} 卡住了", t.id),
+                    title: format!("{} is blocked", t.id),
                     body: t.blocked_reason.clone().unwrap_or_else(|| t.title.clone()),
                 });
             }
@@ -152,7 +152,7 @@ impl BoardSnapshot {
                     kind: NotificationKind::SessionNeedsInput,
                     task_id: t.id.clone(),
                     session_key: Some(s.key.clone()),
-                    title: format!("{} 需要你（{}）", s.agent, t.id),
+                    title: format!("{} needs you ({})", s.agent, t.id),
                     body: s.blocked_reason.clone().unwrap_or_else(|| t.title.clone()),
                 });
             }
@@ -161,7 +161,7 @@ impl BoardSnapshot {
     }
 }
 
-/// 只回傳「新出現」的通知（進入 needs_input／blocked 時一次）。
+/// Return only newly appeared notifications (once, on entering needs_input / blocked).
 pub fn new_notifications(prev: Option<&BoardSnapshot>, next: &BoardSnapshot) -> Vec<BoardNotification> {
     let before: std::collections::HashSet<String> = prev
         .map(|p| p.notifications().into_iter().map(|n| n.id).collect())
@@ -181,10 +181,10 @@ fn session_title(s: &Session) -> String {
         .file_name()
         .map(|n| n.to_string_lossy().to_string())
         .unwrap_or_default();
-    if base.is_empty() { "（無標題）".into() } else { format!("（{base}）") }
+    if base.is_empty() { "(untitled)".into() } else { format!("({base})") }
 }
 
-/// 組出快照。
+/// Build the snapshot.
 pub fn build_board(
     sessions: &[Session],
     ledger: &TaskLedger,
@@ -193,7 +193,7 @@ pub fn build_board(
     cfg: &StateConfig,
     interrupt_probe: &dyn Fn(&str) -> bool,
 ) -> BoardSnapshot {
-    // (repo_id, branch) → 未完成任務（最近綁定者）
+    // (repo_id, branch) → open task (most recent binding)
     let mut by_branch: HashMap<(String, String), (u64, usize)> = HashMap::new();
     for (i, t) in ledger.tasks.iter().enumerate() {
         if t.status == TaskStatus::Done {

@@ -1,10 +1,10 @@
-//! AgentBoard 核心（不含 UI）。
+//! AgentBoard core (no UI).
 //!
-//! 設計重點：
-//! - `events.jsonl`（hook 寫）+ `tasks.jsonl`（CLI 寫）兩個 append-only log 是唯一真相來源；
-//!   快照是純函式 `build_board(fold(events), fold(task_ops))`。
-//! - 對外型別都是「純資料」（String／u64／bool／Option／Vec／enum），沒有 lifetime，
-//!   之後加 UniFFI 時只要補 derive。目前**尚未**加 UniFFI（依指示）。
+//! Design notes:
+//! - Two append-only logs are the source of truth: `events.jsonl` (written by the hook) and `tasks.jsonl` (written by the CLI);
+//!   the snapshot is the pure function `build_board(fold(events), fold(task_ops))`.
+//! - Public types are plain data (String / u64 / bool / Option / Vec / enum) with no lifetimes,
+//!   so UniFFI later is just a derive. UniFFI is **not** added yet (as requested).
 
 pub mod board;
 pub mod error;
@@ -33,14 +33,14 @@ pub fn now_ms() -> u64 {
     SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_millis() as u64).unwrap_or(0)
 }
 
-/// 對外的主要入口（之後對應 UniFFI 的 `Board` object；方法都是 `&self`）。
+/// Main public entry point (later maps to the UniFFI `Board` object; methods are all `&self`).
 #[derive(Debug, Clone)]
 pub struct AgentBoard {
     dir: PathBuf,
     cfg: StateConfig,
 }
 
-/// claim 的目標。
+/// Target of a claim.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ClaimTarget {
     Existing(String),
@@ -52,7 +52,7 @@ impl AgentBoard {
         AgentBoard { dir: dir.into(), cfg: StateConfig::default() }
     }
 
-    /// `AGENTBOARD_HOME` → 平台預設。
+    /// `AGENTBOARD_HOME`, else the platform default.
     pub fn open_default() -> Self {
         Self::open(paths::data_dir())
     }
@@ -70,7 +70,7 @@ impl AgentBoard {
         TaskStore::new(&self.dir)
     }
 
-    /// 用真的 git 與 Claude transcript 偵測。
+    /// Uses real git and the Claude transcript probe.
     pub fn snapshot(&self, now_ms: u64) -> Result<BoardSnapshot, BoardError> {
         self.snapshot_with(now_ms, &CommandGitResolver::new(), &session::claude_transcript_shows_interrupt)
     }
@@ -89,7 +89,7 @@ impl AgentBoard {
         Ok(snap)
     }
 
-    /// 使用者開任務。回傳新 id。
+    /// Create a task (human). Returns the new id.
     pub fn create_task(
         &self,
         title: &str,
@@ -99,7 +99,7 @@ impl AgentBoard {
     ) -> Result<String, BoardError> {
         let title = title.trim();
         if title.is_empty() {
-            return Err(BoardError::Invalid("任務標題不能是空的".into()));
+            return Err(BoardError::Invalid("task title must not be empty".into()));
         }
         self.store().transact(|ledger| {
             let id = ledger.next_id();
@@ -112,7 +112,7 @@ impl AgentBoard {
         })
     }
 
-    /// session 認領任務。`git` 是該 session 的 worktree（用來綁 branch）。
+    /// Session claims a task. `git` is that session's worktree (used to bind the branch).
     pub fn claim(
         &self,
         session_key: &str,
@@ -126,11 +126,11 @@ impl AgentBoard {
                 ClaimTarget::Existing(id) => ledger
                     .get(id)
                     .map(|t| t.id.clone())
-                    .ok_or_else(|| BoardError::NotFound(format!("任務 {id}（要新開請用 claim --new \"標題\"）")))?,
+                    .ok_or_else(|| BoardError::NotFound(format!("task {id} (use claim --new \"title\" to create one)")))?,
                 ClaimTarget::New(title) => {
                     let title = title.trim();
                     if title.is_empty() {
-                        return Err(BoardError::Invalid("任務標題不能是空的".into()));
+                        return Err(BoardError::Invalid("task title must not be empty".into()));
                     }
                     let id = ledger.next_id();
                     let mut c = TaskOp::new(TaskOpKind::Create, now_ms);
@@ -152,7 +152,7 @@ impl AgentBoard {
         })
     }
 
-    /// 取消 session 的 claim（之後回到 branch 規則或未指派）。
+    /// Drop the session's claim (falls back to the branch rule or unassigned).
     pub fn release(&self, session_key: &str, now_ms: u64) -> Result<(), BoardError> {
         self.store().transact(|_| {
             let mut op = TaskOp::new(TaskOpKind::Release, now_ms);
@@ -161,7 +161,7 @@ impl AgentBoard {
         })
     }
 
-    /// note／block／unblock／done／reopen 共用。
+    /// Shared by note / block / unblock / done / reopen.
     pub fn task_op(
         &self,
         kind: TaskOpKind,
@@ -172,15 +172,15 @@ impl AgentBoard {
         now_ms: u64,
     ) -> Result<String, BoardError> {
         if matches!(kind, TaskOpKind::Create | TaskOpKind::Claim | TaskOpKind::Release) {
-            return Err(BoardError::Invalid("請用 create_task／claim／release".into()));
+            return Err(BoardError::Invalid("use create_task / claim / release".into()));
         }
         if matches!(kind, TaskOpKind::Note | TaskOpKind::Block)
             && text.map(|t| t.trim().is_empty()).unwrap_or(true)
         {
-            return Err(BoardError::Invalid("內容不能是空的".into()));
+            return Err(BoardError::Invalid("text must not be empty".into()));
         }
         self.store().transact(|ledger| {
-            let t = ledger.get(task_id).ok_or_else(|| BoardError::NotFound(format!("任務 {task_id}")))?;
+            let t = ledger.get(task_id).ok_or_else(|| BoardError::NotFound(format!("task {task_id}")))?;
             let mut op = TaskOp::new(kind, now_ms);
             op.task = Some(t.id.clone());
             op.text = text.map(|s| s.trim().to_string());

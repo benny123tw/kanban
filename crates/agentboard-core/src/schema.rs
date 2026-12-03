@@ -1,25 +1,25 @@
-//! 事件 schema v1（DESIGN §5.1、§7.3）。
+//! Event schema v1 (DESIGN §5.1, §7.3).
 //!
-//! `events.jsonl` 每行一個 [`Event`]。shim 只存「原始事件名」，正規化成 [`Kind`]
-//! 在讀取時做，這樣對應表修正後重播舊 log 也會套用新規則。
-//! 所有欄位都有 `serde(default)`，未知欄位自動忽略（DESIGN §7.5）。
+//! One [`Event`] per line in `events.jsonl`. The shim stores only the raw event name; normalizing to [`Kind`]
+//! happens at read time, so replaying an old log picks up a fixed mapping table.
+//! Every field has `serde(default)`; unknown fields are ignored (DESIGN §7.5).
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-/// 目前寫出的 schema 版本。讀到更高版本仍處理已知欄位。
+/// Schema version we write. Higher versions are still parsed for known fields.
 pub const SCHEMA_VERSION: u32 = 1;
 
-/// 單行上限（DESIGN §4.1：單次 write，約 8KB）。
+/// Max line length (DESIGN §4.1: a single write, about 8KB).
 pub const MAX_LINE_BYTES: usize = 8 * 1024;
-/// `prompt` 只存前 200 字（intent 預設值）。
+/// Store only the first 200 characters of `prompt` (default intent).
 pub const PROMPT_CHARS: usize = 200;
-/// `last_assistant_message` 只存最後 600 字（用來抓 `NEXT:`）。
+/// Store only the last 600 characters of `last_assistant_message` (to extract `NEXT:`).
 pub const LAST_MESSAGE_CHARS: usize = 600;
-/// 其他短字串（message、error、description…）上限。
+/// Cap for other short strings (message, error, description, …).
 pub const SHORT_CHARS: usize = 300;
 
-/// 支援的 agent。公司只用 Claude Code 與 Codex（範圍已縮減）。
+/// Supported agents. The company only uses Claude Code and Codex (scope reduced).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Agent {
@@ -45,7 +45,7 @@ impl Agent {
     }
 }
 
-/// 事件細節。全部 Option，shim 已截斷。
+/// Event detail. All Option; already truncated by the shim.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Detail {
@@ -53,8 +53,8 @@ pub struct Detail {
     pub notification_type: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub tool_name: Option<String>,
-    /// `tool_input.description`（Claude Bash、Codex PermissionRequest 的人類可讀理由）。
-    /// 不存 `tool_input` 本身（DESIGN §4.1 第 4 點）。
+    /// `tool_input.description` (human-readable reason from Claude Bash / Codex PermissionRequest).
+    /// The `tool_input` object itself is not stored (DESIGN §4.1 point 4).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub tool_description: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -77,7 +77,7 @@ pub struct Detail {
     pub session_title: Option<String>,
 }
 
-/// hook 程序看到的終端機環境（⚠️ 未確認 hook 子程序一定繼承）。
+/// Terminal environment seen by the hook process (⚠️ unverified that hook children inherit it).
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct EnvInfo {
@@ -87,7 +87,7 @@ pub struct EnvInfo {
     pub term_program: Option<String>,
 }
 
-/// `events.jsonl` 的一行。
+/// One line of `events.jsonl`.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Event {
@@ -95,7 +95,7 @@ pub struct Event {
     pub ts_ms: u64,
     /// "claude" | "codex" | "unknown"
     pub agent: String,
-    /// 原始 hook 事件名（PascalCase，例如 "PermissionRequest"）
+    /// Raw hook event name (PascalCase, e.g. "PermissionRequest")
     pub event: String,
     pub session_id: String,
     pub cwd: String,
@@ -107,25 +107,25 @@ pub struct Event {
     pub env: EnvInfo,
 }
 
-/// 正規化後的事件種類（DESIGN §5.1，只保留 Claude Code 與 Codex）。
+/// Normalized event kind (DESIGN §5.1; Claude Code and Codex only).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Kind {
     SessionStart,
     Prompt,
-    /// 卡在你身上：權限、問題、MCP 表單
+    /// Blocked on you: permission, question, or MCP form
     Blocked,
     ToolDone,
     TurnEnd,
     TurnError,
     Interrupted,
-    /// Claude `Notification` 的 `idle_prompt`
+    /// Claude `Notification` with `idle_prompt`
     IdleHint,
     SessionEnd,
-    /// 未知或不關心的事件：保留在 log，fold 時忽略
+    /// Unknown or uninteresting event: kept in the log, ignored by fold
     Ignored,
 }
 
-/// Claude `Notification` 中代表「等你」的類型（✅ 官方文件列出的值）。
+/// Claude `Notification` types that mean "waiting on you" (✅ values listed in the official docs).
 const BLOCKING_NOTIFICATIONS: &[&str] = &[
     "permission_prompt",
     "elicitation_dialog",
@@ -138,7 +138,7 @@ impl Event {
         Agent::parse(&self.agent)
     }
 
-    /// session 的穩定鍵："claude:<session_id>"。
+    /// Stable session key: "claude:<session_id>".
     pub fn session_key(&self) -> String {
         session_key(&self.agent, &self.session_id)
     }
@@ -147,8 +147,8 @@ impl Event {
         match self.event.as_str() {
             "SessionStart" => Kind::SessionStart,
             "UserPromptSubmit" => Kind::Prompt,
-            // Codex 沒有 Notification，PermissionRequest 是唯一的 needs_input 信號（✅）。
-            // Claude 的 PermissionRequest 比 Notification(permission_prompt) 早約 6 秒（✅）。
+            // Codex has no Notification event; PermissionRequest is the only needs_input signal (✅).
+            // Claude PermissionRequest fires about 6 seconds earlier than Notification(permission_prompt) (✅).
             "PermissionRequest" | "Elicitation" => Kind::Blocked,
             "Notification" => match self.detail.notification_type.as_deref() {
                 Some(t) if BLOCKING_NOTIFICATIONS.contains(&t) => Kind::Blocked,
@@ -158,14 +158,14 @@ impl Event {
             "PostToolUse" | "PostToolUseFailure" => Kind::ToolDone,
             "Stop" => Kind::TurnEnd,
             "StopFailure" => Kind::TurnError,
-            // Codex 專有；Claude 按 Esc 沒有任何事件（✅），靠 stale 規則。
+            // Codex-only; Claude emits no event on Esc (✅), so we use the stale rule.
             "Interrupt" => Kind::Interrupted,
             "SessionEnd" => Kind::SessionEnd,
             _ => Kind::Ignored,
         }
     }
 
-    /// 能不能用：一定要有 session_id 與事件名。
+    /// Usable only when both session_id and event name are present.
     pub fn is_usable(&self) -> bool {
         !self.session_id.trim().is_empty() && !self.event.trim().is_empty()
     }
@@ -175,10 +175,10 @@ pub fn session_key(agent: &str, session_id: &str) -> String {
     format!("{}:{}", Agent::parse(agent).as_str(), session_id)
 }
 
-/// 正規化選項（shim 用）。
+/// Normalization options (used by the shim).
 #[derive(Debug, Clone)]
 pub struct NormalizeOptions {
-    /// false 時不存 prompt / last_message / message（`AGENTBOARD_NO_TEXT=1`）。
+    /// When false, do not store prompt / last_message / message (`AGENTBOARD_NO_TEXT=1`).
     pub store_text: bool,
 }
 
@@ -192,12 +192,12 @@ fn s<'a>(p: &'a Value, k: &str) -> Option<&'a str> {
     p.get(k).and_then(Value::as_str)
 }
 
-/// 取前 n 個字元（以 char 計，不會切壞 UTF-8）。
+/// Take the first n characters (by char, so UTF-8 stays intact).
 pub fn trunc_chars(x: &str, n: usize) -> String {
     x.chars().take(n).collect()
 }
 
-/// 取最後 n 個字元。
+/// Take the last n characters.
 pub fn tail_chars(x: &str, n: usize) -> String {
     let count = x.chars().count();
     x.chars().skip(count.saturating_sub(n)).collect()
@@ -207,9 +207,9 @@ fn short(p: &Value, k: &str) -> Option<String> {
     s(p, k).map(|v| trunc_chars(v, SHORT_CHARS))
 }
 
-/// 把 Claude／Codex 的 hook stdin JSON 轉成 [`Event`]。payload 不是物件時回 `None`。
+/// Turn Claude / Codex hook stdin JSON into an [`Event`]. Returns `None` if the payload is not an object.
 ///
-/// 兩家的共同欄位相同（✅）：`session_id` `transcript_path` `cwd` `hook_event_name`。
+/// Shared fields are the same for both (✅): `session_id` `transcript_path` `cwd` `hook_event_name`.
 pub fn normalize(
     agent: &str,
     payload: &Value,
@@ -264,14 +264,14 @@ pub fn normalize(
     Some(ev)
 }
 
-/// 序列化成一行（含結尾換行）。
+/// Serialize as one line (including the trailing newline).
 pub fn to_line(ev: &Event) -> String {
     let mut line = serde_json::to_string(ev).unwrap_or_else(|_| "{}".to_string());
     line.push('\n');
     line
 }
 
-/// 確保整行不超過 `cap` 位元組：依序縮短再丟棄長文字欄位。
+/// Ensure the line is at most `cap` bytes: shorten long text fields, then drop them.
 pub fn enforce_line_cap(ev: &mut Event, cap: usize) {
     let fits = |e: &Event| to_line(e).len() <= cap;
     if fits(ev) {
@@ -295,7 +295,7 @@ pub fn enforce_line_cap(ev: &mut Event, cap: usize) {
     if fits(ev) {
         return;
     }
-    // 最後手段：路徑異常長
+    // Last resort: paths that are still too long
     ev.transcript_path = None;
     ev.cwd = trunc_chars(&ev.cwd, 1024);
     ev.session_id = trunc_chars(&ev.session_id, 256);
@@ -308,8 +308,9 @@ mod tests {
 
     #[test]
     fn truncation_is_char_safe() {
-        assert_eq!(trunc_chars("中文字串", 2), "中文");
-        assert_eq!(tail_chars("中文字串", 2), "字串");
+        // Multi-byte (3-byte UTF-8) characters: cutting must never split one
+        assert_eq!(trunc_chars("→←↑↓", 2), "→←");
+        assert_eq!(tail_chars("→←↑↓", 2), "↑↓");
         assert_eq!(tail_chars("ab", 5), "ab");
     }
 
@@ -322,7 +323,7 @@ mod tests {
 
     #[test]
     fn normalize_caps_huge_payload() {
-        let big = "字".repeat(100_000);
+        let big = "€".repeat(100_000);
         let p = json!({"session_id":"s","hook_event_name":"Stop","cwd":"/x",
                        "last_assistant_message": big, "prompt": big, "message": big});
         let ev = normalize("claude", &p, 1, EnvInfo::default(), &NormalizeOptions::default()).unwrap();

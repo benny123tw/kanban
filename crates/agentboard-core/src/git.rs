@@ -1,4 +1,4 @@
-//! git 解析：cwd → (repo, worktree, branch)。shim 不做，核心或 CLI 做（DESIGN §5.3）。
+//! Git resolution: cwd → (repo, worktree, branch). The shim does not do this; the core or CLI does (DESIGN §5.3).
 
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -7,16 +7,16 @@ use std::process::{Command, Stdio};
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct GitInfo {
-    /// `git rev-parse --git-common-dir` 的絕對路徑：同一 repo 的所有 worktree 相同
+    /// Absolute path from `git rev-parse --git-common-dir`: shared by every worktree of the same repo
     pub repo_id: String,
-    /// `--show-toplevel`：這個 worktree 的根目錄
+    /// `--show-toplevel`: root of this worktree
     pub worktree: String,
-    /// `symbolic-ref --short HEAD`；detached HEAD 為 None
+    /// `symbolic-ref --short HEAD`; None when HEAD is detached
     pub branch: Option<String>,
 }
 
 impl GitInfo {
-    /// 給人看的 repo 名稱（worktree 根目錄的最後一段，或 common dir 的上層）。
+    /// Human-readable repo name (last component of the worktree root, or the parent of the common dir).
     pub fn repo_name(&self) -> String {
         let p = Path::new(&self.repo_id);
         let base = if p.file_name().map(|n| n == ".git").unwrap_or(false) {
@@ -30,7 +30,7 @@ impl GitInfo {
     }
 }
 
-/// 預設分支不自動綁任務，否則所有在 main 上的 session 都會被併進同一個任務。
+/// Default branches are not auto-bound; otherwise every session on main would collapse into one task.
 pub fn is_default_branch(branch: &str) -> bool {
     branch == "main"
 }
@@ -39,7 +39,7 @@ pub trait GitResolver {
     fn resolve(&self, cwd: &str) -> Option<GitInfo>;
 }
 
-/// 測試用：固定對照表。
+/// For tests: a fixed lookup table.
 #[derive(Debug, Default, Clone)]
 pub struct StaticGitResolver {
     pub map: HashMap<String, GitInfo>,
@@ -65,7 +65,7 @@ impl GitResolver for StaticGitResolver {
     }
 }
 
-/// 不解析 git（全部回 None）。
+/// Do not resolve git (always returns None).
 pub struct NoGit;
 impl GitResolver for NoGit {
     fn resolve(&self, _cwd: &str) -> Option<GitInfo> {
@@ -73,7 +73,7 @@ impl GitResolver for NoGit {
     }
 }
 
-/// 真的呼叫 `git`（`GIT_OPTIONAL_LOCKS=0`，不搶鎖）。同一個實例內以 cwd 快取。
+/// Calls real `git` (`GIT_OPTIONAL_LOCKS=0`, no lock grabbing). Cached by cwd within the same instance.
 #[derive(Default)]
 pub struct CommandGitResolver {
     cache: RefCell<HashMap<String, Option<GitInfo>>>,
@@ -117,7 +117,7 @@ impl GitResolver for CommandGitResolver {
             let mut lines = out.lines();
             let common = lines.next()?.trim().to_string();
             let top = lines.next()?.trim().to_string();
-            // symbolic-ref 在還沒有 commit 的分支也能用；detached 時失敗 → None
+            // symbolic-ref works on a branch with no commits yet; fails → None when detached
             let branch = git(cwd, &["symbolic-ref", "--short", "-q", "HEAD"])
                 .map(|b| b.trim().to_string())
                 .filter(|b| !b.is_empty());

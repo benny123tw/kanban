@@ -1,4 +1,4 @@
-//! 對編譯好的 shim 做黑箱測試。一律用 AGENTBOARD_HOME 指到暫存目錄。
+//! Black-box tests of the compiled shim. Always point AGENTBOARD_HOME at a temp dir.
 
 use serde_json::Value;
 use std::io::Write;
@@ -50,7 +50,7 @@ fn lines(home: &Path) -> Vec<Value> {
 
 fn assert_valid_json_stdout(o: &Out) {
     assert_eq!(o.code, 0);
-    let v: Value = serde_json::from_str(o.stdout.trim()).expect("stdout 必須是合法 JSON");
+    let v: Value = serde_json::from_str(o.stdout.trim()).expect("stdout must be valid JSON");
     assert!(v.is_object());
 }
 
@@ -69,7 +69,7 @@ fn records_claude_permission_request() {
     assert_eq!(l[0]["detail"]["tool_name"], "Bash");
     assert_eq!(l[0]["detail"]["tool_description"], "Remove node_modules directory");
     assert_eq!(l[0]["env"]["tmux_pane"], "%3");
-    // 不存 tool_input 本身
+    // Do not store tool_input itself
     assert!(!l[0].to_string().contains("rm -rf"));
     assert!(l[0]["ts_ms"].as_u64().unwrap() > 0);
 }
@@ -112,7 +112,7 @@ fn internal_guard_skips_logging() {
 #[test]
 fn truncates_long_text_and_caps_line() {
     let d = tempfile::tempdir().unwrap();
-    let long = "長".repeat(50_000);
+    let long = "€".repeat(50_000);
     let payload = serde_json::json!({
         "session_id":"s","cwd":"/w","hook_event_name":"UserPromptSubmit","prompt": long,
     });
@@ -123,13 +123,13 @@ fn truncates_long_text_and_caps_line() {
     let l = lines(d.path());
     assert_eq!(l[0]["detail"]["prompt"].as_str().unwrap().chars().count(), 200);
 
-    let msg = format!("{}\nNEXT: 寫文件", "字".repeat(5000));
+    let msg = format!("{}\nNEXT: write docs", "€".repeat(5000));
     let p2 = serde_json::json!({"session_id":"s","cwd":"/w","hook_event_name":"Stop","last_assistant_message": msg});
     run(d.path(), &["--agent", "claude"], p2.to_string().as_bytes(), &[]);
     let l = lines(d.path());
     let lm = l[1]["detail"]["last_message"].as_str().unwrap();
     assert_eq!(lm.chars().count(), 600);
-    assert!(lm.ends_with("NEXT: 寫文件"), "保留結尾，NEXT: 才抓得到");
+    assert!(lm.ends_with("NEXT: write docs"), "the tail is preserved so NEXT: can be extracted");
 }
 
 #[test]
@@ -152,7 +152,7 @@ fn watchdog_exits_0_when_stdin_never_closes() {
         .args(["--agent", "claude"])
         .env("AGENTBOARD_HOME", d.path())
         .env("AGENTBOARD_HOOK_WATCHDOG_MS", "300")
-        .stdin(Stdio::piped()) // 不關 stdin
+        .stdin(Stdio::piped()) // leave stdin open
         .stdout(Stdio::piped())
         .spawn()
         .unwrap();
@@ -163,7 +163,7 @@ fn watchdog_exits_0_when_stdin_never_closes() {
             assert_eq!(st.code(), Some(0));
             break;
         }
-        assert!(start.elapsed() < Duration::from_secs(5), "watchdog 沒有作用");
+        assert!(start.elapsed() < Duration::from_secs(5), "watchdog did not fire");
         std::thread::sleep(Duration::from_millis(20));
     }
     let mut out = String::new();
@@ -198,7 +198,7 @@ fn claude_session_start_writes_env_file() {
         std::fs::read_to_string(&envf).unwrap(),
         "export AGENTBOARD_SESSION=claude:c1111111-aaaa\n"
     );
-    // 奇怪字元的 session id 不寫（避免 shell 注入）
+    // Do not write a session id with unusual characters (avoid shell injection)
     let envf2 = d.path().join("claude-env2.sh");
     run(
         d.path(),
@@ -223,12 +223,12 @@ fn new_log_file_is_0600() {
 fn is_fast() {
     let d = tempfile::tempdir().unwrap();
     let payload = br#"{"session_id":"s","cwd":"/w","hook_event_name":"PostToolUse","tool_name":"Read"}"#;
-    run(d.path(), &["--agent", "claude"], payload, &[]); // 暖身
+    run(d.path(), &["--agent", "claude"], payload, &[]); // warmup
     let mut worst = Duration::ZERO;
     for _ in 0..20 {
         worst = worst.max(run(d.path(), &["--agent", "claude"], payload, &[]).elapsed);
     }
-    eprintln!("shim 最慢一次（debug build）：{worst:?}");
+    eprintln!("shim slowest run (debug build): {worst:?}");
     assert!(worst < Duration::from_millis(500));
     assert_eq!(lines(d.path()).len(), 21);
 }
@@ -250,5 +250,5 @@ fn concurrent_appends_do_not_interleave() {
     for h in handles {
         h.join().unwrap();
     }
-    assert_eq!(lines(&home).len(), 16, "每行都能解析 = 沒有交錯");
+    assert_eq!(lines(&home).len(), 16, "every line parses = no interleaving");
 }

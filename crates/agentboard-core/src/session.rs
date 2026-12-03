@@ -1,4 +1,4 @@
-//! Session 狀態機（DESIGN §5.2–5.3）：`events → sessions` 的純 fold。
+//! Session state machine (DESIGN §5.2–5.3): a pure fold of `events → sessions`.
 
 use crate::schema::{Agent, Event, Kind};
 use serde::{Deserialize, Serialize};
@@ -9,15 +9,15 @@ use std::path::Path;
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum SessionState {
-    /// agent 正在跑
+    /// The agent is running
     Working,
-    /// 卡在你身上：權限、問題、MCP 表單
+    /// Blocked on you: permission, question, or MCP form
     NeedsInput,
-    /// 這一輪結束，等你下一個 prompt
+    /// This turn ended; waiting for your next prompt
     Idle,
-    /// session 結束且沒有未完成事項
+    /// The session ended with nothing left unfinished
     Completed,
-    /// working／needs_input 太久沒事件（可能被 Esc 中斷或程序死了）
+    /// working / needs_input with no events for too long (maybe Esc, or the process died)
     Stale,
 }
 
@@ -33,7 +33,7 @@ impl SessionState {
     }
 }
 
-/// fold 的結果（內部狀態，不含衍生的 stale／completed）。
+/// Fold result (internal state; does not include derived stale / completed).
 #[derive(Debug, Clone, PartialEq)]
 pub struct Session {
     pub key: String,
@@ -43,7 +43,7 @@ pub struct Session {
     pub transcript_path: Option<String>,
     pub started_ms: u64,
     pub last_event_ms: u64,
-    /// 只會是 Working／NeedsInput／Idle
+    /// Only Working / NeedsInput / Idle
     pub raw_state: SessionState,
     pub ended: bool,
     pub end_reason: Option<String>,
@@ -98,7 +98,7 @@ impl Session {
     }
 }
 
-/// 套用一個事件。
+/// Apply one event.
 pub fn apply(s: &mut Session, ev: &Event) {
     s.event_count += 1;
     s.last_event_ms = s.last_event_ms.max(ev.ts_ms);
@@ -113,7 +113,7 @@ pub fn apply(s: &mut Session, ev: &Event) {
     }
     match ev.kind() {
         Kind::SessionStart => {
-            // resume／clear 後可能沿用同一個 id：重新開始
+            // After resume / clear the same id may be reused: start over
             s.ended = false;
             s.end_reason = None;
             s.raw_state = SessionState::Idle;
@@ -139,8 +139,8 @@ pub fn apply(s: &mut Session, ev: &Event) {
             s.blocked_reason = Some(blocked_reason(ev));
         }
         Kind::ToolDone => {
-            // 💡 只有 working／needs_input 會被 tool_done 影響；idle 時不變，
-            // 因為 async hook 可能晚到（✅ Codex 文件：背景 hook 完成順序不保證）。
+            // 💡 Only working / needs_input are affected by tool_done; idle is left unchanged,
+            // because an async hook may arrive late (✅ Codex docs: background hooks may finish out of order).
             if s.raw_state == SessionState::NeedsInput {
                 s.raw_state = SessionState::Working;
                 s.blocked_reason = None;
@@ -166,7 +166,7 @@ pub fn apply(s: &mut Session, ev: &Event) {
             s.interrupted = true;
         }
         Kind::IdleHint => {
-            // Claude 回覆完約 60 秒後的 idle_prompt：若還在 working，表示漏了 Stop。
+            // Claude idle_prompt ~60s after a reply: if still working, a Stop was missed.
             if s.raw_state == SessionState::Working {
                 s.raw_state = SessionState::Idle;
             }
@@ -197,7 +197,7 @@ fn blocked_reason(ev: &Event) -> String {
     if what.is_empty() { head } else { format!("{head}: {what}") }
 }
 
-/// 抓最後一個 `NEXT:`／`下一步：` 行（DESIGN §6）。`NEXT: done` 也照實回傳。
+/// Extract the last `NEXT:` / `下一步：` line (DESIGN §6). `NEXT: done` is returned as-is.
 pub fn parse_next_step(msg: &str) -> Option<String> {
     msg.lines().rev().find_map(|line| {
         let t = line.trim().trim_start_matches(['*', '-', '>', ' ']);
@@ -216,8 +216,8 @@ fn ends_with_question(msg: &str) -> bool {
     t.ends_with('?') || t.ends_with('？')
 }
 
-/// 把事件依時間（同時間保持檔案順序）fold 成 sessions。
-/// 💡 用 ts 排序是為了處理 async hook 寫入順序和發生順序不一致。
+/// Fold events into sessions by time (stable file order when timestamps tie).
+/// 💡 Sort by timestamp because an async hook may be written out of occurrence order.
 pub fn fold_sessions(events: &[Event]) -> Vec<Session> {
     let mut order: Vec<&Event> = events.iter().filter(|e| e.is_usable()).collect();
     order.sort_by_key(|e| e.ts_ms); // stable
@@ -236,9 +236,9 @@ pub fn fold_sessions(events: &[Event]) -> Vec<Session> {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct StateConfig {
-    /// DESIGN §5.3：沿用 Pitwall 的 10 分鐘
+    /// DESIGN §5.3: same 10-minute window as Pitwall
     pub stale_after_ms: u64,
-    /// Claude working 超過這麼久沒事件，就去看 transcript 尾端有沒有中斷記號
+    /// If Claude stays working this long with no events, inspect the transcript tail for an interrupt marker
     pub transcript_check_after_ms: u64,
 }
 
@@ -248,7 +248,7 @@ impl Default for StateConfig {
     }
 }
 
-/// 「做到一半」：有下一步、最後是問句、或在進行中被結束。
+/// "Half-done": has a next step, the last turn ended on a question, or it was ended mid-flight.
 pub fn half_done(s: &Session) -> bool {
     if s.next_step.as_deref().map(|n| n.eq_ignore_ascii_case("done")).unwrap_or(false) {
         return false;
@@ -261,7 +261,7 @@ pub fn half_done(s: &Session) -> bool {
         )
 }
 
-/// 衍生狀態。`interrupt_probe` 給 Claude 的中斷補救用（傳入 transcript 路徑）。
+/// Derived state. `interrupt_probe` is the Claude interrupt fallback (passed the transcript path).
 pub fn effective_state(
     s: &Session,
     now_ms: u64,
@@ -276,7 +276,7 @@ pub fn effective_state(
         SessionState::Working
             if s.agent == Agent::Claude && quiet >= cfg.transcript_check_after_ms =>
         {
-            // ✅ Claude 按 Esc 不會觸發 Stop。看 transcript 最後是不是中斷記號。
+            // ✅ Claude Esc does not fire Stop. Check whether the transcript tail is an interrupt marker.
             if s.transcript_path.as_deref().map(interrupt_probe).unwrap_or(false) {
                 SessionState::Idle
             } else if quiet > cfg.stale_after_ms {
@@ -292,9 +292,9 @@ pub fn effective_state(
     }
 }
 
-/// 讀 Claude transcript 尾端（最多 64KB），最後一則 user／assistant 訊息是
-/// `[Request interrupted by user…]` 就回 true（做法與字串取自 Pitwall 的
-/// `ClaudeTranscript.swift` ✅；⚠️ transcript 格式不是穩定介面，壞了只是退回 stale）。
+/// Read the tail of a Claude transcript (up to 64KB). Returns true if the last user / assistant message is
+/// `[Request interrupted by user…]` (approach and string taken from Pitwall's
+/// `ClaudeTranscript.swift` ✅; ⚠️ the transcript format is not a stable interface — if it breaks we just fall back to stale).
 pub fn claude_transcript_shows_interrupt(path: &str) -> bool {
     tail_shows_interrupt(Path::new(path)).unwrap_or(false)
 }
@@ -337,7 +337,8 @@ mod tests {
 
     #[test]
     fn next_step_parsing() {
-        assert_eq!(parse_next_step("做完了\nNEXT: 寫測試"), Some("寫測試".into()));
+        assert_eq!(parse_next_step("All done.\nNEXT: write tests"), Some("write tests".into()));
+        // The Chinese marker (with a full-width colon) is supported on purpose
         assert_eq!(parse_next_step("下一步：部署到 staging"), Some("部署到 staging".into()));
         assert_eq!(parse_next_step("**NEXT:** done"), Some("done".into()));
         assert_eq!(parse_next_step("no marker"), None);

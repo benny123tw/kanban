@@ -1,8 +1,10 @@
-# 合成 fixture
+# Synthetic fixtures
 
-全部是**合成資料**，沒有任何真實對話。payload 的欄位照官方 hooks 文件的範例
-（`/workspace/agent-board-design/research/`）：Claude 的 `session_id`、`transcript_path`、
-`cwd`、`permission_mode`、`hook_event_name`…；Codex 另有 `turn_id`、`model`。
+All of this is **synthetic data**; there is no real conversation. Payload fields follow the official hook-doc examples
+(`/workspace/agent-board-design/research/`): Claude's `session_id`, `transcript_path`,
+`cwd`, `permission_mode`, `hook_event_name`, and so on; Codex also has `turn_id` and `model`.
 
-格式：每行 `{"at": <相對秒數>, "agent": "claude"|"codex", "payload": <hook stdin JSON>}`。
-測試把它丟進 `schema::normalize()`（跟 shim 用的是同一個函式）轉成事件。
+Format: one JSON object per line, `{"at": <seconds relative to start>, "agent": "claude"|"codex", "payload": <hook stdin JSON>}`.
+Tests run that through `schema::normalize()` (the same function the shim uses) to produce events.
+
+Fixture text is in English. Non-ASCII coverage lives in the unit tests instead: `session.rs` checks the Chinese `下一步：` marker, and the truncation tests use multi-byte characters.
