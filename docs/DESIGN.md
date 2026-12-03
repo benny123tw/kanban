@@ -9,7 +9,7 @@
 
 Marker legend:
 
-- ✅ **Verified:** I read official docs or source. Sources are in §12.
+- ✅ **Verified:** I read official docs or source (sources in §12), or, where marked ✅ **M0**, observed it in real Claude Code and Codex sessions on a Mac (§14).
 - 🧪 **Tested on the box:** Ran on the Linux box against **synthetic data** (`cargo test`, manual runs). **Not** a real agent, and not macOS.
 - ⚠️ **Unverified:** Not tested, or I only saw search snippets. Confirm before building on it.
 - 💡 **Opinion:** My design judgment; you can overrule it.
@@ -24,6 +24,7 @@ What was reviewed: the full Claude Code hooks docs, the Codex hooks docs, and th
 4. **Resolved decisions** from Benny are recorded in §13 (stale accepted, `--session` for several Codex sessions in one worktree, only `main` is the default branch, macOS 26.5.1, Claude Code + Codex including both desktop apps, self-hosted Jira / Gitea).
 5. **Milestones re-cut** around the desktop app (§10): M0 hook validation on the Mac, M1 core + CLI (done on the box), M2 UniFFI + desktop app.
 6. **The code on the box is renamed:** `/workspace/agent-board/` (Cargo workspace `kanban-core`, `kanban-hook`, `kanban-cli`; `m0/` kit). Anywhere below that says "implemented" refers to that code.
+7. **M0 ran on a real Mac (2026-12-03) and the findings are applied.** Claude Code 2.1.335 and codex-cli 0.173.0 on macOS 26.5.1. The "unverified" markers that M0 settled are now ✅ **M0**, and the new §14 summarizes the results, what contradicted the first design, and what is still unverified. The five code changes: the agent session variables (§7.6), the needs_input transcript check (§5.3), `/clear` claim continuity (§5.5), sessions created by any event and Stop being non-final (§5.3), and `idle_prompt` no longer being relied on.
 
 ---
 
@@ -166,7 +167,7 @@ Scope is Claude Code and Codex only. Cursor and Grok Build findings are in Appen
 - **Codex `Stop`:** has `turn_id`, `stop_hook_active`, `last_assistant_message` (may be null). **Stdout must be JSON when exiting 0**; plain text is invalid.
 - **Codex `UserPromptSubmit`:** has `turn_id`, `prompt`. `Interrupt` fires when the user interrupts a turn on the **main thread** (not for subagents or idle threads), with `turn_id` and `permission_mode`; plain-text output is invalid. `SessionEnd.reason` is currently always `other`.
 - **Codex limits:** non-managed hooks must be reviewed and trusted in the CLI `/hooks` UI; **a changed definition (hash change) is skipped until re-trusted**. The docs also say the transcript format “is not a stable interface.”
-- ⚠️ **Not found for either side:** whether the shell the agent uses to run commands (i.e. when it calls the `kan` CLI) has a variable that identifies the session. Claude can inject one via `CLAUDE_ENV_FILE` (§4.1); Codex currently has no such path, so the CLI falls back to cwd (§7.6). The M0 checklist has an item for this.
+- ✅ **M0: both agents put their session id in the shell they run commands in.** Claude Code sets `CLAUDE_CODE_SESSION_ID` (equal to the hook `session_id`); Codex sets `CODEX_SESSION_ID` and `CODEX_THREAD_ID` (checked with `codex exec`: `CODEX_SESSION_ID` equals the hook `session_id`, and the thread id is equal too). The `kan` CLI reads these (§7.6), so no cwd guessing is needed in the normal case. The Claude hook process also gets `CLAUDE_PROJECT_DIR`, and `CLAUDE_ENV_FILE` only on `SessionStart`.
 
 ---
 
@@ -180,7 +181,7 @@ Scope is Claude Code and Codex only. Cursor and Grok Build findings are in Appen
 4. **Do not store sensitive content.** 🧪 Do not store `tool_input` (only the first 300 characters of `tool_input.description`, used as the `needs_input` reason). Store the first 200 characters of `prompt`, and the **last** 600 characters of `last_assistant_message` (to extract `NEXT:`). `KANBAN_NO_TEXT=1` drops even those.
 5. **No recursion.** 🧪 If `KANBAN_INTERNAL` is set, record nothing (the core must set this if it later calls an agent to summarize; see §6).
 6. **Overridable data dir.** 🧪 `KANBAN_HOME` wins; see §2.
-7. **Hand the session key to the CLI (Claude only).** 🧪 On `SessionStart`, if `CLAUDE_ENV_FILE` is set, the shim appends `export KANBAN_SESSION=claude:<session_id>` (ids with unusual characters are skipped, to avoid shell injection). This is the shim’s only side effect. ⚠️ Unverified; an async hook may be too late, so §4.4 makes `SessionStart` synchronous.
+7. **Hand the session key to the CLI (Claude only).** 🧪 On `SessionStart`, if `CLAUDE_ENV_FILE` is set, the shim appends `export KANBAN_SESSION=claude:<session_id>` (ids with unusual characters are skipped, to avoid shell injection). This is the shim’s only side effect. ✅ **M0:** `CLAUDE_ENV_FILE` is present in the hook environment on `SessionStart` only. It is now just an explicit override: the agent shell already has `CLAUDE_CODE_SESSION_ID` (§7.6). ⚠️ We did not test that the exported `KANBAN_SESSION` reaches later commands; nothing depends on it. An async hook may be too late, so §4.4 makes `SessionStart` synchronous.
 8. **Speed.** 🧪 Linux release: median ~0.7ms per call, worst ~1.3ms (200 runs, including process startup). ⚠️ Not measured on macOS.
 9. Rust is better than shell: a shell plus `jq` forks several times per event, and the hook PATH may not include `jq`. M0 deliberately uses a shell (it records raw stdin; no `jq`). From M1 on, use Rust.
 
@@ -264,7 +265,7 @@ Format ✅ from the official docs. `Stop` must be synchronous (it requires JSON 
 }
 ```
 
-- ✅ The first time, review and trust the hooks in the Codex CLI `/hooks` UI. After that, **do not change the hook definition string** (a change requires re-trust). The shim binary can be updated, because trust is a hash of the hook definition, not of the binary. ⚠️ This is inferred from the wording of the docs, not tested (it is on the M0 checklist).
+- ✅ The first time, review and trust the hooks in the Codex CLI `/hooks` UI. After that, **do not change the hook definition string** (a change requires re-trust). The shim binary can be updated, because trust is a hash of the hook definition, not of the binary. ✅ **M0:** Codex hooks fire only after they are trusted in `/hooks`. ⚠️ Whether a changed definition needs re-trust, and whether changing only the binary does not, was not exercised.
 - ✅ Codex enables hooks by default (`[features].hooks`).
 - ✅ Async hooks may finish out of order. 🧪 The core sorts by `ts_ms` before folding, and a `PostToolUse` that arrives while idle does not pull the state back to working (§5.3).
 - ⚠️ Codex also has a legacy top-level `notify` (an external command at end of turn). This design does not use it, to avoid two overlapping mechanisms.
@@ -279,14 +280,16 @@ Format ✅ from the official docs. `Stop` must be synchronous (it requires JSON 
 | `session_start` | SessionStart | SessionStart |
 | `prompt` | UserPromptSubmit | UserPromptSubmit |
 | `blocked` | PermissionRequest; Notification of type `permission_prompt` / `elicitation_dialog` / `elicitation_url_dialog` / `agent_needs_input` | PermissionRequest |
-| `tool_done` | PostToolUse / PostToolUseFailure | PostToolUse |
+| `tool_done` | PostToolUse / PostToolUseFailure (✅ **M0:** a settings deny rule gives `PreToolUse` then `PostToolUseFailure`, with no `PermissionRequest`) | PostToolUse |
 | `turn_end` | Stop | Stop |
 | `turn_error` | StopFailure | (none, ⚠️ not found) |
-| `interrupted` | (no event; stale rule + transcript fallback) | Interrupt |
-| `idle_hint` | Notification of type `idle_prompt` | — |
+| `interrupted` | (no event on Esc or on deny at a dialog; stale rule + transcript fallback, §5.3) | Interrupt (✅ **M0:** also emitted for deny / Esc at a dialog and Esc during a running tool, with no `Stop`) |
+| (ignored) | Notification of type `idle_prompt` (✅ **M0:** never observed, not even after ~4 minutes idle; nothing depends on it) | — |
 | `session_end` | SessionEnd | SessionEnd |
 
-Unknown events stay in the log and are ignored by fold, without error (🧪 `PreCompact`, `Notification(auth_success)`, etc. are ignored).
+Unknown events stay in the log and are ignored by fold, without error (🧪 `PreCompact`, `SubagentStop`, `Notification(auth_success)`, etc. are ignored). Unknown extra fields are ignored too; `agent_id` (✅ **M0:** tool events from a Claude subagent carry it) is kept. Neither creates a separate session: subagents share the parent `session_id`.
+
+**Any event can create a session** (✅ **M0**): Codex fired `SessionStart` once in a whole run, and sessions that were only resumed, or opened and closed without a prompt, produced just `SessionEnd`. So the first event we see for a session id creates it, whatever it is; a tool event as the first event means the session is mid-turn (`working`). A later `UserPromptSubmit` or `PermissionRequest` revives a session whose only event was `SessionEnd`. 🧪 Nothing depends on `SessionStart`.
 
 ### 5.2 Session states
 
@@ -294,7 +297,7 @@ Unknown events stay in the log and are ignored by fold, without error (🧪 `Pre
 |---|---|---|
 | `working` | The agent is running | `prompt`; `tool_done` (only from needs_input) |
 | `needs_input` | **Blocked on you:** permission, question, or MCP form | `blocked` |
-| `idle` | This turn ended, **waiting for your next prompt** | `session_start`, `turn_end`, `turn_error`, `interrupted`; `idle_hint` while working |
+| `idle` | This turn ended, **waiting for your next prompt** | `session_start`, `turn_end`, `turn_error`, `interrupted`; derived: Claude transcript shows an interrupt (§5.3) |
 | `completed` | The session ended with nothing left unfinished | `session_end` and `!half_done` |
 | `stale` | working or needs_input with no events for too long; maybe interrupted or the process died | Derived, not an event |
 
@@ -313,6 +316,11 @@ pub fn effective_state(s: &Session, now_ms: u64, cfg: &StateConfig, probe: &dyn 
         Working if s.agent == Claude && quiet >= cfg.transcript_check_after_ms => {
             if probe(transcript_path) { Idle } else if quiet > cfg.stale_after_ms { Stale } else { Working }
         }
+        // ✅ M0: deny / Esc at a permission dialog emits no event; the transcript gets
+        // "[Request interrupted by user for tool use]". Check after 5s (cfg.needs_input_check_after_ms).
+        NeedsInput if s.agent == Claude && quiet >= cfg.needs_input_check_after_ms => {
+            if probe(transcript_path) { Idle } else if quiet > cfg.stale_after_ms { Stale } else { NeedsInput }
+        }
         Working | NeedsInput if quiet > cfg.stale_after_ms => Stale,   // default 10 minutes
         other => other,
     }
@@ -324,10 +332,14 @@ pub fn half_done(s: &Session) -> bool { … }
 ```
 
 - 💡 **10-minute stale threshold:** Pitwall’s source uses 10 minutes (✅ `BoardRules.swift`). I kept it; it is configurable.
-- ✅ **Claude blind spot:** pressing Esc does not fire `Stop`. Fallback (💡, from Pitwall): if working with no events for 90 seconds, read the last 64KB of `transcript_path`; if the last user / assistant message is `[Request interrupted by user…]`, go to `idle` (✅ string from Pitwall `ClaudeTranscript.swift`). This is the **only place we parse a transcript**. If it breaks, we just fall back to stale. 🧪 Tested with synthetic transcripts; ⚠️ the real transcript format is unverified.
+- ✅ **Claude blind spot:** pressing Esc does not fire `Stop`. Fallback (💡, from Pitwall): if working with no events for 90 seconds, read the last 64KB of `transcript_path`; if the last user / assistant message is `[Request interrupted by user…]`, go to `idle` (✅ string from Pitwall `ClaudeTranscript.swift`). This is the **only place we parse a transcript**. If it breaks, we just fall back to stale. 🧪 Tested with synthetic transcripts shaped like the real ones.
+- ✅ **M0: the same check now covers `needs_input`.** If the user **denies** at a Claude permission dialog, or presses **Esc** at it, Claude emits **no further event at all** (no `PostToolUse`, no `Stop`); the next event is the next `UserPromptSubmit`. Both cases append a user entry `[Request interrupted by user for tool use]` to the transcript, so a `needs_input` Claude session whose transcript tail is that marker resolves to `idle` (checked after 5 seconds of silence; while the dialog is open the tail is the assistant's tool call, so it does not fire early). **Codex needs no transcript:** deny at the dialog, Esc at the dialog and Esc during a running tool all emit `Interrupt` (with `turn_id`) and no `Stop`, so `Interrupt` → `idle` (🧪 tested; the probe is never consulted for Codex).
+- ✅ **M0: Esc while Claude is thinking or before a tool** emits no `Stop` (as documented), so the 90-second transcript check above stays. ⚠️ Esc during a *running* Claude tool was not verified (Claude auto-backgrounded the test command).
 - 🧪 **Events are sorted by `ts_ms` before folding** (stable file order on ties), because an async hook may be written out of occurrence order.
-- 💡 **A `tool_done` while idle does not change state.** A late async `PostToolUse` will not pull a finished turn back to working. Cost: if another Stop hook continues the turn, the board may briefly show idle until the next event.
-- 💡 **needs_input also becomes stale** (same as the first draft). Reason: pressing Esc on a permission dialog may emit no event, and without stale it would sit on “waiting on you” forever. Cost: a session that really is waiting on you also drops to “no activity” if you walk away for more than 10 minutes. I want your opinion (§13).
+- 💡 **A plain `tool_done` while idle does not change state.** A late async `PostToolUse` will not pull a finished turn back to working.
+- ✅ **M0: `Stop` is not final.** A background Claude subagent keeps running after the main session emits `Stop`; its later events share the parent `session_id` (tool events carry an extra `agent_id`, one tool is named `SubagentHandback`), and a synthetic `UserPromptSubmit` (`<agent-message …>` / `<task-notification>`) reports back. A backgrounded Bash command gives an immediate `PostToolUse` and a `<task-notification>` prompt when it finishes. So: any `UserPromptSubmit` returns the session to `working`; a tool event **with `agent_id`** returns an idle session to `working`; a plain late `PostToolUse` without `agent_id` still does not. Synthetic prompts never overwrite the stored intent (🧪 tested).
+- ✅ **M0: `Notification(idle_prompt)` never appeared** (not after ~4 minutes idle). It is ignored; "waiting for a long time" is computed from timestamps (`last_event_ms`), never from that notification. The first design used it to rescue a missed `Stop`; that rescue is gone.
+- 💡 **needs_input also becomes stale** (same as the first draft). Reason: pressing Esc on a permission dialog may emit no event, and without stale it would sit on “waiting on you” forever. Cost: a session that really is waiting on you also drops to “no activity” if you walk away for more than 10 minutes. Accepted by Benny for now (§13, decision 1); the transcript check above removes the common Claude cause.
 - **Leaving `needs_input`:** the next `tool_done`, `prompt`, `turn_end`, `turn_error`, or `interrupted`.
 - `NEXT:` parsing: the last `NEXT:` / `Next:` / `下一步：` line, allowing Markdown bold and list markers (🧪).
 
@@ -368,6 +380,8 @@ Priority order:
    - 💡 After a task is `done`, its bindings no longer apply. A new session on that branch goes back to unassigned (already-claimed sessions stay under the finished task as history).
    - ⚠️ Branch is the branch **at the moment the board is computed**, not the branch the session started on. If the session switches branch mid-flight, it moves with it.
 3. **Unassigned.** Everything else.
+
+**`/clear` continuity (✅ M0).** `/clear` ends the old Claude session with `SessionEnd` reason `clear` and starts a **new** `session_id` with `SessionStart` source `clear`. Without special handling the work would fall out from under its task. Rule (🧪 tested): a session whose `SessionStart` source is `clear` inherits the explicit claim of the most recent session that ended with reason `clear` in the **same worktree** (same directory if there is no git) and the **same agent**, if its end and the new start are within 60 seconds. Chains work (clear twice). It does not apply to `/exit` (`prompt_input_exit`), to `--resume` (source `resume`, **same** `session_id`, so nothing to inherit), to another agent, or to another worktree. An own claim, or an own `release`, on the new session wins over inheritance. Codex has no equivalent signal (its `SessionEnd` reason is always `other`).
 
 ### 5.6 Notifications and the unassigned list (🧪)
 
@@ -496,9 +510,11 @@ kanban/                            # on the box: /workspace/agent-board/
 - **“Current task”** = the task the current session is assigned to (claim or branch). If there is none, error and tell the caller to claim first.
 - **How the session is resolved** (`resolve.rs`):
   1. `--session` (full key, session id, or a unique prefix).
-  2. Env `KANBAN_SESSION` (Claude: the shim sets this via `CLAUDE_ENV_FILE`; ⚠️ unverified).
-  3. cwd: unfinished sessions in the same git worktree (or the same directory / a subdirectory if there is no git). Prefer working / needs_input, because an agent running the CLI is necessarily working. If exactly one matches, use it; if several, error and list candidates (🧪).
-- 💡 **Codex can only use step 3.** Two Codex sessions in the same worktree require `--session`. This is currently the weakest link (§13, decision 3).
+  2. Env `KANBAN_SESSION` (explicit override; the Claude shim also exports it through `CLAUDE_ENV_FILE`).
+  3. The agent's own variable (✅ **M0**): `CLAUDE_CODE_SESSION_ID` → `claude:<id>`, `CODEX_SESSION_ID` → `codex:<id>`. Both equal the hook `session_id`. If both are set (an agent started inside another agent's shell), the one that is in the log and most recently active wins; if neither is in the log, the CLI errors and asks for `--session`. An id not yet in the log is accepted and `whoami` says `in_log: false`.
+  4. cwd: unfinished sessions in the same git worktree (or the same directory / a subdirectory if there is no git). Prefer working / needs_input, because an agent running the CLI is necessarily working. If exactly one matches, use it; if several, error and list candidates (🧪).
+- ✅ **M0: Codex is no longer limited to step 4**, because `CODEX_SESSION_ID` identifies the session, so two Codex sessions in one worktree work without `--session` when the agent calls `kan` itself. `--session` is still needed when you run `kan` from a plain terminal (§13, decision 3).
+- `kan whoami` prints which source was used, e.g. `session: codex:… (resolved via CODEX_SESSION_ID)`; with `--json` it is the `via` field (`--session`, `KANBAN_SESSION`, `CLAUDE_CODE_SESSION_ID`, `CODEX_SESSION_ID` or `cwd`).
 - Successful commands exit with code 0. Command errors exit with code 1. Argument parsing errors print usage to stderr and exit with code 2.
 - JSON responses use snake_case keys. Commands that return whole board records serialize the core types directly.
 
@@ -683,7 +699,7 @@ App:   swift build -c release  →  Scripts/bundle-app.sh (into a .app, Info.pli
 
 | Milestone | Scope | Status |
 |---|---|---|
-| **M0 hook validation on your Mac** | Use the shell shim (`m0/kanban-m0-shim.sh`) on your Mac, install it into Claude Code and Codex (CLI **and the desktop apps**), run a few real sessions, and follow the `m0/README.md` checklist: `PermissionRequest` timing, the Codex trust flow, the `SessionEnd` budget, interrupt behaviour, `CLAUDE_ENV_FILE`, whether the agent shell has a session variable, and **whether the Claude and Codex desktop apps read the same hook config as their CLIs and fire the same events** (§13, decision 6) | Kit is ready (🧪 shim tested on the box with fake data); **waiting on you to run it on a Mac**, about 1–2 hours |
+| **M0 hook validation on your Mac** | Use the shell shim on your Mac with real Claude Code and Codex sessions and follow `m0/README.md` | ✅ **Done 2026-12-03** (Claude Code 2.1.335, codex-cli 0.173.0, macOS 26.5.1); results in §14. **Still open:** whether the Claude and Codex **desktop apps** read the same hook config and fire the same events (§13, decision 6) |
 | **M1 core + CLI** | Rust shim, schema / reader / fold, task layer, assignment, notification rules, `kan` CLI (list / show / new / claim / note / block / unblock / done / reopen / whoami / release, `--json`), tests on synthetic fixtures; the rename to kanban / `kan` / `KAN-n` | **Done on the box** (🧪 tested with synthetic data). Remaining: adjust from M0 results, build and try on macOS, `doctor`, log rotation |
 | **M2 UniFFI + desktop app** | UniFFI bindings, `notify` / FSEvents watching, SwiftUI menu bar + window with the five required views (§9.0: board, per-task timeline, needs you, unassigned, resume-context), `on_notification`, ad-hoc-signed `.app` | Not started; 💡 several weekends (Swift is the biggest uncertainty). 💡 Suggested order: board + needs-you first, then resume view, then timeline |
 | **M3 polish** | Core timeline projection with stored state transitions, drag-to-assign, manual intent / next-step edits (as ops in `tasks.jsonl`), settings page with health, `kan doctor`, log rotation | Not started |
@@ -709,7 +725,7 @@ App:   swift build -c release  →  Scripts/bundle-app.sh (into a .app, Info.pli
 | **Learning curve** | No Swift or UniFFI experience | JSON fallback first, have an AI draft the SwiftUI skeleton, use Pitwall’s `PitwallCore` / `Pitwall` split as a template |
 | **Logs grow without bound** | Append-only | Rotate at 10MB, keep 30 days, replay only 7 days at startup (⚠️ none of this is implemented yet) |
 | **Agents ignore the CLI convention** | The new direction relies on agents calling claim / note / block themselves | Branch binding as a fallback; unassigned list is collapsed but visible; spell it out in `CLAUDE.md` / `AGENTS.md` (§6) |
-| **CLI resolves the wrong session** | Codex has no known session environment variable (⚠️) | cwd is used only when unique, otherwise error and require `--session` (🧪); M0 inspects the agent shell environment |
+| **CLI resolves the wrong session** | ✅ **M0:** both agents expose a session variable in the shell they run commands in, so this mainly bites when a human runs `kan` from a terminal | Order is `--session`, `KANBAN_SESSION`, `CLAUDE_CODE_SESSION_ID` / `CODEX_SESSION_ID`, then cwd only when unique, otherwise error (🧪) |
 | **Desktop apps may not share the CLI hook config** | The Claude and Codex desktop apps might ignore `~/.claude/settings.json` / `~/.codex/hooks.json`, or fire different events, so their sessions would be invisible | M0 explicitly tests both desktop apps (§10); if they do not fire hooks, say so in the README and treat them as out of scope or find another signal |
 | **Wrong branch assignment** | A session switches branch mid-flight; several tasks bind the same branch | Default branches are not bound, claim wins, most recent binding wins (🧪); the UI can reassign by hand |
 
@@ -738,13 +754,61 @@ These replace the earlier "questions that need a decision." Each says what it me
 
 1. **Stale is accepted for now.** `needs_input` still turns into "no activity" after 10 minutes without events. A session that really is waiting on you also drops if you walk away; we live with that and revisit if it bites (§5.2).
 2. **`claim` of an unknown key stays an error** until the Jira / Gitea mapping exists. You need `kan claim --new "<title>"`. In M5, `claim <external key>` may auto-create the task.
-3. **`--session` is fine for several Codex sessions in one worktree.** No "one agent per worktree" rule. Codex has no known session env var (⚠️ M0 still looks), so the CLI errors and lists candidates when the cwd is ambiguous (§7.6).
+3. **`--session` is fine for several Codex sessions in one worktree.** No "one agent per worktree" rule. M0 then found `CODEX_SESSION_ID` in the Codex shell, so an agent calling `kan` is identified without `--session`; the CLI errors and lists candidates only when it falls back to cwd and the cwd is ambiguous (§7.6).
 4. **Only `main` is the default branch.** `master`, `develop`, `dev` and `trunk` are treated like any other branch and can bind a task (§5.5). 🧪 This is what the code does today (`is_default_branch`).
 5. **macOS 26.5.1.** The deployment target may be macOS 26 (§9.3).
-6. **Uses Claude Code + Codex, plus both desktop apps.** Hooks must work there too. ⚠️ **Verify in M0** whether the desktop apps read the same hook config as the CLIs and emit the same events (§10, §11).
+6. **Uses Claude Code + Codex, plus both desktop apps.** Hooks must work there too. ⚠️ **Not yet verified:** M0 covered the CLIs only; whether the desktop apps (Claude.app, Codex.app) read the same hook config and emit the same events is still open (§10, §11, §14).
 7. **Jira and Gitea are self-hosted, and you can create API tokens without restriction.** The read-only mapping stays a later milestone (M5), not a blocker.
 
 **Choices I made that you may overrule:** the `KAN-` id prefix (§1.2), the lower-case data dir `kanban`, the entry-point type name `Kanban`, and the install dir `~/.kanban/bin`.
+
+---
+
+## 14. M0 results (real sessions, macOS 26.5.1, 2026-12-03)
+
+Tools: Claude Code 2.1.335 and codex-cli 0.173.0. The raw log (full prompts) stays on the Mac and is not copied; the fixtures in `crates/kanban-core/tests/fixtures/` reproduce only the event order and field names, with invented ids and prompts.
+
+### 14.1 Claude Code (✅ verified)
+
+- Tool with approval: `PreToolUse` and `PermissionRequest` in the same second; `Notification(permission_prompt)` about 6 seconds later; after approval, `PostToolUse`.
+- Tool denied by a settings deny rule: `PreToolUse`, then `PostToolUseFailure`. No `PermissionRequest`, no dialog.
+- **Deny at the dialog, or Esc at the dialog: no event at all** (no `PostToolUse`, no `Stop`). The next event is the next `UserPromptSubmit`. The transcript gets a user entry `[Request interrupted by user for tool use]` in both cases → §5.3 transcript check for `needs_input`.
+- Esc while thinking or before a tool: no `Stop` (as documented).
+- `/clear`: `SessionEnd` reason `clear` for the old id, then a **new** id with `SessionStart` source `clear` → §5.5 claim continuity. `/exit`: reason `prompt_input_exit`. `--resume`: `SessionStart` source `resume`, **same** `session_id`.
+- Every event carries `permission_mode` and `transcript_path`.
+- `Notification(idle_prompt)` was **not observed** after ~4 minutes idle → not relied on.
+- Background subagent: the main session emits `Stop` while the subagent still runs; later subagent events (tool events with an extra `agent_id`; tool name `SubagentHandback`) and a synthetic `UserPromptSubmit` (`<agent-message …>` / `<task-notification>`) follow, all with the parent `session_id` → `Stop` is not final. Backgrounded Bash: `PostToolUse` immediately, a `<task-notification>` prompt when done.
+- Agent shell env has `CLAUDE_CODE_SESSION_ID` (equal to the hook `session_id`). Hook env has `CLAUDE_ENV_FILE` on `SessionStart` only, and `CLAUDE_PROJECT_DIR`.
+
+### 14.2 Codex (✅ verified)
+
+- Hooks fire after trusting them in `/hooks`. Fields: `session_id`, `turn_id`, `model`, `permission_mode`, `transcript_path` (a rollout jsonl), `cwd`; `Stop` has `last_assistant_message`; `PermissionRequest.tool_input` is `{command, description}`.
+- Codex first tries the command in its sandbox (`PreToolUse` / `PostToolUse`, the command fails), **then** sends `PermissionRequest` for the escalation; approval gives `PostToolUse`.
+- **Deny at the dialog, Esc at the dialog and Esc during a running tool all emit `Interrupt` (with `turn_id`) and no `Stop`** → `Interrupt` → `idle`, no transcript needed.
+- `SessionEnd`: reason is always `other`, no `turn_id`; several can arrive in the same second.
+- **`SessionStart` fired only once in the whole run.** Sessions opened and closed without a prompt, and a resumed session, produced only `SessionEnd` → never depend on `SessionStart`; any event creates the session.
+- Agent shell env has `CODEX_SESSION_ID` and `CODEX_THREAD_ID`; with `codex exec`, `CODEX_SESSION_ID` equals the hook `session_id` (and the thread id equals it).
+- Parallel tool calls interleave `Pre` / `Post` events.
+
+### 14.3 What changed in the design because of M0
+
+| Finding | Change |
+|---|---|
+| Deny / Esc at a Claude dialog emits nothing | Transcript-tail interrupt check also for `needs_input` (§5.3) |
+| Codex `Interrupt` on deny / Esc | `Interrupt` → idle, no transcript (§5.3) |
+| `/clear` makes a new `session_id` | Claim continuity across `/clear` (§5.5) |
+| Codex rarely emits `SessionStart`; resumed sessions emit only `SessionEnd` | Any event creates a session; a prompt revives an ended one (§5.1) |
+| `Stop` while a subagent still runs | Stop is non-final; `agent_id` tool events and synthetic prompts revive (§5.3) |
+| `idle_prompt` never seen | Ignored; the first design's rescue of a missed `Stop` is removed (§5.3) |
+| Session variables in both agent shells | New resolution step (§7.6); Codex is no longer the weakest link |
+| Claude deny-rule path: `PostToolUseFailure` without `PermissionRequest` | Nothing to do: it is a `tool_done`, no `needs_input` (§5.1) |
+
+### 14.4 Contradictions with the earlier design, and what is still unverified
+
+- The first design said Codex has no session variable and that `needs_input` could be left sitting for a long time after Esc; both are false for Codex (variable exists; `Interrupt` fires). For Claude the dialog-denial case really emits nothing, which is why the transcript check was extended instead of relying on stale.
+- The `SessionStart` event was treated as the normal way a session appears; for Codex that is wrong (§5.1).
+- 🧪 A tool event while idle is still ignored unless it carries `agent_id`. If some Codex `Stop` is later seen followed by more tool events of the same turn (a second Stop hook continuing it), the board will briefly show idle: not observed in M0.
+- ⚠️ **Not verified:** the Claude and Codex **desktop apps** reading the same hook config; Esc during a *running* Claude tool; Ctrl-D / Ctrl-C exits; whether a changed Codex hook definition needs re-trust; macOS builds of the Rust shim and CLI (M0 used the shell shim).
 
 ---
 
