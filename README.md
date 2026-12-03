@@ -64,42 +64,40 @@ Common flags: --json, --session <agent:id>, --task <task>
 
 Assignment: explicit claim → the session's (repo, branch) matches a task binding (main / master / develop / dev / trunk are not bound) → unassigned. **Unassigned sessions never notify.**
 
-Human-facing CLI text is still Traditional Chinese for now (including errors and `list` labels).
-
 ## Example (output from a real run on the box)
 
 The release shim was fed a few synthetic events: a Claude and a Codex session in a `feature/login` worktree, plus a Claude session in `/tmp`.
 
 ```
-$ agentboard new 登入頁 redirect 修正
-已建立 AB-1：登入頁 redirect 修正
+$ agentboard new Fix login page redirect
+created AB-1: Fix login page redirect
 
 $ cd ../app-login && agentboard whoami
-session：claude:7f3a9c2e-demo（由 cwd 判斷）
-任務：（無，未指派）
+session: claude:7f3a9c2e-demo (resolved via cwd)
+task: (none, unassigned)
 
 $ agentboard claim AB-1
-claude:7f3a9c2e-demo 已認領 AB-1
-（branch feature/login 上之後的 session 會自動歸到 AB-1）
+claude:7f3a9c2e-demo claimed AB-1
+(future sessions on branch feature/login will be assigned to AB-1 automatically)
 
-$ agentboard note redirect 在 auth middleware，不是前端
-AB-1 已加註記
+$ agentboard note redirect lives in the auth middleware, not the frontend
+AB-1 noted
 
 # (the Codex session on the same branch received a PermissionRequest)
 $ agentboard list
-AB-1    ⏳ 等你       登入頁 redirect 修正  · 剛剛
-        └ codex  等你     feature/login        幫忙寫 e2e 測試  · 剛剛
+AB-1    ⏳ needs you  Fix login page redirect  · just now
+        └ codex  needs you  feature/login        Help write e2e tests  · just now
            ↳ PermissionRequest: Install browsers (needs network)
-        └ claude 進行中    feature/login        修好登入頁的 redirect bug  · 剛剛
-▸ 未指派：1 個 session（1 個還開著；--all 展開）
+        └ claude working    feature/login        Fix the login page redirect bug  · just now
+▸ unassigned: 1 session(s) (1 still open; --all to expand)
 
-$ agentboard block --session claude:7f3a9c2e-demo 需要 staging 的 API key
-AB-1 已標記卡住
+$ agentboard block --session claude:7f3a9c2e-demo need the staging API key
+AB-1 marked blocked
 
 $ agentboard list --json     # notifications only include task_blocked and the Codex needs_input; the unassigned /tmp session is not listed
 
 $ agentboard done --task AB-1
-AB-1 已完成
+AB-1 marked done
 ```
 
 ## Known limits

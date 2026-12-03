@@ -467,7 +467,7 @@ Commands for agents should be **short, predictable, and `--json`-able**.
   2. Env `AGENTBOARD_SESSION` (Claude: the shim sets this via `CLAUDE_ENV_FILE`; ⚠️ unverified).
   3. cwd: unfinished sessions in the same git worktree (or the same directory / a subdirectory if there is no git). Prefer working / needs_input, because an agent running the CLI is necessarily working. If exactly one matches, use it; if several, error and list candidates (🧪).
 - 💡 **Codex can only use step 3.** Two Codex sessions in the same worktree require `--session`. This is currently the weakest link (§13 question 2).
-- Exit codes: success 0; error 1 (`--json` writes `{"ok":false,"error":"…"}` to stdout); usage error 2. Human-facing text is still Traditional Chinese for now.
+- Exit codes: success 0; error 1 (`--json` writes `{"ok":false,"error":"…"}` to stdout); usage error 2. Human-facing text is English.
 - `--json` field names are the core record field names (snake_case), so the UI and the CLI see the same data.
 
 ---
