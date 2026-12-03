@@ -19,7 +19,7 @@ Needs Rust 1.85+ and `git`.
 
 ```sh
 cargo build --release          # produces target/release/agentboard and agentboard-hook
-cargo test                     # 47 tests (core 30, hook 12, CLI 5)
+cargo test
 cargo clippy --all-targets     # should be clean
 ```
 

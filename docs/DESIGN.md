@@ -23,7 +23,7 @@ What was reviewed: the full Claude Code hooks docs, the Codex hooks docs, and th
 3. **Unassigned list.** Sessions with no task sit in a collapsed “unassigned” list and **never notify**.
 4. **Scope cut to Claude Code and Codex only.** Those are the only agents the company uses. Findings about Cursor and Grok Build moved to Appendix A and are off the milestone list.
 5. **Read-only Jira / Gitea mapping** is a later milestone (M5). We do not write back.
-6. **The M0 kit and the first M1 slice are already on the box:** `/workspace/agent-board/` (Cargo workspace, shim, core, CLI, 47 tests) and `/workspace/agent-board/m0/` (shell shim + the checklist for you to run on a Mac). Anywhere below that says “implemented” refers to that code.
+6. **The M0 kit and the first M1 slice are already on the box:** `/workspace/agent-board/` (Cargo workspace, shim, core, CLI, and tests) and `/workspace/agent-board/m0/` (shell shim + the checklist for you to run on a Mac). Anywhere below that says “implemented” refers to that code.
 
 ---
 
@@ -93,7 +93,7 @@ flowchart LR
 
 - The shim only writes events safely to a file. It does not interpret them.
 - The CLI only appends task ops to `tasks.jsonl` (under a file lock, so task ids do not collide).
-- The core is a pure function: `fold(events) + fold(task_ops) + git → board snapshot`. Replaying both logs rebuilds state, which makes tests easy (🧪 all 47 tests are written that way).
+- The core is a pure function: `fold(events) + fold(task_ops) + git → board snapshot`. Replaying both logs rebuilds state for tests.
 - The UI only reads snapshots and gets pushes via a callback. UI writes (open a task, mark done) go through the same core API as the CLI.
 
 **Data directory** (🧪 implemented in `agentboard-core/src/paths.rs`):
@@ -620,7 +620,7 @@ App:   swift build -c release  →  Scripts/bundle-app.sh (into a .app, Info.pli
 | Milestone | Scope | Status |
 |---|---|---|
 | **M0 verify hooks** | Use the shell shim (`/workspace/agent-board/m0/`) on your Mac, install it into Claude Code and Codex, run a few real sessions, and follow the README checklist: especially `PermissionRequest` timing, the Codex trust flow, the `SessionEnd` budget, interrupt behaviour, `CLAUDE_ENV_FILE`, and whether the agent shell has a session variable | Kit is ready (🧪 shim tested on the box with fake data); **waiting on you to run it on a Mac**, about 1–2 hours |
-| **M1 shim + core + tasks + CLI** | Rust shim, schema / reader / fold, task layer, assignment, notification rules, CLI (list / show / new / claim / note / block / unblock / done / reopen / whoami / release, `--json`), tests on synthetic fixtures | **First slice done on the box** (🧪 47 tests, clippy clean). Remaining: adjust from M0 results, build and try it on macOS, `doctor`, log rotation |
+| **M1 shim + core + tasks + CLI** | Rust shim, schema / reader / fold, task layer, assignment, notification rules, CLI (list / show / new / claim / note / block / unblock / done / reopen / whoami / release, `--json`), tests on synthetic fixtures | **First slice built and tested on the box.** Remaining: adjust from M0 results, build and try it on macOS, `doctor`, log rotation |
 | **M2 menu bar + notifications** | UniFFI, `notify` / FSEvents watching, SwiftUI `MenuBarExtra`, `on_notification`, ad-hoc-signed `.app` | Not started; 💡 1–2 weekends (Swift is the biggest uncertainty) |
 | **M3 main window** | Task-board window, drag-to-assign, manual intent / next-step edits, settings page with health | Not started; 1–2 weeks of evenings |
 | **M4 extras** | Optional auto-summary, `doctor`, Backlog.md reading (if still needed) | Not started |
