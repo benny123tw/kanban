@@ -153,8 +153,8 @@ impl Event {
             "PermissionRequest" | "Elicitation" => Kind::Blocked,
             "Notification" => match self.detail.notification_type.as_deref() {
                 Some(t) if BLOCKING_NOTIFICATIONS.contains(&t) => Kind::Blocked,
-                // `idle_prompt` was never observed in M0 (not after ~4 minutes idle): nothing may depend on it.
-                Some("idle_prompt") => Kind::Ignored,
+                // `idle_prompt` was never observed in M0 (not after ~4 minutes idle): nothing may depend on it, and
+                // it is not activity either (the fold does not let it advance the inactivity clock).
                 _ => Kind::Ignored,
             },
             "PostToolUse" | "PostToolUseFailure" => Kind::ToolDone,

@@ -115,7 +115,10 @@ pub fn apply(s: &mut Session, ev: &Event) {
         // Dropped whole: it says nothing about the session now, so it does not count as activity either
         return;
     }
-    s.last_event_ms = s.last_event_ms.max(ev.ts_ms);
+    if !is_idle_notice(ev) {
+        // `idle_prompt` reports the absence of activity; letting it bump the clock would delay stale detection
+        s.last_event_ms = s.last_event_ms.max(ev.ts_ms);
+    }
     if !ev.cwd.is_empty() {
         s.cwd = ev.cwd.clone();
     }
@@ -236,9 +239,18 @@ fn end_turn(s: &mut Session, ev: &Event) {
 }
 
 /// A tool event emitted by a subagent (extra `agent_id` field, ✅ M0). Subagents share the parent `session_id`, so
-/// this is activity of the same session, never a separate one.
+/// this is activity of the same session, never a separate one. Only recognized tool events count: `SubagentStop`
+/// also carries `agent_id`, but it reports that a subagent finished, not that work continues.
 fn subagent_activity(ev: &Event) -> bool {
-    !is_blank(ev.detail.agent_id.as_deref())
+    is_tool_event(ev) && !is_blank(ev.detail.agent_id.as_deref())
+}
+
+fn is_tool_event(ev: &Event) -> bool {
+    matches!(ev.event.as_str(), "PreToolUse" | "PostToolUse" | "PostToolUseFailure")
+}
+
+fn is_idle_notice(ev: &Event) -> bool {
+    ev.event == "Notification" && ev.detail.notification_type.as_deref() == Some("idle_prompt")
 }
 
 fn is_blank(v: Option<&str>) -> bool {
@@ -247,7 +259,7 @@ fn is_blank(v: Option<&str>) -> bool {
 
 /// Codex often emits no `SessionStart` (✅ M0), so the first event we see for a session can be a tool event.
 fn first_event_mid_turn(s: &Session, ev: &Event) -> bool {
-    s.event_count == 1 && matches!(ev.event.as_str(), "PreToolUse" | "PostToolUse" | "PostToolUseFailure")
+    s.event_count == 1 && is_tool_event(ev)
 }
 
 /// Claude injects `<task-notification>` / `<agent-message …>` prompts when a background task or subagent reports back.

@@ -365,6 +365,42 @@ fn plain_tool_done_after_stop_still_does_not_reopen_the_turn() {
 }
 
 #[test]
+fn subagent_stop_alone_does_not_revive_an_idle_session() {
+    // Stop → SubagentStop: SubagentStop carries agent_id, but it is not a tool event, so the session stays idle
+    let ev = load_fixture("claude_subagent.jsonl", None);
+    let mut events = ev[..3].to_vec();
+    let mut sub_stop = ev[6].clone();
+    assert_eq!(sub_stop.event, "SubagentStop");
+    assert!(sub_stop.detail.agent_id.is_some());
+    sub_stop.ts_ms = ev[2].ts_ms + 1_000;
+    events.push(sub_stop);
+    assert_eq!(one(&events).raw_state, SessionState::Idle);
+}
+
+#[test]
+fn idle_prompt_does_not_advance_the_inactivity_clock() {
+    let ev = load_fixture("claude_basic.jsonl", None);
+    assert_eq!(ev[7].detail.notification_type.as_deref(), Some("idle_prompt"));
+    // After Stop: the clock stays at the Stop
+    let s = one(&ev);
+    assert_eq!(s.last_event_ms, ev[6].ts_ms);
+    // While a turn is running: an idle_prompt does not postpone stale
+    let mut idle = ev[7].clone();
+    idle.ts_ms = ev[1].ts_ms + 9 * MIN;
+    let s = one(&[ev[1].clone(), idle]);
+    assert_eq!(s.last_event_ms, ev[1].ts_ms);
+    let cfg = StateConfig::default();
+    assert_eq!(effective_state(&s, ev[1].ts_ms + 11 * MIN, &cfg, &|_| false), SessionState::Stale);
+    // After a transcript-derived idle the needs_input check window does not restart either
+    let blocked_at = ev[3].clone();
+    let mut later = ev[7].clone();
+    later.ts_ms = blocked_at.ts_ms + 30_000;
+    let s = one(&[ev[1].clone(), blocked_at.clone(), later]);
+    assert_eq!(s.last_event_ms, blocked_at.ts_ms);
+    assert_eq!(effective_state(&s, blocked_at.ts_ms + 31_000, &cfg, &|_| true), SessionState::Idle);
+}
+
+#[test]
 fn any_event_can_create_a_session() {
     let sid = "019ae000-0000-7000-8000-000000000002";
     let mk = |name: &str, ts: u64| ev_at("codex", sid, "/work/api", name, T0 + ts);
