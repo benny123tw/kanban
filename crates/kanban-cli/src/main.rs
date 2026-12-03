@@ -1,40 +1,40 @@
-//! `agentboard`: CLI for agents and humans.
+//! `kan`: CLI for agents and humans.
 //!
 //! For agents: claim / note / block / unblock / done / release / whoami
 //! For humans: list / show / new / reopen (and note / block / done with `--task`)
-//! Every command accepts `--json`. Data dir: `AGENTBOARD_HOME` or the platform default.
+//! Every command accepts `--json`. Data dir: `KANBAN_HOME` or the platform default.
 
-use agentboard_core::resolve::{resolve_session, ResolvedSession, ResolvedVia, SESSION_ENV};
-use agentboard_core::{
-    now_ms, AgentBoard, BoardError, BoardSnapshot, ClaimTarget, CommandGitResolver, GitResolver,
+use kanban_core::resolve::{resolve_session, ResolvedSession, ResolvedVia, SESSION_ENV};
+use kanban_core::{
+    now_ms, Kanban, BoardError, BoardSnapshot, ClaimTarget, CommandGitResolver, GitResolver,
     SessionState, SessionView, TaskOpKind, TaskRollup, TaskStatus, TaskView,
 };
 use serde_json::json;
 use std::process::ExitCode;
 
 const HELP: &str = "\
-agentboard — AgentBoard CLI（agent 優先的看板）
+kan — kanban CLI（agent 優先的看板）
 
 用法：
-  agentboard list [--all]               列出任務與底下的 session（--all 含已完成與未指派明細）
-  agentboard show <任務>                任務詳情與活動紀錄
-  agentboard new <標題> [--here]        開新任務（--here：綁定目前 git branch）
-  agentboard claim <任務>               目前 session 認領任務
-  agentboard claim --new <標題>         開新任務並認領
-  agentboard release                    取消目前 session 的認領
-  agentboard note <文字>                在目前任務加註記
-  agentboard block <理由>               標記任務卡住（會通知）
-  agentboard unblock                    解除卡住
-  agentboard done                       標記任務完成
-  agentboard reopen <任務>              重新打開任務
-  agentboard whoami                     顯示解析到的 session 與任務
+  kan list [--all]               列出任務與底下的 session（--all 含已完成與未指派明細）
+  kan show <任務>                任務詳情與活動紀錄
+  kan new <標題> [--here]        開新任務（--here：綁定目前 git branch）
+  kan claim <任務>               目前 session 認領任務
+  kan claim --new <標題>         開新任務並認領
+  kan release                    取消目前 session 的認領
+  kan note <文字>                在目前任務加註記
+  kan block <理由>               標記任務卡住（會通知）
+  kan unblock                    解除卡住
+  kan done                       標記任務完成
+  kan reopen <任務>              重新打開任務
+  kan whoami                     顯示解析到的 session 與任務
 
 共通選項：
   --json               輸出 JSON（給 agent 解析）
-  --session <agent:id> 指定 session（否則看 AGENTBOARD_SESSION，再看 cwd）
+  --session <agent:id> 指定 session（否則看 KANBAN_SESSION，再看 cwd）
   --task <任務>        note／block／unblock／done 直接指定任務（不用 session）
 
-資料目錄：$AGENTBOARD_HOME，未設時用平台預設。
+資料目錄：$KANBAN_HOME，未設時用平台預設。
 ";
 
 struct Args {
@@ -101,7 +101,7 @@ fn main() -> ExitCode {
             if json {
                 println!("{}", json!({"ok": false, "error": e.to_string()}));
             } else {
-                eprintln!("agentboard：{e}");
+                eprintln!("kan：{e}");
             }
             ExitCode::from(1)
         }
@@ -109,7 +109,7 @@ fn main() -> ExitCode {
 }
 
 struct Ctx {
-    board: AgentBoard,
+    board: Kanban,
     git: CommandGitResolver,
     cwd: String,
     now: u64,
@@ -120,7 +120,7 @@ impl Ctx {
         self.board.snapshot_with(
             self.now,
             &self.git,
-            &agentboard_core::session::claude_transcript_shows_interrupt,
+            &kanban_core::session::claude_transcript_shows_interrupt,
         )
     }
 
@@ -132,7 +132,7 @@ impl Ctx {
 
 fn run(a: Args) -> Result<(), BoardError> {
     let ctx = Ctx {
-        board: AgentBoard::open_default(),
+        board: Kanban::open_default(),
         git: CommandGitResolver::new(),
         cwd: std::env::current_dir()
             .map(|p| p.to_string_lossy().to_string())
@@ -155,7 +155,7 @@ fn run(a: Args) -> Result<(), BoardError> {
         "done" => cmd_task_op(&ctx, &a, TaskOpKind::Done),
         "reopen" => cmd_reopen(&ctx, &a),
         "whoami" => cmd_whoami(&ctx, &a),
-        other => Err(BoardError::Invalid(format!("不認得的指令「{other}」，請看 agentboard --help"))),
+        other => Err(BoardError::Invalid(format!("不認得的指令「{other}」，請看 kan --help"))),
     }
 }
 
@@ -240,7 +240,7 @@ fn cmd_list(ctx: &Ctx, a: &Args) -> Result<(), BoardError> {
     let open: Vec<&TaskView> = snap.tasks.iter().filter(|t| t.status != TaskStatus::Done).collect();
     let done: Vec<&TaskView> = snap.tasks.iter().filter(|t| t.status == TaskStatus::Done).collect();
     if open.is_empty() {
-        println!("（沒有進行中的任務。用 agentboard new \"標題\" 開一個）");
+        println!("（沒有進行中的任務。用 kan new \"標題\" 開一個）");
     }
     let print_task = |t: &TaskView| {
         println!("{:<7} {:<10} {}  · {}", t.id, rollup_label(t.rollup), t.title, ago(snap.now_ms, t.updated_ms));
@@ -353,7 +353,7 @@ fn cmd_claim(ctx: &Ctx, a: &Args) -> Result<(), BoardError> {
     } else {
         println!("{} 已認領 {id}", who.key);
         match branch {
-            Some(b) if !agentboard_core::git::is_default_branch(&b) => {
+            Some(b) if !kanban_core::git::is_default_branch(&b) => {
                 println!("（branch {b} 上之後的 session 會自動歸到 {id}）")
             }
             Some(b) => println!("（{b} 是預設分支，不自動綁定；其他 session 要各自 claim）"),
@@ -393,7 +393,7 @@ fn cmd_task_op(ctx: &Ctx, a: &Args, kind: TaskOpKind) -> Result<(), BoardError> 
             let who = ctx.resolve(&snap, a.session.as_deref())?;
             let tid = who.view.as_ref().and_then(|v| v.task_id.clone()).ok_or_else(|| {
                 BoardError::NotFound(format!(
-                    "{} 還沒有任務。先 agentboard claim <任務> 或 claim --new \"標題\"",
+                    "{} 還沒有任務。先 kan claim <任務> 或 claim --new \"標題\"",
                     who.key
                 ))
             })?;

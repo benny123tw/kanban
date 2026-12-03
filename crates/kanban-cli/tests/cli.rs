@@ -1,12 +1,12 @@
 //! CLI end-to-end tests: a real git repo + worktree (temp dir). Events are produced with core's normalize().
 
-use agentboard_core::schema::{normalize, to_line, EnvInfo, NormalizeOptions};
+use kanban_core::schema::{normalize, to_line, EnvInfo, NormalizeOptions};
 use serde_json::{json, Value};
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-const BIN: &str = env!("CARGO_BIN_EXE_agentboard");
+const BIN: &str = env!("CARGO_BIN_EXE_kan");
 
 fn git(dir: &Path, args: &[&str]) {
     let st = Command::new("git")
@@ -29,7 +29,7 @@ struct Env {
 fn setup() -> Env {
     let tmp = tempfile::tempdir().unwrap();
     let root = std::fs::canonicalize(tmp.path()).unwrap();
-    let home = root.join("abhome");
+    let home = root.join("kanhome");
     let repo = root.join("app");
     let wt = root.join("app-login");
     let scratch = root.join("scratch");
@@ -51,12 +51,12 @@ fn hook(env: &Env, agent: &str, payload: Value, ts: u64) {
 }
 
 fn now() -> u64 {
-    agentboard_core::now_ms()
+    kanban_core::now_ms()
 }
 
 fn ab(env: &Env, cwd: &Path, args: &[&str], extra: &[(&str, &str)]) -> (i32, String, String) {
     let mut c = Command::new(BIN);
-    c.args(args).current_dir(cwd).env("AGENTBOARD_HOME", &env.home).env_remove("AGENTBOARD_SESSION");
+    c.args(args).current_dir(cwd).env("KANBAN_HOME", &env.home).env_remove("KANBAN_SESSION");
     for (k, v) in extra {
         c.env(k, v);
     }
@@ -92,22 +92,22 @@ fn agent_workflow_claim_note_block_done() {
     seed(&env);
 
     let v = ab_json(&env, &env.repo, &["new", "登入頁 redirect"]);
-    assert_eq!(v["task"], "AB-1");
+    assert_eq!(v["task"], "KAN-1");
 
     // The agent runs the CLI inside the worktree; cwd finds the only working session s1
-    let v = ab_json(&env, &env.wt, &["claim", "AB-1"]);
+    let v = ab_json(&env, &env.wt, &["claim", "KAN-1"]);
     assert_eq!(v["session"], "claude:s1");
     assert_eq!(v["branch"], "feature/login");
 
     let v = ab_json(&env, &env.wt, &["whoami"]);
-    assert_eq!(v["task"], "AB-1");
+    assert_eq!(v["task"], "KAN-1");
     assert_eq!(v["via"], "cwd");
     assert_eq!(v["assignment"], "claimed");
 
-    // A Codex session on the same branch is auto-assigned to AB-1; the scratch session stays unassigned
+    // A Codex session on the same branch is auto-assigned to KAN-1; the scratch session stays unassigned
     let v = ab_json(&env, &env.repo, &["list"]);
     let t = &v["tasks"][0];
-    assert_eq!(t["id"], "AB-1");
+    assert_eq!(t["id"], "KAN-1");
     let keys: Vec<&str> = t["sessions"].as_array().unwrap().iter().map(|s| s["key"].as_str().unwrap()).collect();
     assert!(keys.contains(&"claude:s1") && keys.contains(&"codex:s2"), "{keys:?}");
     let s2 = t["sessions"].as_array().unwrap().iter().find(|s| s["key"] == "codex:s2").unwrap();
@@ -124,7 +124,7 @@ fn agent_workflow_claim_note_block_done() {
 
     ab_json(&env, &env.wt, &["unblock"]);
     ab_json(&env, &env.wt, &["done"]);
-    let v = ab_json(&env, &env.repo, &["show", "ab-1"]);
+    let v = ab_json(&env, &env.repo, &["show", "kan-1"]);
     assert_eq!(v["task"]["status"], "done");
     let ops: Vec<&str> = v["task"]["activity"].as_array().unwrap().iter().map(|a| a["op"].as_str().unwrap()).collect();
     assert_eq!(ops, vec!["claim", "note", "block", "unblock", "done"]);
@@ -143,7 +143,7 @@ fn plain_list_collapses_unassigned() {
     ab_json(&env, &env.repo, &["new", "登入頁 redirect", "--here"]).get("task").unwrap();
     let (code, out, _) = ab(&env, &env.repo, &["list"], &[]);
     assert_eq!(code, 0);
-    assert!(out.contains("AB-1"), "{out}");
+    assert!(out.contains("KAN-1"), "{out}");
     assert!(out.contains("未指派：3 個 session"), "--here on main does not bind, so everything is unassigned: {out}");
     assert!(!out.contains("隨便問問"), "unassigned is collapsed by default: {out}");
     let (_, out, _) = ab(&env, &env.repo, &["list", "--all"], &[]);
@@ -155,12 +155,12 @@ fn claim_new_and_env_session() {
     let env = setup();
     seed(&env);
     // scratch is not a git repo; pin the session with an env var
-    let (code, out, err) = ab(&env, &env.scratch, &["claim", "--new", "研究 rate limit", "--json"], &[("AGENTBOARD_SESSION", "claude:s3")]);
+    let (code, out, err) = ab(&env, &env.scratch, &["claim", "--new", "研究 rate limit", "--json"], &[("KANBAN_SESSION", "claude:s3")]);
     assert_eq!(code, 0, "{err}");
     let v: Value = serde_json::from_str(&out).unwrap();
-    assert_eq!(v["task"], "AB-1");
+    assert_eq!(v["task"], "KAN-1");
     assert_eq!(v["session"], "claude:s3");
-    let v = ab_json(&env, &env.repo, &["show", "AB-1"]);
+    let v = ab_json(&env, &env.repo, &["show", "KAN-1"]);
     assert_eq!(v["task"]["sessions"][0]["key"], "claude:s3");
     assert_eq!(v["task"]["sessions"][0]["assignment"], "claimed");
 }
@@ -170,9 +170,9 @@ fn errors_are_clear() {
     let env = setup();
     seed(&env);
     // Unknown task
-    let v = ab_json(&env, &env.wt, &["claim", "AB-42"]);
+    let v = ab_json(&env, &env.wt, &["claim", "KAN-42"]);
     assert_eq!(v["ok"], false);
-    assert!(v["error"].as_str().unwrap().contains("AB-42"));
+    assert!(v["error"].as_str().unwrap().contains("KAN-42"));
     // note without a task
     let v = ab_json(&env, &env.wt, &["note", "hi"]);
     assert_eq!(v["ok"], false);
@@ -201,11 +201,11 @@ fn errors_are_clear() {
 fn user_can_target_task_directly() {
     let env = setup();
     ab_json(&env, &env.repo, &["new", "手動任務"]);
-    let v = ab_json(&env, &env.repo, &["note", "--task", "AB-1", "從終端機加的"]);
+    let v = ab_json(&env, &env.repo, &["note", "--task", "KAN-1", "從終端機加的"]);
     assert_eq!(v["ok"], true);
     assert!(v["session"].is_null());
-    ab_json(&env, &env.repo, &["done", "--task", "AB-1"]);
-    ab_json(&env, &env.repo, &["reopen", "AB-1"]);
-    let v = ab_json(&env, &env.repo, &["show", "AB-1"]);
+    ab_json(&env, &env.repo, &["done", "--task", "KAN-1"]);
+    ab_json(&env, &env.repo, &["reopen", "KAN-1"]);
+    let v = ab_json(&env, &env.repo, &["show", "KAN-1"]);
     assert_eq!(v["task"]["status"], "open");
 }

@@ -1,17 +1,17 @@
-//! agentboard-hook: hook shim for Claude Code / Codex (DESIGN §4).
+//! kanban-hook: hook shim for Claude Code / Codex (DESIGN §4).
 //!
 //! Guarantees:
 //! - Print `{}` and flush immediately, so stdout is valid JSON no matter what happens later (panic, timeout, write failure).
 //!   ✅ Codex `Stop` / `Interrupt` require JSON on stdout when exiting 0.
 //! - 800ms watchdog; always exit 0.
-//! - If `AGENTBOARD_INTERNAL` is set, record nothing (prevents a summarizer loop).
-//! - Data dir: `AGENTBOARD_HOME` wins, otherwise the platform default (see agentboard_core::paths).
+//! - If `KANBAN_INTERNAL` is set, record nothing (prevents a summarizer loop).
+//! - Data dir: `KANBAN_HOME` wins, otherwise the platform default (see kanban_core::paths).
 //! - Write exactly one line (a single write + O_APPEND, ≤ 8KB); new files are mode 0600.
 //!
-//! Usage: `agentboard-hook --agent claude|codex`
+//! Usage: `kanban-hook --agent claude|codex`
 
-use agentboard_core::schema::{normalize, to_line, EnvInfo, NormalizeOptions};
-use agentboard_core::{now_ms, paths};
+use kanban_core::schema::{normalize, to_line, EnvInfo, NormalizeOptions};
+use kanban_core::{now_ms, paths};
 use serde_json::Value;
 use std::io::{Read, Write};
 use std::time::Duration;
@@ -27,7 +27,7 @@ fn main() {
         let _ = out.flush();
     }
     // 2) watchdog
-    let ms = std::env::var("AGENTBOARD_HOOK_WATCHDOG_MS")
+    let ms = std::env::var("KANBAN_HOOK_WATCHDOG_MS")
         .ok()
         .and_then(|v| v.parse::<u64>().ok())
         .unwrap_or(WATCHDOG_MS);
@@ -60,7 +60,7 @@ fn env_flag(name: &str) -> bool {
 fn run() {
     let mut buf = Vec::new();
     let _ = std::io::stdin().take(MAX_STDIN).read_to_end(&mut buf);
-    if env_flag("AGENTBOARD_INTERNAL") {
+    if env_flag("KANBAN_INTERNAL") {
         return;
     }
     let Ok(payload) = serde_json::from_slice::<Value>(&buf) else { return };
@@ -69,24 +69,24 @@ fn run() {
         tmux_pane: std::env::var("TMUX_PANE").ok(),
         term_program: std::env::var("TERM_PROGRAM").ok(),
     };
-    let opts = NormalizeOptions { store_text: !env_flag("AGENTBOARD_NO_TEXT") };
+    let opts = NormalizeOptions { store_text: !env_flag("KANBAN_NO_TEXT") };
     let Some(ev) = normalize(&agent, &payload, now_ms(), env, &opts) else { return };
 
     let dir = paths::data_dir();
     if std::fs::create_dir_all(&dir).is_ok() {
-        if let Ok(mut f) = agentboard_core::task::open_append(&dir.join(paths::EVENTS_FILE)) {
+        if let Ok(mut f) = kanban_core::task::open_append(&dir.join(paths::EVENTS_FILE)) {
             let _ = f.write_all(to_line(&ev).as_bytes()); // single write
         }
     }
 
     // Claude: on SessionStart, append the session key to CLAUDE_ENV_FILE so later
-    // `agentboard` commands know which session they are (✅ docs: SessionStart hooks may write this file;
+    // `kan` commands know which session they are (✅ docs: SessionStart hooks may write this file;
     // ⚠️ unverified, and an async hook may be too late; the README recommends a synchronous SessionStart).
     if ev.event == "SessionStart" && ev.agent == "claude" && !ev.session_id.is_empty() {
         if let Some(p) = std::env::var_os("CLAUDE_ENV_FILE").filter(|p| !p.is_empty()) {
             if ev.session_id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_') {
                 if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(p) {
-                    let _ = writeln!(f, "export AGENTBOARD_SESSION=claude:{}", ev.session_id);
+                    let _ = writeln!(f, "export KANBAN_SESSION=claude:{}", ev.session_id);
                 }
             }
         }

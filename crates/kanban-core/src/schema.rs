@@ -178,7 +178,7 @@ pub fn session_key(agent: &str, session_id: &str) -> String {
 /// Normalization options (used by the shim).
 #[derive(Debug, Clone)]
 pub struct NormalizeOptions {
-    /// When false, do not store prompt / last_message / message (`AGENTBOARD_NO_TEXT=1`).
+    /// When false, do not store prompt / last_message / message (`KANBAN_NO_TEXT=1`).
     pub store_text: bool,
 }
 

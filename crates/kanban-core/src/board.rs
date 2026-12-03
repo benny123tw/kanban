@@ -16,7 +16,7 @@ use crate::task::{Binding, Task, TaskLedger, TaskNote, TaskStatus};
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Assignment {
-    /// The agent ran `agentboard claim`
+    /// The agent ran `kan claim`
     Claimed,
     /// Inferred from the git branch / worktree
     Branch,

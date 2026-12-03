@@ -1,9 +1,9 @@
-# AgentBoard design document (working title)
+# kanban design document
 
-> **An agent-first task board:** track Claude Code and Codex sessions, hang them under tasks, and answer “what was I in the middle of, and who is waiting on me?”
-> Agents report through a small CLI (`claim`, `note`, `block`, `done`); you open tasks; later, a read-only mapping to Jira and Gitea.
-> Rust core + a thin SwiftUI shell (menu bar + window), later joined with UniFFI.
-> First draft: 2026-12-02. **Revised 2026-12-03** (task layer, CLI, narrowed scope, M0 / M1 implementation). Author: Boba (for Benny).
+> **kanban (CLI: `kan`)** is an agent-first task tracker for one person (Benny), whose purpose is to **retain activity and context** across Claude Code and Codex work.
+> **Agents write** through a small CLI (`kan claim / note / block / done`); **a human reads** through a native macOS menu-bar + window app (board, per-task timeline, "needs you", unassigned list, resume-context view).
+> Rust core (`kanban-core`) + a thin SwiftUI shell, joined with UniFFI. A read-only Jira / Gitea mapping comes later.
+> First draft: 2026-12-02 (as "AgentBoard"). Revised 2026-12-03 (task layer, CLI). **Rebranded and repositioned 2026-12-03 (v3: kanban).** Author: Boba (for Benny).
 
 ## 0. How to read this document
 
@@ -16,34 +16,66 @@ Marker legend:
 
 What was reviewed: the full Claude Code hooks docs, the Codex hooks docs, and the UniFFI official docs (proc-macro, `with_foreign`, library mode). **No hook was installed on any real machine, and no real Claude Code or Codex session was run.** Actual hook behaviour is still untested — that is what M0 is for.
 
-### 0.1 Highlights of the 2026-12-03 revision
+### 0.1 What changed in v3 (2026-12-03, kanban)
 
-1. **New task layer (§5.4–5.6).** The board’s unit is a **task**, not a session. One task can have many sessions (Claude and Codex mixed), grouped by explicit claim, then by git branch / worktree.
-2. **Agent-first CLI contract (§7.6).** Agents call `agentboard claim / note / block / done` themselves; you mostly just open tasks (`agentboard new`).
-3. **Unassigned list.** Sessions with no task sit in a collapsed “unassigned” list and **never notify**.
-4. **Scope cut to Claude Code and Codex only.** Those are the only agents the company uses. Findings about Cursor and Grok Build moved to Appendix A and are off the milestone list.
-5. **Read-only Jira / Gitea mapping** is a later milestone (M5). We do not write back.
-6. **The M0 kit and the first M1 slice are already on the box:** `/workspace/agent-board/` (Cargo workspace, shim, core, CLI, 47 tests) and `/workspace/agent-board/m0/` (shell shim + the checklist for you to run on a Mac). Anywhere below that says “implemented” refers to that code.
+1. **New name and positioning.** The project is now **kanban** (repo `benny123tw/kanban`, CLI command `kan`). It was "AgentBoard" (§1.2 has the full rename table).
+2. **Two first-class surfaces.** The `kan` CLI is the **write interface** (agents call it); the macOS desktop app is the **read / triage surface** (you look at it). The desktop app is a product, not a late add-on (§9.0 lists the views it must have).
+3. **Single user, activity log.** Built for Benny's own work. The point is not team coordination; it is that nothing you did with an agent gets forgotten (§1).
+4. **Resolved decisions** from Benny are recorded in §13 (stale accepted, `--session` for several Codex sessions in one worktree, only `main` is the default branch, macOS 26.5.1, Claude Code + Codex including both desktop apps, self-hosted Jira / Gitea).
+5. **Milestones re-cut** around the desktop app (§10): M0 hook validation on the Mac, M1 core + CLI (done on the box), M2 UniFFI + desktop app.
+6. **The code on the box is renamed:** `/workspace/agent-board/` (Cargo workspace `kanban-core`, `kanban-hook`, `kanban-cli`; 47 tests; `m0/` kit). Anywhere below that says "implemented" refers to that code.
 
 ---
 
-## 1. Goals
+## 1. Product vision and goals
 
-1. **Answer “what was I in the middle of.”** When you switch context back, see every unfinished **task** at a glance: which sessions sit under it, what you were doing (intent), what is next, and any notes the agent left.
-2. **Answer “who is waiting on me.”** Distinguish “the agent is stuck on a permission or a question” (`needs_input`), “the agent itself said it is blocked” (`block`), and “the agent finished a turn and is waiting for the next prompt” (`idle`).
-3. **Notify, but only for what matters.** Notify only when a session that **belongs to an unfinished task** enters `needs_input`, or when a task is `block`ed. Casual sessions stay quiet.
-4. **Agent-first.** Agents claim tasks, write notes, and declare blocked or done; you mainly open tasks and look at the board.
-5. **Small and native.** A menu-bar extra plus one window, near-zero CPU when idle, a small binary (Rust + SwiftUI; 🧪 Linux release shim ~400KB, CLI ~650KB; macOS builds not measured).
+**One sentence:** agents record what they are doing and what they learned through the `kan` CLI; the kanban desktop app lets you open a task later and see exactly where things stand and how to pick it back up.
+
+- **Single user.** One person, one Mac, one data directory. No accounts, no sync, no server, no multi-user permissions.
+- **Purpose: retain activity and context.** Sessions end, terminals close, you switch projects. The task, its notes, its blocks and the sessions that worked on it stay, as an append-only log you can read months later.
+- **Two surfaces:**
+  - **`kan` CLI (write).** Used by agents (Claude Code, Codex) and, from a terminal, by you. Short, predictable commands with `--json` (§7.6).
+  - **Desktop app (read / triage).** A macOS menu-bar extra plus a window (SwiftUI over `kanban-core` through UniFFI). Its required views are in §9.0.
+
+### 1.1 Goals
+
+1. **Answer "what was I in the middle of."** Every unfinished **task** at a glance: which sessions sit under it, what you were doing (intent), the last note, the next step, the branch / worktree, and how to resume.
+2. **Answer "who is waiting on me."** Distinguish "the agent is stuck on a permission or a question" (`needs_input`), "the agent said it is blocked" (`block`), and "the agent finished a turn and is waiting" (`idle`).
+3. **Keep a timeline per task.** Notes, blocks, claims and the sessions that touched the task, in time order, kept after the sessions are gone.
+4. **Notify, but only for what matters.** Only a session that belongs to an unfinished task entering `needs_input`, or a task being `block`ed. Casual sessions stay quiet.
+5. **Agent-first writes.** Agents claim tasks, write notes, declare blocked or done. You mostly open tasks and read the board.
+6. **Small and native.** Menu-bar extra plus one window, near-zero CPU when idle, small binaries (Rust + SwiftUI; 🧪 Linux release shim ~400KB, CLI ~650KB; macOS builds not measured).
 
 **Non-goals (v1):**
 
 - Do not start or drive the agent.
-- Do not change the agent’s data (hooks are read-only; the only exception is Claude’s `CLAUDE_ENV_FILE`, see §4.1).
+- Do not change the agent's data (hooks are read-only; the only exception is Claude's `CLAUDE_ENV_FILE`, see §4.1).
 - No usage or cost tracking.
+- No multi-user, sync, server or web UI.
 - Do not write back to Jira / Gitea (M5 is a read-only mapping).
 - Do not support Cursor, Grok Build, or any other agent (Appendix A).
 
-💡 **How this differs from Pitwall:** Pitwall infers state by parsing each app’s internal files, and only the desktop apps. This design uses **hook events as the source of truth for session state**, plus **task records the agent writes through the CLI**, so CLI agents are visible too, `needs_input` is an explicit signal, and we get tasks, intent, next step, and notes.
+💡 **How this differs from Pitwall:** Pitwall infers state by parsing each app's internal files, and only for the desktop apps. This design uses **hook events as the source of truth for session state**, plus **task records the agent writes through the CLI**, so CLI agents are visible too, `needs_input` is an explicit signal, and we get tasks, intent, next step and notes.
+
+### 1.2 The name change (AgentBoard → kanban)
+
+| Thing | Before | After |
+|---|---|---|
+| Product / repo | AgentBoard (working title) | **kanban** (`github.com/benny123tw/kanban`) |
+| CLI binary | `agentboard` | **`kan`** |
+| Hook binary | `agentboard-hook` | **`kanban-hook`** |
+| Crates | `agentboard-core` / `-hook` / `-cli` | **`kanban-core` / `kanban-hook` / `kanban-cli`** (Rust lib name `kanban_core`) |
+| Entry-point type | `AgentBoard` | **`Kanban`** |
+| Env vars | `AGENTBOARD_HOME` `_SESSION` `_INTERNAL` `_NO_TEXT` `_HOOK_WATCHDOG_MS` | **`KANBAN_HOME` `KANBAN_SESSION` `KANBAN_INTERNAL` `KANBAN_NO_TEXT` `KANBAN_HOOK_WATCHDOG_MS`** |
+| Data dir (macOS) | `~/Library/Application Support/AgentBoard` | **`~/Library/Application Support/kanban`** |
+| Data dir (Linux) | `$XDG_DATA_HOME/agentboard` | **`$XDG_DATA_HOME/kanban`** (or `~/.local/share/kanban`) |
+| Install dir for binaries | `~/.agentboard/bin` | **`~/.kanban/bin`** |
+| Task ids | `AB-n` | **`KAN-n`** (prefix is the single constant `TASK_ID_PREFIX` in `task.rs`) |
+| M0 shim | `agentboard-m0-shim.sh` | **`kanban-m0-shim.sh`** (reads `KANBAN_HOME`, `KANBAN_INTERNAL`) |
+
+- Existing data is **not migrated**: nothing real was ever recorded under the old names (synthetic data only), so the rename is a clean break.
+- Runtime CLI text is still Traditional Chinese (including `list` labels and errors); only the program name, the id prefix and the paths it prints changed.
+- ⚠️ The macOS data dir is lower-case `kanban`, which is different from the `Kanban.app` bundle name. 💡 Both are my picks; easy to change.
 
 ---
 
@@ -55,11 +87,11 @@ flowchart LR
         CC["Claude Code"]
         CX["Codex"]
     end
-    SHIM["agentboard-hook<br/>(Rust, ~1ms, always exit 0)"]
-    CLI["agentboard CLI<br/>claim / note / block / done"]
+    SHIM["kanban-hook<br/>(Rust, ~1ms, always exit 0)"]
+    CLI["kan CLI<br/>claim / note / block / done"]
     LOG[("events.jsonl<br/>(hook, append-only)")]
     TASKS[("tasks.jsonl<br/>(CLI / UI, append-only)")]
-    subgraph Core["agentboard-core (Rust library)"]
+    subgraph Core["kanban-core (Rust library)"]
         READ["Read events<br/>offset + skip bad lines"]
         GIT["git resolve<br/>repo / worktree / branch"]
         TREAD["Read tasks<br/>tasks + claims"]
@@ -68,9 +100,9 @@ flowchart LR
     end
     FFI["UniFFI (M2)<br/>typed records + observer"]
     EXT["Jira / Gitea<br/>(read-only mapping, M5)"]
-    subgraph UI["SwiftUI shell (M2)"]
-        MB["MenuBarExtra"]
-        WIN["Main window: task board"]
+    subgraph UI["Desktop app (SwiftUI, M2)"]
+        MB["Menu bar"]
+        WIN["Window: board, timeline, resume"]
         UN["Notifications (task-backed sessions only)"]
     end
     CC -- "hook stdin JSON" --> SHIM
@@ -96,11 +128,11 @@ flowchart LR
 - The core is a pure function: `fold(events) + fold(task_ops) + git → board snapshot`. Replaying both logs rebuilds state, which makes tests easy (🧪 all 47 tests are written that way).
 - The UI only reads snapshots and gets pushes via a callback. UI writes (open a task, mark done) go through the same core API as the CLI.
 
-**Data directory** (🧪 implemented in `agentboard-core/src/paths.rs`):
+**Data directory** (🧪 implemented in `kanban-core/src/paths.rs`):
 
-- `AGENTBOARD_HOME` wins if set (tests always use a temp dir and never touch real dirs).
-- macOS: `~/Library/Application Support/AgentBoard/` (⚠️ this branch cannot be executed on Linux; it is compile-time only).
-- Linux: `$XDG_DATA_HOME/agentboard/`, or `~/.local/share/agentboard/` if unset.
+- `KANBAN_HOME` wins if set (tests always use a temp dir and never touch real dirs).
+- macOS: `~/Library/Application Support/kanban/` (⚠️ this branch cannot be executed on Linux; it is compile-time only).
+- Linux: `$XDG_DATA_HOME/kanban/`, or `~/.local/share/kanban/` if unset.
 - In the directory: `events.jsonl` (hook), `tasks.jsonl` (CLI), `tasks.lock` (ephemeral lock file), `raw-events.jsonl` (M0 shell shim only).
 
 ---
@@ -134,7 +166,7 @@ Scope is Claude Code and Codex only. Cursor and Grok Build findings are in Appen
 - **Codex `Stop`:** has `turn_id`, `stop_hook_active`, `last_assistant_message` (may be null). **Stdout must be JSON when exiting 0**; plain text is invalid.
 - **Codex `UserPromptSubmit`:** has `turn_id`, `prompt`. `Interrupt` fires when the user interrupts a turn on the **main thread** (not for subagents or idle threads), with `turn_id` and `permission_mode`; plain-text output is invalid. `SessionEnd.reason` is currently always `other`.
 - **Codex limits:** non-managed hooks must be reviewed and trusted in the CLI `/hooks` UI; **a changed definition (hash change) is skipped until re-trusted**. The docs also say the transcript format “is not a stable interface.”
-- ⚠️ **Not found for either side:** whether the shell the agent uses to run commands (i.e. when it calls the `agentboard` CLI) has a variable that identifies the session. Claude can inject one via `CLAUDE_ENV_FILE` (§4.1); Codex currently has no such path, so the CLI falls back to cwd (§7.6). The M0 checklist has an item for this.
+- ⚠️ **Not found for either side:** whether the shell the agent uses to run commands (i.e. when it calls the `kan` CLI) has a variable that identifies the session. Claude can inject one via `CLAUDE_ENV_FILE` (§4.1); Codex currently has no such path, so the CLI falls back to cwd (§7.6). The M0 checklist has an item for this.
 
 ---
 
@@ -143,24 +175,24 @@ Scope is Claude Code and Codex only. Cursor and Grok Build findings are in Appen
 ### 4.1 Principles (🧪 = implemented and tested on the box)
 
 1. **Never block, never fail.** Always exit 0. 🧪 The shim **prints `{}` and flushes on startup**, so stdout is already valid JSON even if it later panics, times out, or fails to write (✅ Codex `Stop` / `Interrupt` require JSON). Because we rely on `catch_unwind`, the release profile **does not** use `panic = "abort"` (unlike the first draft).
-2. **Built-in watchdog.** 🧪 Exits 0 after 800ms (overridable with `AGENTBOARD_HOOK_WATCHDOG_MS` for tests). Claude does not enforce a timeout on `async:true` hooks (✅).
+2. **Built-in watchdog.** 🧪 Exits 0 after 800ms (overridable with `KANBAN_HOOK_WATCHDOG_MS` for tests). Claude does not enforce a timeout on `async:true` hooks (✅).
 3. **Write one JSON line.** 🧪 A single `write`, `O_APPEND`, 8KB line cap (over-long text is shortened, then dropped), new files mode `0600`. 🧪 16 concurrent writers did not interleave (Linux ext4 / overlay; ⚠️ APFS not tested). No `flock` (the Rust 1.85 standard library still lacks it). 💡 A single ≤8KB append is practically atomic on a local filesystem.
-4. **Do not store sensitive content.** 🧪 Do not store `tool_input` (only the first 300 characters of `tool_input.description`, used as the `needs_input` reason). Store the first 200 characters of `prompt`, and the **last** 600 characters of `last_assistant_message` (to extract `NEXT:`). `AGENTBOARD_NO_TEXT=1` drops even those.
-5. **No recursion.** 🧪 If `AGENTBOARD_INTERNAL` is set, record nothing (the core must set this if it later calls an agent to summarize; see §6).
-6. **Overridable data dir.** 🧪 `AGENTBOARD_HOME` wins; see §2.
-7. **Hand the session key to the CLI (Claude only).** 🧪 On `SessionStart`, if `CLAUDE_ENV_FILE` is set, the shim appends `export AGENTBOARD_SESSION=claude:<session_id>` (ids with unusual characters are skipped, to avoid shell injection). This is the shim’s only side effect. ⚠️ Unverified; an async hook may be too late, so §4.4 makes `SessionStart` synchronous.
+4. **Do not store sensitive content.** 🧪 Do not store `tool_input` (only the first 300 characters of `tool_input.description`, used as the `needs_input` reason). Store the first 200 characters of `prompt`, and the **last** 600 characters of `last_assistant_message` (to extract `NEXT:`). `KANBAN_NO_TEXT=1` drops even those.
+5. **No recursion.** 🧪 If `KANBAN_INTERNAL` is set, record nothing (the core must set this if it later calls an agent to summarize; see §6).
+6. **Overridable data dir.** 🧪 `KANBAN_HOME` wins; see §2.
+7. **Hand the session key to the CLI (Claude only).** 🧪 On `SessionStart`, if `CLAUDE_ENV_FILE` is set, the shim appends `export KANBAN_SESSION=claude:<session_id>` (ids with unusual characters are skipped, to avoid shell injection). This is the shim’s only side effect. ⚠️ Unverified; an async hook may be too late, so §4.4 makes `SessionStart` synchronous.
 8. **Speed.** 🧪 Linux release: median ~0.7ms per call, worst ~1.3ms (200 runs, including process startup). ⚠️ Not measured on macOS.
 9. Rust is better than shell: a shell plus `jq` forks several times per event, and the hook PATH may not include `jq`. M0 deliberately uses a shell (it records raw stdin; no `jq`). From M1 on, use Rust.
 
 ### 4.2 The shim program
 
-Implemented in `/workspace/agent-board/crates/agentboard-hook/src/main.rs` (~100 lines). Normalization lives in the core as `schema::normalize()`, shared by the shim and the tests. Usage:
+Implemented in `/workspace/agent-board/crates/kanban-hook/src/main.rs` (~100 lines). Normalization lives in the core as `schema::normalize()`, shared by the shim and the tests. Usage:
 
 ```
-agentboard-hook --agent claude    # or --agent codex
+kanban-hook --agent claude    # or --agent codex
 ```
 
-One written line (schema v1, 🧪 `agentboard-core/src/schema.rs`):
+One written line (schema v1, 🧪 `kanban-core/src/schema.rs`):
 
 ```json
 {"v":1,"ts_ms":1796289676174,"agent":"codex","event":"PermissionRequest","session_id":"thr_…","cwd":"/work/app-login",
@@ -195,15 +227,15 @@ Format ✅ from the official hooks docs: event → matcher group → handler. `a
 ```json
 {
   "hooks": {
-    "SessionStart":       [{ "hooks": [{ "type": "command", "timeout": 2, "command": "$HOME/.agentboard/bin/agentboard-hook --agent claude" }] }],
-    "UserPromptSubmit":   [{ "hooks": [{ "type": "command", "async": true, "command": "$HOME/.agentboard/bin/agentboard-hook --agent claude" }] }],
-    "PermissionRequest":  [{ "hooks": [{ "type": "command", "async": true, "command": "$HOME/.agentboard/bin/agentboard-hook --agent claude" }] }],
-    "PostToolUse":        [{ "hooks": [{ "type": "command", "async": true, "command": "$HOME/.agentboard/bin/agentboard-hook --agent claude" }] }],
-    "PostToolUseFailure": [{ "hooks": [{ "type": "command", "async": true, "command": "$HOME/.agentboard/bin/agentboard-hook --agent claude" }] }],
-    "Notification":       [{ "hooks": [{ "type": "command", "async": true, "command": "$HOME/.agentboard/bin/agentboard-hook --agent claude" }] }],
-    "Stop":               [{ "hooks": [{ "type": "command", "async": true, "command": "$HOME/.agentboard/bin/agentboard-hook --agent claude" }] }],
-    "StopFailure":        [{ "hooks": [{ "type": "command", "async": true, "command": "$HOME/.agentboard/bin/agentboard-hook --agent claude" }] }],
-    "SessionEnd":         [{ "hooks": [{ "type": "command", "timeout": 2, "command": "$HOME/.agentboard/bin/agentboard-hook --agent claude" }] }]
+    "SessionStart":       [{ "hooks": [{ "type": "command", "timeout": 2, "command": "$HOME/.kanban/bin/kanban-hook --agent claude" }] }],
+    "UserPromptSubmit":   [{ "hooks": [{ "type": "command", "async": true, "command": "$HOME/.kanban/bin/kanban-hook --agent claude" }] }],
+    "PermissionRequest":  [{ "hooks": [{ "type": "command", "async": true, "command": "$HOME/.kanban/bin/kanban-hook --agent claude" }] }],
+    "PostToolUse":        [{ "hooks": [{ "type": "command", "async": true, "command": "$HOME/.kanban/bin/kanban-hook --agent claude" }] }],
+    "PostToolUseFailure": [{ "hooks": [{ "type": "command", "async": true, "command": "$HOME/.kanban/bin/kanban-hook --agent claude" }] }],
+    "Notification":       [{ "hooks": [{ "type": "command", "async": true, "command": "$HOME/.kanban/bin/kanban-hook --agent claude" }] }],
+    "Stop":               [{ "hooks": [{ "type": "command", "async": true, "command": "$HOME/.kanban/bin/kanban-hook --agent claude" }] }],
+    "StopFailure":        [{ "hooks": [{ "type": "command", "async": true, "command": "$HOME/.kanban/bin/kanban-hook --agent claude" }] }],
+    "SessionEnd":         [{ "hooks": [{ "type": "command", "timeout": 2, "command": "$HOME/.kanban/bin/kanban-hook --agent claude" }] }]
   }
 }
 ```
@@ -219,15 +251,15 @@ Format ✅ from the official docs. `Stop` must be synchronous (it requires JSON 
 
 ```json
 {
-  "description": "AgentBoard event logger",
+  "description": "kanban event logger",
   "hooks": {
-    "SessionStart":     [{ "hooks": [{ "type": "command", "async": true, "command": "$HOME/.agentboard/bin/agentboard-hook --agent codex" }] }],
-    "UserPromptSubmit": [{ "hooks": [{ "type": "command", "async": true, "command": "$HOME/.agentboard/bin/agentboard-hook --agent codex" }] }],
-    "PermissionRequest":[{ "hooks": [{ "type": "command", "async": true, "command": "$HOME/.agentboard/bin/agentboard-hook --agent codex" }] }],
-    "PostToolUse":      [{ "hooks": [{ "type": "command", "async": true, "command": "$HOME/.agentboard/bin/agentboard-hook --agent codex" }] }],
-    "Stop":             [{ "hooks": [{ "type": "command", "timeout": 2, "command": "$HOME/.agentboard/bin/agentboard-hook --agent codex" }] }],
-    "Interrupt":        [{ "hooks": [{ "type": "command", "timeout": 2, "command": "$HOME/.agentboard/bin/agentboard-hook --agent codex" }] }],
-    "SessionEnd":       [{ "hooks": [{ "type": "command", "timeout": 2, "command": "$HOME/.agentboard/bin/agentboard-hook --agent codex" }] }]
+    "SessionStart":     [{ "hooks": [{ "type": "command", "async": true, "command": "$HOME/.kanban/bin/kanban-hook --agent codex" }] }],
+    "UserPromptSubmit": [{ "hooks": [{ "type": "command", "async": true, "command": "$HOME/.kanban/bin/kanban-hook --agent codex" }] }],
+    "PermissionRequest":[{ "hooks": [{ "type": "command", "async": true, "command": "$HOME/.kanban/bin/kanban-hook --agent codex" }] }],
+    "PostToolUse":      [{ "hooks": [{ "type": "command", "async": true, "command": "$HOME/.kanban/bin/kanban-hook --agent codex" }] }],
+    "Stop":             [{ "hooks": [{ "type": "command", "timeout": 2, "command": "$HOME/.kanban/bin/kanban-hook --agent codex" }] }],
+    "Interrupt":        [{ "hooks": [{ "type": "command", "timeout": 2, "command": "$HOME/.kanban/bin/kanban-hook --agent codex" }] }],
+    "SessionEnd":       [{ "hooks": [{ "type": "command", "timeout": 2, "command": "$HOME/.kanban/bin/kanban-hook --agent codex" }] }]
   }
 }
 ```
@@ -266,7 +298,7 @@ Unknown events stay in the log and are ignored by fold, without error (🧪 `Pre
 | `completed` | The session ended with nothing left unfinished | `session_end` and `!half_done` |
 | `stale` | working or needs_input with no events for too long; maybe interrupted or the process died | Derived, not an event |
 
-💡 Difference from the first draft: “you manually marked it done” moved to the **task** layer (`agentboard done`). Sessions themselves no longer have a manual-completed flag.
+💡 Difference from the first draft: “you manually marked it done” moved to the **task** layer (`kan done`). Sessions themselves no longer have a manual-completed flag.
 
 ### 5.3 Derived rules (🧪 `session.rs`)
 
@@ -305,7 +337,7 @@ A **task** is the unit of the board. A task may have many sessions (Claude and C
 
 | Field | Meaning |
 |---|---|
-| `id` | `AB-1`, `AB-2`, … (allocated under the lock; 🧪 8 parallel creates do not collide). 💡 When we map to Jira / Gitea later, store an external key separately; do not change this id |
+| `id` | `KAN-1`, `KAN-2`, … (allocated under the lock; 🧪 8 parallel creates do not collide). 💡 When we map to Jira / Gitea later, store an external key separately; do not change this id |
 | `title` | Task title |
 | `status` | `open` → `blocked` ⇄ `open` → `done` (`reopen` returns to `open`) |
 | `bindings[]` | Bound `(repo, branch)` pairs; see §5.5 |
@@ -314,7 +346,7 @@ A **task** is the unit of the board. A task may have many sessions (Claude and C
 **Storage: append-only `tasks.jsonl`.** One operation per line:
 
 ```json
-{"v":1,"ts_ms":1796289676163,"op":"claim","task":"AB-1","session":"claude:7f3a…","by":"agent",
+{"v":1,"ts_ms":1796289676163,"op":"claim","task":"KAN-1","session":"claude:7f3a…","by":"agent",
  "repo_id":"/Users/benny/src/app/.git","worktree":"/Users/benny/src/app-login","branch":"feature/login"}
 ```
 
@@ -331,8 +363,8 @@ Priority order:
 1. **Explicit claim.** The task this session last `claim`ed. Claiming another task replaces it; `release` drops it. A claim still wins even if the session sits on a branch bound to a different task (🧪 tested).
 2. **Git branch / worktree.** The session cwd resolves to `(repo, branch)`. If that matches a binding on an **unfinished** task, the session goes there (if several tasks bind the same pair, the most recent binding wins).
    - `repo` is the absolute path from `git rev-parse --git-common-dir`, so every worktree of the same repo shares one repo id. `branch` is `git symbolic-ref --short HEAD` (works on a branch with no commits yet; a detached HEAD is treated as no branch).
-   - **Where bindings come from:** when a session `claim`s on a non-default branch, that `(repo, branch)` is bound to the task; or you run `agentboard new --here` on a branch.
-   - 💡 **Default branches (main, master, develop, dev, trunk) are not bound**, otherwise every session on main would collapse into one task.
+   - **Where bindings come from:** when a session `claim`s on a non-default branch, that `(repo, branch)` is bound to the task; or you run `kan new --here` on a branch.
+   - 💡 **Only `main` is a default branch and it is never bound** (Benny, §13 decision 4; `master`, `develop`, `dev`, `trunk` bind like any other branch), otherwise every session on main would collapse into one task.
    - 💡 After a task is `done`, its bindings no longer apply. A new session on that branch goes back to unassigned (already-claimed sessions stay under the finished task as history).
    - ⚠️ Branch is the branch **at the moment the board is computed**, not the branch the session started on. If the session switches branch mid-flight, it moves with it.
 3. **Unassigned.** Everything else.
@@ -344,7 +376,7 @@ Priority order:
   2. A task is `block`ed by an agent.
 - **Unassigned sessions never notify**, even if they are in needs_input (🧪 tested). Sessions under a completed task also do not notify.
 - `new_notifications(prev, next)` returns only newly appeared notifications; recomputing the same state does not repeat them (🧪). The notification id (`needs-input:<session>`, `task-blocked:<task>`) is the `UNUserNotificationCenter` identifier, so duplicates can merge.
-- The unassigned list is **collapsed by default** in both the CLI and the UI, showing only “unassigned: N sessions”. Expand with `agentboard list --all` or by opening it in the UI.
+- The unassigned list is **collapsed by default** in both the CLI and the UI, showing only “unassigned: N sessions”. Expand with `kan list --all` or by opening it in the UI.
 
 ---
 
@@ -358,17 +390,17 @@ Each session has three derived fields. Tasks also have notes the agent writes (�
 | `intent` (what I was doing) | first 200 characters of the first `prompt` (🧪); 💡 manual override in M3 |
 | `next_step` | last `NEXT:` line in the last `Stop` message (🧪) → empty; 💡 manual override in M3 |
 
-**1) Task notes (new).** Agents call `agentboard note "<text>"` to record progress, findings, or a next step on the **task**. That outlives a session (sessions come and go; the task does not). 💡 The first draft’s `annotations.json` (manual intent / next edits) is deferred to M3, and should then become a new op in `tasks.jsonl`, not a separate file.
+**1) Task notes (new).** Agents call `kan note "<text>"` to record progress, findings, or a next step on the **task**. That outlives a session (sessions come and go; the task does not). 💡 The first draft’s `annotations.json` (manual intent / next edits) is deferred to M3, and should then become a new op in `tasks.jsonl`, not a separate file.
 
 **2) `NEXT:` and the CLI convention.** Add this to `~/.claude/CLAUDE.md` and `~/.codex/AGENTS.md` (💡 draft; you decide whether to put it there):
 
 ```markdown
-## AgentBoard
-- Before starting work: `agentboard whoami`. If there is no task, `agentboard claim <task id>`,
-  or `agentboard claim --new "one-line title"`.
-- On an important finding or a change of direction: `agentboard note "<one sentence>"`.
-- When stuck and you need a human: `agentboard block "<what you need>"`, then stop and ask.
-- When the task is actually done: `agentboard done`.
+## kanban
+- Before starting work: `kan whoami`. If there is no task, `kan claim <task id>`,
+  or `kan claim --new "one-line title"`.
+- On an important finding or a change of direction: `kan note "<one sentence>"`.
+- When stuck and you need a human: `kan block "<what you need>"`, then stop and ask.
+- When the task is actually done: `kan done`.
 - Before ending a turn, always finish with: NEXT: <one sentence, what to do next; if everything is done, write NEXT: done>
 ```
 
@@ -378,7 +410,7 @@ Each session has three derived fields. Tasks also have notes the agent writes (�
 
 **3) Optional auto-summary (M4, off by default).** After `Stop`, a background job may call a small model once to produce two sentences: “what we were doing, what’s next.”
 
-- 💡 Set `AGENTBOARD_INTERNAL=1` to prevent recursion (see §4.1; 🧪 already implemented in the shim).
+- 💡 Set `KANBAN_INTERNAL=1` to prevent recursion (see §4.1; 🧪 already implemented in the shim).
 - 💡 Limit: at most once per session every N minutes, and only when `NEXT:` is missing.
 - ⚠️ I have not looked up the exact `claude -p` or `codex exec` flags or billing. Check before implementing.
 - 💡 Privacy: a summary sends conversation text to a model, so it must be explicit opt-in.
@@ -393,15 +425,15 @@ Each session has three derived fields. Tasks also have notes the agent writes (�
 - If replay gets slow, add SQLite later (`rusqlite`, bundled) for snapshots and the last-read offset.
 - When a log grows too large, rotate: rename to `events.1.jsonl` once it exceeds 10MB. 🧪 The reader already reads `events.1.jsonl` then `events.jsonl`. ⚠️ **Rotation itself is not implemented** (several shims renaming at once is a race; 💡 I would have the app do it at startup, not the shim).
 
-### 7.2 Workspace layout (🧪 already created: `/workspace/agent-board/`)
+### 7.2 Workspace layout (🧪 already created; repo `benny123tw/kanban`, on the box at `/workspace/agent-board/`)
 
 ```
-agent-board/
+kanban/                            # on the box: /workspace/agent-board/
 ├── Cargo.toml                     # workspace; size-oriented release profile
 ├── README.md                      # build, test, CLI examples
 ├── m0/                            # M0 kit: shell shim + the checklist to run on your Mac
 └── crates/
-    ├── agentboard-core/           # core library (no UI; depends only on serde, serde_json)
+    ├── kanban-core/           # core library (no UI; depends only on serde, serde_json)
     │   ├── src/
     │   │   ├── schema.rs          # Event v1, Kind, normalize(), truncation
     │   │   ├── reader.rs          # full-file read, Tailer (offset, partial line, shrink, bad-line count)
@@ -410,12 +442,12 @@ agent-board/
     │   │   ├── board.rs           # build_board: assignment, unassigned, notifications
     │   │   ├── resolve.rs         # "which session am I" for the CLI
     │   │   ├── git.rs             # GitResolver (real git / a test table)
-    │   │   ├── paths.rs           # AGENTBOARD_HOME, macOS / XDG defaults
+    │   │   ├── paths.rs           # KANBAN_HOME, macOS / XDG defaults
     │   │   ├── error.rs           # BoardError (string fields only)
-    │   │   └── lib.rs             # AgentBoard entry point (later maps to a UniFFI Object)
+    │   │   └── lib.rs             # Kanban entry point (later maps to a UniFFI Object)
     │   └── tests/                 # state_machine.rs + fixtures/*.jsonl (synthetic)
-    ├── agentboard-hook/           # shim (bin: agentboard-hook) + black-box tests
-    └── agentboard-cli/            # CLI (bin: agentboard) + end-to-end tests (real git worktree)
+    ├── kanban-hook/           # shim (bin: kanban-hook) + black-box tests
+    └── kanban-cli/            # CLI (bin: kan) + end-to-end tests (real git worktree)
 ```
 
 - 💡 There is no `uniffi-bindgen/`, `swift/`, or `Makefile` yet (add them in M2). The core crate-type is currently only `lib`; M2 will also enable `staticlib` and `cdylib`.
@@ -425,7 +457,7 @@ agent-board/
 
 - Public types are **plain data**: `String`, `u64`, `bool`, `Option`, `Vec`, field-less enums. **No lifetimes, no `&mut self` on public methods**, so later UniFFI is just adding `#[derive(uniffi::Record)]` / `uniffi::Enum`.
 - Main records: `SessionView` (key, agent, cwd, repo, worktree, branch, state, half_done, title, intent, next_step, blocked_reason, resume_command, task_id, assignment, notifiable, …), `TaskView` (id, title, status, rollup, bindings, activity, sessions), `BoardSnapshot` (tasks, unassigned, bad-line counts), `BoardNotification` (deliberately not named `Notification`, to avoid clashing with Swift Foundation).
-- Main entry point `AgentBoard`: `open(dir)`, `snapshot(now)`, `create_task`, `claim`, `release`, `task_op`. All `&self`.
+- main entry point `Kanban`: `open(dir)`, `snapshot(now)`, `create_task`, `claim`, `release`, `task_op`. All `&self`.
 - Error type `BoardError`: `Io` / `NotFound` / `Invalid` / `Ambiguous`, strings only, so it maps cleanly onto a UniFFI error.
 - ⚠️ `GitResolver` is a trait. `CommandGitResolver` caches with `RefCell` and is **not `Sync`**; when UniFFI needs it in M2, switch to `Mutex`.
 
@@ -438,37 +470,53 @@ agent-board/
 
 - There is a `v` version; events newer than we know are still parsed for known fields (🧪).
 - Every field has `serde(default)` (🧪).
-- Lines that lack `session_id` or an event name, are not an object, or are bad JSON are counted as bad, skipped, and never panic (🧪 `agentboard list` shows the counts).
-- 💡 `agentboard doctor` subcommand (not built yet): check that both agents’ config files have the hook installed, that the shim path exists, and that the log has been written to recently.
+- Lines that lack `session_id` or an event name, are not an object, or are bad JSON are counted as bad, skipped, and never panic (🧪 `kan list` shows the counts).
+- 💡 `kan doctor` subcommand (not built yet): check that both agents’ config files have the hook installed, that the shim path exists, and that the log has been written to recently.
 
-### 7.6 CLI contract (new, 🧪 `agentboard-cli`)
+### 7.6 CLI contract (🧪 `kanban-cli`, binary `kan`)
 
-Commands for agents should be **short, predictable, and `--json`-able**.
+`kan` is the **write interface** for agents (and a terminal convenience for you). Commands should be **short, predictable, and `--json`-able**. The full list is `kan whoami / claim / note / block / unblock / done / reopen / new / list / show / release`.
 
 | Command | Who | What it does |
 |---|---|---|
-| `agentboard list [--all]` | human / agent | Tasks and their sessions; unassigned is collapsed; `--all` includes completed tasks and unassigned details |
-| `agentboard show <task>` | human / agent | Task details, session resume commands, activity |
-| `agentboard new <title> [--here]` | human | Open a task; `--here` binds the current git branch (default branches are not bound) |
-| `agentboard claim <task>` | agent | Current session claims a task; missing ids error (**never created silently**) |
-| `agentboard claim --new <title>` | agent | Open a new task and claim it |
-| `agentboard release` | agent | Drop the claim |
-| `agentboard note <text>` | agent | Add a note on the current task |
-| `agentboard block <reason>` | agent | Mark the task blocked (notifies) |
-| `agentboard unblock` | agent / human | Clear blocked |
-| `agentboard done` | agent / human | Complete the task |
-| `agentboard reopen <task>` | human | Reopen |
-| `agentboard whoami` | agent | Show the resolved session, how it was resolved, and the current task |
+| `kan list [--all]` | human / agent | Tasks and their sessions; unassigned is collapsed; `--all` includes completed tasks and unassigned details |
+| `kan show <task>` | human / agent | Task details, session resume commands, activity |
+| `kan new <title> [--here]` | human | Open a task; `--here` binds the current git branch (default branches are not bound) |
+| `kan claim <task>` | agent | Current session claims a task; missing ids error (**never created silently**) |
+| `kan claim --new <title>` | agent | Open a new task and claim it |
+| `kan release` | agent | Drop the claim |
+| `kan note <text>` | agent | Add a note on the current task |
+| `kan block <reason>` | agent | Mark the task blocked (notifies) |
+| `kan unblock` | agent / human | Clear blocked |
+| `kan done` | agent / human | Complete the task |
+| `kan reopen <task>` | human | Reopen |
+| `kan whoami` | agent | Show the resolved session, how it was resolved, and the current task |
 
 - Common flags: `--json`, `--session <agent:id>`, `--task <task>` (note / block / unblock / done can target a task directly; humans use this from a terminal).
 - **“Current task”** = the task the current session is assigned to (claim or branch). If there is none, error and tell the caller to claim first.
 - **How the session is resolved** (`resolve.rs`):
   1. `--session` (full key, session id, or a unique prefix).
-  2. Env `AGENTBOARD_SESSION` (Claude: the shim sets this via `CLAUDE_ENV_FILE`; ⚠️ unverified).
+  2. Env `KANBAN_SESSION` (Claude: the shim sets this via `CLAUDE_ENV_FILE`; ⚠️ unverified).
   3. cwd: unfinished sessions in the same git worktree (or the same directory / a subdirectory if there is no git). Prefer working / needs_input, because an agent running the CLI is necessarily working. If exactly one matches, use it; if several, error and list candidates (🧪).
-- 💡 **Codex can only use step 3.** Two Codex sessions in the same worktree require `--session`. This is currently the weakest link (§13 question 2).
+- 💡 **Codex can only use step 3.** Two Codex sessions in the same worktree require `--session`. This is currently the weakest link (§13, decision 3).
 - Exit codes: success 0; error 1 (`--json` writes `{"ok":false,"error":"…"}` to stdout); usage error 2. Human-facing text is still Traditional Chinese for now.
 - `--json` field names are the core record field names (snake_case), so the UI and the CLI see the same data.
+
+#### 7.6.1 JSON output (🧪 shapes from a real run on the box)
+
+Every command accepts `--json`. A success is `{"ok": true, ...}`; a failure is `{"ok": false, "error": "<text>"}` with exit code 1.
+
+| Command | JSON on success |
+|---|---|
+| `kan list --json [--all]` | `{ok, now_ms, tasks: [TaskView], unassigned: [SessionView], notifications: [BoardNotification], bad_event_lines, bad_task_lines}` |
+| `kan show <task> --json` | `{ok, task: TaskView}` |
+| `kan whoami --json` | the resolved session (`SessionView`) and its task; on ambiguity an error listing candidates |
+| `kan new / claim / release / note / block / unblock / done / reopen --json` | `{ok, op, task, session}` (`session` is `null` when the caller used `--task` from a terminal) |
+
+`TaskView` fields: `id`, `title`, `status`, `rollup`, `blocked_reason`, `created_ms`, `updated_ms`, `done_ms`, `bindings[{repo_id, branch, bound_ms}]`, `activity[{op, session, text, ts_ms}]`, `sessions[SessionView]`.
+`SessionView` fields: `key`, `agent`, `session_id`, `cwd`, `repo`, `repo_id`, `worktree`, `branch`, `state`, `ended`, `half_done`, `title`, `intent`, `next_step`, `blocked_reason`, `last_error`, `started_ms`, `last_event_ms`, `resume_command`, `task_id`, `assignment`, `notifiable`.
+
+💡 These records are exactly what the desktop app consumes through UniFFI, so anything the app shows can be reproduced with `kan ... --json`; this is also how the app can be tested without a UI.
 
 ---
 
@@ -481,14 +529,14 @@ Commands for agents should be **short, predictable, and `--json`-able**.
 | **A. Pass everything as JSON strings** (TokenBar’s approach, source: [the hackmd post](https://hackmd.io/@Nyanako0129/tokenbar-rust-swift-ffi-en); they measured ~1.6ms for a ~90KB JSON round trip) | Simplest, no type plumbing, schema drift is less painful | Swift has to hand-write `Codable`; not type-safe |
 | **B. Typed records + enums (recommended)** | UniFFI generates Swift structs / enums; less glue | You have to learn UniFFI’s type rules (no `&mut self`, objects must be `Send + Sync`, ✅ official docs) |
 
-💡 **Prefer B, fall back to A if we get stuck.** Both can exist: `snapshot()` returns typed records, `snapshot_json()` is for debugging. 🧪 Option A’s JSON already exists: it is the output of `agentboard list --json` (the same serde types).
+💡 **Prefer B, fall back to A if we get stuck.** Both can exist: `snapshot()` returns typed records, `snapshot_json()` is for debugging. 🧪 Option A’s JSON already exists: it is the output of `kan list --json` (the same serde types).
 
 ### 8.2 Rust side (proc-macro, ✅ API from the official UniFFI docs; ⚠️ details should be checked against 0.33)
 
 M1 types are already shaped for this (§7.3). M2 only has to add derives and a thin wrapper:
 
 ```rust
-// crates/agentboard-core/src/ffi.rs (M2)
+// crates/kanban-core/src/ffi.rs (M2)
 uniffi::setup_scaffolding!();
 
 // SessionState, TaskStatus, TaskRollup, Assignment, NotificationKind → #[derive(uniffi::Enum)]
@@ -502,12 +550,12 @@ pub trait BoardObserver: Send + Sync {
 }
 
 #[derive(uniffi::Object)]
-pub struct Board { inner: std::sync::Mutex<agentboard_core::AgentBoard> }
+pub struct Board { inner: std::sync::Mutex<kanban_core::Kanban> }
 
 #[uniffi::export]
 impl Board {
     #[uniffi::constructor]
-    pub fn new(data_dir: String) -> std::sync::Arc<Self> { /* AgentBoard::open */ }
+    pub fn new(data_dir: String) -> std::sync::Arc<Self> { /* Kanban::open */ }
 
     pub fn start(&self, observer: std::sync::Arc<dyn BoardObserver>) { /* tailer + notify + 20s tick */ }
     pub fn snapshot(&self) -> BoardSnapshot { /* ... */ }
@@ -527,7 +575,7 @@ impl Board {
 ### 8.3 Swift-side sketch
 
 ```swift
-import AgentBoardCore          // UniFFI-generated Swift + XCFramework
+import KanbanCore          // UniFFI-generated Swift + XCFramework
 
 @Observable @MainActor
 final class BoardModel {
@@ -562,41 +610,53 @@ extension TaskView: Identifiable {}
 
 ---
 
-## 9. SwiftUI shell and build (M2–M3)
+## 9. Desktop app (SwiftUI shell) and build (M2–M3)
+
+### 9.0 What the desktop app must show (required)
+
+The desktop app is the human-readable half of the product. These five views are **required**, in this priority order. All of them read the same `BoardSnapshot` the CLI's `--json` prints (§7.6.1), so no extra core data model is needed beyond a merged timeline projection (below).
+
+1. **Task board with columns.** One card = one task. Columns follow `TaskRollup`: **Needs you / Blocked / Working / Waiting for next / Done**. A card shows id (`KAN-n`), title, the number of sessions, agent badges (Claude / Codex), branch, and "updated N ago".
+2. **Per-task timeline.** Opening a card shows one time-ordered list merging: notes (`note`), blocks / unblocks, claims / releases / done / reopen (from `activity`), and **sessions** (a session's start, and its end or last activity, from `started_ms` / `last_event_ms`). 💡 A small core projection `task_timeline(task) -> Vec<TimelineEntry>` does the merge so the CLI (`kan show`) and the app show the same thing. ⚠️ Per-session state transitions are not stored in the snapshot (only start and last event); if you want "needed input at 14:02", the core must keep those transitions (M3).
+3. **"Needs you" attention.** A pinned list at the top of the popover and the window: tasks whose rollup is `needs_you` or `blocked`, showing `blocked_reason` or the pending `PermissionRequest` text, with "copy resume command" and "open task". This is the same set that notifies (§5.6).
+4. **Unassigned list (collapsed).** "Unassigned: N sessions" sits in a collapsed section. Expanding it lists sessions with no task; each can be dragged onto a task (writes a `claim`) or turned into a new task. **No notifications** come from it.
+5. **Resume-context view.** The view you open when you come back to a task. It shows: **intent** (what you set out to do), the **last note**, the **next step** (`NEXT:` line or last note), the **branch / worktree**, and the **sessions** under the task (agent, state, last active, `resume_command`) with one-click copy of the resume command. This is the "what was I in the middle of" answer in one screen.
+
+Data availability today (🧪 in `SessionView` / `TaskView`): intent, next_step, branch, worktree, resume_command, started_ms / last_event_ms, activity, bindings are all present. Not present yet: a merged timeline projection and stored session state transitions.
 
 ### 9.1 Interface
 
 **Menu-bar popover** (`MenuBarExtra` + `.menuBarExtraStyle(.window)`):
 
-1. Title bar: “⏳ 2 waiting · ⛔ 1 blocked · ▶ 3 working” (only sessions that belong to a task).
-2. **Waiting on you:** tasks whose rollup is `needs_you` or `blocked`, showing `blocked_reason`, with buttons “copy resume command” and “open window.”
+1. Title bar: "⏳ 2 waiting · ⛔ 1 blocked · ▶ 3 working" (only sessions that belong to a task).
+2. **Needs you** (view 3 above): tasks whose rollup is `needs_you` or `blocked`, with "copy resume command" and "open window."
 3. **Half-done:** unfinished tasks that have a `half_done` session or an agent note, showing the latest note and `next_step`.
 4. **Working:** a short list.
-5. **Unassigned (collapsed):** “Unassigned: N sessions”; expand to list them. They can be dragged onto a task (writes a claim). **No notifications.**
-6. Footer: “Open board,” “New task,” “Settings,” “Quit.”
+5. **Unassigned (collapsed)** (view 4).
+6. Footer: "Open board," "New task," "Settings," "Quit."
 
-**Main window board:** one card = one **task**. Suggested columns: Waiting on you / Blocked / Working / Waiting for next / Done (matching `TaskRollup`). Expanding a card shows the sessions under it (Claude and Codex mixed), the activity timeline, and resume commands. A side column is the collapsed unassigned list.
+**Main window:** the task board (view 1) with a side column for the collapsed unassigned list. Selecting a card opens the timeline (view 2) with the resume-context panel (view 5) on top.
 
 **Notifications:** `UNUserNotificationCenter`.
 
 - Request authorization: `requestAuthorization(options: [.alert, .sound])`.
 - Post only on `on_notification` (§5.6: a task-backed session enters needs_input, or a task is blocked). Merge repeats with `identifier = BoardNotification.id`.
 - Tapping a notification opens the window and selects that task (needs `UNUserNotificationCenterDelegate`).
-- ⚠️ **Must run from a signed `.app`.** Search results say an ad-hoc signature (`codesign --force --deep --sign - AgentBoard.app`) is enough; running a bare binary fails or crashes. I have not tested this. Pitwall is also an ad-hoc-signed `.app` (✅ README).
+- ⚠️ **Must run from a signed `.app`.** Search results say an ad-hoc signature (`codesign --force --deep --sign - Kanban.app`) is enough; running a bare binary fails or crashes. I have not tested this. Pitwall is also an ad-hoc-signed `.app` (✅ README).
 
 **Keep it resident:** set `LSUIElement = true` in `Info.plist` (no Dock icon; 💡 standard practice, ⚠️ not re-verified this time). When a window opens, `NSApp.setActivationPolicy(.regular)`; when it closes, switch back to `.accessory`.
 
 ### 9.2 Build pipeline
 
 ```
-Rust:  cargo build --release --target aarch64-apple-darwin -p agentboard-core
-       cargo build --release --target x86_64-apple-darwin  -p agentboard-core
-       lipo -create  the two libagentboard_core.a  →  universal
+Rust:  cargo build --release --target aarch64-apple-darwin -p kanban-core
+       cargo build --release --target x86_64-apple-darwin  -p kanban-core
+       lipo -create  the two libkanban_core.a  →  universal
 UniFFI: cargo run -p uniffi-bindgen generate \
-          --library target/aarch64-apple-darwin/release/libagentboard_core.dylib \
+          --library target/aarch64-apple-darwin/release/libkanban_core.dylib \
           --language swift --out-dir swift/Generated          # ✅ library-mode command shape from the official docs
 XCFramework: xcodebuild -create-xcframework -library universal.a -headers swift/Generated/include \
-          -output swift/AgentBoardCoreFFI.xcframework
+          -output swift/KanbanCoreFFI.xcframework
 SwiftPM: a local package; binaryTarget points at the xcframework above + the UniFFI-generated .swift
 App:   swift build -c release  →  Scripts/bundle-app.sh (into a .app, Info.plist, ad-hoc codesign)
 ```
@@ -607,26 +667,26 @@ App:   swift build -c release  →  Scripts/bundle-app.sh (into a .app, Info.pli
 - ⚠️ `xcodebuild -create-xcframework` needs a full Xcode install; Command Line Tools alone may not be enough. A simpler path during development: skip the xcframework and use a SwiftPM system library target plus the UniFFI-generated modulemap to link the `.a`.
 - 💡 To shrink `target/` (if disk matters): in `~/.cargo/config.toml` set `[profile.dev.package."*"] debug = false` and `[profile.dev] split-debuginfo = "unpacked"` (✅ from Samet Demir’s measurements).
 
-**Makefile targets:** `make hook` (build the shim and copy it to `~/.agentboard/bin/`), `make core`, `make bindings`, `make xcframework`, `make app`, `make run`, `make test`, `make doctor`.
+**Makefile targets:** `make hook` (build the shim and copy it to `~/.kanban/bin/`), `make core`, `make bindings`, `make xcframework`, `make app`, `make run`, `make test`, `make doctor`.
 
 ### 9.3 Minimum macOS version
 
-💡 **Suggest macOS 14 (Sonoma).** `MenuBarExtra` needs macOS 13; the `@Observable` macro needs macOS 14 (⚠️ from memory; not re-verified this time). Pitwall requires macOS 26 (✅ `Package.swift`); this design does not need to be that new. **Please confirm which macOS you are on.**
+✅ **Decision (Benny, 2026-12-03): you are on macOS 26.5.1**, and this is a single-user app. So the deployment target may simply be **macOS 26**: no back-deployment code paths. 💡 I would still avoid 26-only APIs unless they buy something real, so an older Mac stays possible. `MenuBarExtra` needs macOS 13 and `@Observable` needs macOS 14 (⚠️ from memory); both are satisfied. Pitwall requires macOS 26 as well (✅ `Package.swift`).
 
 ---
 
-## 10. Milestones (revised 2026-12-03)
+## 10. Milestones (re-cut 2026-12-03 for kanban)
 
 | Milestone | Scope | Status |
 |---|---|---|
-| **M0 verify hooks** | Use the shell shim (`/workspace/agent-board/m0/`) on your Mac, install it into Claude Code and Codex, run a few real sessions, and follow the README checklist: especially `PermissionRequest` timing, the Codex trust flow, the `SessionEnd` budget, interrupt behaviour, `CLAUDE_ENV_FILE`, and whether the agent shell has a session variable | Kit is ready (🧪 shim tested on the box with fake data); **waiting on you to run it on a Mac**, about 1–2 hours |
-| **M1 shim + core + tasks + CLI** | Rust shim, schema / reader / fold, task layer, assignment, notification rules, CLI (list / show / new / claim / note / block / unblock / done / reopen / whoami / release, `--json`), tests on synthetic fixtures | **First slice done on the box** (🧪 47 tests, clippy clean). Remaining: adjust from M0 results, build and try it on macOS, `doctor`, log rotation |
-| **M2 menu bar + notifications** | UniFFI, `notify` / FSEvents watching, SwiftUI `MenuBarExtra`, `on_notification`, ad-hoc-signed `.app` | Not started; 💡 1–2 weekends (Swift is the biggest uncertainty) |
-| **M3 main window** | Task-board window, drag-to-assign, manual intent / next-step edits, settings page with health | Not started; 1–2 weeks of evenings |
-| **M4 extras** | Optional auto-summary, `doctor`, Backlog.md reading (if still needed) | Not started |
-| **M5 read-only Jira / Gitea mapping** | Tasks get an external key (e.g. `PROJ-123`, `gitea:org/repo#45`); periodically pull title, status, and assignee read-only onto the card; **do not write back**; suggest a mapping when a branch name contains an issue key | Not started; ⚠️ APIs, auth, and company network limits have not been researched |
+| **M0 hook validation on your Mac** | Use the shell shim (`m0/kanban-m0-shim.sh`) on your Mac, install it into Claude Code and Codex (CLI **and the desktop apps**), run a few real sessions, and follow the `m0/README.md` checklist: `PermissionRequest` timing, the Codex trust flow, the `SessionEnd` budget, interrupt behaviour, `CLAUDE_ENV_FILE`, whether the agent shell has a session variable, and **whether the Claude and Codex desktop apps read the same hook config as their CLIs and fire the same events** (§13, decision 6) | Kit is ready (🧪 shim tested on the box with fake data); **waiting on you to run it on a Mac**, about 1–2 hours |
+| **M1 core + CLI** | Rust shim, schema / reader / fold, task layer, assignment, notification rules, `kan` CLI (list / show / new / claim / note / block / unblock / done / reopen / whoami / release, `--json`), tests on synthetic fixtures; the rename to kanban / `kan` / `KAN-n` | **Done on the box** (🧪 47 tests, clippy clean). Remaining: adjust from M0 results, build and try on macOS, `doctor`, log rotation |
+| **M2 UniFFI + desktop app** | UniFFI bindings, `notify` / FSEvents watching, SwiftUI menu bar + window with the five required views (§9.0: board, per-task timeline, needs you, unassigned, resume-context), `on_notification`, ad-hoc-signed `.app` | Not started; 💡 several weekends (Swift is the biggest uncertainty). 💡 Suggested order: board + needs-you first, then resume view, then timeline |
+| **M3 polish** | Core timeline projection with stored state transitions, drag-to-assign, manual intent / next-step edits (as ops in `tasks.jsonl`), settings page with health, `kan doctor`, log rotation | Not started |
+| **M4 extras** | Optional auto-summary (opt-in), Backlog.md reading (if still needed) | Not started |
+| **M5 read-only Jira / Gitea mapping** | Tasks get an external key (e.g. `PROJ-123`, `gitea:org/repo#45`); periodically pull title, status and assignee read-only onto the card; **no write-back**; suggest a mapping when a branch name contains an issue key; `claim <external key>` may then auto-create the task (§13, decision 2) | Not started. Both are self-hosted and you can create API tokens freely (§13, decision 7), so access is not a blocker; ⚠️ the APIs themselves have not been researched |
 
-💡 Suggested first weekend: Saturday morning, run M0; afternoon, `cargo build --release` on the Mac, switch the shim to the Rust one, and walk through the CLI yourself; Sunday, start M2.
+💡 Suggested first weekend: Saturday morning, run M0 (including the desktop apps); afternoon, `cargo build --release` on the Mac, switch to the Rust shim and walk through the CLI yourself; Sunday, start M2.
 
 ---
 
@@ -640,12 +700,13 @@ App:   swift build -c release  →  Scripts/bundle-app.sh (into a .app, Info.pli
 | **Codex trust** | ✅ Non-managed hooks must be reviewed; a changed definition must be re-trusted | Keep the hook definition string fixed; only update the binary; README spells out the steps |
 | **Claude interrupt has no event** | ✅ Esc does not fire `Stop` | Stale rule + transcript-tail fallback |
 | **Gatekeeper / notifications** | An unsigned app is blocked; `UNUserNotificationCenter` needs a real `.app` bundle | For personal use: ad-hoc sign, allow once by hand; shipping needs an Apple Developer account and notarization (⚠️ cost and process not researched) |
-| **Privacy** | The log contains prompt fragments, paths, and agent notes | 🧪 Store only truncated text, no `tool_input`, file mode `0600`, `AGENTBOARD_NO_TEXT=1` to disable text; nothing is uploaded |
-| **Auto-summary recursion and cost** | The summarizer itself would fire hooks | `AGENTBOARD_INTERNAL=1`, opt-in, rate limit |
+| **Privacy** | The log contains prompt fragments, paths, and agent notes | 🧪 Store only truncated text, no `tool_input`, file mode `0600`, `KANBAN_NO_TEXT=1` to disable text; nothing is uploaded |
+| **Auto-summary recursion and cost** | The summarizer itself would fire hooks | `KANBAN_INTERNAL=1`, opt-in, rate limit |
 | **Learning curve** | No Swift or UniFFI experience | JSON fallback first, have an AI draft the SwiftUI skeleton, use Pitwall’s `PitwallCore` / `Pitwall` split as a template |
 | **Logs grow without bound** | Append-only | Rotate at 10MB, keep 30 days, replay only 7 days at startup (⚠️ none of this is implemented yet) |
 | **Agents ignore the CLI convention** | The new direction relies on agents calling claim / note / block themselves | Branch binding as a fallback; unassigned list is collapsed but visible; spell it out in `CLAUDE.md` / `AGENTS.md` (§6) |
 | **CLI resolves the wrong session** | Codex has no known session environment variable (⚠️) | cwd is used only when unique, otherwise error and require `--session` (🧪); M0 inspects the agent shell environment |
+| **Desktop apps may not share the CLI hook config** | The Claude and Codex desktop apps might ignore `~/.claude/settings.json` / `~/.codex/hooks.json`, or fire different events, so their sessions would be invisible | M0 explicitly tests both desktop apps (§10); if they do not fire hooks, say so in the README and treat them as out of scope or find another signal |
 | **Wrong branch assignment** | A session switches branch mid-flight; several tasks bind the same branch | Default branches are not bound, claim wins, most recent binding wins (🧪); the UI can reassign by hand |
 
 ---
@@ -667,15 +728,19 @@ On 2026-12-03 I also re-read `research/codex-hooks.txt` (async, trust, subagent 
 
 ---
 
-## 13. Questions that need a decision
+## 13. Decisions (resolved by Benny, 2026-12-03)
 
-1. **Should needs_input become stale?** Today, 10 minutes with no events turns it into “no activity” (so Esc cannot leave it stuck forever). The cost is that a session that really is waiting on you also drops if you walk away for a while.
-2. **Codex session identity.** Two Codex sessions in the same worktree require `--session` on the CLI. Is that acceptable, or should we require one agent per worktree? (M0 will look for a usable environment variable.)
-3. **Should `claim` of an unknown key auto-create a task?** Today it errors; you need `claim --new`. After the Jira / Gitea mapping, auto-creating on `claim PROJ-123` may feel better.
-4. **Is the default-branch list** (main, master, develop, dev, trunk) right for the company?
-5. **Which macOS version are you on?** (This sets the minimum in §9.3.)
-6. **Do you also use the Claude / Codex desktop app or IDE extension?** Whether hooks fire there needs a separate check.
-7. **Jira / Gitea:** are they self-hosted? Are there API-token restrictions? (Only needed for M5.)
+These replace the earlier "questions that need a decision." Each says what it means for the design.
+
+1. **Stale is accepted for now.** `needs_input` still turns into "no activity" after 10 minutes without events. A session that really is waiting on you also drops if you walk away; we live with that and revisit if it bites (§5.2).
+2. **`claim` of an unknown key stays an error** until the Jira / Gitea mapping exists. You need `kan claim --new "<title>"`. In M5, `claim <external key>` may auto-create the task.
+3. **`--session` is fine for several Codex sessions in one worktree.** No "one agent per worktree" rule. Codex has no known session env var (⚠️ M0 still looks), so the CLI errors and lists candidates when the cwd is ambiguous (§7.6).
+4. **Only `main` is the default branch.** `master`, `develop`, `dev` and `trunk` are treated like any other branch and can bind a task (§5.5). 🧪 This is what the code does today (`is_default_branch`).
+5. **macOS 26.5.1.** The deployment target may be macOS 26 (§9.3).
+6. **Uses Claude Code + Codex, plus both desktop apps.** Hooks must work there too. ⚠️ **Verify in M0** whether the desktop apps read the same hook config as the CLIs and emit the same events (§10, §11).
+7. **Jira and Gitea are self-hosted, and you can create API tokens without restriction.** The read-only mapping stays a later milestone (M5), not a blocker.
+
+**Choices I made that you may overrule:** the `KAN-` id prefix (§1.2), the lower-case data dir `kanban`, the entry-point type name `Kanban`, the install dir `~/.kanban/bin`, and keeping runtime CLI text in Traditional Chinese for now.
 
 ---
 

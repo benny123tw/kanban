@@ -1,4 +1,4 @@
-//! AgentBoard core (no UI).
+//! kanban core (no UI).
 //!
 //! Design notes:
 //! - Two append-only logs are the source of truth: `events.jsonl` (written by the hook) and `tasks.jsonl` (written by the CLI);
@@ -35,7 +35,7 @@ pub fn now_ms() -> u64 {
 
 /// Main public entry point (later maps to the UniFFI `Board` object; methods are all `&self`).
 #[derive(Debug, Clone)]
-pub struct AgentBoard {
+pub struct Kanban {
     dir: PathBuf,
     cfg: StateConfig,
 }
@@ -47,12 +47,12 @@ pub enum ClaimTarget {
     New(String),
 }
 
-impl AgentBoard {
+impl Kanban {
     pub fn open(dir: impl Into<PathBuf>) -> Self {
-        AgentBoard { dir: dir.into(), cfg: StateConfig::default() }
+        Kanban { dir: dir.into(), cfg: StateConfig::default() }
     }
 
-    /// `AGENTBOARD_HOME`, else the platform default.
+    /// `KANBAN_HOME`, else the platform default.
     pub fn open_default() -> Self {
         Self::open(paths::data_dir())
     }
