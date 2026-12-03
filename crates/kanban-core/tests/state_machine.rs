@@ -198,7 +198,7 @@ fn claude_denied_permission_dialog_resolves_to_idle_via_transcript() {
         op(TaskOpKind::Create, T0, Some("KAN-1"), None, Some("cleanup")),
         op(TaskOpKind::Claim, T0 + 1, Some("KAN-1"), Some(&s.key), None),
     ]);
-    let snap = build_board(&[s.clone()], &ledger, &NoGit, s.last_event_ms + 10_000, &cfg, &probe);
+    let snap = build_board(std::slice::from_ref(&s), &ledger, &NoGit, s.last_event_ms + 10_000, &cfg, &probe);
     assert!(snap.notifications().is_empty(), "{:?}", snap.notifications());
 }
 
