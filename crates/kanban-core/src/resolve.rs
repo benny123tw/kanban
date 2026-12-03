@@ -39,7 +39,7 @@ fn lookup(snap: &BoardSnapshot, needle: &str) -> Result<Option<SessionView>, Boa
         0 => Ok(None),
         1 => Ok(Some(hits[0].clone())),
         _ => Err(BoardError::Ambiguous {
-            message: format!("「{needle}」對到多個 session，請給完整的 id："),
+            message: format!("'{needle}' matches multiple sessions; give the full id:"),
             candidates: hits.iter().map(|s| describe(s)).collect(),
         }),
     }
@@ -57,7 +57,7 @@ fn explicit(snap: &BoardSnapshot, raw: &str, via: ResolvedVia) -> Result<Resolve
             view: None,
         }),
         _ => Err(BoardError::NotFound(format!(
-            "session「{raw}」不在事件紀錄裡；請用完整格式，例如 claude:<session_id>"
+            "session '{raw}' is not in the event log; use the full form, e.g. claude:<session_id>"
         ))),
     }
 }
@@ -117,12 +117,12 @@ pub fn resolve_session(
     }
     if live.is_empty() {
         return Err(BoardError::NotFound(format!(
-            "在 {cwd} 找不到進行中的 session。請用 --session <agent:id> 或設定 {SESSION_ENV}"
+            "no active session found in {cwd}; use --session <agent:id> or set {SESSION_ENV}"
         )));
     }
     let list = if active.len() > 1 { active } else { live };
     Err(BoardError::Ambiguous {
-        message: format!("{cwd} 有多個進行中的 session，請用 --session 指定："),
+        message: format!("multiple active sessions in {cwd}; pick one with --session:"),
         candidates: list.iter().map(|s| describe(s)).collect(),
     })
 }

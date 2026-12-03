@@ -7,4 +7,4 @@ All of this is **synthetic data**; there is no real conversation. Payload fields
 Format: one JSON object per line, `{"at": <seconds relative to start>, "agent": "claude"|"codex", "payload": <hook stdin JSON>}`.
 Tests run that through `schema::normalize()` (the same function the shim uses) to produce events.
 
-Some prompts and `NEXT:` lines are in Traditional Chinese so the parser and truncation tests cover non-ASCII text. Leave them as-is.
+Fixture text is in English. Non-ASCII coverage lives in the unit tests instead: `session.rs` checks the Chinese `下一步：` marker, and the truncation tests use multi-byte characters.

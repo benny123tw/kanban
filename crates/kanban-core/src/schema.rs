@@ -308,8 +308,9 @@ mod tests {
 
     #[test]
     fn truncation_is_char_safe() {
-        assert_eq!(trunc_chars("中文字串", 2), "中文");
-        assert_eq!(tail_chars("中文字串", 2), "字串");
+        // Multi-byte (3-byte UTF-8) characters: cutting must never split one
+        assert_eq!(trunc_chars("→←↑↓", 2), "→←");
+        assert_eq!(tail_chars("→←↑↓", 2), "↑↓");
         assert_eq!(tail_chars("ab", 5), "ab");
     }
 
@@ -322,7 +323,7 @@ mod tests {
 
     #[test]
     fn normalize_caps_huge_payload() {
-        let big = "字".repeat(100_000);
+        let big = "€".repeat(100_000);
         let p = json!({"session_id":"s","hook_event_name":"Stop","cwd":"/x",
                        "last_assistant_message": big, "prompt": big, "message": big});
         let ev = normalize("claude", &p, 1, EnvInfo::default(), &NormalizeOptions::default()).unwrap();

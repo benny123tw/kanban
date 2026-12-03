@@ -16,9 +16,9 @@ pub enum BoardError {
 impl fmt::Display for BoardError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            BoardError::Io(m) => write!(f, "檔案錯誤：{m}"),
-            BoardError::NotFound(m) => write!(f, "找不到：{m}"),
-            BoardError::Invalid(m) => write!(f, "輸入不合法：{m}"),
+            BoardError::Io(m) => write!(f, "I/O error: {m}"),
+            BoardError::NotFound(m) => write!(f, "not found: {m}"),
+            BoardError::Invalid(m) => write!(f, "invalid input: {m}"),
             BoardError::Ambiguous { message, candidates } => {
                 write!(f, "{message}")?;
                 for c in candidates {

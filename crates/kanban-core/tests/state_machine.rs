@@ -65,8 +65,8 @@ fn claude_transitions_working_needs_input_idle() {
     assert_eq!(state_after(&ev, 8, now(8)), SessionState::Idle, "idle_prompt stays idle");
 
     let s = one(&ev);
-    assert_eq!(s.next_step.as_deref(), Some("補一個 e2e 測試"));
-    assert_eq!(s.first_prompt.as_deref(), Some("修好登入頁的 redirect bug，跑測試確認"));
+    assert_eq!(s.next_step.as_deref(), Some("add an e2e test"));
+    assert_eq!(s.first_prompt.as_deref(), Some("Fix the login page redirect bug and run the tests to confirm"));
     assert_eq!(s.resume_command().as_deref(), Some("claude --resume c1111111-aaaa"));
 }
 
@@ -110,7 +110,7 @@ fn session_end_done_vs_half_done() {
     // Clean end: Stop with NEXT: done → completed
     let mut clean = load_fixture("claude_basic.jsonl", None);
     clean.truncate(7);
-    clean[6].detail.last_message = Some("全部完成。\nNEXT: done".into());
+    clean[6].detail.last_message = Some("All done.\nNEXT: done".into());
     let mut end = clean[0].clone();
     end.event = "SessionEnd".into();
     end.ts_ms = clean[6].ts_ms + 1000;
@@ -269,7 +269,7 @@ fn op(kind: TaskOpKind, ts: u64, task: Option<&str>, session: Option<&str>, text
 }
 
 /// Two repos, three worktrees:
-/// /work/app（main）、/work/app-login（feature/login）、/work/api（feature/ratelimit）
+/// /work/app (main), /work/app-login (feature/login), /work/api (feature/ratelimit)
 fn git() -> StaticGitResolver {
     StaticGitResolver::default()
         .with("/work/app", "/work/app/.git", "/work/app", Some("main"))
@@ -297,7 +297,7 @@ fn blocked(agent: &str, sid: &str, cwd: &str, ts: u64) -> Event {
 
 #[test]
 fn branch_grouping_and_claim_override() {
-    let mut create = op(TaskOpKind::Create, T0, Some("KAN-1"), None, Some("登入頁 redirect"));
+    let mut create = op(TaskOpKind::Create, T0, Some("KAN-1"), None, Some("login page redirect"));
     create.repo_id = Some("/work/app/.git".into());
     create.branch = Some("feature/login".into());
     let ops = vec![
@@ -335,7 +335,7 @@ fn branch_grouping_and_claim_override() {
 fn claim_on_feature_branch_binds_later_sessions() {
     let dir = tempfile::tempdir().unwrap();
     let board = Kanban::open(dir.path());
-    let id = board.create_task("登入頁 redirect", "user", None, T0).unwrap();
+    let id = board.create_task("login page redirect", "user", None, T0).unwrap();
     assert_eq!(id, "KAN-1");
     let gi = GitInfo {
         repo_id: "/work/app/.git".into(),
@@ -354,7 +354,7 @@ fn claim_on_feature_branch_binds_later_sessions() {
 
     // A claim on main does not bind the branch
     let main = GitInfo { repo_id: "/work/app/.git".into(), worktree: "/work/app".into(), branch: Some("main".into()) };
-    let id2 = board.claim("claude:s9", ClaimTarget::New("main 上的小修".into()), Some(&main), T0 + 2).unwrap();
+    let id2 = board.claim("claude:s9", ClaimTarget::New("small fix on main".into()), Some(&main), T0 + 2).unwrap();
     assert_eq!(id2, "KAN-2");
     assert!(board.store().load().unwrap().get("KAN-2").unwrap().bindings.is_empty());
 
@@ -428,8 +428,8 @@ fn block_note_done_lifecycle() {
     let ops = vec![
         op(TaskOpKind::Create, T0, Some("KAN-1"), None, Some("x")),
         op(TaskOpKind::Claim, T0 + 1, Some("KAN-1"), Some("claude:a"), None),
-        op(TaskOpKind::Note, T0 + 2, Some("KAN-1"), Some("claude:a"), Some("先看 middleware")),
-        op(TaskOpKind::Block, T0 + 3, Some("KAN-1"), Some("claude:a"), Some("需要 staging 的 API key")),
+        op(TaskOpKind::Note, T0 + 2, Some("KAN-1"), Some("claude:a"), Some("check the middleware first")),
+        op(TaskOpKind::Block, T0 + 3, Some("KAN-1"), Some("claude:a"), Some("need the staging API key")),
     ];
     let ledger = fold_tasks(&ops);
     let t = ledger.get("KAN-1").unwrap();

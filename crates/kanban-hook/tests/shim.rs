@@ -112,7 +112,7 @@ fn internal_guard_skips_logging() {
 #[test]
 fn truncates_long_text_and_caps_line() {
     let d = tempfile::tempdir().unwrap();
-    let long = "長".repeat(50_000);
+    let long = "€".repeat(50_000);
     let payload = serde_json::json!({
         "session_id":"s","cwd":"/w","hook_event_name":"UserPromptSubmit","prompt": long,
     });
@@ -123,13 +123,13 @@ fn truncates_long_text_and_caps_line() {
     let l = lines(d.path());
     assert_eq!(l[0]["detail"]["prompt"].as_str().unwrap().chars().count(), 200);
 
-    let msg = format!("{}\nNEXT: 寫文件", "字".repeat(5000));
+    let msg = format!("{}\nNEXT: write docs", "€".repeat(5000));
     let p2 = serde_json::json!({"session_id":"s","cwd":"/w","hook_event_name":"Stop","last_assistant_message": msg});
     run(d.path(), &["--agent", "claude"], p2.to_string().as_bytes(), &[]);
     let l = lines(d.path());
     let lm = l[1]["detail"]["last_message"].as_str().unwrap();
     assert_eq!(lm.chars().count(), 600);
-    assert!(lm.ends_with("NEXT: 寫文件"), "the tail is preserved so NEXT: can be extracted");
+    assert!(lm.ends_with("NEXT: write docs"), "the tail is preserved so NEXT: can be extracted");
 }
 
 #[test]

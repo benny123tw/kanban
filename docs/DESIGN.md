@@ -23,7 +23,7 @@ What was reviewed: the full Claude Code hooks docs, the Codex hooks docs, and th
 3. **Single user, activity log.** Built for Benny's own work. The point is not team coordination; it is that nothing you did with an agent gets forgotten (§1).
 4. **Resolved decisions** from Benny are recorded in §13 (stale accepted, `--session` for several Codex sessions in one worktree, only `main` is the default branch, macOS 26.5.1, Claude Code + Codex including both desktop apps, self-hosted Jira / Gitea).
 5. **Milestones re-cut** around the desktop app (§10): M0 hook validation on the Mac, M1 core + CLI (done on the box), M2 UniFFI + desktop app.
-6. **The code on the box is renamed:** `/workspace/agent-board/` (Cargo workspace `kanban-core`, `kanban-hook`, `kanban-cli`; 47 tests; `m0/` kit). Anywhere below that says "implemented" refers to that code.
+6. **The code on the box is renamed:** `/workspace/agent-board/` (Cargo workspace `kanban-core`, `kanban-hook`, `kanban-cli`; `m0/` kit). Anywhere below that says "implemented" refers to that code.
 
 ---
 
@@ -74,7 +74,7 @@ What was reviewed: the full Claude Code hooks docs, the Codex hooks docs, and th
 | M0 shim | `agentboard-m0-shim.sh` | **`kanban-m0-shim.sh`** (reads `KANBAN_HOME`, `KANBAN_INTERNAL`) |
 
 - Existing data is **not migrated**: nothing real was ever recorded under the old names (synthetic data only), so the rename is a clean break.
-- Runtime CLI text is still Traditional Chinese (including `list` labels and errors); only the program name, the id prefix and the paths it prints changed.
+- The CLI uses English for help, status labels, and errors.
 - ⚠️ The macOS data dir is lower-case `kanban`, which is different from the `Kanban.app` bundle name. 💡 Both are my picks; easy to change.
 
 ---
@@ -125,7 +125,7 @@ flowchart LR
 
 - The shim only writes events safely to a file. It does not interpret them.
 - The CLI only appends task ops to `tasks.jsonl` (under a file lock, so task ids do not collide).
-- The core is a pure function: `fold(events) + fold(task_ops) + git → board snapshot`. Replaying both logs rebuilds state, which makes tests easy (🧪 all 47 tests are written that way).
+- The core is a pure function: `fold(events) + fold(task_ops) + git → board snapshot`. Replaying both logs rebuilds state, which can be tested with synthetic events and task operations.
 - The UI only reads snapshots and gets pushes via a callback. UI writes (open a task, mark done) go through the same core API as the CLI.
 
 **Data directory** (🧪 implemented in `kanban-core/src/paths.rs`):
@@ -499,24 +499,28 @@ kanban/                            # on the box: /workspace/agent-board/
   2. Env `KANBAN_SESSION` (Claude: the shim sets this via `CLAUDE_ENV_FILE`; ⚠️ unverified).
   3. cwd: unfinished sessions in the same git worktree (or the same directory / a subdirectory if there is no git). Prefer working / needs_input, because an agent running the CLI is necessarily working. If exactly one matches, use it; if several, error and list candidates (🧪).
 - 💡 **Codex can only use step 3.** Two Codex sessions in the same worktree require `--session`. This is currently the weakest link (§13, decision 3).
-- Exit codes: success 0; error 1 (`--json` writes `{"ok":false,"error":"…"}` to stdout); usage error 2. Human-facing text is still Traditional Chinese for now.
-- `--json` field names are the core record field names (snake_case), so the UI and the CLI see the same data.
+- Successful commands exit with code 0. Command errors exit with code 1. Argument parsing errors print usage to stderr and exit with code 2.
+- JSON responses use snake_case keys. Commands that return whole board records serialize the core types directly.
 
 #### 7.6.1 JSON output (🧪 shapes from a real run on the box)
 
-Every command accepts `--json`. A success is `{"ok": true, ...}`; a failure is `{"ok": false, "error": "<text>"}` with exit code 1.
+For task and session commands, `--json` writes a result to stdout. Success includes `"ok": true`. Command errors return `{"ok": false, "error": "<text>"}` with exit code 1. Argument parsing errors still write text to stderr.
 
 | Command | JSON on success |
 |---|---|
-| `kan list --json [--all]` | `{ok, now_ms, tasks: [TaskView], unassigned: [SessionView], notifications: [BoardNotification], bad_event_lines, bad_task_lines}` |
+| `kan list --json [--all]` | `{ok, now_ms, tasks: [TaskView], unassigned: [SessionView], notifications: [BoardNotification], bad_event_lines, bad_task_lines}`. Include completed tasks with `--all`. |
 | `kan show <task> --json` | `{ok, task: TaskView}` |
-| `kan whoami --json` | the resolved session (`SessionView`) and its task; on ambiguity an error listing candidates |
-| `kan new / claim / release / note / block / unblock / done / reopen --json` | `{ok, op, task, session}` (`session` is `null` when the caller used `--task` from a terminal) |
+| `kan whoami --json` | `{ok, session, via, task, in_log, assignment}`. The `session` is a session key, `via` is `--session`, `KANBAN_SESSION`, or `cwd`, and `in_log` is a boolean. The `task` ID and `assignment` can be `null`. |
+| `kan new <title> --json` | `{ok, task, title}` |
+| `kan claim <task> --json` or `kan claim --new <title> --json` | `{ok, task, session, branch}`. The `branch` can be `null`. |
+| `kan release --json` | `{ok, session}` |
+| `kan note / block / unblock / done --json` | `{ok, op, task, session}`. The `session` can be `null` when targeting a task directly with `--task`. |
+| `kan reopen <task> --json` | `{ok, task}` |
 
 `TaskView` fields: `id`, `title`, `status`, `rollup`, `blocked_reason`, `created_ms`, `updated_ms`, `done_ms`, `bindings[{repo_id, branch, bound_ms}]`, `activity[{op, session, text, ts_ms}]`, `sessions[SessionView]`.
 `SessionView` fields: `key`, `agent`, `session_id`, `cwd`, `repo`, `repo_id`, `worktree`, `branch`, `state`, `ended`, `half_done`, `title`, `intent`, `next_step`, `blocked_reason`, `last_error`, `started_ms`, `last_event_ms`, `resume_command`, `task_id`, `assignment`, `notifiable`.
 
-💡 These records are exactly what the desktop app consumes through UniFFI, so anything the app shows can be reproduced with `kan ... --json`; this is also how the app can be tested without a UI.
+The planned UniFFI layer will expose the same core records that `kan list --json` and `kan show --json` serialize.
 
 ---
 
@@ -614,7 +618,7 @@ extension TaskView: Identifiable {}
 
 ### 9.0 What the desktop app must show (required)
 
-The desktop app is the human-readable half of the product. These five views are **required**, in this priority order. All of them read the same `BoardSnapshot` the CLI's `--json` prints (§7.6.1), so no extra core data model is needed beyond a merged timeline projection (below).
+The desktop app is the human-readable half of the product. These five views are **required**, in this priority order. They read the core `BoardSnapshot`, whose task and session records are also available through `kan list --json` and `kan show --json` (§7.6.1). The timeline needs an additional projection.
 
 1. **Task board with columns.** One card = one task. Columns follow `TaskRollup`: **Needs you / Blocked / Working / Waiting for next / Done**. A card shows id (`KAN-n`), title, the number of sessions, agent badges (Claude / Codex), branch, and "updated N ago".
 2. **Per-task timeline.** Opening a card shows one time-ordered list merging: notes (`note`), blocks / unblocks, claims / releases / done / reopen (from `activity`), and **sessions** (a session's start, and its end or last activity, from `started_ms` / `last_event_ms`). 💡 A small core projection `task_timeline(task) -> Vec<TimelineEntry>` does the merge so the CLI (`kan show`) and the app show the same thing. ⚠️ Per-session state transitions are not stored in the snapshot (only start and last event); if you want "needed input at 14:02", the core must keep those transitions (M3).
@@ -680,7 +684,7 @@ App:   swift build -c release  →  Scripts/bundle-app.sh (into a .app, Info.pli
 | Milestone | Scope | Status |
 |---|---|---|
 | **M0 hook validation on your Mac** | Use the shell shim (`m0/kanban-m0-shim.sh`) on your Mac, install it into Claude Code and Codex (CLI **and the desktop apps**), run a few real sessions, and follow the `m0/README.md` checklist: `PermissionRequest` timing, the Codex trust flow, the `SessionEnd` budget, interrupt behaviour, `CLAUDE_ENV_FILE`, whether the agent shell has a session variable, and **whether the Claude and Codex desktop apps read the same hook config as their CLIs and fire the same events** (§13, decision 6) | Kit is ready (🧪 shim tested on the box with fake data); **waiting on you to run it on a Mac**, about 1–2 hours |
-| **M1 core + CLI** | Rust shim, schema / reader / fold, task layer, assignment, notification rules, `kan` CLI (list / show / new / claim / note / block / unblock / done / reopen / whoami / release, `--json`), tests on synthetic fixtures; the rename to kanban / `kan` / `KAN-n` | **Done on the box** (🧪 47 tests, clippy clean). Remaining: adjust from M0 results, build and try on macOS, `doctor`, log rotation |
+| **M1 core + CLI** | Rust shim, schema / reader / fold, task layer, assignment, notification rules, `kan` CLI (list / show / new / claim / note / block / unblock / done / reopen / whoami / release, `--json`), tests on synthetic fixtures; the rename to kanban / `kan` / `KAN-n` | **Done on the box** (🧪 tested with synthetic data). Remaining: adjust from M0 results, build and try on macOS, `doctor`, log rotation |
 | **M2 UniFFI + desktop app** | UniFFI bindings, `notify` / FSEvents watching, SwiftUI menu bar + window with the five required views (§9.0: board, per-task timeline, needs you, unassigned, resume-context), `on_notification`, ad-hoc-signed `.app` | Not started; 💡 several weekends (Swift is the biggest uncertainty). 💡 Suggested order: board + needs-you first, then resume view, then timeline |
 | **M3 polish** | Core timeline projection with stored state transitions, drag-to-assign, manual intent / next-step edits (as ops in `tasks.jsonl`), settings page with health, `kan doctor`, log rotation | Not started |
 | **M4 extras** | Optional auto-summary (opt-in), Backlog.md reading (if still needed) | Not started |
@@ -740,7 +744,7 @@ These replace the earlier "questions that need a decision." Each says what it me
 6. **Uses Claude Code + Codex, plus both desktop apps.** Hooks must work there too. ⚠️ **Verify in M0** whether the desktop apps read the same hook config as the CLIs and emit the same events (§10, §11).
 7. **Jira and Gitea are self-hosted, and you can create API tokens without restriction.** The read-only mapping stays a later milestone (M5), not a blocker.
 
-**Choices I made that you may overrule:** the `KAN-` id prefix (§1.2), the lower-case data dir `kanban`, the entry-point type name `Kanban`, the install dir `~/.kanban/bin`, and keeping runtime CLI text in Traditional Chinese for now.
+**Choices I made that you may overrule:** the `KAN-` id prefix (§1.2), the lower-case data dir `kanban`, the entry-point type name `Kanban`, and the install dir `~/.kanban/bin`.
 
 ---
 

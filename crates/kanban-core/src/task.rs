@@ -333,7 +333,7 @@ impl FileLock {
                         continue;
                     }
                     if Instant::now() > deadline {
-                        return Err(BoardError::Io(format!("拿不到鎖：{}", path.display())));
+                        return Err(BoardError::Io(format!("could not acquire lock: {}", path.display())));
                     }
                     std::thread::sleep(Duration::from_millis(10));
                 }

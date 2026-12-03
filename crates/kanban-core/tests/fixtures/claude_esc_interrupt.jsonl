@@ -1,3 +1,3 @@
 {"at":0,"agent":"claude","payload":{"session_id":"c2222222-bbbb","transcript_path":"__TRANSCRIPT__","cwd":"/work/app","hook_event_name":"SessionStart","source":"startup"}}
-{"at":5,"agent":"claude","payload":{"session_id":"c2222222-bbbb","transcript_path":"__TRANSCRIPT__","cwd":"/work/app","permission_mode":"default","hook_event_name":"UserPromptSubmit","prompt":"重構 auth 模組"}}
+{"at":5,"agent":"claude","payload":{"session_id":"c2222222-bbbb","transcript_path":"__TRANSCRIPT__","cwd":"/work/app","permission_mode":"default","hook_event_name":"UserPromptSubmit","prompt":"Refactor the auth module"}}
 {"at":15,"agent":"claude","payload":{"session_id":"c2222222-bbbb","transcript_path":"__TRANSCRIPT__","cwd":"/work/app","permission_mode":"default","hook_event_name":"PostToolUse","tool_name":"Edit","tool_input":{"file_path":"/work/app/auth.ts"},"tool_response":{},"tool_use_id":"toolu_03"}}

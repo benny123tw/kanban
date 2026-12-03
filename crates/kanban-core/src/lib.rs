@@ -99,7 +99,7 @@ impl Kanban {
     ) -> Result<String, BoardError> {
         let title = title.trim();
         if title.is_empty() {
-            return Err(BoardError::Invalid("任務標題不能是空的".into()));
+            return Err(BoardError::Invalid("task title must not be empty".into()));
         }
         self.store().transact(|ledger| {
             let id = ledger.next_id();
@@ -126,11 +126,11 @@ impl Kanban {
                 ClaimTarget::Existing(id) => ledger
                     .get(id)
                     .map(|t| t.id.clone())
-                    .ok_or_else(|| BoardError::NotFound(format!("任務 {id}（要新開請用 claim --new \"標題\"）")))?,
+                    .ok_or_else(|| BoardError::NotFound(format!("task {id} (use claim --new \"title\" to create one)")))?,
                 ClaimTarget::New(title) => {
                     let title = title.trim();
                     if title.is_empty() {
-                        return Err(BoardError::Invalid("任務標題不能是空的".into()));
+                        return Err(BoardError::Invalid("task title must not be empty".into()));
                     }
                     let id = ledger.next_id();
                     let mut c = TaskOp::new(TaskOpKind::Create, now_ms);
@@ -172,15 +172,15 @@ impl Kanban {
         now_ms: u64,
     ) -> Result<String, BoardError> {
         if matches!(kind, TaskOpKind::Create | TaskOpKind::Claim | TaskOpKind::Release) {
-            return Err(BoardError::Invalid("請用 create_task／claim／release".into()));
+            return Err(BoardError::Invalid("use create_task / claim / release".into()));
         }
         if matches!(kind, TaskOpKind::Note | TaskOpKind::Block)
             && text.map(|t| t.trim().is_empty()).unwrap_or(true)
         {
-            return Err(BoardError::Invalid("內容不能是空的".into()));
+            return Err(BoardError::Invalid("text must not be empty".into()));
         }
         self.store().transact(|ledger| {
-            let t = ledger.get(task_id).ok_or_else(|| BoardError::NotFound(format!("任務 {task_id}")))?;
+            let t = ledger.get(task_id).ok_or_else(|| BoardError::NotFound(format!("task {task_id}")))?;
             let mut op = TaskOp::new(kind, now_ms);
             op.task = Some(t.id.clone());
             op.text = text.map(|s| s.trim().to_string());

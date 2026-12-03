@@ -81,9 +81,9 @@ fn seed(env: &Env) {
     let t = now() - 60_000;
     let wt = env.wt.to_str().unwrap();
     hook(env, "claude", json!({"session_id":"s1","cwd":wt,"hook_event_name":"SessionStart","source":"startup"}), t);
-    hook(env, "claude", json!({"session_id":"s1","cwd":wt,"hook_event_name":"UserPromptSubmit","prompt":"修登入 redirect"}), t + 1000);
+    hook(env, "claude", json!({"session_id":"s1","cwd":wt,"hook_event_name":"UserPromptSubmit","prompt":"fix the login redirect"}), t + 1000);
     hook(env, "codex", json!({"session_id":"s2","cwd":wt,"hook_event_name":"SessionStart","model":"gpt-5-codex"}), t + 2000);
-    hook(env, "claude", json!({"session_id":"s3","cwd":env.scratch.to_str().unwrap(),"hook_event_name":"UserPromptSubmit","prompt":"隨便問問"}), t + 3000);
+    hook(env, "claude", json!({"session_id":"s3","cwd":env.scratch.to_str().unwrap(),"hook_event_name":"UserPromptSubmit","prompt":"just a quick question"}), t + 3000);
 }
 
 #[test]
@@ -91,7 +91,7 @@ fn agent_workflow_claim_note_block_done() {
     let env = setup();
     seed(&env);
 
-    let v = ab_json(&env, &env.repo, &["new", "登入頁 redirect"]);
+    let v = ab_json(&env, &env.repo, &["new", "login page redirect"]);
     assert_eq!(v["task"], "KAN-1");
 
     // The agent runs the CLI inside the worktree; cwd finds the only working session s1
@@ -115,9 +115,9 @@ fn agent_workflow_claim_note_block_done() {
     assert_eq!(v["unassigned"][0]["key"], "claude:s3");
     assert_eq!(v["notifications"].as_array().unwrap().len(), 0);
 
-    let v = ab_json(&env, &env.wt, &["note", "redirect", "在", "middleware"]);
+    let v = ab_json(&env, &env.wt, &["note", "redirect", "is in", "middleware"]);
     assert_eq!(v["op"], "note");
-    ab_json(&env, &env.wt, &["block", "需要 staging API key"]);
+    ab_json(&env, &env.wt, &["block", "need the staging API key"]);
     let v = ab_json(&env, &env.repo, &["list"]);
     assert_eq!(v["tasks"][0]["status"], "blocked");
     assert_eq!(v["notifications"][0]["kind"], "task_blocked");
@@ -140,14 +140,14 @@ fn agent_workflow_claim_note_block_done() {
 fn plain_list_collapses_unassigned() {
     let env = setup();
     seed(&env);
-    ab_json(&env, &env.repo, &["new", "登入頁 redirect", "--here"]).get("task").unwrap();
+    ab_json(&env, &env.repo, &["new", "login page redirect", "--here"]).get("task").unwrap();
     let (code, out, _) = ab(&env, &env.repo, &["list"], &[]);
     assert_eq!(code, 0);
     assert!(out.contains("KAN-1"), "{out}");
-    assert!(out.contains("未指派：3 個 session"), "--here on main does not bind, so everything is unassigned: {out}");
-    assert!(!out.contains("隨便問問"), "unassigned is collapsed by default: {out}");
+    assert!(out.contains("unassigned: 3 session(s)"), "--here on main does not bind, so everything is unassigned: {out}");
+    assert!(!out.contains("just a quick question"), "unassigned is collapsed by default: {out}");
     let (_, out, _) = ab(&env, &env.repo, &["list", "--all"], &[]);
-    assert!(out.contains("隨便問問"), "{out}");
+    assert!(out.contains("just a quick question"), "{out}");
 }
 
 #[test]
@@ -155,7 +155,7 @@ fn claim_new_and_env_session() {
     let env = setup();
     seed(&env);
     // scratch is not a git repo; pin the session with an env var
-    let (code, out, err) = ab(&env, &env.scratch, &["claim", "--new", "研究 rate limit", "--json"], &[("KANBAN_SESSION", "claude:s3")]);
+    let (code, out, err) = ab(&env, &env.scratch, &["claim", "--new", "research rate limits", "--json"], &[("KANBAN_SESSION", "claude:s3")]);
     assert_eq!(code, 0, "{err}");
     let v: Value = serde_json::from_str(&out).unwrap();
     assert_eq!(v["task"], "KAN-1");
@@ -200,8 +200,8 @@ fn errors_are_clear() {
 #[test]
 fn user_can_target_task_directly() {
     let env = setup();
-    ab_json(&env, &env.repo, &["new", "手動任務"]);
-    let v = ab_json(&env, &env.repo, &["note", "--task", "KAN-1", "從終端機加的"]);
+    ab_json(&env, &env.repo, &["new", "manual task"]);
+    let v = ab_json(&env, &env.repo, &["note", "--task", "KAN-1", "added from the terminal"]);
     assert_eq!(v["ok"], true);
     assert!(v["session"].is_null());
     ab_json(&env, &env.repo, &["done", "--task", "KAN-1"]);
