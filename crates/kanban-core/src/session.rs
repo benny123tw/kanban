@@ -123,11 +123,22 @@ pub fn apply(s: &mut Session, ev: &Event) {
             }
         }
         Kind::Prompt => {
+            // Stop is not final (✅ M0): a background subagent or task keeps going and later reports back with a
+            // synthetic prompt, so any prompt returns the session to working. A session that only ever got
+            // SessionEnd (resumed) comes back to life the same way.
+            s.ended = false;
+            s.end_reason = None;
             s.raw_state = SessionState::Working;
             s.interrupted = false;
             s.blocked_reason = None;
             s.last_error = None;
-            if let Some(p) = ev.detail.prompt.as_ref().filter(|p| !p.trim().is_empty()) {
+            // Synthetic prompts are not the user's intent
+            if let Some(p) = ev
+                .detail
+                .prompt
+                .as_ref()
+                .filter(|p| !p.trim().is_empty() && !is_synthetic_prompt(p))
+            {
                 if s.first_prompt.is_none() {
                     s.first_prompt = Some(p.clone());
                 }
@@ -135,15 +146,21 @@ pub fn apply(s: &mut Session, ev: &Event) {
             }
         }
         Kind::Blocked => {
+            s.ended = false;
+            s.end_reason = None;
             s.raw_state = SessionState::NeedsInput;
             s.blocked_reason = Some(blocked_reason(ev));
         }
         Kind::ToolDone => {
             // 💡 Only working / needs_input are affected by tool_done; idle is left unchanged,
             // because an async hook may arrive late (✅ Codex docs: background hooks may finish out of order).
+            // Exception: a tool event from a subagent (carries `agent_id`) means work continues after the
+            // main turn's Stop (✅ M0), and a brand-new session whose first event is a tool event is mid-turn.
             if s.raw_state == SessionState::NeedsInput {
                 s.raw_state = SessionState::Working;
                 s.blocked_reason = None;
+            } else if s.raw_state == SessionState::Idle && (subagent_activity(ev) || first_event_mid_turn(s, ev)) {
+                s.raw_state = SessionState::Working;
             }
         }
         Kind::TurnEnd => {
@@ -165,12 +182,6 @@ pub fn apply(s: &mut Session, ev: &Event) {
             s.blocked_reason = None;
             s.interrupted = true;
         }
-        Kind::IdleHint => {
-            // Claude idle_prompt ~60s after a reply: if still working, a Stop was missed.
-            if s.raw_state == SessionState::Working {
-                s.raw_state = SessionState::Idle;
-            }
-        }
         Kind::SessionEnd => {
             if !s.ended {
                 s.state_before_end = Some(s.raw_state);
@@ -178,8 +189,34 @@ pub fn apply(s: &mut Session, ev: &Event) {
             s.ended = true;
             s.end_reason = ev.detail.reason.clone();
         }
-        Kind::Ignored => {}
+        Kind::Ignored => {
+            // PreToolUse and friends: unknown or uninteresting, but they still prove the agent is active
+            if s.raw_state == SessionState::Idle && (subagent_activity(ev) || first_event_mid_turn(s, ev)) {
+                s.raw_state = SessionState::Working;
+            }
+        }
     }
+}
+
+/// A tool event emitted by a subagent (extra `agent_id` field, ✅ M0). Subagents share the parent `session_id`, so
+/// this is activity of the same session, never a separate one.
+fn subagent_activity(ev: &Event) -> bool {
+    !is_blank(ev.detail.agent_id.as_deref())
+}
+
+fn is_blank(v: Option<&str>) -> bool {
+    v.map(|x| x.trim().is_empty()).unwrap_or(true)
+}
+
+/// Codex often emits no `SessionStart` (✅ M0), so the first event we see for a session can be a tool event.
+fn first_event_mid_turn(s: &Session, ev: &Event) -> bool {
+    s.event_count == 1 && matches!(ev.event.as_str(), "PreToolUse" | "PostToolUse" | "PostToolUseFailure")
+}
+
+/// Claude injects `<task-notification>` / `<agent-message …>` prompts when a background task or subagent reports back.
+fn is_synthetic_prompt(p: &str) -> bool {
+    let t = p.trim_start();
+    t.starts_with("<task-notification") || t.starts_with("<agent-message")
 }
 
 fn blocked_reason(ev: &Event) -> String {

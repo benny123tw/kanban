@@ -268,6 +268,97 @@ fn late_async_tool_done_does_not_reopen_idle_turn() {
     assert_eq!(one(&after).raw_state, SessionState::Idle);
 }
 
+// ───────────── M0: sessions without SessionStart, Stop is not final, subagents ─────────────
+
+#[test]
+fn stop_is_not_final_for_subagent_activity_and_synthetic_prompts() {
+    let ev = load_fixture("claude_subagent.jsonl", None);
+    let at = |n: usize| {
+        let s = one(&ev[..n]);
+        (s.raw_state, s.first_prompt.clone(), s.last_prompt.clone())
+    };
+    let intent = Some("Survey the module layout in the background".to_string());
+    assert_eq!(at(3).0, SessionState::Idle, "Stop → idle");
+    // Subagent tool events carry agent_id and share the parent session_id: they revive the session
+    assert_eq!(at(4).0, SessionState::Working, "subagent PreToolUse after Stop");
+    assert_eq!(at(6).0, SessionState::Working, "SubagentHandback tool event");
+    // SubagentStop is unknown to us: ignored, and it neither creates a session nor changes the state
+    assert_eq!(at(7).0, SessionState::Working);
+    // The synthetic prompt keeps it working and never replaces the user's intent
+    let (st, first, last) = at(8);
+    assert_eq!((st, first.clone(), last.clone()), (SessionState::Working, intent.clone(), intent.clone()));
+    // The final Stop settles it
+    let s = one(&ev);
+    assert_eq!(s.raw_state, SessionState::Idle);
+    assert_eq!(s.next_step.as_deref(), Some("done"));
+    assert_eq!(fold_sessions(&ev).len(), 1, "no separate session for the subagent");
+}
+
+#[test]
+fn plain_tool_done_after_stop_still_does_not_reopen_the_turn() {
+    // Only subagent events (agent_id) revive an idle session; an ordinary late async PostToolUse does not
+    let ev = load_fixture("claude_subagent.jsonl", None);
+    let mut events = ev[..3].to_vec();
+    let mut late = ev[4].clone();
+    late.detail.agent_id = None;
+    late.ts_ms = ev[2].ts_ms + 100;
+    events.push(late);
+    assert_eq!(one(&events).raw_state, SessionState::Idle);
+}
+
+#[test]
+fn any_event_can_create_a_session() {
+    let sid = "019ae000-0000-7000-8000-000000000002";
+    let mk = |name: &str, ts: u64| ev_at("codex", sid, "/work/api", name, T0 + ts);
+    // A tool event first (Codex without SessionStart): mid-turn → working
+    assert_eq!(one(&[mk("PreToolUse", 0)]).raw_state, SessionState::Working);
+    assert_eq!(one(&[mk("PostToolUse", 0)]).raw_state, SessionState::Working);
+    // PermissionRequest first → needs_input
+    assert_eq!(one(&[blocked("codex", sid, "/work/api", T0)]).raw_state, SessionState::NeedsInput);
+    // Stop or Interrupt first → idle
+    assert_eq!(one(&[mk("Stop", 0)]).raw_state, SessionState::Idle);
+    assert_eq!(one(&[mk("Interrupt", 0)]).raw_state, SessionState::Idle);
+    // A resumed Codex session may emit only SessionEnd: it still shows up, ended, nothing unfinished
+    let only_end = one(&[mk("SessionEnd", 0)]);
+    assert!(only_end.ended);
+    assert_eq!(
+        effective_state(&only_end, T0 + 1000, &StateConfig::default(), &|_| false),
+        SessionState::Completed
+    );
+    // …and a prompt later brings the same session back (no SessionStart needed)
+    let back = one(&[mk("SessionEnd", 0), mk("UserPromptSubmit", 5_000)]);
+    assert!(!back.ended);
+    assert_eq!(back.raw_state, SessionState::Working);
+    // Unknown events with a known session id are folded into it, never into a new session
+    assert_eq!(fold_sessions(&[mk("UserPromptSubmit", 0), mk("SomethingNew", 1000)]).len(), 1);
+}
+
+#[test]
+fn post_tool_use_failure_from_a_deny_rule_keeps_working() {
+    // Claude: a settings deny rule gives PreToolUse then PostToolUseFailure, with no PermissionRequest and no dialog
+    let ev = load_fixture("claude_denied_by_rule.jsonl", None);
+    assert!(ev.iter().all(|e| e.event != "PermissionRequest"));
+    let s = one(&ev);
+    assert_eq!(s.raw_state, SessionState::Working);
+    assert_eq!(s.blocked_reason, None);
+    assert_eq!(effective_state(&s, s.last_event_ms + 1000, &StateConfig::default(), &|_| false), SessionState::Working);
+}
+
+#[test]
+fn unknown_fields_are_ignored_and_agent_id_is_kept() {
+    let payload = serde_json::json!({
+        "session_id": "c9", "cwd": "/w", "hook_event_name": "PostToolUse", "tool_name": "SubagentHandback",
+        "agent_id": "agent-1", "agent_type": "x", "brand_new_field": {"nested": [1, 2, 3]}
+    });
+    let ev = normalize("claude", &payload, T0, EnvInfo::default(), &NormalizeOptions::default()).unwrap();
+    assert_eq!(ev.detail.agent_id.as_deref(), Some("agent-1"));
+    assert_eq!(ev.session_key(), "claude:c9");
+    // And it survives a round trip through the log line
+    let line = to_line(&ev);
+    let back: Event = serde_json::from_str(line.trim()).unwrap();
+    assert_eq!(back, ev);
+}
+
 // ───────────── reading: skip bad lines ─────────────
 
 #[test]
@@ -553,7 +644,8 @@ fn claude_notification_alone_triggers_needs_input() {
     assert_eq!(s.raw_state, SessionState::NeedsInput);
     let r = s.blocked_reason.clone().unwrap_or_default();
     assert!(r.starts_with("permission_prompt"), "{r}");
-    // idle_prompt turns a working session that missed Stop into idle
+    // Notification(idle_prompt) was never seen in M0, so nothing depends on it: a working session stays working
     let events = vec![ev[1].clone(), ev[7].clone()];
-    assert_eq!(one(&events).raw_state, SessionState::Idle);
+    assert_eq!(ev[7].detail.notification_type.as_deref(), Some("idle_prompt"));
+    assert_eq!(one(&events).raw_state, SessionState::Working);
 }

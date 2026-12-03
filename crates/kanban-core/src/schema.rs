@@ -75,6 +75,9 @@ pub struct Detail {
     pub model: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub session_title: Option<String>,
+    /// Present on tool events that come from a subagent (✅ M0: they share the parent `session_id`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub agent_id: Option<String>,
 }
 
 /// Terminal environment seen by the hook process (⚠️ unverified that hook children inherit it).
@@ -118,8 +121,6 @@ pub enum Kind {
     TurnEnd,
     TurnError,
     Interrupted,
-    /// Claude `Notification` with `idle_prompt`
-    IdleHint,
     SessionEnd,
     /// Unknown or uninteresting event: kept in the log, ignored by fold
     Ignored,
@@ -152,7 +153,8 @@ impl Event {
             "PermissionRequest" | "Elicitation" => Kind::Blocked,
             "Notification" => match self.detail.notification_type.as_deref() {
                 Some(t) if BLOCKING_NOTIFICATIONS.contains(&t) => Kind::Blocked,
-                Some("idle_prompt") => Kind::IdleHint,
+                // `idle_prompt` was never observed in M0 (not after ~4 minutes idle): nothing may depend on it.
+                Some("idle_prompt") => Kind::Ignored,
                 _ => Kind::Ignored,
             },
             "PostToolUse" | "PostToolUseFailure" => Kind::ToolDone,
@@ -257,6 +259,7 @@ pub fn normalize(
             permission_mode: short(p, "permission_mode"),
             model: short(p, "model"),
             session_title: if text { short(p, "session_title") } else { None },
+            agent_id: short(p, "agent_id"),
         },
         env,
     };
@@ -347,7 +350,7 @@ mod tests {
             ..Default::default()
         };
         assert_eq!(mk("Notification", Some("permission_prompt")).kind(), Kind::Blocked);
-        assert_eq!(mk("Notification", Some("idle_prompt")).kind(), Kind::IdleHint);
+        assert_eq!(mk("Notification", Some("idle_prompt")).kind(), Kind::Ignored, "not relied on (M0)");
         assert_eq!(mk("Notification", Some("auth_success")).kind(), Kind::Ignored);
         assert_eq!(mk("PermissionRequest", None).kind(), Kind::Blocked);
         assert_eq!(mk("Interrupt", None).kind(), Kind::Interrupted);
