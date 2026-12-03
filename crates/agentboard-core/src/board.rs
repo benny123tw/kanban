@@ -142,7 +142,7 @@ impl BoardSnapshot {
                     kind: NotificationKind::TaskBlocked,
                     task_id: t.id.clone(),
                     session_key: None,
-                    title: format!("{} 卡住了", t.id),
+                    title: format!("{} is blocked", t.id),
                     body: t.blocked_reason.clone().unwrap_or_else(|| t.title.clone()),
                 });
             }
@@ -152,7 +152,7 @@ impl BoardSnapshot {
                     kind: NotificationKind::SessionNeedsInput,
                     task_id: t.id.clone(),
                     session_key: Some(s.key.clone()),
-                    title: format!("{} 需要你（{}）", s.agent, t.id),
+                    title: format!("{} needs you ({})", s.agent, t.id),
                     body: s.blocked_reason.clone().unwrap_or_else(|| t.title.clone()),
                 });
             }
@@ -181,7 +181,7 @@ fn session_title(s: &Session) -> String {
         .file_name()
         .map(|n| n.to_string_lossy().to_string())
         .unwrap_or_default();
-    if base.is_empty() { "（無標題）".into() } else { format!("（{base}）") }
+    if base.is_empty() { "(untitled)".into() } else { format!("({base})") }
 }
 
 /// Build the snapshot.

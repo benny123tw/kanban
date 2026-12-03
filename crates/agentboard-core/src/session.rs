@@ -337,7 +337,8 @@ mod tests {
 
     #[test]
     fn next_step_parsing() {
-        assert_eq!(parse_next_step("做完了\nNEXT: 寫測試"), Some("寫測試".into()));
+        assert_eq!(parse_next_step("All done.\nNEXT: write tests"), Some("write tests".into()));
+        // The Chinese marker (with a full-width colon) is supported on purpose
         assert_eq!(parse_next_step("下一步：部署到 staging"), Some("部署到 staging".into()));
         assert_eq!(parse_next_step("**NEXT:** done"), Some("done".into()));
         assert_eq!(parse_next_step("no marker"), None);

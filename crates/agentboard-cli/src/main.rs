@@ -13,28 +13,28 @@ use serde_json::json;
 use std::process::ExitCode;
 
 const HELP: &str = "\
-agentboard — AgentBoard CLI（agent 優先的看板）
+agentboard — AgentBoard CLI (an agent-first kanban board)
 
-用法：
-  agentboard list [--all]               列出任務與底下的 session（--all 含已完成與未指派明細）
-  agentboard show <任務>                任務詳情與活動紀錄
-  agentboard new <標題> [--here]        開新任務（--here：綁定目前 git branch）
-  agentboard claim <任務>               目前 session 認領任務
-  agentboard claim --new <標題>         開新任務並認領
-  agentboard release                    取消目前 session 的認領
-  agentboard note <文字>                在目前任務加註記
-  agentboard block <理由>               標記任務卡住（會通知）
-  agentboard unblock                    解除卡住
-  agentboard done                       標記任務完成
-  agentboard reopen <任務>              重新打開任務
-  agentboard whoami                     顯示解析到的 session 與任務
+Usage:
+  agentboard list [--all]               List tasks and their sessions (--all includes done tasks and unassigned details)
+  agentboard show <task>                Show task details and activity
+  agentboard new <title> [--here]       Create a task (--here: bind it to the current git branch)
+  agentboard claim <task>               Claim a task for the current session
+  agentboard claim --new <title>        Create a task and claim it
+  agentboard release                    Release the current session's claim
+  agentboard note <text>                Add a note to the current task
+  agentboard block <reason>             Mark the task as blocked (sends a notification)
+  agentboard unblock                    Clear the blocked state
+  agentboard done                       Mark the task as done
+  agentboard reopen <task>              Reopen a task
+  agentboard whoami                     Show the resolved session and task
 
-共通選項：
-  --json               輸出 JSON（給 agent 解析）
-  --session <agent:id> 指定 session（否則看 AGENTBOARD_SESSION，再看 cwd）
-  --task <任務>        note／block／unblock／done 直接指定任務（不用 session）
+Common options:
+  --json               Output JSON (for agents to parse)
+  --session <agent:id> Pick the session (otherwise AGENTBOARD_SESSION, then cwd)
+  --task <task>        Target a task directly for note/block/unblock/done (no session needed)
 
-資料目錄：$AGENTBOARD_HOME，未設時用平台預設。
+Data dir: $AGENTBOARD_HOME, or the platform default if unset.
 ";
 
 struct Args {
@@ -71,11 +71,11 @@ fn parse_args(argv: Vec<String>) -> Result<Args, String> {
             "--json" => a.json = true,
             "--all" | "-a" => a.all = true,
             "--here" => a.here = true,
-            "--new" => a.new_title = Some(it.next().ok_or("--new 需要標題")?),
-            "--session" => a.session = Some(it.next().ok_or("--session 需要值")?),
-            "--task" => a.task = Some(it.next().ok_or("--task 需要值")?),
+            "--new" => a.new_title = Some(it.next().ok_or("--new requires a title")?),
+            "--session" => a.session = Some(it.next().ok_or("--session requires a value")?),
+            "--task" => a.task = Some(it.next().ok_or("--task requires a value")?),
             "-h" | "--help" => a.cmd = "help".into(),
-            s if s.starts_with("--") => return Err(format!("不認得的選項 {s}")),
+            s if s.starts_with("--") => return Err(format!("unknown option {s}")),
             _ if a.cmd.is_empty() => a.cmd = x,
             _ => a.rest.push(x),
         }
@@ -101,7 +101,7 @@ fn main() -> ExitCode {
             if json {
                 println!("{}", json!({"ok": false, "error": e.to_string()}));
             } else {
-                eprintln!("agentboard：{e}");
+                eprintln!("agentboard: {e}");
             }
             ExitCode::from(1)
         }
@@ -155,56 +155,56 @@ fn run(a: Args) -> Result<(), BoardError> {
         "done" => cmd_task_op(&ctx, &a, TaskOpKind::Done),
         "reopen" => cmd_reopen(&ctx, &a),
         "whoami" => cmd_whoami(&ctx, &a),
-        other => Err(BoardError::Invalid(format!("不認得的指令「{other}」，請看 agentboard --help"))),
+        other => Err(BoardError::Invalid(format!("unknown command '{other}'; see agentboard --help"))),
     }
 }
 
 fn text_arg(a: &Args, what: &str) -> Result<String, BoardError> {
     let t = a.rest.join(" ");
     if t.trim().is_empty() {
-        Err(BoardError::Invalid(format!("需要{what}")))
+        Err(BoardError::Invalid(format!("missing {what}")))
     } else {
         Ok(t)
     }
 }
 
-// ───────────── list／show ─────────────
+// ───────────── list / show ─────────────
 
 fn ago(now: u64, then: u64) -> String {
     let s = now.saturating_sub(then) / 1000;
     match s {
-        0..=59 => "剛剛".into(),
-        60..=3599 => format!("{} 分鐘前", s / 60),
-        3600..=86_399 => format!("{} 小時前", s / 3600),
-        _ => format!("{} 天前", s / 86_400),
+        0..=59 => "just now".into(),
+        60..=3599 => format!("{}m ago", s / 60),
+        3600..=86_399 => format!("{}h ago", s / 3600),
+        _ => format!("{}d ago", s / 86_400),
     }
 }
 
 fn rollup_label(r: TaskRollup) -> &'static str {
     match r {
-        TaskRollup::NeedsYou => "⏳ 等你",
-        TaskRollup::Blocked => "⛔ 卡住",
-        TaskRollup::Working => "▶ 進行中",
-        TaskRollup::Stale => "💤 沒動靜",
-        TaskRollup::Idle => "⏸ 等下一步",
-        TaskRollup::Open => "○ 未開始",
-        TaskRollup::Done => "✓ 完成",
+        TaskRollup::NeedsYou => "⏳ needs you",
+        TaskRollup::Blocked => "⛔ blocked",
+        TaskRollup::Working => "▶ working",
+        TaskRollup::Stale => "💤 stale",
+        TaskRollup::Idle => "⏸ idle",
+        TaskRollup::Open => "○ open",
+        TaskRollup::Done => "✓ done",
     }
 }
 
 fn state_label(s: SessionState) -> &'static str {
     match s {
-        SessionState::Working => "進行中",
-        SessionState::NeedsInput => "等你",
-        SessionState::Idle => "等下一輪",
-        SessionState::Completed => "已結束",
-        SessionState::Stale => "沒動靜",
+        SessionState::Working => "working",
+        SessionState::NeedsInput => "needs you",
+        SessionState::Idle => "idle",
+        SessionState::Completed => "ended",
+        SessionState::Stale => "stale",
     }
 }
 
 fn session_line(now: u64, s: &SessionView) -> String {
     let mut line = format!(
-        "{:<6} {:<6} {:<20} {}  · {}",
+        "{:<6} {:<10} {:<20} {}  · {}",
         s.agent,
         state_label(s.state),
         s.branch.as_deref().unwrap_or("-"),
@@ -215,7 +215,7 @@ fn session_line(now: u64, s: &SessionView) -> String {
         line.push_str(&format!("\n           ↳ {r}"));
     }
     if let Some(n) = &s.next_step {
-        line.push_str(&format!("\n           ↳ 下一步：{n}"));
+        line.push_str(&format!("\n           ↳ next: {n}"));
     }
     line
 }
@@ -240,10 +240,10 @@ fn cmd_list(ctx: &Ctx, a: &Args) -> Result<(), BoardError> {
     let open: Vec<&TaskView> = snap.tasks.iter().filter(|t| t.status != TaskStatus::Done).collect();
     let done: Vec<&TaskView> = snap.tasks.iter().filter(|t| t.status == TaskStatus::Done).collect();
     if open.is_empty() {
-        println!("（沒有進行中的任務。用 agentboard new \"標題\" 開一個）");
+        println!("(no open tasks; create one with agentboard new \"title\")");
     }
     let print_task = |t: &TaskView| {
-        println!("{:<7} {:<10} {}  · {}", t.id, rollup_label(t.rollup), t.title, ago(snap.now_ms, t.updated_ms));
+        println!("{:<7} {:<12} {}  · {}", t.id, rollup_label(t.rollup), t.title, ago(snap.now_ms, t.updated_ms));
         if let Some(r) = &t.blocked_reason {
             println!("        ⛔ {r}");
         }
@@ -259,48 +259,48 @@ fn cmd_list(ctx: &Ctx, a: &Args) -> Result<(), BoardError> {
             print_task(t);
         }
     } else if !done.is_empty() {
-        println!("已完成：{} 個任務（--all 顯示）", done.len());
+        println!("done: {} task(s) (--all to show)", done.len());
     }
     if !snap.unassigned.is_empty() {
         if a.all {
-            println!("未指派（{}，不會通知）：", snap.unassigned.len());
+            println!("unassigned ({}, no notifications):", snap.unassigned.len());
             for s in &snap.unassigned {
                 println!("        · {}  {}", session_line(snap.now_ms, s), s.key);
             }
         } else {
             let live = snap.unassigned.iter().filter(|s| !s.ended).count();
-            println!("▸ 未指派：{} 個 session（{} 個還開著；--all 展開）", snap.unassigned.len(), live);
+            println!("▸ unassigned: {} session(s) ({} still open; --all to expand)", snap.unassigned.len(), live);
         }
     }
     if snap.bad_event_lines + snap.bad_task_lines > 0 {
-        println!("（略過壞行：events {}、tasks {}）", snap.bad_event_lines, snap.bad_task_lines);
+        println!("(skipped bad lines: events {}, tasks {})", snap.bad_event_lines, snap.bad_task_lines);
     }
     Ok(())
 }
 
 fn cmd_show(ctx: &Ctx, a: &Args) -> Result<(), BoardError> {
-    let id = a.rest.first().cloned().or_else(|| a.task.clone()).ok_or_else(|| BoardError::Invalid("需要任務 id".into()))?;
+    let id = a.rest.first().cloned().or_else(|| a.task.clone()).ok_or_else(|| BoardError::Invalid("missing task id".into()))?;
     let snap = ctx.snapshot()?;
-    let t = snap.task(&id).ok_or_else(|| BoardError::NotFound(format!("任務 {id}")))?;
+    let t = snap.task(&id).ok_or_else(|| BoardError::NotFound(format!("task {id}")))?;
     if a.json {
         println!("{}", serde_json::to_string_pretty(&json!({"ok": true, "task": t})).unwrap_or_default());
         return Ok(());
     }
     println!("{}  {}  [{}]", t.id, t.title, rollup_label(t.rollup));
     for b in &t.bindings {
-        println!("  綁定 branch：{}（{}）", b.branch, b.repo_id);
+        println!("  bound branch: {} ({})", b.branch, b.repo_id);
     }
     if let Some(r) = &t.blocked_reason {
-        println!("  卡住：{r}");
+        println!("  blocked: {r}");
     }
-    println!("  session：");
+    println!("  sessions:");
     for s in &t.sessions {
         println!("    {}", session_line(snap.now_ms, s));
         if let Some(c) = &s.resume_command {
             println!("           ↳ {c}");
         }
     }
-    println!("  活動：");
+    println!("  activity:");
     for n in &t.activity {
         let op = serde_json::to_value(n.op).ok().and_then(|v| v.as_str().map(String::from)).unwrap_or_default();
         println!(
@@ -308,7 +308,7 @@ fn cmd_show(ctx: &Ctx, a: &Args) -> Result<(), BoardError> {
             ago(snap.now_ms, n.ts_ms),
             op,
             n.text.as_deref().unwrap_or(""),
-            n.session.as_ref().map(|s| format!("  （{s}）")).unwrap_or_default()
+            n.session.as_ref().map(|s| format!("  ({s})")).unwrap_or_default()
         );
     }
     Ok(())
@@ -317,16 +317,16 @@ fn cmd_show(ctx: &Ctx, a: &Args) -> Result<(), BoardError> {
 // ───────────── write commands ─────────────
 
 fn cmd_new(ctx: &Ctx, a: &Args) -> Result<(), BoardError> {
-    let title = text_arg(a, "任務標題")?;
+    let title = text_arg(a, "task title")?;
     let g = if a.here { ctx.git.resolve(&ctx.cwd) } else { None };
     if a.here && g.as_ref().and_then(|g| g.branch.as_ref()).is_none() {
-        return Err(BoardError::Invalid("--here 需要在 git branch 上執行".into()));
+        return Err(BoardError::Invalid("--here must be run on a git branch".into()));
     }
     let id = ctx.board.create_task(&title, "user", g.as_ref(), ctx.now)?;
     if a.json {
         println!("{}", json!({"ok": true, "task": id, "title": title}));
     } else {
-        println!("已建立 {id}：{title}");
+        println!("created {id}: {title}");
     }
     Ok(())
 }
@@ -335,7 +335,7 @@ fn cmd_claim(ctx: &Ctx, a: &Args) -> Result<(), BoardError> {
     let target = match (&a.new_title, a.rest.first()) {
         (Some(t), _) => ClaimTarget::New(t.clone()),
         (None, Some(id)) => ClaimTarget::Existing(id.clone()),
-        (None, None) => return Err(BoardError::Invalid("需要任務 id，或 --new \"標題\"".into())),
+        (None, None) => return Err(BoardError::Invalid("missing task id, or --new \"title\"".into())),
     };
     let snap = ctx.snapshot()?;
     let who = ctx.resolve(&snap, a.session.as_deref())?;
@@ -351,12 +351,12 @@ fn cmd_claim(ctx: &Ctx, a: &Args) -> Result<(), BoardError> {
     if a.json {
         println!("{}", json!({"ok": true, "task": id, "session": who.key, "branch": branch}));
     } else {
-        println!("{} 已認領 {id}", who.key);
+        println!("{} claimed {id}", who.key);
         match branch {
             Some(b) if !agentboard_core::git::is_default_branch(&b) => {
-                println!("（branch {b} 上之後的 session 會自動歸到 {id}）")
+                println!("(future sessions on branch {b} will be assigned to {id} automatically)")
             }
-            Some(b) => println!("（{b} 是預設分支，不自動綁定；其他 session 要各自 claim）"),
+            Some(b) => println!("({b} is a default branch and is not bound automatically; other sessions must claim on their own)"),
             None => {}
         }
     }
@@ -370,15 +370,15 @@ fn cmd_release(ctx: &Ctx, a: &Args) -> Result<(), BoardError> {
     if a.json {
         println!("{}", json!({"ok": true, "session": who.key}));
     } else {
-        println!("{} 已取消認領", who.key);
+        println!("{} released its claim", who.key);
     }
     Ok(())
 }
 
 fn cmd_task_op(ctx: &Ctx, a: &Args, kind: TaskOpKind) -> Result<(), BoardError> {
     let text = match kind {
-        TaskOpKind::Note => Some(text_arg(a, "註記內容")?),
-        TaskOpKind::Block => Some(text_arg(a, "卡住的理由")?),
+        TaskOpKind::Note => Some(text_arg(a, "note text")?),
+        TaskOpKind::Block => Some(text_arg(a, "block reason")?),
         _ => None,
     };
     let snap = ctx.snapshot()?;
@@ -393,7 +393,7 @@ fn cmd_task_op(ctx: &Ctx, a: &Args, kind: TaskOpKind) -> Result<(), BoardError> 
             let who = ctx.resolve(&snap, a.session.as_deref())?;
             let tid = who.view.as_ref().and_then(|v| v.task_id.clone()).ok_or_else(|| {
                 BoardError::NotFound(format!(
-                    "{} 還沒有任務。先 agentboard claim <任務> 或 claim --new \"標題\"",
+                    "{} has no task yet; run agentboard claim <task> or claim --new \"title\" first",
                     who.key
                 ))
             })?;
@@ -402,11 +402,11 @@ fn cmd_task_op(ctx: &Ctx, a: &Args, kind: TaskOpKind) -> Result<(), BoardError> 
     };
     let id = ctx.board.task_op(kind, &task_id, text.as_deref(), session_key.as_deref(), by, ctx.now)?;
     let verb = match kind {
-        TaskOpKind::Note => "已加註記",
-        TaskOpKind::Block => "已標記卡住",
-        TaskOpKind::Unblock => "已解除卡住",
-        TaskOpKind::Done => "已完成",
-        _ => "完成",
+        TaskOpKind::Note => "noted",
+        TaskOpKind::Block => "marked blocked",
+        TaskOpKind::Unblock => "unblocked",
+        TaskOpKind::Done => "marked done",
+        _ => "updated",
     };
     if a.json {
         println!("{}", json!({"ok": true, "task": id, "op": kind, "session": session_key}));
@@ -417,12 +417,12 @@ fn cmd_task_op(ctx: &Ctx, a: &Args, kind: TaskOpKind) -> Result<(), BoardError> 
 }
 
 fn cmd_reopen(ctx: &Ctx, a: &Args) -> Result<(), BoardError> {
-    let id = a.rest.first().cloned().or_else(|| a.task.clone()).ok_or_else(|| BoardError::Invalid("需要任務 id".into()))?;
+    let id = a.rest.first().cloned().or_else(|| a.task.clone()).ok_or_else(|| BoardError::Invalid("missing task id".into()))?;
     let id = ctx.board.task_op(TaskOpKind::Reopen, &id, None, None, "user", ctx.now)?;
     if a.json {
         println!("{}", json!({"ok": true, "task": id}));
     } else {
-        println!("{id} 已重新打開");
+        println!("{id} reopened");
     }
     Ok(())
 }
@@ -443,10 +443,10 @@ fn cmd_whoami(ctx: &Ctx, a: &Args) -> Result<(), BoardError> {
                    "assignment": who.view.as_ref().map(|v| v.assignment)})
         );
     } else {
-        println!("session：{}（由 {via} 判斷）", who.key);
-        println!("任務：{}", task.as_deref().unwrap_or("（無，未指派）"));
+        println!("session: {} (resolved via {via})", who.key);
+        println!("task: {}", task.as_deref().unwrap_or("(none, unassigned)"));
         if who.view.is_none() {
-            println!("注意：事件紀錄裡還沒有這個 session（hook 可能沒裝）");
+            println!("note: this session is not in the event log yet (the hook may not be installed)");
         }
     }
     Ok(())
