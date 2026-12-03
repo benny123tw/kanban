@@ -72,23 +72,13 @@ fn run() {
     let opts = NormalizeOptions { store_text: !env_flag("KANBAN_NO_TEXT") };
     let Some(ev) = normalize(&agent, &payload, now_ms(), env, &opts) else { return };
 
+    // The only side effect. The shim does not export KANBAN_SESSION through CLAUDE_ENV_FILE: `kan` reads the agent's
+    // own CLAUDE_CODE_SESSION_ID, and an exported override would be inherited by an agent started from this shell
+    // and shadow that agent's own variable (DESIGN §4.1).
     let dir = paths::data_dir();
     if std::fs::create_dir_all(&dir).is_ok() {
         if let Ok(mut f) = kanban_core::task::open_append(&dir.join(paths::EVENTS_FILE)) {
             let _ = f.write_all(to_line(&ev).as_bytes()); // single write
-        }
-    }
-
-    // Claude: on SessionStart, append the session key to CLAUDE_ENV_FILE as an explicit `KANBAN_SESSION`
-    // override (✅ M0: CLAUDE_ENV_FILE is set on SessionStart only). Not required any more: the agent shell already
-    // has CLAUDE_CODE_SESSION_ID, which `kan` reads. An async hook may be too late; keep SessionStart synchronous.
-    if ev.event == "SessionStart" && ev.agent == "claude" && !ev.session_id.is_empty() {
-        if let Some(p) = std::env::var_os("CLAUDE_ENV_FILE").filter(|p| !p.is_empty()) {
-            if ev.session_id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_') {
-                if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(p) {
-                    let _ = writeln!(f, "export KANBAN_SESSION=claude:{}", ev.session_id);
-                }
-            }
         }
     }
 }
