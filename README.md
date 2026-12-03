@@ -60,9 +60,9 @@ kan whoami                  which session, which task
 Common flags: --json, --session <agent:id>, --task <task>
 ```
 
-"Which session am I" is resolved in this order: `--session` → `KANBAN_SESSION` → the agent's own variable (`CLAUDE_CODE_SESSION_ID` for Claude Code, `CODEX_SESSION_ID` for Codex; both set by the agents in the shell they run commands in, ✅ verified in M0) → the only active session in the cwd worktree. If none or more than one, the CLI errors and lists candidates. `kan whoami` says which source was used (the `via` field with `--json`).
+"Which session am I" is resolved in this order: `--session` → `KANBAN_SESSION` → the agent's own variable (`CLAUDE_CODE_SESSION_ID` for Claude Code, `CODEX_SESSION_ID` for Codex; both set by the agents in the shell they run commands in, ✅ verified in M0) → the only active session in the cwd worktree. If none or more than one, the CLI errors and lists candidates. `kan whoami` says which source was used (the `via` field with `--json`). `KANBAN_SESSION` is only an override you set yourself; the hook shim no longer exports it. If **both** agent variables are set (one agent started inside the other's shell), the CLI refuses to guess and asks for `--session`.
 
-A Claude `/clear` starts a new session id; the new session inherits the explicit claim of the one it replaced (same agent, same worktree).
+A Claude `/clear` starts a new session id; the new session inherits the claim the old one held at the moment of the `/clear` (same agent, same worktree, new session started at most 60 seconds after the old one ended). Each old session hands off to at most one new one; if two sessions in one worktree clear at about the same time and the pairing is ambiguous, nothing is inherited and you `kan claim` again. Releasing, reclaiming or resuming the old session later does not change the new one, and the new session's own `claim` / `release` always wins.
 
 Assignment: explicit claim → the session's (repo, branch) matches a task binding (`main` is the only default branch and is never bound) → unassigned. **Unassigned sessions never notify.**
 
