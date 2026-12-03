@@ -2,7 +2,7 @@
 
 An agent-first task tracker for one person, whose purpose is to retain activity and context across Claude Code and Codex work. **Agents write** through the `kan` CLI (`claim`, `note`, `block`, `done`); **you read** through a macOS menu-bar + window desktop app (board, per-task timeline, "needs you", unassigned list, resume-context view; planned for M2, not built yet). Formerly "AgentBoard". Design: `docs/DESIGN.md`.
 
-> Status: built and tested on a Linux box against **synthetic data** only. **Not built on macOS, and never wired to a real Claude Code or Codex session.** Start with `m0/`.
+> Status: the Rust binaries are built and tested on a Linux box against synthetic data shaped like the **real hook events observed in M0** (Claude Code 2.1.335, codex-cli 0.173.0, macOS 26.5.1). The Rust shim and CLI have **not been built on macOS or installed into a real agent** yet; the M0 shell shim in `m0/` is what ran on the Mac.
 
 ## Contents
 
@@ -60,7 +60,9 @@ kan whoami                  which session, which task
 Common flags: --json, --session <agent:id>, --task <task>
 ```
 
-"Which session am I" is resolved in this order: `--session` → `KANBAN_SESSION` (Claude: the shim sets this via `CLAUDE_ENV_FILE`, ⚠️ unverified) → the only active session in the cwd worktree. If none or more than one, the CLI errors and lists candidates.
+"Which session am I" is resolved in this order: `--session` → `KANBAN_SESSION` → the agent's own variable (`CLAUDE_CODE_SESSION_ID` for Claude Code, `CODEX_SESSION_ID` for Codex; both set by the agents in the shell they run commands in, ✅ verified in M0) → the only active session in the cwd worktree. If none or more than one, the CLI errors and lists candidates. `kan whoami` says which source was used (the `via` field with `--json`).
+
+A Claude `/clear` starts a new session id; the new session inherits the explicit claim of the one it replaced (same agent, same worktree).
 
 Assignment: explicit claim → the session's (repo, branch) matches a task binding (`main` is the only default branch and is never bound) → unassigned. **Unassigned sessions never notify.**
 
@@ -105,4 +107,5 @@ KAN-1 marked done
 - File watching is a polling `Tailer` only; FSEvents / `notify` waits for M2.
 - Log rotation is not implemented (the reader already accepts `events.1.jsonl`).
 - No `doctor`, UniFFI, or SwiftUI yet.
-- Real hook behaviour, the Claude transcript format, `CLAUDE_ENV_FILE`, and the Codex trust flow all have to be confirmed on a Mac during M0.
+- M0 was run on a Mac with real Claude Code and Codex CLI sessions (results: `docs/DESIGN.md` §14). Still unverified: the Claude and Codex **desktop apps** reading the same hook config, Esc during a running Claude tool, Ctrl-D / Ctrl-C exits, and macOS builds of the Rust binaries.
+- A Claude permission dialog that is denied (or dismissed with Esc) emits no event; the session returns to `idle` only through the transcript check, a few seconds later.

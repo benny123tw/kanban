@@ -79,9 +79,9 @@ fn run() {
         }
     }
 
-    // Claude: on SessionStart, append the session key to CLAUDE_ENV_FILE so later
-    // `kan` commands know which session they are (✅ docs: SessionStart hooks may write this file;
-    // ⚠️ unverified, and an async hook may be too late; the README recommends a synchronous SessionStart).
+    // Claude: on SessionStart, append the session key to CLAUDE_ENV_FILE as an explicit `KANBAN_SESSION`
+    // override (✅ M0: CLAUDE_ENV_FILE is set on SessionStart only). Not required any more: the agent shell already
+    // has CLAUDE_CODE_SESSION_ID, which `kan` reads. An async hook may be too late; keep SessionStart synchronous.
     if ev.event == "SessionStart" && ev.agent == "claude" && !ev.session_id.is_empty() {
         if let Some(p) = std::env::var_os("CLAUDE_ENV_FILE").filter(|p| !p.is_empty()) {
             if ev.session_id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_') {
