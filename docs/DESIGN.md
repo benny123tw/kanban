@@ -50,7 +50,7 @@ What was reviewed: the full Claude Code hooks docs, the Codex hooks docs, and th
 **Non-goals (v1):**
 
 - Do not start or drive the agent.
-- Do not change the agent's data (hooks are read-only; the only exception is Claude's `CLAUDE_ENV_FILE`, see §4.1).
+- Do not change the agent's data (hooks are read-only; the shim no longer writes Claude's `CLAUDE_ENV_FILE`, see §4.1).
 - No usage or cost tracking.
 - No multi-user, sync, server or web UI.
 - Do not write back to Jira / Gitea (M5 is a read-only mapping).
@@ -181,7 +181,7 @@ Scope is Claude Code and Codex only. Cursor and Grok Build findings are in Appen
 4. **Do not store sensitive content.** 🧪 Do not store `tool_input` (only the first 300 characters of `tool_input.description`, used as the `needs_input` reason). Store the first 200 characters of `prompt`, and the **last** 600 characters of `last_assistant_message` (to extract `NEXT:`). `KANBAN_NO_TEXT=1` drops even those.
 5. **No recursion.** 🧪 If `KANBAN_INTERNAL` is set, record nothing (the core must set this if it later calls an agent to summarize; see §6).
 6. **Overridable data dir.** 🧪 `KANBAN_HOME` wins; see §2.
-7. **Hand the session key to the CLI (Claude only).** 🧪 On `SessionStart`, if `CLAUDE_ENV_FILE` is set, the shim appends `export KANBAN_SESSION=claude:<session_id>` (ids with unusual characters are skipped, to avoid shell injection). This is the shim’s only side effect. ✅ **M0:** `CLAUDE_ENV_FILE` is present in the hook environment on `SessionStart` only. It is now just an explicit override: the agent shell already has `CLAUDE_CODE_SESSION_ID` (§7.6). ⚠️ We did not test that the exported `KANBAN_SESSION` reaches later commands; nothing depends on it. An async hook may be too late, so §4.4 makes `SessionStart` synchronous.
+7. **No side effects besides the log line.** 🧪 The first M1 slice appended `export KANBAN_SESSION=claude:<session_id>` to `CLAUDE_ENV_FILE` on `SessionStart`. That is **removed**: the agent shell already has `CLAUDE_CODE_SESSION_ID` (✅ **M0**, §7.6), and the exported variable was harmful, because an agent started from that shell inherited it and `KANBAN_SESSION` outranks the agent's own variable, so the child's `kan` commands silently targeted the parent. `KANBAN_SESSION` is now only an override you set yourself (🧪 the shim leaves `CLAUDE_ENV_FILE` untouched).
 8. **Speed.** 🧪 Linux release: median ~0.7ms per call, worst ~1.3ms (200 runs, including process startup). ⚠️ Not measured on macOS.
 9. Rust is better than shell: a shell plus `jq` forks several times per event, and the hook PATH may not include `jq`. M0 deliberately uses a shell (it records raw stdin; no `jq`). From M1 on, use Rust.
 
@@ -202,7 +202,7 @@ One written line (schema v1, 🧪 `kanban-core/src/schema.rs`):
 
 - Only the **raw event name** is stored. Normalizing to a kind (§5.1) happens at read time, so a fixed mapping table applies when an old log is replayed.
 - Every field has `serde(default)`; unknown fields are ignored. A `v` newer than we know is still parsed for known fields (🧪 tested).
-- `detail` currently has: `notification_type` `tool_name` `tool_description` `message` `prompt` `last_message` `reason` `source` `error` `permission_mode` `model` `session_title`.
+- `detail` currently has: `notification_type` `tool_name` `tool_description` `message` `prompt` `last_message` `reason` `source` `error` `permission_mode` `model` `session_title` `agent_id` `tool_use_id`.
 
 Build settings (size flags from the official Tauri docs, ✅ v2.tauri.app/concept/size; 💡 `panic = "abort"` was dropped, see §4.1 point 1):
 
@@ -219,11 +219,11 @@ strip = true
 - After cutting scope to Claude + Codex, the earlier worry that “Grok might also read Claude hooks and duplicate events” no longer applies.
 - ⚠️ Duplicates are still possible: the same command registered at both the user layer and the project layer (✅ Codex docs say it will run twice). 💡 Do not dedup yet; watch for this in M0. If it happens, dedup on `(agent, session_id, event, turn_id, 1-second ts bucket)`.
 - `env.tmux_pane`: ⚠️ unverified that hook child processes inherit the terminal environment (the M0 checklist looks at this).
-- `PostToolUse` is frequent. It is only used to clear `needs_input` and bump the last-activity time.
+- `PostToolUse` is frequent. It is only used to clear `needs_input` and bump the last-activity time. `PreToolUse` (optional, §4.4) only records the in-flight tool call, so an approval can be paired with its call (§5.3).
 
 ### 4.4 Claude Code config (`~/.claude/settings.json`, for M1)
 
-Format ✅ from the official hooks docs: event → matcher group → handler. `async:true` is only valid on `type:"command"` (✅). `SessionEnd` has a 1.5 second budget, so it is synchronous with `timeout: 2`. 💡 `SessionStart` is also synchronous with `timeout: 2`, so `CLAUDE_ENV_FILE` is written before the first command (the shim is ~1ms; sync is fine).
+Format ✅ from the official hooks docs: event → matcher group → handler. `async:true` is only valid on `type:"command"` (✅). `SessionEnd` has a 1.5 second budget, so it is synchronous with `timeout: 2`. 💡 `SessionStart` is also synchronous with `timeout: 2`, so a `/clear` start is stamped right after the `clear` end it continues (§5.5; the shim is ~1ms; sync is fine). 💡 `PreToolUse` is optional: with it, an approval is paired with its own tool call, so a parallel call finishing does not clear `needs_input` (§5.3); without it, any completion clears it.
 
 ```json
 {
@@ -231,6 +231,7 @@ Format ✅ from the official hooks docs: event → matcher group → handler. `a
     "SessionStart":       [{ "hooks": [{ "type": "command", "timeout": 2, "command": "$HOME/.kanban/bin/kanban-hook --agent claude" }] }],
     "UserPromptSubmit":   [{ "hooks": [{ "type": "command", "async": true, "command": "$HOME/.kanban/bin/kanban-hook --agent claude" }] }],
     "PermissionRequest":  [{ "hooks": [{ "type": "command", "async": true, "command": "$HOME/.kanban/bin/kanban-hook --agent claude" }] }],
+    "PreToolUse":         [{ "hooks": [{ "type": "command", "async": true, "command": "$HOME/.kanban/bin/kanban-hook --agent claude" }] }],
     "PostToolUse":        [{ "hooks": [{ "type": "command", "async": true, "command": "$HOME/.kanban/bin/kanban-hook --agent claude" }] }],
     "PostToolUseFailure": [{ "hooks": [{ "type": "command", "async": true, "command": "$HOME/.kanban/bin/kanban-hook --agent claude" }] }],
     "Notification":       [{ "hooks": [{ "type": "command", "async": true, "command": "$HOME/.kanban/bin/kanban-hook --agent claude" }] }],
@@ -268,6 +269,7 @@ Format ✅ from the official docs. `Stop` must be synchronous (it requires JSON 
 - ✅ The first time, review and trust the hooks in the Codex CLI `/hooks` UI. After that, **do not change the hook definition string** (a change requires re-trust). The shim binary can be updated, because trust is a hash of the hook definition, not of the binary. ✅ **M0:** Codex hooks fire only after they are trusted in `/hooks`. ⚠️ Whether a changed definition needs re-trust, and whether changing only the binary does not, was not exercised.
 - ✅ Codex enables hooks by default (`[features].hooks`).
 - ✅ Async hooks may finish out of order. 🧪 The core sorts by `ts_ms` before folding, and a `PostToolUse` that arrives while idle does not pull the state back to working (§5.3).
+- 🧪 `PermissionRequest` is async here while `Interrupt` is sync, and the shim stamps `ts_ms` when it runs, so a delayed request can sort **after** the `Interrupt` of its own turn. The fold remembers the `turn_id`s that ended (`Stop`, `Interrupt`) and drops a `PermissionRequest` for one of them; a request for a new `turn_id` still opens `needs_input` (§5.3).
 - ⚠️ Codex also has a legacy top-level `notify` (an external command at end of turn). This design does not use it, to avoid two overlapping mechanisms.
 
 ---
@@ -287,16 +289,16 @@ Format ✅ from the official docs. `Stop` must be synchronous (it requires JSON 
 | (ignored) | Notification of type `idle_prompt` (✅ **M0:** never observed, not even after ~4 minutes idle; nothing depends on it) | — |
 | `session_end` | SessionEnd | SessionEnd |
 
-Unknown events stay in the log and are ignored by fold, without error (🧪 `PreCompact`, `SubagentStop`, `Notification(auth_success)`, etc. are ignored). Unknown extra fields are ignored too; `agent_id` (✅ **M0:** tool events from a Claude subagent carry it) is kept. Neither creates a separate session: subagents share the parent `session_id`.
+Unknown events stay in the log and are ignored by fold, without error (🧪 `PreCompact`, `SubagentStop`, `Notification(auth_success)`, etc. are ignored). Unknown extra fields are ignored too; `agent_id` (✅ **M0:** tool events from a Claude subagent carry it; so does `SubagentStop`, which still changes nothing) and `tool_use_id` are kept. Neither creates a separate session: subagents share the parent `session_id`.
 
-**Any event can create a session** (✅ **M0**): Codex fired `SessionStart` once in a whole run, and sessions that were only resumed, or opened and closed without a prompt, produced just `SessionEnd`. So the first event we see for a session id creates it, whatever it is; a tool event as the first event means the session is mid-turn (`working`). A later `UserPromptSubmit` or `PermissionRequest` revives a session whose only event was `SessionEnd`. 🧪 Nothing depends on `SessionStart`.
+**Any event can create a session** (✅ **M0**): Codex fired `SessionStart` once in a whole run, and sessions that were only resumed, or opened and closed without a prompt, produced just `SessionEnd`. So the first event we see for a session id creates it, whatever it is; a tool event as the first event means the session is mid-turn (`working`). A later `UserPromptSubmit` (or `SessionStart`) revives a session whose only event was `SessionEnd`; a `PermissionRequest` alone does **not**, because it is no evidence of a new lifecycle and may be a delayed async hook (🧪). The session **state** never depends on `SessionStart`; the one feature that does is `/clear` continuity (§5.5), which needs the `clear` start and end.
 
 ### 5.2 Session states
 
 | State | Meaning | Entered on |
 |---|---|---|
-| `working` | The agent is running | `prompt`; `tool_done` (only from needs_input) |
-| `needs_input` | **Blocked on you:** permission, question, or MCP form | `blocked` |
+| `working` | The agent is running | `prompt`; `tool_done` from needs_input (unless it is a different known tool call than the one waiting for approval); a tool event as the session's first event; a subagent tool event (`agent_id`) while idle |
+| `needs_input` | **Blocked on you:** permission, question, or MCP form | `blocked` (not for a Codex `turn_id` that already ended, and not on an ended session) |
 | `idle` | This turn ended, **waiting for your next prompt** | `session_start`, `turn_end`, `turn_error`, `interrupted`; derived: Claude transcript shows an interrupt (§5.3) |
 | `completed` | The session ended with nothing left unfinished | `session_end` and `!half_done` |
 | `stale` | working or needs_input with no events for too long; maybe interrupted or the process died | Derived, not an event |
@@ -337,10 +339,12 @@ pub fn half_done(s: &Session) -> bool { … }
 - ✅ **M0: Esc while Claude is thinking or before a tool** emits no `Stop` (as documented), so the 90-second transcript check above stays. ⚠️ Esc during a *running* Claude tool was not verified (Claude auto-backgrounded the test command).
 - 🧪 **Events are sorted by `ts_ms` before folding** (stable file order on ties), because an async hook may be written out of occurrence order.
 - 💡 **A plain `tool_done` while idle does not change state.** A late async `PostToolUse` will not pull a finished turn back to working.
-- ✅ **M0: `Stop` is not final.** A background Claude subagent keeps running after the main session emits `Stop`; its later events share the parent `session_id` (tool events carry an extra `agent_id`, one tool is named `SubagentHandback`), and a synthetic `UserPromptSubmit` (`<agent-message …>` / `<task-notification>`) reports back. A backgrounded Bash command gives an immediate `PostToolUse` and a `<task-notification>` prompt when it finishes. So: any `UserPromptSubmit` returns the session to `working`; a tool event **with `agent_id`** returns an idle session to `working`; a plain late `PostToolUse` without `agent_id` still does not. Synthetic prompts never overwrite the stored intent (🧪 tested).
-- ✅ **M0: `Notification(idle_prompt)` never appeared** (not after ~4 minutes idle). It is ignored; "waiting for a long time" is computed from timestamps (`last_event_ms`), never from that notification. The first design used it to rescue a missed `Stop`; that rescue is gone.
+- ✅ **M0: `Stop` is not final.** A background Claude subagent keeps running after the main session emits `Stop`; its later events share the parent `session_id` (tool events carry an extra `agent_id`, one tool is named `SubagentHandback`), and a synthetic `UserPromptSubmit` (`<agent-message …>` / `<task-notification>`) reports back. A backgrounded Bash command gives an immediate `PostToolUse` and a `<task-notification>` prompt when it finishes. So: any `UserPromptSubmit` returns the session to `working`; a **tool event** (`PreToolUse` / `PostToolUse` / `PostToolUseFailure`) **with `agent_id`** returns an idle session to `working`; `SubagentStop` (which also has `agent_id`) does not, and a plain late `PostToolUse` without `agent_id` does not either. Synthetic prompts never overwrite the stored intent (🧪 tested).
+- ✅ **M0: `Notification(idle_prompt)` never appeared** (not after ~4 minutes idle). It is ignored; "waiting for a long time" is computed from timestamps (`last_event_ms`), never from that notification. The first design used it to rescue a missed `Stop`; that rescue is gone. 🧪 If it does arrive it does **not** advance `last_event_ms` (it reports inactivity), so it cannot delay stale detection or restart the `needs_input` transcript check.
+- 🧪 **Late permission requests are dropped.** A `blocked` event for a Codex `turn_id` that already ended (`Stop`, `StopFailure`, `Interrupt`) is a delayed async hook (§4.5) and is ignored entirely, including for `last_event_ms`; a new `turn_id` still opens `needs_input`. A `blocked` event on an ended session is ignored too: a prompt or `SessionStart` must start a new lifecycle first.
+- 🧪 **Parallel tool calls** (✅ **M0**: `Pre` / `Post` events interleave). An approval is paired with a tool call: its own `tool_use_id` if it has one, otherwise the only in-flight `PreToolUse` with the same tool name (Claude's `PermissionRequest` has no `tool_use_id`; this needs the optional `PreToolUse` hook, §4.4). A `tool_done` with a **different** known `tool_use_id` leaves `needs_input` alone. With no identity on either side, or two in-flight calls of the same tool, any `tool_done` clears it, as before. Codex sends its `PermissionRequest` after the sandbox attempt's `PostToolUse`, so there is nothing in flight to pair with and the old rule applies.
 - 💡 **needs_input also becomes stale** (same as the first draft). Reason: pressing Esc on a permission dialog may emit no event, and without stale it would sit on “waiting on you” forever. Cost: a session that really is waiting on you also drops to “no activity” if you walk away for more than 10 minutes. Accepted by Benny for now (§13, decision 1); the transcript check above removes the common Claude cause.
-- **Leaving `needs_input`:** the next `tool_done`, `prompt`, `turn_end`, `turn_error`, or `interrupted`.
+- **Leaving `needs_input`:** the next `tool_done` (of the waiting call, when that is known), `prompt`, `turn_end`, `turn_error`, or `interrupted`.
 - `NEXT:` parsing: the last `NEXT:` / `Next:` / `下一步：` line, allowing Markdown bold and list markers (🧪).
 
 ### 5.4 Task layer (new, 🧪 `task.rs`)
@@ -381,7 +385,13 @@ Priority order:
    - ⚠️ Branch is the branch **at the moment the board is computed**, not the branch the session started on. If the session switches branch mid-flight, it moves with it.
 3. **Unassigned.** Everything else.
 
-**`/clear` continuity (✅ M0).** `/clear` ends the old Claude session with `SessionEnd` reason `clear` and starts a **new** `session_id` with `SessionStart` source `clear`. Without special handling the work would fall out from under its task. Rule (🧪 tested): a session whose `SessionStart` source is `clear` inherits the explicit claim of the most recent session that ended with reason `clear` in the **same worktree** (same directory if there is no git) and the **same agent**, if its end and the new start are within 60 seconds. Chains work (clear twice). It does not apply to `/exit` (`prompt_input_exit`), to `--resume` (source `resume`, **same** `session_id`, so nothing to inherit), to another agent, or to another worktree. An own claim, or an own `release`, on the new session wins over inheritance. Codex has no equivalent signal (its `SessionEnd` reason is always `other`).
+**`/clear` continuity (✅ M0).** `/clear` ends the old Claude session with `SessionEnd` reason `clear` and starts a **new** `session_id` with `SessionStart` source `clear`. Without special handling the work would fall out from under its task. Rule (🧪 tested, `board::clear_handoffs`):
+
+- **Pairing.** Each session keeps event-time records of its first `SessionStart` with source `clear` and of every `SessionEnd` with reason `clear` (time, cwd, tmux pane). A later `--resume` clears the live end markers but not these records. `clear` starts are taken in time order; each is paired with a `clear` end of **another** session of the **same agent** in the **same worktree** (same directory if there is no git) that is **at or before** the start and **at most 60 seconds** earlier. When both sides know their tmux pane, the panes must match. Each end is used at most once (a repeated end with no new lifecycle in between, e.g. a hook registered twice, is recorded once).
+- **Ambiguity is never guessed.** If more than one unused end qualifies (two sessions in one worktree clearing at about the same time, or two ends in the same millisecond), the start stays unmatched and the new session falls back to branch assignment. You can `kan claim` it. This is a single-user tool: a missing link is cheap, a task on the wrong session is not.
+- **What is inherited.** The old session's claim **as it stood at its `clear` end**: its last explicit `claim` / `release` at or before then (from the claim history in `tasks.jsonl`), or, if it had none, what it had itself inherited across its own `/clear`. Chains work (clear several times within a minute; each start continues its own predecessor, never a later session). Releasing, reclaiming or resuming the old session **later** does not change the new session's task.
+- **The new session's own claim or release always wins** over inheritance; after `kan release` it falls back to its branch binding, and `kan claim` makes it explicit again (🧪 CLI test).
+- It does not apply to `/exit` (`prompt_input_exit`), to `--resume` (source `resume`, **same** `session_id`, so nothing to inherit), to another agent, or to another worktree. Codex has no equivalent signal (its `SessionEnd` reason is always `other`).
 
 ### 5.6 Notifications and the unassigned list (🧪)
 
@@ -510,8 +520,8 @@ kanban/                            # on the box: /workspace/agent-board/
 - **“Current task”** = the task the current session is assigned to (claim or branch). If there is none, error and tell the caller to claim first.
 - **How the session is resolved** (`resolve.rs`):
   1. `--session` (full key, session id, or a unique prefix).
-  2. Env `KANBAN_SESSION` (explicit override; the Claude shim also exports it through `CLAUDE_ENV_FILE`).
-  3. The agent's own variable (✅ **M0**): `CLAUDE_CODE_SESSION_ID` → `claude:<id>`, `CODEX_SESSION_ID` → `codex:<id>`. Both equal the hook `session_id`. If both are set (an agent started inside another agent's shell), the one that is in the log and most recently active wins; if neither is in the log, the CLI errors and asks for `--session`. An id not yet in the log is accepted and `whoami` says `in_log: false`.
+  2. Env `KANBAN_SESSION`: an override **you** set; nothing sets it automatically any more (§4.1).
+  3. The agent's own variable (✅ **M0**): `CLAUDE_CODE_SESSION_ID` → `claude:<id>`, `CODEX_SESSION_ID` → `codex:<id>`. Both equal the hook `session_id`. **If both are set** (one agent started inside the other's shell, inheriting the parent's variable), the CLI errors, lists both keys, and asks for `--session` (or `KANBAN_SESSION`): the parent may be the one in the log or the more recently active one while the command really runs in the child, so it never guesses (🧪 a mutating command with an unlogged child writes nothing). An id not yet in the log is accepted and `whoami` says `in_log: false`.
   4. cwd: unfinished sessions in the same git worktree (or the same directory / a subdirectory if there is no git). Prefer working / needs_input, because an agent running the CLI is necessarily working. If exactly one matches, use it; if several, error and list candidates (🧪).
 - ✅ **M0: Codex is no longer limited to step 4**, because `CODEX_SESSION_ID` identifies the session, so two Codex sessions in one worktree work without `--session` when the agent calls `kan` itself. `--session` is still needed when you run `kan` from a plain terminal (§13, decision 3).
 - `kan whoami` prints which source was used, e.g. `session: codex:… (resolved via CODEX_SESSION_ID)`; with `--json` it is the `via` field (`--session`, `KANBAN_SESSION`, `CLAUDE_CODE_SESSION_ID`, `CODEX_SESSION_ID` or `cwd`).
@@ -526,7 +536,7 @@ For task and session commands, `--json` writes a result to stdout. Success inclu
 |---|---|
 | `kan list --json [--all]` | `{ok, now_ms, tasks: [TaskView], unassigned: [SessionView], notifications: [BoardNotification], bad_event_lines, bad_task_lines}`. Include completed tasks with `--all`. |
 | `kan show <task> --json` | `{ok, task: TaskView}` |
-| `kan whoami --json` | `{ok, session, via, task, in_log, assignment}`. The `session` is a session key, `via` is `--session`, `KANBAN_SESSION`, or `cwd`, and `in_log` is a boolean. The `task` ID and `assignment` can be `null`. |
+| `kan whoami --json` | `{ok, session, via, task, in_log, assignment}`. The `session` is a session key, `via` is `--session`, `KANBAN_SESSION`, `CLAUDE_CODE_SESSION_ID`, `CODEX_SESSION_ID`, or `cwd`, and `in_log` is a boolean. The `task` ID and `assignment` can be `null`. |
 | `kan new <title> --json` | `{ok, task, title}` |
 | `kan claim <task> --json` or `kan claim --new <title> --json` | `{ok, task, session, branch}`. The `branch` can be `null`. |
 | `kan release --json` | `{ok, session}` |
@@ -725,7 +735,7 @@ App:   swift build -c release  →  Scripts/bundle-app.sh (into a .app, Info.pli
 | **Learning curve** | No Swift or UniFFI experience | JSON fallback first, have an AI draft the SwiftUI skeleton, use Pitwall’s `PitwallCore` / `Pitwall` split as a template |
 | **Logs grow without bound** | Append-only | Rotate at 10MB, keep 30 days, replay only 7 days at startup (⚠️ none of this is implemented yet) |
 | **Agents ignore the CLI convention** | The new direction relies on agents calling claim / note / block themselves | Branch binding as a fallback; unassigned list is collapsed but visible; spell it out in `CLAUDE.md` / `AGENTS.md` (§6) |
-| **CLI resolves the wrong session** | ✅ **M0:** both agents expose a session variable in the shell they run commands in, so this mainly bites when a human runs `kan` from a terminal | Order is `--session`, `KANBAN_SESSION`, `CLAUDE_CODE_SESSION_ID` / `CODEX_SESSION_ID`, then cwd only when unique, otherwise error (🧪) |
+| **CLI resolves the wrong session** | ✅ **M0:** both agents expose a session variable in the shell they run commands in, so this mainly bites when a human runs `kan` from a terminal | Order is `--session`, `KANBAN_SESSION`, `CLAUDE_CODE_SESSION_ID` / `CODEX_SESSION_ID`, then cwd only when unique, otherwise error (🧪). Nested agents (both variables set) must pass `--session` (🧪) |
 | **Desktop apps may not share the CLI hook config** | The Claude and Codex desktop apps might ignore `~/.claude/settings.json` / `~/.codex/hooks.json`, or fire different events, so their sessions would be invisible | M0 explicitly tests both desktop apps (§10); if they do not fire hooks, say so in the README and treat them as out of scope or find another signal |
 | **Wrong branch assignment** | A session switches branch mid-flight; several tasks bind the same branch | Default branches are not bound, claim wins, most recent binding wins (🧪); the UI can reassign by hand |
 
@@ -796,11 +806,13 @@ Tools: Claude Code 2.1.335 and codex-cli 0.173.0. The raw log (full prompts) sta
 |---|---|
 | Deny / Esc at a Claude dialog emits nothing | Transcript-tail interrupt check also for `needs_input` (§5.3) |
 | Codex `Interrupt` on deny / Esc | `Interrupt` → idle, no transcript (§5.3) |
-| `/clear` makes a new `session_id` | Claim continuity across `/clear` (§5.5) |
-| Codex rarely emits `SessionStart`; resumed sessions emit only `SessionEnd` | Any event creates a session; a prompt revives an ended one (§5.1) |
-| `Stop` while a subagent still runs | Stop is non-final; `agent_id` tool events and synthetic prompts revive (§5.3) |
+| `/clear` makes a new `session_id` | Claim continuity across `/clear`: one-to-one pairing, ambiguous pairs left unmatched, claim read as of the handoff (§5.5) |
+| Codex rarely emits `SessionStart`; resumed sessions emit only `SessionEnd` | Any event creates a session; a prompt revives an ended one, a permission request does not (§5.1) |
+| `Stop` while a subagent still runs | Stop is non-final; `agent_id` tool events (not `SubagentStop`) and synthetic prompts revive (§5.3) |
+| Codex `Interrupt` (sync) can be logged before a delayed `PermissionRequest` (async) of the same turn | Ended `turn_id`s are remembered; a late request for one is dropped (§4.5, §5.3) |
+| Parallel tool calls interleave | An approval is paired with its tool call; another call finishing keeps `needs_input` (§5.3) |
 | `idle_prompt` never seen | Ignored; the first design's rescue of a missed `Stop` is removed (§5.3) |
-| Session variables in both agent shells | New resolution step (§7.6); Codex is no longer the weakest link |
+| Session variables in both agent shells | New resolution step (§7.6); Codex is no longer the weakest link. Both set at once (nested agents) → `--session` required; the shim's `KANBAN_SESSION` export is removed (§4.1) |
 | Claude deny-rule path: `PostToolUseFailure` without `PermissionRequest` | Nothing to do: it is a `tool_done`, no `needs_input` (§5.1) |
 
 ### 14.4 Contradictions with the earlier design, and what is still unverified
