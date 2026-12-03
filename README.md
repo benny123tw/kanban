@@ -62,9 +62,16 @@ Common flags: --json, --session <agent:id>, --task <task>
 
 "Which session am I" is resolved in this order: `--session` → `KANBAN_SESSION` → the agent's own variable (`CLAUDE_CODE_SESSION_ID` for Claude Code, `CODEX_SESSION_ID` for Codex; both set by the agents in the shell they run commands in, ✅ verified in M0) → the only active session in the cwd worktree. If none or more than one, the CLI errors and lists candidates. `kan whoami` says which source was used (the `via` field with `--json`). `KANBAN_SESSION` is only an override you set yourself; the hook shim no longer exports it. If **both** agent variables are set (one agent started inside the other's shell), the CLI refuses to guess and asks for `--session`.
 
-A Claude `/clear` starts a new session id; the new session inherits the claim the old one held at the moment of the `/clear` (same agent, same worktree, new session started at most 60 seconds after the old one ended). Each old session hands off to at most one new one; if two sessions in one worktree clear at about the same time and the pairing is ambiguous, nothing is inherited and you `kan claim` again. Releasing, reclaiming or resuming the old session later does not change the new one, and the new session's own `claim` / `release` always wins.
+A Claude `/clear` starts a new session ID. It inherits the old session's claim at the time of the handoff when a single eligible end precedes the start by at most 60 seconds. For events in the same millisecond, the end must appear first in the log. If two starts in that millisecond qualify for the same end, both stay unmatched and you can `kan claim` again.
+
+The hook records the worktree at both boundaries, so deleting a subdirectory later preserves the handoff. When either worktree is unavailable, including in older logs, the recorded directories must match. Releasing, reclaiming, or resuming the old session later leaves the inherited claim in place. The new session's own `claim` or `release` takes precedence.
 
 Assignment: explicit claim → the session's (repo, branch) matches a task binding (`main` is the only default branch and is never bound) → unassigned. **Unassigned sessions never notify.**
+
+## Permission requests
+
+- A denied or dismissed Claude permission dialog resolves to `idle` through the transcript check after a few seconds. The next prompt clears old tool matches so a denied call can't capture a later approval, even if that request arrives before its `PreToolUse` hook.
+- Codex approval requests use the turn ID. A request from a resumed turn opens `needs_input` even if it arrives before the prompt or session start. Requests for finished turns are ignored.
 
 ## Example (output from a real run on the box)
 
@@ -108,4 +115,3 @@ KAN-1 marked done
 - Log rotation is not implemented (the reader already accepts `events.1.jsonl`).
 - No `doctor`, UniFFI, or SwiftUI yet.
 - M0 was run on a Mac with real Claude Code and Codex CLI sessions (results: `docs/DESIGN.md` §14). Still unverified: the Claude and Codex **desktop apps** reading the same hook config, Esc during a running Claude tool, Ctrl-D / Ctrl-C exits, and macOS builds of the Rust binaries.
-- A Claude permission dialog that is denied (or dismissed with Esc) emits no event; the session returns to `idle` only through the transcript check, a few seconds later.
