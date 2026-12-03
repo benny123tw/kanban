@@ -178,6 +178,73 @@ fn claude_esc_interrupt_detected_from_transcript_tail() {
 }
 
 #[test]
+fn claude_denied_permission_dialog_resolves_to_idle_via_transcript() {
+    // Deny / Esc at the dialog emits no hook event; the transcript tail gets "[Request interrupted by user for tool use]"
+    let denied = fixture_path("claude_transcript_denied.jsonl");
+    let ev = load_fixture("claude_permission_denied.jsonl", Some(denied.to_str().unwrap()));
+    assert!(ev.iter().all(|e| e.event != "Stop" && e.event != "PostToolUse"), "no event follows the denial");
+    let s = one(&ev);
+    assert_eq!(s.raw_state, SessionState::NeedsInput);
+    let cfg = StateConfig::default();
+    let probe = claude_transcript_shows_interrupt;
+    // Right after the dialog opens we do not look at the transcript
+    assert_eq!(effective_state(&s, s.last_event_ms + 1_000, &cfg, &probe), SessionState::NeedsInput);
+    // A few seconds later the interrupt marker at the tail means the dialog is gone
+    assert_eq!(effective_state(&s, s.last_event_ms + 10_000, &cfg, &probe), SessionState::Idle);
+    assert_eq!(effective_state(&s, s.last_event_ms + 3 * MIN, &cfg, &probe), SessionState::Idle);
+
+    // Board level: the denied session stops notifying
+    let ledger = fold_tasks(&[
+        op(TaskOpKind::Create, T0, Some("KAN-1"), None, Some("cleanup")),
+        op(TaskOpKind::Claim, T0 + 1, Some("KAN-1"), Some(&s.key), None),
+    ]);
+    let snap = build_board(&[s.clone()], &ledger, &NoGit, s.last_event_ms + 10_000, &cfg, &probe);
+    assert!(snap.notifications().is_empty(), "{:?}", snap.notifications());
+}
+
+#[test]
+fn claude_open_permission_dialog_stays_needs_input() {
+    // While the dialog is still open the transcript tail is the assistant's tool call, not an interrupt
+    let open = fixture_path("claude_transcript_permission_open.jsonl");
+    let ev = load_fixture("claude_permission_denied.jsonl", Some(open.to_str().unwrap()));
+    let s = one(&ev);
+    let cfg = StateConfig::default();
+    let probe = claude_transcript_shows_interrupt;
+    assert_eq!(effective_state(&s, s.last_event_ms + 60_000, &cfg, &probe), SessionState::NeedsInput);
+    assert_eq!(effective_state(&s, s.last_event_ms + 11 * MIN, &cfg, &probe), SessionState::Stale);
+}
+
+#[test]
+fn codex_needs_input_is_not_probed_in_a_transcript() {
+    // Codex reports Interrupt as an event, so the probe must never be consulted for it
+    let ev = load_fixture("codex_basic.jsonl", None);
+    let s = one(&ev[..3]);
+    assert_eq!(s.raw_state, SessionState::NeedsInput);
+    let never = |_: &str| -> bool { panic!("transcript probe must not run for Codex") };
+    assert_eq!(effective_state(&s, s.last_event_ms + MIN, &StateConfig::default(), &never), SessionState::NeedsInput);
+}
+
+#[test]
+fn codex_interrupt_event_moves_needs_input_to_idle_without_a_session_start() {
+    // Real Codex order: sandbox attempt (Pre/Post), then PermissionRequest for the escalation; deny / Esc → Interrupt, no Stop.
+    // Also: this session has no SessionStart at all (Codex rarely emits one), so the first event creates it.
+    let ev = load_fixture("codex_interrupt.jsonl", None);
+    assert!(ev.iter().all(|e| e.event != "SessionStart" && e.event != "Stop"));
+    let state = |n: usize| {
+        let s = one(&ev[..n]);
+        effective_state(&s, s.last_event_ms + 1_000, &StateConfig::default(), &|_| false)
+    };
+    assert_eq!(state(1), SessionState::Working, "UserPromptSubmit creates the session");
+    assert_eq!(state(3), SessionState::Working, "sandbox failure PostToolUse is not an input request");
+    assert_eq!(state(4), SessionState::NeedsInput, "PermissionRequest escalation");
+    assert_eq!(state(5), SessionState::Idle, "Interrupt → idle");
+    let s = one(&ev);
+    assert!(s.interrupted);
+    assert_eq!(s.blocked_reason, None);
+    assert_eq!(s.agent.as_str(), "codex");
+}
+
+#[test]
 fn needs_input_also_goes_stale() {
     let ev = load_fixture("codex_basic.jsonl", None);
     let s = one(&ev[..3]);

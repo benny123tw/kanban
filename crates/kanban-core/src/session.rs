@@ -240,11 +240,18 @@ pub struct StateConfig {
     pub stale_after_ms: u64,
     /// If Claude stays working this long with no events, inspect the transcript tail for an interrupt marker
     pub transcript_check_after_ms: u64,
+    /// Same check for a Claude session sitting in needs_input. Shorter, because denying (or Esc at) a permission
+    /// dialog emits no hook event at all (✅ M0) and the transcript is the only signal that the dialog is gone.
+    pub needs_input_check_after_ms: u64,
 }
 
 impl Default for StateConfig {
     fn default() -> Self {
-        StateConfig { stale_after_ms: 10 * 60 * 1000, transcript_check_after_ms: 90 * 1000 }
+        StateConfig {
+            stale_after_ms: 10 * 60 * 1000,
+            transcript_check_after_ms: 90 * 1000,
+            needs_input_check_after_ms: 5 * 1000,
+        }
     }
 }
 
@@ -272,17 +279,33 @@ pub fn effective_state(
         return if half_done(s) { SessionState::Idle } else { SessionState::Completed };
     }
     let quiet = now_ms.saturating_sub(s.last_event_ms);
+    let interrupted_in_transcript =
+        || s.transcript_path.as_deref().map(interrupt_probe).unwrap_or(false);
     match s.raw_state {
         SessionState::Working
             if s.agent == Agent::Claude && quiet >= cfg.transcript_check_after_ms =>
         {
             // ✅ Claude Esc does not fire Stop. Check whether the transcript tail is an interrupt marker.
-            if s.transcript_path.as_deref().map(interrupt_probe).unwrap_or(false) {
+            if interrupted_in_transcript() {
                 SessionState::Idle
             } else if quiet > cfg.stale_after_ms {
                 SessionState::Stale
             } else {
                 SessionState::Working
+            }
+        }
+        SessionState::NeedsInput
+            if s.agent == Agent::Claude && quiet >= cfg.needs_input_check_after_ms =>
+        {
+            // ✅ M0: deny or Esc at a permission dialog emits no event; the transcript gets
+            // "[Request interrupted by user for tool use]". While the dialog is still open the tail is the
+            // assistant's tool call, so this only fires once the dialog is gone.
+            if interrupted_in_transcript() {
+                SessionState::Idle
+            } else if quiet > cfg.stale_after_ms {
+                SessionState::Stale
+            } else {
+                SessionState::NeedsInput
             }
         }
         SessionState::Working | SessionState::NeedsInput if quiet > cfg.stale_after_ms => {
@@ -293,8 +316,9 @@ pub fn effective_state(
 }
 
 /// Read the tail of a Claude transcript (up to 64KB). Returns true if the last user / assistant message is
-/// `[Request interrupted by user…]` (approach and string taken from Pitwall's
-/// `ClaudeTranscript.swift` ✅; ⚠️ the transcript format is not a stable interface — if it breaks we just fall back to stale).
+/// `[Request interrupted by user…]`, including `… for tool use]` (approach and string from Pitwall's
+/// `ClaudeTranscript.swift` ✅; the `for tool use` variant for a denied permission dialog ✅ verified in M0;
+/// ⚠️ the transcript format is not a stable interface — if it breaks we just fall back to stale).
 pub fn claude_transcript_shows_interrupt(path: &str) -> bool {
     tail_shows_interrupt(Path::new(path)).unwrap_or(false)
 }
