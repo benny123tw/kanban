@@ -10,7 +10,9 @@ const BIN: &str = env!("CARGO_BIN_EXE_kan");
 
 fn git(dir: &Path, args: &[&str]) {
     let st = Command::new("git")
-        .args(["-c", "user.name=t", "-c", "user.email=t@example.invalid", "-c", "init.defaultBranch=main"])        .args(args)
+        .args(["-c", "user.name=t", "-c", "user.email=t@example.invalid", "-c", "init.defaultBranch=main"])
+        // The developer's global config may sign commits; a temp repo must not depend on gpg
+        .args(["-c", "commit.gpgsign=false"])        .args(args)
         .current_dir(dir)
         .output()
         .unwrap();
