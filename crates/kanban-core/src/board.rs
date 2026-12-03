@@ -1,7 +1,8 @@
 //! Board snapshot: sessions + tasks → sessions under each task, the unassigned list, and notifiable items.
 //!
 //! Assignment rules (highest priority first):
-//! 1. The task this session last explicitly `claim`ed
+//! 1. The task this session last explicitly `claim`ed. A session that starts with `source: "clear"` inherits the
+//!    claim of the session that was just closed by `/clear` (same agent, same worktree), unless it released it.
 //! 2. The session's (repo, branch) matches an open task binding (most recent binding wins)
 //! 3. Unassigned: shown collapsed, **never notifies**
 
@@ -184,6 +185,54 @@ fn session_title(s: &Session) -> String {
     if base.is_empty() { "(untitled)".into() } else { format!("({base})") }
 }
 
+/// A `/clear` continues the same piece of work under a brand-new `session_id` (✅ M0: the old session ends with
+/// reason `clear`, then a new session starts with source `clear`). The new session must keep the old one's task.
+/// Window in which a `clear` start follows the `clear` end it continues.
+pub const CLEAR_CONTINUITY_MS: u64 = 60_000;
+
+/// Effective claims: explicit claims, plus claims inherited across `/clear`. Chains work (`/clear` twice).
+pub fn effective_claims(
+    sessions: &[Session],
+    ledger: &TaskLedger,
+    git: &dyn GitResolver,
+) -> HashMap<String, String> {
+    let place: HashMap<&str, String> = sessions
+        .iter()
+        .map(|s| {
+            let p = git.resolve(&s.cwd).map(|g| g.worktree).unwrap_or_else(|| s.cwd.trim_end_matches('/').to_string());
+            (s.key.as_str(), p)
+        })
+        .collect();
+    let mut order: Vec<&Session> = sessions.iter().collect();
+    order.sort_by_key(|s| s.started_ms);
+    let mut eff: HashMap<String, String> = ledger.claims.clone();
+    for s in order {
+        if eff.contains_key(&s.key)
+            || ledger.released.contains(&s.key)
+            || s.start_source.as_deref() != Some("clear")
+        {
+            continue;
+        }
+        let pred = sessions
+            .iter()
+            .filter(|p| {
+                p.key != s.key
+                    && p.agent == s.agent
+                    && p.ended
+                    && p.end_reason.as_deref() == Some("clear")
+                    && place.get(p.key.as_str()) == place.get(s.key.as_str())
+                    && p.ended_ms.is_some_and(|e| {
+                        e <= s.started_ms + CLEAR_CONTINUITY_MS && s.started_ms <= e + CLEAR_CONTINUITY_MS
+                    })
+            })
+            .max_by_key(|p| p.ended_ms);
+        if let Some(task) = pred.and_then(|p| eff.get(&p.key)).cloned() {
+            eff.insert(s.key.clone(), task);
+        }
+    }
+    eff
+}
+
 /// Build the snapshot.
 pub fn build_board(
     sessions: &[Session],
@@ -214,14 +263,14 @@ pub fn build_board(
         .map(|(i, t)| (t.id.to_ascii_uppercase(), i))
         .collect();
 
+    let claims = effective_claims(sessions, ledger, git);
     let mut per_task: Vec<Vec<SessionView>> = vec![Vec::new(); ledger.tasks.len()];
     let mut unassigned = Vec::new();
 
     for s in sessions {
         let gi = git.resolve(&s.cwd);
         let state = effective_state(s, now_ms, cfg, interrupt_probe);
-        let claimed = ledger
-            .claims
+        let claimed = claims
             .get(&s.key)
             .and_then(|id| task_index.get(&id.to_ascii_uppercase()).copied());
         let (task_idx, assignment) = match claimed {

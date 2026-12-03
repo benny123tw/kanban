@@ -47,6 +47,10 @@ pub struct Session {
     pub raw_state: SessionState,
     pub ended: bool,
     pub end_reason: Option<String>,
+    /// When the last `SessionEnd` arrived (`None` while the session is live)
+    pub ended_ms: Option<u64>,
+    /// `source` of the `SessionStart` that began this session: startup / resume / clear / compact
+    pub start_source: Option<String>,
     pub state_before_end: Option<SessionState>,
     pub interrupted: bool,
     pub first_prompt: Option<String>,
@@ -74,6 +78,8 @@ impl Session {
             raw_state: SessionState::Idle,
             ended: false,
             end_reason: None,
+            ended_ms: None,
+            start_source: None,
             state_before_end: None,
             interrupted: false,
             first_prompt: None,
@@ -116,6 +122,10 @@ pub fn apply(s: &mut Session, ev: &Event) {
             // After resume / clear the same id may be reused: start over
             s.ended = false;
             s.end_reason = None;
+            s.ended_ms = None;
+            if s.start_source.is_none() {
+                s.start_source = ev.detail.source.clone();
+            }
             s.raw_state = SessionState::Idle;
             s.blocked_reason = None;
             if ev.detail.session_title.is_some() {
@@ -128,6 +138,7 @@ pub fn apply(s: &mut Session, ev: &Event) {
             // SessionEnd (resumed) comes back to life the same way.
             s.ended = false;
             s.end_reason = None;
+            s.ended_ms = None;
             s.raw_state = SessionState::Working;
             s.interrupted = false;
             s.blocked_reason = None;
@@ -148,6 +159,7 @@ pub fn apply(s: &mut Session, ev: &Event) {
         Kind::Blocked => {
             s.ended = false;
             s.end_reason = None;
+            s.ended_ms = None;
             s.raw_state = SessionState::NeedsInput;
             s.blocked_reason = Some(blocked_reason(ev));
         }
@@ -188,6 +200,7 @@ pub fn apply(s: &mut Session, ev: &Event) {
             }
             s.ended = true;
             s.end_reason = ev.detail.reason.clone();
+            s.ended_ms = Some(ev.ts_ms);
         }
         Kind::Ignored => {
             // PreToolUse and friends: unknown or uninteresting, but they still prove the agent is active

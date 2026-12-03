@@ -359,6 +359,137 @@ fn unknown_fields_are_ignored_and_agent_id_is_kept() {
     assert_eq!(back, ev);
 }
 
+// ───────────── M0: /clear continuity ─────────────
+
+fn start_with(agent: &str, sid: &str, cwd: &str, ts: u64, source: &str) -> Event {
+    let mut e = ev_at(agent, sid, cwd, "SessionStart", ts);
+    e.detail.source = Some(source.into());
+    e
+}
+
+fn end_with(agent: &str, sid: &str, cwd: &str, ts: u64, reason: &str) -> Event {
+    let mut e = ev_at(agent, sid, cwd, "SessionEnd", ts);
+    e.detail.reason = Some(reason.into());
+    e
+}
+
+/// Old session `old` claims KAN-1 and ends with `reason`; `new` starts with `source` a second later.
+fn clear_board(
+    old: (&str, &str, &str),
+    reason: &str,
+    new: (&str, &str, &str),
+    source: &str,
+    extra_ops: Vec<TaskOp>,
+) -> kanban_core::board::BoardSnapshot {
+    let events = vec![
+        start_with(old.0, old.1, old.2, T0, "startup"),
+        ev_at(old.0, old.1, old.2, "UserPromptSubmit", T0 + 1000),
+        end_with(old.0, old.1, old.2, T0 + 5 * MIN, reason),
+        start_with(new.0, new.1, new.2, T0 + 5 * MIN + 1000, source),
+        ev_at(new.0, new.1, new.2, "UserPromptSubmit", T0 + 5 * MIN + 2000),
+    ];
+    let mut ops = vec![
+        op(TaskOpKind::Create, T0, Some("KAN-1"), None, Some("rate limiting")),
+        op(TaskOpKind::Claim, T0 + 2000, Some("KAN-1"), Some(&format!("{}:{}", old.0, old.1)), None),
+    ];
+    ops.extend(extra_ops);
+    let ledger = fold_tasks(&ops);
+    build_board(&fold_sessions(&events), &ledger, &git(), T0 + 6 * MIN, &StateConfig::default(), &|_| false)
+}
+
+fn task_of(snap: &kanban_core::board::BoardSnapshot, key: &str) -> (Option<String>, Assignment) {
+    let v = snap.all_sessions().find(|s| s.key == key).unwrap_or_else(|| panic!("{key} missing"));
+    (v.task_id.clone(), v.assignment)
+}
+
+#[test]
+fn clear_successor_inherits_the_explicit_claim() {
+    let w = "/work/app-login";
+    let snap = clear_board(("claude", "old", w), "clear", ("claude", "new", w), "clear", vec![]);
+    assert_eq!(task_of(&snap, "claude:new"), (Some("KAN-1".into()), Assignment::Claimed));
+    assert_eq!(task_of(&snap, "claude:old"), (Some("KAN-1".into()), Assignment::Claimed));
+    // /clear is a continuation, not new work: the new session is under the task, nothing is unassigned
+    assert!(snap.unassigned.is_empty());
+}
+
+#[test]
+fn clear_inheritance_is_chained_and_matches_by_worktree() {
+    // Two /clear in a row; the second one starts from a subdirectory of the same worktree
+    let events = vec![
+        start_with("claude", "a", "/work/app-login", T0, "startup"),
+        end_with("claude", "a", "/work/app-login", T0 + MIN, "clear"),
+        start_with("claude", "b", "/work/app-login", T0 + MIN + 500, "clear"),
+        end_with("claude", "b", "/work/app-login", T0 + 2 * MIN, "clear"),
+        start_with("claude", "c", "/work/app-login/src", T0 + 2 * MIN + 500, "clear"),
+    ];
+    let ledger = fold_tasks(&[
+        op(TaskOpKind::Create, T0, Some("KAN-1"), None, Some("rate limiting")),
+        op(TaskOpKind::Claim, T0 + 1, Some("KAN-1"), Some("claude:a"), None),
+    ]);
+    let g = StaticGitResolver::default()
+        .with("/work/app-login", "/work/app/.git", "/work/app-login", Some("feature/login"))
+        .with("/work/app-login/src", "/work/app/.git", "/work/app-login", Some("feature/login"));
+    let snap = build_board(&fold_sessions(&events), &ledger, &g, T0 + 3 * MIN, &StateConfig::default(), &|_| false);
+    assert_eq!(task_of(&snap, "claude:c").0.as_deref(), Some("KAN-1"));
+    assert_eq!(task_of(&snap, "claude:b").1, Assignment::Claimed);
+}
+
+#[test]
+fn clear_inheritance_has_strict_conditions() {
+    let w = "/work/app-login";
+    // A different agent does not inherit
+    let snap = clear_board(("claude", "old", w), "clear", ("codex", "new", w), "clear", vec![]);
+    assert_eq!(task_of(&snap, "codex:new"), (None, Assignment::Unassigned));
+    // A different worktree does not inherit (and /work/api has no binding)
+    let snap = clear_board(("claude", "old", w), "clear", ("claude", "new", "/work/api"), "clear", vec![]);
+    assert_eq!(task_of(&snap, "claude:new"), (None, Assignment::Unassigned));
+    // /exit (prompt_input_exit) is not a /clear: a fresh session stays unassigned
+    let snap = clear_board(("claude", "old", w), "prompt_input_exit", ("claude", "new", "/work/api"), "clear", vec![]);
+    assert_eq!(task_of(&snap, "claude:new"), (None, Assignment::Unassigned));
+    let snap = clear_board(("claude", "old", "/work/api"), "prompt_input_exit", ("claude", "new", "/work/api"), "clear", vec![]);
+    assert_eq!(task_of(&snap, "claude:new"), (None, Assignment::Unassigned));
+    // A start that is not source "clear" (startup / resume) never inherits
+    let snap = clear_board(("claude", "old", "/work/api"), "clear", ("claude", "new", "/work/api"), "startup", vec![]);
+    assert_eq!(task_of(&snap, "claude:new"), (None, Assignment::Unassigned));
+    // No claim on the old session → nothing to inherit
+    let events = vec![
+        start_with("claude", "old", "/work/api", T0, "startup"),
+        end_with("claude", "old", "/work/api", T0 + MIN, "clear"),
+        start_with("claude", "new", "/work/api", T0 + MIN + 500, "clear"),
+    ];
+    let ledger = fold_tasks(&[op(TaskOpKind::Create, T0, Some("KAN-1"), None, Some("x"))]);
+    let snap = build_board(&fold_sessions(&events), &ledger, &git(), T0 + 2 * MIN, &StateConfig::default(), &|_| false);
+    assert_eq!(task_of(&snap, "claude:new"), (None, Assignment::Unassigned));
+    // The clear start must follow the clear end closely: a stale end from long ago does not count
+    let events = vec![
+        start_with("claude", "old", "/work/api", T0, "startup"),
+        end_with("claude", "old", "/work/api", T0 + MIN, "clear"),
+        start_with("claude", "new", "/work/api", T0 + 3_600_000, "clear"),
+    ];
+    let ledger = fold_tasks(&[
+        op(TaskOpKind::Create, T0, Some("KAN-1"), None, Some("x")),
+        op(TaskOpKind::Claim, T0 + 1, Some("KAN-1"), Some("claude:old"), None),
+    ]);
+    let snap = build_board(&fold_sessions(&events), &ledger, &git(), T0 + 3_700_000, &StateConfig::default(), &|_| false);
+    assert_eq!(task_of(&snap, "claude:new"), (None, Assignment::Unassigned));
+}
+
+#[test]
+fn clear_successor_own_claim_and_release_win() {
+    let w = "/work/app-login";
+    // Own explicit claim on another task wins over inheritance
+    let ops = vec![
+        op(TaskOpKind::Create, T0 + 3000, Some("KAN-2"), None, Some("other")),
+        op(TaskOpKind::Claim, T0 + 5 * MIN + 3000, Some("KAN-2"), Some("claude:new"), None),
+    ];
+    let snap = clear_board(("claude", "old", w), "clear", ("claude", "new", w), "clear", ops);
+    assert_eq!(task_of(&snap, "claude:new"), (Some("KAN-2".into()), Assignment::Claimed));
+    // An explicit release on the successor sticks (it falls back to branch assignment, not to the old claim)
+    let ops = vec![op(TaskOpKind::Release, T0 + 5 * MIN + 3000, None, Some("claude:new"), None)];
+    let snap = clear_board(("claude", "old", "/work/api"), "clear", ("claude", "new", "/work/api"), "clear", ops);
+    assert_eq!(task_of(&snap, "claude:new"), (None, Assignment::Unassigned));
+}
+
 // ───────────── reading: skip bad lines ─────────────
 
 #[test]
