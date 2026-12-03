@@ -1,7 +1,10 @@
 //! Resolve "which session am I" for the CLI, in this order:
 //! 1. `--session` (full key `claude:<id>`, a session id, or a unique prefix)
-//! 2. Env `KANBAN_SESSION` (Claude: the shim writes this into `CLAUDE_ENV_FILE` on SessionStart; ⚠️ unverified)
-//! 3. cwd: unfinished sessions in the same git worktree (or the same directory / a subdirectory if there is no git);
+//! 2. Env `KANBAN_SESSION` (explicit override; also what the shim exports through `CLAUDE_ENV_FILE`)
+//! 3. The agent's own session variable, which both agents put in the shell they run commands in
+//!    (✅ verified in M0): `CLAUDE_CODE_SESSION_ID` (== the hook `session_id`, agent claude) and
+//!    `CODEX_SESSION_ID` (== the hook `session_id`, agent codex)
+//! 4. cwd: unfinished sessions in the same git worktree (or the same directory / a subdirectory if there is no git);
 //!    prefer working / needs_input (an agent running the CLI is necessarily working)
 
 use crate::board::{BoardSnapshot, SessionView};
@@ -10,12 +13,55 @@ use crate::git::GitResolver;
 use crate::session::SessionState;
 
 pub const SESSION_ENV: &str = "KANBAN_SESSION";
+/// Set by Claude Code in the shell it runs commands in; equals the hook `session_id` (✅ M0).
+pub const CLAUDE_SESSION_ENV: &str = "CLAUDE_CODE_SESSION_ID";
+/// Set by Codex in the shell it runs commands in; equals the hook `session_id` (✅ M0).
+pub const CODEX_SESSION_ENV: &str = "CODEX_SESSION_ID";
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ResolvedVia {
+    /// `--session`
     Flag,
+    /// `KANBAN_SESSION`
     Env,
+    /// `CLAUDE_CODE_SESSION_ID`
+    ClaudeEnv,
+    /// `CODEX_SESSION_ID`
+    CodexEnv,
+    /// The only active session in the cwd's worktree
     Cwd,
+}
+
+impl ResolvedVia {
+    /// What `whoami` prints: the flag, the environment variable, or `cwd`.
+    pub fn label(&self) -> &'static str {
+        match self {
+            ResolvedVia::Flag => "--session",
+            ResolvedVia::Env => SESSION_ENV,
+            ResolvedVia::ClaudeEnv => CLAUDE_SESSION_ENV,
+            ResolvedVia::CodexEnv => CODEX_SESSION_ENV,
+            ResolvedVia::Cwd => "cwd",
+        }
+    }
+}
+
+/// The session-related environment variables, passed in explicitly so resolution stays a pure function.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct SessionEnv {
+    pub kanban_session: Option<String>,
+    pub claude_session_id: Option<String>,
+    pub codex_session_id: Option<String>,
+}
+
+impl SessionEnv {
+    pub fn from_process() -> Self {
+        let get = |k: &str| std::env::var(k).ok().filter(|v| !v.trim().is_empty());
+        SessionEnv {
+            kanban_session: get(SESSION_ENV),
+            claude_session_id: get(CLAUDE_SESSION_ENV),
+            codex_session_id: get(CODEX_SESSION_ENV),
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -72,18 +118,53 @@ pub fn describe(s: &SessionView) -> String {
     )
 }
 
+/// Resolve from the agent's own session variable(s). Normally exactly one is set. If both are (an agent started
+/// from inside another agent's shell), prefer the one that is in the log, then the most recently active.
+fn from_agent_env(snap: &BoardSnapshot, env: &SessionEnv) -> Result<Option<ResolvedSession>, BoardError> {
+    let mut cands: Vec<ResolvedSession> = Vec::new();
+    for (agent, id, via) in [
+        ("claude", env.claude_session_id.as_deref(), ResolvedVia::ClaudeEnv),
+        ("codex", env.codex_session_id.as_deref(), ResolvedVia::CodexEnv),
+    ] {
+        let Some(id) = id.map(str::trim).filter(|i| !i.is_empty()) else { continue };
+        let key = crate::schema::session_key(agent, id);
+        let view = snap.all_sessions().find(|s| s.key == key).cloned();
+        cands.push(ResolvedSession { key, via, view });
+    }
+    match cands.len() {
+        0 => Ok(None),
+        1 => Ok(cands.pop()),
+        _ => {
+            let mut known: Vec<ResolvedSession> = cands.iter().filter(|c| c.view.is_some()).cloned().collect();
+            known.sort_by_key(|c| std::cmp::Reverse(c.view.as_ref().map(|v| v.last_event_ms)));
+            match known.len() {
+                0 => Err(BoardError::Ambiguous {
+                    message: format!(
+                        "both {CLAUDE_SESSION_ENV} and {CODEX_SESSION_ENV} are set and neither session is in the log; pass --session:"
+                    ),
+                    candidates: cands.iter().map(|c| c.key.clone()).collect(),
+                }),
+                _ => Ok(Some(known.remove(0))),
+            }
+        }
+    }
+}
+
 pub fn resolve_session(
     snap: &BoardSnapshot,
     flag: Option<&str>,
-    env: Option<&str>,
+    env: &SessionEnv,
     cwd: &str,
     git: &dyn GitResolver,
 ) -> Result<ResolvedSession, BoardError> {
     if let Some(f) = flag.filter(|f| !f.trim().is_empty()) {
         return explicit(snap, f, ResolvedVia::Flag);
     }
-    if let Some(e) = env.filter(|e| !e.trim().is_empty()) {
+    if let Some(e) = env.kanban_session.as_deref().filter(|e| !e.trim().is_empty()) {
         return explicit(snap, e, ResolvedVia::Env);
+    }
+    if let Some(r) = from_agent_env(snap, env)? {
+        return Ok(r);
     }
     let here = git.resolve(cwd);
     let matches = |s: &SessionView| -> bool {
@@ -125,4 +206,36 @@ pub fn resolve_session(
         message: format!("multiple active sessions in {cwd}; pick one with --session:"),
         candidates: list.iter().map(|s| describe(s)).collect(),
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::board::build_board;
+    use crate::git::NoGit;
+    use crate::schema::Event;
+    use crate::session::{fold_sessions, StateConfig};
+    use crate::task::TaskLedger;
+
+    fn ev(agent: &str, sid: &str, name: &str, ts: u64) -> Event {
+        Event { v: 1, ts_ms: ts, agent: agent.into(), event: name.into(), session_id: sid.into(), cwd: "/w".into(), ..Default::default() }
+    }
+
+    fn snap(events: &[Event]) -> BoardSnapshot {
+        build_board(&fold_sessions(events), &TaskLedger::default(), &NoGit, 2_000_000, &StateConfig::default(), &|_| false)
+    }
+
+    #[test]
+    fn both_agent_vars_prefer_the_logged_and_most_recent_session() {
+        let s = snap(&[ev("claude", "c1", "UserPromptSubmit", 1_000_000), ev("codex", "x1", "UserPromptSubmit", 1_500_000)]);
+        let env = SessionEnv { claude_session_id: Some("c1".into()), codex_session_id: Some("x1".into()), ..Default::default() };
+        let r = resolve_session(&s, None, &env, "/elsewhere", &NoGit).unwrap();
+        assert_eq!((r.key.as_str(), r.via), ("codex:x1", ResolvedVia::CodexEnv));
+        // only one of them is in the log: that one wins
+        let env = SessionEnv { claude_session_id: Some("ghost".into()), codex_session_id: Some("x1".into()), ..Default::default() };
+        assert_eq!(resolve_session(&s, None, &env, "/elsewhere", &NoGit).unwrap().key, "codex:x1");
+        // neither is in the log: ambiguous, ask for --session
+        let env = SessionEnv { claude_session_id: Some("g1".into()), codex_session_id: Some("g2".into()), ..Default::default() };
+        assert!(matches!(resolve_session(&s, None, &env, "/elsewhere", &NoGit), Err(BoardError::Ambiguous { .. })));
+    }
 }

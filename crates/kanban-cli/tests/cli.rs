@@ -56,7 +56,10 @@ fn now() -> u64 {
 
 fn ab(env: &Env, cwd: &Path, args: &[&str], extra: &[(&str, &str)]) -> (i32, String, String) {
     let mut c = Command::new(BIN);
-    c.args(args).current_dir(cwd).env("KANBAN_HOME", &env.home).env_remove("KANBAN_SESSION");
+    c.args(args).current_dir(cwd).env("KANBAN_HOME", &env.home)
+        .env_remove("KANBAN_SESSION")
+        .env_remove("CLAUDE_CODE_SESSION_ID")
+        .env_remove("CODEX_SESSION_ID");
     for (k, v) in extra {
         c.env(k, v);
     }
@@ -84,6 +87,55 @@ fn seed(env: &Env) {
     hook(env, "claude", json!({"session_id":"s1","cwd":wt,"hook_event_name":"UserPromptSubmit","prompt":"fix the login redirect"}), t + 1000);
     hook(env, "codex", json!({"session_id":"s2","cwd":wt,"hook_event_name":"SessionStart","model":"gpt-5-codex"}), t + 2000);
     hook(env, "claude", json!({"session_id":"s3","cwd":env.scratch.to_str().unwrap(),"hook_event_name":"UserPromptSubmit","prompt":"just a quick question"}), t + 3000);
+}
+
+fn whoami(env: &Env, cwd: &Path, extra_args: &[&str], vars: &[(&str, &str)]) -> Value {
+    let mut args = vec!["whoami", "--json"];
+    args.extend_from_slice(extra_args);
+    let (_, out, err) = ab(env, cwd, &args, vars);
+    serde_json::from_str(&out).unwrap_or_else(|_| panic!("not JSON: {out}\n{err}"))
+}
+
+#[test]
+fn session_resolution_sources_and_precedence() {
+    let env = setup();
+    seed(&env); // in the worktree: claude:s1 is working, codex:s2 is idle; claude:s3 lives in scratch
+
+    // 4. cwd only: the one active session in the worktree
+    let v = whoami(&env, &env.wt, &[], &[]);
+    assert_eq!((v["session"].as_str(), v["via"].as_str()), (Some("claude:s1"), Some("cwd")));
+
+    // 3. the agent's own variable beats cwd (cwd alone would pick claude:s1)
+    let v = whoami(&env, &env.wt, &[], &[("CODEX_SESSION_ID", "s2")]);
+    assert_eq!((v["session"].as_str(), v["via"].as_str()), (Some("codex:s2"), Some("CODEX_SESSION_ID")));
+    let v = whoami(&env, &env.scratch, &[], &[("CLAUDE_CODE_SESSION_ID", "s3")]);
+    assert_eq!((v["session"].as_str(), v["via"].as_str()), (Some("claude:s3"), Some("CLAUDE_CODE_SESSION_ID")));
+    // an id that is not in the log yet is still accepted, flagged as not in the log
+    let v = whoami(&env, &env.wt, &[], &[("CLAUDE_CODE_SESSION_ID", "brand-new")]);
+    assert_eq!((v["session"].as_str(), v["in_log"].as_bool()), (Some("claude:brand-new"), Some(false)));
+
+    // 2. KANBAN_SESSION beats the agent variables
+    let v = whoami(
+        &env,
+        &env.wt,
+        &[],
+        &[("KANBAN_SESSION", "claude:s3"), ("CLAUDE_CODE_SESSION_ID", "s1"), ("CODEX_SESSION_ID", "s2")],
+    );
+    assert_eq!((v["session"].as_str(), v["via"].as_str()), (Some("claude:s3"), Some("KANBAN_SESSION")));
+
+    // 1. --session beats everything
+    let v = whoami(
+        &env,
+        &env.wt,
+        &["--session", "codex:s2"],
+        &[("KANBAN_SESSION", "claude:s3"), ("CLAUDE_CODE_SESSION_ID", "s1")],
+    );
+    assert_eq!((v["session"].as_str(), v["via"].as_str()), (Some("codex:s2"), Some("--session")));
+
+    // Human output names the source too
+    let (code, out, _) = ab(&env, &env.wt, &["whoami"], &[("CODEX_SESSION_ID", "s2")]);
+    assert_eq!(code, 0);
+    assert!(out.contains("codex:s2") && out.contains("resolved via CODEX_SESSION_ID"), "{out}");
 }
 
 #[test]
