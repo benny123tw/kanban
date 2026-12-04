@@ -15,7 +15,7 @@ An agent-first task tracker for one person, whose purpose is to retain activity 
 
 ## Build and test
 
-The workspace declares Rust 1.85 as its minimum. Rustup selects the pinned development toolchain, and tests require `git`.
+The workspace declares Rust 1.85 as its minimum. Rustup installs the toolchain pinned in `rust-toolchain.toml`. Tests require `git`.
 
 ```sh
 cargo build --release          # produces target/release/kan and kanban-hook

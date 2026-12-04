@@ -27,8 +27,10 @@ jobs:
       - name: Set up Rust and verify Git
         id: setup
         run: |
-          rustup show active-toolchain || rustup toolchain install --no-self-update
+          rustup toolchain install --no-self-update
           rustc --version
+          cargo fmt --version
+          cargo clippy --version
           git --version
 
       - name: Check formatting
