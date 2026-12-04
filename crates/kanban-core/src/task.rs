@@ -168,7 +168,9 @@ pub fn fold_tasks(ops: &[TaskOp]) -> TaskLedger {
     for op in ops {
         let key = op.task.as_deref().map(|t| t.to_ascii_uppercase());
         if op.op == TaskOpKind::Create {
-            let (Some(id), Some(k)) = (op.task.clone(), key) else { continue };
+            let (Some(id), Some(k)) = (op.task.clone(), key) else {
+                continue;
+            };
             if index.contains_key(&k) {
                 continue; // Duplicate create: the first one wins
             }
@@ -193,11 +195,17 @@ pub fn fold_tasks(ops: &[TaskOp]) -> TaskLedger {
             if let Some(s) = &op.session {
                 ledger.claims.remove(s);
                 ledger.released.insert(s.clone());
-                ledger.history.entry(s.clone()).or_default().push((op.ts_ms, None));
+                ledger
+                    .history
+                    .entry(s.clone())
+                    .or_default()
+                    .push((op.ts_ms, None));
             }
             continue;
         }
-        let Some(i) = key.and_then(|k| index.get(&k).copied()) else { continue };
+        let Some(i) = key.and_then(|k| index.get(&k).copied()) else {
+            continue;
+        };
         let task = &mut ledger.tasks[i];
         task.updated_ms = task.updated_ms.max(op.ts_ms);
         match op.op {
@@ -205,7 +213,11 @@ pub fn fold_tasks(ops: &[TaskOp]) -> TaskLedger {
                 if let Some(s) = &op.session {
                     ledger.claims.insert(s.clone(), task.id.clone());
                     ledger.released.remove(s);
-                    ledger.history.entry(s.clone()).or_default().push((op.ts_ms, Some(task.id.clone())));
+                    ledger
+                        .history
+                        .entry(s.clone())
+                        .or_default()
+                        .push((op.ts_ms, Some(task.id.clone())));
                 }
                 add_binding(task, op);
             }
@@ -244,12 +256,22 @@ pub fn fold_tasks(ops: &[TaskOp]) -> TaskLedger {
 }
 
 fn add_binding(task: &mut Task, op: &TaskOp) {
-    let (Some(repo), Some(branch)) = (&op.repo_id, &op.branch) else { return };
+    let (Some(repo), Some(branch)) = (&op.repo_id, &op.branch) else {
+        return;
+    };
     if crate::git::is_default_branch(branch) {
         return;
     }
-    if !task.bindings.iter().any(|b| &b.repo_id == repo && &b.branch == branch) {
-        task.bindings.push(Binding { repo_id: repo.clone(), branch: branch.clone(), bound_ms: op.ts_ms });
+    if !task
+        .bindings
+        .iter()
+        .any(|b| &b.repo_id == repo && &b.branch == branch)
+    {
+        task.bindings.push(Binding {
+            repo_id: repo.clone(),
+            branch: branch.clone(),
+            bound_ms: op.ts_ms,
+        });
     }
 }
 
@@ -295,7 +317,9 @@ impl TaskStore {
         if !ops.is_empty() {
             let mut buf = String::new();
             for op in &ops {
-                buf.push_str(&serde_json::to_string(op).map_err(|e| BoardError::Invalid(e.to_string()))?);
+                buf.push_str(
+                    &serde_json::to_string(op).map_err(|e| BoardError::Invalid(e.to_string()))?,
+                );
                 buf.push('\n');
             }
             let mut file = open_append(&self.path())?;
@@ -328,7 +352,9 @@ impl FileLock {
             match OpenOptions::new().write(true).create_new(true).open(path) {
                 Ok(mut f) => {
                     let _ = writeln!(f, "{}", std::process::id());
-                    return Ok(FileLock { path: path.to_path_buf() });
+                    return Ok(FileLock {
+                        path: path.to_path_buf(),
+                    });
                 }
                 Err(e) if e.kind() == io::ErrorKind::AlreadyExists => {
                     // A lock older than 10 seconds is treated as stale (process was killed)
@@ -343,7 +369,10 @@ impl FileLock {
                         continue;
                     }
                     if Instant::now() > deadline {
-                        return Err(BoardError::Io(format!("could not acquire lock: {}", path.display())));
+                        return Err(BoardError::Io(format!(
+                            "could not acquire lock: {}",
+                            path.display()
+                        )));
                     }
                     std::thread::sleep(Duration::from_millis(10));
                 }

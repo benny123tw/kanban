@@ -10,13 +10,25 @@ const BIN: &str = env!("CARGO_BIN_EXE_kan");
 
 fn git(dir: &Path, args: &[&str]) {
     let st = Command::new("git")
-        .args(["-c", "user.name=t", "-c", "user.email=t@example.invalid", "-c", "init.defaultBranch=main"])
+        .args([
+            "-c",
+            "user.name=t",
+            "-c",
+            "user.email=t@example.invalid",
+            "-c",
+            "init.defaultBranch=main",
+        ])
         // The developer's global config may sign commits; a temp repo must not depend on gpg
-        .args(["-c", "commit.gpgsign=false"])        .args(args)
+        .args(["-c", "commit.gpgsign=false"])
+        .args(args)
         .current_dir(dir)
         .output()
         .unwrap();
-    assert!(st.status.success(), "git {args:?}: {}", String::from_utf8_lossy(&st.stderr));
+    assert!(
+        st.status.success(),
+        "git {args:?}: {}",
+        String::from_utf8_lossy(&st.stderr)
+    );
 }
 
 struct Env {
@@ -40,14 +52,41 @@ fn setup() -> Env {
     std::fs::write(repo.join("README"), "x").unwrap();
     git(&repo, &["add", "."]);
     git(&repo, &["commit", "-qm", "init"]);
-    git(&repo, &["worktree", "add", "-q", "-b", "feature/login", wt.to_str().unwrap()]);
-    Env { _tmp: tmp, home, repo, wt, scratch }
+    git(
+        &repo,
+        &[
+            "worktree",
+            "add",
+            "-q",
+            "-b",
+            "feature/login",
+            wt.to_str().unwrap(),
+        ],
+    );
+    Env {
+        _tmp: tmp,
+        home,
+        repo,
+        wt,
+        scratch,
+    }
 }
 
 fn hook(env: &Env, agent: &str, payload: Value, ts: u64) {
     std::fs::create_dir_all(&env.home).unwrap();
-    let ev = normalize(agent, &payload, ts, EnvInfo::default(), &NormalizeOptions::default()).unwrap();
-    let mut f = std::fs::OpenOptions::new().create(true).append(true).open(env.home.join("events.jsonl")).unwrap();
+    let ev = normalize(
+        agent,
+        &payload,
+        ts,
+        EnvInfo::default(),
+        &NormalizeOptions::default(),
+    )
+    .unwrap();
+    let mut f = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(env.home.join("events.jsonl"))
+        .unwrap();
     f.write_all(to_line(&ev).as_bytes()).unwrap();
 }
 
@@ -57,7 +96,9 @@ fn now() -> u64 {
 
 fn ab(env: &Env, cwd: &Path, args: &[&str], extra: &[(&str, &str)]) -> (i32, String, String) {
     let mut c = Command::new(BIN);
-    c.args(args).current_dir(cwd).env("KANBAN_HOME", &env.home)
+    c.args(args)
+        .current_dir(cwd)
+        .env("KANBAN_HOME", &env.home)
         .env_remove("KANBAN_SESSION")
         .env_remove("CLAUDE_CODE_SESSION_ID")
         .env_remove("CODEX_SESSION_ID");
@@ -84,10 +125,30 @@ fn ab_json(env: &Env, cwd: &Path, args: &[&str]) -> Value {
 fn seed(env: &Env) {
     let t = now() - 60_000;
     let wt = env.wt.to_str().unwrap();
-    hook(env, "claude", json!({"session_id":"s1","cwd":wt,"hook_event_name":"SessionStart","source":"startup"}), t);
-    hook(env, "claude", json!({"session_id":"s1","cwd":wt,"hook_event_name":"UserPromptSubmit","prompt":"fix the login redirect"}), t + 1000);
-    hook(env, "codex", json!({"session_id":"s2","cwd":wt,"hook_event_name":"SessionStart","model":"gpt-5-codex"}), t + 2000);
-    hook(env, "claude", json!({"session_id":"s3","cwd":env.scratch.to_str().unwrap(),"hook_event_name":"UserPromptSubmit","prompt":"just a quick question"}), t + 3000);
+    hook(
+        env,
+        "claude",
+        json!({"session_id":"s1","cwd":wt,"hook_event_name":"SessionStart","source":"startup"}),
+        t,
+    );
+    hook(
+        env,
+        "claude",
+        json!({"session_id":"s1","cwd":wt,"hook_event_name":"UserPromptSubmit","prompt":"fix the login redirect"}),
+        t + 1000,
+    );
+    hook(
+        env,
+        "codex",
+        json!({"session_id":"s2","cwd":wt,"hook_event_name":"SessionStart","model":"gpt-5-codex"}),
+        t + 2000,
+    );
+    hook(
+        env,
+        "claude",
+        json!({"session_id":"s3","cwd":env.scratch.to_str().unwrap(),"hook_event_name":"UserPromptSubmit","prompt":"just a quick question"}),
+        t + 3000,
+    );
 }
 
 fn whoami(env: &Env, cwd: &Path, extra_args: &[&str], vars: &[(&str, &str)]) -> Value {
@@ -104,39 +165,72 @@ fn session_resolution_sources_and_precedence() {
 
     // 4. cwd only: the one active session in the worktree
     let v = whoami(&env, &env.wt, &[], &[]);
-    assert_eq!((v["session"].as_str(), v["via"].as_str()), (Some("claude:s1"), Some("cwd")));
+    assert_eq!(
+        (v["session"].as_str(), v["via"].as_str()),
+        (Some("claude:s1"), Some("cwd"))
+    );
 
     // 3. the agent's own variable beats cwd (cwd alone would pick claude:s1)
     let v = whoami(&env, &env.wt, &[], &[("CODEX_SESSION_ID", "s2")]);
-    assert_eq!((v["session"].as_str(), v["via"].as_str()), (Some("codex:s2"), Some("CODEX_SESSION_ID")));
+    assert_eq!(
+        (v["session"].as_str(), v["via"].as_str()),
+        (Some("codex:s2"), Some("CODEX_SESSION_ID"))
+    );
     let v = whoami(&env, &env.scratch, &[], &[("CLAUDE_CODE_SESSION_ID", "s3")]);
-    assert_eq!((v["session"].as_str(), v["via"].as_str()), (Some("claude:s3"), Some("CLAUDE_CODE_SESSION_ID")));
+    assert_eq!(
+        (v["session"].as_str(), v["via"].as_str()),
+        (Some("claude:s3"), Some("CLAUDE_CODE_SESSION_ID"))
+    );
     // an id that is not in the log yet is still accepted, flagged as not in the log
-    let v = whoami(&env, &env.wt, &[], &[("CLAUDE_CODE_SESSION_ID", "brand-new")]);
-    assert_eq!((v["session"].as_str(), v["in_log"].as_bool()), (Some("claude:brand-new"), Some(false)));
+    let v = whoami(
+        &env,
+        &env.wt,
+        &[],
+        &[("CLAUDE_CODE_SESSION_ID", "brand-new")],
+    );
+    assert_eq!(
+        (v["session"].as_str(), v["in_log"].as_bool()),
+        (Some("claude:brand-new"), Some(false))
+    );
 
     // 2. KANBAN_SESSION beats the agent variables
     let v = whoami(
         &env,
         &env.wt,
         &[],
-        &[("KANBAN_SESSION", "claude:s3"), ("CLAUDE_CODE_SESSION_ID", "s1"), ("CODEX_SESSION_ID", "s2")],
+        &[
+            ("KANBAN_SESSION", "claude:s3"),
+            ("CLAUDE_CODE_SESSION_ID", "s1"),
+            ("CODEX_SESSION_ID", "s2"),
+        ],
     );
-    assert_eq!((v["session"].as_str(), v["via"].as_str()), (Some("claude:s3"), Some("KANBAN_SESSION")));
+    assert_eq!(
+        (v["session"].as_str(), v["via"].as_str()),
+        (Some("claude:s3"), Some("KANBAN_SESSION"))
+    );
 
     // 1. --session beats everything
     let v = whoami(
         &env,
         &env.wt,
         &["--session", "codex:s2"],
-        &[("KANBAN_SESSION", "claude:s3"), ("CLAUDE_CODE_SESSION_ID", "s1")],
+        &[
+            ("KANBAN_SESSION", "claude:s3"),
+            ("CLAUDE_CODE_SESSION_ID", "s1"),
+        ],
     );
-    assert_eq!((v["session"].as_str(), v["via"].as_str()), (Some("codex:s2"), Some("--session")));
+    assert_eq!(
+        (v["session"].as_str(), v["via"].as_str()),
+        (Some("codex:s2"), Some("--session"))
+    );
 
     // Human output names the source too
     let (code, out, _) = ab(&env, &env.wt, &["whoami"], &[("CODEX_SESSION_ID", "s2")]);
     assert_eq!(code, 0);
-    assert!(out.contains("codex:s2") && out.contains("resolved via CODEX_SESSION_ID"), "{out}");
+    assert!(
+        out.contains("codex:s2") && out.contains("resolved via CODEX_SESSION_ID"),
+        "{out}"
+    );
 }
 
 #[test]
@@ -146,36 +240,73 @@ fn nested_agent_shell_must_name_the_session() {
     let env = setup();
     seed(&env);
     ab_json(&env, &env.repo, &["new", "login page redirect"]);
-    ab(&env, &env.wt, &["claim", "KAN-1"], &[("CLAUDE_CODE_SESSION_ID", "s1")]);
-    let nested = [("CLAUDE_CODE_SESSION_ID", "s1"), ("CODEX_SESSION_ID", "child-1")];
+    ab(
+        &env,
+        &env.wt,
+        &["claim", "KAN-1"],
+        &[("CLAUDE_CODE_SESSION_ID", "s1")],
+    );
+    let nested = [
+        ("CLAUDE_CODE_SESSION_ID", "s1"),
+        ("CODEX_SESSION_ID", "child-1"),
+    ];
 
-    for args in [&["note", "written by the child"][..], &["done"], &["claim", "KAN-1"], &["release"]] {
+    for args in [
+        &["note", "written by the child"][..],
+        &["done"],
+        &["claim", "KAN-1"],
+        &["release"],
+    ] {
         let mut a = args.to_vec();
         a.push("--json");
         let (code, out, _) = ab(&env, &env.wt, &a, &nested);
         assert_eq!(code, 1, "{args:?}: {out}");
         let v: Value = serde_json::from_str(&out).unwrap();
         let msg = v["error"].as_str().unwrap();
-        assert!(msg.contains("--session") && msg.contains("claude:s1") && msg.contains("codex:child-1"), "{msg}");
+        assert!(
+            msg.contains("--session") && msg.contains("claude:s1") && msg.contains("codex:child-1"),
+            "{msg}"
+        );
     }
     // Nothing was written against the parent's task
     let v = ab_json(&env, &env.repo, &["show", "KAN-1"]);
     assert_eq!(v["task"]["status"], "open");
-    let ops: Vec<&str> = v["task"]["activity"].as_array().unwrap().iter().map(|a| a["op"].as_str().unwrap()).collect();
+    let ops: Vec<&str> = v["task"]["activity"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|a| a["op"].as_str().unwrap())
+        .collect();
     assert_eq!(ops, vec!["claim"]);
     let v = ab_json(&env, &env.repo, &["list"]);
-    let s1 = v["tasks"][0]["sessions"].as_array().unwrap().iter().find(|s| s["key"] == "claude:s1").unwrap();
-    assert_eq!(s1["assignment"], "claimed", "the parent's claim was not released");
+    let s1 = v["tasks"][0]["sessions"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|s| s["key"] == "claude:s1")
+        .unwrap();
+    assert_eq!(
+        s1["assignment"], "claimed",
+        "the parent's claim was not released"
+    );
 
     // Naming the session works, with --session or a KANBAN_SESSION you set yourself
-    let (code, out, _) = ab(&env, &env.wt, &["whoami", "--json", "--session", "codex:child-1"], &nested);
+    let (code, out, _) = ab(
+        &env,
+        &env.wt,
+        &["whoami", "--json", "--session", "codex:child-1"],
+        &nested,
+    );
     assert_eq!(code, 0, "{out}");
     let mut with_override = nested.to_vec();
     with_override.push(("KANBAN_SESSION", "codex:child-1"));
     let (code, out, _) = ab(&env, &env.wt, &["whoami", "--json"], &with_override);
     assert_eq!(code, 0, "{out}");
     let v: Value = serde_json::from_str(&out).unwrap();
-    assert_eq!((v["session"].as_str(), v["via"].as_str()), (Some("codex:child-1"), Some("KANBAN_SESSION")));
+    assert_eq!(
+        (v["session"].as_str(), v["via"].as_str()),
+        (Some("codex:child-1"), Some("KANBAN_SESSION"))
+    );
 }
 
 #[test]
@@ -183,8 +314,18 @@ fn clear_successor_release_falls_back_to_the_branch_and_reclaim_restores_the_cla
     let env = setup();
     let wt = env.wt.to_str().unwrap();
     let t = now() - 60_000;
-    hook(&env, "claude", json!({"session_id":"old","cwd":wt,"hook_event_name":"SessionStart","source":"startup"}), t);
-    hook(&env, "claude", json!({"session_id":"old","cwd":wt,"hook_event_name":"UserPromptSubmit","prompt":"x"}), t + 1000);
+    hook(
+        &env,
+        "claude",
+        json!({"session_id":"old","cwd":wt,"hook_event_name":"SessionStart","source":"startup"}),
+        t,
+    );
+    hook(
+        &env,
+        "claude",
+        json!({"session_id":"old","cwd":wt,"hook_event_name":"UserPromptSubmit","prompt":"x"}),
+        t + 1000,
+    );
     // The old session claims KAN-1 from the worktree, which binds feature/login
     let old = [("CLAUDE_CODE_SESSION_ID", "old")];
     ab(&env, &env.repo, &["new", "login page redirect"], &[]);
@@ -192,17 +333,39 @@ fn clear_successor_release_falls_back_to_the_branch_and_reclaim_restores_the_cla
     assert_eq!(code, 0, "{out}{err}");
     // …then /clear: the old id ends with reason clear and a new id starts with source clear
     let c = now();
-    hook(&env, "claude", json!({"session_id":"old","cwd":wt,"hook_event_name":"SessionEnd","reason":"clear"}), c);
-    hook(&env, "claude", json!({"session_id":"new","cwd":wt,"hook_event_name":"SessionStart","source":"clear"}), c + 200);
-    hook(&env, "claude", json!({"session_id":"new","cwd":wt,"hook_event_name":"UserPromptSubmit","prompt":"y"}), c + 400);
+    hook(
+        &env,
+        "claude",
+        json!({"session_id":"old","cwd":wt,"hook_event_name":"SessionEnd","reason":"clear"}),
+        c,
+    );
+    hook(
+        &env,
+        "claude",
+        json!({"session_id":"new","cwd":wt,"hook_event_name":"SessionStart","source":"clear"}),
+        c + 200,
+    );
+    hook(
+        &env,
+        "claude",
+        json!({"session_id":"new","cwd":wt,"hook_event_name":"UserPromptSubmit","prompt":"y"}),
+        c + 400,
+    );
 
     let new = [("CLAUDE_CODE_SESSION_ID", "new")];
     let me = |vars: &[(&str, &str)]| -> (String, String) {
         let v = whoami(&env, &env.wt, &[], vars);
-        (v["task"].as_str().unwrap_or("-").to_string(), v["assignment"].as_str().unwrap_or("-").to_string())
+        (
+            v["task"].as_str().unwrap_or("-").to_string(),
+            v["assignment"].as_str().unwrap_or("-").to_string(),
+        )
     };
     let pair = |a: &str, b: &str| (a.to_string(), b.to_string());
-    assert_eq!(me(&new), pair("KAN-1", "claimed"), "inherited across /clear");
+    assert_eq!(
+        me(&new),
+        pair("KAN-1", "claimed"),
+        "inherited across /clear"
+    );
 
     // Releasing or reclaiming the old session afterwards does not touch the successor
     ab(&env, &env.wt, &["release", "--session", "claude:old"], &[]);
@@ -240,9 +403,22 @@ fn agent_workflow_claim_note_block_done() {
     let v = ab_json(&env, &env.repo, &["list"]);
     let t = &v["tasks"][0];
     assert_eq!(t["id"], "KAN-1");
-    let keys: Vec<&str> = t["sessions"].as_array().unwrap().iter().map(|s| s["key"].as_str().unwrap()).collect();
-    assert!(keys.contains(&"claude:s1") && keys.contains(&"codex:s2"), "{keys:?}");
-    let s2 = t["sessions"].as_array().unwrap().iter().find(|s| s["key"] == "codex:s2").unwrap();
+    let keys: Vec<&str> = t["sessions"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|s| s["key"].as_str().unwrap())
+        .collect();
+    assert!(
+        keys.contains(&"claude:s1") && keys.contains(&"codex:s2"),
+        "{keys:?}"
+    );
+    let s2 = t["sessions"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|s| s["key"] == "codex:s2")
+        .unwrap();
     assert_eq!(s2["assignment"], "branch");
     assert_eq!(v["unassigned"][0]["key"], "claude:s3");
     assert_eq!(v["notifications"].as_array().unwrap().len(), 0);
@@ -258,7 +434,12 @@ fn agent_workflow_claim_note_block_done() {
     ab_json(&env, &env.wt, &["done"]);
     let v = ab_json(&env, &env.repo, &["show", "kan-1"]);
     assert_eq!(v["task"]["status"], "done");
-    let ops: Vec<&str> = v["task"]["activity"].as_array().unwrap().iter().map(|a| a["op"].as_str().unwrap()).collect();
+    let ops: Vec<&str> = v["task"]["activity"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|a| a["op"].as_str().unwrap())
+        .collect();
     assert_eq!(ops, vec!["claim", "note", "block", "unblock", "done"]);
 
     // Completed tasks are hidden by default
@@ -272,12 +453,20 @@ fn agent_workflow_claim_note_block_done() {
 fn plain_list_collapses_unassigned() {
     let env = setup();
     seed(&env);
-    ab_json(&env, &env.repo, &["new", "login page redirect", "--here"]).get("task").unwrap();
+    ab_json(&env, &env.repo, &["new", "login page redirect", "--here"])
+        .get("task")
+        .unwrap();
     let (code, out, _) = ab(&env, &env.repo, &["list"], &[]);
     assert_eq!(code, 0);
     assert!(out.contains("KAN-1"), "{out}");
-    assert!(out.contains("unassigned: 3 session(s)"), "--here on main does not bind, so everything is unassigned: {out}");
-    assert!(!out.contains("just a quick question"), "unassigned is collapsed by default: {out}");
+    assert!(
+        out.contains("unassigned: 3 session(s)"),
+        "--here on main does not bind, so everything is unassigned: {out}"
+    );
+    assert!(
+        !out.contains("just a quick question"),
+        "unassigned is collapsed by default: {out}"
+    );
     let (_, out, _) = ab(&env, &env.repo, &["list", "--all"], &[]);
     assert!(out.contains("just a quick question"), "{out}");
 }
@@ -287,7 +476,12 @@ fn claim_new_and_env_session() {
     let env = setup();
     seed(&env);
     // scratch is not a git repo; pin the session with an env var
-    let (code, out, err) = ab(&env, &env.scratch, &["claim", "--new", "research rate limits", "--json"], &[("KANBAN_SESSION", "claude:s3")]);
+    let (code, out, err) = ab(
+        &env,
+        &env.scratch,
+        &["claim", "--new", "research rate limits", "--json"],
+        &[("KANBAN_SESSION", "claude:s3")],
+    );
     assert_eq!(code, 0, "{err}");
     let v: Value = serde_json::from_str(&out).unwrap();
     assert_eq!(v["task"], "KAN-1");
@@ -314,11 +508,19 @@ fn errors_are_clear() {
     assert_eq!(v["ok"], false);
 
     // Two working sessions in one worktree → --session is required
-    hook(&env, "codex", json!({"session_id":"s2","cwd":env.wt.to_str().unwrap(),"hook_event_name":"UserPromptSubmit","prompt":"x"}), now());
+    hook(
+        &env,
+        "codex",
+        json!({"session_id":"s2","cwd":env.wt.to_str().unwrap(),"hook_event_name":"UserPromptSubmit","prompt":"x"}),
+        now(),
+    );
     let v = ab_json(&env, &env.wt, &["whoami"]);
     assert_eq!(v["ok"], false);
     let msg = v["error"].as_str().unwrap();
-    assert!(msg.contains("claude:s1") && msg.contains("codex:s2"), "{msg}");
+    assert!(
+        msg.contains("claude:s1") && msg.contains("codex:s2"),
+        "{msg}"
+    );
     let v = ab_json(&env, &env.wt, &["whoami", "--session", "s2"]);
     assert_eq!(v["session"], "codex:s2");
 
@@ -333,7 +535,11 @@ fn errors_are_clear() {
 fn user_can_target_task_directly() {
     let env = setup();
     ab_json(&env, &env.repo, &["new", "manual task"]);
-    let v = ab_json(&env, &env.repo, &["note", "--task", "KAN-1", "added from the terminal"]);
+    let v = ab_json(
+        &env,
+        &env.repo,
+        &["note", "--task", "KAN-1", "added from the terminal"],
+    );
     assert_eq!(v["ok"], true);
     assert!(v["session"].is_null());
     ab_json(&env, &env.repo, &["done", "--task", "KAN-1"]);

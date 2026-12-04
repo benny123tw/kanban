@@ -75,7 +75,10 @@ pub struct ResolvedSession {
 
 fn lookup(snap: &BoardSnapshot, needle: &str) -> Result<Option<SessionView>, BoardError> {
     let needle = needle.trim();
-    if let Some(v) = snap.all_sessions().find(|s| s.key == needle || s.session_id == needle) {
+    if let Some(v) = snap
+        .all_sessions()
+        .find(|s| s.key == needle || s.session_id == needle)
+    {
         return Ok(Some(v.clone()));
     }
     let hits: Vec<&SessionView> = snap
@@ -92,9 +95,17 @@ fn lookup(snap: &BoardSnapshot, needle: &str) -> Result<Option<SessionView>, Boa
     }
 }
 
-fn explicit(snap: &BoardSnapshot, raw: &str, via: ResolvedVia) -> Result<ResolvedSession, BoardError> {
+fn explicit(
+    snap: &BoardSnapshot,
+    raw: &str,
+    via: ResolvedVia,
+) -> Result<ResolvedSession, BoardError> {
     if let Some(v) = lookup(snap, raw)? {
-        return Ok(ResolvedSession { key: v.key.clone(), via, view: Some(v) });
+        return Ok(ResolvedSession {
+            key: v.key.clone(),
+            via,
+            view: Some(v),
+        });
     }
     // Not in the log: only a full agent:id is accepted
     match raw.split_once(':') {
@@ -122,13 +133,26 @@ pub fn describe(s: &SessionView) -> String {
 /// Resolve from the agent's own session variable(s). Normally exactly one is set. If both are, one agent was started
 /// from inside the other's shell and inherited its variable, so either could be "me": the parent may be the one in
 /// the log, or the more recently active, while the command really runs in the child. Refuse to guess.
-fn from_agent_env(snap: &BoardSnapshot, env: &SessionEnv) -> Result<Option<ResolvedSession>, BoardError> {
+fn from_agent_env(
+    snap: &BoardSnapshot,
+    env: &SessionEnv,
+) -> Result<Option<ResolvedSession>, BoardError> {
     let mut cands: Vec<ResolvedSession> = Vec::new();
     for (agent, id, via) in [
-        ("claude", env.claude_session_id.as_deref(), ResolvedVia::ClaudeEnv),
-        ("codex", env.codex_session_id.as_deref(), ResolvedVia::CodexEnv),
+        (
+            "claude",
+            env.claude_session_id.as_deref(),
+            ResolvedVia::ClaudeEnv,
+        ),
+        (
+            "codex",
+            env.codex_session_id.as_deref(),
+            ResolvedVia::CodexEnv,
+        ),
     ] {
-        let Some(id) = id.map(str::trim).filter(|i| !i.is_empty()) else { continue };
+        let Some(id) = id.map(str::trim).filter(|i| !i.is_empty()) else {
+            continue;
+        };
         let key = crate::schema::session_key(agent, id);
         let view = snap.all_sessions().find(|s| s.key == key).cloned();
         cands.push(ResolvedSession { key, via, view });
@@ -156,7 +180,11 @@ pub fn resolve_session(
     if let Some(f) = flag.filter(|f| !f.trim().is_empty()) {
         return explicit(snap, f, ResolvedVia::Flag);
     }
-    if let Some(e) = env.kanban_session.as_deref().filter(|e| !e.trim().is_empty()) {
+    if let Some(e) = env
+        .kanban_session
+        .as_deref()
+        .filter(|e| !e.trim().is_empty())
+    {
         return explicit(snap, e, ResolvedVia::Env);
     }
     if let Some(r) = from_agent_env(snap, env)? {
@@ -190,7 +218,11 @@ pub fn resolve_session(
         None
     };
     if let Some(s) = pick {
-        return Ok(ResolvedSession { key: s.key.clone(), via: ResolvedVia::Cwd, view: Some(s.clone()) });
+        return Ok(ResolvedSession {
+            key: s.key.clone(),
+            via: ResolvedVia::Cwd,
+            view: Some(s.clone()),
+        });
     }
     if live.is_empty() {
         return Err(BoardError::NotFound(format!(
@@ -214,29 +246,61 @@ mod tests {
     use crate::task::TaskLedger;
 
     fn ev(agent: &str, sid: &str, name: &str, ts: u64) -> Event {
-        Event { v: 1, ts_ms: ts, agent: agent.into(), event: name.into(), session_id: sid.into(), cwd: "/w".into(), ..Default::default() }
+        Event {
+            v: 1,
+            ts_ms: ts,
+            agent: agent.into(),
+            event: name.into(),
+            session_id: sid.into(),
+            cwd: "/w".into(),
+            ..Default::default()
+        }
     }
 
     fn snap(events: &[Event]) -> BoardSnapshot {
-        build_board(&fold_sessions(events), &TaskLedger::default(), &NoGit, 2_000_000, &StateConfig::default(), &|_| false)
+        build_board(
+            &fold_sessions(events),
+            &TaskLedger::default(),
+            &NoGit,
+            2_000_000,
+            &StateConfig::default(),
+            &|_| false,
+        )
     }
 
     #[test]
     fn both_agent_vars_require_an_explicit_session() {
-        let s = snap(&[ev("claude", "c1", "UserPromptSubmit", 1_000_000), ev("codex", "x1", "UserPromptSubmit", 1_500_000)]);
+        let s = snap(&[
+            ev("claude", "c1", "UserPromptSubmit", 1_000_000),
+            ev("codex", "x1", "UserPromptSubmit", 1_500_000),
+        ]);
         let ambiguous = |env: &SessionEnv| {
-            matches!(resolve_session(&s, None, env, "/w", &NoGit), Err(BoardError::Ambiguous { .. }))
+            matches!(
+                resolve_session(&s, None, env, "/w", &NoGit),
+                Err(BoardError::Ambiguous { .. })
+            )
         };
         // both in the log, one in the log (child not logged yet), or neither: never guess
         for (c, x) in [("c1", "x1"), ("c1", "child"), ("ghost", "x1"), ("g1", "g2")] {
-            let env = SessionEnv { claude_session_id: Some(c.into()), codex_session_id: Some(x.into()), ..Default::default() };
+            let env = SessionEnv {
+                claude_session_id: Some(c.into()),
+                codex_session_id: Some(x.into()),
+                ..Default::default()
+            };
             assert!(ambiguous(&env), "{c} / {x}");
         }
         // --session or a user-set KANBAN_SESSION settles it
-        let env = SessionEnv { claude_session_id: Some("c1".into()), codex_session_id: Some("child".into()), ..Default::default() };
+        let env = SessionEnv {
+            claude_session_id: Some("c1".into()),
+            codex_session_id: Some("child".into()),
+            ..Default::default()
+        };
         let r = resolve_session(&s, Some("codex:child"), &env, "/w", &NoGit).unwrap();
         assert_eq!((r.key.as_str(), r.via), ("codex:child", ResolvedVia::Flag));
-        let env = SessionEnv { kanban_session: Some("codex:child".into()), ..env };
+        let env = SessionEnv {
+            kanban_session: Some("codex:child".into()),
+            ..env
+        };
         let r = resolve_session(&s, None, &env, "/w", &NoGit).unwrap();
         assert_eq!((r.key.as_str(), r.via), ("codex:child", ResolvedVia::Env));
     }

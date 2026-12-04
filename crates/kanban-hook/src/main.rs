@@ -10,7 +10,9 @@
 //!
 //! Usage: `kanban-hook --agent claude|codex`
 
-use kanban_core::schema::{enforce_line_cap, normalize, to_line, EnvInfo, Kind, NormalizeOptions, MAX_LINE_BYTES};
+use kanban_core::schema::{
+    enforce_line_cap, normalize, to_line, EnvInfo, Kind, NormalizeOptions, MAX_LINE_BYTES,
+};
 use kanban_core::{git, now_ms, paths};
 use serde_json::Value;
 use std::io::{Read, Write};
@@ -54,7 +56,9 @@ fn arg_agent() -> String {
 }
 
 fn env_flag(name: &str) -> bool {
-    std::env::var_os(name).map(|v| !v.is_empty() && v != "0").unwrap_or(false)
+    std::env::var_os(name)
+        .map(|v| !v.is_empty() && v != "0")
+        .unwrap_or(false)
 }
 
 fn run() {
@@ -63,14 +67,20 @@ fn run() {
     if env_flag("KANBAN_INTERNAL") {
         return;
     }
-    let Ok(payload) = serde_json::from_slice::<Value>(&buf) else { return };
+    let Ok(payload) = serde_json::from_slice::<Value>(&buf) else {
+        return;
+    };
     let agent = arg_agent();
     let env = EnvInfo {
         tmux_pane: std::env::var("TMUX_PANE").ok(),
         term_program: std::env::var("TERM_PROGRAM").ok(),
     };
-    let opts = NormalizeOptions { store_text: !env_flag("KANBAN_NO_TEXT") };
-    let Some(mut ev) = normalize(&agent, &payload, now_ms(), env, &opts) else { return };
+    let opts = NormalizeOptions {
+        store_text: !env_flag("KANBAN_NO_TEXT"),
+    };
+    let Some(mut ev) = normalize(&agent, &payload, now_ms(), env, &opts) else {
+        return;
+    };
     let clear_kind = match ev.kind() {
         Kind::SessionStart => ev.detail.source.as_deref(),
         Kind::SessionEnd => ev.detail.reason.as_deref(),

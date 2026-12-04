@@ -245,7 +245,10 @@ fn apply_event(s: &mut Session, ev: &Event, event_order: Option<usize>) {
             }
             // A follow-up without identity (Notification(permission_prompt) after PermissionRequest) keeps the
             // identity of the request it repeats
-            if pending.is_some() || ev.event != "Notification" || s.raw_state != SessionState::NeedsInput {
+            if pending.is_some()
+                || ev.event != "Notification"
+                || s.raw_state != SessionState::NeedsInput
+            {
                 s.pending_tool = pending;
             }
             s.raw_state = SessionState::NeedsInput;
@@ -257,19 +260,26 @@ fn apply_event(s: &mut Session, ev: &Event, event_order: Option<usize>) {
             // because an async hook may arrive late (✅ Codex docs: background hooks may finish out of order).
             // Exception: a tool event from a subagent (carries `agent_id`) means work continues after the
             // main turn's Stop (✅ M0), and a brand-new session whose first event is a tool event is mid-turn.
-            let done = ev.detail.tool_use_id.as_deref().filter(|id| !id.trim().is_empty());
+            let done = ev
+                .detail
+                .tool_use_id
+                .as_deref()
+                .filter(|id| !id.trim().is_empty());
             if let Some(id) = done {
                 s.in_flight_tools.retain(|(t, _)| t != id);
             }
             if s.raw_state == SessionState::NeedsInput {
                 // Parallel tool calls (✅ M0): another call finishing does not answer the open approval. Only when
                 // both identities are known and differ; without identity any completion clears it, as before.
-                let other_call = matches!((s.pending_tool.as_deref(), done), (Some(p), Some(d)) if p != d);
+                let other_call =
+                    matches!((s.pending_tool.as_deref(), done), (Some(p), Some(d)) if p != d);
                 if !other_call {
                     s.raw_state = SessionState::Working;
                     s.blocked_reason = None;
                 }
-            } else if s.raw_state == SessionState::Idle && (subagent_activity(ev) || first_event_mid_turn(s, ev)) {
+            } else if s.raw_state == SessionState::Idle
+                && (subagent_activity(ev) || first_event_mid_turn(s, ev))
+            {
                 s.raw_state = SessionState::Working;
             }
         }
@@ -299,7 +309,9 @@ fn apply_event(s: &mut Session, ev: &Event, event_order: Option<usize>) {
             end_turn(s, turn);
             s.ended_turns.extend(s.live_turns.drain());
             // A repeated end with no new lifecycle in between (a hook registered twice) is the same boundary
-            if ev.detail.reason.as_deref() == Some("clear") && !(s.ended && s.end_reason.as_deref() == Some("clear")) {
+            if ev.detail.reason.as_deref() == Some("clear")
+                && !(s.ended && s.end_reason.as_deref() == Some("clear"))
+            {
                 s.clear_ends.push(ClearMark::of(s, ev, event_order));
             }
             if !s.ended {
@@ -312,14 +324,22 @@ fn apply_event(s: &mut Session, ev: &Event, event_order: Option<usize>) {
         Kind::Ignored => {
             // PreToolUse and friends: unknown or uninteresting, but they still prove the agent is active
             if ev.event == "PreToolUse" {
-                if let Some(id) = ev.detail.tool_use_id.as_deref().filter(|id| !id.trim().is_empty()) {
+                if let Some(id) = ev
+                    .detail
+                    .tool_use_id
+                    .as_deref()
+                    .filter(|id| !id.trim().is_empty())
+                {
                     if s.in_flight_tools.len() >= MAX_IN_FLIGHT {
                         s.in_flight_tools.remove(0); // a lost PostToolUse must not grow this forever
                     }
-                    s.in_flight_tools.push((id.to_string(), ev.detail.tool_name.clone()));
+                    s.in_flight_tools
+                        .push((id.to_string(), ev.detail.tool_name.clone()));
                 }
             }
-            if s.raw_state == SessionState::Idle && (subagent_activity(ev) || first_event_mid_turn(s, ev)) {
+            if s.raw_state == SessionState::Idle
+                && (subagent_activity(ev) || first_event_mid_turn(s, ev))
+            {
                 s.raw_state = SessionState::Working;
             }
         }
@@ -335,11 +355,19 @@ const MAX_IN_FLIGHT: usize = 32;
 
 /// An approval uses its own tool ID or the only unpaired in-flight call with the same tool name.
 fn pending_tool_of(s: &Session, ev: &Event) -> Option<String> {
-    if let Some(id) = ev.detail.tool_use_id.as_deref().filter(|id| !id.trim().is_empty()) {
+    if let Some(id) = ev
+        .detail
+        .tool_use_id
+        .as_deref()
+        .filter(|id| !id.trim().is_empty())
+    {
         return Some(id.to_string());
     }
     let name = ev.detail.tool_name.as_deref()?;
-    let mut hits = s.in_flight_tools.iter().filter(|(_, n)| n.as_deref() == Some(name));
+    let mut hits = s
+        .in_flight_tools
+        .iter()
+        .filter(|(_, n)| n.as_deref() == Some(name));
     match (hits.next(), hits.next()) {
         (Some((id, _)), None) => Some(id.clone()),
         _ => None,
@@ -362,7 +390,10 @@ fn subagent_activity(ev: &Event) -> bool {
 }
 
 fn is_tool_event(ev: &Event) -> bool {
-    matches!(ev.event.as_str(), "PreToolUse" | "PostToolUse" | "PostToolUseFailure")
+    matches!(
+        ev.event.as_str(),
+        "PreToolUse" | "PostToolUse" | "PostToolUseFailure"
+    )
 }
 
 fn is_idle_notice(ev: &Event) -> bool {
@@ -393,10 +424,17 @@ fn blocked_reason(ev: &Event) -> String {
         .or_else(|| d.message.clone())
         .unwrap_or_default();
     let head = match ev.event.as_str() {
-        "Notification" => d.notification_type.clone().unwrap_or_else(|| "notification".into()),
+        "Notification" => d
+            .notification_type
+            .clone()
+            .unwrap_or_else(|| "notification".into()),
         other => other.to_string(),
     };
-    if what.is_empty() { head } else { format!("{head}: {what}") }
+    if what.is_empty() {
+        head
+    } else {
+        format!("{head}: {what}")
+    }
 }
 
 /// Extract the last `NEXT:` / `下一步：` line (DESIGN §6). `NEXT: done` is returned as-is.
@@ -407,9 +445,16 @@ pub fn parse_next_step(msg: &str) -> Option<String> {
             .strip_prefix("NEXT")
             .or_else(|| t.strip_prefix("Next"))
             .or_else(|| t.strip_prefix("下一步"))?;
-        let rest = rest.trim_start().strip_prefix(':').or_else(|| rest.trim_start().strip_prefix('：'))?;
+        let rest = rest
+            .trim_start()
+            .strip_prefix(':')
+            .or_else(|| rest.trim_start().strip_prefix('：'))?;
         let v = rest.trim().trim_matches('*').trim();
-        if v.is_empty() { None } else { Some(v.to_string()) }
+        if v.is_empty() {
+            None
+        } else {
+            Some(v.to_string())
+        }
     })
 }
 
@@ -421,7 +466,11 @@ fn ends_with_question(msg: &str) -> bool {
 /// Fold events into sessions by time (stable file order when timestamps tie).
 /// 💡 Sort by timestamp because an async hook may be written out of occurrence order.
 pub fn fold_sessions(events: &[Event]) -> Vec<Session> {
-    let mut order: Vec<_> = events.iter().enumerate().filter(|(_, e)| e.is_usable()).collect();
+    let mut order: Vec<_> = events
+        .iter()
+        .enumerate()
+        .filter(|(_, e)| e.is_usable())
+        .collect();
     order.sort_by_key(|(_, e)| e.ts_ms); // stable
     let mut map: HashMap<String, Session> = HashMap::new();
     let mut keys: Vec<String> = Vec::new();
@@ -459,7 +508,11 @@ impl Default for StateConfig {
 
 /// "Half-done": has a next step, the last turn ended on a question, or it was ended mid-flight.
 pub fn half_done(s: &Session) -> bool {
-    if s.next_step.as_deref().map(|n| n.eq_ignore_ascii_case("done")).unwrap_or(false) {
+    if s.next_step
+        .as_deref()
+        .map(|n| n.eq_ignore_ascii_case("done"))
+        .unwrap_or(false)
+    {
         return false;
     }
     s.next_step.is_some()
@@ -478,11 +531,19 @@ pub fn effective_state(
     interrupt_probe: &dyn Fn(&str) -> bool,
 ) -> SessionState {
     if s.ended {
-        return if half_done(s) { SessionState::Idle } else { SessionState::Completed };
+        return if half_done(s) {
+            SessionState::Idle
+        } else {
+            SessionState::Completed
+        };
     }
     let quiet = now_ms.saturating_sub(s.last_event_ms);
-    let interrupted_in_transcript =
-        || s.transcript_path.as_deref().map(interrupt_probe).unwrap_or(false);
+    let interrupted_in_transcript = || {
+        s.transcript_path
+            .as_deref()
+            .map(interrupt_probe)
+            .unwrap_or(false)
+    };
     match s.raw_state {
         SessionState::Working
             if s.agent == Agent::Claude && quiet >= cfg.transcript_check_after_ms =>
@@ -534,7 +595,9 @@ fn tail_shows_interrupt(path: &Path) -> std::io::Result<bool> {
     f.read_to_end(&mut buf)?;
     let text = String::from_utf8_lossy(&buf);
     for line in text.lines().rev() {
-        let Ok(v) = serde_json::from_str::<serde_json::Value>(line.trim()) else { continue };
+        let Ok(v) = serde_json::from_str::<serde_json::Value>(line.trim()) else {
+            continue;
+        };
         match v.get("type").and_then(|t| t.as_str()) {
             Some("user") => return Ok(user_line_is_interrupt(&v)),
             Some("assistant") => return Ok(false),
@@ -563,9 +626,15 @@ mod tests {
 
     #[test]
     fn next_step_parsing() {
-        assert_eq!(parse_next_step("All done.\nNEXT: write tests"), Some("write tests".into()));
+        assert_eq!(
+            parse_next_step("All done.\nNEXT: write tests"),
+            Some("write tests".into())
+        );
         // The Chinese marker (with a full-width colon) is supported on purpose
-        assert_eq!(parse_next_step("下一步：部署到 staging"), Some("部署到 staging".into()));
+        assert_eq!(
+            parse_next_step("下一步：部署到 staging"),
+            Some("部署到 staging".into())
+        );
         assert_eq!(parse_next_step("**NEXT:** done"), Some("done".into()));
         assert_eq!(parse_next_step("no marker"), None);
         assert_eq!(parse_next_step("NEXT: a\nmore\nNEXT: b"), Some("b".into()));

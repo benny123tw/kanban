@@ -266,7 +266,11 @@ pub fn normalize(
             error: short(p, "error"),
             permission_mode: short(p, "permission_mode"),
             model: short(p, "model"),
-            session_title: if text { short(p, "session_title") } else { None },
+            session_title: if text {
+                short(p, "session_title")
+            } else {
+                None
+            },
             agent_id: short(p, "agent_id"),
             tool_use_id: short(p, "tool_use_id"),
         },
@@ -339,15 +343,37 @@ mod tests {
         let big = "€".repeat(100_000);
         let p = json!({"session_id":"s","hook_event_name":"Stop","cwd":"/x",
                        "last_assistant_message": big, "prompt": big, "message": big});
-        let ev = normalize("claude", &p, 1, EnvInfo::default(), &NormalizeOptions::default()).unwrap();
+        let ev = normalize(
+            "claude",
+            &p,
+            1,
+            EnvInfo::default(),
+            &NormalizeOptions::default(),
+        )
+        .unwrap();
         assert!(to_line(&ev).len() <= MAX_LINE_BYTES);
-        assert!(ev.detail.last_message.as_deref().unwrap_or("").chars().count() <= LAST_MESSAGE_CHARS);
+        assert!(
+            ev.detail
+                .last_message
+                .as_deref()
+                .unwrap_or("")
+                .chars()
+                .count()
+                <= LAST_MESSAGE_CHARS
+        );
     }
 
     #[test]
     fn no_text_option_drops_prompt() {
         let p = json!({"session_id":"s","hook_event_name":"UserPromptSubmit","prompt":"secret"});
-        let ev = normalize("codex", &p, 1, EnvInfo::default(), &NormalizeOptions { store_text: false }).unwrap();
+        let ev = normalize(
+            "codex",
+            &p,
+            1,
+            EnvInfo::default(),
+            &NormalizeOptions { store_text: false },
+        )
+        .unwrap();
         assert_eq!(ev.detail.prompt, None);
         assert_eq!(ev.kind(), Kind::Prompt);
     }
@@ -356,12 +382,25 @@ mod tests {
     fn kind_mapping() {
         let mk = |name: &str, nt: Option<&str>| Event {
             event: name.into(),
-            detail: Detail { notification_type: nt.map(Into::into), ..Default::default() },
+            detail: Detail {
+                notification_type: nt.map(Into::into),
+                ..Default::default()
+            },
             ..Default::default()
         };
-        assert_eq!(mk("Notification", Some("permission_prompt")).kind(), Kind::Blocked);
-        assert_eq!(mk("Notification", Some("idle_prompt")).kind(), Kind::Ignored, "not relied on (M0)");
-        assert_eq!(mk("Notification", Some("auth_success")).kind(), Kind::Ignored);
+        assert_eq!(
+            mk("Notification", Some("permission_prompt")).kind(),
+            Kind::Blocked
+        );
+        assert_eq!(
+            mk("Notification", Some("idle_prompt")).kind(),
+            Kind::Ignored,
+            "not relied on (M0)"
+        );
+        assert_eq!(
+            mk("Notification", Some("auth_success")).kind(),
+            Kind::Ignored
+        );
         assert_eq!(mk("PermissionRequest", None).kind(), Kind::Blocked);
         assert_eq!(mk("Interrupt", None).kind(), Kind::Interrupted);
         assert_eq!(mk("PreCompact", None).kind(), Kind::Ignored);
