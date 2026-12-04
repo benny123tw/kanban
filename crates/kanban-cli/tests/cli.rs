@@ -492,6 +492,31 @@ fn claim_new_and_env_session() {
 }
 
 #[test]
+fn version_uses_the_cargo_package_version() {
+    let temp = tempfile::tempdir().unwrap();
+    let data_dir = temp.path().join("kanhome");
+    let run = |args: &[&str]| {
+        let output = Command::new(BIN)
+            .args(args)
+            .current_dir(temp.path())
+            .env("KANBAN_HOME", &data_dir)
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{output:?}");
+        output.stdout
+    };
+
+    let version = env!("CARGO_PKG_VERSION");
+    let expected = format!("kan {version}\n");
+    for flag in ["--version", "-V"] {
+        assert_eq!(run(&[flag]), expected.as_bytes());
+    }
+    let json: Value = serde_json::from_slice(&run(&["--version", "--json"])).unwrap();
+    assert_eq!(json, json!({"ok": true, "version": version}));
+    assert!(!data_dir.exists());
+}
+
+#[test]
 fn errors_are_clear() {
     let env = setup();
     seed(&env);

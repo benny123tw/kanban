@@ -62,6 +62,7 @@ kan block <reason>          mark the task blocked (notifies)
 kan unblock / done          unblock / complete
 kan reopen <task>           reopen
 kan whoami                  which session, which task
+kan --version               print the CLI version (also -V)
 
 Common flags: --json, --session <agent:id>, --task <task>
 ```
