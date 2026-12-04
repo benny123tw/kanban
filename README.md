@@ -15,12 +15,18 @@ An agent-first task tracker for one person, whose purpose is to retain activity 
 
 ## Build and test
 
-Needs Rust 1.85+ and `git`.
+The workspace declares Rust 1.85 as its minimum. Rustup installs the toolchain pinned in `rust-toolchain.toml`. Tests require `git`.
 
 ```sh
 cargo build --release          # produces target/release/kan and kanban-hook
-cargo test
-cargo clippy --all-targets     # should be clean
+```
+
+Run the CI checks locally from the workspace root.
+
+```sh
+cargo fmt --all --check
+cargo clippy --workspace --all-targets --locked -- -D warnings
+cargo test --workspace --locked
 ```
 
 Tests always set `KANBAN_HOME` to a temp directory. They never touch real data dirs, `~/.claude`, or `~/.codex`.
