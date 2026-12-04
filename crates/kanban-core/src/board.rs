@@ -125,7 +125,10 @@ pub struct BoardSnapshot {
 
 impl BoardSnapshot {
     pub fn all_sessions(&self) -> impl Iterator<Item = &SessionView> {
-        self.tasks.iter().flat_map(|t| t.sessions.iter()).chain(self.unassigned.iter())
+        self.tasks
+            .iter()
+            .flat_map(|t| t.sessions.iter())
+            .chain(self.unassigned.iter())
     }
 
     pub fn task(&self, id: &str) -> Option<&TaskView> {
@@ -165,11 +168,17 @@ impl BoardSnapshot {
 }
 
 /// Return only newly appeared notifications (once, on entering needs_input / blocked).
-pub fn new_notifications(prev: Option<&BoardSnapshot>, next: &BoardSnapshot) -> Vec<BoardNotification> {
+pub fn new_notifications(
+    prev: Option<&BoardSnapshot>,
+    next: &BoardSnapshot,
+) -> Vec<BoardNotification> {
     let before: std::collections::HashSet<String> = prev
         .map(|p| p.notifications().into_iter().map(|n| n.id).collect())
         .unwrap_or_default();
-    next.notifications().into_iter().filter(|n| !before.contains(&n.id)).collect()
+    next.notifications()
+        .into_iter()
+        .filter(|n| !before.contains(&n.id))
+        .collect()
 }
 
 fn session_title(s: &Session) -> String {
@@ -184,7 +193,11 @@ fn session_title(s: &Session) -> String {
         .file_name()
         .map(|n| n.to_string_lossy().to_string())
         .unwrap_or_default();
-    if base.is_empty() { "(untitled)".into() } else { format!("({base})") }
+    if base.is_empty() {
+        "(untitled)".into()
+    } else {
+        format!("({base})")
+    }
 }
 
 /// A `/clear` continues the same piece of work under a brand-new `session_id` (✅ M0: the old session ends with
@@ -209,7 +222,8 @@ impl Boundary<'_> {
             (Some(a), Some(b)) => Path::new(a) == Path::new(b),
             _ => !start.cwd.is_empty() && Path::new(&start.cwd) == Path::new(&end_mark.cwd),
         };
-        let different_panes = matches!((&start.tmux_pane, &end_mark.tmux_pane), (Some(a), Some(b)) if a != b);
+        let different_panes =
+            matches!((&start.tmux_pane, &end_mark.tmux_pane), (Some(a), Some(b)) if a != b);
         follows
             && start.ts_ms - end_mark.ts_ms <= CLEAR_CONTINUITY_MS
             && self.key != end.key
@@ -243,7 +257,9 @@ pub fn clear_handoffs(sessions: &[Session]) -> HashMap<&str, (&str, u64)> {
         let mut contenders = vec![0; ends.len()];
         let mut pairs = Vec::new();
         for start in group {
-            let mut fits = ends.iter().enumerate()
+            let mut fits = ends
+                .iter()
+                .enumerate()
                 .filter(|(i, end)| !used[*i] && start.follows(end))
                 .inspect(|(i, _)| contenders[*i] += 1);
             if let Some((i, _)) = fits.next() {
@@ -271,7 +287,11 @@ fn claim_as_of(
     handoffs: &HashMap<&str, (&str, u64)>,
     depth: usize,
 ) -> Option<String> {
-    if let Some((_, claim)) = ledger.history.get(key).and_then(|h| h.iter().rev().find(|(ts, _)| *ts <= at_ms)) {
+    if let Some((_, claim)) = ledger
+        .history
+        .get(key)
+        .and_then(|h| h.iter().rev().find(|(ts, _)| *ts <= at_ms))
+    {
         return claim.clone();
     }
     let (pred, end_ms) = handoffs.get(key)?;
@@ -315,7 +335,10 @@ pub fn build_board(
         }
         for b in &t.bindings {
             let k = (b.repo_id.clone(), b.branch.clone());
-            let better = by_branch.get(&k).map(|(ms, _)| b.bound_ms >= *ms).unwrap_or(true);
+            let better = by_branch
+                .get(&k)
+                .map(|(ms, _)| b.bound_ms >= *ms)
+                .unwrap_or(true);
             if better {
                 by_branch.insert(k, (b.bound_ms, i));
             }
@@ -369,7 +392,11 @@ pub fn build_board(
             title: session_title(s),
             intent: s.first_prompt.clone(),
             next_step: s.next_step.clone(),
-            blocked_reason: if state == SessionState::NeedsInput { s.blocked_reason.clone() } else { None },
+            blocked_reason: if state == SessionState::NeedsInput {
+                s.blocked_reason.clone()
+            } else {
+                None
+            },
             last_error: s.last_error.clone(),
             started_ms: s.started_ms,
             last_event_ms: s.last_event_ms,
@@ -391,7 +418,10 @@ pub fn build_board(
         .map(|(t, mut sessions)| {
             sessions.sort_by_key(|session| std::cmp::Reverse(session.last_event_ms));
             let rollup = rollup(t, &sessions);
-            let updated_ms = sessions.iter().map(|s| s.last_event_ms).fold(t.updated_ms, u64::max);
+            let updated_ms = sessions
+                .iter()
+                .map(|s| s.last_event_ms)
+                .fold(t.updated_ms, u64::max);
             TaskView {
                 id: t.id.clone(),
                 title: t.title.clone(),
@@ -407,10 +437,20 @@ pub fn build_board(
             }
         })
         .collect();
-    tasks.sort_by(|a, b| a.rollup.cmp(&b.rollup).then(b.updated_ms.cmp(&a.updated_ms)));
+    tasks.sort_by(|a, b| {
+        a.rollup
+            .cmp(&b.rollup)
+            .then(b.updated_ms.cmp(&a.updated_ms))
+    });
     unassigned.sort_by_key(|session| std::cmp::Reverse(session.last_event_ms));
 
-    BoardSnapshot { now_ms, tasks, unassigned, bad_event_lines: 0, bad_task_lines: ledger.bad_lines }
+    BoardSnapshot {
+        now_ms,
+        tasks,
+        unassigned,
+        bad_event_lines: 0,
+        bad_task_lines: ledger.bad_lines,
+    }
 }
 
 fn rollup(t: &Task, sessions: &[SessionView]) -> TaskRollup {

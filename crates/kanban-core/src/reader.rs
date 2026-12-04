@@ -76,7 +76,12 @@ pub struct Tailer {
 
 impl Tailer {
     pub fn new(path: impl Into<PathBuf>) -> Self {
-        Tailer { path: path.into(), offset: 0, partial: Vec::new(), bad_lines: 0 }
+        Tailer {
+            path: path.into(),
+            offset: 0,
+            partial: Vec::new(),
+            bad_lines: 0,
+        }
     }
 
     pub fn offset(&self) -> u64 {

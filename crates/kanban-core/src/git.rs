@@ -106,7 +106,8 @@ pub fn worktree_root(cwd: &str) -> Option<String> {
     if cwd.is_empty() {
         return None;
     }
-    git(cwd, &["rev-parse", "--show-toplevel"]).map(|out| out.strip_suffix('\n').unwrap_or(&out).to_owned())
+    git(cwd, &["rev-parse", "--show-toplevel"])
+        .map(|out| out.strip_suffix('\n').unwrap_or(&out).to_owned())
 }
 
 impl GitResolver for CommandGitResolver {
@@ -120,7 +121,12 @@ impl GitResolver for CommandGitResolver {
             }
             let out = git(
                 cwd,
-                &["rev-parse", "--path-format=absolute", "--git-common-dir", "--show-toplevel"],
+                &[
+                    "rev-parse",
+                    "--path-format=absolute",
+                    "--git-common-dir",
+                    "--show-toplevel",
+                ],
             )?;
             let mut lines = out.lines();
             let common = lines.next()?.trim().to_string();
@@ -132,9 +138,15 @@ impl GitResolver for CommandGitResolver {
             let repo_id = std::fs::canonicalize(&common)
                 .map(|p| p.to_string_lossy().to_string())
                 .unwrap_or(common);
-            Some(GitInfo { repo_id, worktree: top, branch })
+            Some(GitInfo {
+                repo_id,
+                worktree: top,
+                branch,
+            })
         })();
-        self.cache.borrow_mut().insert(cwd.to_string(), info.clone());
+        self.cache
+            .borrow_mut()
+            .insert(cwd.to_string(), info.clone());
         info
     }
 }

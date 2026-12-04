@@ -10,7 +10,10 @@ pub enum BoardError {
     /// Invalid input
     Invalid(String),
     /// cwd does not resolve to a unique session; includes candidates
-    Ambiguous { message: String, candidates: Vec<String> },
+    Ambiguous {
+        message: String,
+        candidates: Vec<String>,
+    },
 }
 
 impl fmt::Display for BoardError {
@@ -19,7 +22,10 @@ impl fmt::Display for BoardError {
             BoardError::Io(m) => write!(f, "I/O error: {m}"),
             BoardError::NotFound(m) => write!(f, "not found: {m}"),
             BoardError::Invalid(m) => write!(f, "invalid input: {m}"),
-            BoardError::Ambiguous { message, candidates } => {
+            BoardError::Ambiguous {
+                message,
+                candidates,
+            } => {
                 write!(f, "{message}")?;
                 for c in candidates {
                     write!(f, "\n  - {c}")?;

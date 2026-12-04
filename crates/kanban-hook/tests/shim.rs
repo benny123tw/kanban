@@ -58,7 +58,12 @@ fn assert_valid_json_stdout(o: &Out) {
 fn records_claude_permission_request() {
     let d = tempfile::tempdir().unwrap();
     let payload = br#"{"session_id":"abc123","transcript_path":"/x/t.jsonl","cwd":"/work/app","permission_mode":"default","hook_event_name":"PermissionRequest","tool_name":"Bash","tool_input":{"command":"rm -rf node_modules","description":"Remove node_modules directory"}}"#;
-    let o = run(d.path(), &["--agent", "claude"], payload, &[("TMUX_PANE", "%3")]);
+    let o = run(
+        d.path(),
+        &["--agent", "claude"],
+        payload,
+        &[("TMUX_PANE", "%3")],
+    );
     assert_valid_json_stdout(&o);
     let l = lines(d.path());
     assert_eq!(l.len(), 1);
@@ -67,7 +72,10 @@ fn records_claude_permission_request() {
     assert_eq!(l[0]["event"], "PermissionRequest");
     assert_eq!(l[0]["session_id"], "abc123");
     assert_eq!(l[0]["detail"]["tool_name"], "Bash");
-    assert_eq!(l[0]["detail"]["tool_description"], "Remove node_modules directory");
+    assert_eq!(
+        l[0]["detail"]["tool_description"],
+        "Remove node_modules directory"
+    );
     assert_eq!(l[0]["env"]["tmux_pane"], "%3");
     // Do not store tool_input itself
     assert!(!l[0].to_string().contains("rm -rf"));
@@ -116,20 +124,36 @@ fn truncates_long_text_and_caps_line() {
     let payload = serde_json::json!({
         "session_id":"s","cwd":"/w","hook_event_name":"UserPromptSubmit","prompt": long,
     });
-    let o = run(d.path(), &["--agent", "claude"], payload.to_string().as_bytes(), &[]);
+    let o = run(
+        d.path(),
+        &["--agent", "claude"],
+        payload.to_string().as_bytes(),
+        &[],
+    );
     assert_valid_json_stdout(&o);
     let raw = std::fs::read_to_string(d.path().join("events.jsonl")).unwrap();
     assert!(raw.len() <= 8 * 1024);
     let l = lines(d.path());
-    assert_eq!(l[0]["detail"]["prompt"].as_str().unwrap().chars().count(), 200);
+    assert_eq!(
+        l[0]["detail"]["prompt"].as_str().unwrap().chars().count(),
+        200
+    );
 
     let msg = format!("{}\nNEXT: write docs", "€".repeat(5000));
     let p2 = serde_json::json!({"session_id":"s","cwd":"/w","hook_event_name":"Stop","last_assistant_message": msg});
-    run(d.path(), &["--agent", "claude"], p2.to_string().as_bytes(), &[]);
+    run(
+        d.path(),
+        &["--agent", "claude"],
+        p2.to_string().as_bytes(),
+        &[],
+    );
     let l = lines(d.path());
     let lm = l[1]["detail"]["last_message"].as_str().unwrap();
     assert_eq!(lm.chars().count(), 600);
-    assert!(lm.ends_with("NEXT: write docs"), "the tail is preserved so NEXT: can be extracted");
+    assert!(
+        lm.ends_with("NEXT: write docs"),
+        "the tail is preserved so NEXT: can be extracted"
+    );
 }
 
 #[test]
@@ -163,12 +187,20 @@ fn watchdog_exits_0_when_stdin_never_closes() {
             assert_eq!(st.code(), Some(0));
             break;
         }
-        assert!(start.elapsed() < Duration::from_secs(5), "watchdog did not fire");
+        assert!(
+            start.elapsed() < Duration::from_secs(5),
+            "watchdog did not fire"
+        );
         std::thread::sleep(Duration::from_millis(20));
     }
     let mut out = String::new();
     use std::io::Read;
-    child.stdout.take().unwrap().read_to_string(&mut out).unwrap();
+    child
+        .stdout
+        .take()
+        .unwrap()
+        .read_to_string(&mut out)
+        .unwrap();
     assert_eq!(out.trim(), "{}");
 }
 
@@ -197,7 +229,11 @@ fn claude_session_start_does_not_touch_the_env_file() {
     );
     assert_valid_json_stdout(&o);
     assert!(!envf.exists());
-    assert_eq!(lines(d.path()).len(), 1, "the event itself is still recorded");
+    assert_eq!(
+        lines(d.path()).len(),
+        1,
+        "the event itself is still recorded"
+    );
 }
 
 #[test]
@@ -210,11 +246,18 @@ fn clear_handoff_survives_removal_of_the_successors_directory() {
     let subdir = worktree.join("src");
     let home = root.join("data");
     std::fs::create_dir_all(&subdir).unwrap();
-    assert!(Command::new("git").args(["init", "-q"]).arg(&worktree).status().unwrap().success());
+    assert!(Command::new("git")
+        .args(["init", "-q"])
+        .arg(&worktree)
+        .status()
+        .unwrap()
+        .success());
 
     let kanban = Kanban::open(&home);
     let task = kanban.create_task("Fix tests", "user", None, 1).unwrap();
-    kanban.claim("claude:old", ClaimTarget::Existing(task.clone()), None, 2).unwrap();
+    kanban
+        .claim("claude:old", ClaimTarget::Existing(task.clone()), None, 2)
+        .unwrap();
     for (session_id, cwd, event, kind) in [
         ("old", &worktree, "SessionEnd", "reason"),
         ("new", &subdir, "SessionStart", "source"),
@@ -222,7 +265,12 @@ fn clear_handoff_survives_removal_of_the_successors_directory() {
         let payload = serde_json::json!({
             "session_id": session_id, "cwd": cwd, "hook_event_name": event, (kind): "clear",
         });
-        let out = run(&home, &["--agent", "claude"], payload.to_string().as_bytes(), &[]);
+        let out = run(
+            &home,
+            &["--agent", "claude"],
+            payload.to_string().as_bytes(),
+            &[],
+        );
         assert_valid_json_stdout(&out);
     }
     let recorded = lines(&home);
@@ -233,7 +281,10 @@ fn clear_handoff_survives_removal_of_the_successors_directory() {
 
     let assert_inherited = || {
         let snapshot = kanban.snapshot(now_ms()).unwrap();
-        let successor = snapshot.all_sessions().find(|s| s.session_id == "new").unwrap();
+        let successor = snapshot
+            .all_sessions()
+            .find(|s| s.session_id == "new")
+            .unwrap();
         assert_eq!(successor.task_id.as_deref(), Some(task.as_str()));
         assert_eq!(successor.assignment, Assignment::Claimed);
     };
@@ -247,15 +298,24 @@ fn clear_handoff_survives_removal_of_the_successors_directory() {
 fn new_log_file_is_0600() {
     use std::os::unix::fs::PermissionsExt;
     let d = tempfile::tempdir().unwrap();
-    run(d.path(), &["--agent", "claude"], br#"{"session_id":"s","cwd":"/w","hook_event_name":"Stop"}"#, &[]);
-    let mode = std::fs::metadata(d.path().join("events.jsonl")).unwrap().permissions().mode();
+    run(
+        d.path(),
+        &["--agent", "claude"],
+        br#"{"session_id":"s","cwd":"/w","hook_event_name":"Stop"}"#,
+        &[],
+    );
+    let mode = std::fs::metadata(d.path().join("events.jsonl"))
+        .unwrap()
+        .permissions()
+        .mode();
     assert_eq!(mode & 0o777, 0o600);
 }
 
 #[test]
 fn is_fast() {
     let d = tempfile::tempdir().unwrap();
-    let payload = br#"{"session_id":"s","cwd":"/w","hook_event_name":"PostToolUse","tool_name":"Read"}"#;
+    let payload =
+        br#"{"session_id":"s","cwd":"/w","hook_event_name":"PostToolUse","tool_name":"Read"}"#;
     run(d.path(), &["--agent", "claude"], payload, &[]); // warmup
     let mut worst = Duration::ZERO;
     for _ in 0..20 {
@@ -283,5 +343,9 @@ fn concurrent_appends_do_not_interleave() {
     for h in handles {
         h.join().unwrap();
     }
-    assert_eq!(lines(&home).len(), 16, "every line parses = no interleaving");
+    assert_eq!(
+        lines(&home).len(),
+        16,
+        "every line parses = no interleaving"
+    );
 }

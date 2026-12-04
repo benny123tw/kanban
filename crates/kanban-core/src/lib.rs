@@ -17,7 +17,7 @@ pub mod session;
 pub mod task;
 
 pub use board::{
-    build_board, new_notifications, Assignment, BoardSnapshot, BoardNotification, NotificationKind,
+    build_board, new_notifications, Assignment, BoardNotification, BoardSnapshot, NotificationKind,
     SessionView, TaskRollup, TaskView,
 };
 pub use error::BoardError;
@@ -30,7 +30,10 @@ use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 pub fn now_ms() -> u64 {
-    SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_millis() as u64).unwrap_or(0)
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_millis() as u64)
+        .unwrap_or(0)
 }
 
 /// Main public entry point (later maps to the UniFFI `Board` object; methods are all `&self`).
@@ -49,7 +52,10 @@ pub enum ClaimTarget {
 
 impl Kanban {
     pub fn open(dir: impl Into<PathBuf>) -> Self {
-        Kanban { dir: dir.into(), cfg: StateConfig::default() }
+        Kanban {
+            dir: dir.into(),
+            cfg: StateConfig::default(),
+        }
     }
 
     /// `KANBAN_HOME`, else the platform default.
@@ -72,7 +78,11 @@ impl Kanban {
 
     /// Uses real git and the Claude transcript probe.
     pub fn snapshot(&self, now_ms: u64) -> Result<BoardSnapshot, BoardError> {
-        self.snapshot_with(now_ms, &CommandGitResolver::new(), &session::claude_transcript_shows_interrupt)
+        self.snapshot_with(
+            now_ms,
+            &CommandGitResolver::new(),
+            &session::claude_transcript_shows_interrupt,
+        )
     }
 
     pub fn snapshot_with(
@@ -123,10 +133,13 @@ impl Kanban {
         self.store().transact(|ledger| {
             let mut ops = Vec::new();
             let id = match &target {
-                ClaimTarget::Existing(id) => ledger
-                    .get(id)
-                    .map(|t| t.id.clone())
-                    .ok_or_else(|| BoardError::NotFound(format!("task {id} (use claim --new \"title\" to create one)")))?,
+                ClaimTarget::Existing(id) => {
+                    ledger.get(id).map(|t| t.id.clone()).ok_or_else(|| {
+                        BoardError::NotFound(format!(
+                            "task {id} (use claim --new \"title\" to create one)"
+                        ))
+                    })?
+                }
                 ClaimTarget::New(title) => {
                     let title = title.trim();
                     if title.is_empty() {
@@ -171,8 +184,13 @@ impl Kanban {
         by: &str,
         now_ms: u64,
     ) -> Result<String, BoardError> {
-        if matches!(kind, TaskOpKind::Create | TaskOpKind::Claim | TaskOpKind::Release) {
-            return Err(BoardError::Invalid("use create_task / claim / release".into()));
+        if matches!(
+            kind,
+            TaskOpKind::Create | TaskOpKind::Claim | TaskOpKind::Release
+        ) {
+            return Err(BoardError::Invalid(
+                "use create_task / claim / release".into(),
+            ));
         }
         if matches!(kind, TaskOpKind::Note | TaskOpKind::Block)
             && text.map(|t| t.trim().is_empty()).unwrap_or(true)
@@ -180,7 +198,9 @@ impl Kanban {
             return Err(BoardError::Invalid("text must not be empty".into()));
         }
         self.store().transact(|ledger| {
-            let t = ledger.get(task_id).ok_or_else(|| BoardError::NotFound(format!("task {task_id}")))?;
+            let t = ledger
+                .get(task_id)
+                .ok_or_else(|| BoardError::NotFound(format!("task {task_id}")))?;
             let mut op = TaskOp::new(kind, now_ms);
             op.task = Some(t.id.clone());
             op.text = text.map(|s| s.trim().to_string());
