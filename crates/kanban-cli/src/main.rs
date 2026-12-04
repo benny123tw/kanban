@@ -69,11 +69,21 @@ impl Ctx {
 }
 
 fn run(cli: Cli) -> Result<(), BoardError> {
-    let command = if cli.version {
-        Command::Version
-    } else {
-        cli.command.unwrap_or(Command::List { all: false })
+    let command = match (cli.version, cli.command) {
+        (true, Some(_)) => {
+            return Err(BoardError::Invalid(
+                "--version and -V cannot be combined with a subcommand".into(),
+            ));
+        }
+        (true, None) => Command::Version,
+        (false, Some(command)) => command,
+        (false, None) => Command::List { all: false },
     };
+    if cli.all && !matches!(command, Command::List { .. }) {
+        return Err(BoardError::Invalid(
+            "--all and -a can only be used when listing tasks".into(),
+        ));
+    }
     let ctx = Ctx {
         board: Kanban::open_default(),
         git: CommandGitResolver::new(),
