@@ -472,6 +472,33 @@ fn plain_list_collapses_unassigned() {
 }
 
 #[test]
+fn default_list_and_alias_accept_list_options() {
+    let env = setup();
+    let task = ab_json(&env, &env.repo, &["new", "manual task"]);
+    assert_eq!(
+        ab_json(&env, &env.repo, &[])["tasks"][0]["id"],
+        task["task"]
+    );
+
+    ab_json(&env, &env.repo, &["done", "--task", "KAN-1"]);
+    assert_eq!(ab_json(&env, &env.repo, &[])["tasks"], json!([]));
+    for args in [&["--all"][..], &["ls", "-a"], &["--all", "list"]] {
+        assert_eq!(ab_json(&env, &env.repo, args)["tasks"][0]["id"], "KAN-1");
+    }
+}
+
+#[test]
+fn subcommand_help_shows_its_usage() {
+    let env = setup();
+    for args in [&["note", "--help"][..], &["help", "note"]] {
+        let (code, out, err) = ab(&env, &env.repo, args, &[]);
+        assert_eq!(code, 0, "{err}");
+        assert!(out.contains("Usage: kan note"), "{out}");
+        assert!(out.contains("<TEXT>"), "{out}");
+    }
+}
+
+#[test]
 fn claim_new_and_env_session() {
     let env = setup();
     seed(&env);
@@ -511,8 +538,14 @@ fn version_uses_the_cargo_package_version() {
     for flag in ["--version", "-V"] {
         assert_eq!(run(&[flag]), expected.as_bytes());
     }
-    let json: Value = serde_json::from_slice(&run(&["--version", "--json"])).unwrap();
-    assert_eq!(json, json!({"ok": true, "version": version}));
+    for args in [
+        ["--version", "--json"],
+        ["--json", "-V"],
+        ["version", "--json"],
+    ] {
+        let json: Value = serde_json::from_slice(&run(&args)).unwrap();
+        assert_eq!(json, json!({"ok": true, "version": version}));
+    }
     assert!(!data_dir.exists());
 }
 
@@ -529,11 +562,13 @@ fn version_flags_after_commands_fail_before_writing() {
             &["show", "KAN-1", flag],
             &["new", flag],
             &["note", "--task", "KAN-1", flag],
-            &["--help", flag],
         ] {
             let (code, out, err) = ab(&env, &env.repo, args, &[]);
             assert_eq!(code, 2, "{args:?}: {out}{err}");
-            assert!(err.contains("Use kan --version or kan -V."), "{err}");
+            assert!(
+                err.contains("unexpected argument") && err.contains(flag),
+                "{err}"
+            );
         }
     }
     assert_eq!(std::fs::read(&task_log).unwrap(), before);
@@ -582,11 +617,18 @@ fn errors_are_clear() {
     let v = ab_json(&env, &env.wt, &["whoami", "--session", "s2"]);
     assert_eq!(v["session"], "codex:s2");
 
-    // Unknown command and option
-    let (code, _, _) = ab(&env, &env.repo, &["frobnicate"], &[]);
-    assert_eq!(code, 1);
-    let (code, _, _) = ab(&env, &env.repo, &["list", "--bogus"], &[]);
-    assert_eq!(code, 2);
+    for (args, message) in [
+        (&["frobnicate"][..], "unrecognized subcommand"),
+        (&["list", "--bogus"], "unexpected argument"),
+        (
+            &["claim", "KAN-1", "--new", "new task"],
+            "cannot be used with",
+        ),
+    ] {
+        let (code, out, err) = ab(&env, &env.repo, args, &[]);
+        assert_eq!(code, 2, "{args:?}: {out}{err}");
+        assert!(err.contains(message), "{err}");
+    }
 }
 
 #[test]
@@ -601,7 +643,7 @@ fn user_can_target_task_directly() {
     assert_eq!(v["ok"], true);
     assert!(v["session"].is_null());
     ab_json(&env, &env.repo, &["done", "--task", "KAN-1"]);
-    ab_json(&env, &env.repo, &["reopen", "KAN-1"]);
-    let v = ab_json(&env, &env.repo, &["show", "KAN-1"]);
+    ab_json(&env, &env.repo, &["--task", "KAN-1", "reopen"]);
+    let v = ab_json(&env, &env.repo, &["show", "--task", "KAN-1"]);
     assert_eq!(v["task"]["status"], "open");
 }

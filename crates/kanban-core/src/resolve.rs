@@ -66,28 +66,31 @@ impl SessionEnv {
 }
 
 #[derive(Debug, Clone, PartialEq)]
-pub struct ResolvedSession {
+pub struct ResolvedSession<'a> {
     pub key: String,
     pub via: ResolvedVia,
-    /// Whether this session appears in the log (it may not, if the hook is not installed yet)
-    pub view: Option<SessionView>,
+    /// The session in the board snapshot, if the hook has recorded it.
+    pub view: Option<&'a SessionView>,
 }
 
-fn lookup(snap: &BoardSnapshot, needle: &str) -> Result<Option<SessionView>, BoardError> {
+fn lookup<'a>(
+    snap: &'a BoardSnapshot,
+    needle: &str,
+) -> Result<Option<&'a SessionView>, BoardError> {
     let needle = needle.trim();
     if let Some(v) = snap
         .all_sessions()
         .find(|s| s.key == needle || s.session_id == needle)
     {
-        return Ok(Some(v.clone()));
+        return Ok(Some(v));
     }
     let hits: Vec<&SessionView> = snap
         .all_sessions()
         .filter(|s| s.session_id.starts_with(needle) || s.key.starts_with(needle))
         .collect();
-    match hits.len() {
-        0 => Ok(None),
-        1 => Ok(Some(hits[0].clone())),
+    match hits.as_slice() {
+        [] => Ok(None),
+        [hit] => Ok(Some(*hit)),
         _ => Err(BoardError::Ambiguous {
             message: format!("'{needle}' matches multiple sessions; give the full id:"),
             candidates: hits.iter().map(|s| describe(s)).collect(),
@@ -95,11 +98,11 @@ fn lookup(snap: &BoardSnapshot, needle: &str) -> Result<Option<SessionView>, Boa
     }
 }
 
-fn explicit(
-    snap: &BoardSnapshot,
+fn explicit<'a>(
+    snap: &'a BoardSnapshot,
     raw: &str,
     via: ResolvedVia,
-) -> Result<ResolvedSession, BoardError> {
+) -> Result<ResolvedSession<'a>, BoardError> {
     if let Some(v) = lookup(snap, raw)? {
         return Ok(ResolvedSession {
             key: v.key.clone(),
@@ -133,11 +136,11 @@ pub fn describe(s: &SessionView) -> String {
 /// Resolve from the agent's own session variable(s). Normally exactly one is set. If both are, one agent was started
 /// from inside the other's shell and inherited its variable, so either could be "me": the parent may be the one in
 /// the log, or the more recently active, while the command really runs in the child. Refuse to guess.
-fn from_agent_env(
-    snap: &BoardSnapshot,
+fn from_agent_env<'a>(
+    snap: &'a BoardSnapshot,
     env: &SessionEnv,
-) -> Result<Option<ResolvedSession>, BoardError> {
-    let mut cands: Vec<ResolvedSession> = Vec::new();
+) -> Result<Option<ResolvedSession<'a>>, BoardError> {
+    let mut cands = Vec::new();
     for (agent, id, via) in [
         (
             "claude",
@@ -154,7 +157,7 @@ fn from_agent_env(
             continue;
         };
         let key = crate::schema::session_key(agent, id);
-        let view = snap.all_sessions().find(|s| s.key == key).cloned();
+        let view = snap.all_sessions().find(|s| s.key == key);
         cands.push(ResolvedSession { key, via, view });
     }
     match cands.len() {
@@ -165,18 +168,18 @@ fn from_agent_env(
                 "both {CLAUDE_SESSION_ENV} and {CODEX_SESSION_ENV} are set (one agent runs inside the other's shell); \
                  pass --session or set {SESSION_ENV}:"
             ),
-            candidates: cands.iter().map(|c| c.key.clone()).collect(),
+            candidates: cands.into_iter().map(|c| c.key).collect(),
         }),
     }
 }
 
-pub fn resolve_session(
-    snap: &BoardSnapshot,
+pub fn resolve_session<'a>(
+    snap: &'a BoardSnapshot,
     flag: Option<&str>,
     env: &SessionEnv,
     cwd: &str,
     git: &dyn GitResolver,
-) -> Result<ResolvedSession, BoardError> {
+) -> Result<ResolvedSession<'a>, BoardError> {
     if let Some(f) = flag.filter(|f| !f.trim().is_empty()) {
         return explicit(snap, f, ResolvedVia::Flag);
     }
@@ -221,7 +224,7 @@ pub fn resolve_session(
         return Ok(ResolvedSession {
             key: s.key.clone(),
             via: ResolvedVia::Cwd,
-            view: Some(s.clone()),
+            view: Some(s),
         });
     }
     if live.is_empty() {
