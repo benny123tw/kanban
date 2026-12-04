@@ -28,7 +28,7 @@ Usage:
   kan done                       Mark the task as done
   kan reopen <task>              Reopen a task
   kan whoami                     Show the resolved session and task
-  kan --version                  Show the CLI version (also -V)
+  kan --version                  Show the CLI version (also -V). Place before any command.
 
 Common options:
   --json               Output JSON (for agents to parse)
@@ -77,7 +77,14 @@ fn parse_args(argv: Vec<String>) -> Result<Args, String> {
             "--session" => a.session = Some(it.next().ok_or("--session requires a value")?),
             "--task" => a.task = Some(it.next().ok_or("--task requires a value")?),
             "-h" | "--help" => a.cmd = "help".into(),
-            "-V" | "--version" if a.cmd.is_empty() => a.cmd = "version".into(),
+            "-V" | "--version" => {
+                if !a.cmd.is_empty() {
+                    return Err(format!(
+                        "{x} must appear before the command. Use kan --version or kan -V."
+                    ));
+                }
+                a.cmd = "version".into();
+            }
             s if s.starts_with("--") => return Err(format!("unknown option {s}")),
             _ if a.cmd.is_empty() => a.cmd = x,
             _ => a.rest.push(x),

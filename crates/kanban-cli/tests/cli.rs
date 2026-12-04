@@ -517,6 +517,39 @@ fn version_uses_the_cargo_package_version() {
 }
 
 #[test]
+fn version_flags_after_commands_fail_before_writing() {
+    let env = setup();
+    ab_json(&env, &env.repo, &["new", "manual task"]);
+    let task_log = env.home.join("tasks.jsonl");
+    let before = std::fs::read(&task_log).unwrap();
+
+    for flag in ["--version", "-V"] {
+        for args in [
+            &["list", flag][..],
+            &["show", "KAN-1", flag],
+            &["new", flag],
+            &["note", "--task", "KAN-1", flag],
+            &["--help", flag],
+        ] {
+            let (code, out, err) = ab(&env, &env.repo, args, &[]);
+            assert_eq!(code, 2, "{args:?}: {out}{err}");
+            assert!(err.contains("Use kan --version or kan -V."), "{err}");
+        }
+    }
+    assert_eq!(std::fs::read(&task_log).unwrap(), before);
+
+    let (code, _, err) = ab(
+        &env,
+        &env.repo,
+        &["note", "--task", "KAN-1", "--", "-V"],
+        &[],
+    );
+    assert_eq!(code, 0, "{err}");
+    let task = ab_json(&env, &env.repo, &["show", "KAN-1"]);
+    assert_eq!(task["task"]["activity"][0]["text"], "-V");
+}
+
+#[test]
 fn errors_are_clear() {
     let env = setup();
     seed(&env);
