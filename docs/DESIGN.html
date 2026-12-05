@@ -432,7 +432,7 @@ pub fn half_done(s: &amp;Session) -&gt; bool { … }</code></pre>
     │   │   ├── resolve.rs         # "which session am I" for the CLI
     │   │   ├── git.rs             # GitResolver (real git / a test table)
     │   │   ├── paths.rs           # KANBAN_HOME, macOS / XDG defaults
-    │   │   ├── error.rs           # BoardError (string fields only)
+    │   │   ├── error.rs           # BoardError and I/O error context
     │   │   └── lib.rs             # Kanban entry point (later maps to a UniFFI Object)
     │   └── tests/                 # state_machine.rs + fixtures/*.jsonl (synthetic)
     ├── kanban-hook/           # shim (bin: kanban-hook) + black-box tests
@@ -446,7 +446,7 @@ pub fn half_done(s: &amp;Session) -&gt; bool { … }</code></pre>
 <li>Snapshots use owned data for the UniFFI adapter. The Rust <code>TaskCommand</code> borrows note text and block reasons. The persisted <code>TaskOp</code> owns its data.</li>
 <li>Main records: <code>SessionView</code> (key, agent, cwd, repo, worktree, branch, state, half_done, title, intent, next_step, blocked_reason, resume_command, task_id, assignment, notifiable, …), <code>TaskView</code> (id, title, status, rollup, bindings, activity, sessions), <code>BoardSnapshot</code> (tasks, unassigned, bad-line counts), <code>BoardNotification</code> (deliberately not named <code>Notification</code>, to avoid clashing with Swift Foundation).</li>
 <li>main entry point <code>Kanban</code>: <code>open(dir)</code>, <code>snapshot(now)</code>, <code>create_task</code>, <code>claim</code>, <code>release</code>, <code>task_op</code>. All <code>&amp;self</code>.</li>
-<li>Error type <code>BoardError</code>: <code>Io</code> / <code>NotFound</code> / <code>Invalid</code> / <code>Ambiguous</code>, strings only, so it maps cleanly onto a UniFFI error.</li>
+<li><code>BoardError::Io</code> carries the failed path and the original <code>std::io::Error</code>. The UniFFI adapter maps core errors to its own error type.</li>
 <li>⚠️ <code>GitResolver</code> is a trait. <code>CommandGitResolver</code> caches with <code>RefCell</code> and is <strong>not <code>Sync</code></strong>; when UniFFI needs it in M2, switch to <code>Mutex</code>.</li>
 </ul>
 <h3 id="s-74-file-watching">7.4 File watching</h3>

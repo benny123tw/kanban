@@ -3,7 +3,7 @@
 //! M1 only has a polling tailer (the caller calls `poll()` on a timer). FSEvents / `notify` watching is left for
 //! the M2 app; ⚠️ FSEvents cannot be verified on the Linux box.
 
-use crate::schema::Event;
+use crate::{error::BoardError, schema::Event};
 use std::fs::File;
 use std::io::{self, Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
@@ -48,16 +48,16 @@ pub fn parse_events(text: &str) -> ParseOutcome {
 }
 
 /// Read the whole file; missing file is empty. Non-UTF-8 bytes become replacement chars (that line usually becomes bad).
-pub fn read_events_file(path: &Path) -> io::Result<ParseOutcome> {
+pub fn read_events_file(path: &Path) -> Result<ParseOutcome, BoardError> {
     match std::fs::read(path) {
         Ok(bytes) => Ok(parse_events(&String::from_utf8_lossy(&bytes))),
         Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(ParseOutcome::default()),
-        Err(e) => Err(e),
+        Err(source) => Err(BoardError::io(path, source)),
     }
 }
 
 /// Read every event in the data dir: the rotated file first, then the main file.
-pub fn read_all_events(dir: &Path) -> io::Result<ParseOutcome> {
+pub fn read_all_events(dir: &Path) -> Result<ParseOutcome, BoardError> {
     let mut out = read_events_file(&dir.join(crate::paths::EVENTS_ROTATED_FILE))?;
     let main = read_events_file(&dir.join(crate::paths::EVENTS_FILE))?;
     out.events.extend(main.events);
@@ -93,22 +93,22 @@ impl Tailer {
     }
 
     /// Read to EOF and return newly completed events.
-    pub fn poll(&mut self) -> io::Result<Vec<Event>> {
+    pub fn poll(&mut self) -> Result<Vec<Event>, BoardError> {
+        let io_error = |source| BoardError::io(&self.path, source);
         let mut f = match File::open(&self.path) {
             Ok(f) => f,
             Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
-            Err(e) => return Err(e),
+            Err(source) => return Err(io_error(source)),
         };
-        let len = f.metadata()?.len();
-        if len < self.offset {
-            // Rotated or truncated → start over
-            self.offset = 0;
+        let rewind = f.metadata().map_err(io_error)?.len() < self.offset;
+        let offset = if rewind { 0 } else { self.offset };
+        f.seek(SeekFrom::Start(offset)).map_err(io_error)?;
+        let mut buf = Vec::new();
+        f.read_to_end(&mut buf).map_err(io_error)?;
+        if rewind {
             self.partial.clear();
         }
-        f.seek(SeekFrom::Start(self.offset))?;
-        let mut buf = Vec::new();
-        f.read_to_end(&mut buf)?;
-        self.offset += buf.len() as u64;
+        self.offset = offset + buf.len() as u64;
         self.partial.extend_from_slice(&buf);
 
         let mut events = Vec::new();
@@ -122,5 +122,73 @@ impl Tailer {
         self.bad_lines += parsed.bad_lines;
         events.extend(parsed.events);
         Ok(events)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::paths::{EVENTS_FILE, EVENTS_ROTATED_FILE};
+    use std::error::Error;
+
+    #[test]
+    fn event_log_errors_expose_the_path_and_original_io_error() {
+        let dir = tempfile::tempdir().unwrap();
+        for filename in [EVENTS_FILE, EVENTS_ROTATED_FILE] {
+            let path = dir.path().join(filename);
+            std::fs::create_dir(&path).unwrap();
+            let original = std::fs::read(&path).unwrap_err();
+            let error = read_all_events(dir.path()).unwrap_err();
+            let source = error.source().unwrap().downcast_ref::<io::Error>().unwrap();
+
+            assert_eq!(source.kind(), original.kind());
+            assert_eq!(source.raw_os_error(), original.raw_os_error());
+            assert!(error.to_string().contains(&*path.to_string_lossy()));
+            assert!(matches!(error, BoardError::Io { path: actual, .. } if actual == path));
+
+            let error = Tailer::new(&path).poll().unwrap_err();
+            assert!(matches!(error, BoardError::Io { path: actual, .. } if actual == path));
+            std::fs::remove_dir(path).unwrap();
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn tailer_keeps_its_progress_after_a_failed_rewind() {
+        use std::io::Write;
+
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join(EVENTS_FILE);
+        let parked = dir.path().join("parked.jsonl");
+        std::fs::create_dir(&path).unwrap();
+        let directory_len = std::fs::metadata(&path).unwrap().len() as usize;
+        std::fs::remove_dir(&path).unwrap();
+
+        let first = r#"{"session_id":"first","event":"SessionStart"}"#;
+        let second = r#"{"session_id":"second","event":"Stop"}"#;
+        // A smaller directory opens on Unix and triggers a rewind before the read fails.
+        let initial = format!("{first}\n{}{}", " ".repeat(directory_len), &second[..10]);
+        std::fs::write(&path, &initial).unwrap();
+        let mut tailer = Tailer::new(&path);
+        assert_eq!(tailer.poll().unwrap()[0].session_id, "first");
+
+        std::fs::rename(&path, &parked).unwrap();
+        std::fs::create_dir(&path).unwrap();
+        assert!(std::fs::metadata(&path).unwrap().len() < tailer.offset());
+        assert!(tailer.poll().is_err());
+        assert_eq!(tailer.offset(), initial.len() as u64);
+
+        std::fs::remove_dir(&path).unwrap();
+        std::fs::rename(parked, &path).unwrap();
+        let mut file = std::fs::OpenOptions::new()
+            .append(true)
+            .open(&path)
+            .unwrap();
+        writeln!(file, "{}", &second[10..]).unwrap();
+
+        let events = tailer.poll().unwrap();
+        assert_eq!(events.len(), 1);
+        assert_eq!(events[0].session_id, "second");
+        assert_eq!(tailer.bad_lines(), 0);
     }
 }

@@ -1,10 +1,14 @@
-//! Error type: string fields only, so it maps cleanly onto a UniFFI error enum later.
+//! Errors returned by the Rust board API.
 
+use std::error::Error;
 use std::fmt;
+use std::io;
+use std::path::PathBuf;
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug)]
 pub enum BoardError {
-    Io(String),
+    /// An I/O failure at a data directory or file.
+    Io { path: PathBuf, source: io::Error },
     /// Task or session not found
     NotFound(String),
     /// Invalid input
@@ -16,10 +20,19 @@ pub enum BoardError {
     },
 }
 
+impl BoardError {
+    pub(crate) fn io(path: impl Into<PathBuf>, source: io::Error) -> Self {
+        Self::Io {
+            path: path.into(),
+            source,
+        }
+    }
+}
+
 impl fmt::Display for BoardError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            BoardError::Io(m) => write!(f, "I/O error: {m}"),
+            BoardError::Io { path, source } => write!(f, "I/O error: {}: {source}", path.display()),
             BoardError::NotFound(m) => write!(f, "not found: {m}"),
             BoardError::Invalid(m) => write!(f, "invalid input: {m}"),
             BoardError::Ambiguous {
@@ -36,10 +49,11 @@ impl fmt::Display for BoardError {
     }
 }
 
-impl std::error::Error for BoardError {}
-
-impl From<std::io::Error> for BoardError {
-    fn from(e: std::io::Error) -> Self {
-        BoardError::Io(e.to_string())
+impl Error for BoardError {
+    fn source(&self) -> Option<&(dyn Error + 'static)> {
+        match self {
+            Self::Io { source, .. } => Some(source),
+            _ => None,
+        }
     }
 }
