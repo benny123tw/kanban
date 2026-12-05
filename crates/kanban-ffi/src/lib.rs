@@ -3,13 +3,13 @@
 mod error;
 mod snapshot;
 
-use std::sync::Arc;
+use std::{path::Path, sync::Arc};
 
 use kanban_core::{now_ms, Kanban};
 
 pub use error::BoardError;
 pub use snapshot::{
-    Assignment, Binding, BoardSnapshot, SessionState, SessionView, TaskNote, TaskOpKind,
+    Assignment, BoardSnapshot, SessionState, SessionView, TaskBinding, TaskNote, TaskOpKind,
     TaskRollup, TaskStatus, TaskView,
 };
 
@@ -23,14 +23,19 @@ pub struct Board {
 
 #[uniffi::export]
 impl Board {
-    /// Open an explicit directory or use `KANBAN_HOME` and the platform default.
+    /// Open an absolute directory. An omitted or empty path uses the core default.
     #[uniffi::constructor]
-    pub fn new(data_dir: Option<String>) -> Arc<Self> {
-        let kanban = match data_dir {
+    pub fn new(data_dir: Option<String>) -> Result<Arc<Self>, BoardError> {
+        let kanban = match data_dir.filter(|dir| !dir.is_empty()) {
+            Some(dir) if !Path::new(&dir).is_absolute() => {
+                return Err(BoardError::Invalid {
+                    message: format!("data directory must be an absolute path: {dir}"),
+                });
+            }
             Some(dir) => Kanban::open(dir),
             None => Kanban::open_default(),
         };
-        Arc::new(Self { kanban })
+        Ok(Arc::new(Self { kanban }))
     }
 
     /// The configured data directory, for display. Non-UTF-8 bytes use replacement characters.

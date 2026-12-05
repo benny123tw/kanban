@@ -1,11 +1,14 @@
 use std::fs;
 
-use kanban_core::{now_ms, paths, Kanban};
+use kanban_core::{paths, Kanban};
 use kanban_ffi::{
     Assignment, Board, BoardError, BoardSnapshot, SessionState, TaskOpKind, TaskRollup, TaskStatus,
     UniFfiTag,
 };
 use uniffi::{Lift, Lower};
+
+#[path = "../../kanban-core/tests/fixtures/mixed_board.rs"]
+mod mixed_board;
 
 #[test]
 fn board_can_be_shared_between_threads() {
@@ -14,18 +17,35 @@ fn board_can_be_shared_between_threads() {
 }
 
 #[test]
-fn omitted_directory_uses_the_core_default() {
-    assert_eq!(
-        Board::new(None).data_dir(),
-        paths::data_dir().to_string_lossy()
-    );
+fn omitted_or_empty_directory_uses_the_core_default() {
+    for input in [None, Some(String::new())] {
+        assert_eq!(
+            Board::new(input).unwrap().data_dir(),
+            paths::data_dir().to_string_lossy()
+        );
+    }
+}
+
+#[test]
+fn explicit_directory_must_be_absolute() {
+    for path in ["fixtures", "./fixtures", "~/kanban-fixture"] {
+        let Err(error) = Board::new(Some(path.into())) else {
+            panic!("expected {path:?} to be rejected");
+        };
+        assert_eq!(
+            error,
+            BoardError::Invalid {
+                message: format!("data directory must be an absolute path: {path}"),
+            }
+        );
+    }
 }
 
 #[test]
 fn missing_directory_has_an_empty_snapshot_and_is_not_created() {
     let tmp = tempfile::tempdir().unwrap();
     let dir = tmp.path().join("missing");
-    let board = Board::new(Some(dir.to_str().unwrap().into()));
+    let board = Board::new(Some(dir.to_str().unwrap().into())).unwrap();
 
     let snapshot = board.snapshot().unwrap();
     assert!(snapshot.tasks.is_empty());
@@ -39,41 +59,12 @@ fn missing_directory_has_an_empty_snapshot_and_is_not_created() {
 fn snapshot_preserves_the_core_board_projection() {
     let tmp = tempfile::tempdir().unwrap();
     let dir = tmp.path().to_str().unwrap();
-    let board = Board::new(Some(dir.into()));
+    let board = Board::new(Some(dir.into())).unwrap();
     assert_eq!(board.data_dir(), dir);
 
     assert!(board.snapshot().unwrap().tasks.is_empty());
 
-    let at = now_ms();
-    fs::write(
-        tmp.path().join(paths::EVENTS_ROTATED_FILE),
-        format!(
-            r#"{{"agent":"claude","session_id":"work","event":"UserPromptSubmit","ts_ms":{at},"detail":{{"prompt":"Fix redirect"}}}}
-bad event
-"#
-        ),
-    )
-    .unwrap();
-    fs::write(
-        tmp.path().join(paths::EVENTS_FILE),
-        format!(
-            r#"{{"agent":"codex","session_id":"scratch","event":"SessionStart","ts_ms":{at}}}
-{{"agent":"claude","session_id":"work","event":"PermissionRequest","ts_ms":{at},"detail":{{"tool_description":"Run tests"}}}}
-"#
-        ),
-    )
-    .unwrap();
-    fs::write(
-        tmp.path().join(paths::TASKS_FILE),
-        r#"{"ts_ms":10,"op":"create","task":"KAN-1","text":"Fix login","repo_id":"app","branch":"feature/login"}
-{"ts_ms":20,"op":"claim","task":"KAN-1","session":"claude:work"}
-{"ts_ms":30,"op":"note","task":"KAN-1","session":"claude:work","text":"Check redirect"}
-{"ts_ms":40,"op":"create","task":"KAN-2","text":"Update docs"}
-{"ts_ms":50,"op":"done","task":"KAN-2"}
-bad task
-"#,
-    )
-    .unwrap();
+    mixed_board::write(tmp.path());
 
     let snapshot = board.snapshot().unwrap();
     let core = Kanban::open(dir).snapshot(snapshot.now_ms).unwrap();
@@ -127,7 +118,7 @@ fn snapshot_io_error_preserves_the_failed_path_and_message() {
     let tmp = tempfile::tempdir().unwrap();
     let events = tmp.path().join(paths::EVENTS_FILE);
     fs::create_dir(&events).unwrap();
-    let board = Board::new(Some(tmp.path().to_str().unwrap().into()));
+    let board = Board::new(Some(tmp.path().to_str().unwrap().into())).unwrap();
 
     let error = board.snapshot().unwrap_err();
     let BoardError::Io { path, message } = error else {
@@ -135,4 +126,22 @@ fn snapshot_io_error_preserves_the_failed_path_and_message() {
     };
     assert_eq!(path, events.to_str().unwrap());
     assert_eq!(message, fs::read_to_string(events).unwrap_err().to_string());
+}
+
+#[test]
+fn ambiguous_error_preserves_the_candidate_list() {
+    let core = kanban_core::BoardError::Ambiguous {
+        message: "multiple matching sessions".into(),
+        candidates: vec!["claude:work".into(), "codex:scratch".into()],
+    };
+    let expected_display = core.to_string();
+    let error = BoardError::from(core);
+    assert_eq!(error.to_string(), expected_display);
+    assert_eq!(
+        error,
+        BoardError::Ambiguous {
+            message: "multiple matching sessions".into(),
+            candidates: vec!["claude:work".into(), "codex:scratch".into()],
+        }
+    );
 }

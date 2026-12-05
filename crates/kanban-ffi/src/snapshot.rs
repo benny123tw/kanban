@@ -38,7 +38,7 @@ pub struct TaskView {
     pub created_ms: u64,
     pub updated_ms: u64,
     pub done_ms: Option<u64>,
-    pub bindings: Vec<Binding>,
+    pub bindings: Vec<TaskBinding>,
     pub activity: Vec<TaskNote>,
     pub sessions: Vec<SessionView>,
 }
@@ -67,7 +67,7 @@ impl From<core::TaskView> for TaskView {
             created_ms,
             updated_ms,
             done_ms,
-            bindings: bindings.into_iter().map(Binding::from).collect(),
+            bindings: bindings.into_iter().map(TaskBinding::from).collect(),
             activity: activity.into_iter().map(TaskNote::from).collect(),
             sessions: sessions.into_iter().map(SessionView::from).collect(),
         }
@@ -154,13 +154,13 @@ impl From<core::SessionView> for SessionView {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
-pub struct Binding {
+pub struct TaskBinding {
     pub repo_id: String,
     pub branch: String,
     pub bound_ms: u64,
 }
 
-impl From<task::Binding> for Binding {
+impl From<task::Binding> for TaskBinding {
     fn from(binding: task::Binding) -> Self {
         let task::Binding {
             repo_id,

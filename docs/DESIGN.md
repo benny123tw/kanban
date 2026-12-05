@@ -568,9 +568,9 @@ The adapter uses typed records and enums. Use `kan list --json` to inspect the c
 
 [`kanban-ffi`](../crates/kanban-ffi/src/lib.rs) declares the interface with UniFFI 0.33 proc macros. `Board` wraps `kanban_core::Kanban` and exports three operations.
 
-- `new(data_dir: Option<String>)` configures the data directory. Omitting it uses `KANBAN_HOME` or the platform default.
+- `new(data_dir: Option<String>) -> Result<Arc<Board>, BoardError>` opens an absolute data path. An omitted or empty value uses `KANBAN_HOME` or the platform default. A relative path returns `BoardError::Invalid`.
 - `data_dir()` returns the configured path for display.
-- `snapshot() -> Result<BoardSnapshot, BoardError>` reads on demand and includes tasks, sessions, and both bad-line counts. I/O errors carry the failed path and its error message.
+- `snapshot() -> Result<BoardSnapshot, BoardError>` reads on demand and includes tasks, sessions, and both bad-line counts. A missing directory yields an empty snapshot. I/O errors carry the failed path and its error message.
 
 ### 8.3 Swift integration
 
@@ -616,26 +616,13 @@ Data availability today (🧪 in `SessionView` / `TaskView`): intent, next_step,
 
 ### 9.2 Build pipeline
 
-```
-Rust:  cargo build --release --target aarch64-apple-darwin -p kanban-core
-       cargo build --release --target x86_64-apple-darwin  -p kanban-core
-       lipo -create  the two libkanban_core.a  →  universal
-UniFFI: cargo run -p uniffi-bindgen generate \
-          --library target/aarch64-apple-darwin/release/libkanban_core.dylib \
-          --language swift --out-dir swift/Generated          # ✅ library-mode command shape from the official docs
-XCFramework: xcodebuild -create-xcframework -library universal.a -headers swift/Generated/include \
-          -output swift/KanbanCoreFFI.xcframework
-SwiftPM: a local package; binaryTarget points at the xcframework above + the UniFFI-generated .swift
-App:   swift build -c release  →  Scripts/bundle-app.sh (into a .app, Info.plist, ad-hoc codesign)
+Build the arm64 adapter for macOS 26.
+
+```sh
+MACOSX_DEPLOYMENT_TARGET=26.0 cargo build --locked -p kanban-ffi --target aarch64-apple-darwin
 ```
 
-- ✅ This pipeline matches [vergissmeinnicht](https://github.com/hnsstrk/vergissmeinnicht)’s `scripts/build-macos.sh` and the [UniFFISwiftFramework](https://github.com/apardee/UniFFISwiftFramework) template.
-- ✅ Pitwall shows that “pure SwiftPM, no Xcode project, scripted into a `.app`” works (`Scripts/build-app.sh`).
-- 💡 Bindgen needs `cdylib` to read metadata, and the app needs `staticlib` to link, so enable both crate types.
-- ⚠️ `xcodebuild -create-xcframework` needs a full Xcode install; Command Line Tools alone may not be enough. A simpler path during development: skip the xcframework and use a SwiftPM system library target plus the UniFFI-generated modulemap to link the `.a`.
-- 💡 To shrink `target/` (if disk matters): in `~/.cargo/config.toml` set `[profile.dev.package."*"] debug = false` and `[profile.dev] split-debuginfo = "unpacked"` (✅ from Samet Demir’s measurements).
-
-**Makefile targets:** `make hook` (build the shim and copy it to `~/.kanban/bin/`), `make core`, `make bindings`, `make xcframework`, `make app`, `make run`, `make test`, `make doctor`.
+The dev build writes `libkanban_ffi.dylib` and `libkanban_ffi.a` under `target/aarch64-apple-darwin/debug/`. The dylib supplies metadata for Swift binding generation. The static archive, generated header, and module map form the XCFramework that SwiftPM links into `KanbanBindings`. [M2 PR 2](m2-plan.md#repo-layout-and-cli-build) adds the build scripts, Swift package, and ad-hoc-signed app bundle.
 
 ### 9.3 Minimum macOS version
 

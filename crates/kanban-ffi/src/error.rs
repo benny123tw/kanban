@@ -46,7 +46,16 @@ impl fmt::Display for BoardError {
             Self::Io { path, message } => write!(f, "I/O error: {path}: {message}"),
             Self::NotFound { message } => write!(f, "not found: {message}"),
             Self::Invalid { message } => write!(f, "invalid input: {message}"),
-            Self::Ambiguous { message, .. } => f.write_str(message),
+            Self::Ambiguous {
+                message,
+                candidates,
+            } => {
+                f.write_str(message)?;
+                for candidate in candidates {
+                    write!(f, "\n  - {candidate}")?;
+                }
+                Ok(())
+            }
         }
     }
 }
