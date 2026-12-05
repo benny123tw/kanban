@@ -1,8 +1,8 @@
-# kanban (`kan`) — M0 kit + M1 core and CLI
+# kanban (`kan`)
 
-An agent-first task tracker for one person, whose purpose is to retain activity and context across Claude Code and Codex work. **Agents write** through the `kan` CLI (`claim`, `note`, `block`, `done`); **you read** through a macOS menu-bar + window desktop app (board, per-task timeline, "needs you", unassigned list, resume-context view; planned for M2, not built yet). Formerly "AgentBoard". Design: `docs/DESIGN.md`.
+An agent-first task tracker for one person, whose purpose is to retain activity and context across Claude Code and Codex work. **Agents write** through the `kan` CLI (`claim`, `note`, `block`, `done`); **you read** through a macOS menu-bar + window desktop app (board, per-task timeline, "needs you", unassigned list, resume-context view; planned for M2, not built yet). Formerly "AgentBoard".
 
-> Status: the Rust binaries are built and tested on a Linux box against synthetic data shaped like the **real hook events observed in M0** (Claude Code 2.1.335, codex-cli 0.173.0, macOS 26.5.1). The Rust shim and CLI have **not been built on macOS or installed into a real agent** yet; the M0 shell shim in `m0/` is what ran on the Mac.
+> M0 recorded real Claude Code and Codex CLI hook events on macOS with a shell shim. The Rust implementation is tested against synthetic fixtures. See the [M0 results](docs/m0/README.md#results) and the [M2 plan](docs/m2-plan.md).
 
 ## Contents
 
@@ -12,7 +12,7 @@ An agent-first task tracker for one person, whose purpose is to retain activity 
 | `crates/kanban-hook` | Hook shim (`kanban-hook --agent claude\|codex`): prints `{}` first, 800ms watchdog, always exits 0, truncates, `KANBAN_INTERNAL` guard against recursion |
 | `crates/kanban-cli` | `kan` CLI |
 | `crates/kanban-ffi` | Read-only UniFFI adapter that exports typed board snapshots for the M2 app |
-| `m0/` | M0: shell shim + the checklist to run on your Mac (**read `m0/README.md` first**) |
+| [`docs/`](docs/README.md) | Product design, milestone plans, and the M0 hook validation kit |
 
 ## Build and test
 
@@ -35,7 +35,7 @@ Tests always set `KANBAN_HOME` to a temp directory. They never touch real data d
 ## Data directory
 
 - `KANBAN_HOME` wins if set.
-- macOS: `~/Library/Application Support/kanban/` (⚠️ not run on macOS).
+- macOS: `~/Library/Application Support/kanban/`.
 - Linux: `$XDG_DATA_HOME/kanban/`, or `~/.local/share/kanban/` if unset.
 
 Inside: `events.jsonl` (written by the hook) and `tasks.jsonl` (written by the CLI). Both are append-only; you can `tail -f` them.
@@ -47,7 +47,7 @@ mkdir -p ~/.kanban/bin
 cp target/release/kanban-hook target/release/kan ~/.kanban/bin/
 ```
 
-Config snippets are in DESIGN §4.4 (Claude) and §4.5 (Codex — remember to trust them in `/hooks`). Put `~/.kanban/bin` on PATH so agents can find the CLI, and add the §6 convention to `CLAUDE.md` / `AGENTS.md`.
+Use the hook configuration for [Claude Code](docs/DESIGN.md#44-claude-code-config-claudesettingsjson-for-m1) or [Codex](docs/DESIGN.md#45-codex-config-codexhooksjson-for-m1). For Codex, review and trust the hooks in `/hooks`. Put `~/.kanban/bin` on PATH so agents can find the CLI, and add the [agent convention](docs/DESIGN.md#6-intent--next-step-fields-what-pitwall-does-not-have) to `CLAUDE.md` / `AGENTS.md`.
 
 ## CLI
 
@@ -127,4 +127,4 @@ KAN-1 marked done
 - Log rotation is not implemented (the reader already accepts `events.1.jsonl`).
 - The UniFFI adapter reads snapshots on demand. Swift bindings and the macOS app are planned for M2.
 - No `doctor` yet.
-- M0 was run on a Mac with real Claude Code and Codex CLI sessions (results: `docs/DESIGN.md` §14). Still unverified: the Claude and Codex **desktop apps** reading the same hook config, Esc during a running Claude tool, Ctrl-D / Ctrl-C exits, and macOS builds of the Rust binaries.
+- See the [M0 findings and open checks](docs/m0/README.md#remaining-checks) for desktop agent hook compatibility and macOS smoke tests with real agents.

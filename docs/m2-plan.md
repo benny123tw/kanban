@@ -16,7 +16,7 @@ M3 owns stored session-state transitions, drag-to-assign, manual intent and next
 
 ## UniFFI interface
 
-Use UniFFI `0.33.0` proc macros in a new `kanban-ffi` crate. This was still the latest published release on 2026-12-04. Rust declares the interface alongside the adapter with `setup_scaffolding!`, `Object`, `Record`, `Enum`, and `Error`. UDL would add a second declaration to maintain alongside these Rust types. The adapter maps owned values from the existing core records, keeping UniFFI dependencies out of `kanban-core`, `kanban-hook`, and `kanban-cli` and leaving the CLI JSON contract intact. Pin the library and bindgen to the same version in `Cargo.lock`. **UNVERIFIED** on this repo until the Swift import and callback smoke tests pass. [UniFFI proc macros](https://mozilla.github.io/uniffi-rs/latest/proc_macro/index.html), [UniFFI published versions](https://docs.rs/crate/uniffi/latest)
+The read-only `kanban-ffi` adapter uses UniFFI `0.33.0` proc macros, including `setup_scaffolding!`, `Object`, `Record`, `Enum`, and `Error`. The adapter maps owned values from the existing core records, keeping UniFFI dependencies out of `kanban-core`, `kanban-hook`, and `kanban-cli` and leaving the CLI JSON contract intact. Pin the library and bindgen to the same version in `Cargo.lock`. Swift import and callback delivery still need smoke tests. [Rust adapter](../crates/kanban-ffi/src/lib.rs), [UniFFI proc macros](https://mozilla.github.io/uniffi-rs/latest/proc_macro/index.html)
 
 | Boundary type | M2 contract |
 | --- | --- |
@@ -105,7 +105,7 @@ Use a user-invoked `kan` installer for M2. **Writing or merging global hook conf
 1. Benny builds `kan` and `kanban-hook` on macOS with `cargo build --locked --release -p kanban-cli -p kanban-hook`, then copies the two executables to `~/.kanban/bin/`. Put `kan` on the agent shell's PATH. Use a stable, shell-quoted path to `kanban-hook` in each hook definition.
 2. Run the installer and use its interactive multi-select to choose Claude Code, Codex, or both. The non-interactive equivalent uses explicit, repeatable flags, for example `kan hooks install --agent claude --agent codex`. An empty or cancelled selection leaves global configuration untouched.
 3. For each selected agent, back up its global config if it exists (`~/.claude/settings.json` for Claude Code or `~/.codex/hooks.json` for Codex). Merge the applicable handler groups from DESIGN §§4.4–4.5 under the file's `hooks` key, retaining existing matchers, handlers, and other settings. Add each kanban handler once and validate the merged JSON before writing it. When Codex is selected, keep its `Stop` and `Interrupt` handlers synchronous so the shim's JSON response is available to Codex. [Claude hook configuration](https://code.claude.com/docs/en/hooks#configuration), [Codex hooks](https://developers.openai.com/codex/hooks)
-4. For the agents selected, inspect the Claude Code entries or review and trust the Codex entries using `/hooks`, as applicable. Run a harmless test session in each selected CLI, confirm that a hook appended a line, and confirm that the app follows a `kan claim` and a `kan note`. Test each selected agent's desktop app separately and record what it emits. **UNVERIFIED** whether both desktop agents read these global configs and emit the same events, and whether a changed Codex definition or a binary-only update changes the observed trust state. [M0 findings](DESIGN.md#14-m0-results-real-sessions-macos-2651-2026-12-03)
+4. For the agents selected, inspect the Claude Code entries or review and trust the Codex entries using `/hooks`, as applicable. Run a harmless test session in each selected CLI, confirm that a hook appended a line, and confirm that the app follows a `kan claim` and a `kan note`. Test each selected agent's desktop app separately and record what it emits. **UNVERIFIED** whether both desktop agents read these global configs and emit the same events, and whether a changed Codex definition or a binary-only update changes the observed trust state. [M0 findings](m0/README.md#remaining-checks)
 5. To roll back, remove the specific kanban handler entries for the agents selected for installation. Use their backups if there have been no subsequent configuration edits. The logs remain available for the CLI and desktop app.
 
 ## Testing and CI
@@ -156,16 +156,6 @@ Eight PRs build and test their own entry points and merge in order. PR 2 establi
 | Real hook coverage | The Rust shim and CLI have no recorded macOS smoke result in the README. Use a local build before global hook setup and smoke-test only the agents explicitly selected in the installer. Desktop-agent compatibility and real hook latency remain **UNVERIFIED**. Benny decides whether any desktop coverage gap should hold up M2. |
 | Long logs and on-disk changes | Measure cold load and rebuild time against a representative log before optimizing. Keep the reader's fallback and test against rapid appends and externally rotated files. Performance on Benny's actual logs is **UNVERIFIED**. |
 | Rust version compatibility | The workspace pins Rust 1.96.0 and still advertises Rust 1.85 for `kanban-core`, `kanban-cli`, and `kanban-hook`. Keep desktop dependencies out of those crates. Notify 9.0.0 sets a Rust 1.91 floor for `kanban-ffi` in PR 6. The effective minimum for each new desktop crate, including transitive dependencies, remains **UNVERIFIED** until it lands. Verify and declare each minimum as its dependencies land or change. |
-
-## Supersedes DESIGN.md
-
-- §8.2. Keep the UniFFI adapter in `kanban-ffi`, use `foreign` for fallible observer methods, and make the `Board` data directory optional.
-- §7.2. Build `staticlib` and `cdylib` artifacts from `kanban-ffi` and keep the core a regular Rust library.
-- §9.1. Use the permanent bundle ID `io.github.benny123tw.kanban` and sign the finished bundle ad hoc with `codesign -s -`. Use a fixed `LSUIElement` and activate the window explicitly. Show startup backlog in the menu bar, popover, and board, with alerts only for newly eligible conditions after the startup baseline.
-- §9.2. Build `kanban-ffi` and the app for arm64 (`aarch64-apple-darwin` for Rust) only. Generate bindings from the dev dylib and make the XCFramework and signed bundle in PR 2. Intel and universal builds with `lipo` are outside M2.
-- §10. Add the user-invoked `kan` hook installer to M2. Users select Claude Code, Codex, or both through interactive multi-select or repeatable `--agent` flags. The installer requires an explicit selection before writing global hook config. Builds, CI, app launches, and agents never install hooks.
-
-Update each affected section of [DESIGN.md](DESIGN.md) in the first implementation PR that lands the corresponding change.
 
 ## Toolchain on this Mac
 

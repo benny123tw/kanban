@@ -9,12 +9,12 @@
 
 Marker legend:
 
-- ✅ **Verified:** I read official docs or source (sources in §12), or, where marked ✅ **M0**, observed it in real Claude Code and Codex sessions on a Mac (§14).
+- ✅ **Verified:** checked against official documentation or source (§12), or observed in real Claude Code and Codex CLI sessions where marked [**M0**](m0/README.md#results).
 - 🧪 **Tested on the box:** Ran on the Linux box against **synthetic data** (`cargo test`, manual runs). **Not** a real agent, and not macOS.
 - ⚠️ **Unverified:** Not tested, or I only saw search snippets. Confirm before building on it.
 - 💡 **Opinion:** My design judgment; you can overrule it.
 
-What was reviewed: the full Claude Code hooks docs, the Codex hooks docs, and the UniFFI official docs (proc-macro, `with_foreign`, library mode). **No hook was installed on any real machine, and no real Claude Code or Codex session was run.** Actual hook behaviour is still untested — that is what M0 is for.
+The initial review covered the Claude Code and Codex hooks documentation and the UniFFI documentation. M0 later tested real CLI sessions with a shell shim. See the [M2 plan](m2-plan.md) for implementation details and acceptance criteria for the desktop app.
 
 ### 0.1 What changed in v3 (2026-12-03, kanban)
 
@@ -23,8 +23,8 @@ What was reviewed: the full Claude Code hooks docs, the Codex hooks docs, and th
 3. **Single user, activity log.** Built for Benny's own work. The point is not team coordination; it is that nothing you did with an agent gets forgotten (§1).
 4. **Resolved decisions** from Benny are recorded in §13 (stale accepted, `--session` for several Codex sessions in one worktree, only `main` is the default branch, macOS 26.5.1, Claude Code + Codex including both desktop apps, self-hosted Jira / Gitea).
 5. **Milestones re-cut** around the desktop app (§10): M0 hook validation on the Mac, M1 core + CLI (done on the box), M2 UniFFI + desktop app.
-6. **The code on the box is renamed:** `/workspace/agent-board/` (Cargo workspace `kanban-core`, `kanban-hook`, `kanban-cli`; `m0/` kit). Anywhere below that says "implemented" refers to that code.
-7. **M0 ran on a real Mac (2026-12-03) and the findings are applied.** Claude Code 2.1.335 and codex-cli 0.173.0 on macOS 26.5.1. The "unverified" markers that M0 settled are now ✅ **M0**, and the new §14 summarizes the results, what contradicted the first design, and what is still unverified. The five code changes: the agent session variables (§7.6), the needs_input transcript check (§5.3), `/clear` claim continuity (§5.5), sessions created by any event and Stop being non-final (§5.3), and `idle_prompt` no longer being relied on.
+6. **The Rust workspace was renamed** to `kanban-core`, `kanban-hook`, and `kanban-cli`.
+7. **M0 ran on a real Mac on 2026-12-03.** The [findings](m0/README.md#results) informed session resolution (§7.6), the `needs_input` transcript check (§5.3), `/clear` claim continuity (§5.5), session creation and non-final stops (§5.1 and §5.3), and the decision to ignore `idle_prompt` (§5.3).
 
 ---
 
@@ -246,7 +246,7 @@ Format ✅ from the official hooks docs: event → matcher group → handler. `a
 - ⚠️ I have not confirmed that every event accepts `async`. After installing, check with the `/hooks` menu.
 - 💡 If an event rejects async, switch it to synchronous with `"timeout": 2`.
 - ✅ User settings merge with project settings; they do not overwrite each other.
-- M0 uses a different config (all synchronous, plus `PreToolUse`); see `/workspace/agent-board/m0/README.md`.
+- The [M0 validation config](m0/README.md#2-claude-code-claudesettingsjson) uses synchronous hooks and includes `PreToolUse` to observe event order.
 
 ### 4.5 Codex config (`~/.codex/hooks.json`, for M1)
 
@@ -457,7 +457,7 @@ Each session has three derived fields. Tasks also have notes the agent writes (�
 kanban/                            # on the box: /workspace/agent-board/
 ├── Cargo.toml                     # workspace; size-oriented release profile
 ├── README.md                      # build, test, CLI examples
-├── m0/                            # M0 kit: shell shim + the checklist to run on your Mac
+├── docs/                          # design, M2 plan, and M0 results and rerun kit
 └── crates/
     ├── kanban-core/           # core library (no UI; depends only on serde, serde_json)
     │   ├── src/
@@ -491,7 +491,7 @@ kanban/                            # on the box: /workspace/agent-board/
 ### 7.4 File watching
 
 - 🧪 **M1 only has a polling `Tailer`:** remember the offset, buffer a trailing partial line, rewind if the file shrinks, count bad lines, never panic.
-- ⚠️ **FSEvents / `notify` is not wired yet.** It waits for the M2 app (the Linux box cannot verify FSEvents). The design is unchanged: watch the directory (not a single file), on any event read from the offset to EOF, plus a 2-second poll as a safety net, and a 20-second tick to recompute stale (Pitwall’s approach, ✅). Confirm the `notify` version and API on docs.rs before implementing (⚠️).
+- The [M2 watcher plan](m2-plan.md#watching-the-logs) uses `notify` / FSEvents to watch the data directory, a two-second safety poll, and full log replay on changes. The worker also periodically recomputes time-based state.
 
 ### 7.5 Resilience to format changes
 
@@ -587,7 +587,7 @@ The desktop app is the human-readable half of the product. These five views are 
 1. **Task board with columns.** One card = one task. Columns follow `TaskRollup`: **Needs you / Blocked / Working / Waiting for next / Done**. A card shows id (`KAN-n`), title, the number of sessions, agent badges (Claude / Codex), branch, and "updated N ago".
 2. **Per-task timeline.** Opening a card shows one time-ordered list merging: notes (`note`), blocks / unblocks, claims / releases / done / reopen (from `activity`), and **sessions** (a session's start, and its end or last activity, from `started_ms` / `last_event_ms`). 💡 A small core projection `task_timeline(task) -> Vec<TimelineEntry>` does the merge so the CLI (`kan show`) and the app show the same thing. ⚠️ Per-session state transitions are not stored in the snapshot (only start and last event); if you want "needed input at 14:02", the core must keep those transitions (M3).
 3. **"Needs you" attention.** A pinned list at the top of the popover and the window: tasks whose rollup is `needs_you` or `blocked`, showing `blocked_reason` or the pending `PermissionRequest` text, with "copy resume command" and "open task". This is the same set that notifies (§5.6).
-4. **Unassigned list (collapsed).** "Unassigned: N sessions" sits in a collapsed section. Expanding it lists sessions with no task; each can be dragged onto a task (writes a `claim`) or turned into a new task. **No notifications** come from it.
+4. **Unassigned list (collapsed).** "Unassigned: N sessions" sits in a collapsed section. Expanding it lists sessions with no task. M2 lets you create a task from a session. Drag-to-assign is planned for M3. **No notifications** come from this list.
 5. **Resume-context view.** The view you open when you come back to a task. It shows: **intent** (what you set out to do), the **last note**, the **next step** (`NEXT:` line or last note), the **branch / worktree**, and the **sessions** under the task (agent, state, last active, `resume_command`) with one-click copy of the resume command. This is the "what was I in the middle of" answer in one screen.
 
 Data availability today (🧪 in `SessionView` / `TaskView`): intent, next_step, branch, worktree, resume_command, started_ms / last_event_ms, activity, bindings are all present. Not present yet: a merged timeline projection and stored session state transitions.
@@ -601,18 +601,18 @@ Data availability today (🧪 in `SessionView` / `TaskView`): intent, next_step,
 3. **Half-done:** unfinished tasks that have a `half_done` session or an agent note, showing the latest note and `next_step`.
 4. **Working:** a short list.
 5. **Unassigned (collapsed)** (view 4).
-6. Footer: "Open board," "New task," "Settings," "Quit."
+6. Footer with Open Board, New Task, and Quit. Settings is planned for M3.
 
 **Main window:** the task board (view 1) with a side column for the collapsed unassigned list. Selecting a card opens the timeline (view 2) with the resume-context panel (view 5) on top.
 
 **Notifications:** `UNUserNotificationCenter`.
 
 - Request authorization: `requestAuthorization(options: [.alert, .sound])`.
-- Post only on `on_notification` (§5.6: a task-backed session enters needs_input, or a task is blocked). Merge repeats with `identifier = BoardNotification.id`.
+- Show the startup backlog in the menu bar, popover, and board. Post via `on_notification` for conditions that become eligible after startup (§5.6). Use `BoardNotification.id` to identify repeat deliveries.
 - Tapping a notification opens the window and selects that task (needs `UNUserNotificationCenterDelegate`).
-- ⚠️ **Must run from a signed `.app`.** Search results say an ad-hoc signature (`codesign --force --deep --sign - Kanban.app`) is enough; running a bare binary fails or crashes. I have not tested this. Pitwall is also an ad-hoc-signed `.app` (✅ README).
+- **Bundle:** use the permanent ID `io.github.benny123tw.kanban` and ad-hoc signing with `codesign -s -`. Notification behavior in the signed bundle is unverified. The earlier report of a bare executable failing or crashing also remains unverified.
 
-**Keep it resident:** set `LSUIElement = true` in `Info.plist` (no Dock icon; 💡 standard practice, ⚠️ not re-verified this time). When a window opens, `NSApp.setActivationPolicy(.regular)`; when it closes, switch back to `.accessory`.
+**Keep it resident:** set a fixed `LSUIElement = true` in `Info.plist` and activate the board window explicitly. Switching activation policy to show a Dock entry while the window is open remains an option after the M2 smoke test. [M2 menu bar, window, and notifications](m2-plan.md#menu-bar-window-and-notifications)
 
 ### 9.2 Build pipeline
 
@@ -634,14 +634,12 @@ The dev build writes `libkanban_ffi.dylib` and `libkanban_ffi.a` under `target/a
 
 | Milestone | Scope | Status |
 |---|---|---|
-| **M0 hook validation on your Mac** | Use the shell shim on your Mac with real Claude Code and Codex sessions and follow `m0/README.md` | ✅ **Done 2026-12-03** (Claude Code 2.1.335, codex-cli 0.173.0, macOS 26.5.1); results in §14. **Still open:** whether the Claude and Codex **desktop apps** read the same hook config and fire the same events (§13, decision 6) |
-| **M1 core + CLI** | Rust shim, schema / reader / fold, task layer, assignment, notification rules, `kan` CLI (list / show / new / claim / note / block / unblock / done / reopen / whoami / release, `--json`), tests on synthetic fixtures; the rename to kanban / `kan` / `KAN-n` | **Done on the box** (🧪 tested with synthetic data). Remaining: adjust from M0 results, build and try on macOS, `doctor`, log rotation |
-| **M2 UniFFI + desktop app** | UniFFI bindings, `notify` / FSEvents watching, SwiftUI menu bar + window with the five required views (§9.0: board, per-task timeline, needs you, unassigned, resume-context), `on_notification`, ad-hoc-signed `.app` | Read-only Rust adapter implemented. Next is the Swift build and signed bundle. See the [M2 PR sequence](m2-plan.md#pr-sequence). |
-| **M3 polish** | Core timeline projection with stored state transitions, drag-to-assign, manual intent / next-step edits (as ops in `tasks.jsonl`), settings page with health, `kan doctor`, log rotation | Not started |
+| **M0 hook validation on macOS** | Capture real Claude Code and Codex hook events with the [M0 kit](m0/README.md). | CLI sessions validated on 2026-12-03. [Desktop app compatibility and other checks are open.](m0/README.md#remaining-checks) |
+| **M1 core + CLI** | Rust shim, event schema and session fold, task layer, assignment, notification rules, `kan` CLI, and synthetic fixtures | Core and CLI implemented, including the M0 findings. Live macOS smoke tests are open. |
+| **M2 UniFFI + desktop app** | UniFFI bindings, `notify` / FSEvents, the five app views (§9.0), system notifications, signed app bundle, and a user-invoked hook installer for selected agents | Read-only Rust adapter implemented. Next is the Swift build and signed bundle. See the [M2 PR sequence](m2-plan.md#pr-sequence). |
+| **M3 polish** | Stored state transitions in the timeline, drag-to-assign, manual intent / next-step edits (as ops in `tasks.jsonl`), settings page with health, `kan doctor`, automatic log rotation | Not started |
 | **M4 extras** | Optional auto-summary (opt-in), Backlog.md reading (if still needed) | Not started |
 | **M5 read-only Jira / Gitea mapping** | Tasks get an external key (e.g. `PROJ-123`, `gitea:org/repo#45`); periodically pull title, status and assignee read-only onto the card; **no write-back**; suggest a mapping when a branch name contains an issue key; `claim <external key>` may then auto-create the task (§13, decision 2) | Not started. Both are self-hosted and you can create API tokens freely (§13, decision 7), so access is not a blocker; ⚠️ the APIs themselves have not been researched |
-
-💡 Suggested first weekend: Saturday morning, run M0 (including the desktop apps); afternoon, `cargo build --release` on the Mac, switch to the Rust shim and walk through the CLI yourself; Sunday, start M2.
 
 ---
 
@@ -661,7 +659,7 @@ The dev build writes `libkanban_ffi.dylib` and `libkanban_ffi.a` under `target/a
 | **Logs grow without bound** | Append-only | Rotate at 10MB, keep 30 days, replay only 7 days at startup (⚠️ none of this is implemented yet) |
 | **Agents ignore the CLI convention** | The new direction relies on agents calling claim / note / block themselves | Branch binding as a fallback; unassigned list is collapsed but visible; spell it out in `CLAUDE.md` / `AGENTS.md` (§6) |
 | **CLI resolves the wrong session** | ✅ **M0:** both agents expose a session variable in the shell they run commands in, so this mainly bites when a human runs `kan` from a terminal | Order is `--session`, `KANBAN_SESSION`, `CLAUDE_CODE_SESSION_ID` / `CODEX_SESSION_ID`, then cwd only when unique, otherwise error (🧪). Nested agents (both variables set) must pass `--session` (🧪) |
-| **Desktop apps may not share the CLI hook config** | The Claude and Codex desktop apps might ignore `~/.claude/settings.json` / `~/.codex/hooks.json`, or fire different events, so their sessions would be invisible | M0 explicitly tests both desktop apps (§10); if they do not fire hooks, say so in the README and treat them as out of scope or find another signal |
+| **Desktop apps may not share the CLI hook config** | The Claude and Codex desktop apps might ignore `~/.claude/settings.json` / `~/.codex/hooks.json`, or fire different events, so their sessions would be invisible | Check both apps using the [M0 validation kit](m0/README.md#remaining-checks) and record the result. |
 | **Wrong branch assignment** | A session switches branch mid-flight; several tasks bind the same branch | Default branches are not bound, claim wins, most recent binding wins (🧪); the UI can reassign by hand |
 
 ---
@@ -701,51 +699,7 @@ These replace the earlier "questions that need a decision." Each says what it me
 
 ## 14. M0 results (real sessions, macOS 26.5.1, 2026-12-03)
 
-Tools: Claude Code 2.1.335 and codex-cli 0.173.0. The raw log (full prompts) stays on the Mac and is not copied; the fixtures in `crates/kanban-core/tests/fixtures/` reproduce only the event order and field names, with invented ids and prompts.
-
-### 14.1 Claude Code (✅ verified)
-
-- Tool with approval: `PreToolUse` and `PermissionRequest` in the same second; `Notification(permission_prompt)` about 6 seconds later; after approval, `PostToolUse`.
-- Tool denied by a settings deny rule: `PreToolUse`, then `PostToolUseFailure`. No `PermissionRequest`, no dialog.
-- **Deny at the dialog, or Esc at the dialog: no event at all** (no `PostToolUse`, no `Stop`). The next event is the next `UserPromptSubmit`. The transcript gets a user entry `[Request interrupted by user for tool use]` in both cases → §5.3 transcript check for `needs_input`.
-- Esc while thinking or before a tool: no `Stop` (as documented).
-- `/clear`: `SessionEnd` reason `clear` for the old id, then a **new** id with `SessionStart` source `clear` → §5.5 claim continuity. `/exit`: reason `prompt_input_exit`. `--resume`: `SessionStart` source `resume`, **same** `session_id`.
-- Every event carries `permission_mode` and `transcript_path`.
-- `Notification(idle_prompt)` was **not observed** after ~4 minutes idle → not relied on.
-- Background subagent: the main session emits `Stop` while the subagent still runs; later subagent events (tool events with an extra `agent_id`; tool name `SubagentHandback`) and a synthetic `UserPromptSubmit` (`<agent-message …>` / `<task-notification>`) follow, all with the parent `session_id` → `Stop` is not final. Backgrounded Bash: `PostToolUse` immediately, a `<task-notification>` prompt when done.
-- Agent shell env has `CLAUDE_CODE_SESSION_ID` (equal to the hook `session_id`). Hook env has `CLAUDE_ENV_FILE` on `SessionStart` only, and `CLAUDE_PROJECT_DIR`.
-
-### 14.2 Codex (✅ verified)
-
-- Hooks fire after trusting them in `/hooks`. Fields: `session_id`, `turn_id`, `model`, `permission_mode`, `transcript_path` (a rollout jsonl), `cwd`; `Stop` has `last_assistant_message`; `PermissionRequest.tool_input` is `{command, description}`.
-- Codex first tries the command in its sandbox (`PreToolUse` / `PostToolUse`, the command fails), **then** sends `PermissionRequest` for the escalation; approval gives `PostToolUse`.
-- **Deny at the dialog, Esc at the dialog and Esc during a running tool all emit `Interrupt` (with `turn_id`) and no `Stop`** → `Interrupt` → `idle`, no transcript needed.
-- `SessionEnd`: reason is always `other`, no `turn_id`; several can arrive in the same second.
-- **`SessionStart` fired only once in the whole run.** Sessions opened and closed without a prompt, and a resumed session, produced only `SessionEnd` → never depend on `SessionStart`; any event creates the session.
-- Agent shell env has `CODEX_SESSION_ID` and `CODEX_THREAD_ID`; with `codex exec`, `CODEX_SESSION_ID` equals the hook `session_id` (and the thread id equals it).
-- Parallel tool calls interleave `Pre` / `Post` events.
-
-### 14.3 What changed in the design because of M0
-
-| Finding | Change |
-|---|---|
-| Deny / Esc at a Claude dialog emits nothing | Transcript-tail interrupt check also for `needs_input` (§5.3) |
-| Codex `Interrupt` on deny / Esc | `Interrupt` → idle, no transcript (§5.3) |
-| `/clear` makes a new `session_id` | Claim continuity across `/clear`: one-to-one pairing, ambiguous pairs left unmatched, claim read as of the handoff (§5.5) |
-| Codex rarely emits `SessionStart`; resumed sessions can emit only `SessionEnd` | Any event creates a session. A prompt, a session start, or a request for a live turn can revive an ended session (§5.1) |
-| `Stop` while a subagent still runs | Stop is non-final; `agent_id` tool events (not `SubagentStop`) and synthetic prompts revive (§5.3) |
-| Codex `Interrupt` (sync) can be logged before a delayed `PermissionRequest` (async) of the same turn | Ended `turn_id`s are remembered; a late request for one is dropped (§4.5, §5.3) |
-| Parallel tool calls interleave | An approval is paired with its tool call; another call finishing keeps `needs_input` (§5.3) |
-| `idle_prompt` never seen | Ignored; the first design's rescue of a missed `Stop` is removed (§5.3) |
-| Session variables in both agent shells | New resolution step (§7.6); Codex is no longer the weakest link. Both set at once (nested agents) → `--session` required; the shim's `KANBAN_SESSION` export is removed (§4.1) |
-| Claude deny-rule path: `PostToolUseFailure` without `PermissionRequest` | Nothing to do: it is a `tool_done`, no `needs_input` (§5.1) |
-
-### 14.4 Contradictions with the earlier design, and what is still unverified
-
-- The first design said Codex has no session variable and that `needs_input` could be left sitting for a long time after Esc; both are false for Codex (variable exists; `Interrupt` fires). For Claude the dialog-denial case really emits nothing, which is why the transcript check was extended instead of relying on stale.
-- The `SessionStart` event was treated as the normal way a session appears; for Codex that is wrong (§5.1).
-- 🧪 A tool event while idle is still ignored unless it carries `agent_id`. If some Codex `Stop` is later seen followed by more tool events of the same turn (a second Stop hook continuing it), the board will briefly show idle: not observed in M0.
-- ⚠️ **Not verified:** the Claude and Codex **desktop apps** reading the same hook config; Esc during a *running* Claude tool; Ctrl-D / Ctrl-C exits; whether a changed Codex hook definition needs re-trust; macOS builds of the Rust shim and CLI (M0 used the shell shim).
+The [M0 hook validation notes](m0/README.md#results) record the event observations, their effect on the design, and the remaining checks.
 
 ---
 
