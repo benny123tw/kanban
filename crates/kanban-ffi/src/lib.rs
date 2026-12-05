@@ -1,6 +1,7 @@
 //! Read-only board API for the desktop app.
 
 mod error;
+mod observer;
 mod snapshot;
 
 use std::{path::Path, sync::Arc};
@@ -8,6 +9,7 @@ use std::{path::Path, sync::Arc};
 use kanban_core::{now_ms, Kanban};
 
 pub use error::BoardError;
+pub use observer::{BoardIssue, BoardNotification, BoardObserver, NotificationKind, ObserverError};
 pub use snapshot::{
     Assignment, BoardSnapshot, SessionState, SessionView, TaskBinding, TaskNote, TaskOpKind,
     TaskRollup, TaskStatus, TaskView,

@@ -43,3 +43,98 @@ jobs:
       - name: Test workspace
         if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
         run: cargo test --workspace --locked
+
+  mac_changes:
+    name: Mac changes
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      mac_changed: ${{ steps.paths.outputs.mac_changed }}
+
+    steps:
+      - name: Check out comparison history
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        continue-on-error: true
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Check paths that affect the Mac build
+        id: paths
+        shell: bash
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          run_mac() {
+            echo "::warning::$1"
+            echo 'mac_changed=true' >> "$GITHUB_OUTPUT"
+            exit 0
+          }
+
+          if [[ ! "$BASE_SHA" =~ ^[0-9a-f]{40}$ || ! "$HEAD_SHA" =~ ^[0-9a-f]{40}$ ||
+                "$BASE_SHA" == 0000000000000000000000000000000000000000 ]]; then
+            run_mac "Comparison range is missing or invalid. Running Mac checks."
+          fi
+
+          base=$BASE_SHA
+          if [[ "$EVENT_NAME" == pull_request ]] && ! base=$(git merge-base "$base" "$HEAD_SHA"); then
+            run_mac "Could not find the pull request merge base. Running Mac checks."
+          fi
+
+          changed_paths=$(mktemp)
+          trap 'rm -f "$changed_paths"' EXIT
+          if ! git diff --no-renames --name-only -z "$base" "$HEAD_SHA" -- > "$changed_paths"; then
+            run_mac "Could not compare the revisions. Running Mac checks."
+          fi
+          while IFS= read -r -d '' path; do
+            case "$path" in
+              swift/*|crates/kanban-ffi/*|crates/kanban-core/*|crates/uniffi-bindgen/*|\
+              Cargo.toml|Cargo.lock|rust-toolchain.toml|.github/workflows/ci.yml)
+                echo 'mac_changed=true' >> "$GITHUB_OUTPUT"
+                exit 0
+                ;;
+            esac
+          done < "$changed_paths"
+          echo 'mac_changed=false' >> "$GITHUB_OUTPUT"
+
+  mac:
+    name: Mac build and test
+    needs: mac_changes
+    if: needs.mac_changes.outputs.mac_changed == 'true'
+    runs-on: macos-26
+    timeout-minutes: 15
+
+    steps:
+      - name: Check out source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up and log toolchains
+        run: |
+          xcode_dir=/Applications/Xcode_26.5.app/Contents/Developer
+          if [[ -d "$xcode_dir" ]]; then
+            export DEVELOPER_DIR="$xcode_dir"
+            echo "DEVELOPER_DIR=$xcode_dir" >> "$GITHUB_ENV"
+          else
+            echo "::warning::Xcode 26.5 is unavailable. Using the runner's default Xcode."
+          fi
+
+          rustup toolchain install --no-self-update
+          rustc -vV
+          xcodebuild -version
+          swift --version
+
+      - name: Cache Rust build inputs
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+
+      - name: Test Rust bindings
+        run: cargo test --locked -p kanban-ffi
+
+      - name: Build and test Swift bindings
+        run: make -C swift build test
+
+      - name: Build and verify the signed app
+        run: make -C swift smoke

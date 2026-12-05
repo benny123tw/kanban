@@ -458,6 +458,7 @@ kanban/                            # on the box: /workspace/agent-board/
 ├── Cargo.toml                     # workspace; size-oriented release profile
 ├── README.md                      # build, test, CLI examples
 ├── docs/                          # design, M2 plan, and M0 results and rerun kit
+├── swift/                         # SwiftPM package and signed app build
 └── crates/
     ├── kanban-core/           # core library (no UI; depends only on serde, serde_json)
     │   ├── src/
@@ -474,10 +475,11 @@ kanban/                            # on the box: /workspace/agent-board/
     │   └── tests/                 # state_machine.rs + fixtures/*.jsonl (synthetic)
     ├── kanban-hook/           # shim (bin: kanban-hook) + black-box tests
     ├── kanban-cli/            # CLI (bin: kan) + end-to-end tests (real git worktree)
-    └── kanban-ffi/            # UniFFI adapter with typed snapshots
+    ├── kanban-ffi/            # UniFFI adapter with typed snapshots
+    └── uniffi-bindgen/        # workspace Swift binding generator
 ```
 
-- `kanban-ffi` builds an `rlib` for Rust tests, a `staticlib` for the app, and a `cdylib` for binding generation. The bindgen crate and `swift/` build are part of [M2 PR 2](m2-plan.md#pr-sequence).
+- `kanban-ffi` builds an `rlib` for Rust tests, a `staticlib` for the app, and a `cdylib` for binding generation. The binding generator and [Swift build](../swift/Makefile) use the same locked UniFFI version.
 - 💡 Git resolution lives in the core (the CLI and the app both use it), not in the shim (the shim must stay fast).
 
 ### 7.3 Key types
@@ -574,7 +576,7 @@ The adapter uses typed records and enums. Use `kan list --json` to inspect the c
 
 ### 8.3 Swift integration
 
-Run synchronous snapshot reads off the main actor. The [M2 plan](m2-plan.md#uniffi-interface) describes the generated bindings, actions, and live observer contract. [PR 2](m2-plan.md#pr-sequence) verifies the Swift import and packaging.
+The Swift snapshot window reads off the main actor. Swift fixture tests also compile a conformer to the generated `BoardObserver` protocol. The [M2 plan](m2-plan.md#uniffi-interface) describes the task actions and subscription lifecycle.
 
 ---
 
@@ -616,13 +618,14 @@ Data availability today (🧪 in `SessionView` / `TaskView`): intent, next_step,
 
 ### 9.2 Build pipeline
 
-Build the arm64 adapter for macOS 26.
+Build and sign the arm64 app on macOS 26.
 
 ```sh
-MACOSX_DEPLOYMENT_TARGET=26.0 cargo build --locked -p kanban-ffi --target aarch64-apple-darwin
+make -C swift app
+make -C swift smoke
 ```
 
-The dev build writes `libkanban_ffi.dylib` and `libkanban_ffi.a` under `target/aarch64-apple-darwin/debug/`. The dylib supplies metadata for Swift binding generation. The static archive, generated header, and module map form the XCFramework that SwiftPM links into `KanbanBindings`. [M2 PR 2](m2-plan.md#repo-layout-and-cli-build) adds the build scripts, Swift package, and ad-hoc-signed app bundle.
+The debug Rust dylib supplies metadata for Swift binding generation. The build pairs the generated header and Clang module map with the selected debug or release static archive. SwiftPM links that XCFramework into `KanbanBindings`. The signed bundle is `swift/.build/Kanban.app`. [M2 build details](m2-plan.md#repo-layout-and-cli-build)
 
 ### 9.3 Minimum macOS version
 
@@ -636,7 +639,7 @@ The dev build writes `libkanban_ffi.dylib` and `libkanban_ffi.a` under `target/a
 |---|---|---|
 | **M0 hook validation on macOS** | Capture real Claude Code and Codex hook events with the [M0 kit](m0/README.md). | CLI sessions validated on 2026-12-03. [Desktop app compatibility and other checks are open.](m0/README.md#remaining-checks) |
 | **M1 core + CLI** | Rust shim, event schema and session fold, task layer, assignment, notification rules, `kan` CLI, and synthetic fixtures | Core and CLI implemented, including the M0 findings. Live macOS smoke tests are open. |
-| **M2 UniFFI + desktop app** | UniFFI bindings, `notify` / FSEvents, the five app views (§9.0), system notifications, signed app bundle, and a user-invoked hook installer for selected agents | Read-only Rust adapter implemented. Next is the Swift build and signed bundle. See the [M2 PR sequence](m2-plan.md#pr-sequence). |
+| **M2 UniFFI + desktop app** | UniFFI bindings, `notify` / FSEvents, the five app views (§9.0), system notifications, signed app bundle, and a user-invoked hook installer for selected agents | Typed Rust snapshots, the Swift build, and the signed bundle are in place. The next step is creating a task from an unassigned session. See the [M2 PR sequence](m2-plan.md#pr-sequence). |
 | **M3 polish** | Stored state transitions in the timeline, drag-to-assign, manual intent / next-step edits (as ops in `tasks.jsonl`), settings page with health, `kan doctor`, automatic log rotation | Not started |
 | **M4 extras** | Optional auto-summary (opt-in), Backlog.md reading (if still needed) | Not started |
 | **M5 read-only Jira / Gitea mapping** | Tasks get an external key (e.g. `PROJ-123`, `gitea:org/repo#45`); periodically pull title, status and assignee read-only onto the card; **no write-back**; suggest a mapping when a branch name contains an issue key; `claim <external key>` may then auto-create the task (§13, decision 2) | Not started. Both are self-hosted and you can create API tokens freely (§13, decision 7), so access is not a blocker; ⚠️ the APIs themselves have not been researched |

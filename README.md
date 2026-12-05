@@ -1,6 +1,6 @@
 # kanban (`kan`)
 
-An agent-first task tracker for one person, whose purpose is to retain activity and context across Claude Code and Codex work. **Agents write** through the `kan` CLI (`claim`, `note`, `block`, `done`); **you read** through a macOS menu-bar + window desktop app (board, per-task timeline, "needs you", unassigned list, resume-context view; planned for M2, not built yet). Formerly "AgentBoard".
+An agent-first task tracker that retains activity and context across Claude Code and Codex work. Agents write through the `kan` CLI (`claim`, `note`, `block`, `done`). The macOS app reads the same logs and currently shows a summary of tasks and unassigned sessions. Formerly "AgentBoard".
 
 > M0 recorded real Claude Code and Codex CLI hook events on macOS with a shell shim. The Rust implementation is tested against synthetic fixtures. See the [M0 results](docs/m0/README.md#results) and the [M2 plan](docs/m2-plan.md).
 
@@ -12,14 +12,16 @@ An agent-first task tracker for one person, whose purpose is to retain activity 
 | `crates/kanban-hook` | Hook shim (`kanban-hook --agent claude\|codex`): prints `{}` first, 800ms watchdog, always exits 0, truncates, `KANBAN_INTERNAL` guard against recursion |
 | `crates/kanban-cli` | `kan` CLI |
 | `crates/kanban-ffi` | Read-only UniFFI adapter that exports typed board snapshots for the M2 app |
+| `crates/uniffi-bindgen` | Build-time Swift binding generator |
+| `swift/` | Swift package, fixture tests, and signed macOS app build |
 | [`docs/`](docs/README.md) | Product design, milestone plans, and the M0 hook validation kit |
 
 ## Build and test
 
-The workspace declares Rust 1.85 as its minimum. Rustup installs the toolchain pinned in `rust-toolchain.toml`. Tests require `git`.
+The core, CLI, hook, and FFI crates support Rust 1.85. The Swift binding generator requires Rust 1.88. Use the toolchain pinned in `rust-toolchain.toml` for workspace builds. Tests require `git`.
 
 ```sh
-cargo build --release          # produces target/release/kan and kanban-hook
+cargo build --locked --release -p kanban-cli -p kanban-hook
 ```
 
 Run the CI checks locally from the workspace root.
@@ -31,6 +33,25 @@ cargo test --workspace --locked
 ```
 
 Tests always set `KANBAN_HOME` to a temp directory. They never touch real data dirs, `~/.claude`, or `~/.codex`.
+
+### macOS app
+
+Build on Apple silicon with macOS 26, full Xcode, and Swift 6.3 or later.
+
+```sh
+make -C swift build test
+make -C swift smoke
+```
+
+`make -C swift app` assembles and ad-hoc signs `swift/.build/Kanban.app`. The smoke check verifies the bundle and reads test logs through the signed executable.
+
+Quit any running Kanban instance before launching with the sample logs.
+
+```sh
+make -C swift run DATA_DIR="$(pwd)/swift/Tests/KanbanBindingsTests/Fixtures"
+```
+
+Omit `DATA_DIR` for a normal launch. To print a one-shot summary from the executable with a data directory from your shell, run `KANBAN_HOME=/absolute/path swift/.build/Kanban.app/Contents/MacOS/Kanban --snapshot`.
 
 ## Data directory
 
@@ -125,6 +146,6 @@ KAN-1 marked done
 
 - File watching is a polling `Tailer` only; FSEvents / `notify` waits for M2.
 - Log rotation is not implemented (the reader already accepts `events.1.jsonl`).
-- The UniFFI adapter reads snapshots on demand. Swift bindings and the macOS app are planned for M2.
+- The macOS app reads a snapshot at launch. The board, menu bar, and live updates are later steps in [M2](docs/m2-plan.md#pr-sequence).
 - No `doctor` yet.
 - See the [M0 findings and open checks](docs/m0/README.md#remaining-checks) for desktop agent hook compatibility and macOS smoke tests with real agents.
