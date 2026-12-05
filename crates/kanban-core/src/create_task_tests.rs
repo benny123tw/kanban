@@ -1,0 +1,360 @@
+use super::*;
+use serde_json::{json, Value};
+use std::fs;
+use std::io::Write;
+use std::sync::Barrier;
+use std::thread;
+
+const CWD: &str = "/work/feature";
+const SESSION: &str = "claude:work";
+
+fn start(session_id: &str) -> Value {
+    json!({
+        "agent": "claude", "session_id": session_id, "event": "SessionStart",
+        "cwd": CWD, "ts_ms": 10,
+    })
+}
+
+fn append_event(board: &Kanban, event: Value) {
+    let mut log = task::open_append(&board.dir().join(paths::EVENTS_FILE)).unwrap();
+    writeln!(log, "{event}").unwrap();
+}
+
+fn git(branch: Option<&str>) -> GitInfo {
+    GitInfo {
+        repo_id: "/work/repo/.git".into(),
+        worktree: CWD.into(),
+        branch: branch.map(str::to_owned),
+    }
+}
+
+fn create(board: &Kanban, key: &str, git: Option<&GitInfo>) -> Result<String, BoardError> {
+    board.create_task_from_session_with(
+        key,
+        "  Fix login  ",
+        50,
+        |_| git.cloned(),
+        reader::event_log_fingerprint,
+    )
+}
+
+fn assert_conflict(result: Result<String, BoardError>, expected_task: &str) {
+    assert!(
+        matches!(&result, Err(BoardError::Conflict { task_id, .. }) if task_id == expected_task),
+        "expected conflict on {expected_task}, got {result:?}"
+    );
+}
+
+#[test]
+fn create_and_claim_records_the_user_and_binds_only_a_feature_branch() {
+    for git in [
+        Some(git(Some("feature/login"))),
+        Some(git(Some("main"))),
+        Some(git(None)),
+        None,
+    ] {
+        let dir = tempfile::tempdir().unwrap();
+        let board = Kanban::open(dir.path());
+        append_event(&board, start("work"));
+
+        let id = create(&board, SESSION, git.as_ref()).unwrap();
+        assert_eq!(id, "KAN-1");
+        let (ops, bad_lines) = board.store().load_ops().unwrap();
+        assert_eq!(bad_lines, 0);
+        let [create, claim] = ops.as_slice() else {
+            panic!("expected exactly one create and one claim, got {ops:?}");
+        };
+        assert_eq!(
+            serde_json::to_value(create).unwrap(),
+            json!({
+                "v": 1, "ts_ms": 50, "op": "create", "task": id,
+                "text": "Fix login", "session": SESSION, "by": "user"
+            })
+        );
+        let mut expected_claim = json!({
+            "v": 1, "ts_ms": 50, "op": "claim", "task": id, "session": SESSION, "by": "user"
+        });
+        if let Some(info) = &git {
+            expected_claim["repo_id"] = json!(info.repo_id);
+            expected_claim["worktree"] = json!(info.worktree);
+            if let Some(branch) = &info.branch {
+                expected_claim["branch"] = json!(branch);
+            }
+        }
+        assert_eq!(serde_json::to_value(claim).unwrap(), expected_claim);
+
+        let git_resolver = StaticGitResolver {
+            map: git
+                .clone()
+                .map(|info| (CWD.into(), info))
+                .into_iter()
+                .collect(),
+        };
+        let snapshot = board.snapshot_with(51, &git_resolver, &|_| false).unwrap();
+        let task = &snapshot.tasks[0];
+        assert_eq!(task.sessions[0].key, SESSION);
+        assert_eq!(task.sessions[0].assignment, Assignment::Claimed);
+        assert!(snapshot.unassigned.is_empty());
+        let bindings: Vec<_> = task
+            .bindings
+            .iter()
+            .map(|binding| binding.branch.as_str())
+            .collect();
+        let expected_binding = git
+            .as_ref()
+            .and_then(|info| info.branch.as_deref())
+            .filter(|branch| *branch != "main");
+        assert_eq!(bindings, expected_binding.into_iter().collect::<Vec<_>>());
+    }
+}
+
+#[test]
+fn invalid_input_and_missing_session_do_not_write_operations() {
+    let dir = tempfile::tempdir().unwrap();
+    let board = Kanban::open(dir.path());
+    append_event(&board, start("work"));
+
+    assert!(matches!(
+        board.create_task_from_session(SESSION, " \t ", 50),
+        Err(BoardError::Invalid(_)),
+    ));
+    assert!(matches!(
+        board.create_task_from_session("", "Fix login", 50),
+        Err(BoardError::Invalid(_)),
+    ));
+    for key in ["claude:missing", "claude:wor", "work", "Claude:work"] {
+        assert!(matches!(
+            create(&board, key, None),
+            Err(BoardError::NotFound(_))
+        ));
+    }
+    assert!(!board.store().path().exists());
+}
+
+#[test]
+fn an_explicit_claim_to_a_done_task_is_still_an_assignment() {
+    let dir = tempfile::tempdir().unwrap();
+    let board = Kanban::open(dir.path());
+    append_event(&board, start("work"));
+    let id = board
+        .claim(SESSION, ClaimTarget::New("Existing task".into()), None, 20)
+        .unwrap();
+    board
+        .task_op(TaskCommand::Done, &id, None, "agent", 30)
+        .unwrap();
+    let before = fs::read(board.store().path()).unwrap();
+
+    assert_conflict(create(&board, SESSION, None), &id);
+    assert_eq!(fs::read(board.store().path()).unwrap(), before);
+}
+
+#[test]
+fn inherited_claims_use_rotated_history_and_respect_a_successor_release() {
+    let dir = tempfile::tempdir().unwrap();
+    let board = Kanban::open(dir.path());
+    append_event(&board, start("work"));
+    let id = board
+        .claim(SESSION, ClaimTarget::New("Before clear".into()), None, 15)
+        .unwrap();
+    append_event(
+        &board,
+        json!({
+            "agent": "claude", "session_id": "work", "event": "SessionEnd", "cwd": CWD,
+            "ts_ms": 20, "detail": {"reason": "clear"},
+        }),
+    );
+    fs::rename(
+        dir.path().join(paths::EVENTS_FILE),
+        dir.path().join(paths::EVENTS_ROTATED_FILE),
+    )
+    .unwrap();
+    append_event(
+        &board,
+        json!({
+            "agent": "claude", "session_id": "next", "event": "SessionStart", "cwd": CWD,
+            "ts_ms": 21, "detail": {"source": "clear"},
+        }),
+    );
+
+    // The predecessor's later release does not alter its claim at the handoff.
+    board.release(SESSION, 22).unwrap();
+    let before = fs::read(board.store().path()).unwrap();
+    assert_conflict(create(&board, "claude:next", None), &id);
+    assert_eq!(fs::read(board.store().path()).unwrap(), before);
+
+    board.release("claude:next", 23).unwrap();
+    let git = git(Some("feature/login"));
+    let branch_task = board
+        .create_task("Branch task", "user", Some(&git), 24)
+        .unwrap();
+    let before = fs::read(board.store().path()).unwrap();
+    assert_conflict(create(&board, "claude:next", Some(&git)), &branch_task);
+    assert_eq!(fs::read(board.store().path()).unwrap(), before);
+
+    assert_eq!(create(&board, "claude:next", None).unwrap(), "KAN-3");
+    assert!(!board
+        .store()
+        .load()
+        .unwrap()
+        .released
+        .contains("claude:next"));
+}
+
+#[test]
+fn equal_branch_binding_times_prefer_the_later_task_and_skip_done_tasks() {
+    let dir = tempfile::tempdir().unwrap();
+    let board = Kanban::open(dir.path());
+    append_event(&board, start("work"));
+    let git = git(Some("feature/login"));
+    let first = board.create_task("First", "user", Some(&git), 20).unwrap();
+    let second = board.create_task("Second", "user", Some(&git), 20).unwrap();
+    let before = fs::read(board.store().path()).unwrap();
+
+    assert_conflict(create(&board, SESSION, Some(&git)), &second);
+    assert_eq!(fs::read(board.store().path()).unwrap(), before);
+
+    for id in [&first, &second] {
+        board
+            .task_op(TaskCommand::Done, id, None, "user", 30)
+            .unwrap();
+    }
+    assert_eq!(create(&board, SESSION, Some(&git)).unwrap(), "KAN-3");
+}
+
+#[test]
+fn racing_creates_check_the_winning_claim_or_branch_binding() {
+    for second_key in [SESSION, "claude:parallel"] {
+        let dir = tempfile::tempdir().unwrap();
+        let board = Kanban::open(dir.path());
+        append_event(&board, start("work"));
+        append_event(&board, start("parallel"));
+        let git = git(Some("feature/login"));
+        let ready = Barrier::new(2);
+
+        let results = thread::scope(|scope| {
+            [SESSION, second_key]
+                .map(|key| {
+                    let board = &board;
+                    let ready = &ready;
+                    let git = &git;
+                    scope.spawn(move || {
+                        board.create_task_from_session_with(
+                            key,
+                            "Fix login",
+                            50,
+                            |_| {
+                                ready.wait();
+                                Some(git.clone())
+                            },
+                            reader::event_log_fingerprint,
+                        )
+                    })
+                })
+                .map(|handle| handle.join().unwrap())
+        });
+        match results {
+            [Ok(id), conflict] | [conflict, Ok(id)] => {
+                assert_eq!(id, "KAN-1");
+                assert_conflict(conflict, &id);
+            }
+            _ => panic!("expected one successful create, got {results:?}"),
+        }
+        let (ops, _) = board.store().load_ops().unwrap();
+        assert_eq!(
+            ops.iter().map(|op| op.op).collect::<Vec<_>>(),
+            [TaskOpKind::Create, TaskOpKind::Claim,]
+        );
+    }
+}
+
+#[test]
+fn event_rotation_at_the_locked_check_retries_with_fresh_git_info() {
+    let dir = tempfile::tempdir().unwrap();
+    let board = Kanban::open(dir.path());
+    append_event(&board, start("work"));
+    let mut fingerprint_reads = 0;
+    let mut git_reads = 0;
+
+    let id = board
+        .create_task_from_session_with(
+            SESSION,
+            "Fix login",
+            50,
+            |_| {
+                git_reads += 1;
+                Some(git(Some(if git_reads == 1 {
+                    "feature/old"
+                } else {
+                    "feature/new"
+                })))
+            },
+            |path| {
+                fingerprint_reads += 1;
+                if fingerprint_reads == 3 {
+                    assert!(path.join(paths::TASKS_LOCK_FILE).exists());
+                    fs::rename(
+                        path.join(paths::EVENTS_FILE),
+                        path.join(paths::EVENTS_ROTATED_FILE),
+                    )
+                    .unwrap();
+                    append_event(&board, start("parallel"));
+                }
+                reader::event_log_fingerprint(path)
+            },
+        )
+        .unwrap();
+
+    assert_eq!(fingerprint_reads, 6);
+    assert_eq!(git_reads, 2);
+    assert_eq!(id, "KAN-1");
+    let (ops, _) = board.store().load_ops().unwrap();
+    assert_eq!(ops.len(), 2);
+    assert_eq!(ops[1].branch.as_deref(), Some("feature/new"));
+}
+
+#[test]
+fn continuously_changing_events_can_exhaust_preflight_without_writing() {
+    let dir = tempfile::tempdir().unwrap();
+    let board = Kanban::open(dir.path());
+    append_event(&board, start("work"));
+    board
+        .create_task("Existing task", "agent", None, 20)
+        .unwrap();
+    let before = fs::read(board.store().path()).unwrap();
+    let mut attempts = 0;
+
+    let result = board.create_task_from_session_with(
+        SESSION,
+        "Fix login",
+        50,
+        |_| {
+            attempts += 1;
+            append_event(&board, start("parallel"));
+            None
+        },
+        reader::event_log_fingerprint,
+    );
+    assert!(matches!(result, Err(BoardError::Unavailable(_))));
+    assert_eq!(attempts, 3);
+    assert_eq!(fs::read(board.store().path()).unwrap(), before);
+}
+
+#[test]
+fn event_and_task_log_io_errors_keep_their_original_path() {
+    for name in [paths::EVENTS_FILE, paths::TASKS_FILE] {
+        let dir = tempfile::tempdir().unwrap();
+        let board = Kanban::open(dir.path());
+        if name == paths::TASKS_FILE {
+            append_event(&board, start("work"));
+        }
+        let failed_path = dir.path().join(name);
+        fs::create_dir(&failed_path).unwrap();
+        let error_kind = fs::read(&failed_path).unwrap_err().kind();
+
+        assert!(matches!(
+            create(&board, SESSION, None),
+            Err(BoardError::Io { path, source })
+                if path == failed_path && source.kind() == error_kind,
+        ));
+    }
+}

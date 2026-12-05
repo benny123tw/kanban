@@ -16,6 +16,13 @@ pub enum BoardError {
         message: String,
         candidates: Vec<String>,
     },
+    Conflict {
+        message: String,
+        task_id: String,
+    },
+    Unavailable {
+        message: String,
+    },
 }
 
 impl From<kanban_core::BoardError> for BoardError {
@@ -36,6 +43,8 @@ impl From<kanban_core::BoardError> for BoardError {
                 message,
                 candidates,
             },
+            CoreError::Conflict { message, task_id } => Self::Conflict { message, task_id },
+            CoreError::Unavailable(message) => Self::Unavailable { message },
         }
     }
 }
@@ -56,6 +65,8 @@ impl fmt::Display for BoardError {
                 }
                 Ok(())
             }
+            Self::Conflict { message, .. } => write!(f, "conflict: {message}"),
+            Self::Unavailable { message } => write!(f, "unavailable: {message}"),
         }
     }
 }

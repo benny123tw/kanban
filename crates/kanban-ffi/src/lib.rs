@@ -1,4 +1,4 @@
-//! Read-only board API for the desktop app.
+//! Board API for the desktop app.
 
 mod error;
 mod observer;
@@ -17,7 +17,7 @@ pub use snapshot::{
 
 uniffi::setup_scaffolding!();
 
-/// Reads the same local logs as `kan`.
+/// Uses the same local logs as `kan`.
 #[derive(uniffi::Object)]
 pub struct Board {
     kanban: Kanban,
@@ -48,5 +48,16 @@ impl Board {
     /// Read and project the logs on demand. Call off the UI thread.
     pub fn snapshot(&self) -> Result<BoardSnapshot, BoardError> {
         Ok(self.kanban.snapshot(now_ms())?.into())
+    }
+
+    /// Create and claim a task for a session that is still unassigned. Call off the UI thread.
+    pub fn create_task_from_session(
+        &self,
+        session_key: String,
+        title: String,
+    ) -> Result<String, BoardError> {
+        Ok(self
+            .kanban
+            .create_task_from_session(&session_key, &title, now_ms())?)
     }
 }
