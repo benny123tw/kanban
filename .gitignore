@@ -1,1 +1,3 @@
 /target
+/swift/.build/
+/swift/.generated/

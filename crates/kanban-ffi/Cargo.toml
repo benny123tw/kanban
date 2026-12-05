@@ -11,7 +11,7 @@ crate-type = ["rlib", "staticlib", "cdylib"]
 
 [dependencies]
 kanban-core = { path = "../kanban-core" }
-uniffi = { version = "=0.33.0", default-features = false, features = ["macro-scaffolding"] }
+uniffi = { workspace = true, features = ["macro-scaffolding"] }
 
 [dev-dependencies]
 tempfile.workspace = true
