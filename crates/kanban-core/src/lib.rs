@@ -3,8 +3,7 @@
 //! Design notes:
 //! - Two append-only logs are the source of truth: `events.jsonl` (written by the hook) and `tasks.jsonl` (written by the CLI);
 //!   the snapshot is the pure function `build_board(fold(events), fold(task_ops))`.
-//! - Public types are plain data (String / u64 / bool / Option / Vec / enum) with no lifetimes,
-//!   so UniFFI later is just a derive. UniFFI is **not** added yet (as requested).
+//! - Snapshots use owned data for the planned UniFFI adapter. Rust callers can borrow command input.
 
 pub mod board;
 pub mod error;
@@ -48,6 +47,29 @@ pub struct Kanban {
 pub enum ClaimTarget {
     Existing(String),
     New(String),
+}
+
+/// An update to an existing task. Notes and blocks require text.
+#[derive(Debug, Clone, Copy)]
+pub enum TaskCommand<'a> {
+    Note(&'a str),
+    Block(&'a str),
+    Unblock,
+    Done,
+    Reopen,
+}
+
+impl TaskCommand<'_> {
+    /// The operation written to the task log.
+    pub fn kind(self) -> TaskOpKind {
+        match self {
+            Self::Note(_) => TaskOpKind::Note,
+            Self::Block(_) => TaskOpKind::Block,
+            Self::Unblock => TaskOpKind::Unblock,
+            Self::Done => TaskOpKind::Done,
+            Self::Reopen => TaskOpKind::Reopen,
+        }
+    }
 }
 
 impl Kanban {
@@ -174,36 +196,32 @@ impl Kanban {
         })
     }
 
-    /// Shared by note / block / unblock / done / reopen.
+    /// Update an existing task. Returns its canonical ID.
     pub fn task_op(
         &self,
-        kind: TaskOpKind,
+        command: TaskCommand<'_>,
         task_id: &str,
-        text: Option<&str>,
         session_key: Option<&str>,
         by: &str,
         now_ms: u64,
     ) -> Result<String, BoardError> {
-        if matches!(
-            kind,
-            TaskOpKind::Create | TaskOpKind::Claim | TaskOpKind::Release
-        ) {
-            return Err(BoardError::Invalid(
-                "use create_task / claim / release".into(),
-            ));
-        }
-        if matches!(kind, TaskOpKind::Note | TaskOpKind::Block)
-            && text.map(|t| t.trim().is_empty()).unwrap_or(true)
-        {
-            return Err(BoardError::Invalid("text must not be empty".into()));
-        }
+        let text = match command {
+            TaskCommand::Note(text) | TaskCommand::Block(text) => {
+                let text = text.trim();
+                if text.is_empty() {
+                    return Err(BoardError::Invalid("text must not be empty".into()));
+                }
+                Some(text)
+            }
+            TaskCommand::Unblock | TaskCommand::Done | TaskCommand::Reopen => None,
+        };
         self.store().transact(|ledger| {
             let t = ledger
                 .get(task_id)
                 .ok_or_else(|| BoardError::NotFound(format!("task {task_id}")))?;
-            let mut op = TaskOp::new(kind, now_ms);
+            let mut op = TaskOp::new(command.kind(), now_ms);
             op.task = Some(t.id.clone());
-            op.text = text.map(|s| s.trim().to_string());
+            op.text = text.map(str::to_owned);
             op.session = session_key.map(str::to_string);
             op.by = Some(by.to_string());
             Ok((vec![op], t.id.clone()))
@@ -216,5 +234,56 @@ fn set_git(op: &mut TaskOp, g: Option<&GitInfo>) {
         op.repo_id = Some(g.repo_id.clone());
         op.worktree = Some(g.worktree.clone());
         op.branch = g.branch.clone();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::{json, Value};
+
+    #[test]
+    fn task_commands_keep_the_log_format() {
+        let dir = tempfile::tempdir().unwrap();
+        let board = Kanban::open(dir.path());
+        let id = board.create_task("test", "user", None, 1).unwrap();
+
+        for command in [TaskCommand::Note(" \n"), TaskCommand::Block(" \t")] {
+            let err = board.task_op(command, &id, None, "user", 2).unwrap_err();
+            assert!(
+                matches!(err, BoardError::Invalid(message) if message == "text must not be empty")
+            );
+        }
+
+        let commands = [
+            (TaskCommand::Note("  a note  "), "note", Some("a note")),
+            (TaskCommand::Block(" reason "), "block", Some("reason")),
+            (TaskCommand::Unblock, "unblock", None),
+            (TaskCommand::Done, "done", None),
+            (TaskCommand::Reopen, "reopen", None),
+        ];
+        let mut expected = Vec::new();
+        for (command, operation, text) in commands {
+            let written_id = board
+                .task_op(command, "kan-1", Some("codex:test"), "agent", 2)
+                .unwrap();
+            assert_eq!(written_id, id);
+            let mut line = json!({
+                "v": 1, "ts_ms": 2, "op": operation, "task": id,
+                "session": "codex:test", "by": "agent"
+            });
+            if let Some(text) = text {
+                line["text"] = json!(text);
+            }
+            expected.push(line);
+        }
+
+        let text = std::fs::read_to_string(board.store().path()).unwrap();
+        let updates: Vec<Value> = text
+            .lines()
+            .skip(1)
+            .map(|line| serde_json::from_str(line).unwrap())
+            .collect();
+        assert_eq!(updates, expected);
     }
 }

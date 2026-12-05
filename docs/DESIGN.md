@@ -481,7 +481,7 @@ kanban/                            # on the box: /workspace/agent-board/
 
 ### 7.3 Key types (🧪 implemented, shaped for UniFFI later)
 
-- Public types are **plain data**: `String`, `u64`, `bool`, `Option`, `Vec`, field-less enums. **No lifetimes, no `&mut self` on public methods**, so later UniFFI is just adding `#[derive(uniffi::Record)]` / `uniffi::Enum`.
+- Snapshots use owned data for the UniFFI adapter. The Rust `TaskCommand` borrows note text and block reasons. The persisted `TaskOp` owns its data.
 - Main records: `SessionView` (key, agent, cwd, repo, worktree, branch, state, half_done, title, intent, next_step, blocked_reason, resume_command, task_id, assignment, notifiable, …), `TaskView` (id, title, status, rollup, bindings, activity, sessions), `BoardSnapshot` (tasks, unassigned, bad-line counts), `BoardNotification` (deliberately not named `Notification`, to avoid clashing with Swift Foundation).
 - main entry point `Kanban`: `open(dir)`, `snapshot(now)`, `create_task`, `claim`, `release`, `task_op`. All `&self`.
 - Error type `BoardError`: `Io` / `NotFound` / `Invalid` / `Ambiguous`, strings only, so it maps cleanly onto a UniFFI error.
