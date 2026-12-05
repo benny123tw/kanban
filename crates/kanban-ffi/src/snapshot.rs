@@ -1,0 +1,309 @@
+use kanban_core::{board as core, session, task};
+
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct BoardSnapshot {
+    pub now_ms: u64,
+    pub tasks: Vec<TaskView>,
+    pub unassigned: Vec<SessionView>,
+    pub bad_event_lines: u64,
+    pub bad_task_lines: u64,
+}
+
+impl From<core::BoardSnapshot> for BoardSnapshot {
+    fn from(snapshot: core::BoardSnapshot) -> Self {
+        let core::BoardSnapshot {
+            now_ms,
+            tasks,
+            unassigned,
+            bad_event_lines,
+            bad_task_lines,
+        } = snapshot;
+        Self {
+            now_ms,
+            tasks: tasks.into_iter().map(TaskView::from).collect(),
+            unassigned: unassigned.into_iter().map(SessionView::from).collect(),
+            bad_event_lines,
+            bad_task_lines,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct TaskView {
+    pub id: String,
+    pub title: String,
+    pub status: TaskStatus,
+    pub rollup: TaskRollup,
+    pub blocked_reason: Option<String>,
+    pub created_ms: u64,
+    pub updated_ms: u64,
+    pub done_ms: Option<u64>,
+    pub bindings: Vec<Binding>,
+    pub activity: Vec<TaskNote>,
+    pub sessions: Vec<SessionView>,
+}
+
+impl From<core::TaskView> for TaskView {
+    fn from(view: core::TaskView) -> Self {
+        let core::TaskView {
+            id,
+            title,
+            status,
+            rollup,
+            blocked_reason,
+            created_ms,
+            updated_ms,
+            done_ms,
+            bindings,
+            activity,
+            sessions,
+        } = view;
+        Self {
+            id,
+            title,
+            status: status.into(),
+            rollup: rollup.into(),
+            blocked_reason,
+            created_ms,
+            updated_ms,
+            done_ms,
+            bindings: bindings.into_iter().map(Binding::from).collect(),
+            activity: activity.into_iter().map(TaskNote::from).collect(),
+            sessions: sessions.into_iter().map(SessionView::from).collect(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct SessionView {
+    pub key: String,
+    pub agent: String,
+    pub session_id: String,
+    pub cwd: String,
+    pub repo: Option<String>,
+    pub repo_id: Option<String>,
+    pub worktree: Option<String>,
+    pub branch: Option<String>,
+    pub state: SessionState,
+    pub ended: bool,
+    pub half_done: bool,
+    pub title: String,
+    pub intent: Option<String>,
+    pub next_step: Option<String>,
+    pub blocked_reason: Option<String>,
+    pub last_error: Option<String>,
+    pub started_ms: u64,
+    pub last_event_ms: u64,
+    pub resume_command: Option<String>,
+    pub task_id: Option<String>,
+    pub assignment: Assignment,
+    pub notifiable: bool,
+}
+
+impl From<core::SessionView> for SessionView {
+    fn from(view: core::SessionView) -> Self {
+        let core::SessionView {
+            key,
+            agent,
+            session_id,
+            cwd,
+            repo,
+            repo_id,
+            worktree,
+            branch,
+            state,
+            ended,
+            half_done,
+            title,
+            intent,
+            next_step,
+            blocked_reason,
+            last_error,
+            started_ms,
+            last_event_ms,
+            resume_command,
+            task_id,
+            assignment,
+            notifiable,
+        } = view;
+        Self {
+            key,
+            agent,
+            session_id,
+            cwd,
+            repo,
+            repo_id,
+            worktree,
+            branch,
+            state: state.into(),
+            ended,
+            half_done,
+            title,
+            intent,
+            next_step,
+            blocked_reason,
+            last_error,
+            started_ms,
+            last_event_ms,
+            resume_command,
+            task_id,
+            assignment: assignment.into(),
+            notifiable,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct Binding {
+    pub repo_id: String,
+    pub branch: String,
+    pub bound_ms: u64,
+}
+
+impl From<task::Binding> for Binding {
+    fn from(binding: task::Binding) -> Self {
+        let task::Binding {
+            repo_id,
+            branch,
+            bound_ms,
+        } = binding;
+        Self {
+            repo_id,
+            branch,
+            bound_ms,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct TaskNote {
+    pub ts_ms: u64,
+    pub op: TaskOpKind,
+    pub text: Option<String>,
+    pub session: Option<String>,
+}
+
+impl From<task::TaskNote> for TaskNote {
+    fn from(note: task::TaskNote) -> Self {
+        let task::TaskNote {
+            ts_ms,
+            op,
+            text,
+            session,
+        } = note;
+        Self {
+            ts_ms,
+            op: op.into(),
+            text,
+            session,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+pub enum SessionState {
+    Working,
+    NeedsInput,
+    Idle,
+    Completed,
+    Stale,
+}
+
+impl From<session::SessionState> for SessionState {
+    fn from(value: session::SessionState) -> Self {
+        use session::SessionState as CoreState;
+        match value {
+            CoreState::Working => Self::Working,
+            CoreState::NeedsInput => Self::NeedsInput,
+            CoreState::Idle => Self::Idle,
+            CoreState::Completed => Self::Completed,
+            CoreState::Stale => Self::Stale,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+pub enum Assignment {
+    Claimed,
+    Branch,
+    Unassigned,
+}
+
+impl From<core::Assignment> for Assignment {
+    fn from(value: core::Assignment) -> Self {
+        match value {
+            core::Assignment::Claimed => Self::Claimed,
+            core::Assignment::Branch => Self::Branch,
+            core::Assignment::Unassigned => Self::Unassigned,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+pub enum TaskStatus {
+    Open,
+    Blocked,
+    Done,
+}
+
+impl From<task::TaskStatus> for TaskStatus {
+    fn from(value: task::TaskStatus) -> Self {
+        match value {
+            task::TaskStatus::Open => Self::Open,
+            task::TaskStatus::Blocked => Self::Blocked,
+            task::TaskStatus::Done => Self::Done,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+pub enum TaskRollup {
+    NeedsYou,
+    Blocked,
+    Working,
+    Stale,
+    Idle,
+    Open,
+    Done,
+}
+
+impl From<core::TaskRollup> for TaskRollup {
+    fn from(value: core::TaskRollup) -> Self {
+        match value {
+            core::TaskRollup::NeedsYou => Self::NeedsYou,
+            core::TaskRollup::Blocked => Self::Blocked,
+            core::TaskRollup::Working => Self::Working,
+            core::TaskRollup::Stale => Self::Stale,
+            core::TaskRollup::Idle => Self::Idle,
+            core::TaskRollup::Open => Self::Open,
+            core::TaskRollup::Done => Self::Done,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+pub enum TaskOpKind {
+    Create,
+    Claim,
+    Release,
+    Note,
+    Block,
+    Unblock,
+    Done,
+    Reopen,
+}
+
+impl From<task::TaskOpKind> for TaskOpKind {
+    fn from(value: task::TaskOpKind) -> Self {
+        match value {
+            task::TaskOpKind::Create => Self::Create,
+            task::TaskOpKind::Claim => Self::Claim,
+            task::TaskOpKind::Release => Self::Release,
+            task::TaskOpKind::Note => Self::Note,
+            task::TaskOpKind::Block => Self::Block,
+            task::TaskOpKind::Unblock => Self::Unblock,
+            task::TaskOpKind::Done => Self::Done,
+            task::TaskOpKind::Reopen => Self::Reopen,
+        }
+    }
+}

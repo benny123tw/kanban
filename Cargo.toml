@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["crates/kanban-core", "crates/kanban-hook", "crates/kanban-cli"]
+members = ["crates/kanban-core", "crates/kanban-hook", "crates/kanban-cli", "crates/kanban-ffi"]
 
 [workspace.package]
 version = "0.1.0"
