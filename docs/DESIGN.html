@@ -61,7 +61,7 @@ First draft: 2026-12-02 (as &quot;AgentBoard&quot;). Revised 2026-12-03 (task la
 <li><strong>The code on the box is renamed:</strong> <code>/workspace/agent-board/</code> (Cargo workspace <code>kanban-core</code>, <code>kanban-hook</code>, <code>kanban-cli</code>; <code>m0/</code> kit). Anywhere below that says &quot;implemented&quot; refers to that code.</li>
 <li><strong>M0 ran on a real Mac (2026-12-03) and the findings are applied.</strong> Claude Code 2.1.335 and codex-cli 0.173.0 on macOS 26.5.1. The &quot;unverified&quot; markers that M0 settled are now ✅ <strong>M0</strong>, and the new §14 summarizes the results, what contradicted the first design, and what is still unverified. The five code changes: the agent session variables (§7.6), the needs_input transcript check (§5.3), <code>/clear</code> claim continuity (§5.5), sessions created by any event and Stop being non-final (§5.3), and <code>idle_prompt</code> no longer being relied on.</li>
 </ol>
-<nav class="toc" aria-label="Contents"><strong>Contents</strong><ol><li><a href="#s-0-how-to-read-this-document">0. How to read this document</a></li><li><a href="#s-1-product-vision-and-goals">1. Product vision and goals</a></li><li><a href="#s-2-architecture">2. Architecture</a></li><li><a href="#s-3-hook-events-as-documented-verified">3. Hook events as documented (verified)</a></li><li><a href="#s-4-hook-shim-design">4. Hook shim design</a></li><li><a href="#s-5-unified-events-session-state-machine-a">5. Unified events, session state machine, and the task layer</a></li><li><a href="#s-6-intent--next-step-fields-what-pitwall-">6. Intent / next-step fields (what Pitwall does not have)</a></li><li><a href="#s-7-rust-core-structure">7. Rust core structure</a></li><li><a href="#s-8-uniffi-interface-m2-not-in-the-code-ye">8. UniFFI interface (M2)</a></li><li><a href="#s-9-desktop-app-swiftui-shell-and-build-m2">9. Desktop app (SwiftUI shell) and build (M2–M3)</a></li><li><a href="#s-10-milestones-re-cut-2026-12-03-for-kanb">10. Milestones (re-cut 2026-12-03 for kanban)</a></li><li><a href="#s-11-risks">11. Risks</a></li><li><a href="#s-12-sources-read-on-2026-12-02-cursor--gr">12. Sources (read on 2026-12-02; Cursor / Grok are only for Appendix A)</a></li><li><a href="#s-13-decisions-resolved-by-benny-2026-12-0">13. Decisions (resolved by Benny, 2026-12-03)</a></li><li><a href="#s-14-m0-results-real-sessions-macos-2651-2">14. M0 results (real sessions, macOS 26.5.1, 2026-12-03)</a></li><li><a href="#s-appendix-a-out-of-scope-cursor-grok-buil">Appendix A: Out of scope (Cursor, Grok Build)</a></li></ol></nav><hr>
+<nav class="toc" aria-label="Contents"><strong>Contents</strong><ol><li><a href="#s-0-how-to-read-this-document">0. How to read this document</a></li><li><a href="#s-1-product-vision-and-goals">1. Product vision and goals</a></li><li><a href="#s-2-architecture">2. Architecture</a></li><li><a href="#s-3-hook-events-as-documented-verified">3. Hook events as documented (verified)</a></li><li><a href="#s-4-hook-shim-design">4. Hook shim design</a></li><li><a href="#s-5-unified-events-session-state-machine-a">5. Unified events, session state machine, and the task layer</a></li><li><a href="#s-6-intent--next-step-fields-what-pitwall-">6. Intent / next-step fields (what Pitwall does not have)</a></li><li><a href="#s-7-rust-core-structure">7. Rust core structure</a></li><li><a href="#s-8-uniffi-interface-m2-not-in-the-code-ye">8. UniFFI interface (M2; not in the code yet)</a></li><li><a href="#s-9-desktop-app-swiftui-shell-and-build-m2">9. Desktop app (SwiftUI shell) and build (M2–M3)</a></li><li><a href="#s-10-milestones-re-cut-2026-12-03-for-kanb">10. Milestones (re-cut 2026-12-03 for kanban)</a></li><li><a href="#s-11-risks">11. Risks</a></li><li><a href="#s-12-sources-read-on-2026-12-02-cursor--gr">12. Sources (read on 2026-12-02; Cursor / Grok are only for Appendix A)</a></li><li><a href="#s-13-decisions-resolved-by-benny-2026-12-0">13. Decisions (resolved by Benny, 2026-12-03)</a></li><li><a href="#s-14-m0-results-real-sessions-macos-2651-2">14. M0 results (real sessions, macOS 26.5.1, 2026-12-03)</a></li><li><a href="#s-appendix-a-out-of-scope-cursor-grok-buil">Appendix A: Out of scope (Cursor, Grok Build)</a></li></ol></nav><hr>
 <h2 id="s-1-product-vision-and-goals">1. Product vision and goals</h2>
 <p><strong>One sentence:</strong> agents record what they are doing and what they learned through the <code>kan</code> CLI; the kanban desktop app lets you open a task later and see exactly where things stand and how to pick it back up.</p>
 <ul>
@@ -433,22 +433,21 @@ pub fn half_done(s: &amp;Session) -&gt; bool { … }</code></pre>
     │   │   ├── git.rs             # GitResolver (real git / a test table)
     │   │   ├── paths.rs           # KANBAN_HOME, macOS / XDG defaults
     │   │   ├── error.rs           # BoardError and I/O error context
-    │   │   └── lib.rs             # Kanban entry point used by the CLI and adapter
+    │   │   └── lib.rs             # Kanban entry point (later maps to a UniFFI Object)
     │   └── tests/                 # state_machine.rs + fixtures/*.jsonl (synthetic)
     ├── kanban-hook/           # shim (bin: kanban-hook) + black-box tests
-    ├── kanban-cli/            # CLI (bin: kan) + end-to-end tests (real git worktree)
-    └── kanban-ffi/            # UniFFI adapter with typed snapshots</code></pre>
+    └── kanban-cli/            # CLI (bin: kan) + end-to-end tests (real git worktree)</code></pre>
 <ul>
-<li><code>kanban-ffi</code> builds an <code>rlib</code> for Rust tests, a <code>staticlib</code> for the app, and a <code>cdylib</code> for binding generation. The bindgen crate and <code>swift/</code> build are part of <a href="m2-plan.md#pr-sequence">M2 PR 2</a>.</li>
+<li>💡 There is no <code>uniffi-bindgen/</code>, <code>swift/</code>, or <code>Makefile</code> yet (add them in M2). The core crate-type is currently only <code>lib</code>; M2 will also enable <code>staticlib</code> and <code>cdylib</code>.</li>
 <li>💡 Git resolution lives in the core (the CLI and the app both use it), not in the shim (the shim must stay fast).</li>
 </ul>
-<h3 id="s-73-key-types--implemented-shaped-for-uni">7.3 Key types</h3>
+<h3 id="s-73-key-types--implemented-shaped-for-uni">7.3 Key types (🧪 implemented, shaped for UniFFI later)</h3>
 <ul>
 <li>Snapshots use owned data for the UniFFI adapter. The Rust <code>TaskCommand</code> borrows note text and block reasons. The persisted <code>TaskOp</code> owns its data.</li>
 <li>Main records: <code>SessionView</code> (key, agent, cwd, repo, worktree, branch, state, half_done, title, intent, next_step, blocked_reason, resume_command, task_id, assignment, notifiable, …), <code>TaskView</code> (id, title, status, rollup, bindings, activity, sessions), <code>BoardSnapshot</code> (tasks, unassigned, bad-line counts), <code>BoardNotification</code> (deliberately not named <code>Notification</code>, to avoid clashing with Swift Foundation).</li>
 <li>main entry point <code>Kanban</code>: <code>open(dir)</code>, <code>snapshot(now)</code>, <code>create_task</code>, <code>claim</code>, <code>release</code>, <code>task_op</code>. All <code>&amp;self</code>.</li>
 <li><code>BoardError::Io</code> carries the failed path and the original <code>std::io::Error</code>. The UniFFI adapter maps core errors to its own error type.</li>
-<li><code>Kanban::snapshot</code> creates a <code>CommandGitResolver</code> per read. The resolver's <code>RefCell</code> cache stays local to the call, so the UniFFI <code>Board</code> can be shared across threads.</li>
+<li>⚠️ <code>GitResolver</code> is a trait. <code>CommandGitResolver</code> caches with <code>RefCell</code> and is <strong>not <code>Sync</code></strong>; when UniFFI needs it in M2, switch to <code>Mutex</code>.</li>
 </ul>
 <h3 id="s-74-file-watching">7.4 File watching</h3>
 <ul>
@@ -485,21 +484,82 @@ pub fn half_done(s: &amp;Session) -&gt; bool { … }</code></pre>
 <div class="table-scroll"><table><thead><tr><th>Command</th><th>JSON on success</th></tr></thead><tbody><tr><td><code>kan list --json [--all]</code></td><td><code>{ok, now_ms, tasks: [TaskView], unassigned: [SessionView], notifications: [BoardNotification], bad_event_lines, bad_task_lines}</code>. Include completed tasks with <code>--all</code>.</td></tr><tr><td><code>kan show &lt;task&gt; --json</code></td><td><code>{ok, task: TaskView}</code></td></tr><tr><td><code>kan whoami --json</code></td><td><code>{ok, session, via, task, in_log, assignment}</code>. The <code>session</code> is a session key, <code>via</code> is <code>--session</code>, <code>KANBAN_SESSION</code>, or <code>cwd</code>, and <code>in_log</code> is a boolean. The <code>task</code> ID and <code>assignment</code> can be <code>null</code>.</td></tr><tr><td><code>kan new &lt;title&gt; --json</code></td><td><code>{ok, task, title}</code></td></tr><tr><td><code>kan claim &lt;task&gt; --json</code> or <code>kan claim --new &lt;title&gt; --json</code></td><td><code>{ok, task, session, branch}</code>. The <code>branch</code> can be <code>null</code>.</td></tr><tr><td><code>kan release --json</code></td><td><code>{ok, session}</code></td></tr><tr><td><code>kan note / block / unblock / done --json</code></td><td><code>{ok, op, task, session}</code>. The <code>session</code> can be <code>null</code> when targeting a task directly with <code>--task</code>.</td></tr><tr><td><code>kan reopen &lt;task&gt; --json</code></td><td><code>{ok, task}</code></td></tr></tbody></table></div>
 <p><code>TaskView</code> fields: <code>id</code>, <code>title</code>, <code>status</code>, <code>rollup</code>, <code>blocked_reason</code>, <code>created_ms</code>, <code>updated_ms</code>, <code>done_ms</code>, <code>bindings[{repo_id, branch, bound_ms}]</code>, <code>activity[{op, session, text, ts_ms}]</code>, <code>sessions[SessionView]</code>.
 <code>SessionView</code> fields: <code>key</code>, <code>agent</code>, <code>session_id</code>, <code>cwd</code>, <code>repo</code>, <code>repo_id</code>, <code>worktree</code>, <code>branch</code>, <code>state</code>, <code>ended</code>, <code>half_done</code>, <code>title</code>, <code>intent</code>, <code>next_step</code>, <code>blocked_reason</code>, <code>last_error</code>, <code>started_ms</code>, <code>last_event_ms</code>, <code>resume_command</code>, <code>task_id</code>, <code>assignment</code>, <code>notifiable</code>.</p>
-<p>The UniFFI adapter maps the same core snapshot that <code>kan list --json</code> uses into owned records.</p>
+<p>The planned UniFFI layer will expose the same core records that <code>kan list --json</code> and <code>kan show --json</code> serialize.</p>
 <hr>
-<h2 id="s-8-uniffi-interface-m2-not-in-the-code-ye">8. UniFFI interface (M2)</h2>
+<h2 id="s-8-uniffi-interface-m2-not-in-the-code-ye">8. UniFFI interface (M2; not in the code yet)</h2>
 <h3 id="s-81-choice">8.1 Choice</h3>
 <div class="table-scroll"><table><thead><tr><th>Option</th><th>Pros</th><th>Cons</th></tr></thead><tbody><tr><td><strong>A. Pass everything as JSON strings</strong> (TokenBar’s approach, source: <a href="https://hackmd.io/@Nyanako0129/tokenbar-rust-swift-ffi-en">the hackmd post</a>; they measured ~1.6ms for a ~90KB JSON round trip)</td><td>Simplest, no type plumbing, schema drift is less painful</td><td>Swift has to hand-write <code>Codable</code>; not type-safe</td></tr><tr><td><strong>B. Typed records + enums (recommended)</strong></td><td>UniFFI generates Swift structs / enums; less glue</td><td>You have to learn UniFFI’s type rules (no <code>&amp;mut self</code>, objects must be <code>Send + Sync</code>, ✅ official docs)</td></tr></tbody></table></div>
-<p>The adapter uses typed records and enums. Use <code>kan list --json</code> to inspect the core projection from the terminal.</p>
-<h3 id="s-82-rust-side-proc-macro--api-from-the-of">8.2 Rust side</h3>
-<p><a href="../crates/kanban-ffi/src/lib.rs"><code>kanban-ffi</code></a> declares the interface with UniFFI 0.33 proc macros. <code>Board</code> wraps <code>kanban_core::Kanban</code> and exports three operations.</p>
+<p>💡 <strong>Prefer B, fall back to A if we get stuck.</strong> Both can exist: <code>snapshot()</code> returns typed records, <code>snapshot_json()</code> is for debugging. 🧪 Option A’s JSON already exists: it is the output of <code>kan list --json</code> (the same serde types).</p>
+<h3 id="s-82-rust-side-proc-macro--api-from-the-of">8.2 Rust side (proc-macro, ✅ API from the official UniFFI docs; ⚠️ details should be checked against 0.33)</h3>
+<p>M1 types are already shaped for this (§7.3). M2 only has to add derives and a thin wrapper:</p>
+<pre><code class="language-rust">// crates/kanban-core/src/ffi.rs (M2)
+uniffi::setup_scaffolding!();
+
+// SessionState, TaskStatus, TaskRollup, Assignment, NotificationKind → #[derive(uniffi::Enum)]
+// SessionView, TaskView, Binding, TaskNote, BoardSnapshot, BoardNotification → #[derive(uniffi::Record)]
+
+/// Implemented on the Swift side; Rust calls it from a background thread
+#[uniffi::export(with_foreign)]       // ✅ official: let a foreign language implement the trait
+pub trait BoardObserver: Send + Sync {
+    fn on_change(&amp;self, snapshot: BoardSnapshot);
+    fn on_notification(&amp;self, n: BoardNotification);   // only when a notification newly appears; unassigned sessions never appear
+}
+
+#[derive(uniffi::Object)]
+pub struct Board { inner: std::sync::Mutex&lt;kanban_core::Kanban&gt; }
+
+#[uniffi::export]
+impl Board {
+    #[uniffi::constructor]
+    pub fn new(data_dir: String) -&gt; std::sync::Arc&lt;Self&gt; { /* Kanban::open */ }
+
+    pub fn start(&amp;self, observer: std::sync::Arc&lt;dyn BoardObserver&gt;) { /* tailer + notify + 20s tick */ }
+    pub fn snapshot(&amp;self) -&gt; BoardSnapshot { /* ... */ }
+    pub fn snapshot_json(&amp;self) -&gt; String { /* debugging */ }
+
+    pub fn create_task(&amp;self, title: String) -&gt; Result&lt;String, BoardError&gt; { /* ... */ }
+    pub fn set_task_status(&amp;self, task_id: String, op: TaskOpKind) -&gt; Result&lt;(), BoardError&gt; { /* done / reopen / unblock */ }
+    pub fn add_note(&amp;self, task_id: String, text: String) -&gt; Result&lt;(), BoardError&gt; { /* ... */ }
+    pub fn assign_session(&amp;self, session_key: String, task_id: Option&lt;String&gt;) -&gt; Result&lt;(), BoardError&gt; { /* claim / release */ }
+}</code></pre>
 <ul>
-<li><code>new(data_dir: Option&lt;String&gt;)</code> configures the data directory. Omitting it uses <code>KANBAN_HOME</code> or the platform default.</li>
-<li><code>data_dir()</code> returns the configured path for display.</li>
-<li><code>snapshot() -&gt; Result&lt;BoardSnapshot, BoardError&gt;</code> reads on demand and includes tasks, sessions, and both bad-line counts. I/O errors carry the failed path and its error message.</li>
+<li>Note: every method is <code>&amp;self</code> (✅ UniFFI does not allow <code>&amp;mut self</code>). Internally use <code>Mutex</code> / <code>RwLock</code>.</li>
+<li>Callbacks run on a Rust background thread; Swift must hop back to the main thread (below).</li>
+<li>💡 <code>assign_session</code> lets you drag an unassigned session onto a task in the UI (writes a <code>claim</code> with <code>by:&quot;user&quot;</code>).</li>
 </ul>
-<h3 id="s-83-swift-side-sketch">8.3 Swift integration</h3>
-<p>Run synchronous snapshot reads off the main actor. The <a href="m2-plan.md#uniffi-interface">M2 plan</a> describes the generated bindings, actions, and live observer contract. <a href="m2-plan.md#pr-sequence">PR 2</a> verifies the Swift import and packaging.</p>
+<h3 id="s-83-swift-side-sketch">8.3 Swift-side sketch</h3>
+<pre><code class="language-swift">import KanbanCore          // UniFFI-generated Swift + XCFramework
+
+@Observable @MainActor
+final class BoardModel {
+    var snapshot: BoardSnapshot?
+    private let board = Board(dataDir: appSupportPath())
+    private var bridge: Bridge?
+
+    func start() {
+        let b = Bridge(self); bridge = b
+        board.start(observer: b)
+        snapshot = board.snapshot()
+    }
+    func markDone(_ id: String) { try? board.setTaskStatus(taskId: id, op: .done) }
+}
+
+// Rust background threads call methods on this class
+final class Bridge: BoardObserver, @unchecked Sendable {
+    weak var model: BoardModel?
+    init(_ m: BoardModel) { model = m }
+
+    func onChange(snapshot: BoardSnapshot) {
+        Task { @MainActor in self.model?.snapshot = snapshot }
+    }
+    func onNotification(n: BoardNotification) {
+        Notifier.shared.post(title: n.title, body: n.body, id: n.id)
+    }
+}
+extension TaskView: Identifiable {}</code></pre>
+<ul>
+<li>⚠️ UniFFI-generated Swift argument labels and names (<code>onChange(snapshot:)</code>, <code>setTaskStatus(taskId:op:)</code>) are inferred from convention; treat the generated output as authoritative.</li>
+</ul>
 <hr>
 <h2 id="s-9-desktop-app-swiftui-shell-and-build-m2">9. Desktop app (SwiftUI shell) and build (M2–M3)</h2>
 <h3 id="s-90-what-the-desktop-app-must-show-requir">9.0 What the desktop app must show (required)</h3>
@@ -554,7 +614,7 @@ App:   swift build -c release  →  Scripts/bundle-app.sh (into a .app, Info.pli
 <p>✅ <strong>Decision (Benny, 2026-12-03): you are on macOS 26.5.1</strong>, and this is a single-user app. So the deployment target may simply be <strong>macOS 26</strong>: no back-deployment code paths. 💡 I would still avoid 26-only APIs unless they buy something real, so an older Mac stays possible. <code>MenuBarExtra</code> needs macOS 13 and <code>@Observable</code> needs macOS 14 (⚠️ from memory); both are satisfied. Pitwall requires macOS 26 as well (✅ <code>Package.swift</code>).</p>
 <hr>
 <h2 id="s-10-milestones-re-cut-2026-12-03-for-kanb">10. Milestones (re-cut 2026-12-03 for kanban)</h2>
-<div class="table-scroll"><table><thead><tr><th>Milestone</th><th>Scope</th><th>Status</th></tr></thead><tbody><tr><td><strong>M0 hook validation on your Mac</strong></td><td>Use the shell shim on your Mac with real Claude Code and Codex sessions and follow <code>m0/README.md</code></td><td>✅ <strong>Done 2026-12-03</strong> (Claude Code 2.1.335, codex-cli 0.173.0, macOS 26.5.1); results in §14. <strong>Still open:</strong> whether the Claude and Codex <strong>desktop apps</strong> read the same hook config and fire the same events (§13, decision 6)</td></tr><tr><td><strong>M1 core + CLI</strong></td><td>Rust shim, schema / reader / fold, task layer, assignment, notification rules, <code>kan</code> CLI (list / show / new / claim / note / block / unblock / done / reopen / whoami / release, <code>--json</code>), tests on synthetic fixtures; the rename to kanban / <code>kan</code> / <code>KAN-n</code></td><td><strong>Done on the box</strong> (🧪 tested with synthetic data). Remaining: adjust from M0 results, build and try on macOS, <code>doctor</code>, log rotation</td></tr><tr><td><strong>M2 UniFFI + desktop app</strong></td><td>UniFFI bindings, <code>notify</code> / FSEvents watching, SwiftUI menu bar + window with the five required views (§9.0: board, per-task timeline, needs you, unassigned, resume-context), <code>on_notification</code>, ad-hoc-signed <code>.app</code></td><td>Read-only Rust adapter implemented. Next is the Swift build and signed bundle. See the <a href="m2-plan.md#pr-sequence">M2 PR sequence</a>.</td></tr><tr><td><strong>M3 polish</strong></td><td>Core timeline projection with stored state transitions, drag-to-assign, manual intent / next-step edits (as ops in <code>tasks.jsonl</code>), settings page with health, <code>kan doctor</code>, log rotation</td><td>Not started</td></tr><tr><td><strong>M4 extras</strong></td><td>Optional auto-summary (opt-in), Backlog.md reading (if still needed)</td><td>Not started</td></tr><tr><td><strong>M5 read-only Jira / Gitea mapping</strong></td><td>Tasks get an external key (e.g. <code>PROJ-123</code>, <code>gitea:org/repo#45</code>); periodically pull title, status and assignee read-only onto the card; <strong>no write-back</strong>; suggest a mapping when a branch name contains an issue key; <code>claim &lt;external key&gt;</code> may then auto-create the task (§13, decision 2)</td><td>Not started. Both are self-hosted and you can create API tokens freely (§13, decision 7), so access is not a blocker; ⚠️ the APIs themselves have not been researched</td></tr></tbody></table></div>
+<div class="table-scroll"><table><thead><tr><th>Milestone</th><th>Scope</th><th>Status</th></tr></thead><tbody><tr><td><strong>M0 hook validation on your Mac</strong></td><td>Use the shell shim on your Mac with real Claude Code and Codex sessions and follow <code>m0/README.md</code></td><td>✅ <strong>Done 2026-12-03</strong> (Claude Code 2.1.335, codex-cli 0.173.0, macOS 26.5.1); results in §14. <strong>Still open:</strong> whether the Claude and Codex <strong>desktop apps</strong> read the same hook config and fire the same events (§13, decision 6)</td></tr><tr><td><strong>M1 core + CLI</strong></td><td>Rust shim, schema / reader / fold, task layer, assignment, notification rules, <code>kan</code> CLI (list / show / new / claim / note / block / unblock / done / reopen / whoami / release, <code>--json</code>), tests on synthetic fixtures; the rename to kanban / <code>kan</code> / <code>KAN-n</code></td><td><strong>Done on the box</strong> (🧪 tested with synthetic data). Remaining: adjust from M0 results, build and try on macOS, <code>doctor</code>, log rotation</td></tr><tr><td><strong>M2 UniFFI + desktop app</strong></td><td>UniFFI bindings, <code>notify</code> / FSEvents watching, SwiftUI menu bar + window with the five required views (§9.0: board, per-task timeline, needs you, unassigned, resume-context), <code>on_notification</code>, ad-hoc-signed <code>.app</code></td><td>Not started; 💡 several weekends (Swift is the biggest uncertainty). 💡 Suggested order: board + needs-you first, then resume view, then timeline</td></tr><tr><td><strong>M3 polish</strong></td><td>Core timeline projection with stored state transitions, drag-to-assign, manual intent / next-step edits (as ops in <code>tasks.jsonl</code>), settings page with health, <code>kan doctor</code>, log rotation</td><td>Not started</td></tr><tr><td><strong>M4 extras</strong></td><td>Optional auto-summary (opt-in), Backlog.md reading (if still needed)</td><td>Not started</td></tr><tr><td><strong>M5 read-only Jira / Gitea mapping</strong></td><td>Tasks get an external key (e.g. <code>PROJ-123</code>, <code>gitea:org/repo#45</code>); periodically pull title, status and assignee read-only onto the card; <strong>no write-back</strong>; suggest a mapping when a branch name contains an issue key; <code>claim &lt;external key&gt;</code> may then auto-create the task (§13, decision 2)</td><td>Not started. Both are self-hosted and you can create API tokens freely (§13, decision 7), so access is not a blocker; ⚠️ the APIs themselves have not been researched</td></tr></tbody></table></div>
 <p>💡 Suggested first weekend: Saturday morning, run M0 (including the desktop apps); afternoon, <code>cargo build --release</code> on the Mac, switch to the Rust shim and walk through the CLI yourself; Sunday, start M2.</p>
 <hr>
 <h2 id="s-11-risks">11. Risks</h2>
