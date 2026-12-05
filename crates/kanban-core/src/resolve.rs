@@ -66,31 +66,28 @@ impl SessionEnv {
 }
 
 #[derive(Debug, Clone, PartialEq)]
-pub struct ResolvedSession<'a> {
+pub struct ResolvedSession {
     pub key: String,
     pub via: ResolvedVia,
-    /// The session in the board snapshot, if the hook has recorded it.
-    pub view: Option<&'a SessionView>,
+    /// Whether this session appears in the log (it may not, if the hook is not installed yet)
+    pub view: Option<SessionView>,
 }
 
-fn lookup<'a>(
-    snap: &'a BoardSnapshot,
-    needle: &str,
-) -> Result<Option<&'a SessionView>, BoardError> {
+fn lookup(snap: &BoardSnapshot, needle: &str) -> Result<Option<SessionView>, BoardError> {
     let needle = needle.trim();
     if let Some(v) = snap
         .all_sessions()
         .find(|s| s.key == needle || s.session_id == needle)
     {
-        return Ok(Some(v));
+        return Ok(Some(v.clone()));
     }
     let hits: Vec<&SessionView> = snap
         .all_sessions()
         .filter(|s| s.session_id.starts_with(needle) || s.key.starts_with(needle))
         .collect();
-    match hits.as_slice() {
-        [] => Ok(None),
-        [hit] => Ok(Some(*hit)),
+    match hits.len() {
+        0 => Ok(None),
+        1 => Ok(Some(hits[0].clone())),
         _ => Err(BoardError::Ambiguous {
             message: format!("'{needle}' matches multiple sessions; give the full id:"),
             candidates: hits.iter().map(|s| describe(s)).collect(),
@@ -98,11 +95,11 @@ fn lookup<'a>(
     }
 }
 
-fn explicit<'a>(
-    snap: &'a BoardSnapshot,
+fn explicit(
+    snap: &BoardSnapshot,
     raw: &str,
     via: ResolvedVia,
-) -> Result<ResolvedSession<'a>, BoardError> {
+) -> Result<ResolvedSession, BoardError> {
     if let Some(v) = lookup(snap, raw)? {
         return Ok(ResolvedSession {
             key: v.key.clone(),
@@ -136,11 +133,11 @@ pub fn describe(s: &SessionView) -> String {
 /// Resolve from the agent's own session variable(s). Normally exactly one is set. If both are, one agent was started
 /// from inside the other's shell and inherited its variable, so either could be "me": the parent may be the one in
 /// the log, or the more recently active, while the command really runs in the child. Refuse to guess.
-fn from_agent_env<'a>(
-    snap: &'a BoardSnapshot,
+fn from_agent_env(
+    snap: &BoardSnapshot,
     env: &SessionEnv,
-) -> Result<Option<ResolvedSession<'a>>, BoardError> {
-    let mut cands = Vec::new();
+) -> Result<Option<ResolvedSession>, BoardError> {
+    let mut cands: Vec<ResolvedSession> = Vec::new();
     for (agent, id, via) in [
         (
             "claude",
@@ -157,7 +154,7 @@ fn from_agent_env<'a>(
             continue;
         };
         let key = crate::schema::session_key(agent, id);
-        let view = snap.all_sessions().find(|s| s.key == key);
+        let view = snap.all_sessions().find(|s| s.key == key).cloned();
         cands.push(ResolvedSession { key, via, view });
     }
     match cands.len() {
@@ -168,18 +165,18 @@ fn from_agent_env<'a>(
                 "both {CLAUDE_SESSION_ENV} and {CODEX_SESSION_ENV} are set (one agent runs inside the other's shell); \
                  pass --session or set {SESSION_ENV}:"
             ),
-            candidates: cands.into_iter().map(|c| c.key).collect(),
+            candidates: cands.iter().map(|c| c.key.clone()).collect(),
         }),
     }
 }
 
-pub fn resolve_session<'a>(
-    snap: &'a BoardSnapshot,
+pub fn resolve_session(
+    snap: &BoardSnapshot,
     flag: Option<&str>,
     env: &SessionEnv,
     cwd: &str,
     git: &dyn GitResolver,
-) -> Result<ResolvedSession<'a>, BoardError> {
+) -> Result<ResolvedSession, BoardError> {
     if let Some(f) = flag.filter(|f| !f.trim().is_empty()) {
         return explicit(snap, f, ResolvedVia::Flag);
     }
@@ -224,7 +221,7 @@ pub fn resolve_session<'a>(
         return Ok(ResolvedSession {
             key: s.key.clone(),
             via: ResolvedVia::Cwd,
-            view: Some(s),
+            view: Some(s.clone()),
         });
     }
     if live.is_empty() {

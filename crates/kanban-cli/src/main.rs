@@ -2,11 +2,12 @@
 //!
 //! For agents: claim / note / block / unblock / done / release / whoami
 //! For humans: list / show / new / reopen (and note / block / done with `--task`)
-//! Every command accepts `--json`. Data dir: `KANBAN_HOME` or the platform default.
+//! Task and session commands accept `--json`.
+//! Set `KANBAN_HOME` to override the default data directory.
 
 mod cli;
 
-use clap::Parser;
+use clap::{error::ErrorKind, CommandFactory, Parser};
 use cli::{Cli, Command};
 use kanban_core::resolve::{resolve_session, ResolvedSession, SessionEnv};
 use kanban_core::{
@@ -18,6 +19,14 @@ use std::process::ExitCode;
 
 fn main() -> ExitCode {
     let cli = Cli::parse();
+    if cli.all && !matches!(cli.command, None | Some(Command::List { .. })) {
+        Cli::command()
+            .error(
+                ErrorKind::ArgumentConflict,
+                "--all and -a can only be used when listing tasks",
+            )
+            .exit();
+    }
     let json = cli.json;
     match run(cli) {
         Ok(()) => ExitCode::SUCCESS,
@@ -51,7 +60,7 @@ impl Ctx {
         )
     }
 
-    fn resolve<'a>(&self, snap: &'a BoardSnapshot) -> Result<ResolvedSession<'a>, BoardError> {
+    fn resolve(&self, snap: &BoardSnapshot) -> Result<ResolvedSession, BoardError> {
         resolve_session(
             snap,
             self.session.as_deref(),
@@ -69,21 +78,7 @@ impl Ctx {
 }
 
 fn run(cli: Cli) -> Result<(), BoardError> {
-    let command = match (cli.version, cli.command) {
-        (true, Some(_)) => {
-            return Err(BoardError::Invalid(
-                "--version and -V cannot be combined with a subcommand".into(),
-            ));
-        }
-        (true, None) => Command::Version,
-        (false, Some(command)) => command,
-        (false, None) => Command::List { all: false },
-    };
-    if cli.all && !matches!(command, Command::List { .. }) {
-        return Err(BoardError::Invalid(
-            "--all and -a can only be used when listing tasks".into(),
-        ));
-    }
+    let command = cli.command.unwrap_or(Command::List { all: false });
     let ctx = Ctx {
         board: Kanban::open_default(),
         git: CommandGitResolver::new(),
@@ -97,12 +92,7 @@ fn run(cli: Cli) -> Result<(), BoardError> {
     };
     match command {
         Command::Version => {
-            let version = env!("CARGO_PKG_VERSION");
-            if ctx.json {
-                println!("{}", json!({"ok": true, "version": version}));
-            } else {
-                println!("kan {version}");
-            }
+            print!("{}", Cli::command().render_version());
             Ok(())
         }
         Command::List { all } => cmd_list(&ctx, cli.all || all),
@@ -346,6 +336,7 @@ fn cmd_claim(ctx: &Ctx, target: ClaimTarget) -> Result<(), BoardError> {
     // Bind the branch: prefer the session's own worktree, otherwise the CLI cwd
     let git = who
         .view
+        .as_ref()
         .and_then(|v| v.worktree.as_deref())
         .and_then(|w| ctx.git.resolve(w))
         .or_else(|| ctx.git.resolve(&ctx.cwd));
@@ -383,7 +374,7 @@ fn cmd_release(ctx: &Ctx) -> Result<(), BoardError> {
 
 fn cmd_task_op(ctx: &Ctx, kind: TaskOpKind, text: Option<&str>) -> Result<(), BoardError> {
     let snap = ctx.snapshot()?;
-    let (task_id, session_key, by) = match ctx.task.as_deref() {
+    let (task_id, session_key, by) = match &ctx.task {
         Some(task_id) => {
             // Issued from a human terminal; record the session if one can be resolved
             let session_key = ctx.resolve(&snap).ok().map(|who| who.key);
@@ -392,11 +383,11 @@ fn cmd_task_op(ctx: &Ctx, kind: TaskOpKind, text: Option<&str>) -> Result<(), Bo
             } else {
                 "user"
             };
-            (task_id, session_key, by)
+            (task_id.clone(), session_key, by)
         }
         None => {
             let who = ctx.resolve(&snap)?;
-            let task_id = who.view.and_then(|v| v.task_id.as_deref()).ok_or_else(|| {
+            let task_id = who.view.and_then(|v| v.task_id).ok_or_else(|| {
                 BoardError::NotFound(format!(
                     "{} has no task yet; run kan claim <task> or claim --new \"title\" first",
                     who.key
@@ -407,7 +398,7 @@ fn cmd_task_op(ctx: &Ctx, kind: TaskOpKind, text: Option<&str>) -> Result<(), Bo
     };
     let id = ctx
         .board
-        .task_op(kind, task_id, text, session_key.as_deref(), by, ctx.now)?;
+        .task_op(kind, &task_id, text, session_key.as_deref(), by, ctx.now)?;
     let verb = match kind {
         TaskOpKind::Note => "noted",
         TaskOpKind::Block => "marked blocked",

@@ -3,11 +3,12 @@ use clap::{Parser, Subcommand};
 #[derive(Parser)]
 #[command(
     name = "kan",
+    version,
     about = "An agent-first kanban board",
     after_help = "Run kan without a command to list tasks. Set KANBAN_HOME to override the data directory."
 )]
 pub(crate) struct Cli {
-    /// Output JSON for agents to parse
+    /// Output JSON for task and session commands
     #[arg(long, global = true, overrides_with = "json")]
     pub json: bool,
 
@@ -30,10 +31,6 @@ pub(crate) struct Cli {
     /// Include completed tasks and unassigned session details when listing tasks
     #[arg(short, long)]
     pub all: bool,
-
-    /// Show the CLI version (top-level option)
-    #[arg(short = 'V', long)]
-    pub version: bool,
 
     #[command(subcommand)]
     pub command: Option<Command>,

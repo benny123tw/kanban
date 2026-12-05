@@ -52,6 +52,7 @@ Config snippets are in DESIGN §4.4 (Claude) and §4.5 (Codex — remember to tr
 
 Run `kan` without a command to list tasks. Use `kan --help` for all commands or
 `kan <command> --help` for the options of a specific command.
+Task and session commands accept `--json`. Help and version print plain text.
 
 ```
 kan list [--all]            tasks and their sessions (unassigned collapsed; --all expands)

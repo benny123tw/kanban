@@ -500,7 +500,7 @@ fn subcommand_help_shows_its_usage() {
 #[test]
 fn help_explains_session_resolution_order() {
     let env = setup();
-    for args in [&["--help"][..], &["note", "--help"]] {
+    for args in [&["--help"][..], &["note", "--help"], &["--json", "--help"]] {
         let (code, out, err) = ab(&env, &env.repo, args, &[]);
         assert_eq!(code, 0, "{err}");
         let help = out.split_whitespace().collect::<Vec<_>>().join(" ");
@@ -549,33 +549,40 @@ fn version_uses_the_cargo_package_version() {
             .output()
             .unwrap();
         assert!(output.status.success(), "{output:?}");
+        assert!(output.stderr.is_empty(), "{output:?}");
         output.stdout
     };
 
     let version = env!("CARGO_PKG_VERSION");
     let expected = format!("kan {version}\n");
-    for flag in ["--version", "-V"] {
-        assert_eq!(run(&[flag]), expected.as_bytes());
-    }
     for args in [
-        ["--version", "--json"],
-        ["--json", "-V"],
-        ["version", "--json"],
+        &["--version"][..],
+        &["-V"],
+        &["version"],
+        &["--version", "--json"],
+        &["--json", "-V"],
+        &["version", "--json"],
     ] {
-        let json: Value = serde_json::from_slice(&run(&args)).unwrap();
-        assert_eq!(json, json!({"ok": true, "version": version}));
+        assert_eq!(run(args), expected.as_bytes());
     }
     assert!(!data_dir.exists());
 }
 
 #[test]
-fn version_flags_after_commands_fail_before_writing() {
+fn version_flags_do_not_dispatch_subcommands() {
     let env = setup();
     ab_json(&env, &env.repo, &["new", "manual task"]);
     let task_log = env.home.join("tasks.jsonl");
     let before = std::fs::read(&task_log).unwrap();
+    let expected = format!("kan {}\n", env!("CARGO_PKG_VERSION"));
 
     for flag in ["--version", "-V"] {
+        let args = [flag, "done", "--task", "KAN-1"];
+        let (code, out, err) = ab(&env, &env.repo, &args, &[]);
+        assert_eq!(code, 0, "{args:?}: {out}{err}");
+        assert_eq!(out, expected, "{args:?}");
+        assert!(err.is_empty(), "{err}");
+
         for args in [
             &["list", flag][..],
             &["show", "KAN-1", flag],
@@ -604,29 +611,25 @@ fn version_flags_after_commands_fail_before_writing() {
 }
 
 #[test]
-fn list_and_version_flags_reject_incompatible_commands() {
+fn list_flags_report_usage_errors_for_other_commands() {
     let env = setup();
     ab_json(&env, &env.repo, &["new", "manual task"]);
     let task_log = env.home.join("tasks.jsonl");
     let before = std::fs::read(&task_log).unwrap();
 
-    for flag in ["-V", "--version"] {
-        let args = [flag, "done", "--task", "KAN-1"];
-        let (code, out, err) = ab(&env, &env.repo, &args, &[]);
-        assert_eq!(code, 1, "{args:?}: {out}{err}");
-        assert!(out.is_empty(), "{out}");
-        assert!(
-            err.contains("cannot be combined with a subcommand"),
-            "{err}"
-        );
-    }
     for flag in ["-a", "--all"] {
-        let v = ab_json(&env, &env.repo, &[flag, "whoami"]);
-        assert_eq!(v["ok"], false);
-        assert_eq!(
-            v["error"],
-            "invalid input: --all and -a can only be used when listing tasks"
-        );
+        for args in [
+            &[flag, "whoami"][..],
+            &[flag, "whoami", "--json"],
+            &["whoami", flag],
+            &["whoami", flag, "--json"],
+            &[flag, "done", "--task", "KAN-1", "--json"],
+        ] {
+            let (code, out, err) = ab(&env, &env.repo, args, &[]);
+            assert_eq!(code, 2, "{args:?}: {out}{err}");
+            assert!(out.is_empty(), "{out}");
+            assert!(err.contains(flag) && err.contains("Usage:"), "{err}");
+        }
     }
     assert_eq!(std::fs::read(&task_log).unwrap(), before);
 }
