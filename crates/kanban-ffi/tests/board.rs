@@ -1,0 +1,147 @@
+use std::fs;
+
+use kanban_core::{paths, Kanban};
+use kanban_ffi::{
+    Assignment, Board, BoardError, BoardSnapshot, SessionState, TaskOpKind, TaskRollup, TaskStatus,
+    UniFfiTag,
+};
+use uniffi::{Lift, Lower};
+
+#[path = "../../kanban-core/tests/fixtures/mixed_board.rs"]
+mod mixed_board;
+
+#[test]
+fn board_can_be_shared_between_threads() {
+    fn assert_send_sync<T: Send + Sync>() {}
+    assert_send_sync::<Board>();
+}
+
+#[test]
+fn omitted_or_empty_directory_uses_the_core_default() {
+    for input in [None, Some(String::new())] {
+        assert_eq!(
+            Board::new(input).unwrap().data_dir(),
+            paths::data_dir().to_string_lossy()
+        );
+    }
+}
+
+#[test]
+fn explicit_directory_must_be_absolute() {
+    for path in ["fixtures", "./fixtures", "~/kanban-fixture"] {
+        let Err(error) = Board::new(Some(path.into())) else {
+            panic!("expected {path:?} to be rejected");
+        };
+        assert_eq!(
+            error,
+            BoardError::Invalid {
+                message: format!("data directory must be an absolute path: {path}"),
+            }
+        );
+    }
+}
+
+#[test]
+fn missing_directory_has_an_empty_snapshot_and_is_not_created() {
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path().join("missing");
+    let board = Board::new(Some(dir.to_str().unwrap().into())).unwrap();
+
+    let snapshot = board.snapshot().unwrap();
+    assert!(snapshot.tasks.is_empty());
+    assert!(snapshot.unassigned.is_empty());
+    assert_eq!(snapshot.bad_event_lines, 0);
+    assert_eq!(snapshot.bad_task_lines, 0);
+    assert!(!dir.exists());
+}
+
+#[test]
+fn snapshot_preserves_the_core_board_projection() {
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path().to_str().unwrap();
+    let board = Board::new(Some(dir.into())).unwrap();
+    assert_eq!(board.data_dir(), dir);
+
+    assert!(board.snapshot().unwrap().tasks.is_empty());
+
+    mixed_board::write(tmp.path());
+
+    let snapshot = board.snapshot().unwrap();
+    let core = Kanban::open(dir).snapshot(snapshot.now_ms).unwrap();
+    assert_eq!(snapshot, core.into());
+
+    let mut bytes = Vec::new();
+    <BoardSnapshot as Lower<UniFfiTag>>::write(snapshot.clone(), &mut bytes);
+    let mut input = bytes.as_slice();
+    let decoded = <BoardSnapshot as Lift<UniFfiTag>>::try_read(&mut input).unwrap();
+    assert!(input.is_empty());
+    assert_eq!(decoded, snapshot);
+
+    assert_eq!(snapshot.bad_event_lines, 1);
+    assert_eq!(snapshot.bad_task_lines, 1);
+
+    let [active, done] = snapshot.tasks.as_slice() else {
+        panic!("expected an active task and a done task");
+    };
+    assert_eq!(active.id, "KAN-1");
+    assert_eq!(active.rollup, TaskRollup::NeedsYou);
+    assert_eq!(active.bindings[0].branch, "feature/login");
+    assert_eq!(active.activity.last().unwrap().op, TaskOpKind::Note);
+    assert_eq!(done.id, "KAN-2");
+    assert_eq!(done.status, TaskStatus::Done);
+    assert_eq!(done.done_ms, Some(50));
+
+    let assigned = &active.sessions[0];
+    assert_eq!(assigned.key, "claude:work");
+    assert_eq!(assigned.state, SessionState::NeedsInput);
+    assert_eq!(assigned.assignment, Assignment::Claimed);
+    assert_eq!(assigned.intent.as_deref(), Some("Fix redirect"));
+    assert_eq!(
+        assigned.blocked_reason.as_deref(),
+        Some("PermissionRequest: Run tests")
+    );
+    assert_eq!(
+        assigned.resume_command.as_deref(),
+        Some("claude --resume work")
+    );
+    assert!(assigned.notifiable);
+
+    let unassigned = &snapshot.unassigned[0];
+    assert_eq!(unassigned.key, "codex:scratch");
+    assert_eq!(unassigned.assignment, Assignment::Unassigned);
+    assert_eq!(unassigned.task_id, None);
+    assert!(!unassigned.notifiable);
+}
+
+#[test]
+fn snapshot_io_error_preserves_the_failed_path_and_message() {
+    let tmp = tempfile::tempdir().unwrap();
+    let events = tmp.path().join(paths::EVENTS_FILE);
+    fs::create_dir(&events).unwrap();
+    let board = Board::new(Some(tmp.path().to_str().unwrap().into())).unwrap();
+
+    let error = board.snapshot().unwrap_err();
+    let BoardError::Io { path, message } = error else {
+        panic!("expected a typed I/O error, got {error:?}");
+    };
+    assert_eq!(path, events.to_str().unwrap());
+    assert_eq!(message, fs::read_to_string(events).unwrap_err().to_string());
+}
+
+#[test]
+fn ambiguous_error_preserves_the_candidate_list() {
+    let core = kanban_core::BoardError::Ambiguous {
+        message: "multiple matching sessions".into(),
+        candidates: vec!["claude:work".into(), "codex:scratch".into()],
+    };
+    let expected_display = core.to_string();
+    let error = BoardError::from(core);
+    assert_eq!(error.to_string(), expected_display);
+    assert_eq!(
+        error,
+        BoardError::Ambiguous {
+            message: "multiple matching sessions".into(),
+            candidates: vec!["claude:work".into(), "codex:scratch".into()],
+        }
+    );
+}

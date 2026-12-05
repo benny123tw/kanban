@@ -8,9 +8,10 @@ An agent-first task tracker for one person, whose purpose is to retain activity 
 
 | Path | What it is |
 |---|---|
-| `crates/kanban-core` | Core library: event schema v1, log reader / tailer, session state machine, task layer (`tasks.jsonl`), assignment, notification rules. No UI; UniFFI not added yet |
+| `crates/kanban-core` | Core library: event schema v1, log reader / tailer, session state machine, task layer (`tasks.jsonl`), assignment, notification rules |
 | `crates/kanban-hook` | Hook shim (`kanban-hook --agent claude\|codex`): prints `{}` first, 800ms watchdog, always exits 0, truncates, `KANBAN_INTERNAL` guard against recursion |
 | `crates/kanban-cli` | `kan` CLI |
+| `crates/kanban-ffi` | Read-only UniFFI adapter that exports typed board snapshots for the M2 app |
 | `m0/` | M0: shell shim + the checklist to run on your Mac (**read `m0/README.md` first**) |
 
 ## Build and test
@@ -124,5 +125,6 @@ KAN-1 marked done
 
 - File watching is a polling `Tailer` only; FSEvents / `notify` waits for M2.
 - Log rotation is not implemented (the reader already accepts `events.1.jsonl`).
-- No `doctor`, UniFFI, or SwiftUI yet.
+- The UniFFI adapter reads snapshots on demand. Swift bindings and the macOS app are planned for M2.
+- No `doctor` yet.
 - M0 was run on a Mac with real Claude Code and Codex CLI sessions (results: `docs/DESIGN.md` §14). Still unverified: the Claude and Codex **desktop apps** reading the same hook config, Esc during a running Claude tool, Ctrl-D / Ctrl-C exits, and macOS builds of the Rust binaries.

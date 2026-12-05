@@ -1,0 +1,50 @@
+//! Read-only board API for the desktop app.
+
+mod error;
+mod snapshot;
+
+use std::{path::Path, sync::Arc};
+
+use kanban_core::{now_ms, Kanban};
+
+pub use error::BoardError;
+pub use snapshot::{
+    Assignment, BoardSnapshot, SessionState, SessionView, TaskBinding, TaskNote, TaskOpKind,
+    TaskRollup, TaskStatus, TaskView,
+};
+
+uniffi::setup_scaffolding!();
+
+/// Reads the same local logs as `kan`.
+#[derive(uniffi::Object)]
+pub struct Board {
+    kanban: Kanban,
+}
+
+#[uniffi::export]
+impl Board {
+    /// Open an absolute directory. An omitted or empty path uses the core default.
+    #[uniffi::constructor]
+    pub fn new(data_dir: Option<String>) -> Result<Arc<Self>, BoardError> {
+        let kanban = match data_dir.filter(|dir| !dir.is_empty()) {
+            Some(dir) if !Path::new(&dir).is_absolute() => {
+                return Err(BoardError::Invalid {
+                    message: format!("data directory must be an absolute path: {dir}"),
+                });
+            }
+            Some(dir) => Kanban::open(dir),
+            None => Kanban::open_default(),
+        };
+        Ok(Arc::new(Self { kanban }))
+    }
+
+    /// The configured data directory, for display. Non-UTF-8 bytes use replacement characters.
+    pub fn data_dir(&self) -> String {
+        self.kanban.dir().to_string_lossy().into_owned()
+    }
+
+    /// Read and project the logs on demand. Call off the UI thread.
+    pub fn snapshot(&self) -> Result<BoardSnapshot, BoardError> {
+        Ok(self.kanban.snapshot(now_ms())?.into())
+    }
+}

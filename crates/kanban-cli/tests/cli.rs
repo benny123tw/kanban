@@ -1,12 +1,16 @@
 //! CLI end-to-end tests: a real git repo + worktree (temp dir). Events are produced with core's normalize().
 
 use kanban_core::schema::{normalize, to_line, EnvInfo, NormalizeOptions};
+use kanban_core::Kanban;
 use serde_json::{json, Value};
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
 const BIN: &str = env!("CARGO_BIN_EXE_kan");
+
+#[path = "../../kanban-core/tests/fixtures/mixed_board.rs"]
+mod mixed_board;
 
 fn git(dir: &Path, args: &[&str]) {
     let st = Command::new("git")
@@ -447,6 +451,31 @@ fn agent_workflow_claim_note_block_done() {
     assert_eq!(v["tasks"].as_array().unwrap().len(), 0);
     let v = ab_json(&env, &env.repo, &["list", "--all"]);
     assert_eq!(v["tasks"].as_array().unwrap().len(), 1);
+}
+
+#[test]
+fn list_json_matches_the_core_board_projection() {
+    let dir = tempfile::tempdir().unwrap();
+    mixed_board::write(dir.path());
+
+    let output = Command::new(BIN)
+        .args(["list", "--all", "--json"])
+        .env("KANBAN_HOME", dir.path())
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let actual: Value = serde_json::from_slice(&output.stdout).unwrap();
+    let snapshot = Kanban::open(dir.path())
+        .snapshot(actual["now_ms"].as_u64().unwrap())
+        .unwrap();
+    let mut expected = serde_json::to_value(&snapshot).unwrap();
+    expected["ok"] = json!(true);
+    expected["notifications"] = json!(snapshot.notifications());
+    assert_eq!(actual, expected);
 }
 
 #[test]
