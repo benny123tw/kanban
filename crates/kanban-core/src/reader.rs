@@ -152,6 +152,7 @@ mod tests {
         }
     }
 
+    #[cfg(unix)]
     #[test]
     fn tailer_keeps_its_progress_after_a_failed_rewind() {
         use std::io::Write;
@@ -165,6 +166,7 @@ mod tests {
 
         let first = r#"{"session_id":"first","event":"SessionStart"}"#;
         let second = r#"{"session_id":"second","event":"Stop"}"#;
+        // A smaller directory opens on Unix and triggers a rewind before the read fails.
         let initial = format!("{first}\n{}{}", " ".repeat(directory_len), &second[..10]);
         std::fs::write(&path, &initial).unwrap();
         let mut tailer = Tailer::new(&path);
