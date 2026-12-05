@@ -50,6 +50,10 @@ Config snippets are in DESIGN §4.4 (Claude) and §4.5 (Codex — remember to tr
 
 ## CLI
 
+Run `kan` without a command to list tasks. Use `kan --help` for all commands or
+`kan <command> --help` for the options of a specific command.
+Task and session commands accept `--json`. Help and version print plain text.
+
 ```
 kan list [--all]            tasks and their sessions (unassigned collapsed; --all expands)
 kan show <task>             details, resume command, activity
@@ -62,7 +66,7 @@ kan block <reason>          mark the task blocked (notifies)
 kan unblock / done          unblock / complete
 kan reopen <task>           reopen
 kan whoami                  which session, which task
-kan --version               print the CLI version (also -V). Place before any command.
+kan --version               print the CLI version (also -V or kan version)
 
 Common flags: --json, --session <agent:id>, --task <task>
 ```

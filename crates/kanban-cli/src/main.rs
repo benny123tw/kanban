@@ -2,8 +2,13 @@
 //!
 //! For agents: claim / note / block / unblock / done / release / whoami
 //! For humans: list / show / new / reopen (and note / block / done with `--task`)
-//! Every command accepts `--json`. Data dir: `KANBAN_HOME` or the platform default.
+//! Task and session commands accept `--json`.
+//! Set `KANBAN_HOME` to override the default data directory.
 
+mod cli;
+
+use clap::{error::ErrorKind, CommandFactory, Parser};
+use cli::{Cli, Command};
 use kanban_core::resolve::{resolve_session, ResolvedSession, SessionEnv};
 use kanban_core::{
     now_ms, BoardError, BoardSnapshot, ClaimTarget, CommandGitResolver, GitResolver, Kanban,
@@ -12,100 +17,18 @@ use kanban_core::{
 use serde_json::json;
 use std::process::ExitCode;
 
-const HELP: &str = "\
-kan — kanban CLI (an agent-first kanban board)
-
-Usage:
-  kan list [--all]               List tasks and their sessions (--all includes done tasks and unassigned details)
-  kan show <task>                Show task details and activity
-  kan new <title> [--here]       Create a task (--here: bind it to the current git branch)
-  kan claim <task>               Claim a task for the current session
-  kan claim --new <title>        Create a task and claim it
-  kan release                    Release the current session's claim
-  kan note <text>                Add a note to the current task
-  kan block <reason>             Mark the task as blocked (sends a notification)
-  kan unblock                    Clear the blocked state
-  kan done                       Mark the task as done
-  kan reopen <task>              Reopen a task
-  kan whoami                     Show the resolved session and task
-  kan --version                  Show the CLI version (also -V). Place before any command.
-
-Common options:
-  --json               Output JSON (for agents to parse)
-  --session <agent:id> Pick the session (otherwise KANBAN_SESSION, then CLAUDE_CODE_SESSION_ID /
-                       CODEX_SESSION_ID, then cwd; with both agent variables set, --session is required)
-  --task <task>        Target a task directly for note/block/unblock/done (no session needed)
-
-Data dir: $KANBAN_HOME, or the platform default if unset.
-";
-
-struct Args {
-    cmd: String,
-    rest: Vec<String>,
-    json: bool,
-    all: bool,
-    here: bool,
-    new_title: Option<String>,
-    session: Option<String>,
-    task: Option<String>,
-}
-
-fn parse_args(argv: Vec<String>) -> Result<Args, String> {
-    let mut a = Args {
-        cmd: String::new(),
-        rest: Vec::new(),
-        json: false,
-        all: false,
-        here: false,
-        new_title: None,
-        session: None,
-        task: None,
-    };
-    let mut it = argv.into_iter();
-    let mut literal = false;
-    while let Some(x) = it.next() {
-        if literal {
-            a.rest.push(x);
-            continue;
-        }
-        match x.as_str() {
-            "--" => literal = true,
-            "--json" => a.json = true,
-            "--all" | "-a" => a.all = true,
-            "--here" => a.here = true,
-            "--new" => a.new_title = Some(it.next().ok_or("--new requires a title")?),
-            "--session" => a.session = Some(it.next().ok_or("--session requires a value")?),
-            "--task" => a.task = Some(it.next().ok_or("--task requires a value")?),
-            "-h" | "--help" => a.cmd = "help".into(),
-            "-V" | "--version" => {
-                if !a.cmd.is_empty() {
-                    return Err(format!(
-                        "{x} must appear before the command. Use kan --version or kan -V."
-                    ));
-                }
-                a.cmd = "version".into();
-            }
-            s if s.starts_with("--") => return Err(format!("unknown option {s}")),
-            _ if a.cmd.is_empty() => a.cmd = x,
-            _ => a.rest.push(x),
-        }
-    }
-    if a.cmd.is_empty() {
-        a.cmd = "list".into();
-    }
-    Ok(a)
-}
-
 fn main() -> ExitCode {
-    let args = match parse_args(std::env::args().skip(1).collect()) {
-        Ok(a) => a,
-        Err(e) => {
-            eprintln!("{e}\n\n{HELP}");
-            return ExitCode::from(2);
-        }
-    };
-    let json = args.json;
-    match run(args) {
+    let cli = Cli::parse();
+    if cli.all && !matches!(cli.command, None | Some(Command::List { .. })) {
+        Cli::command()
+            .error(
+                ErrorKind::ArgumentConflict,
+                "--all and -a can only be used when listing tasks",
+            )
+            .exit();
+    }
+    let json = cli.json;
+    match run(cli) {
         Ok(()) => ExitCode::SUCCESS,
         Err(e) => {
             if json {
@@ -123,6 +46,9 @@ struct Ctx {
     git: CommandGitResolver,
     cwd: String,
     now: u64,
+    json: bool,
+    session: Option<String>,
+    task: Option<String>,
 }
 
 impl Ctx {
@@ -134,22 +60,25 @@ impl Ctx {
         )
     }
 
-    fn resolve(
-        &self,
-        snap: &BoardSnapshot,
-        flag: Option<&str>,
-    ) -> Result<ResolvedSession, BoardError> {
+    fn resolve(&self, snap: &BoardSnapshot) -> Result<ResolvedSession, BoardError> {
         resolve_session(
             snap,
-            flag,
+            self.session.as_deref(),
             &SessionEnv::from_process(),
             &self.cwd,
             &self.git,
         )
     }
+
+    fn task_id<'a>(&'a self, positional: Option<&'a str>) -> Result<&'a str, BoardError> {
+        positional
+            .or(self.task.as_deref())
+            .ok_or_else(|| BoardError::Invalid("missing task id".into()))
+    }
 }
 
-fn run(a: Args) -> Result<(), BoardError> {
+fn run(cli: Cli) -> Result<(), BoardError> {
+    let command = cli.command.unwrap_or(Command::List { all: false });
     let ctx = Ctx {
         board: Kanban::open_default(),
         git: CommandGitResolver::new(),
@@ -157,44 +86,49 @@ fn run(a: Args) -> Result<(), BoardError> {
             .map(|p| p.to_string_lossy().to_string())
             .unwrap_or_default(),
         now: now_ms(),
+        json: cli.json,
+        session: cli.session,
+        task: cli.task,
     };
-    match a.cmd.as_str() {
-        "help" => {
-            print!("{HELP}");
+    match command {
+        Command::Version => {
+            print!("{}", Cli::command().render_version());
             Ok(())
         }
-        "version" => {
-            let version = env!("CARGO_PKG_VERSION");
-            if a.json {
-                println!("{}", json!({"ok": true, "version": version}));
-            } else {
-                println!("kan {version}");
-            }
-            Ok(())
+        Command::List { all } => cmd_list(&ctx, cli.all || all),
+        Command::Show { task_id } => cmd_show(&ctx, ctx.task_id(task_id.as_deref())?),
+        Command::New { title, here } => cmd_new(&ctx, &required_text(&title, "task title")?, here),
+        Command::Claim { task_id, new } => {
+            let target = new
+                .map(ClaimTarget::New)
+                .or_else(|| task_id.map(ClaimTarget::Existing))
+                .ok_or_else(|| BoardError::Invalid("missing task id, or --new \"title\"".into()))?;
+            cmd_claim(&ctx, target)
         }
-        "list" | "ls" => cmd_list(&ctx, &a),
-        "show" => cmd_show(&ctx, &a),
-        "new" => cmd_new(&ctx, &a),
-        "claim" => cmd_claim(&ctx, &a),
-        "release" => cmd_release(&ctx, &a),
-        "note" => cmd_task_op(&ctx, &a, TaskOpKind::Note),
-        "block" => cmd_task_op(&ctx, &a, TaskOpKind::Block),
-        "unblock" => cmd_task_op(&ctx, &a, TaskOpKind::Unblock),
-        "done" => cmd_task_op(&ctx, &a, TaskOpKind::Done),
-        "reopen" => cmd_reopen(&ctx, &a),
-        "whoami" => cmd_whoami(&ctx, &a),
-        other => Err(BoardError::Invalid(format!(
-            "unknown command '{other}'; see kan --help"
-        ))),
+        Command::Release => cmd_release(&ctx),
+        Command::Note { text } => cmd_task_op(
+            &ctx,
+            TaskOpKind::Note,
+            Some(&required_text(&text, "note text")?),
+        ),
+        Command::Block { reason } => cmd_task_op(
+            &ctx,
+            TaskOpKind::Block,
+            Some(&required_text(&reason, "block reason")?),
+        ),
+        Command::Unblock => cmd_task_op(&ctx, TaskOpKind::Unblock, None),
+        Command::Done => cmd_task_op(&ctx, TaskOpKind::Done, None),
+        Command::Reopen { task_id } => cmd_reopen(&ctx, ctx.task_id(task_id.as_deref())?),
+        Command::Whoami => cmd_whoami(&ctx),
     }
 }
 
-fn text_arg(a: &Args, what: &str) -> Result<String, BoardError> {
-    let t = a.rest.join(" ");
-    if t.trim().is_empty() {
+fn required_text(words: &[String], what: &str) -> Result<String, BoardError> {
+    let text = words.join(" ");
+    if text.trim().is_empty() {
         Err(BoardError::Invalid(format!("missing {what}")))
     } else {
-        Ok(t)
+        Ok(text)
     }
 }
 
@@ -250,13 +184,13 @@ fn session_line(now: u64, s: &SessionView) -> String {
     line
 }
 
-fn cmd_list(ctx: &Ctx, a: &Args) -> Result<(), BoardError> {
+fn cmd_list(ctx: &Ctx, all: bool) -> Result<(), BoardError> {
     let snap = ctx.snapshot()?;
-    if a.json {
+    if ctx.json {
         let tasks: Vec<&TaskView> = snap
             .tasks
             .iter()
-            .filter(|t| a.all || t.status != TaskStatus::Done)
+            .filter(|t| all || t.status != TaskStatus::Done)
             .collect();
         let v = json!({
             "ok": true,
@@ -270,16 +204,10 @@ fn cmd_list(ctx: &Ctx, a: &Args) -> Result<(), BoardError> {
         println!("{}", serde_json::to_string_pretty(&v).unwrap_or_default());
         return Ok(());
     }
-    let open: Vec<&TaskView> = snap
+    let (done, open): (Vec<_>, Vec<_>) = snap
         .tasks
         .iter()
-        .filter(|t| t.status != TaskStatus::Done)
-        .collect();
-    let done: Vec<&TaskView> = snap
-        .tasks
-        .iter()
-        .filter(|t| t.status == TaskStatus::Done)
-        .collect();
+        .partition(|t| t.status == TaskStatus::Done);
     if open.is_empty() {
         println!("(no open tasks; create one with kan new \"title\")");
     }
@@ -301,7 +229,7 @@ fn cmd_list(ctx: &Ctx, a: &Args) -> Result<(), BoardError> {
     for t in &open {
         print_task(t);
     }
-    if a.all {
+    if all {
         for t in &done {
             print_task(t);
         }
@@ -309,7 +237,7 @@ fn cmd_list(ctx: &Ctx, a: &Args) -> Result<(), BoardError> {
         println!("done: {} task(s) (--all to show)", done.len());
     }
     if !snap.unassigned.is_empty() {
-        if a.all {
+        if all {
             println!("unassigned ({}, no notifications):", snap.unassigned.len());
             for s in &snap.unassigned {
                 println!("        · {}  {}", session_line(snap.now_ms, s), s.key);
@@ -332,18 +260,12 @@ fn cmd_list(ctx: &Ctx, a: &Args) -> Result<(), BoardError> {
     Ok(())
 }
 
-fn cmd_show(ctx: &Ctx, a: &Args) -> Result<(), BoardError> {
-    let id = a
-        .rest
-        .first()
-        .cloned()
-        .or_else(|| a.task.clone())
-        .ok_or_else(|| BoardError::Invalid("missing task id".into()))?;
+fn cmd_show(ctx: &Ctx, id: &str) -> Result<(), BoardError> {
     let snap = ctx.snapshot()?;
     let t = snap
-        .task(&id)
+        .task(id)
         .ok_or_else(|| BoardError::NotFound(format!("task {id}")))?;
-    if a.json {
+    if ctx.json {
         println!(
             "{}",
             serde_json::to_string_pretty(&json!({"ok": true, "task": t})).unwrap_or_default()
@@ -386,20 +308,21 @@ fn cmd_show(ctx: &Ctx, a: &Args) -> Result<(), BoardError> {
 
 // ───────────── write commands ─────────────
 
-fn cmd_new(ctx: &Ctx, a: &Args) -> Result<(), BoardError> {
-    let title = text_arg(a, "task title")?;
-    let g = if a.here {
-        ctx.git.resolve(&ctx.cwd)
+fn cmd_new(ctx: &Ctx, title: &str, here: bool) -> Result<(), BoardError> {
+    let git = if here {
+        let git = ctx
+            .git
+            .resolve(&ctx.cwd)
+            .filter(|git| git.branch.is_some())
+            .ok_or_else(|| BoardError::Invalid("--here must be run on a git branch".into()))?;
+        Some(git)
     } else {
         None
     };
-    if a.here && g.as_ref().and_then(|g| g.branch.as_ref()).is_none() {
-        return Err(BoardError::Invalid(
-            "--here must be run on a git branch".into(),
-        ));
-    }
-    let id = ctx.board.create_task(&title, "user", g.as_ref(), ctx.now)?;
-    if a.json {
+    let id = ctx
+        .board
+        .create_task(title, "user", git.as_ref(), ctx.now)?;
+    if ctx.json {
         println!("{}", json!({"ok": true, "task": id, "title": title}));
     } else {
         println!("created {id}: {title}");
@@ -407,28 +330,19 @@ fn cmd_new(ctx: &Ctx, a: &Args) -> Result<(), BoardError> {
     Ok(())
 }
 
-fn cmd_claim(ctx: &Ctx, a: &Args) -> Result<(), BoardError> {
-    let target = match (&a.new_title, a.rest.first()) {
-        (Some(t), _) => ClaimTarget::New(t.clone()),
-        (None, Some(id)) => ClaimTarget::Existing(id.clone()),
-        (None, None) => {
-            return Err(BoardError::Invalid(
-                "missing task id, or --new \"title\"".into(),
-            ))
-        }
-    };
+fn cmd_claim(ctx: &Ctx, target: ClaimTarget) -> Result<(), BoardError> {
     let snap = ctx.snapshot()?;
-    let who = ctx.resolve(&snap, a.session.as_deref())?;
+    let who = ctx.resolve(&snap)?;
     // Bind the branch: prefer the session's own worktree, otherwise the CLI cwd
     let git = who
         .view
         .as_ref()
-        .and_then(|v| v.worktree.clone())
-        .and_then(|w| ctx.git.resolve(&w))
+        .and_then(|v| v.worktree.as_deref())
+        .and_then(|w| ctx.git.resolve(w))
         .or_else(|| ctx.git.resolve(&ctx.cwd));
     let id = ctx.board.claim(&who.key, target, git.as_ref(), ctx.now)?;
-    let branch = git.as_ref().and_then(|g| g.branch.clone());
-    if a.json {
+    let branch = git.as_ref().and_then(|g| g.branch.as_deref());
+    if ctx.json {
         println!(
             "{}",
             json!({"ok": true, "task": id, "session": who.key, "branch": branch})
@@ -436,7 +350,7 @@ fn cmd_claim(ctx: &Ctx, a: &Args) -> Result<(), BoardError> {
     } else {
         println!("{} claimed {id}", who.key);
         match branch {
-            Some(b) if !kanban_core::git::is_default_branch(&b) => {
+            Some(b) if !kanban_core::git::is_default_branch(b) => {
                 println!("(future sessions on branch {b} will be assigned to {id} automatically)")
             }
             Some(b) => println!("({b} is a default branch and is not bound automatically; other sessions must claim on their own)"),
@@ -446,11 +360,11 @@ fn cmd_claim(ctx: &Ctx, a: &Args) -> Result<(), BoardError> {
     Ok(())
 }
 
-fn cmd_release(ctx: &Ctx, a: &Args) -> Result<(), BoardError> {
+fn cmd_release(ctx: &Ctx) -> Result<(), BoardError> {
     let snap = ctx.snapshot()?;
-    let who = ctx.resolve(&snap, a.session.as_deref())?;
+    let who = ctx.resolve(&snap)?;
     ctx.board.release(&who.key, ctx.now)?;
-    if a.json {
+    if ctx.json {
         println!("{}", json!({"ok": true, "session": who.key}));
     } else {
         println!("{} released its claim", who.key);
@@ -458,43 +372,33 @@ fn cmd_release(ctx: &Ctx, a: &Args) -> Result<(), BoardError> {
     Ok(())
 }
 
-fn cmd_task_op(ctx: &Ctx, a: &Args, kind: TaskOpKind) -> Result<(), BoardError> {
-    let text = match kind {
-        TaskOpKind::Note => Some(text_arg(a, "note text")?),
-        TaskOpKind::Block => Some(text_arg(a, "block reason")?),
-        _ => None,
-    };
+fn cmd_task_op(ctx: &Ctx, kind: TaskOpKind, text: Option<&str>) -> Result<(), BoardError> {
     let snap = ctx.snapshot()?;
-    let (task_id, session_key, by) = match &a.task {
-        Some(t) => {
+    let (task_id, session_key, by) = match &ctx.task {
+        Some(task_id) => {
             // Issued from a human terminal; record the session if one can be resolved
-            let who = ctx.resolve(&snap, a.session.as_deref()).ok();
-            let by = if who.is_some() { "agent" } else { "user" };
-            (t.clone(), who.map(|w| w.key), by)
+            let session_key = ctx.resolve(&snap).ok().map(|who| who.key);
+            let by = if session_key.is_some() {
+                "agent"
+            } else {
+                "user"
+            };
+            (task_id.clone(), session_key, by)
         }
         None => {
-            let who = ctx.resolve(&snap, a.session.as_deref())?;
-            let tid = who
-                .view
-                .as_ref()
-                .and_then(|v| v.task_id.clone())
-                .ok_or_else(|| {
-                    BoardError::NotFound(format!(
-                        "{} has no task yet; run kan claim <task> or claim --new \"title\" first",
-                        who.key
-                    ))
-                })?;
-            (tid, Some(who.key), "agent")
+            let who = ctx.resolve(&snap)?;
+            let task_id = who.view.and_then(|v| v.task_id).ok_or_else(|| {
+                BoardError::NotFound(format!(
+                    "{} has no task yet; run kan claim <task> or claim --new \"title\" first",
+                    who.key
+                ))
+            })?;
+            (task_id, Some(who.key), "agent")
         }
     };
-    let id = ctx.board.task_op(
-        kind,
-        &task_id,
-        text.as_deref(),
-        session_key.as_deref(),
-        by,
-        ctx.now,
-    )?;
+    let id = ctx
+        .board
+        .task_op(kind, &task_id, text, session_key.as_deref(), by, ctx.now)?;
     let verb = match kind {
         TaskOpKind::Note => "noted",
         TaskOpKind::Block => "marked blocked",
@@ -502,7 +406,7 @@ fn cmd_task_op(ctx: &Ctx, a: &Args, kind: TaskOpKind) -> Result<(), BoardError> 
         TaskOpKind::Done => "marked done",
         _ => "updated",
     };
-    if a.json {
+    if ctx.json {
         println!(
             "{}",
             json!({"ok": true, "task": id, "op": kind, "session": session_key})
@@ -513,17 +417,11 @@ fn cmd_task_op(ctx: &Ctx, a: &Args, kind: TaskOpKind) -> Result<(), BoardError> 
     Ok(())
 }
 
-fn cmd_reopen(ctx: &Ctx, a: &Args) -> Result<(), BoardError> {
-    let id = a
-        .rest
-        .first()
-        .cloned()
-        .or_else(|| a.task.clone())
-        .ok_or_else(|| BoardError::Invalid("missing task id".into()))?;
+fn cmd_reopen(ctx: &Ctx, task_id: &str) -> Result<(), BoardError> {
     let id = ctx
         .board
-        .task_op(TaskOpKind::Reopen, &id, None, None, "user", ctx.now)?;
-    if a.json {
+        .task_op(TaskOpKind::Reopen, task_id, None, None, "user", ctx.now)?;
+    if ctx.json {
         println!("{}", json!({"ok": true, "task": id}));
     } else {
         println!("{id} reopened");
@@ -531,12 +429,12 @@ fn cmd_reopen(ctx: &Ctx, a: &Args) -> Result<(), BoardError> {
     Ok(())
 }
 
-fn cmd_whoami(ctx: &Ctx, a: &Args) -> Result<(), BoardError> {
+fn cmd_whoami(ctx: &Ctx) -> Result<(), BoardError> {
     let snap = ctx.snapshot()?;
-    let who = ctx.resolve(&snap, a.session.as_deref())?;
+    let who = ctx.resolve(&snap)?;
     let via = who.via.label();
     let task = who.view.as_ref().and_then(|v| v.task_id.clone());
-    if a.json {
+    if ctx.json {
         println!(
             "{}",
             json!({"ok": true, "session": who.key, "via": via, "task": task, "in_log": who.view.is_some(),
