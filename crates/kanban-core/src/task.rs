@@ -291,18 +291,12 @@ impl TaskStore {
     }
 
     pub fn load_ops(&self) -> Result<(Vec<TaskOp>, u64), BoardError> {
-        match std::fs::read(self.path()) {
-            Ok(b) => Ok(parse_task_ops(&String::from_utf8_lossy(&b))),
-            Err(e) if e.kind() == io::ErrorKind::NotFound => Ok((Vec::new(), 0)),
-            Err(e) => Err(e.into()),
-        }
+        let log = read_task_log(&self.path())?;
+        Ok(parse_task_ops(&String::from_utf8_lossy(&log)))
     }
 
     pub fn load(&self) -> Result<TaskLedger, BoardError> {
-        let (ops, bad) = self.load_ops()?;
-        let mut l = fold_tasks(&ops);
-        l.bad_lines = bad;
-        Ok(l)
+        Ok(replay_task_log(&read_task_log(&self.path())?))
     }
 
     /// Under the lock, read current state, let `f` decide which ops to append, then append. Returns `f`'s result.
@@ -310,23 +304,48 @@ impl TaskStore {
         &self,
         f: impl FnOnce(&TaskLedger) -> Result<(Vec<TaskOp>, T), BoardError>,
     ) -> Result<T, BoardError> {
-        std::fs::create_dir_all(&self.dir)?;
+        std::fs::create_dir_all(&self.dir).map_err(|source| BoardError::io(&self.dir, source))?;
         let _lock = FileLock::acquire(&self.dir.join(TASKS_LOCK_FILE))?;
-        let ledger = self.load()?;
+        let path = self.path();
+        let (ledger, needs_separator) = {
+            let log = read_task_log(&path)?;
+            let needs_separator = !log.is_empty() && !log.ends_with(b"\n");
+            (replay_task_log(&log), needs_separator)
+        };
         let (ops, out) = f(&ledger)?;
         if !ops.is_empty() {
             let mut buf = String::new();
+            if needs_separator {
+                // Keep an unterminated line separate from the first new operation.
+                buf.push('\n');
+            }
             for op in &ops {
                 buf.push_str(
                     &serde_json::to_string(op).map_err(|e| BoardError::Invalid(e.to_string()))?,
                 );
                 buf.push('\n');
             }
-            let mut file = open_append(&self.path())?;
-            file.write_all(buf.as_bytes())?;
+            let mut file = open_append(&path).map_err(|source| BoardError::io(&path, source))?;
+            file.write_all(buf.as_bytes())
+                .map_err(|source| BoardError::io(path, source))?;
         }
         Ok(out)
     }
+}
+
+fn read_task_log(path: &Path) -> Result<Vec<u8>, BoardError> {
+    match std::fs::read(path) {
+        Ok(log) => Ok(log),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(Vec::new()),
+        Err(source) => Err(BoardError::io(path, source)),
+    }
+}
+
+fn replay_task_log(log: &[u8]) -> TaskLedger {
+    let (ops, bad_lines) = parse_task_ops(&String::from_utf8_lossy(log));
+    let mut ledger = fold_tasks(&ops);
+    ledger.bad_lines = bad_lines;
+    ledger
 }
 
 /// Open for append; new files are mode 0600 (DESIGN §11 privacy).
@@ -357,6 +376,11 @@ impl FileLock {
                     });
                 }
                 Err(e) if e.kind() == io::ErrorKind::AlreadyExists => {
+                    if Instant::now() >= deadline {
+                        let source =
+                            io::Error::new(io::ErrorKind::TimedOut, "could not acquire lock");
+                        return Err(BoardError::io(path, source));
+                    }
                     // A lock older than 10 seconds is treated as stale (process was killed)
                     let stale = std::fs::metadata(path)
                         .and_then(|m| m.modified())
@@ -365,18 +389,15 @@ impl FileLock {
                         .map(|age| age > Duration::from_secs(10))
                         .unwrap_or(false);
                     if stale {
-                        let _ = std::fs::remove_file(path);
-                        continue;
-                    }
-                    if Instant::now() > deadline {
-                        return Err(BoardError::Io(format!(
-                            "could not acquire lock: {}",
-                            path.display()
-                        )));
+                        match std::fs::remove_file(path) {
+                            Ok(()) => continue,
+                            Err(e) if e.kind() == io::ErrorKind::NotFound => continue,
+                            Err(source) => return Err(BoardError::io(path, source)),
+                        }
                     }
                     std::thread::sleep(Duration::from_millis(10));
                 }
-                Err(e) => return Err(e.into()),
+                Err(source) => return Err(BoardError::io(path, source)),
             }
         }
     }
@@ -385,5 +406,54 @@ impl FileLock {
 impl Drop for FileLock {
     fn drop(&mut self) {
         let _ = std::fs::remove_file(&self.path);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::Kanban;
+
+    #[test]
+    fn task_writes_survive_a_log_without_a_final_newline() {
+        for (tail, expected_id, bad_lines) in [
+            (
+                r#"{"v":1,"ts_ms":1,"op":"create","task":"KAN-1","text":"old task"}"#,
+                "KAN-2",
+                0,
+            ),
+            (r#"{"v":1,"ts_ms":1,"op":"cre"#, "KAN-1", 1),
+        ] {
+            let dir = tempfile::tempdir().unwrap();
+            let board = Kanban::open(dir.path());
+            std::fs::write(board.store().path(), tail).unwrap();
+
+            let id = board.create_task("new task", "user", None, 2).unwrap();
+            assert_eq!(id, expected_id);
+            let ledger = board.store().load().unwrap();
+            assert_eq!(ledger.get(&id).unwrap().title, "new task");
+            assert_eq!(ledger.bad_lines, bad_lines);
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_stale_lock_that_cannot_be_removed_reports_the_io_failure() {
+        let dir = tempfile::tempdir().unwrap();
+        let lock_path = dir.path().join(TASKS_LOCK_FILE);
+        std::fs::create_dir(&lock_path).unwrap();
+        std::fs::File::open(&lock_path)
+            .unwrap()
+            .set_modified(SystemTime::UNIX_EPOCH)
+            .unwrap();
+        let original = std::fs::remove_file(&lock_path).unwrap_err();
+
+        let error = Kanban::open(dir.path())
+            .create_task("new task", "user", None, 1)
+            .unwrap_err();
+
+        assert!(matches!(error, BoardError::Io { path, source }
+            if path == lock_path && source.raw_os_error() == original.raw_os_error()));
+        assert!(!dir.path().join(TASKS_FILE).exists());
     }
 }

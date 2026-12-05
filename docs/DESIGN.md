@@ -469,7 +469,7 @@ kanban/                            # on the box: /workspace/agent-board/
     │   │   ├── resolve.rs         # "which session am I" for the CLI
     │   │   ├── git.rs             # GitResolver (real git / a test table)
     │   │   ├── paths.rs           # KANBAN_HOME, macOS / XDG defaults
-    │   │   ├── error.rs           # BoardError (string fields only)
+    │   │   ├── error.rs           # BoardError and I/O error context
     │   │   └── lib.rs             # Kanban entry point (later maps to a UniFFI Object)
     │   └── tests/                 # state_machine.rs + fixtures/*.jsonl (synthetic)
     ├── kanban-hook/           # shim (bin: kanban-hook) + black-box tests
@@ -484,7 +484,7 @@ kanban/                            # on the box: /workspace/agent-board/
 - Public types are **plain data**: `String`, `u64`, `bool`, `Option`, `Vec`, field-less enums. **No lifetimes, no `&mut self` on public methods**, so later UniFFI is just adding `#[derive(uniffi::Record)]` / `uniffi::Enum`.
 - Main records: `SessionView` (key, agent, cwd, repo, worktree, branch, state, half_done, title, intent, next_step, blocked_reason, resume_command, task_id, assignment, notifiable, …), `TaskView` (id, title, status, rollup, bindings, activity, sessions), `BoardSnapshot` (tasks, unassigned, bad-line counts), `BoardNotification` (deliberately not named `Notification`, to avoid clashing with Swift Foundation).
 - main entry point `Kanban`: `open(dir)`, `snapshot(now)`, `create_task`, `claim`, `release`, `task_op`. All `&self`.
-- Error type `BoardError`: `Io` / `NotFound` / `Invalid` / `Ambiguous`, strings only, so it maps cleanly onto a UniFFI error.
+- `BoardError::Io` carries the failed path and the original `std::io::Error`. The UniFFI adapter maps core errors to its own error type.
 - ⚠️ `GitResolver` is a trait. `CommandGitResolver` caches with `RefCell` and is **not `Sync`**; when UniFFI needs it in M2, switch to `Mutex`.
 
 ### 7.4 File watching

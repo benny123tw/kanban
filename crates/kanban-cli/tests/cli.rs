@@ -733,6 +733,22 @@ fn errors_are_clear() {
 }
 
 #[test]
+fn new_reports_the_data_dir_on_io_failure() {
+    let env = setup();
+    std::fs::write(&env.home, "a file where the data directory belongs").unwrap();
+
+    let (code, stdout, stderr) = ab(&env, &env.repo, &["new", "test task", "--json"], &[]);
+    let output: Value = serde_json::from_str(&stdout).unwrap();
+    let error = output["error"].as_str().unwrap();
+
+    assert_eq!(code, 1);
+    assert!(stderr.is_empty());
+    assert_eq!(output["ok"], false);
+    assert!(error.starts_with("I/O error:"));
+    assert!(error.contains(&*env.home.to_string_lossy()));
+}
+
+#[test]
 fn user_can_target_task_directly() {
     let env = setup();
     ab_json(&env, &env.repo, &["new", "manual task"]);
