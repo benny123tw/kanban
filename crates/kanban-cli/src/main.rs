@@ -12,7 +12,7 @@ use cli::{Cli, Command};
 use kanban_core::resolve::{resolve_session, ResolvedSession, SessionEnv};
 use kanban_core::{
     now_ms, BoardError, BoardSnapshot, ClaimTarget, CommandGitResolver, GitResolver, Kanban,
-    SessionState, SessionView, TaskOpKind, TaskRollup, TaskStatus, TaskView,
+    SessionState, SessionView, TaskCommand, TaskRollup, TaskStatus, TaskView,
 };
 use serde_json::json;
 use std::process::ExitCode;
@@ -106,18 +106,15 @@ fn run(cli: Cli) -> Result<(), BoardError> {
             cmd_claim(&ctx, target)
         }
         Command::Release => cmd_release(&ctx),
-        Command::Note { text } => cmd_task_op(
-            &ctx,
-            TaskOpKind::Note,
-            Some(&required_text(&text, "note text")?),
-        ),
+        Command::Note { text } => {
+            cmd_task_op(&ctx, TaskCommand::Note(&required_text(&text, "note text")?))
+        }
         Command::Block { reason } => cmd_task_op(
             &ctx,
-            TaskOpKind::Block,
-            Some(&required_text(&reason, "block reason")?),
+            TaskCommand::Block(&required_text(&reason, "block reason")?),
         ),
-        Command::Unblock => cmd_task_op(&ctx, TaskOpKind::Unblock, None),
-        Command::Done => cmd_task_op(&ctx, TaskOpKind::Done, None),
+        Command::Unblock => cmd_task_op(&ctx, TaskCommand::Unblock),
+        Command::Done => cmd_task_op(&ctx, TaskCommand::Done),
         Command::Reopen { task_id } => cmd_reopen(&ctx, ctx.task_id(task_id.as_deref())?),
         Command::Whoami => cmd_whoami(&ctx),
     }
@@ -372,7 +369,7 @@ fn cmd_release(ctx: &Ctx) -> Result<(), BoardError> {
     Ok(())
 }
 
-fn cmd_task_op(ctx: &Ctx, kind: TaskOpKind, text: Option<&str>) -> Result<(), BoardError> {
+fn cmd_task_op(ctx: &Ctx, command: TaskCommand<'_>) -> Result<(), BoardError> {
     let snap = ctx.snapshot()?;
     let (task_id, session_key, by) = match &ctx.task {
         Some(task_id) => {
@@ -398,18 +395,18 @@ fn cmd_task_op(ctx: &Ctx, kind: TaskOpKind, text: Option<&str>) -> Result<(), Bo
     };
     let id = ctx
         .board
-        .task_op(kind, &task_id, text, session_key.as_deref(), by, ctx.now)?;
-    let verb = match kind {
-        TaskOpKind::Note => "noted",
-        TaskOpKind::Block => "marked blocked",
-        TaskOpKind::Unblock => "unblocked",
-        TaskOpKind::Done => "marked done",
-        _ => "updated",
+        .task_op(command, &task_id, session_key.as_deref(), by, ctx.now)?;
+    let verb = match command {
+        TaskCommand::Note(_) => "noted",
+        TaskCommand::Block(_) => "marked blocked",
+        TaskCommand::Unblock => "unblocked",
+        TaskCommand::Done => "marked done",
+        TaskCommand::Reopen => "reopened",
     };
     if ctx.json {
         println!(
             "{}",
-            json!({"ok": true, "task": id, "op": kind, "session": session_key})
+            json!({"ok": true, "task": id, "op": command.kind(), "session": session_key})
         );
     } else {
         println!("{id} {verb}");
@@ -420,7 +417,7 @@ fn cmd_task_op(ctx: &Ctx, kind: TaskOpKind, text: Option<&str>) -> Result<(), Bo
 fn cmd_reopen(ctx: &Ctx, task_id: &str) -> Result<(), BoardError> {
     let id = ctx
         .board
-        .task_op(TaskOpKind::Reopen, task_id, None, None, "user", ctx.now)?;
+        .task_op(TaskCommand::Reopen, task_id, None, "user", ctx.now)?;
     if ctx.json {
         println!("{}", json!({"ok": true, "task": id}));
     } else {

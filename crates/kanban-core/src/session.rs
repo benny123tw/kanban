@@ -438,7 +438,7 @@ fn blocked_reason(ev: &Event) -> String {
 }
 
 /// Extract the last `NEXT:` / `下一步：` line (DESIGN §6). `NEXT: done` is returned as-is.
-pub fn parse_next_step(msg: &str) -> Option<String> {
+fn parse_next_step(msg: &str) -> Option<String> {
     msg.lines().rev().find_map(|line| {
         let t = line.trim().trim_start_matches(['*', '-', '>', ' ']);
         let rest = t
