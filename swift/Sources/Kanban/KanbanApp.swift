@@ -12,7 +12,8 @@ enum KanbanMain {
     }
 
     do {
-      let summary = try SnapshotSummary.read(arguments: arguments.dropFirst())
+      let dataDirectory = try LaunchMode.snapshot.dataDirectory(from: arguments.dropFirst())
+      let summary = try SnapshotSummary.read(dataDirectory: dataDirectory)
       let json = try JSONEncoder().encode(summary)
       print(String(decoding: json, as: UTF8.self))
     } catch {

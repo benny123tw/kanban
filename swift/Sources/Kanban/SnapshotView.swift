@@ -32,7 +32,10 @@ struct SnapshotView: View {
     .frame(minWidth: 420, idealWidth: 500, minHeight: 180)
     .task {
       let result = await Task.detached(priority: .userInitiated) { [arguments] in
-        Result { try SnapshotSummary.read(arguments: arguments) }
+        Result {
+          let dataDirectory = try LaunchMode.window.dataDirectory(from: arguments)
+          return try SnapshotSummary.read(dataDirectory: dataDirectory)
+        }
       }.value
       if !Task.isCancelled {
         snapshot = result

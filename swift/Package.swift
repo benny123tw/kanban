@@ -1,7 +1,7 @@
 // swift-tools-version: 6.3
 import PackageDescription
 
-// Keep SwiftPM's copied binary artifacts separate across configurations.
+// The Makefile selects the matching archive independently of SwiftPM's build configuration.
 let profile = Context.environment["KANBAN_RUST_PROFILE"] == "release" ? "release" : "debug"
 let generated = ".generated/\(profile)"
 
@@ -19,6 +19,7 @@ let package = Package(
       path: "\(generated)/Sources"
     ),
     .executableTarget(name: "Kanban", dependencies: ["KanbanBindings"]),
+    .testTarget(name: "KanbanTests", dependencies: ["Kanban"]),
     .testTarget(
       name: "KanbanBindingsTests",
       dependencies: ["KanbanBindings"],

@@ -36,14 +36,14 @@ Tests always set `KANBAN_HOME` to a temp directory. They never touch real data d
 
 ### macOS app
 
-Build on Apple silicon with macOS 26, full Xcode, and Swift 6.3 or later.
+Build on Apple silicon with macOS 26, full Xcode, and Swift 6.3 or later. Use the Makefile to generate bindings and select the Rust archive for the Swift build configuration. Direct SwiftPM builds require generated bindings and a matching `KANBAN_RUST_PROFILE` (`debug` or `release`). The manifest defaults to the debug Rust archive.
 
 ```sh
 make -C swift build test
 make -C swift smoke
 ```
 
-`make -C swift app` assembles and ad-hoc signs `swift/.build/Kanban.app`. The smoke check verifies the bundle and reads test logs through the signed executable.
+`make -C swift app` assembles and ad-hoc signs `swift/.build/Kanban.app`. The smoke check verifies the bundle and reads test logs through its `--snapshot` command.
 
 Quit any running Kanban instance before launching with the sample logs.
 
@@ -51,7 +51,7 @@ Quit any running Kanban instance before launching with the sample logs.
 make -C swift run DATA_DIR="$(pwd)/swift/Tests/KanbanBindingsTests/Fixtures"
 ```
 
-Omit `DATA_DIR` for a normal launch. To print a one-shot summary from the executable with a data directory from your shell, run `KANBAN_HOME=/absolute/path swift/.build/Kanban.app/Contents/MacOS/Kanban --snapshot`.
+Omit `DATA_DIR` for a normal launch. An explicit `DATA_DIR` must point to an existing directory. To print a one-shot summary from the executable with a data directory from your shell, run `KANBAN_HOME=/absolute/path swift/.build/Kanban.app/Contents/MacOS/Kanban --snapshot`.
 
 ## Data directory
 
