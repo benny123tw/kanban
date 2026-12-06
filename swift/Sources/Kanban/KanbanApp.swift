@@ -1,3 +1,4 @@
+import AppKit
 import Foundation
 import KanbanUI
 import SwiftUI
@@ -8,6 +9,9 @@ enum KanbanMain {
   static func main() {
     let arguments = CommandLine.arguments.dropFirst()
     guard arguments.first == "--snapshot" else {
+      // M2 is dark only. The app appearance, unlike a view's color scheme, also turns the
+      // system glass behind the menu bar popover dark when the Mac is in light mode.
+      NSApplication.shared.appearance = NSAppearance(named: .darkAqua)
       KanbanApp.main()
       return
     }

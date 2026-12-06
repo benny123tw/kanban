@@ -223,7 +223,7 @@ The attention set as a full-height list in two groups, **Needs input** and **Blo
 
 `MenuBarExtra` with `.menuBarExtraStyle(.window)`. The label is a template image of three bars plus the attention count from §3.4.
 
-Leave the popover background to the system so macOS 26 draws its Liquid Glass material and handles Reduce Transparency. Do not paint an opaque background or a custom blur. Rows inside use white 8% on hover, never a gray wash.
+Leave the popover background to the system so macOS 26 draws its Liquid Glass material and handles Reduce Transparency. Do not paint an opaque background or a custom blur. The app sets a dark appearance at launch so this glass is dark even when the Mac uses light mode; a view-level color scheme does not reach the system background. Rows inside use white 8% on hover, never a gray wash.
 
 Width 376 pt. Sections, top to bottom, separated by hairlines:
 
@@ -234,7 +234,7 @@ Width 376 pt. Sections, top to bottom, separated by hairlines:
 5. **Unassigned**: collapsed disclosure with the count. Expanded rows show the title, agent, and a ghost **Create task**.
 6. **Footer**: **Open Board** (primary, ⌘O), **New Task** (secondary, ⌘N), and **Quit** (ghost) on the trailing edge.
 
-Sections with no rows are omitted, except Needs you, which shows “Nothing needs you.” The middle sections scroll when the popover would exceed the screen height.
+Sections with no rows are omitted, except Needs you, which shows “Nothing needs you.” The popover sizes to its sections, and they scroll only when the popover would exceed the screen height.
 
 Open Board and row clicks call `openWindow(id: "board")` and then `NSApp.activate()`.
 

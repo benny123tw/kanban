@@ -5,6 +5,7 @@ import SwiftUI
 public struct PopoverView: View {
   @Bindable var model: BoardModel
   @Environment(\.openWindow) private var openWindow
+  @State private var contentHeight: CGFloat = 0
 
   public init(model: BoardModel) { self.model = model }
 
@@ -19,6 +20,11 @@ public struct PopoverView: View {
     .frame(width: Theme.Metric.popoverWidth)
     .foregroundStyle(Theme.ink)
     .preferredColorScheme(.dark)
+  }
+
+  /// Room for the menu bar, header, footer, and a margin below the popover.
+  private static var maxContentHeight: CGFloat {
+    max(200, (NSScreen.main?.visibleFrame.height ?? 800) - 160)
   }
 
   private var header: some View {
@@ -48,11 +54,14 @@ public struct PopoverView: View {
       .padding(16)
     case .loading, .ready:
       let projection = model.projection ?? .empty(now: 0)
-      ViewThatFits(in: .vertical) {
+      // Size to the content and scroll only past the screen's height. A bare ScrollView has
+      // no height of its own, so in a window that sizes to fit it would collapse to nothing.
+      ScrollView(.vertical) {
         sections(projection)
-        ScrollView(.vertical) { sections(projection) }
-          .frame(maxHeight: 560)
+          .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { contentHeight = $0 }
       }
+      .scrollBounceBehavior(.basedOnSize)
+      .frame(height: min(contentHeight, Self.maxContentHeight))
     }
   }
 
