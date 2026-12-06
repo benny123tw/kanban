@@ -381,3 +381,108 @@ private func makeModel(_ reader: DetailReader) async throws -> (BoardModel, URL)
   await model.openNeighbor(waiting.indices.contains(index + 1) ? 1 : -1)
   #expect(model.openTaskID == "KAN-5")
 }
+
+/// Serves an older snapshot until told to catch up, and can pause the next read.
+private final class SnapshotGate: @unchecked Sendable {
+  private let lock = NSLock()
+  private let frozen: BoardSnapshot
+  private var stale = true
+  private var holdNext = false
+  private let started = DispatchSemaphore(value: 0)
+  private let gate = DispatchSemaphore(value: 0)
+
+  init(frozen: BoardSnapshot) { self.frozen = frozen }
+
+  func holdNextRead() { lock.withLock { holdNext = true } }
+
+  func waitForHeldRead() -> Bool { started.wait(timeout: .now() + 5) == .success }
+
+  /// Lets the held read finish with the live logs.
+  func catchUpAndRelease() {
+    lock.withLock { stale = false }
+    gate.signal()
+  }
+
+  func read(_ board: Board) throws -> BoardSnapshot {
+    let hold = lock.withLock {
+      defer { holdNext = false }
+      return holdNext
+    }
+    if hold {
+      started.signal()
+      _ = gate.wait(timeout: .now() + 10)
+    }
+    return try lock.withLock { stale } ? frozen : board.snapshot()
+  }
+}
+
+/// KAN-5 blocked after the board read, so the detail shows Blocked while the board still shows
+/// it in Waiting, where J would open KAN-6.
+@MainActor
+private func makeDisagreeingModel() async throws -> (BoardModel, SnapshotGate, URL) {
+  let directory = try LiveFixture.makeDirectory()
+  let gate = SnapshotGate(frozen: try Board(dataDir: directory.path).snapshot())
+  let model = BoardModel(
+    dataDirectory: directory.path, launchError: nil, loadNow: false, readSnapshot: gate.read,
+    readDetail: { try $0.taskDetail(taskId: $1) })
+  await model.refresh()
+  let handle = try FileHandle(forWritingTo: directory.appendingPathComponent("tasks.jsonl"))
+  try handle.seekToEnd()
+  let now = UInt64(Date().timeIntervalSince1970 * 1_000)
+  try handle.write(contentsOf: Data(#"\#n{"ts_ms":\#(now),"op":"block","task":"KAN-5","text":"Need a label"}"#.utf8))
+  try handle.close()
+  await model.open("KAN-5")
+  #expect(model.detail?.task.status == .blocked)
+  let waiting = model.projection?.cards(in: .waiting).map(\.id) ?? []
+  #expect(waiting.firstIndex(of: "KAN-6") == waiting.firstIndex(of: "KAN-5").map { $0 + 1 })
+  return (model, gate, directory)
+}
+
+@MainActor
+@Test func aWaitingKeyMovesInTheNewColumnOnceTheBoardCatchesUp() async throws {
+  let (model, gate, directory) = try await makeDisagreeingModel()
+  defer { try? FileManager.default.removeItem(at: directory) }
+
+  gate.holdNextRead()
+  let key = Task { await model.openNeighbor(1) }
+  try #require(await Task.detached { gate.waitForHeldRead() }.value, "the board read never started")
+  gate.catchUpAndRelease()
+  await key.value
+
+  // Blocked is KAN-5 then KAN-2, so J moves to KAN-2 rather than to KAN-6 in Waiting.
+  #expect(model.projection?.cards(in: .blocked).map(\.id) == ["KAN-5", "KAN-2"])
+  #expect(model.openTaskID == "KAN-2")
+}
+
+@MainActor
+@Test func aWaitingKeyIsDroppedWhenTheUserLeavesAndComesBack() async throws {
+  let (model, gate, directory) = try await makeDisagreeingModel()
+  defer { try? FileManager.default.removeItem(at: directory) }
+
+  gate.holdNextRead()
+  let key = Task { await model.openNeighbor(1) }
+  try #require(await Task.detached { gate.waitForHeldRead() }.value, "the board read never started")
+  model.section = .needsYou
+  model.section = .board
+  gate.catchUpAndRelease()
+  await key.value
+
+  #expect(model.openTaskID == "KAN-5")
+  #expect(model.section == .board)
+}
+
+@MainActor
+@Test func aWaitingKeyDoesNotPullTheUserBackFromNeedsYou() async throws {
+  let (model, gate, directory) = try await makeDisagreeingModel()
+  defer { try? FileManager.default.removeItem(at: directory) }
+
+  gate.holdNextRead()
+  let key = Task { await model.openNeighbor(1) }
+  try #require(await Task.detached { gate.waitForHeldRead() }.value, "the board read never started")
+  model.section = .needsYou
+  gate.catchUpAndRelease()
+  await key.value
+
+  #expect(model.section == .needsYou)
+  #expect(model.openTaskID == "KAN-5")
+}

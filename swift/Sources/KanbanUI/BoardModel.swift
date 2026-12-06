@@ -27,7 +27,9 @@ public final class BoardModel {
   public private(set) var isRefreshing = false
   public let dataDirectory: String
 
-  public var section: BoardSection = .board
+  public var section: BoardSection = .board {
+    didSet { if section != oldValue { navigation += 1 } }
+  }
   public var selectedTaskID: String?
   public var unassignedExpanded = false
   public var newTaskRequested = false
@@ -48,6 +50,9 @@ public final class BoardModel {
   @ObservationIgnored private var detailGeneration = 0
   /// Reads asked for, and the newest request the last applied snapshot started after.
   @ObservationIgnored private var requestedReads = 0
+  /// Changes when the user changes page, opens another task, or closes the detail; refreshes leave
+  /// it. A J / K that waited for a board read runs only if it is unchanged.
+  @ObservationIgnored private var navigation = 0
   @ObservationIgnored private var completedReads = 0
   @ObservationIgnored private var reader: Task<Void, Never>?
 
@@ -190,6 +195,7 @@ public final class BoardModel {
   public func open(_ taskID: String) async {
     select(taskID)
     if openTaskID != taskID {
+      navigation += 1
       openTaskID = taskID
       if detail?.task.id != taskID { detail = nil }
       detailError = nil
@@ -199,6 +205,7 @@ public final class BoardModel {
 
   /// Back to the board, keeping the task selected.
   public func closeDetail() {
+    navigation += 1
     detailGeneration += 1
     openTaskID = nil
     detail = nil
@@ -207,10 +214,15 @@ public final class BoardModel {
 
   /// Opens the next (`offset` 1) or previous (-1) task in the open task's column.
   /// Moves only when the board shows the task in the column of the status on screen. Otherwise it
-  /// waits for a board read (joining one in flight) and, if they still disagree because the logs
-  /// keep changing, ignores the key rather than follow the older column.
+  /// waits for a board read (joining one in flight) and moves only if the user is still on the same
+  /// detail and the two now agree; otherwise the key is dropped.
   public func openNeighbor(_ offset: Int) async {
-    if !boardMatchesDetail { await refresh() }
+    if !boardMatchesDetail {
+      let pressedOn = navigation
+      await refresh()
+      // The key belongs to the page and task it was pressed on.
+      guard navigation == pressedOn else { return }
+    }
     guard boardMatchesDetail, let openTaskID, let projection, let column = column(of: openTaskID)
     else { return }
     let cards = projection.cards(in: column)
