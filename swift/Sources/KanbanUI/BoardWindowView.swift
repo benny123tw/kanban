@@ -21,8 +21,7 @@ public struct BoardWindowView: View {
       .background(Theme.window)
     }
     .background(Theme.window)
-    // The title bar is hidden: content starts at the window top, as in the design. The toolbar
-    // shares the traffic lights' row, and the sidebar leaves room for the lights itself.
+    // Content extends under the hidden title bar; the sidebar's top spacer keeps clear of the window controls.
     .ignoresSafeArea(.container, edges: .top)
     .foregroundStyle(Theme.ink)
     .frame(minWidth: Theme.Metric.windowMinimum.width, minHeight: Theme.Metric.windowMinimum.height)
@@ -78,8 +77,7 @@ private struct SidebarView: View {
   var body: some View {
     let projection = model.projection
     VStack(alignment: .leading, spacing: 14) {
-      // Room for the window controls drawn over the hidden title bar: the design's 12 pt top
-      // padding plus their 18 pt row, so the app mark sits 44 pt from the top.
+      // Room for the window controls drawn over the hidden title bar.
       Color.clear.frame(height: 30)
       HStack(spacing: 8) {
         AppMark()
@@ -376,7 +374,6 @@ private struct BoardContentView: View {
             showEmpty: !loading && projection.taskCount > 0,
             selectedTaskID: model.selectedTaskID
           ) { id in Task { await model.open(id) } }
-          // Leading, not the default center: an empty column's header and "No tasks" would float.
           .frame(width: columnWidth, alignment: .topLeading)
         }
       }
