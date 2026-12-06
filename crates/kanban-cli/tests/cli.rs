@@ -445,6 +445,10 @@ fn agent_workflow_claim_note_block_done() {
         .map(|a| a["op"].as_str().unwrap())
         .collect();
     assert_eq!(ops, vec!["claim", "note", "block", "unblock", "done"]);
+    assert_eq!(
+        v["timeline"].as_array().unwrap().last().unwrap()["kind"],
+        "done"
+    );
 
     // Completed tasks are hidden by default
     let v = ab_json(&env, &env.repo, &["list"]);
@@ -476,6 +480,83 @@ fn list_json_matches_the_core_board_projection() {
     expected["ok"] = json!(true);
     expected["notifications"] = json!(snapshot.notifications());
     assert_eq!(actual, expected);
+}
+
+#[test]
+fn show_renders_resume_context_and_timeline_and_adds_them_to_json() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(
+        dir.path().join(kanban_core::paths::TASKS_FILE),
+        r#"{"ts_ms":10,"op":"create","task":"KAN-1","text":"Fix login","repo_id":"app","branch":"feature/login"}
+{"ts_ms":20,"op":"claim","task":"KAN-1","session":"codex:work"}
+{"ts_ms":30,"op":"note","task":"KAN-1","session":"codex:work","text":"First line\nSecond line"}
+{"ts_ms":40,"op":"block","task":"KAN-1","text":"Waiting for staging"}
+{"ts_ms":50,"op":"create","task":"KAN-2","text":"Update config"}
+{"ts_ms":60,"op":"note","task":"KAN-2","text":"Check the settings"}"#,
+    )
+    .unwrap();
+    std::fs::write(
+        dir.path().join(kanban_core::paths::EVENTS_FILE),
+        r#"{"ts_ms":25,"agent":"codex","session_id":"work","event":"UserPromptSubmit","detail":{"prompt":"Fix the login redirect"}}
+{"ts_ms":35,"agent":"codex","session_id":"work","event":"Stop","detail":{"last_message":"NEXT: Write docs"}}"#,
+    )
+    .unwrap();
+    let show = |id: &str, flags: &[&str]| {
+        let output = Command::new(BIN)
+            .args(["show", id])
+            .args(flags)
+            .env("KANBAN_HOME", dir.path())
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        String::from_utf8(output.stdout).unwrap()
+    };
+
+    let human = show("KAN-1", &[]);
+    let mut lines = human.lines();
+    assert_eq!(lines.next(), Some("KAN-1  Fix login  [⛔ blocked]"));
+    assert!(lines
+        .next()
+        .unwrap()
+        .starts_with("  next: Write docs  (codex's last turn, "));
+    for line in [
+        "  intent: Fix the login redirect",
+        "  branch: feature/login",
+        "  bound branch: feature/login (app)",
+        "  blocked: Waiting for staging",
+        "  sessions:",
+    ] {
+        assert_eq!(lines.next(), Some(line), "{human}");
+    }
+    assert!(lines.any(|line| line.contains("codex resume work")));
+    assert_eq!(lines.next(), Some("  timeline:"));
+    assert!(lines.any(|line| line.ends_with("note  First line Second line  (codex)")));
+    assert!(lines.any(|line| line.ends_with("last activity  Fix the login redirect  (codex)")));
+    assert!(!human.contains("  activity:"));
+    let fallback = show("KAN-2", &[]);
+    assert!(fallback.contains("  next: Check the settings  (latest note, "));
+
+    let actual: Value = serde_json::from_str(&show("kan-1", &["--json"])).unwrap();
+    let board = Kanban::open(dir.path());
+    let snap = board
+        .snapshot_with(100, &kanban_core::NoGit, &|_| false)
+        .unwrap();
+    let detail = board
+        .task_detail_with("KAN-1", 100, &kanban_core::NoGit, &|_| false)
+        .unwrap();
+    assert_eq!(
+        actual,
+        json!({
+            "ok": true,
+            "task": snap.task("KAN-1").unwrap(),
+            "resume": detail.resume,
+            "timeline": detail.timeline,
+        })
+    );
 }
 
 #[test]

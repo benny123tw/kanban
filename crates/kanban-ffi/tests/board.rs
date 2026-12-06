@@ -56,6 +56,34 @@ fn missing_directory_has_an_empty_snapshot_and_is_not_created() {
 }
 
 #[test]
+fn task_detail_matches_the_snapshot_and_returns_not_found_for_unknown_tasks() {
+    let tmp = tempfile::tempdir().unwrap();
+    fs::write(
+        tmp.path().join(paths::TASKS_FILE),
+        r#"{"ts_ms":10,"op":"create","task":"KAN-1","text":"Fix login"}
+{"ts_ms":20,"op":"claim","task":"KAN-1","session":"codex:work"}"#,
+    )
+    .unwrap();
+    fs::write(
+        tmp.path().join(paths::EVENTS_FILE),
+        r#"{"ts_ms":30,"agent":"codex","session_id":"work","event":"SessionStart"}
+{"ts_ms":40,"agent":"codex","session_id":"work","event":"Stop","detail":{"last_message":"NEXT: Write docs"}}"#,
+    )
+    .unwrap();
+    let board = Board::new(Some(tmp.path().to_str().unwrap().into())).unwrap();
+    let snapshot = board.snapshot().unwrap();
+    let detail = board.task_detail("kan-1".into()).unwrap();
+    assert_eq!(detail.task, snapshot.tasks[0]);
+    assert!(!detail.timeline.is_empty());
+    assert_eq!(
+        board.task_detail("KAN-404".into()),
+        Err(BoardError::NotFound {
+            message: "task KAN-404".into(),
+        })
+    );
+}
+
+#[test]
 fn snapshot_preserves_the_core_board_projection() {
     let tmp = tempfile::tempdir().unwrap();
     let dir = tmp.path().to_str().unwrap();

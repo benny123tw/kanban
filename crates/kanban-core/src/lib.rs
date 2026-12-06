@@ -148,8 +148,25 @@ impl Kanban {
         git: &dyn GitResolver,
         interrupt_probe: &dyn Fn(&str) -> bool,
     ) -> Result<TaskDetail, BoardError> {
-        let _ = (task_id, now_ms, git, interrupt_probe);
-        todo!("PR 5: task_detail_with")
+        let parsed = reader::read_all_events(&self.dir)?;
+        let sessions = session::fold_sessions(&parsed.events);
+        let (ops, bad_lines) = self.store().load_ops()?;
+        let ledger = TaskLedger {
+            bad_lines,
+            ..task::fold_tasks(&ops)
+        };
+        let mut snap = build_board(&sessions, &ledger, git, now_ms, &self.cfg, interrupt_probe);
+        snap.bad_event_lines = parsed.bad_lines;
+        let task = snap
+            .task(task_id)
+            .cloned()
+            .ok_or_else(|| BoardError::NotFound(format!("task {task_id}")))?;
+        Ok(TaskDetail {
+            now_ms,
+            resume: detail::resume_context(&task),
+            timeline: detail::task_timeline(&task.id, &ops, &sessions, &snap),
+            task,
+        })
     }
 
     /// Create a task (human). Returns the new id.
@@ -384,6 +401,9 @@ fn set_git(op: &mut TaskOp, g: Option<&GitInfo>) {
 
 #[cfg(test)]
 mod create_task_tests;
+
+#[cfg(test)]
+mod detail_tests;
 
 #[cfg(test)]
 mod tests {
