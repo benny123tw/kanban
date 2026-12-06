@@ -174,7 +174,6 @@ impl Kanban {
         &self,
         session_key: &str,
         title: &str,
-        now_ms: u64,
     ) -> Result<String, BoardError> {
         self.create_task_from_session_with(
             session_key,
@@ -189,7 +188,7 @@ impl Kanban {
         &self,
         session_key: &str,
         title: &str,
-        now_ms: u64,
+        mut clock: impl FnMut() -> u64,
         mut resolve_git: impl FnMut(&str) -> Option<GitInfo>,
         mut fingerprint: impl FnMut(&Path) -> Result<EventLogFingerprint, BoardError>,
     ) -> Result<String, BoardError> {
@@ -209,9 +208,9 @@ impl Kanban {
             if fingerprint(&self.dir)? != before {
                 continue;
             }
-            if session.is_none() {
-                return Err(BoardError::NotFound(format!("session {session_key}")));
-            }
+            let session =
+                session.ok_or_else(|| BoardError::NotFound(format!("session {session_key}")))?;
+            let last_clear_end = session.clear_ends.iter().map(|mark| mark.ts_ms).max();
 
             // Pair event-time handoffs before taking the task lock. Their claims depend on the locked ledger.
             let handoffs = clear_handoffs(&sessions);
@@ -229,8 +228,24 @@ impl Kanban {
                         task_id,
                     });
                 }
-                let (ops, task_id) =
-                    claim_ops(ledger, session_key, &target, git.as_ref(), "user", now_ms)?;
+                let mut claimed_at = clock();
+                if let Some(ended_at) = last_clear_end {
+                    // A /clear successor can inherit claims dated at or before the handoff.
+                    let after_clear = ended_at.checked_add(1).ok_or_else(|| {
+                        BoardError::Invalid(format!(
+                            "session {session_key} has a /clear timestamp too large to follow"
+                        ))
+                    })?;
+                    claimed_at = claimed_at.max(after_clear);
+                }
+                let (ops, task_id) = claim_ops(
+                    ledger,
+                    session_key,
+                    &target,
+                    git.as_ref(),
+                    "user",
+                    claimed_at,
+                )?;
                 Ok((ops, Some(task_id)))
             })?;
             if let Some(task_id) = task_id {

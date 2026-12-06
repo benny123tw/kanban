@@ -56,8 +56,6 @@ impl Board {
         session_key: String,
         title: String,
     ) -> Result<String, BoardError> {
-        Ok(self
-            .kanban
-            .create_task_from_session(&session_key, &title, now_ms())?)
+        Ok(self.kanban.create_task_from_session(&session_key, &title)?)
     }
 }

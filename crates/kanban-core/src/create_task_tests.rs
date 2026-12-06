@@ -32,7 +32,7 @@ fn create(board: &Kanban, key: &str, git: Option<&GitInfo>) -> Result<String, Bo
     board.create_task_from_session_with(
         key,
         "  Fix login  ",
-        50,
+        || 50,
         |_| git.cloned(),
         reader::event_log_fingerprint,
     )
@@ -115,11 +115,11 @@ fn invalid_input_and_missing_session_do_not_write_operations() {
     append_event(&board, start("work"));
 
     assert!(matches!(
-        board.create_task_from_session(SESSION, " \t ", 50),
+        board.create_task_from_session(SESSION, " \t "),
         Err(BoardError::Invalid(_)),
     ));
     assert!(matches!(
-        board.create_task_from_session("", "Fix login", 50),
+        board.create_task_from_session("", "Fix login"),
         Err(BoardError::Invalid(_)),
     ));
     for key in ["claude:missing", "claude:wor", "work", "Claude:work"] {
@@ -241,7 +241,7 @@ fn racing_creates_check_the_winning_claim_or_branch_binding() {
                         board.create_task_from_session_with(
                             key,
                             "Fix login",
-                            50,
+                            || 50,
                             |_| {
                                 ready.wait();
                                 Some(git.clone())
@@ -279,7 +279,7 @@ fn event_rotation_at_the_locked_check_retries_with_fresh_git_info() {
         .create_task_from_session_with(
             SESSION,
             "Fix login",
-            50,
+            || 50,
             |_| {
                 git_reads += 1;
                 Some(git(Some(if git_reads == 1 {
@@ -326,7 +326,7 @@ fn continuously_changing_events_can_exhaust_preflight_without_writing() {
     let result = board.create_task_from_session_with(
         SESSION,
         "Fix login",
-        50,
+        || panic!("a retry must happen before the clock is sampled"),
         |_| {
             attempts += 1;
             append_event(&board, start("parallel"));
@@ -337,6 +337,88 @@ fn continuously_changing_events_can_exhaust_preflight_without_writing() {
     assert!(matches!(result, Err(BoardError::Unavailable(_))));
     assert_eq!(attempts, 3);
     assert_eq!(fs::read(board.store().path()).unwrap(), before);
+}
+
+#[test]
+fn a_claim_written_after_a_clear_retry_is_not_inherited_by_the_successor() {
+    for clock_ms in [15, 20, 25] {
+        let dir = tempfile::tempdir().unwrap();
+        let board = Kanban::open(dir.path());
+        append_event(&board, start("work"));
+        let git_reads = std::cell::Cell::new(0);
+        let mut clock_reads = 0;
+
+        let id = board
+            .create_task_from_session_with(
+                SESSION,
+                "Task for the selected session",
+                || {
+                    assert!(dir.path().join(paths::TASKS_LOCK_FILE).exists());
+                    assert_eq!(git_reads.get(), 2);
+                    clock_reads += 1;
+                    clock_ms
+                },
+                |_| {
+                    git_reads.set(git_reads.get() + 1);
+                    if git_reads.get() == 1 {
+                        append_event(
+                            &board,
+                            json!({
+                                "agent": "claude", "session_id": "work", "event": "SessionEnd",
+                                "cwd": CWD, "ts_ms": 20, "detail": {"reason": "clear"},
+                            }),
+                        );
+                        append_event(
+                            &board,
+                            json!({
+                                "agent": "claude", "session_id": "next", "event": "SessionStart",
+                                "cwd": CWD, "ts_ms": 21, "detail": {"source": "clear"},
+                            }),
+                        );
+                    }
+                    None
+                },
+                reader::event_log_fingerprint,
+            )
+            .unwrap();
+
+        assert_eq!(clock_reads, 1);
+        let (ops, _) = board.store().load_ops().unwrap();
+        assert_eq!(
+            ops.iter().map(|op| op.ts_ms).collect::<Vec<_>>(),
+            [clock_ms.max(21); 2],
+        );
+        let snapshot = board.snapshot_with(30, &NoGit, &|_| false).unwrap();
+        assert_eq!(snapshot.tasks[0].id, id);
+        assert_eq!(snapshot.tasks[0].sessions.len(), 1);
+        assert_eq!(snapshot.tasks[0].sessions[0].key, SESSION);
+        assert_eq!(
+            snapshot.tasks[0].sessions[0].assignment,
+            Assignment::Claimed
+        );
+        assert_eq!(snapshot.unassigned.len(), 1);
+        assert_eq!(snapshot.unassigned[0].key, "claude:next");
+    }
+}
+
+#[test]
+fn an_unrepresentable_post_clear_timestamp_does_not_write_operations() {
+    let dir = tempfile::tempdir().unwrap();
+    let board = Kanban::open(dir.path());
+    append_event(&board, start("work"));
+    append_event(
+        &board,
+        json!({
+            "agent": "claude", "session_id": "work", "event": "SessionEnd",
+            "cwd": CWD, "ts_ms": u64::MAX, "detail": {"reason": "clear"},
+        }),
+    );
+
+    assert!(matches!(
+        create(&board, SESSION, None),
+        Err(BoardError::Invalid(_))
+    ));
+    assert!(!board.store().path().exists());
 }
 
 #[test]
