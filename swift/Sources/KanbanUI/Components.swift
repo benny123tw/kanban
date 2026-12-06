@@ -5,7 +5,6 @@ import SwiftUI
 public struct StatusGlyph: View {
   let kind: StatusKind
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
-  @State private var spinning = false
 
   public init(_ kind: StatusKind) { self.kind = kind }
 
@@ -15,6 +14,12 @@ public struct StatusGlyph: View {
       .accessibilityHidden(true)
   }
 
+  static func angle(at date: Date) -> Angle {
+    let turn = Theme.Motion.workingTurn
+    let phase = date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: turn) / turn
+    return .degrees(phase * 360)
+  }
+
   @ViewBuilder private var shape: some View {
     switch kind {
     case .needsYou:
@@ -22,17 +27,15 @@ public struct StatusGlyph: View {
     case .blocked:
       RoundedRectangle(cornerRadius: 2).fill(Theme.blocked).frame(width: 8, height: 8)
     case .working:
-      Circle()
-        .trim(from: 0, to: 0.75)
-        .stroke(Theme.working, lineWidth: 2)
-        .frame(width: 7, height: 7)
-        .rotationEffect(.degrees(spinning && !reduceMotion ? 360 : 0))
-        .animation(
-          spinning && !reduceMotion
-            ? .linear(duration: Theme.Motion.workingTurn).repeatForever(autoreverses: false) : nil,
-          value: spinning && !reduceMotion
-        )
-        .onAppear { spinning = true }
+      // The angle comes from the clock, not a repeating animation: a `repeatForever` started on
+      // appear also animates any layout change, which made the glyph slide back and forth.
+      TimelineView(.animation(paused: reduceMotion)) { context in
+        Circle()
+          .trim(from: 0, to: 0.75)
+          .stroke(Theme.working, lineWidth: 2)
+          .frame(width: 7, height: 7)
+          .rotationEffect(reduceMotion ? .zero : Self.angle(at: context.date))
+      }
     case .waiting:
       Circle().strokeBorder(Theme.waiting, lineWidth: 1.5).frame(width: 9, height: 9)
     case .done:

@@ -3,7 +3,6 @@ import SwiftUI
 /// The task detail that replaces the board when a task is opened (docs/m2-app-ui.md §9).
 struct TaskDetailView: View {
   @Bindable var model: BoardModel
-  @FocusState private var focused: Bool
 
   var body: some View {
     Group {
@@ -16,19 +15,6 @@ struct TaskDetailView: View {
       }
     }
     .frame(maxWidth: .infinity, maxHeight: .infinity)
-    .focusable()
-    .focusEffectDisabled()
-    .focused($focused)
-    .onAppear { focused = true }
-    .onKeyPress(.escape) {
-      model.closeDetail()
-      return .handled
-    }
-    .onKeyPress(characters: ["j", "k"]) { press in
-      let offset = press.characters == "j" ? 1 : -1
-      Task { await model.openNeighbor(offset) }
-      return .handled
-    }
   }
 
   private func content(_ detail: DetailProjection) -> some View {

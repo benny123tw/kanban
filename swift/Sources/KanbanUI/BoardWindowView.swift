@@ -3,6 +3,7 @@ import SwiftUI
 /// The single board window (docs/m2-app-ui.md §4).
 public struct BoardWindowView: View {
   @Bindable var model: BoardModel
+  @FocusState private var keysFocused: Bool
 
   public init(model: BoardModel) { self.model = model }
 
@@ -23,10 +24,30 @@ public struct BoardWindowView: View {
     .foregroundStyle(Theme.ink)
     .frame(minWidth: Theme.Metric.windowMinimum.width, minHeight: Theme.Metric.windowMinimum.height)
     .preferredColorScheme(.dark)
+    // Keys live on the root, which never leaves the window. On the detail view they lost focus
+    // as soon as Esc removed it or J/K replaced its content, so the next key went nowhere.
+    .focusable()
+    .focusEffectDisabled()
+    .focused($keysFocused)
+    .onAppear { keysFocused = true }
+    .onChange(of: model.openTaskID) { keysFocused = true }
+    .onChange(of: model.newTaskRequested) { if !model.newTaskRequested { keysFocused = true } }
+    .onKeyPress(.escape) {
+      guard detailOpen else { return .ignored }
+      model.closeDetail()
+      return .handled
+    }
+    .onKeyPress(characters: ["j", "k"]) { press in
+      guard detailOpen else { return .ignored }
+      Task { await model.openNeighbor(press.characters == "j" ? 1 : -1) }
+      return .handled
+    }
     .sheet(isPresented: $model.newTaskRequested) {
       NewTaskSheet(model: model)
     }
   }
+
+  private var detailOpen: Bool { model.section == .board && model.openTaskID != nil }
 
   @ViewBuilder private var content: some View {
     switch model.phase {
