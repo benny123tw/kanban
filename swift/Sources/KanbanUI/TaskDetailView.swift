@@ -9,7 +9,9 @@ struct TaskDetailView: View {
       if let detail = model.detail {
         content(DetailProjection(detail: detail))
       } else if let error = model.detailError {
-        FailureView(message: error) { Task { await model.refresh() } }
+        FailureView(title: "Couldn’t open \(model.openTaskID ?? "the task")", message: error) {
+          Task { await model.refresh() }
+        }
       } else {
         Color.clear
       }

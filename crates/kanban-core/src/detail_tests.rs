@@ -143,6 +143,8 @@ fn equal_timestamps_keep_ops_in_log_order_then_session_rows_in_key_order() {
             Reopened,
             SessionStarted,
             SessionStarted,
+            // claude:z ends at its start time; codex:ended ends at 20 too.
+            SessionEnded,
             SessionEnded,
             LastActivity,
         ]
@@ -156,6 +158,7 @@ fn equal_timestamps_keep_ops_in_log_order_then_session_rows_in_key_order() {
             .collect::<Vec<_>>(),
         [
             (20, "claude:a"),
+            (20, "claude:z"),
             (20, "claude:z"),
             (20, "codex:ended"),
             (30, "claude:a")
@@ -272,5 +275,33 @@ fn resume_prefers_the_first_usable_session_fields_and_keeps_session_order() {
             })
             .collect::<Vec<_>>(),
         [SessionStarted, LastActivity]
+    );
+}
+
+#[test]
+fn next_step_age_comes_from_the_turn_that_wrote_it() {
+    let dir = logs(
+        r#"{"ts_ms":10,"agent":"claude","session_id":"s","event":"SessionStart"}
+{"ts_ms":20,"agent":"claude","session_id":"s","event":"Stop","detail":{"last_message":"NEXT: Ship it"}}
+{"ts_ms":90,"agent":"claude","session_id":"s","event":"SessionEnd"}"#,
+        r#"{"ts_ms":1,"op":"create","task":"KAN-1"}
+{"ts_ms":11,"op":"claim","task":"KAN-1","session":"claude:s"}"#,
+    );
+    let next = read_detail(&dir, "KAN-1").resume.next_step.unwrap();
+    assert_eq!(next.text, "Ship it");
+    assert_eq!(next.ts_ms, 20);
+}
+
+#[test]
+fn a_session_that_ends_at_its_start_time_still_shows_its_end_after_the_start() {
+    let dir = logs(
+        r#"{"ts_ms":10,"agent":"claude","session_id":"s","event":"SessionStart"}
+{"ts_ms":10,"agent":"claude","session_id":"s","event":"SessionEnd"}"#,
+        r#"{"ts_ms":1,"op":"create","task":"KAN-1"}
+{"ts_ms":10,"op":"claim","task":"KAN-1","session":"claude:s"}"#,
+    );
+    assert_eq!(
+        kinds(&read_detail(&dir, "KAN-1")),
+        [Created, Claimed, SessionStarted, SessionEnded]
     );
 }

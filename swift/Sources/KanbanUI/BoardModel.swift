@@ -103,25 +103,28 @@ public final class BoardModel {
   private func readUntilCurrent() async {
     guard let board else { return }
     isRefreshing = true
-    while completedReads < requestedReads {
-      let generation = requestedReads
-      let directory = explicitDirectory
-      let read = readSnapshot
-      let result = await Task.detached(priority: .userInitiated) {
-        Result {
-          if let directory {
-            try DataDirectory.require(directory)
+    // A refresh requested while the detail loads joins this reader, so check again after it.
+    repeat {
+      while completedReads < requestedReads {
+        let generation = requestedReads
+        let directory = explicitDirectory
+        let read = readSnapshot
+        let result = await Task.detached(priority: .userInitiated) {
+          Result {
+            if let directory {
+              try DataDirectory.require(directory)
+            }
+            return try read(board)
           }
-          return try read(board)
-        }
-      }.value
-      apply(result)
-      completedReads = generation
-    }
-    // The open detail follows the board, so both show the same revision of the logs.
-    if openTaskID != nil, case .ready = phase {
-      await loadDetail()
-    }
+        }.value
+        apply(result)
+        completedReads = generation
+      }
+      // The open detail follows the board, so both show the same revision of the logs.
+      if openTaskID != nil, case .ready = phase {
+        await loadDetail()
+      }
+    } while completedReads < requestedReads
     isRefreshing = false
     reader = nil
   }
@@ -232,6 +235,8 @@ public final class BoardModel {
       detail = loaded
       detailError = nil
     case .failure(let error):
+      // Never leave an older read on screen as if it were current.
+      detail = nil
       detailError = Self.message(for: error)
     }
   }
@@ -239,6 +244,8 @@ public final class BoardModel {
   private func finish(_ result: Result<String, any Error>) async -> ActionOutcome {
     switch result {
     case .success(let taskID):
+      // Show the board, where the new card is selected, even if a task was open.
+      closeDetail()
       await refresh()
       select(taskID)
       return .created(taskID: taskID)

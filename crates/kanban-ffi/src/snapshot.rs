@@ -117,6 +117,8 @@ impl From<core::SessionView> for SessionView {
             title,
             intent,
             next_step,
+            // The detail's `NextStep.ts_ms` carries it to the app.
+            next_step_ms: _,
             blocked_reason,
             last_error,
             started_ms,

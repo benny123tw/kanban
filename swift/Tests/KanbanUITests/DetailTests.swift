@@ -124,6 +124,7 @@ private func detail(
 private final class DetailReader: @unchecked Sendable {
   private let lock = NSLock()
   private var held: String?
+  private var failing: Set<String> = []
   private let gate = DispatchSemaphore(value: 0)
   private(set) var reads: [String] = []
 
@@ -133,12 +134,18 @@ private final class DetailReader: @unchecked Sendable {
 
   func release() { gate.signal() }
 
+  func fail(_ taskID: String) {
+    lock.withLock { _ = failing.insert(taskID) }
+  }
+
   func read(_ board: Board, _ taskID: String) throws -> TaskDetail {
-    let shouldHold = lock.withLock {
+    let (shouldHold, shouldFail) = lock.withLock {
       reads.append(taskID)
-      return held == taskID
+      defer { if held == taskID { held = nil } }
+      return (held == taskID, failing.contains(taskID))
     }
     if shouldHold { _ = gate.wait(timeout: .now() + 10) }
+    if shouldFail { throw BoardError.NotFound(message: "task \(taskID)") }
     guard let task = try board.snapshot().tasks.first(where: { $0.id == taskID }) else {
       throw BoardError.NotFound(message: "task \(taskID)")
     }
@@ -242,4 +249,57 @@ private func makeModel(_ reader: DetailReader) async throws -> (BoardModel, URL)
   #expect(projection.sessions.first?.resumeCommand == detail.task.sessions.first?.resumeCommand)
   #expect(projection.sessions.first?.resumeCommand != nil)
   #expect(throws: BoardError.self) { try board.taskDetail(taskId: "KAN-99") }
+}
+
+@MainActor
+@Test func aRefreshRequestedWhileTheDetailLoadsReadsTheBoardAgain() async throws {
+  let reader = DetailReader()
+  let (model, directory) = try await makeModel(reader)
+  defer { try? FileManager.default.removeItem(at: directory) }
+  await model.open("KAN-5")
+
+  reader.hold("KAN-5")
+  let first = Task { await model.refresh() }
+  while reader.reads.count < 2 { try await Task.sleep(for: .milliseconds(5)) }
+  let written = try Board(dataDir: directory.path).createTask(title: "Written during the detail read")
+  let second = Task { await model.refresh() }
+  try await Task.sleep(for: .milliseconds(20))
+  reader.release()
+  await first.value
+  await second.value
+
+  let ids = BoardColumn.allCases.flatMap { model.projection?.cards(in: $0) ?? [] }.map(\.id)
+  #expect(ids.contains(written))
+  #expect(model.detail?.task.id == "KAN-5")
+}
+
+@MainActor
+@Test func creatingATaskFromAnOpenDetailShowsTheBoardWithTheNewCard() async throws {
+  let reader = DetailReader()
+  let (model, directory) = try await makeModel(reader)
+  defer { try? FileManager.default.removeItem(at: directory) }
+  await model.open("KAN-5")
+
+  guard case .created(let id) = await model.createTask(title: "From the detail") else {
+    Issue.record("create failed")
+    return
+  }
+  #expect(model.openTaskID == nil)
+  #expect(model.detail == nil)
+  #expect(model.selectedTaskID == id)
+}
+
+@MainActor
+@Test func aFailedDetailRefreshReplacesTheOlderDetail() async throws {
+  let reader = DetailReader()
+  let (model, directory) = try await makeModel(reader)
+  defer { try? FileManager.default.removeItem(at: directory) }
+  await model.open("KAN-5")
+  #expect(model.detail?.task.id == "KAN-5")
+
+  reader.fail("KAN-5")
+  await model.refresh()
+  #expect(model.detail == nil)
+  #expect(model.detailError == "task KAN-5")
+  #expect(model.openTaskID == "KAN-5")
 }

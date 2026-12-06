@@ -538,12 +538,13 @@ private struct NewTaskSheet: View {
 }
 
 struct FailureView: View {
+  var title = "Couldn’t read Kanban logs"
   let message: String
   let retry: () -> Void
 
   var body: some View {
     VStack(spacing: 10) {
-      Text("Couldn’t read Kanban logs").font(Theme.Font.heading)
+      Text(title).font(Theme.Font.heading)
       Text(message)
         .font(Theme.Font.body)
         .foregroundStyle(Theme.inkSecondary)

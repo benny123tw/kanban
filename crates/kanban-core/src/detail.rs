@@ -144,7 +144,8 @@ pub fn resume_context(task: &TaskView) -> ResumeContext {
                 source: NextStepSource::SessionTurn,
                 session_key: Some(s.key.clone()),
                 agent: Some(s.agent.clone()),
-                ts_ms: s.last_event_ms,
+                // The turn that wrote the text, not the session's latest event.
+                ts_ms: s.next_step_ms.unwrap_or(s.last_event_ms),
             })
         })
         .or_else(|| {
@@ -267,15 +268,18 @@ pub fn task_timeline(
             agent: view.map(|s| s.agent.clone()),
             by: None,
         };
-        let finish = (session.last_event_ms > session.started_ms).then(|| TimelineEntry {
-            ts_ms: session.last_event_ms,
-            kind: if session.ended {
-                TimelineEntryKind::SessionEnded
-            } else {
-                TimelineEntryKind::LastActivity
-            },
-            ..start.clone()
-        });
+        // An ended session always gets its end row, even at its start time; the stable sort below
+        // keeps it after the start.
+        let finish =
+            (session.ended || session.last_event_ms > session.started_ms).then(|| TimelineEntry {
+                ts_ms: session.last_event_ms,
+                kind: if session.ended {
+                    TimelineEntryKind::SessionEnded
+                } else {
+                    TimelineEntryKind::LastActivity
+                },
+                ..start.clone()
+            });
         timeline.push(start);
         timeline.extend(finish);
     }
