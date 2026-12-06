@@ -1,4 +1,5 @@
 import Foundation
+import KanbanUI
 import SwiftUI
 
 @main
@@ -24,9 +25,30 @@ enum KanbanMain {
 }
 
 private struct KanbanApp: App {
+  @State private var model = Self.makeModel()
+
   var body: some Scene {
+    MenuBarExtra {
+      PopoverView(model: model)
+    } label: {
+      MenuBarLabel(count: model.projection?.counts.attention ?? 0)
+    }
+    .menuBarExtraStyle(.window)
+
     Window("Kanban", id: "board") {
-      SnapshotView(arguments: CommandLine.arguments.dropFirst())
+      BoardWindowView(model: model)
+    }
+    .defaultLaunchBehavior(.suppressed)
+    .defaultSize(Theme.Metric.windowDefault)
+    .windowStyle(.hiddenTitleBar)
+  }
+
+  private static func makeModel() -> BoardModel {
+    do {
+      let dataDirectory = try LaunchMode.window.dataDirectory(from: CommandLine.arguments.dropFirst())
+      return BoardModel(dataDirectory: dataDirectory)
+    } catch {
+      return BoardModel(dataDirectory: nil, launchError: error.localizedDescription)
     }
   }
 }

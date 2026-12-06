@@ -1,0 +1,462 @@
+import AppKit
+import SwiftUI
+
+/// Status glyph from docs/m2-app-ui.md §2.2. Decorative: callers put the status word in their label.
+public struct StatusGlyph: View {
+  let kind: StatusKind
+  @Environment(\.accessibilityReduceMotion) private var reduceMotion
+  @State private var spinning = false
+
+  public init(_ kind: StatusKind) { self.kind = kind }
+
+  public var body: some View {
+    shape
+      .frame(width: 10, height: 10)
+      .accessibilityHidden(true)
+  }
+
+  @ViewBuilder private var shape: some View {
+    switch kind {
+    case .needsYou:
+      Circle().fill(Theme.needsYou).frame(width: 8, height: 8)
+    case .blocked:
+      RoundedRectangle(cornerRadius: 2).fill(Theme.blocked).frame(width: 8, height: 8)
+    case .working:
+      Circle()
+        .trim(from: 0, to: 0.75)
+        .stroke(Theme.working, lineWidth: 2)
+        .frame(width: 7, height: 7)
+        .rotationEffect(.degrees(spinning && !reduceMotion ? 360 : 0))
+        .animation(
+          spinning && !reduceMotion
+            ? .linear(duration: Theme.Motion.workingTurn).repeatForever(autoreverses: false) : nil,
+          value: spinning && !reduceMotion
+        )
+        .onAppear { spinning = true }
+    case .waiting:
+      Circle().strokeBorder(Theme.waiting, lineWidth: 1.5).frame(width: 9, height: 9)
+    case .done:
+      Circle().fill(Theme.done).frame(width: 8, height: 8)
+    }
+  }
+}
+
+/// Square outline used for the Board sidebar item.
+struct BoardGlyph: View {
+  var body: some View {
+    RoundedRectangle(cornerRadius: 3)
+      .strokeBorder(Theme.inkNav, lineWidth: 1.5)
+      .frame(width: 10, height: 10)
+      .accessibilityHidden(true)
+  }
+}
+
+struct Keycap: View {
+  let text: String
+  var onLight = false
+
+  var body: some View {
+    Text(text)
+      .font(Theme.Font.keycap)
+      .foregroundStyle(onLight ? Theme.primaryKeycapInk : Theme.inkSecondary)
+      .padding(.horizontal, 4)
+      .frame(minWidth: 18, minHeight: 18)
+      .background(
+        RoundedRectangle(cornerRadius: Theme.Metric.keycapRadius)
+          .fill(onLight ? Color.black.opacity(0.05) : Color.white.opacity(0.04))
+      )
+      .overlay(
+        RoundedRectangle(cornerRadius: Theme.Metric.keycapRadius)
+          .strokeBorder(onLight ? Color.black.opacity(0.14) : Color.white.opacity(0.10), lineWidth: 1)
+      )
+      .accessibilityHidden(true)
+  }
+}
+
+/// Button kinds from docs/m2-app-ui.md §2.5.
+struct KanbanButtonStyle: ButtonStyle {
+  enum Kind { case primary, secondary, ghost }
+
+  var kind: Kind
+  var height: CGFloat = Theme.Metric.buttonHeight
+
+  func makeBody(configuration: Configuration) -> some View {
+    KanbanButtonBody(kind: kind, height: height, configuration: configuration)
+  }
+}
+
+private struct KanbanButtonBody: View {
+  let kind: KanbanButtonStyle.Kind
+  let height: CGFloat
+  let configuration: ButtonStyleConfiguration
+  @Environment(\.isEnabled) private var isEnabled
+  @State private var hovering = false
+
+  var body: some View {
+    let compact = height < Theme.Metric.buttonHeight
+    let shape = RoundedRectangle(cornerRadius: Theme.Metric.buttonRadius)
+    HStack(spacing: 8) { configuration.label }
+      .font(.system(size: compact ? 12 : 12.5, weight: .medium))
+      .lineLimit(1)
+      .padding(.horizontal, compact ? 8 : 10)
+      .frame(height: height)
+      .foregroundStyle(kind == .primary ? Theme.primaryInk : Theme.inkBody)
+      .background(fill.clipShape(shape))
+      .overlay(border.clipShape(shape))
+      .shadow(color: kind == .primary ? .black.opacity(0.5) : .clear, radius: 1, y: 1)
+      .contentShape(shape)
+      .offset(y: configuration.isPressed ? 1 : 0)
+      .opacity(isEnabled ? 1 : 0.5)
+      .onHover { hovering = $0 }
+      .animation(Theme.Motion.hover, value: hovering)
+  }
+
+  @ViewBuilder private var fill: some View {
+    switch kind {
+    case .primary:
+      LinearGradient(
+        colors: configuration.isPressed
+          ? [Theme.primaryBottom, Theme.primaryTop] : [Theme.primaryTop, Theme.primaryBottom],
+        startPoint: .top, endPoint: .bottom)
+    case .secondary:
+      Color.white.opacity(configuration.isPressed ? 0.02 : hovering ? 0.07 : 0.04)
+    case .ghost:
+      Color.white.opacity(configuration.isPressed ? 0.04 : hovering ? 0.06 : 0)
+    }
+  }
+
+  @ViewBuilder private var border: some View {
+    let shape = RoundedRectangle(cornerRadius: Theme.Metric.buttonRadius)
+    switch kind {
+    case .primary:
+      shape.strokeBorder(Color.white.opacity(0.6), lineWidth: 1)
+        .overlay(alignment: .top) {
+          Rectangle().fill(Color.white).frame(height: 1).padding(.horizontal, 2).padding(.top, 1)
+        }
+    case .secondary:
+      shape.strokeBorder(Color.white.opacity(0.08), lineWidth: 1)
+    case .ghost:
+      Color.clear
+    }
+  }
+}
+
+/// A label followed by its shortcut keycap.
+struct ShortcutLabel: View {
+  let title: String
+  let keys: String
+  var onLight = false
+
+  var body: some View {
+    Text(title)
+    Keycap(text: keys, onLight: onLight)
+  }
+}
+
+struct AgentAvatars: View {
+  let agents: [AgentBadge]
+  /// Matches the surface behind the avatars so overlaps read as separate circles.
+  var ring: Color
+
+  var body: some View {
+    HStack(spacing: -4) {
+      ForEach(agents, id: \.self) { agent in
+        Text(agent.initial)
+          .font(.system(size: 9.5, weight: .semibold))
+          .foregroundStyle(Theme.avatarInk)
+          .frame(width: Theme.Metric.avatarSize, height: Theme.Metric.avatarSize)
+          .background(Circle().fill(Theme.avatar))
+          .overlay(Circle().stroke(ring, lineWidth: 2))
+      }
+    }
+    .accessibilityElement(children: .ignore)
+    .accessibilityLabel(ListFormatter.localizedString(byJoining: agents.map(\.name)))
+  }
+}
+
+/// Copies the exact resume command; the label swaps to “Copied” without changing width.
+struct CopyResumeButton: View {
+  let command: String
+  let taskID: String
+  var height: CGFloat = Theme.Metric.rowButtonHeight
+  @State private var copied = false
+  @State private var reset: Task<Void, Never>?
+
+  var body: some View {
+    Button {
+      NSPasteboard.general.clearContents()
+      NSPasteboard.general.setString(command, forType: .string)
+      copied = true
+      reset?.cancel()
+      reset = Task {
+        try? await Task.sleep(for: Theme.Motion.copiedFeedback)
+        if !Task.isCancelled { copied = false }
+      }
+    } label: {
+      ZStack {
+        Text("Copy resume").opacity(copied ? 0 : 1)
+        Text("Copied").opacity(copied ? 1 : 0)
+      }
+    }
+    .buttonStyle(KanbanButtonStyle(kind: .secondary, height: height))
+    .accessibilityLabel(copied ? "Copied" : "Copy resume command for \(taskID)")
+  }
+}
+
+struct Hairline: View {
+  var axis: Axis = .horizontal
+  @Environment(\.colorSchemeContrast) private var contrast
+
+  var body: some View {
+    let color = contrast == .increased ? Theme.hairlineHighContrast : Theme.hairline
+    switch axis {
+    case .horizontal: color.frame(height: 1)
+    case .vertical: color.frame(width: 1)
+    }
+  }
+}
+
+/// The refresh icon spins only for waits over 300 ms, and then for at least one full turn.
+struct RefreshIcon: View {
+  let model: BoardModel
+  @Environment(\.accessibilityReduceMotion) private var reduceMotion
+  @State private var turns = 0.0
+  @State private var spin: Task<Void, Never>?
+
+  var body: some View {
+    Image(systemName: "arrow.clockwise")
+      .font(.system(size: 11, weight: .semibold))
+      .rotationEffect(.degrees(turns * 360))
+      .onChange(of: model.isRefreshing) { _, refreshing in
+        guard refreshing, spin == nil, !reduceMotion else { return }
+        spin = Task {
+          try? await Task.sleep(for: Theme.Motion.loaderDelay)
+          while model.isRefreshing && !Task.isCancelled {
+            withAnimation(.linear(duration: 0.64)) { turns += 1 }
+            try? await Task.sleep(for: Theme.Motion.refreshTurn)
+          }
+          spin = nil
+        }
+      }
+      .accessibilityHidden(true)
+  }
+}
+
+struct TaskCardView: View {
+  let card: TaskCard
+  let now: UInt64
+  let selected: Bool
+  let select: () -> Void
+  @State private var hovering = false
+
+  var body: some View {
+    let shape = RoundedRectangle(cornerRadius: Theme.Metric.cardRadius)
+    Button(action: select) {
+      VStack(alignment: .leading, spacing: Theme.Metric.cardGap) {
+        HStack(spacing: 6) {
+          Text(card.id).font(Theme.Font.meta).foregroundStyle(Theme.inkTertiary)
+          Spacer(minLength: 4)
+          AgentAvatars(agents: card.agents, ring: hovering ? Theme.cardHover : Theme.card)
+        }
+        Text(card.title)
+          .font(Theme.Font.title)
+          .foregroundStyle(Theme.ink)
+          .lineLimit(2)
+          .multilineTextAlignment(.leading)
+          .frame(maxWidth: .infinity, alignment: .leading)
+        if let reason = card.blockedReason {
+          Text(reason)
+            .font(Theme.Font.meta)
+            .foregroundStyle(Theme.blockedText)
+            .lineLimit(2)
+            .multilineTextAlignment(.leading)
+        }
+        HStack(spacing: 10) {
+          if let label = card.label {
+            Text(label)
+          }
+          if let branch = card.branch {
+            HStack(spacing: 4) {
+              Image(systemName: "arrow.triangle.branch").font(.system(size: 9.5))
+              Text(branch).font(Theme.Font.mono).lineLimit(1).truncationMode(.tail)
+            }
+          }
+          Spacer(minLength: 4)
+          Text("\(card.sessionsText) · \(RelativeTime.short(card.updatedMs, now: now))")
+            .monospacedDigit()
+            .lineLimit(1)
+            .layoutPriority(1)
+        }
+        .font(Theme.Font.small)
+        .foregroundStyle(Theme.inkTertiary)
+      }
+      .padding(.horizontal, Theme.Metric.cardPaddingH)
+      .padding(.vertical, Theme.Metric.cardPaddingV)
+      .background(shape.fill(hovering ? Theme.cardHover : Theme.card))
+      .overlay(
+        shape.strokeBorder(
+          selected ? Theme.cardBorderSelected : hovering ? Theme.cardBorderStrong : Theme.cardBorder,
+          lineWidth: 1)
+      )
+      .shadow(color: .black.opacity(0.3), radius: 1, y: 1)
+      .contentShape(shape)
+    }
+    .buttonStyle(.plain)
+    .onHover { hovering = $0 }
+    .animation(Theme.Motion.hover, value: hovering)
+    .opacity(card.column == .done ? 0.55 : 1)
+    .accessibilityLabel(card.accessibilityLabel(now: now))
+    .accessibilityAddTraits(selected ? .isSelected : [])
+  }
+}
+
+/// A Needs-you row in the board (40 pt) or the Needs-you view (44 pt).
+struct AttentionRow: View {
+  let item: AttentionItem
+  let now: UInt64
+  var height: CGFloat = Theme.Metric.attentionRowHeight
+  let select: () -> Void
+  @State private var hovering = false
+
+  var body: some View {
+    HStack(spacing: 12) {
+      Button(action: select) {
+        HStack(spacing: 12) {
+          StatusGlyph(item.status)
+          Text(item.id)
+            .font(Theme.Font.meta)
+            .foregroundStyle(Theme.inkTertiary)
+            .frame(width: 50, alignment: .leading)
+          Text(item.title)
+            .font(Theme.Font.title)
+            .foregroundStyle(Theme.ink)
+            .lineLimit(1)
+            .layoutPriority(1)
+          Text(item.text)
+            .font(Theme.Font.body)
+            .foregroundStyle(item.status == .blocked ? Theme.blockedText : Theme.inkSecondary)
+            .lineLimit(1)
+            .frame(maxWidth: .infinity, alignment: .leading)
+          if let agent = item.agent {
+            AgentAvatars(agents: [agent], ring: Theme.window)
+          }
+          Text(RelativeTime.short(item.updatedMs, now: now))
+            .font(Theme.Font.meta)
+            .monospacedDigit()
+            .foregroundStyle(Theme.inkTertiary)
+            .frame(width: 30, alignment: .trailing)
+        }
+        .contentShape(Rectangle())
+      }
+      .buttonStyle(.plain)
+      .accessibilityLabel(
+        "\(item.id), \(item.title), \(item.status.name), \(item.text), updated \(RelativeTime.spoken(item.updatedMs, now: now))"
+      )
+      if let command = item.resumeCommand {
+        CopyResumeButton(command: command, taskID: item.id)
+      }
+    }
+    .padding(.horizontal, 10)
+    .frame(height: height)
+    .background(RoundedRectangle(cornerRadius: Theme.Metric.rowRadius).fill(hovering ? Theme.rowHover : .clear))
+    .overlay(alignment: .bottom) { Color.white.opacity(0.04).frame(height: 1) }
+    .onHover { hovering = $0 }
+    .animation(Theme.Motion.hover, value: hovering)
+  }
+}
+
+/// A 32 pt group header on a faint band.
+struct GroupHeader: View {
+  let status: StatusKind?
+  let title: String
+  let count: Int
+
+  var body: some View {
+    HStack(spacing: 10) {
+      if let status { StatusGlyph(status) }
+      Text(title).font(.system(size: 12.5, weight: .medium)).foregroundStyle(Theme.inkBody)
+      Text("\(count)").font(Theme.Font.body).monospacedDigit().foregroundStyle(Theme.inkTertiary)
+      Spacer()
+    }
+    .padding(.horizontal, 10)
+    .frame(height: Theme.Metric.groupHeaderHeight)
+    .background(RoundedRectangle(cornerRadius: Theme.Metric.rowRadius).fill(Theme.groupBand))
+    .accessibilityElement(children: .combine)
+    .accessibilityAddTraits(.isHeader)
+  }
+}
+
+/// An unassigned session with an inline “Create task” title field (docs/m2-app-ui.md §6).
+struct UnassignedRow: View {
+  let item: UnassignedItem
+  let model: BoardModel
+  var compact = false
+  @State private var editing = false
+  @State private var title = ""
+  @State private var pending = false
+  @FocusState private var focused: Bool
+  @State private var hovering = false
+
+  var body: some View {
+    VStack(alignment: .leading, spacing: 4) {
+      if editing {
+        TextField("Task title", text: $title)
+          .textFieldStyle(.plain)
+          .font(Theme.Font.body)
+          .foregroundStyle(Theme.ink)
+          .padding(.horizontal, 8)
+          .frame(height: 26)
+          .background(RoundedRectangle(cornerRadius: Theme.Metric.rowRadius).fill(Theme.field))
+          .overlay(RoundedRectangle(cornerRadius: Theme.Metric.rowRadius).strokeBorder(Theme.cardBorderStrong))
+          .focused($focused)
+          .disabled(pending)
+          .onSubmit(create)
+          .onExitCommand { editing = false }
+          .accessibilityLabel("Title for the new task from \(item.title)")
+      } else {
+        Text(item.title)
+          .font(compact ? Theme.Font.body : .system(size: 12.5))
+          .foregroundStyle(Theme.inkBody)
+          .lineLimit(1)
+      }
+      HStack(spacing: 6) {
+        Text(compact ? item.agent.name : "\(item.agent.name) · \(item.state) · \(RelativeTime.short(item.lastEventMs, now: model.projection?.nowMs ?? 0))")
+          .font(Theme.Font.small)
+          .foregroundStyle(Theme.inkTertiary)
+          .lineLimit(1)
+        Spacer(minLength: 4)
+        if editing {
+          Button("Cancel") { editing = false }
+            .buttonStyle(KanbanButtonStyle(kind: .ghost, height: 20))
+          Button("Create", action: create)
+            .buttonStyle(KanbanButtonStyle(kind: .secondary, height: 20))
+            .disabled(title.trimmingCharacters(in: .whitespaces).isEmpty || pending)
+        } else {
+          Button("Create task") {
+            title = item.title
+            editing = true
+            focused = true
+          }
+          .buttonStyle(KanbanButtonStyle(kind: .ghost, height: 20))
+          .accessibilityLabel("Create task from \(item.title)")
+        }
+      }
+    }
+    .padding(.vertical, 6)
+    .padding(.leading, 25)
+    .padding(.trailing, 8)
+    .background(RoundedRectangle(cornerRadius: Theme.Metric.rowRadius).fill(hovering ? Theme.rowHover : .clear))
+    .onHover { hovering = $0 }
+  }
+
+  private func create() {
+    let title = title.trimmingCharacters(in: .whitespacesAndNewlines)
+    guard !title.isEmpty, !pending else { return }
+    pending = true
+    Task {
+      let outcome = await model.createTask(fromSession: item.id, title: title)
+      pending = false
+      if case .created = outcome { editing = false }
+    }
+  }
+}

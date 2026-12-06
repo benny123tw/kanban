@@ -147,6 +147,35 @@ fn ambiguous_error_preserves_the_candidate_list() {
 }
 
 #[test]
+fn create_task_writes_a_user_task_and_rejects_empty_titles() {
+    let tmp = tempfile::tempdir().unwrap();
+    mixed_board::write(tmp.path());
+    let board = Board::new(Some(tmp.path().to_str().unwrap().into())).unwrap();
+
+    let id = board.create_task("  Plan the popover  ".into()).unwrap();
+    assert_eq!(id, "KAN-3");
+
+    let snapshot = board.snapshot().unwrap();
+    let task = snapshot.tasks.iter().find(|task| task.id == id).unwrap();
+    assert_eq!(task.title, "Plan the popover");
+    assert_eq!(task.status, TaskStatus::Open);
+    assert_eq!(task.rollup, TaskRollup::Open);
+    assert!(task.sessions.is_empty());
+
+    let log = fs::read_to_string(tmp.path().join("tasks.jsonl")).unwrap();
+    let created = log.lines().last().unwrap();
+    assert!(created.contains(r#""op":"create""#), "{created}");
+    assert!(created.contains(r#""by":"user""#), "{created}");
+
+    assert_eq!(
+        board.create_task("   ".into()),
+        Err(BoardError::Invalid {
+            message: "task title must not be empty".into(),
+        })
+    );
+}
+
+#[test]
 fn create_task_from_session_updates_the_board_and_returns_typed_conflicts() {
     let tmp = tempfile::tempdir().unwrap();
     mixed_board::write(tmp.path());

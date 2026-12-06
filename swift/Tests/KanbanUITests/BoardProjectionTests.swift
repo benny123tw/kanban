@@ -1,0 +1,167 @@
+import KanbanBindings
+import Testing
+
+@testable import KanbanUI
+
+@Test func everyRollupMapsToOneColumnAndWaitingCardsKeepTheirLabel() {
+  let projection = BoardProjection(
+    snapshot: snapshot(tasks: [
+      task("KAN-1", .needsYou), task("KAN-2", .blocked, blocked: "Need a label"),
+      task("KAN-3", .working), task("KAN-4", .stale), task("KAN-5", .idle), task("KAN-6", .open),
+      task("KAN-7", .done),
+    ]))
+
+  #expect(projection.cards(in: .needsYou).map(\.id) == ["KAN-1"])
+  #expect(projection.cards(in: .blocked).map(\.id) == ["KAN-2"])
+  #expect(projection.cards(in: .blocked).first?.blockedReason == "Need a label")
+  #expect(projection.cards(in: .working).map(\.id) == ["KAN-3"])
+  #expect(Set(projection.cards(in: .waiting).map(\.id)) == ["KAN-4", "KAN-5", "KAN-6"])
+  #expect(Set(projection.cards(in: .waiting).compactMap(\.label)) == ["Stale", "Idle", "Open"])
+  #expect(projection.cards(in: .done).map(\.id) == ["KAN-7"])
+  #expect(projection.cards(in: .needsYou).first?.label == nil)
+  #expect(projection.openTaskCount == 6)
+}
+
+@Test func columnsSortNewestFirstAndDoneIsCappedWithAnOverflowCount() {
+  let done = (1...12).map { task("D-\($0)", .done, updated: 0, done: UInt64($0)) }
+  let projection = BoardProjection(
+    snapshot: snapshot(tasks: [task("A", .working, updated: 1), task("B", .working, updated: 9)] + done))
+
+  #expect(projection.cards(in: .working).map(\.id) == ["B", "A"])
+  #expect(projection.cards(in: .done).count == BoardProjection.doneLimit)
+  #expect(projection.cards(in: .done).first?.id == "D-12")
+  #expect(projection.doneOverflow == 2)
+}
+
+@Test func cardTakesAgentsInSessionOrderAndTheNewestKnownBranch() {
+  let card = BoardProjection(
+    snapshot: snapshot(tasks: [
+      task(
+        "KAN-1", .working,
+        sessions: [
+          session("a", agent: "claude", last: 5, branch: "old"),
+          session("b", agent: "codex", last: 9, branch: nil),
+          session("c", agent: "claude", last: 7, branch: "feat/new"),
+        ])
+    ])
+  ).cards(in: .working)[0]
+
+  #expect(card.agents.map(\.initial) == ["C", "X"])
+  #expect(card.agents.map(\.name) == ["Claude", "Codex"])
+  #expect(card.branch == "feat/new")
+  #expect(card.sessionsText == "3 sessions")
+}
+
+@Test func cardFallsBackToTheLatestBindingBranch() {
+  let card = BoardProjection(
+    snapshot: snapshot(tasks: [
+      task(
+        "KAN-1", .open,
+        bindings: [
+          TaskBinding(repoId: "r", branch: "first", boundMs: 1),
+          TaskBinding(repoId: "r", branch: "second", boundMs: 2),
+        ])
+    ])
+  ).cards(in: .waiting)[0]
+
+  #expect(card.branch == "second")
+  #expect(card.sessionsText == "No sessions")
+}
+
+@Test func unknownAgentsUseTheirFirstLetter() {
+  #expect(AgentBadge(agent: "gemini") == AgentBadge(agent: "gemini"))
+  #expect(AgentBadge(agent: "gemini").initial == "G")
+  #expect(AgentBadge(agent: "gemini").name == "Gemini")
+}
+
+@Test func attentionListsNeedsYouBeforeBlockedWithTheirTextAndResumeCommand() {
+  let projection = BoardProjection(
+    snapshot: snapshot(tasks: [
+      task(
+        "KAN-2", .blocked, updated: 99, sessions: [session("b", agent: "claude", last: 3, resume: "claude --resume b")],
+        blocked: "Need a label"),
+      task(
+        "KAN-1", .needsYou, updated: 1,
+        sessions: [
+          session("old", state: .needsInput, last: 1, blocked: "PermissionRequest: old", resume: "codex resume old"),
+          session("new", state: .needsInput, last: 2, blocked: "PermissionRequest: Bash", resume: "codex resume new"),
+        ]),
+      task("KAN-3", .needsYou, updated: 0, sessions: [session("x", state: .needsInput)]),
+      task("KAN-4", .working),
+    ]))
+
+  #expect(projection.attention.map(\.id) == ["KAN-1", "KAN-3", "KAN-2"])
+  let needs = projection.attention[0]
+  #expect(needs.status == .needsYou)
+  #expect(needs.text == "PermissionRequest: Bash")
+  #expect(needs.resumeCommand == "codex resume new")
+  #expect(needs.agent?.name == "Codex")
+  #expect(projection.attention[1].text == "Waiting for your input")
+  #expect(projection.attention[1].resumeCommand == nil)
+  let blocked = projection.attention[2]
+  #expect(blocked.text == "Need a label")
+  #expect(blocked.agent?.name == "Claude")
+  #expect(blocked.resumeCommand == "claude --resume b")
+  #expect(projection.counts == BoardCounts(needsYou: 2, blocked: 1, working: 1))
+  #expect(projection.counts.attention == 3)
+}
+
+@Test func halfDonePrefersAnUnfinishedNextStepThenTheLatestNote() {
+  let note = { (ts: UInt64, text: String) in TaskNote(tsMs: ts, op: .note, text: text, session: nil) }
+  let projection = BoardProjection(
+    snapshot: snapshot(tasks: [
+      task("KAN-1", .idle, updated: 3, sessions: [session("a", halfDone: true, next: "write docs")]),
+      task("KAN-2", .stale, updated: 2, sessions: [session("b", next: "done")], activity: [note(1, "old"), note(2, "check CI")]),
+      task("KAN-3", .idle, updated: 1, sessions: [session("c")]),
+      task("KAN-4", .working, sessions: [session("d", halfDone: true, next: "busy")]),
+    ]))
+
+  #expect(projection.halfDone.map(\.id) == ["KAN-1", "KAN-2"])
+  #expect(projection.halfDone.map(\.next) == ["write docs", "check CI"])
+  #expect(projection.halfDone.map(\.label) == ["idle", "stale"])
+}
+
+@Test func unassignedRowsShowFolderAndStateNewestFirst() {
+  let projection = BoardProjection(
+    snapshot: snapshot(
+      tasks: [],
+      unassigned: [
+        session("a", agent: "claude", state: .working, last: 1, cwd: "/Users/me/src/kanban"),
+        session("b", state: .needsInput, last: 2, cwd: "/tmp/scratch"),
+      ], bad: 2))
+
+  #expect(projection.unassigned.map(\.id) == ["codex:b", "claude:a"])
+  #expect(projection.unassigned.map(\.folder) == ["scratch", "kanban"])
+  #expect(projection.unassigned.map(\.state) == ["needs input", "working"])
+  #expect(projection.skippedLines == 2)
+  #expect(projection.counts.attention == 0)
+}
+
+@Test func relativeTimeFollowsTheSpecBuckets() {
+  let now: UInt64 = 10_000_000_000
+  let ago = { (seconds: UInt64) in now - seconds * 1_000 }
+  #expect(RelativeTime.short(ago(3), now: now) == "now")
+  #expect(RelativeTime.short(ago(12), now: now) == "12s")
+  #expect(RelativeTime.short(ago(180), now: now) == "3m")
+  #expect(RelativeTime.short(ago(7_200), now: now) == "2h")
+  #expect(RelativeTime.short(ago(3 * 86_400), now: now) == "3d")
+  #expect(RelativeTime.short(now + 5_000, now: now) == "now")
+  #expect(RelativeTime.spoken(ago(12), now: now) == "12 seconds ago")
+  #expect(RelativeTime.spoken(ago(60), now: now) == "1 minute ago")
+}
+
+@Test func cardAccessibilityLabelReadsLikeTheSpec() {
+  let card = BoardProjection(
+    snapshot: snapshot(
+      now: 20_000,
+      tasks: [
+        task(
+          "KAN-19", .working, updated: 8_000,
+          sessions: [session("a", agent: "claude"), session("b"), session("c", agent: "claude")])
+      ])
+  ).cards(in: .working)[0]
+
+  #expect(
+    card.accessibilityLabel(now: 20_000)
+      == "KAN-19, Task KAN-19, Working, Claude and Codex, 3 sessions, updated 12 seconds ago")
+}
