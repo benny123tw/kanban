@@ -21,6 +21,8 @@ public struct BoardWindowView: View {
       .background(Theme.window)
     }
     .background(Theme.window)
+    // Content extends under the hidden title bar; the sidebar's top spacer keeps clear of the window controls.
+    .ignoresSafeArea(.container, edges: .top)
     .foregroundStyle(Theme.ink)
     .frame(minWidth: Theme.Metric.windowMinimum.width, minHeight: Theme.Metric.windowMinimum.height)
     .preferredColorScheme(.dark)
@@ -76,7 +78,7 @@ private struct SidebarView: View {
     let projection = model.projection
     VStack(alignment: .leading, spacing: 14) {
       // Room for the window controls drawn over the hidden title bar.
-      Color.clear.frame(height: 24)
+      Color.clear.frame(height: 30)
       HStack(spacing: 8) {
         AppMark()
         Text("Kanban").font(Theme.Font.heading)
@@ -372,7 +374,7 @@ private struct BoardContentView: View {
             showEmpty: !loading && projection.taskCount > 0,
             selectedTaskID: model.selectedTaskID
           ) { id in Task { await model.open(id) } }
-          .frame(width: columnWidth)
+          .frame(width: columnWidth, alignment: .topLeading)
         }
       }
       .padding(.horizontal, 16)
