@@ -124,9 +124,23 @@ private func detail(
 private final class DetailReader: @unchecked Sendable {
   private let lock = NSLock()
   private var held: String?
-  private var failing: Set<String> = []
   private let gate = DispatchSemaphore(value: 0)
-  private(set) var reads: [String] = []
+  private let heldReadStarted = DispatchSemaphore(value: 0)
+  private var failing: Set<String> = []
+  private var beforeRead: ((String) throws -> Void)?
+  private var recorded: [String] = []
+
+  var reads: [String] { lock.withLock { recorded } }
+
+  /// Runs once, inside the next read, before it reads the logs.
+  func onNextRead(_ body: @escaping (String) throws -> Void) {
+    lock.withLock { beforeRead = body }
+  }
+
+  /// Blocks until the held read has started, or gives up after `seconds`.
+  func waitForHeldRead(seconds: Double = 5) -> Bool {
+    heldReadStarted.wait(timeout: .now() + seconds) == .success
+  }
 
   func hold(_ taskID: String) {
     lock.withLock { held = taskID }
@@ -139,12 +153,19 @@ private final class DetailReader: @unchecked Sendable {
   }
 
   func read(_ board: Board, _ taskID: String) throws -> TaskDetail {
-    let (shouldHold, shouldFail) = lock.withLock {
-      reads.append(taskID)
-      defer { if held == taskID { held = nil } }
-      return (held == taskID, failing.contains(taskID))
+    let (shouldHold, shouldFail, hook) = lock.withLock {
+      recorded.append(taskID)
+      defer {
+        if held == taskID { held = nil }
+        beforeRead = nil
+      }
+      return (held == taskID, failing.contains(taskID), beforeRead)
     }
-    if shouldHold { _ = gate.wait(timeout: .now() + 10) }
+    try hook?(taskID)
+    if shouldHold {
+      heldReadStarted.signal()
+      _ = gate.wait(timeout: .now() + 10)
+    }
     if shouldFail { throw BoardError.NotFound(message: "task \(taskID)") }
     guard let task = try board.snapshot().tasks.first(where: { $0.id == taskID }) else {
       throw BoardError.NotFound(message: "task \(taskID)")
@@ -211,7 +232,7 @@ private func makeModel(_ reader: DetailReader) async throws -> (BoardModel, URL)
 
   reader.hold("KAN-1")
   let slow = Task { await model.open("KAN-1") }
-  while !reader.reads.contains("KAN-1") { try await Task.sleep(for: .milliseconds(5)) }
+  try #require(await Task.detached { reader.waitForHeldRead() }.value, "the slow read never started")
   await model.open("KAN-3")
   reader.release()
   await slow.value
@@ -260,7 +281,7 @@ private func makeModel(_ reader: DetailReader) async throws -> (BoardModel, URL)
 
   reader.hold("KAN-5")
   let first = Task { await model.refresh() }
-  while reader.reads.count < 2 { try await Task.sleep(for: .milliseconds(5)) }
+  try #require(await Task.detached { reader.waitForHeldRead() }.value, "the detail read never started")
   let written = try Board(dataDir: directory.path).createTask(title: "Written during the detail read")
   let second = Task { await model.refresh() }
   try await Task.sleep(for: .milliseconds(20))
@@ -302,4 +323,32 @@ private func makeModel(_ reader: DetailReader) async throws -> (BoardModel, URL)
   #expect(model.detail == nil)
   #expect(model.detailError == "task KAN-5")
   #expect(model.openTaskID == "KAN-5")
+}
+
+@MainActor
+@Test func aTaskThatChangesColumnBetweenTheTwoReadsIsNavigatedInItsNewColumn() async throws {
+  let reader = DetailReader()
+  let (model, directory) = try await makeModel(reader)
+  defer { try? FileManager.default.removeItem(at: directory) }
+  await model.open("KAN-5")
+  #expect(model.projection?.cards(in: .waiting).contains { $0.id == "KAN-5" } == true)
+
+  // KAN-5 is blocked after the board read but before the detail read.
+  let log = directory.appendingPathComponent("tasks.jsonl")
+  reader.onNextRead { _ in
+    let now = UInt64(Date().timeIntervalSince1970 * 1_000)
+    let handle = try FileHandle(forWritingTo: log)
+    defer { try? handle.close() }
+    try handle.seekToEnd()
+    try handle.write(contentsOf: Data(#"\#n{"ts_ms":\#(now),"op":"block","task":"KAN-5","text":"Need a label"}"#.utf8))
+  }
+  await model.refresh()
+
+  #expect(model.detail?.task.status == .blocked)
+  #expect(model.projection?.cards(in: .blocked).contains { $0.id == "KAN-5" } == true)
+  // J stays in Blocked, where KAN-5 now sits next to KAN-2, instead of following Waiting.
+  let blocked = try #require(model.projection?.cards(in: .blocked).map(\.id))
+  let index = try #require(blocked.firstIndex(of: "KAN-5"))
+  await model.openNeighbor(index == 0 ? 1 : -1)
+  #expect(blocked.contains(try #require(model.openTaskID)))
 }

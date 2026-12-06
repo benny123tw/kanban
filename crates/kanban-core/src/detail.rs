@@ -268,18 +268,22 @@ pub fn task_timeline(
             agent: view.map(|s| s.agent.clone()),
             by: None,
         };
-        // An ended session always gets its end row, even at its start time; the stable sort below
-        // keeps it after the start.
-        let finish =
-            (session.ended || session.last_event_ms > session.started_ms).then(|| TimelineEntry {
-                ts_ms: session.last_event_ms,
-                kind: if session.ended {
-                    TimelineEntryKind::SessionEnded
-                } else {
-                    TimelineEntryKind::LastActivity
-                },
-                ..start.clone()
-            });
+        // An ended session always gets its end row, at its recorded `SessionEnd` even if a late
+        // hook arrived after it, and the stable sort below keeps it after the start on a tie.
+        let finish = if session.ended {
+            Some((
+                TimelineEntryKind::SessionEnded,
+                session.ended_ms.unwrap_or(session.last_event_ms),
+            ))
+        } else {
+            (session.last_event_ms > session.started_ms)
+                .then_some((TimelineEntryKind::LastActivity, session.last_event_ms))
+        }
+        .map(|(kind, ts_ms)| TimelineEntry {
+            ts_ms,
+            kind,
+            ..start.clone()
+        });
         timeline.push(start);
         timeline.extend(finish);
     }

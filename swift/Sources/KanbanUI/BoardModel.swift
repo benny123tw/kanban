@@ -104,6 +104,7 @@ public final class BoardModel {
     guard let board else { return }
     isRefreshing = true
     // A refresh requested while the detail loads joins this reader, so check again after it.
+    var catchUps = 0
     repeat {
       while completedReads < requestedReads {
         let generation = requestedReads
@@ -121,8 +122,11 @@ public final class BoardModel {
         completedReads = generation
       }
       // The open detail follows the board, so both show the same revision of the logs.
-      if openTaskID != nil, case .ready = phase {
-        await loadDetail()
+      if openTaskID != nil, case .ready = phase, await loadDetail(), catchUps < 2 {
+        // The detail saw a newer log than the board: read the board again so the column it
+        // shows, which J / K follow, agrees with the detail's status.
+        catchUps += 1
+        requestedReads += 1
       }
     } while completedReads < requestedReads
     isRefreshing = false
@@ -190,7 +194,7 @@ public final class BoardModel {
       if detail?.task.id != taskID { detail = nil }
       detailError = nil
     }
-    await loadDetail()
+    if await loadDetail() { await refresh() }
   }
 
   /// Back to the board, keeping the task selected.
@@ -203,11 +207,7 @@ public final class BoardModel {
 
   /// Opens the next (`offset` 1) or previous (-1) task in the open task's column.
   public func openNeighbor(_ offset: Int) async {
-    guard let openTaskID, let projection,
-      let column = BoardColumn.allCases.first(where: { column in
-        projection.cards(in: column).contains { $0.id == openTaskID }
-      })
-    else { return }
+    guard let openTaskID, let projection, let column = column(of: openTaskID) else { return }
     let cards = projection.cards(in: column)
     guard let index = cards.firstIndex(where: { $0.id == openTaskID }),
       cards.indices.contains(index + offset)
@@ -215,8 +215,11 @@ public final class BoardModel {
     await open(cards[index + offset].id)
   }
 
-  private func loadDetail() async {
-    guard let board, let taskID = openTaskID else { return }
+  /// Returns true when the detail puts the task in a different column than the board shows, that
+  /// is, the logs changed between the two reads and the board is behind.
+  @discardableResult
+  private func loadDetail() async -> Bool {
+    guard let board, let taskID = openTaskID else { return false }
     detailGeneration += 1
     let generation = detailGeneration
     let directory = explicitDirectory
@@ -229,15 +232,25 @@ public final class BoardModel {
         return try read(board, taskID)
       }
     }.value
-    guard generation == detailGeneration, openTaskID == taskID else { return }
+    guard generation == detailGeneration, openTaskID == taskID else { return false }
     switch result {
     case .success(let loaded):
       detail = loaded
       detailError = nil
+      guard let shown = column(of: taskID) else { return false }
+      return shown != TaskCard(task: loaded.task).column
     case .failure(let error):
       // Never leave an older read on screen as if it were current.
       detail = nil
       detailError = Self.message(for: error)
+      return false
+    }
+  }
+
+  private func column(of taskID: String) -> BoardColumn? {
+    guard let projection else { return nil }
+    return BoardColumn.allCases.first { column in
+      projection.cards(in: column).contains { $0.id == taskID }
     }
   }
 

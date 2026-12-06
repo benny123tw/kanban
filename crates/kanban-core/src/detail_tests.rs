@@ -96,7 +96,8 @@ fn reassigned_session_is_historical_on_the_first_task_and_current_on_the_second(
         assert_eq!(detail.timeline[1].ts_ms, 10);
         assert_eq!(detail.timeline[2].ts_ms, claimed_at);
         assert_eq!(detail.timeline[2].by.as_deref(), Some("agent"));
-        assert_eq!(detail.timeline[3].ts_ms, 80);
+        // The SessionEnd at 70, not the late hook at 80.
+        assert_eq!(detail.timeline[3].ts_ms, 70);
         for row in [&detail.timeline[1], &detail.timeline[3]] {
             assert_eq!(row.session_key.as_deref(), Some("claude:moved"));
             assert_eq!(row.agent.as_deref(), Some("claude"));
@@ -303,5 +304,27 @@ fn a_session_that_ends_at_its_start_time_still_shows_its_end_after_the_start() {
     assert_eq!(
         kinds(&read_detail(&dir, "KAN-1")),
         [Created, Claimed, SessionStarted, SessionEnded]
+    );
+}
+
+#[test]
+fn a_hook_after_session_end_does_not_move_the_end_row() {
+    let dir = logs(
+        r#"{"ts_ms":10,"agent":"claude","session_id":"s","event":"SessionStart"}
+{"ts_ms":30,"agent":"claude","session_id":"s","event":"SessionEnd"}
+{"ts_ms":90,"agent":"claude","session_id":"s","event":"PostToolUse"}"#,
+        r#"{"ts_ms":1,"op":"create","task":"KAN-1"}
+{"ts_ms":11,"op":"claim","task":"KAN-1","session":"claude:s"}"#,
+    );
+    let detail = read_detail(&dir, "KAN-1");
+    let end = detail
+        .timeline
+        .iter()
+        .find(|row| row.kind == SessionEnded)
+        .unwrap();
+    assert_eq!(end.ts_ms, 30);
+    assert_eq!(
+        kinds(&detail),
+        [Created, SessionStarted, Claimed, SessionEnded]
     );
 }
