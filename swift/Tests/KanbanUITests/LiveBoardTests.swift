@@ -94,26 +94,32 @@ import Testing
   #expect(!FileManager.default.fileExists(atPath: directory.path))
 }
 
-/// Holds the first snapshot read until the test releases it.
+/// Holds the first snapshot read until the test releases it. Every wait has a time limit,
+/// so a failing test reports instead of hanging.
 private final class ReadGate: @unchecked Sendable {
+  static let limit: DispatchTimeInterval = .seconds(10)
   private let lock = NSLock()
   private var reads = 0
-  let firstStarted = DispatchSemaphore(value: 0)
-  let release = DispatchSemaphore(value: 0)
+  private let firstStarted = DispatchSemaphore(value: 0)
+  private let gate = DispatchSemaphore(value: 0)
 
-  func waitForFirstRead() { firstStarted.wait() }
+  /// False if the first read never started within the limit.
+  func waitForFirstRead() -> Bool { firstStarted.wait(timeout: .now() + Self.limit) == .success }
+
+  func release() { gate.signal() }
 
   func read(_ board: Board) throws -> BoardSnapshot {
     lock.lock()
     reads += 1
     let first = reads == 1
     lock.unlock()
-    let snapshot = try board.snapshot()
-    if first {
+    guard first else { return try board.snapshot() }
+    // Signal and pause even when the read throws.
+    defer {
       firstStarted.signal()
-      release.wait()
+      _ = gate.wait(timeout: .now() + Self.limit)
     }
-    return snapshot
+    return try board.snapshot()
   }
 }
 
@@ -127,17 +133,21 @@ private final class ReadGate: @unchecked Sendable {
 
   // The first read takes its snapshot of the old log, then stalls.
   let stale = Task { await model.refresh() }
-  await Task.detached { gate.waitForFirstRead() }.value
+  let started = await Task.detached { gate.waitForFirstRead() }.value
+  try #require(started, "the first read never started")
   #expect(model.isRefreshing)
 
   let create = Task { await model.createTask(title: "Fresh") }
-  // Let the create write before the stale snapshot comes back.
-  while !(try String(contentsOf: directory.appendingPathComponent("tasks.jsonl"), encoding: .utf8))
-    .contains("Fresh")
+  // Let the create write before the stale snapshot comes back, but give up if it never does
+  // (for example, a failed write); the paused read is released either way.
+  let log = directory.appendingPathComponent("tasks.jsonl")
+  let deadline = ContinuousClock.now + .seconds(5)
+  while (try? String(contentsOf: log, encoding: .utf8))?.contains("Fresh") != true,
+    ContinuousClock.now < deadline
   {
-    try await Task.sleep(for: .milliseconds(5))
+    try? await Task.sleep(for: .milliseconds(5))
   }
-  gate.release.signal()
+  gate.release()
 
   #expect(await create.value == .created(taskID: "KAN-8"))
   await stale.value

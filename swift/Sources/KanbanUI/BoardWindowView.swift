@@ -83,6 +83,13 @@ private struct SidebarView: View {
       .scrollIndicators(.automatic)
       .frame(maxHeight: .infinity, alignment: .top)
 
+      // Outside the scroll area: the result of Create shows without scrolling, even when the
+      // list is long or a conflict has just emptied it.
+      if let notice = model.unassignedNotice {
+        UnassignedNotice(text: notice) { model.unassignedNotice = nil }
+          .padding(.leading, 8)
+      }
+
       VStack(alignment: .leading, spacing: 4) {
         if let skipped = projection?.skippedLines, skipped > 0 {
           Text("\(skipped) log \(skipped == 1 ? "line" : "lines") skipped")
@@ -191,11 +198,6 @@ private struct UnassignedSection: View {
         ForEach(items) { item in
           UnassignedRow(item: item, model: model)
         }
-      }
-      // Outside the list: a conflict on the last session empties it, and the reason must stay visible.
-      if let notice = model.unassignedNotice {
-        UnassignedNotice(text: notice) { model.unassignedNotice = nil }
-          .padding(.leading, 25)
       }
       if model.unassignedExpanded && !items.isEmpty {
         Text("Unassigned sessions never notify.")

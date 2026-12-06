@@ -62,6 +62,12 @@ public struct PopoverView: View {
       }
       .scrollBounceBehavior(.basedOnSize)
       .frame(height: min(contentHeight, Self.maxContentHeight))
+      // Outside the scroll area, so the result of Create is visible without scrolling.
+      if let notice = model.unassignedNotice {
+        UnassignedNotice(text: notice) { model.unassignedNotice = nil }
+          .padding(.horizontal, 16)
+          .padding(.bottom, 8)
+      }
     }
   }
 
@@ -108,7 +114,7 @@ public struct PopoverView: View {
         }
       }
 
-      if !projection.unassigned.isEmpty || model.unassignedNotice != nil {
+      if !projection.unassigned.isEmpty {
         Hairline()
         VStack(alignment: .leading, spacing: 0) {
           PopoverRowButton {
@@ -131,10 +137,6 @@ public struct PopoverView: View {
             ForEach(projection.unassigned) { item in
               UnassignedRow(item: item, model: model, compact: true)
             }
-          }
-          if let notice = model.unassignedNotice {
-            UnassignedNotice(text: notice) { model.unassignedNotice = nil }
-              .padding(.leading, 28)
           }
         }
         .padding(Theme.Metric.popoverPadding)
