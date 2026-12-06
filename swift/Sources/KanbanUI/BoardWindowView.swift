@@ -3,6 +3,7 @@ import SwiftUI
 /// The single board window (docs/m2-app-ui.md §4).
 public struct BoardWindowView: View {
   @Bindable var model: BoardModel
+  @FocusState private var keysFocused: Bool
 
   public init(model: BoardModel) { self.model = model }
 
@@ -23,10 +24,30 @@ public struct BoardWindowView: View {
     .foregroundStyle(Theme.ink)
     .frame(minWidth: Theme.Metric.windowMinimum.width, minHeight: Theme.Metric.windowMinimum.height)
     .preferredColorScheme(.dark)
+    // Keys live on the root, which never leaves the window. On the detail view they lost focus
+    // as soon as Esc removed it or J/K replaced its content, so the next key went nowhere.
+    .focusable()
+    .focusEffectDisabled()
+    .focused($keysFocused)
+    .onAppear { keysFocused = true }
+    .onChange(of: model.openTaskID) { keysFocused = true }
+    .onChange(of: model.newTaskRequested) { if !model.newTaskRequested { keysFocused = true } }
+    .onKeyPress(.escape) {
+      guard detailOpen else { return .ignored }
+      model.closeDetail()
+      return .handled
+    }
+    .onKeyPress(characters: ["j", "k"]) { press in
+      guard detailOpen else { return .ignored }
+      Task { await model.openNeighbor(press.characters == "j" ? 1 : -1) }
+      return .handled
+    }
     .sheet(isPresented: $model.newTaskRequested) {
       NewTaskSheet(model: model)
     }
   }
+
+  private var detailOpen: Bool { model.section == .board && model.openTaskID != nil }
 
   @ViewBuilder private var content: some View {
     switch model.phase {
@@ -35,6 +56,8 @@ public struct BoardWindowView: View {
     case .loading, .ready:
       let projection = model.projection ?? .empty(now: 0)
       switch model.section {
+      case .board where model.openTaskID != nil:
+        TaskDetailView(model: model)
       case .board:
         BoardContentView(model: model, projection: projection, loading: model.projection == nil)
       case .needsYou:
@@ -212,14 +235,55 @@ private struct UnassignedSection: View {
 
 // MARK: - Toolbar
 
+private struct Breadcrumb: View {
+  let taskID: String
+  let back: () -> Void
+  @State private var hovering = false
+
+  var body: some View {
+    HStack(spacing: 8) {
+      Button("Board", action: back)
+        .buttonStyle(.plain)
+        .foregroundStyle(hovering ? Theme.ink : Theme.inkNav)
+        .onHover { hovering = $0 }
+        .accessibilityLabel("Back to the board")
+      Text("›").foregroundStyle(Theme.done)
+      Text(taskID).foregroundStyle(Theme.inkTertiary)
+    }
+    .font(.system(size: 13))
+  }
+}
+
+private struct DetailKeyHints: View {
+  var body: some View {
+    HStack(spacing: 6) {
+      Keycap(text: "esc")
+      Text("back")
+      Keycap(text: "J").padding(.leading, 8)
+      Keycap(text: "K")
+      Text("next task")
+    }
+    .font(Theme.Font.meta)
+    .foregroundStyle(Theme.inkTertiary)
+    .accessibilityHidden(true)
+  }
+}
+
 private struct ToolbarView: View {
   @Bindable var model: BoardModel
 
   var body: some View {
     HStack(spacing: 10) {
-      Text(model.section == .board ? "Board" : "Needs you").font(Theme.Font.heading)
-      Text(subtitle).font(Theme.Font.meta).foregroundStyle(Theme.inkTertiary)
-      Spacer()
+      if let taskID = model.openTaskID, model.section == .board {
+        Breadcrumb(taskID: taskID) { model.closeDetail() }
+        Spacer()
+        DetailKeyHints()
+          .padding(.trailing, 6)
+      } else {
+        Text(model.section == .board ? "Board" : "Needs you").font(Theme.Font.heading)
+        Text(subtitle).font(Theme.Font.meta).foregroundStyle(Theme.inkTertiary)
+        Spacer()
+      }
       Button {
         Task { await model.refresh() }
       } label: {
@@ -285,7 +349,7 @@ private struct BoardContentView: View {
           .padding(.horizontal, 10)
       }
       ForEach(projection.attention) { item in
-        AttentionRow(item: item, now: projection.nowMs) { model.select(item.id) }
+        AttentionRow(item: item, now: projection.nowMs) { Task { await model.open(item.id) } }
       }
     }
   }
@@ -307,7 +371,7 @@ private struct BoardContentView: View {
             now: projection.nowMs,
             showEmpty: !loading && projection.taskCount > 0,
             selectedTaskID: model.selectedTaskID
-          ) { model.select($0) }
+          ) { id in Task { await model.open(id) } }
           .frame(width: columnWidth)
         }
       }
@@ -408,7 +472,7 @@ private struct NeedsYouListView: View {
         .padding(.top, 8)
       ForEach(items) { item in
         AttentionRow(item: item, now: projection.nowMs, height: Theme.Metric.listRowHeight) {
-          model.select(item.id)
+          Task { await model.open(item.id) }
         }
       }
     }
@@ -474,12 +538,13 @@ private struct NewTaskSheet: View {
 }
 
 struct FailureView: View {
+  var title = "Couldn’t read Kanban logs"
   let message: String
   let retry: () -> Void
 
   var body: some View {
     VStack(spacing: 10) {
-      Text("Couldn’t read Kanban logs").font(Theme.Font.heading)
+      Text(title).font(Theme.Font.heading)
       Text(message)
         .font(Theme.Font.body)
         .foregroundStyle(Theme.inkSecondary)

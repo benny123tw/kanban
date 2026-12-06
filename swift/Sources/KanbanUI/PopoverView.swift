@@ -186,7 +186,7 @@ public struct PopoverView: View {
   }
 
   private func openBoard(selecting taskID: String?) {
-    if let taskID { model.select(taskID) }
+    if let taskID { Task { await model.open(taskID) } }
     openWindow(id: "board")
     NSApp.activate()
   }

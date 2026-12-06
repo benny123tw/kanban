@@ -6,6 +6,7 @@
 //! - Snapshots use owned data for the planned UniFFI adapter. Rust callers can borrow command input.
 
 pub mod board;
+pub mod detail;
 pub mod error;
 pub mod git;
 pub mod paths;
@@ -18,6 +19,10 @@ pub mod task;
 pub use board::{
     build_board, new_notifications, Assignment, BoardNotification, BoardSnapshot, NotificationKind,
     SessionView, TaskRollup, TaskView,
+};
+pub use detail::{
+    LatestNote, NextStep, NextStepSource, ResumeContext, TaskDetail, TimelineEntry,
+    TimelineEntryKind,
 };
 pub use error::BoardError;
 pub use git::{CommandGitResolver, GitInfo, GitResolver, NoGit, StaticGitResolver};
@@ -123,6 +128,45 @@ impl Kanban {
         let mut snap = build_board(&sessions, &ledger, git, now_ms, &self.cfg, interrupt_probe);
         snap.bad_event_lines = parsed.bad_lines;
         Ok(snap)
+    }
+
+    /// The detail for one task: its view, resume context, and timeline, from one read of the logs.
+    /// Unknown IDs are `NotFound`. Uses real git and the Claude transcript probe.
+    pub fn task_detail(&self, task_id: &str, now_ms: u64) -> Result<TaskDetail, BoardError> {
+        self.task_detail_with(
+            task_id,
+            now_ms,
+            &CommandGitResolver::new(),
+            &session::claude_transcript_shows_interrupt,
+        )
+    }
+
+    pub fn task_detail_with(
+        &self,
+        task_id: &str,
+        now_ms: u64,
+        git: &dyn GitResolver,
+        interrupt_probe: &dyn Fn(&str) -> bool,
+    ) -> Result<TaskDetail, BoardError> {
+        let parsed = reader::read_all_events(&self.dir)?;
+        let sessions = session::fold_sessions(&parsed.events);
+        let (ops, bad_lines) = self.store().load_ops()?;
+        let ledger = TaskLedger {
+            bad_lines,
+            ..task::fold_tasks(&ops)
+        };
+        let mut snap = build_board(&sessions, &ledger, git, now_ms, &self.cfg, interrupt_probe);
+        snap.bad_event_lines = parsed.bad_lines;
+        let task = snap
+            .task(task_id)
+            .cloned()
+            .ok_or_else(|| BoardError::NotFound(format!("task {task_id}")))?;
+        Ok(TaskDetail {
+            now_ms,
+            resume: detail::resume_context(&task),
+            timeline: detail::task_timeline(&task.id, &ops, &sessions, &snap),
+            task,
+        })
     }
 
     /// Create a task (human). Returns the new id.
@@ -357,6 +401,9 @@ fn set_git(op: &mut TaskOp, g: Option<&GitInfo>) {
 
 #[cfg(test)]
 mod create_task_tests;
+
+#[cfg(test)]
+mod detail_tests;
 
 #[cfg(test)]
 mod tests {

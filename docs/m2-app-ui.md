@@ -210,10 +210,10 @@ Title of the current view (“Board” or “Needs you”) and a subtitle in `in
 
 ### 4.3 Board view
 
-1. **Needs you** section: a 32 pt group header with the needs-you glyph, “Needs you”, and the attention count, on a white 2.5% band. Then one 40 pt row per attention task: glyph, ID, title, attention text (fills the remaining width and truncates), agent avatar, relative time, and **Copy resume**. Clicking the row selects that task’s card. When the set is empty, show one row: “Nothing needs you.”
+1. **Needs you** section: a 32 pt group header with the needs-you glyph, “Needs you”, and the attention count, on a white 2.5% band. Then one 40 pt row per attention task: glyph, ID, title, attention text (fills the remaining width and truncates), agent avatar, relative time, and **Copy resume**. Clicking the row opens that task’s detail (§9). When the set is empty, show one row: “Nothing needs you.”
 2. **Columns**: five columns in §3.1 order. Each header has the glyph, column name, and count. Cards stack below. An empty column shows “No tasks” in `inkTertiary`.
 
-Clicking a card selects it. Selection has no other effect until PR 5 adds the detail view.
+Clicking a card selects it and opens its detail (§9). Closing the detail returns to the board with the card still selected.
 
 ### 4.4 Needs you view
 
@@ -228,7 +228,7 @@ Leave the popover background to the system so macOS 26 draws its Liquid Glass ma
 Width 376 pt. Sections, top to bottom, separated by hairlines:
 
 1. **Header**: “Kanban” and the three counts from §3.4 as glyph plus number.
-2. **Needs you**: every attention task, at most 5, then “N more on the board”. Each row has the glyph, title, attention text, a line with ID · agent · time, and **Copy resume**. Clicking a row opens the board with that task selected.
+2. **Needs you**: every attention task, at most 5, then “N more on the board”. Each row has the glyph, title, attention text, a line with ID · agent · time, and **Copy resume**. Clicking a row opens the board on that task’s detail.
 3. **Half-done**: §3.5 rows with a hollow glyph, title, “Next: …”, and ID · label · time.
 4. **Working**: at most 5 single-line rows with the working glyph, title, and time.
 5. **Unassigned**: collapsed disclosure with the count. Expanded rows show the title, agent, and a ghost **Create task**.
@@ -271,11 +271,16 @@ All Rust calls run off the main actor. Errors surface as text near the control t
 
 ## 9. Task detail (PR 5)
 
-PR 5 adds this view when a card is opened. Its data comes from the `ResumeContext` and timeline projections in the plan.
+PR 5 adds this view when a card or an attention row is opened. It replaces the board columns; the sidebar stays. Its data comes from one `Board.task_detail(task_id)` call, which returns the task view, `ResumeContext`, and timeline from a single read of the logs, so the three always agree. A refresh reloads the open detail. A load for an earlier selection that finishes late is discarded.
 
-- **Header**: breadcrumb “Board › KAN-n”, with Escape to go back and J / K for the next and previous task in the same column.
-- **Main column** (max 980 pt, 32 × 48 padding): title (22 semibold); a **Next step** panel on `card` with its source (“from Claude’s last turn, 12s ago”) and the step at 15 medium; **Intent**; **Sessions** as rows of glyph, agent, state, last active, the resume command in SF Mono, and **Copy**; then **Activity**, a timeline with a 1 pt rule, a small glyph per entry, “Who did what”, optional text, and the time on the trailing edge.
-- **Properties column** (280–340 pt, `#0D0E10`): Status, Branch, Worktree, Agents, Latest note, Updated, Created.
+- **Header**: the toolbar keeps **Refresh** and **New Task**, and its title becomes the breadcrumb “Board › KAN-n”; clicking “Board” goes back. Key hints on the trailing side: `esc` back, `J` / `K` next task. Escape goes back, and J / K open the next and previous task in the same board column, stopping at the ends. The board and the detail are separate reads; when the detail puts the task in a different column, the board is read again so the column J / K follow matches the status shown. J / K move only when the two agree: otherwise they wait for a board read, then move only if the user is still on the same detail (no page change, other task, or close in between, even returning to the same task) and the two now agree; otherwise the key is dropped. Refreshes alone do not cancel a waiting key. If a refresh can no longer read the open task, the old detail is replaced by a failure view with Try again. Creating a task with ⌘N closes the detail so the new card shows selected on the board.
+- **Main column** (max 980 pt including 32 × 48 padding):
+  - Title (22 semibold).
+  - **Next step** panel on `card`: “Next step · from Claude’s last turn, 12s ago” or “Next step · from the latest note, 5m ago”, then the step at 15 medium. The age is from the turn or note that wrote the step, never from later session activity such as a `SessionEnd`. Without one: “No next step recorded yet.” in `inkTertiary`.
+  - **Intent**, omitted when there is none.
+  - **Sessions · N**: rows of status glyph, agent, state, last active, the resume command in SF Mono (truncated in the middle), and **Copy**, which copies exactly the Rust `resume_command`. A session without a command shows “No resume command” and no button. “No sessions yet.” when empty.
+  - **Activity**: the timeline newest first, with a 1 pt rule, a marker per entry (session: hollow circle; note: filled light dot; block: red square; done: gray dot; other ops: small gray square), “Who did what”, optional text, and the time on the trailing edge (today `14:02`, this week `Fri`, older `Dec 3`). Who: “You” for `by = "user"` or an op without a session, the agent for agent ops, and “Claude 7f3a” (agent and the first four characters of the session ID) for session rows. Text: notes, block reasons, and the session title on a session’s start row. An ended session always has an end row at its `SessionEnd` time (a late hook does not move it), after its start row even when both share a timestamp. Rows with the same timestamp read newest first like the rest of the list, so “ended” sits above “started”.
+- **Properties column** (300 pt, `#0D0E10`): Status, Blocked (when blocked), Branch, Worktree (home as `~`), Agents, Latest note with “Agent · 6m”, Updated, and Created (“Thu 14:20 by you”). Rows without a value are omitted.
 
 ## 10. Deferred to M3
 

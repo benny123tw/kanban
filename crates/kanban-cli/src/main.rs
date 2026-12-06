@@ -12,7 +12,8 @@ use cli::{Cli, Command};
 use kanban_core::resolve::{resolve_session, ResolvedSession, SessionEnv};
 use kanban_core::{
     now_ms, BoardError, BoardSnapshot, ClaimTarget, CommandGitResolver, GitResolver, Kanban,
-    SessionState, SessionView, TaskCommand, TaskRollup, TaskStatus, TaskView,
+    NextStepSource, SessionState, SessionView, TaskCommand, TaskRollup, TaskStatus, TaskView,
+    TimelineEntryKind,
 };
 use serde_json::json;
 use std::process::ExitCode;
@@ -258,18 +259,43 @@ fn cmd_list(ctx: &Ctx, all: bool) -> Result<(), BoardError> {
 }
 
 fn cmd_show(ctx: &Ctx, id: &str) -> Result<(), BoardError> {
-    let snap = ctx.snapshot()?;
-    let t = snap
-        .task(id)
-        .ok_or_else(|| BoardError::NotFound(format!("task {id}")))?;
+    let detail = ctx.board.task_detail(id, ctx.now)?;
+    let t = &detail.task;
     if ctx.json {
-        println!(
-            "{}",
-            serde_json::to_string_pretty(&json!({"ok": true, "task": t})).unwrap_or_default()
-        );
+        let v = json!({
+            "ok": true,
+            "task": t,
+            "resume": detail.resume,
+            "timeline": detail.timeline,
+        });
+        println!("{}", serde_json::to_string_pretty(&v).unwrap_or_default());
         return Ok(());
     }
     println!("{}  {}  [{}]", t.id, t.title, rollup_label(t.rollup));
+    let now = detail.now_ms;
+    let resume = &detail.resume;
+    if let Some(next) = &resume.next_step {
+        let source = match next.source {
+            NextStepSource::SessionTurn => {
+                format!("{}'s last turn", next.agent.as_deref().unwrap_or("session"))
+            }
+            NextStepSource::LatestNote => "latest note".to_owned(),
+        };
+        println!(
+            "  next: {}  ({source}, {})",
+            next.text,
+            ago(now, next.ts_ms)
+        );
+    }
+    if let Some(intent) = &resume.intent {
+        println!("  intent: {intent}");
+    }
+    if let Some(branch) = &resume.branch {
+        println!("  branch: {branch}");
+    }
+    if let Some(worktree) = &resume.worktree {
+        println!("  worktree: {worktree}");
+    }
     for b in &t.bindings {
         println!("  bound branch: {} ({})", b.branch, b.repo_id);
     }
@@ -277,28 +303,39 @@ fn cmd_show(ctx: &Ctx, id: &str) -> Result<(), BoardError> {
         println!("  blocked: {r}");
     }
     println!("  sessions:");
-    for s in &t.sessions {
-        println!("    {}", session_line(snap.now_ms, s));
+    for s in &resume.sessions {
+        println!("    {}", session_line(now, s));
         if let Some(c) = &s.resume_command {
             println!("           ↳ {c}");
         }
     }
-    println!("  activity:");
-    for n in &t.activity {
-        let op = serde_json::to_value(n.op)
-            .ok()
-            .and_then(|v| v.as_str().map(String::from))
+    println!("  timeline:");
+    for entry in &detail.timeline {
+        let kind = match entry.kind {
+            TimelineEntryKind::Created => "created",
+            TimelineEntryKind::Claimed => "claimed",
+            TimelineEntryKind::Released => "released",
+            TimelineEntryKind::Note => "note",
+            TimelineEntryKind::Blocked => "blocked",
+            TimelineEntryKind::Unblocked => "unblocked",
+            TimelineEntryKind::Done => "done",
+            TimelineEntryKind::Reopened => "reopened",
+            TimelineEntryKind::SessionStarted => "session started",
+            TimelineEntryKind::SessionEnded => "session ended",
+            TimelineEntryKind::LastActivity => "last activity",
+        };
+        let actor = entry
+            .agent
+            .as_deref()
+            .or(entry.session_key.as_deref())
+            .map(|name| format!("  ({name})"))
             .unwrap_or_default();
-        println!(
-            "    {}  {:<8} {}{}",
-            ago(snap.now_ms, n.ts_ms),
-            op,
-            n.text.as_deref().unwrap_or(""),
-            n.session
-                .as_ref()
-                .map(|s| format!("  ({s})"))
-                .unwrap_or_default()
-        );
+        let text = entry
+            .text
+            .as_deref()
+            .map(|text| format!("  {}", text.replace(['\r', '\n'], " ")))
+            .unwrap_or_default();
+        println!("    {}  {kind}{text}{actor}", ago(now, entry.ts_ms));
     }
     Ok(())
 }
