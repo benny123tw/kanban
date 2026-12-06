@@ -20,6 +20,7 @@ public struct BoardWindowView: View {
       .background(Theme.window)
     }
     .background(Theme.window)
+    // Extending into the title bar relies on the sidebar's spacer to clear the window controls.
     .ignoresSafeArea(.container, edges: .top)
     .foregroundStyle(Theme.ink)
     .frame(minWidth: Theme.Metric.windowMinimum.width, minHeight: Theme.Metric.windowMinimum.height)
@@ -72,7 +73,7 @@ private struct SidebarView: View {
   var body: some View {
     let projection = model.projection
     VStack(alignment: .leading, spacing: 14) {
-      // Room for the window controls drawn over the hidden title bar.
+      // Clear the window controls where BoardWindowView ignores the top safe area.
       Color.clear.frame(height: 30)
       HStack(spacing: 8) {
         AppMark()

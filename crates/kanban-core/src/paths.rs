@@ -1,5 +1,6 @@
 use std::path::PathBuf;
 
+/// A nonempty override takes precedence over platform defaults so tests can isolate their logs.
 pub const HOME_ENV: &str = "KANBAN_HOME";
 pub const EVENTS_FILE: &str = "events.jsonl";
 pub const EVENTS_ROTATED_FILE: &str = "events.1.jsonl";

@@ -104,6 +104,7 @@ public final class BoardModel {
     guard let board else { return }
     isRefreshing = true
     var catchUps = 0
+    // Refresh requests arriving during loadDetail join this reader, so recheck before exiting.
     repeat {
       while completedReads < requestedReads {
         let generation = requestedReads

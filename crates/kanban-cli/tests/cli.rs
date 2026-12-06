@@ -124,6 +124,7 @@ fn ab_json(env: &Env, cwd: &Path, args: &[&str]) -> Value {
     v
 }
 
+// The worktree has a working claude:s1 and idle codex:s2. claude:s3 is in scratch.
 fn seed(env: &Env) {
     let t = now() - 60_000;
     let wt = env.wt.to_str().unwrap();

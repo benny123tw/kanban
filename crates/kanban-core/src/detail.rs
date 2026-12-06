@@ -23,7 +23,7 @@ pub enum TimelineEntryKind {
     Reopened,
     /// A session's `started_ms`
     SessionStarted,
-    /// An ended session's `last_event_ms`
+    /// The recorded `SessionEnd` time (`ended_ms`), falling back to `last_event_ms`.
     SessionEnded,
     /// A session that has not ended: its `last_event_ms`
     LastActivity,
@@ -46,7 +46,7 @@ pub struct TimelineEntry {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum NextStepSource {
-    /// A session's `NEXT:` line from its last turn
+    /// The session turn that supplied the `NEXT:` line.
     SessionTurn,
     /// The latest task note, when no session has a usable next step
     LatestNote,
@@ -59,7 +59,7 @@ pub struct NextStep {
     /// The session for `SessionTurn`; the note's session, if any, for `LatestNote`
     pub session_key: Option<String>,
     pub agent: Option<String>,
-    /// The session's `last_event_ms` for `SessionTurn`; the note's `ts_ms` for `LatestNote`
+    /// The note's timestamp, or `next_step_ms` for a session turn with `last_event_ms` as fallback.
     pub ts_ms: u64,
 }
 

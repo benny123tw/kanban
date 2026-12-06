@@ -50,6 +50,7 @@ fn env_flag(name: &str) -> bool {
 fn run() {
     let mut buf = Vec::new();
     let _ = std::io::stdin().take(MAX_STDIN).read_to_end(&mut buf);
+    // A summarizer's own agent calls would otherwise generate more events to summarize.
     if env_flag("KANBAN_INTERNAL") {
         return;
     }
@@ -77,9 +78,11 @@ fn run() {
         enforce_line_cap(&mut ev, MAX_LINE_BYTES);
     }
 
+    // Exporting KANBAN_SESSION via CLAUDE_ENV_FILE would make nested agents target the parent session.
     let dir = paths::data_dir();
     if std::fs::create_dir_all(&dir).is_ok() {
         if let Ok(mut f) = kanban_core::task::open_append(&dir.join(paths::EVENTS_FILE)) {
+            // Concurrent hooks can interleave separate writes, so pass the full line as one buffer.
             let _ = f.write_all(to_line(&ev).as_bytes());
         }
     }

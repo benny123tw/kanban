@@ -6,6 +6,7 @@ use serde_json::Value;
 /// Schema version we write. Higher versions are still parsed for known fields.
 pub const SCHEMA_VERSION: u32 = 1;
 
+/// Target size for a JSONL record that can fit in one write to the shared log.
 pub const MAX_LINE_BYTES: usize = 8 * 1024;
 pub const PROMPT_CHARS: usize = 200;
 /// Retain the end of the last assistant message, where the agent writes `NEXT:`.
@@ -141,9 +142,11 @@ impl Event {
         match self.event.as_str() {
             "SessionStart" => Kind::SessionStart,
             "UserPromptSubmit" => Kind::Prompt,
+            // Codex signals pending tool approval via PermissionRequest. Claude can also send a Notification.
             "PermissionRequest" | "Elicitation" => Kind::Blocked,
             "Notification" => match self.detail.notification_type.as_deref() {
                 Some(t) if BLOCKING_NOTIFICATIONS.contains(&t) => Kind::Blocked,
+                // Claude's idle_prompt reports inactivity and must never put a session in needs_input.
                 _ => Kind::Ignored,
             },
             "PostToolUse" | "PostToolUseFailure" => Kind::ToolDone,
@@ -261,7 +264,7 @@ pub fn to_line(ev: &Event) -> String {
     line
 }
 
-/// Ensure the line is at most `cap` bytes: shorten long text fields, then drop them.
+/// Target `cap` bytes while preserving hook fields such as `turn_id` verbatim.
 pub fn enforce_line_cap(ev: &mut Event, cap: usize) {
     let fits = |e: &Event| to_line(e).len() <= cap;
     if fits(ev) {
