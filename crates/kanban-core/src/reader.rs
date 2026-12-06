@@ -1,6 +1,6 @@
 use crate::{
     error::BoardError,
-    paths::{EVENTS_FILE, EVENTS_ROTATED_FILE},
+    paths::{EVENTS_FILE, EVENTS_ROTATED_FILE, TASKS_FILE},
     schema::Event,
 };
 use std::fs::{self, File};
@@ -105,6 +105,19 @@ pub(crate) fn event_log_fingerprint(dir: &Path) -> Result<EventLogFingerprint, B
     Ok(EventLogFingerprint {
         rotated: FileFingerprint::read(&dir.join(EVENTS_ROTATED_FILE))?,
         current: FileFingerprint::read(&dir.join(EVENTS_FILE))?,
+    })
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub struct LogFingerprint {
+    events: EventLogFingerprint,
+    tasks: Option<FileFingerprint>,
+}
+
+pub fn log_fingerprint(dir: &Path) -> Result<LogFingerprint, BoardError> {
+    Ok(LogFingerprint {
+        events: event_log_fingerprint(dir)?,
+        tasks: FileFingerprint::read(&dir.join(TASKS_FILE))?,
     })
 }
 

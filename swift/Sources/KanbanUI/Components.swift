@@ -410,7 +410,7 @@ struct UnassignedRow: View {
           .lineLimit(1)
       }
       HStack(spacing: 6) {
-        Text(compact ? item.agent.name : "\(item.agent.name) · \(item.state) · \(RelativeTime.short(item.lastEventMs, now: model.projection?.nowMs ?? 0))")
+        Text(compact ? item.agent.name : "\(item.agent.name) · \(item.state) · \(RelativeTime.short(item.lastEventMs, now: model.nowMs))")
           .font(Theme.Font.small)
           .foregroundStyle(Theme.inkTertiary)
           .lineLimit(1)

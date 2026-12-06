@@ -109,6 +109,13 @@ private struct SidebarView: View {
       }
 
       VStack(alignment: .leading, spacing: 4) {
+        if let issue = model.issue {
+          Text(issue)
+            .font(Theme.Font.small)
+            .foregroundStyle(Theme.blockedText)
+            .lineLimit(3)
+            .textSelection(.enabled)
+        }
         if let skipped = projection?.skippedLines, skipped > 0 {
           Text("\(skipped) log \(skipped == 1 ? "line" : "lines") skipped")
             .font(Theme.Font.small)
@@ -340,7 +347,7 @@ private struct BoardContentView: View {
           .padding(.horizontal, 10)
       }
       ForEach(projection.attention) { item in
-        AttentionRow(item: item, now: projection.nowMs) { Task { await model.open(item.id) } }
+        AttentionRow(item: item, now: model.nowMs) { Task { await model.open(item.id) } }
       }
     }
   }
@@ -359,7 +366,7 @@ private struct BoardContentView: View {
             column: column,
             cards: projection.cards(in: column),
             overflow: column == .done ? projection.doneOverflow : 0,
-            now: projection.nowMs,
+            now: model.nowMs,
             showEmpty: !loading && projection.taskCount > 0,
             selectedTaskID: model.selectedTaskID
           ) { id in Task { await model.open(id) } }
@@ -460,7 +467,7 @@ private struct NeedsYouListView: View {
       GroupHeader(status: status, title: title, count: items.count)
         .padding(.top, 8)
       ForEach(items) { item in
-        AttentionRow(item: item, now: projection.nowMs, height: Theme.Metric.listRowHeight) {
+        AttentionRow(item: item, now: model.nowMs, height: Theme.Metric.listRowHeight) {
           Task { await model.open(item.id) }
         }
       }

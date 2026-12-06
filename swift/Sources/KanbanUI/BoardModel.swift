@@ -13,6 +13,11 @@ public enum ActionOutcome: Equatable, Sendable {
 }
 
 /// The single model shared by the menu bar popover and the board window.
+///
+/// In pull mode every refresh reads the logs. In live mode the Rust worker publishes revisioned
+/// snapshots through one ordered stream, and a refresh waits until the revision it forced is shown.
+/// Every switch between the modes bumps `epoch` and `detailGeneration`, so reads started under
+/// the previous mode or session are discarded when they finish.
 @MainActor
 @Observable
 public final class BoardModel {
@@ -25,6 +30,8 @@ public final class BoardModel {
   public private(set) var phase: Phase = .loading
   public private(set) var projection: BoardProjection?
   public private(set) var isRefreshing = false
+  /// A live read failure reported while the last good board stays on screen.
+  public private(set) var issue: String?
   public let dataDirectory: String
 
   public var section: BoardSection = .board {
@@ -39,10 +46,15 @@ public final class BoardModel {
   public private(set) var detail: TaskDetail?
   public private(set) var detailError: String?
 
+  /// Rust publishes only when the board changes, so relative times need a local clock while live.
+  private var clockMs: UInt64 = 0
+  public var nowMs: UInt64 { max(clockMs, projection?.nowMs ?? 0) }
+
   @ObservationIgnored private let board: Board?
   @ObservationIgnored private let explicitDirectory: String?
   @ObservationIgnored private let readSnapshot: @Sendable (Board) throws -> BoardSnapshot
   @ObservationIgnored private let readDetail: @Sendable (Board, String) throws -> TaskDetail
+  @ObservationIgnored private let readLiveDetail: @Sendable (Board, String, UInt64) throws -> TaskDetail
   /// Bumped per detail load, so a slower load for an earlier selection is discarded.
   @ObservationIgnored private var detailGeneration = 0
   /// Reads asked for, and the newest request the last applied snapshot started after.
@@ -52,22 +64,57 @@ public final class BoardModel {
   @ObservationIgnored private var completedReads = 0
   @ObservationIgnored private var reader: Task<Void, Never>?
 
+  @ObservationIgnored private var mode: Mode = .pull
+  @ObservationIgnored private var epoch = 0
+  @ObservationIgnored private var sessions = 0
+  @ObservationIgnored private var shuttingDown = false
+  @ObservationIgnored private let lifetime = LiveLifetime()
+  /// Revisions increase across restarts of the same board, so this is never reset.
+  @ObservationIgnored private var appliedRevision: UInt64 = 0
+  @ObservationIgnored private var revisionWaiters: [(revision: UInt64, resume: CheckedContinuation<Void, Never>)] = []
+  @ObservationIgnored private var liveRefreshes = 0
+  /// `issue` holds a refresh timeout, which a later successful refresh clears. Read issues from
+  /// the worker stay until the worker publishes again.
+  @ObservationIgnored private var timeoutShown = false
+  @ObservationIgnored private var loadedDetail: DetailKey?
+  @ObservationIgnored private var liveDetailLoad: (key: DetailKey, generation: Int, task: Task<Void, Never>)?
+  /// Pull reads wait for this, because a board that is still running serves its last publication.
+  @ObservationIgnored private var nativeStop: Task<Void, Never>?
+
+  private enum Mode {
+    case pull
+    case live(LiveSession)
+  }
+
+  private static let workerStopped = "worker_stopped"
+  private static let clockTick: Duration = .seconds(10)
+
   /// Opens the logs in `dataDirectory`, or the core default when it is nil.
   /// A `launchError` (malformed arguments) is shown instead of reading anything.
-  public convenience init(dataDirectory: String?, launchError: String? = nil, loadNow: Bool = true) {
+  /// `live` subscribes to the Rust worker instead of reading once.
+  public convenience init(
+    dataDirectory: String?, launchError: String? = nil, loadNow: Bool = true, live: Bool = false
+  ) {
     self.init(
-      dataDirectory: dataDirectory, launchError: launchError, loadNow: loadNow,
+      dataDirectory: dataDirectory, launchError: launchError, loadNow: loadNow && !live,
       readSnapshot: { try $0.snapshot() }, readDetail: { try $0.taskDetail(taskId: $1) })
+    if live && loadNow && board != nil {
+      Task { await self.startLive() }
+    }
   }
 
   init(
     dataDirectory: String?, launchError: String?, loadNow: Bool,
     readSnapshot: @escaping @Sendable (Board) throws -> BoardSnapshot,
-    readDetail: @escaping @Sendable (Board, String) throws -> TaskDetail = { try $0.taskDetail(taskId: $1) }
+    readDetail: @escaping @Sendable (Board, String) throws -> TaskDetail = { try $0.taskDetail(taskId: $1) },
+    readLiveDetail: @escaping @Sendable (Board, String, UInt64) throws -> TaskDetail = {
+      try $0.taskDetailAt(taskId: $1, revision: $2)
+    }
   ) {
     explicitDirectory = dataDirectory
     self.readSnapshot = readSnapshot
     self.readDetail = readDetail
+    self.readLiveDetail = readLiveDetail
     if let launchError {
       board = nil
       self.dataDirectory = dataDirectory ?? ""
@@ -89,24 +136,54 @@ public final class BoardModel {
     }
   }
 
+  deinit {
+    lifetime.end()
+  }
+
+  var isLive: Bool {
+    if case .live = mode { return true }
+    return false
+  }
+
+  /// The observer Rust calls for the current subscription.
+  var liveObserver: BoardObserver? {
+    if case .live(let session) = mode { return session.observer }
+    return nil
+  }
+
   /// Returns once a snapshot that started after this call has been applied.
   /// Calls made while a read is running queue one more read instead of being dropped.
   public func refresh() async {
     guard board != nil else { return }
-    requestedReads += 1
-    if reader == nil {
-      reader = Task { await self.readUntilCurrent() }
+    // Each pass awaits a live refresh or a pull read, and a pull reader exits once live starts, so
+    // a request that began in pull mode is served by the session that replaced it.
+    while true {
+      // refreshLive returns false only once its session is no longer current.
+      while case .live(let session) = mode {
+        if await refreshLive(session) { return }
+      }
+      requestedReads += 1
+      if reader == nil {
+        reader = Task { await self.readUntilCurrent() }
+      }
+      await reader?.value
+      guard isLive, !shuttingDown else { return }
     }
-    await reader?.value
   }
 
+  /// Stops reading as soon as a live session starts; a later pull refresh resumes the count.
   private func readUntilCurrent() async {
     guard let board else { return }
     isRefreshing = true
     var catchUps = 0
     // Refresh requests arriving during loadDetail join this reader, so recheck before exiting.
     repeat {
-      while completedReads < requestedReads {
+      while completedReads < requestedReads, !isLive {
+        let readEpoch = epoch
+        if let nativeStop {
+          await nativeStop.value
+          guard epoch == readEpoch, !isLive else { continue }
+        }
         let generation = requestedReads
         let directory = explicitDirectory
         let read = readSnapshot
@@ -118,16 +195,17 @@ public final class BoardModel {
             return try read(board)
           }
         }.value
+        guard epoch == readEpoch else { continue }
         apply(result)
         completedReads = generation
       }
-      if openTaskID != nil, case .ready = phase, await loadDetail(), catchUps < 2 {
+      if !isLive, openTaskID != nil, case .ready = phase, await loadDetail(), catchUps < 2 {
         // J and K use the board’s column, which must agree with the detail’s status.
         catchUps += 1
         requestedReads += 1
       }
-    } while completedReads < requestedReads
-    isRefreshing = false
+    } while completedReads < requestedReads && !isLive
+    isRefreshing = liveRefreshes > 0
     reader = nil
   }
 
@@ -143,6 +221,252 @@ public final class BoardModel {
       phase = .failed(Self.message(for: error))
     }
   }
+
+  // MARK: Live updates
+
+  /// Subscribes to the Rust worker. The first snapshot or issue arrives through the stream.
+  /// If the subscription cannot start, the model reads the logs as in pull mode.
+  public func startLive() async {
+    guard let board, case .pull = mode, !shuttingDown else { return }
+    sessions += 1
+    let id = sessions
+    let (stream, continuation) = AsyncStream.makeStream(of: LiveEvent.self, bufferingPolicy: .unbounded)
+    let observer = LiveObserver(continuation)
+    let consumer = Task { [weak self] in
+      for await event in stream {
+        guard let self else { return }
+        self.receive(event, from: id)
+      }
+    }
+    let previousStop = nativeStop
+    let start = Task.detached(priority: .userInitiated) { () async -> Result<Void, any Error> in
+      // Rust rejects a start while the previous worker is still stopping.
+      await previousStop?.value
+      return Result { try board.start(observer: observer) }
+    }
+    let session = LiveSession(
+      id: id, continuation: continuation, observer: observer, consumer: consumer, start: start)
+    mode = .live(session)
+    invalidateInFlightReads()
+    clockMs = Self.wallClockMs()
+    lifetime.begin(session, clock: makeClock())
+    // A stopLive that raced this start waits for it before stopping, so the worker cannot outlive it.
+    if case .failure(let error) = await start.value, isCurrent(session) {
+      startFailed(session, error)
+      await refresh()
+    }
+  }
+
+  /// Ends the subscription and returns once the worker has stopped. Refresh then reads the logs.
+  public func stopLive() async {
+    guard case .live(let session) = mode else {
+      if let nativeStop { await nativeStop.value }
+      return
+    }
+    endSession(session)
+    await stopWorker(after: session).value
+  }
+
+  /// For app termination: prevents any later start, including one scheduled at launch, then
+  /// stops the worker off the main actor.
+  public func shutdown() async {
+    shuttingDown = true
+    await stopLive()
+  }
+
+  private func isCurrent(_ session: LiveSession) -> Bool {
+    isCurrent(session.id)
+  }
+
+  private func isCurrent(_ id: Int) -> Bool {
+    if case .live(let current) = mode { return current.id == id }
+    return false
+  }
+
+  private func receive(_ event: LiveEvent, from id: Int) {
+    guard case .live(let session) = mode, session.id == id else { return }
+    switch event {
+    case .change(let revision, let snapshot):
+      guard revision > appliedRevision else { return }
+      appliedRevision = revision
+      clockMs = Self.wallClockMs()
+      issue = nil
+      timeoutShown = false
+      apply(.success(snapshot))
+      resumeWaiters(through: revision)
+      if openTaskID != nil {
+        Task { await self.ensureLiveDetail() }
+      }
+    case .issue(let issue) where issue.code == Self.workerStopped:
+      endSession(session)
+      _ = stopWorker(after: session)
+      report(issue.message)
+    case .issue(let issue):
+      report(issue.message)
+    }
+  }
+
+  /// Keeps the last good board on screen; before the first snapshot there is nothing to keep.
+  private func report(_ message: String) {
+    if projection == nil {
+      phase = .failed(message)
+    } else {
+      issue = message
+      timeoutShown = false
+    }
+  }
+
+  private func startFailed(_ session: LiveSession, _ error: any Error) {
+    endSession(session)
+    report(Self.message(for: error))
+  }
+
+  /// Returns false once `session` is no longer current, so the caller can serve the refresh in
+  /// whatever mode replaced it.
+  private func refreshLive(_ session: LiveSession) async -> Bool {
+    guard let board else { return true }
+    liveRefreshes += 1
+    isRefreshing = true
+    defer {
+      liveRefreshes -= 1
+      if liveRefreshes == 0, reader == nil { isRefreshing = false }
+    }
+    if case .failure(let error) = await session.start.value {
+      if isCurrent(session) { startFailed(session, error) }
+      return false
+    }
+    guard isCurrent(session) else { return false }
+    let shownBefore = appliedRevision
+    let result = await Task.detached(priority: .userInitiated) { Result { try board.refresh() } }.value
+    guard isCurrent(session) else { return false }
+    switch result {
+    case .success(let revision):
+      await waitForRevision(revision)
+      guard isCurrent(session) else { return false }
+      if timeoutShown {
+        issue = nil
+        timeoutShown = false
+      }
+      await ensureLiveDetail()
+      return isCurrent(session)
+    case .failure(let error):
+      switch error as? BoardError {
+      case .Unavailable?:
+        endSession(session)
+        _ = stopWorker(after: session)
+        return false
+      case .RefreshTimedOut(let message)?:
+        // The worker is busy but alive. A snapshot that arrived meanwhile is newer than this report.
+        if appliedRevision == shownBefore {
+          issue = message
+          timeoutShown = true
+        }
+        return true
+      default:
+        // The worker delivered this failure through the stream before throwing it.
+        return true
+      }
+    }
+  }
+
+  /// Rust delivers a refresh's `onChange` before returning its revision, so the wait ends
+  /// once the stream consumer reaches it, or when the session ends.
+  private func waitForRevision(_ revision: UInt64) async {
+    guard isLive, appliedRevision < revision else { return }
+    await withCheckedContinuation { revisionWaiters.append((revision, $0)) }
+  }
+
+  private func resumeWaiters(through revision: UInt64) {
+    let ready = revisionWaiters.filter { $0.revision <= revision }
+    revisionWaiters.removeAll { $0.revision <= revision }
+    for waiter in ready { waiter.resume.resume() }
+  }
+
+  private func endSession(_ session: LiveSession) {
+    guard isCurrent(session) else { return }
+    mode = .pull
+    invalidateInFlightReads()
+    lifetime.end()
+    resumeWaiters(through: .max)
+  }
+
+  private func invalidateInFlightReads() {
+    epoch += 1
+    detailGeneration += 1
+    liveDetailLoad = nil
+    loadedDetail = nil
+  }
+
+  private func stopWorker(after session: LiveSession) -> Task<Void, Never> {
+    let board = board
+    let start = session.start
+    let stop = Task.detached {
+      _ = await start.value
+      board?.stop()
+    }
+    nativeStop = stop
+    return stop
+  }
+
+  private func makeClock() -> Task<Void, Never> {
+    Task { [weak self] in
+      while !Task.isCancelled {
+        try? await Task.sleep(for: Self.clockTick)
+        guard let self, !Task.isCancelled else { return }
+        self.clockMs = Self.wallClockMs()
+      }
+    }
+  }
+
+  private nonisolated static func wallClockMs() -> UInt64 {
+    UInt64(Date().timeIntervalSince1970 * 1_000)
+  }
+
+  /// Loads the open task's detail from the revision on screen, or joins a load already doing so.
+  private func ensureLiveDetail() async {
+    guard case .live(let session) = mode, let taskID = openTaskID, appliedRevision > 0 else { return }
+    let key = DetailKey(taskID: taskID, revision: appliedRevision)
+    if loadedDetail == key { return }
+    if let load = liveDetailLoad, load.key == key, load.generation == detailGeneration {
+      await load.task.value
+      return
+    }
+    detailGeneration += 1
+    let generation = detailGeneration
+    let task = Task { await self.loadLiveDetail(key, session: session, generation: generation) }
+    liveDetailLoad = (key, generation, task)
+    await task.value
+  }
+
+  private func loadLiveDetail(_ key: DetailKey, session: LiveSession, generation: Int) async {
+    guard let board else { return }
+    let read = readLiveDetail
+    let result = await Task.detached(priority: .userInitiated) {
+      Result { try read(board, key.taskID, key.revision) }
+    }.value
+    if liveDetailLoad?.generation == generation { liveDetailLoad = nil }
+    guard isCurrent(session), generation == detailGeneration, openTaskID == key.taskID,
+      appliedRevision == key.revision
+    else { return }
+    switch result {
+    case .success(let loaded):
+      detail = loaded
+      detailError = nil
+      loadedDetail = key
+    case .failure(let error):
+      switch error as? BoardError {
+      case .Superseded?, .Unavailable?:
+        // A newer snapshot, or the worker's final issue, is already queued and reloads or falls back.
+        return
+      default:
+        detail = nil
+        detailError = Self.message(for: error)
+        loadedDetail = key
+      }
+    }
+  }
+
+  // MARK: Actions
 
   public func createTask(title: String) async -> ActionOutcome {
     let title = title.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -190,6 +514,11 @@ public final class BoardModel {
       if detail?.task.id != taskID { detail = nil }
       detailError = nil
     }
+    if isLive {
+      // The board and the detail come from the same revision, so they cannot disagree.
+      await ensureLiveDetail()
+      return
+    }
     if await loadDetail() { await refresh() }
   }
 
@@ -199,16 +528,27 @@ public final class BoardModel {
     openTaskID = nil
     detail = nil
     detailError = nil
+    loadedDetail = nil
+    liveDetailLoad = nil
   }
 
   /// A key press that waits for a refresh applies only to the same detail and page.
   public func openNeighbor(_ offset: Int) async {
-    if !boardMatchesDetail {
-      let pressedOn = navigation
-      await refresh()
+    let pressedOn = navigation
+    // Each live attempt loads the newest revision, so the bound only matters while the logs churn.
+    var attempts = 0
+    while !detailMatchesBoard, attempts < 3 {
+      attempts += 1
+      let live = isLive
+      if live {
+        await ensureLiveDetail()
+      } else {
+        await refresh()
+      }
       guard navigation == pressedOn else { return }
+      if !live { break }
     }
-    guard boardMatchesDetail, let openTaskID, let projection, let column = column(of: openTaskID)
+    guard detailMatchesBoard, let openTaskID, let projection, let column = column(of: openTaskID)
     else { return }
     let cards = projection.cards(in: column)
     guard let index = cards.firstIndex(where: { $0.id == openTaskID }),
@@ -248,8 +588,14 @@ public final class BoardModel {
     }
   }
 
-  private var boardMatchesDetail: Bool {
-    guard let openTaskID, let detail, detail.task.id == openTaskID else { return true }
+  /// Live, the detail must come from the revision on screen. Pulled, the two reads can differ,
+  /// so only the column J and K navigate matters.
+  private var detailMatchesBoard: Bool {
+    guard let openTaskID else { return true }
+    if isLive {
+      return loadedDetail == DetailKey(taskID: openTaskID, revision: appliedRevision)
+    }
+    guard let detail, detail.task.id == openTaskID else { return true }
     return column(of: openTaskID) == TaskCard(task: detail.task).column
   }
 
@@ -290,10 +636,13 @@ public final class BoardModel {
     guard let error = error as? BoardError else { return error.localizedDescription }
     switch error {
     case .Io(let path, let message): return "\(message) (\(path))"
-    case .NotFound(let message), .Invalid(let message), .Unavailable(let message):
+    case .NotFound(let message), .Invalid(let message), .Unavailable(let message),
+      .RefreshTimedOut(let message):
       return message
     case .Ambiguous(let message, _), .Conflict(let message, _):
       return message
+    case .Superseded:
+      return "The board changed while this was loading."
     }
   }
 }

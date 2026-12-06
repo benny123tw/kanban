@@ -50,10 +50,11 @@ public struct DetailProjection: Sendable {
   public let updated: String
   public let created: String
 
-  public init(detail: TaskDetail, timeZone: TimeZone = .current) {
+  /// `now` advances relative times past the detail's own read time.
+  public init(detail: TaskDetail, now: UInt64? = nil, timeZone: TimeZone = .current) {
     let task = detail.task
     let resume = detail.resume
-    let now = detail.nowMs
+    let now = max(now ?? 0, detail.nowMs)
     let card = TaskCard(task: task)
     let agentNames = Dictionary(
       task.sessions.map { ($0.key, AgentBadge(agent: $0.agent).name) }, uniquingKeysWith: { first, _ in first })

@@ -1,6 +1,6 @@
 use std::{error::Error, fmt};
 
-#[derive(Debug, PartialEq, Eq, uniffi::Error)]
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Error)]
 pub enum BoardError {
     Io {
         path: String,
@@ -21,6 +21,12 @@ pub enum BoardError {
         task_id: String,
     },
     Unavailable {
+        message: String,
+    },
+    Superseded {
+        current: u64,
+    },
+    RefreshTimedOut {
         message: String,
     },
 }
@@ -67,6 +73,8 @@ impl fmt::Display for BoardError {
             }
             Self::Conflict { message, .. } => write!(f, "conflict: {message}"),
             Self::Unavailable { message } => write!(f, "unavailable: {message}"),
+            Self::Superseded { current } => write!(f, "board revision superseded by {current}"),
+            Self::RefreshTimedOut { message } => f.write_str(message),
         }
     }
 }

@@ -79,7 +79,7 @@ public struct PopoverView: View {
             .padding(.vertical, 8)
         }
         ForEach(projection.attention.prefix(BoardProjection.popoverAttentionLimit)) { item in
-          PopoverAttentionRow(item: item, now: projection.nowMs) { openBoard(selecting: item.id) }
+          PopoverAttentionRow(item: item, now: model.nowMs) { openBoard(selecting: item.id) }
         }
         let more = projection.attention.count - BoardProjection.popoverAttentionLimit
         if more > 0 {
@@ -96,7 +96,7 @@ public struct PopoverView: View {
         Hairline()
         section("Half-done") {
           ForEach(projection.halfDone) { item in
-            PopoverHalfDoneRow(item: item, now: projection.nowMs) { openBoard(selecting: item.id) }
+            PopoverHalfDoneRow(item: item, now: model.nowMs) { openBoard(selecting: item.id) }
           }
         }
       }
@@ -106,7 +106,7 @@ public struct PopoverView: View {
         Hairline()
         section("Working") {
           ForEach(working) { card in
-            PopoverWorkingRow(card: card, now: projection.nowMs) { openBoard(selecting: card.id) }
+            PopoverWorkingRow(card: card, now: model.nowMs) { openBoard(selecting: card.id) }
           }
         }
       }

@@ -248,7 +248,7 @@ All Rust calls run off the main actor. Errors surface as text near the control t
 
 | Action | Behavior |
 | --- | --- |
-| Refresh (⌘R) | Reads a new snapshot. The button is disabled while the read runs. Until PR 6 adds live updates, this is the only way to see new log entries |
+| Refresh (⌘R) | Forces a new read alongside automatic updates. The button is disabled while the read runs. |
 | Copy resume | Puts the exact `resume_command` string on the pasteboard. The label changes to “Copied” for 1.5 s with the button width locked |
 | Create task from session | The row’s title becomes a text field prefilled with `session.title` and selected. Return calls `create_task_from_session(session_key, title)`; Escape cancels; an empty title disables Return. On success, refresh and select the new card. On `Conflict`, show “Already assigned to KAN-n” and refresh. On `NotFound`, show “This session no longer exists” and refresh. Otherwise show the error message. The message stays below the list, even when the list is now empty, until dismissed or the disclosure is toggled |
 | New Task (⌘N) | Opens a sheet on the board window with a title field, **Create** (primary), and **Cancel**. Create calls `create_task(title)`, which writes `by = "user"`. On success, refresh and select the new card. Both create actions first check that an explicit data directory still exists, so a mistyped `--data-dir` is never created. “On success, refresh” means a read that starts after the write: a read already running is followed by one more. From the popover, New Task opens the board window first |
