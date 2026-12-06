@@ -1,0 +1,276 @@
+use super::*;
+use TimelineEntryKind::*;
+
+const NOW: u64 = 1_000;
+
+fn logs(events: &str, ops: &str) -> tempfile::TempDir {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join(paths::EVENTS_FILE), events).unwrap();
+    std::fs::write(dir.path().join(paths::TASKS_FILE), ops).unwrap();
+    dir
+}
+
+fn read_detail(dir: &tempfile::TempDir, id: &str) -> TaskDetail {
+    Kanban::open(dir.path())
+        .task_detail_with(id, NOW, &NoGit, &|_| false)
+        .unwrap()
+}
+
+fn kinds(detail: &TaskDetail) -> Vec<TimelineEntryKind> {
+    detail.timeline.iter().map(|row| row.kind).collect()
+}
+
+#[test]
+fn release_uses_its_named_task_or_the_previous_claim_in_log_order() {
+    let dir = logs(
+        r#"{"ts_ms":10,"agent":"claude","session_id":"moved","event":"SessionStart"}
+{"ts_ms":11,"agent":"codex","session_id":"orphan","event":"SessionStart"}"#,
+        r#"{"ts_ms":1,"op":"create","task":"KAN-1"}
+{"ts_ms":2,"op":"create","task":"KAN-2"}
+{"ts_ms":20,"op":"claim","task":"KAN-1","session":"claude:moved"}
+{"ts_ms":30,"op":"release","task":"kan-2","session":"claude:moved","text":"Explicit release","by":"user"}
+{"ts_ms":31,"op":"release","session":"claude:moved"}
+{"ts_ms":32,"op":"release","session":"codex:orphan"}
+{"ts_ms":70,"op":"claim","task":"kan-1","session":"codex:missing"}
+{"ts_ms":60,"op":"release","session":"codex:missing","by":"agent"}"#,
+    );
+    let first = read_detail(&dir, "KAN-1");
+    let second = read_detail(&dir, "KAN-2");
+    let releases = |detail: &TaskDetail| {
+        detail
+            .timeline
+            .iter()
+            .filter(|row| row.kind == Released)
+            .cloned()
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(
+        releases(&first),
+        [TimelineEntry {
+            ts_ms: 60,
+            kind: Released,
+            text: None,
+            session_key: Some("codex:missing".into()),
+            agent: None,
+            by: Some("agent".into()),
+        }]
+    );
+    assert_eq!(
+        releases(&second),
+        [TimelineEntry {
+            ts_ms: 30,
+            kind: Released,
+            text: Some("Explicit release".into()),
+            session_key: Some("claude:moved".into()),
+            agent: Some("claude".into()),
+            by: Some("user".into()),
+        }]
+    );
+    assert_eq!(
+        kinds(&first),
+        [Created, SessionStarted, Claimed, Released, Claimed]
+    );
+    assert_eq!(kinds(&second), [Created, SessionStarted, Released]);
+}
+
+#[test]
+fn reassigned_session_is_historical_on_the_first_task_and_current_on_the_second() {
+    let dir = logs(
+        r#"{"ts_ms":10,"agent":"claude","session_id":"moved","event":"SessionStart","detail":{"session_title":"  Shared title  "}}
+{"ts_ms":70,"agent":"claude","session_id":"moved","event":"SessionEnd"}
+{"ts_ms":80,"agent":"claude","session_id":"moved","event":"PostToolUse"}"#,
+        r#"{"ts_ms":1,"op":"create","task":"KAN-1"}
+{"ts_ms":2,"op":"create","task":"KAN-2"}
+{"ts_ms":20,"op":"claim","task":"KAN-1","session":"claude:moved","by":"agent"}
+{"ts_ms":30,"op":"claim","task":"KAN-2","session":"claude:moved","by":"agent"}"#,
+    );
+    let first = read_detail(&dir, "KAN-1");
+    let second = read_detail(&dir, "KAN-2");
+    assert!(first.task.sessions.is_empty());
+    assert_eq!(second.task.sessions[0].key, "claude:moved");
+    for (detail, claimed_at) in [(first, 20), (second, 30)] {
+        assert_eq!(
+            kinds(&detail),
+            [Created, SessionStarted, Claimed, SessionEnded]
+        );
+        assert_eq!(detail.timeline[1].ts_ms, 10);
+        assert_eq!(detail.timeline[2].ts_ms, claimed_at);
+        assert_eq!(detail.timeline[2].by.as_deref(), Some("agent"));
+        assert_eq!(detail.timeline[3].ts_ms, 80);
+        for row in [&detail.timeline[1], &detail.timeline[3]] {
+            assert_eq!(row.session_key.as_deref(), Some("claude:moved"));
+            assert_eq!(row.agent.as_deref(), Some("claude"));
+            assert_eq!(row.text.as_deref(), Some("Shared title"));
+            assert_eq!(row.by, None);
+        }
+    }
+}
+
+#[test]
+fn equal_timestamps_keep_ops_in_log_order_then_session_rows_in_key_order() {
+    let dir = logs(
+        r#"{"ts_ms":5,"agent":"codex","session_id":"ended","event":"SessionStart"}
+{"ts_ms":20,"agent":"claude","session_id":"z","event":"SessionStart"}
+{"ts_ms":20,"agent":"claude","session_id":"a","event":"SessionStart"}
+{"ts_ms":20,"agent":"claude","session_id":"z","event":"SessionEnd"}
+{"ts_ms":20,"agent":"codex","session_id":"ended","event":"SessionEnd"}
+{"ts_ms":30,"agent":"claude","session_id":"a","event":"UserPromptSubmit"}"#,
+        r#"{"ts_ms":20,"op":"create","task":"KAN-1"}
+{"ts_ms":20,"op":"claim","task":"KAN-1","session":"claude:z"}
+{"ts_ms":20,"op":"note","task":"KAN-1","text":"First"}
+{"ts_ms":20,"op":"claim","task":"KAN-1","session":"claude:a"}
+{"ts_ms":20,"op":"note","task":"KAN-1","text":"Second"}
+{"ts_ms":20,"op":"claim","task":"KAN-1","session":"codex:ended"}
+{"ts_ms":20,"op":"block","task":"KAN-1","text":"Waiting"}
+{"ts_ms":20,"op":"unblock","task":"KAN-1"}
+{"ts_ms":20,"op":"done","task":"KAN-1"}
+{"ts_ms":20,"op":"reopen","task":"KAN-1"}"#,
+    );
+    let detail = read_detail(&dir, "KAN-1");
+    assert_eq!(
+        kinds(&detail),
+        [
+            SessionStarted,
+            Created,
+            Claimed,
+            Note,
+            Claimed,
+            Note,
+            Claimed,
+            Blocked,
+            Unblocked,
+            Done,
+            Reopened,
+            SessionStarted,
+            SessionStarted,
+            SessionEnded,
+            LastActivity,
+        ]
+    );
+    assert_eq!(detail.timeline[3].text.as_deref(), Some("First"));
+    assert_eq!(detail.timeline[5].text.as_deref(), Some("Second"));
+    assert_eq!(
+        detail.timeline[11..]
+            .iter()
+            .map(|row| (row.ts_ms, row.session_key.as_deref().unwrap()))
+            .collect::<Vec<_>>(),
+        [
+            (20, "claude:a"),
+            (20, "claude:z"),
+            (20, "codex:ended"),
+            (30, "claude:a")
+        ]
+    );
+}
+
+#[test]
+fn a_new_task_has_no_resume_context_and_lookup_matches_ids_case_insensitively() {
+    let dir = logs(
+        "bad event\n",
+        "{\"ts_ms\":10,\"op\":\"create\",\"task\":\"KAN-1\",\"text\":\"Plan next release\"}\nbad op\n",
+    );
+    let board = Kanban::open(dir.path());
+    let detail = read_detail(&dir, "kan-1");
+    let snapshot = board.snapshot_with(NOW, &NoGit, &|_| false).unwrap();
+    assert_eq!(detail.now_ms, NOW);
+    assert_eq!(&detail.task, snapshot.task("KAN-1").unwrap());
+    assert_eq!(detail.resume.task_id, "KAN-1");
+    assert_eq!(detail.resume.intent, None);
+    assert_eq!(detail.resume.latest_note, None);
+    assert_eq!(detail.resume.next_step, None);
+    assert_eq!(detail.resume.branch, None);
+    assert_eq!(detail.resume.worktree, None);
+    assert!(detail.resume.sessions.is_empty());
+    assert_eq!(kinds(&detail), [Created]);
+    assert!(matches!(
+        board.task_detail_with("kan-404", NOW, &NoGit, &|_| false),
+        Err(BoardError::NotFound(message)) if message == "task kan-404"
+    ));
+}
+
+#[test]
+fn done_or_blank_next_steps_fall_back_to_the_latest_nonblank_note() {
+    let dir = logs(
+        r#"{"ts_ms":10,"agent":"codex","session_id":"done","event":"Stop","detail":{"last_message":"NEXT: DoNe"}}
+{"ts_ms":20,"agent":"claude","session_id":"blank","event":"Stop","detail":{"last_message":"NEXT:   "}}"#,
+        r#"{"ts_ms":1,"op":"create","task":"KAN-1","repo_id":"repo","branch":"feature/first"}
+{"ts_ms":1,"op":"claim","task":"KAN-1","session":"codex:done","repo_id":"repo","branch":"feature/second"}
+{"ts_ms":2,"op":"claim","task":"KAN-1","session":"claude:blank"}
+{"ts_ms":40,"op":"note","task":"KAN-1","text":"first at this timestamp"}
+{"ts_ms":40,"op":"note","task":"KAN-1","session":"codex:done","text":"  Check the logs  "}
+{"ts_ms":30,"op":"note","task":"KAN-1","text":"appended later, but older"}
+{"ts_ms":41,"op":"note","task":"KAN-1","text":"   "}
+{"ts_ms":42,"op":"block","task":"KAN-1","text":"this is a block reason"}
+{"ts_ms":1,"op":"create","task":"KAN-2"}
+{"ts_ms":50,"op":"note","task":"KAN-2","session":"codex:done","text":"Historical note"}"#,
+    );
+    let detail = read_detail(&dir, "KAN-1");
+    assert_eq!(
+        detail.resume.latest_note,
+        Some(LatestNote {
+            ts_ms: 40,
+            text: "  Check the logs  ".into(),
+            session_key: Some("codex:done".into()),
+        })
+    );
+    assert_eq!(
+        detail.resume.next_step,
+        Some(NextStep {
+            text: "  Check the logs  ".into(),
+            source: NextStepSource::LatestNote,
+            session_key: Some("codex:done".into()),
+            agent: Some("codex".into()),
+            ts_ms: 40,
+        })
+    );
+    assert_eq!(detail.resume.branch.as_deref(), Some("feature/second"));
+    let historical = read_detail(&dir, "KAN-2").resume.next_step.unwrap();
+    assert_eq!(historical.session_key.as_deref(), Some("codex:done"));
+    assert_eq!(historical.agent, None);
+}
+
+#[test]
+fn resume_prefers_the_first_usable_session_fields_and_keeps_session_order() {
+    let dir = logs(
+        r#"{"ts_ms":1,"agent":"claude","session_id":"blank","cwd":"/blank","event":"SessionStart"}
+{"ts_ms":10,"agent":"claude","session_id":"peer","event":"UserPromptSubmit","detail":{"prompt":"Peer intent"}}
+{"ts_ms":10,"agent":"codex","session_id":"writer","cwd":"/writer","event":"UserPromptSubmit","detail":{"prompt":"  Original intent  "}}
+{"ts_ms":40,"agent":"claude","session_id":"peer","event":"Stop","detail":{"last_message":"NEXT: Another step"}}
+{"ts_ms":45,"agent":"codex","session_id":"writer","cwd":"/writer","event":"Stop","detail":{"last_message":"NEXT:    Write docs "}}
+{"ts_ms":50,"agent":"claude","session_id":"blank","cwd":"/blank","event":"Stop","detail":{"last_message":"NEXT: done"}}"#,
+        r#"{"ts_ms":1,"op":"create","task":"KAN-1","repo_id":"repo","branch":"feature/writer"}
+{"ts_ms":2,"op":"claim","task":"KAN-1","session":"claude:peer","repo_id":"repo","branch":"feature/peer"}
+{"ts_ms":3,"op":"claim","task":"KAN-1","session":"claude:blank"}"#,
+    );
+    let git = StaticGitResolver::default()
+        .with("/blank", "repo", "", Some(""))
+        .with("/writer", "repo", "/writer", Some("feature/writer"));
+    let detail = Kanban::open(dir.path())
+        .task_detail_with("KAN-1", NOW, &git, &|_| false)
+        .unwrap();
+
+    assert_eq!(detail.resume.intent.as_deref(), Some("  Original intent  "));
+    assert_eq!(detail.resume.branch.as_deref(), Some("feature/writer"));
+    assert_eq!(detail.resume.worktree.as_deref(), Some("/writer"));
+    assert_eq!(detail.resume.sessions, detail.task.sessions);
+    assert_eq!(
+        detail.resume.next_step,
+        Some(NextStep {
+            text: "Write docs".into(),
+            source: NextStepSource::SessionTurn,
+            session_key: Some("codex:writer".into()),
+            agent: Some("codex".into()),
+            ts_ms: 45,
+        })
+    );
+    assert_eq!(
+        detail
+            .timeline
+            .iter()
+            .filter_map(|row| {
+                (row.session_key.as_deref() == Some("codex:writer")).then_some(row.kind)
+            })
+            .collect::<Vec<_>>(),
+        [SessionStarted, LastActivity]
+    );
+}
