@@ -18,7 +18,6 @@ let package = Package(
       dependencies: ["KanbanBindingsFFI"],
       path: "\(generated)/Sources"
     ),
-    // The shared model, projections, and views, importable by `swift test`.
     .target(name: "KanbanUI", dependencies: ["KanbanBindings"]),
     .executableTarget(name: "Kanban", dependencies: ["KanbanBindings", "KanbanUI"]),
     .testTarget(name: "KanbanTests", dependencies: ["Kanban"]),

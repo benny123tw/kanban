@@ -1,7 +1,6 @@
 import AppKit
 import SwiftUI
 
-/// The menu bar popover (docs/m2-app-ui.md §5). The system draws its glass background.
 public struct PopoverView: View {
   @Bindable var model: BoardModel
   @Environment(\.openWindow) private var openWindow
@@ -54,15 +53,13 @@ public struct PopoverView: View {
       .padding(16)
     case .loading, .ready:
       let projection = model.projection ?? .empty(now: 0)
-      // Size to the content and scroll only past the screen's height. A bare ScrollView has
-      // no height of its own, so in a window that sizes to fit it would collapse to nothing.
+      // A bare ScrollView collapses in a window that sizes to its content.
       ScrollView(.vertical) {
         sections(projection)
           .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { contentHeight = $0 }
       }
       .scrollBounceBehavior(.basedOnSize)
       .frame(height: min(contentHeight, Self.maxContentHeight))
-      // Outside the scroll area, so the result of Create is visible without scrolling.
       if let notice = model.unassignedNotice {
         UnassignedNotice(text: notice) { model.unassignedNotice = nil }
           .padding(.horizontal, 16)
@@ -192,7 +189,6 @@ public struct PopoverView: View {
   }
 }
 
-/// The menu bar item: a template image plus the attention count, hidden at zero.
 public struct MenuBarLabel: View {
   let count: Int
 
@@ -223,7 +219,6 @@ private struct CountGlyph: View {
   }
 }
 
-/// A full-width popover row with the lighter-glass hover.
 private struct PopoverRowButton<Content: View>: View {
   let action: () -> Void
   @ViewBuilder let content: Content

@@ -1,17 +1,10 @@
-//! Data directory. `KANBAN_HOME` always wins (tests always set it and never touch real dirs).
-//!
-//! - macOS: `~/Library/Application Support/kanban` (⚠️ this branch cannot be executed on Linux)
-//! - Linux / other: `$XDG_DATA_HOME/kanban`, or `~/.local/share/kanban` if unset
-
 use std::path::PathBuf;
 
 pub const HOME_ENV: &str = "KANBAN_HOME";
 pub const EVENTS_FILE: &str = "events.jsonl";
-/// Rotated log (M1 does not yet rotate; we only read it).
 pub const EVENTS_ROTATED_FILE: &str = "events.1.jsonl";
 pub const TASKS_FILE: &str = "tasks.jsonl";
 pub const TASKS_LOCK_FILE: &str = "tasks.lock";
-/// Raw output from the M0 shell shim.
 pub const RAW_EVENTS_FILE: &str = "raw-events.jsonl";
 
 /// Resolve the data dir from the environment (does not create it).
@@ -23,7 +16,6 @@ pub fn data_dir() -> PathBuf {
     )
 }
 
-/// Pure-function variant, for tests.
 pub fn data_dir_from(
     kanban_home: Option<PathBuf>,
     home: Option<PathBuf>,

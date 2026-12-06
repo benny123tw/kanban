@@ -1,5 +1,3 @@
-//! Board API for the desktop app.
-
 mod detail;
 mod error;
 mod observer;

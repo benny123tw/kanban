@@ -1,12 +1,3 @@
-//! Board snapshot: sessions + tasks → sessions under each task, the unassigned list, and notifiable items.
-//!
-//! Assignment rules (highest priority first):
-//! 1. The task this session last explicitly `claim`ed. A session that starts with `source: "clear"` inherits the
-//!    claim that the session just closed by `/clear` (same agent, same worktree, unambiguous match) held at that
-//!    moment, unless the new session claimed or released on its own (see [`clear_handoffs`]).
-//! 2. The session's (repo, branch) matches an open task binding (most recent binding wins)
-//! 3. Unassigned: shown collapsed, **never notifies**
-
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::path::Path;
@@ -26,7 +17,6 @@ pub enum Assignment {
     Unassigned,
 }
 
-/// Session as seen by the UI / CLI (plain data; can later be marked as a UniFFI Record).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct SessionView {
     pub key: String,
@@ -56,7 +46,6 @@ pub struct SessionView {
     pub notifiable: bool,
 }
 
-/// Rolled-up task status (used for sort order and color).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum TaskRollup {
@@ -202,12 +191,9 @@ fn session_title(s: &Session) -> String {
     }
 }
 
-/// A `/clear` continues the same piece of work under a brand-new `session_id` (✅ M0: the old session ends with
-/// reason `clear`, then a new session starts with source `clear`). The new session must keep the old one's task.
-/// Window in which a `clear` start follows the `clear` end it continues.
+/// Claude's `/clear` starts a new session ID. Pair it only with a nearby end.
 pub const CLEAR_CONTINUITY_MS: u64 = 60_000;
 
-/// One recorded `/clear` boundary of one session.
 struct Boundary<'a> {
     key: &'a str,
     agent: crate::schema::Agent,
@@ -235,11 +221,8 @@ impl Boundary<'_> {
     }
 }
 
-/// `/clear` handoffs: successor key → (predecessor key, the predecessor's `clear` end time).
-///
-/// Process starts in timestamp order and use log order to tell whether a same-millisecond end preceded a start.
-/// A pair must be unique among unused ends and all starts in the same millisecond. Both sides use the saved
-/// `/clear` records, so neither later session activity nor the current filesystem changes a pairing.
+/// Pair saved `/clear` boundaries so later session activity and filesystem changes cannot affect replay.
+/// Log order breaks timestamp ties. Each successor maps to its predecessor and that session's end time.
 pub fn clear_handoffs(sessions: &[Session]) -> HashMap<&str, (&str, u64)> {
     let mut ends: Vec<Boundary> = Vec::new();
     let mut starts: Vec<Boundary> = Vec::new();
@@ -280,8 +263,6 @@ pub fn clear_handoffs(sessions: &[Session]) -> HashMap<&str, (&str, u64)> {
     out
 }
 
-/// A session's claim as it stood at `at_ms`: its last explicit claim / release at or before then, otherwise what it
-/// had inherited across its own `/clear` (read at that handoff's time, recursively).
 fn claim_as_of<'a>(
     key: &str,
     at_ms: u64,
@@ -318,9 +299,7 @@ fn effective_claim<'a>(
     claim_as_of(predecessor, *ended_at, ledger, handoffs, handoffs.len())
 }
 
-/// Effective claims: explicit claims, plus claims inherited across `/clear`. Chains work (`/clear` twice).
-/// The successor's own claim or release always wins; the inherited task is the predecessor's claim **as of the
-/// handoff**, so releasing, reclaiming or resuming the predecessor later does not change the successor's task.
+/// Inherited claims are read at the handoff, so later changes to the predecessor cannot change the successor.
 pub fn effective_claims(sessions: &[Session], ledger: &TaskLedger) -> HashMap<String, String> {
     let handoffs = clear_handoffs(sessions);
     let mut claims = ledger.claims.clone();
@@ -341,7 +320,6 @@ pub(crate) struct AssignmentLookup<'a> {
 
 impl<'a> AssignmentLookup<'a> {
     pub(crate) fn new(ledger: &'a TaskLedger) -> Self {
-        // (repo_id, branch) → open task (most recent binding).
         let mut by_branch = HashMap::new();
         for (i, task) in ledger.tasks.iter().enumerate() {
             if task.status == TaskStatus::Done {
@@ -395,7 +373,6 @@ impl<'a> AssignmentLookup<'a> {
     }
 }
 
-/// Build the snapshot.
 pub fn build_board(
     sessions: &[Session],
     ledger: &TaskLedger,

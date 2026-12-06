@@ -118,8 +118,6 @@ private func detail(
   #expect(AbsoluteTime.withTime(friday - 86_400_000, now: friday, timeZone: utc) == "Thu 10:00")
 }
 
-// MARK: - Model
-
 /// Returns a canned detail per task, and can hold one task's read until released.
 private final class DetailReader: @unchecked Sendable {
   private let lock = NSLock()
@@ -195,7 +193,6 @@ private func makeModel(_ reader: DetailReader) async throws -> (BoardModel, URL)
   #expect(model.selectedTaskID == "KAN-5")
   #expect(model.detail?.task.id == "KAN-5")
 
-  // A refresh reloads the open detail from the same revision.
   await model.refresh()
   #expect(reader.reads == ["KAN-5", "KAN-5"])
 
@@ -346,7 +343,6 @@ private func makeModel(_ reader: DetailReader) async throws -> (BoardModel, URL)
 
   #expect(model.detail?.task.status == .blocked)
   #expect(model.projection?.cards(in: .blocked).contains { $0.id == "KAN-5" } == true)
-  // J stays in Blocked, where KAN-5 now sits next to KAN-2, instead of following Waiting.
   let blocked = try #require(model.projection?.cards(in: .blocked).map(\.id))
   let index = try #require(blocked.firstIndex(of: "KAN-5"))
   await model.openNeighbor(index == 0 ? 1 : -1)
@@ -357,8 +353,7 @@ private func makeModel(_ reader: DetailReader) async throws -> (BoardModel, URL)
 @Test func jAndKWaitWhileTheBoardDisagreesWithTheDetail() async throws {
   let directory = try LiveFixture.makeDirectory()
   defer { try? FileManager.default.removeItem(at: directory) }
-  // A board that never catches up: every snapshot is the one from before KAN-5 was blocked,
-  // which is what a key press sees mid catch-up or after the catch-ups run out.
+  // Freeze the board before the block to simulate a refresh that cannot catch up.
   let frozen = try Board(dataDir: directory.path).snapshot()
   let model = BoardModel(
     dataDirectory: directory.path, launchError: nil, loadNow: false, readSnapshot: { _ in frozen },
@@ -377,7 +372,6 @@ private func makeModel(_ reader: DetailReader) async throws -> (BoardModel, URL)
 
   await model.open("KAN-5")
   #expect(model.detail?.task.status == .blocked)
-  // One key toward a Waiting neighbour that the older board offers.
   await model.openNeighbor(waiting.indices.contains(index + 1) ? 1 : -1)
   #expect(model.openTaskID == "KAN-5")
 }
@@ -449,7 +443,6 @@ private func makeDisagreeingModel() async throws -> (BoardModel, SnapshotGate, U
   gate.catchUpAndRelease()
   await key.value
 
-  // Blocked is KAN-5 then KAN-2, so J moves to KAN-2 rather than to KAN-6 in Waiting.
   #expect(model.projection?.cards(in: .blocked).map(\.id) == ["KAN-5", "KAN-2"])
   #expect(model.openTaskID == "KAN-2")
 }

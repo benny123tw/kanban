@@ -1,5 +1,3 @@
-//! Git resolution for board views and event-time `/clear` worktree roots.
-
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::path::Path;
@@ -39,7 +37,6 @@ pub trait GitResolver {
     fn resolve(&self, cwd: &str) -> Option<GitInfo>;
 }
 
-/// For tests: a fixed lookup table.
 #[derive(Debug, Default, Clone)]
 pub struct StaticGitResolver {
     pub map: HashMap<String, GitInfo>,
@@ -65,7 +62,6 @@ impl GitResolver for StaticGitResolver {
     }
 }
 
-/// Do not resolve git (always returns None).
 pub struct NoGit;
 impl GitResolver for NoGit {
     fn resolve(&self, _cwd: &str) -> Option<GitInfo> {
@@ -101,7 +97,6 @@ fn git(cwd: &str, args: &[&str]) -> Option<String> {
     Some(String::from_utf8_lossy(&out.stdout).to_string())
 }
 
-/// Resolve only the worktree root for a hook's recorded working directory.
 pub fn worktree_root(cwd: &str) -> Option<String> {
     if cwd.is_empty() {
         return None;

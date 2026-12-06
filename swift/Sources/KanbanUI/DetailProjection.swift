@@ -1,7 +1,6 @@
 import Foundation
 import KanbanBindings
 
-/// Everything the task detail shows (docs/m2-app-ui.md §9), computed once per `TaskDetail`.
 public struct DetailProjection: Sendable {
   public struct NextStepLine: Hashable, Sendable {
     public let text: String
@@ -161,7 +160,6 @@ public struct DetailProjection: Sendable {
         .joined(separator: " ")
     default:
       if entry.by == "user" { return "You" }
-      // An op without a session was run by a person in a terminal.
       return agent ?? (entry.sessionKey == nil ? "You" : "An agent")
     }
   }
@@ -186,7 +184,6 @@ public struct DetailProjection: Sendable {
   }
 }
 
-/// Clock times for the activity list: today "14:02", this week "Fri", older "Dec 3".
 public enum AbsoluteTime {
   public static func short(_ ms: UInt64, now: UInt64, timeZone: TimeZone = .current) -> String {
     let date = Date(timeIntervalSince1970: Double(ms) / 1_000)

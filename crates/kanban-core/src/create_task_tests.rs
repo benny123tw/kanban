@@ -176,7 +176,6 @@ fn inherited_claims_use_rotated_history_and_respect_a_successor_release() {
         }),
     );
 
-    // The predecessor's later release does not alter its claim at the handoff.
     board.release(SESSION, 22).unwrap();
     let before = fs::read(board.store().path()).unwrap();
     assert_conflict(create(&board, "claude:next", None), &id);

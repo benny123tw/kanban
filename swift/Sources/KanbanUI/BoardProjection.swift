@@ -1,7 +1,6 @@
 import Foundation
 import KanbanBindings
 
-/// Glyph and status word shared by columns, rows, and the sidebar (docs/m2-app-ui.md §2.2).
 public enum StatusKind: Hashable, Sendable {
   case needsYou, blocked, working, waiting, done
 
@@ -16,7 +15,6 @@ public enum StatusKind: Hashable, Sendable {
   }
 }
 
-/// Board columns in display order (docs/m2-app-ui.md §3.1).
 public enum BoardColumn: CaseIterable, Hashable, Identifiable, Sendable {
   case needsYou, blocked, working, waiting, done
 
@@ -122,7 +120,6 @@ public struct TaskCard: Identifiable, Hashable, Sendable {
   }
 }
 
-/// A task that needs the user (docs/m2-app-ui.md §3.3).
 public struct AttentionItem: Identifiable, Hashable, Sendable {
   public let id: String
   public let title: String
@@ -311,7 +308,6 @@ extension [SessionView] {
   }
 }
 
-/// Relative times from docs/m2-app-ui.md §3.7.
 public enum RelativeTime {
   public static func short(_ ms: UInt64, now: UInt64) -> String {
     let seconds = age(ms, now: now)

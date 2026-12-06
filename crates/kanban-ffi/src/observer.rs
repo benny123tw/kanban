@@ -2,7 +2,6 @@ use std::{error::Error, fmt};
 
 use crate::BoardSnapshot;
 
-/// Callbacks for the planned live board subscription.
 #[uniffi::export(foreign)]
 pub trait BoardObserver: Send + Sync {
     fn on_change(&self, revision: u64, snapshot: BoardSnapshot) -> Result<(), ObserverError>;

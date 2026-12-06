@@ -1,8 +1,3 @@
-//! Task layer (new direction): humans open tasks; agents call the CLI to claim / note / block / done.
-//!
-//! Storage: append-only `tasks.jsonl`, one [`TaskOp`] per line. Replaying it rebuilds every task and
-//! the claim map — the same idea as `events.jsonl` (easy to test and debug; old data is never overwritten).
-
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
 use std::fs::OpenOptions;
@@ -89,7 +84,6 @@ pub struct Binding {
     pub bound_ms: u64,
 }
 
-/// Task activity (note, block, claim, …) for `show` and the UI timeline.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct TaskNote {
     pub ts_ms: u64,
@@ -112,7 +106,6 @@ pub struct Task {
     pub activity: Vec<TaskNote>,
 }
 
-/// Result of replaying the log.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct TaskLedger {
     /// In creation order
@@ -381,7 +374,7 @@ impl FileLock {
                             io::Error::new(io::ErrorKind::TimedOut, "could not acquire lock");
                         return Err(BoardError::io(path, source));
                     }
-                    // A lock older than 10 seconds is treated as stale (process was killed)
+                    // Age is the only signal that a crashed writer may have left the lock behind.
                     let stale = std::fs::metadata(path)
                         .and_then(|m| m.modified())
                         .ok()

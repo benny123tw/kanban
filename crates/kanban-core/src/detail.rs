@@ -1,7 +1,4 @@
-//! Task detail: the resume context and the per-task timeline (docs/m2-plan.md, "Queries for detail").
-//!
-//! Both are pure projections over the same inputs as [`crate::build_board`], so `kan show` and the app
-//! show the same thing, and a detail read always matches the task view it is returned with.
+//! The CLI and app use the same projections, each from a single read of the logs.
 
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
@@ -10,7 +7,6 @@ use crate::board::{BoardSnapshot, SessionView, TaskView};
 use crate::session::Session;
 use crate::task::{TaskOp, TaskOpKind};
 
-/// What a timeline row records.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum TimelineEntryKind {
@@ -33,7 +29,6 @@ pub enum TimelineEntryKind {
     LastActivity,
 }
 
-/// One row of a task's timeline.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TimelineEntry {
     pub ts_ms: u64,
@@ -48,7 +43,6 @@ pub struct TimelineEntry {
     pub by: Option<String>,
 }
 
-/// Where the resume context's next step came from.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum NextStepSource {
@@ -76,7 +70,6 @@ pub struct LatestNote {
     pub session_key: Option<String>,
 }
 
-/// "What was I in the middle of" for one task (DESIGN §9, view 5).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ResumeContext {
     pub task_id: String,
@@ -102,7 +95,6 @@ pub struct TaskDetail {
     pub timeline: Vec<TimelineEntry>,
 }
 
-/// The resume context for `task`, from its current view.
 pub fn resume_context(task: &TaskView) -> ResumeContext {
     let intent = task
         .sessions
@@ -144,7 +136,6 @@ pub fn resume_context(task: &TaskView) -> ResumeContext {
                 source: NextStepSource::SessionTurn,
                 session_key: Some(s.key.clone()),
                 agent: Some(s.agent.clone()),
-                // The turn that wrote the text, not the session's latest event.
                 ts_ms: s.next_step_ms.unwrap_or(s.last_event_ms),
             })
         })
@@ -268,8 +259,7 @@ pub fn task_timeline(
             agent: view.map(|s| s.agent.clone()),
             by: None,
         };
-        // An ended session always gets its end row, at its recorded `SessionEnd` even if a late
-        // hook arrived after it, and the stable sort below keeps it after the start on a tie.
+        // A late hook can advance last activity past the recorded SessionEnd.
         let finish = if session.ended {
             Some((
                 TimelineEntryKind::SessionEnded,
@@ -288,7 +278,7 @@ pub fn task_timeline(
         timeline.extend(finish);
     }
 
-    // Stable sorting retains log order for ops, then session key and start order for session rows.
+    // Equal timestamps retain operation log order and keep a session start before its end.
     timeline.sort_by_key(|row| row.ts_ms);
     timeline
 }

@@ -1,10 +1,3 @@
-//! kanban core (no UI).
-//!
-//! Design notes:
-//! - Two append-only logs are the source of truth: `events.jsonl` (written by the hook) and `tasks.jsonl` (written by the CLI);
-//!   the snapshot is the pure function `build_board(fold(events), fold(task_ops))`.
-//! - Snapshots use owned data for the planned UniFFI adapter. Rust callers can borrow command input.
-
 pub mod board;
 pub mod detail;
 pub mod error;
@@ -44,14 +37,12 @@ pub fn now_ms() -> u64 {
         .unwrap_or(0)
 }
 
-/// Main public entry point (later maps to the UniFFI `Board` object; methods are all `&self`).
 #[derive(Debug, Clone)]
 pub struct Kanban {
     dir: PathBuf,
     cfg: StateConfig,
 }
 
-/// Target of a claim.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ClaimTarget {
     Existing(String),
@@ -256,7 +247,7 @@ impl Kanban {
                 session.ok_or_else(|| BoardError::NotFound(format!("session {session_key}")))?;
             let last_clear_end = session.clear_ends.iter().map(|mark| mark.ts_ms).max();
 
-            // Pair event-time handoffs before taking the task lock. Their claims depend on the locked ledger.
+            // Handoffs depend on event records. Inherited claims must use the locked ledger.
             let handoffs = clear_handoffs(&sessions);
             let task_id = store.transact(|ledger| {
                 let (assigned, _) =
@@ -274,7 +265,7 @@ impl Kanban {
                 }
                 let mut claimed_at = clock();
                 if let Some(ended_at) = last_clear_end {
-                    // A /clear successor can inherit claims dated at or before the handoff.
+                    // Timestamp the new claim after the handoff to keep it out of the successor’s inheritance.
                     let after_clear = ended_at.checked_add(1).ok_or_else(|| {
                         BoardError::Invalid(format!(
                             "session {session_key} has a /clear timestamp too large to follow"

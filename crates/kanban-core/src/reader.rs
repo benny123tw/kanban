@@ -1,8 +1,3 @@
-//! Read `events.jsonl`: full-file replay and an incremental tailer (DESIGN §7.4).
-//!
-//! M1 only has a polling tailer (the caller calls `poll()` on a timer). FSEvents / `notify` watching is left for
-//! the M2 app; ⚠️ FSEvents cannot be verified on the Linux box.
-
 use crate::{
     error::BoardError,
     paths::{EVENTS_FILE, EVENTS_ROTATED_FILE},
@@ -22,7 +17,6 @@ pub struct ParseOutcome {
     pub bad_lines: u64,
 }
 
-/// Result of parsing one line.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Line {
     Empty,
@@ -114,7 +108,6 @@ pub(crate) fn event_log_fingerprint(dir: &Path) -> Result<EventLogFingerprint, B
     })
 }
 
-/// Incremental read: remember the offset, buffer a trailing partial line, rewind if the file shrinks.
 #[derive(Debug)]
 pub struct Tailer {
     path: PathBuf,

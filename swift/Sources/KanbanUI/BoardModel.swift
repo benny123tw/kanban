@@ -33,12 +33,9 @@ public final class BoardModel {
   public var selectedTaskID: String?
   public var unassignedExpanded = false
   public var newTaskRequested = false
-  /// The last create-from-session failure, shown under the unassigned list.
   public var unassignedNotice: String?
 
-  /// The task whose detail replaces the board, if any (docs/m2-app-ui.md §9).
   public private(set) var openTaskID: String?
-  /// The open task's detail, once loaded. It always describes `openTaskID`.
   public private(set) var detail: TaskDetail?
   public private(set) var detailError: String?
 
@@ -50,8 +47,7 @@ public final class BoardModel {
   @ObservationIgnored private var detailGeneration = 0
   /// Reads asked for, and the newest request the last applied snapshot started after.
   @ObservationIgnored private var requestedReads = 0
-  /// Changes when the user changes page, opens another task, or closes the detail; refreshes leave
-  /// it. A J / K that waited for a board read runs only if it is unchanged.
+  /// Refreshes leave this unchanged so they can serve a pending J or K press.
   @ObservationIgnored private var navigation = 0
   @ObservationIgnored private var completedReads = 0
   @ObservationIgnored private var reader: Task<Void, Never>?
@@ -64,7 +60,6 @@ public final class BoardModel {
       readSnapshot: { try $0.snapshot() }, readDetail: { try $0.taskDetail(taskId: $1) })
   }
 
-  /// `readSnapshot` lets tests hold a read in flight.
   init(
     dataDirectory: String?, launchError: String?, loadNow: Bool,
     readSnapshot: @escaping @Sendable (Board) throws -> BoardSnapshot,
@@ -108,7 +103,6 @@ public final class BoardModel {
   private func readUntilCurrent() async {
     guard let board else { return }
     isRefreshing = true
-    // A refresh requested while the detail loads joins this reader, so check again after it.
     var catchUps = 0
     repeat {
       while completedReads < requestedReads {
@@ -126,10 +120,8 @@ public final class BoardModel {
         apply(result)
         completedReads = generation
       }
-      // The open detail follows the board, so both show the same revision of the logs.
       if openTaskID != nil, case .ready = phase, await loadDetail(), catchUps < 2 {
-        // The detail saw a newer log than the board: read the board again so the column it
-        // shows, which J / K follow, agrees with the detail's status.
+        // J and K use the board’s column, which must agree with the detail’s status.
         catchUps += 1
         requestedReads += 1
       }
@@ -151,7 +143,6 @@ public final class BoardModel {
     }
   }
 
-  /// Creates an unassigned task through Rust, then refreshes and selects it.
   public func createTask(title: String) async -> ActionOutcome {
     let title = title.trimmingCharacters(in: .whitespacesAndNewlines)
     guard let board else { return .failed("The board is not available.") }
@@ -166,7 +157,6 @@ public final class BoardModel {
     return await finish(result)
   }
 
-  /// Creates and claims a task for an unassigned session (docs/m2-app-ui.md §6).
   public func createTask(fromSession sessionKey: String, title: String) async -> ActionOutcome {
     let title = title.trimmingCharacters(in: .whitespacesAndNewlines)
     guard let board else { return .failed("The board is not available.") }
@@ -191,7 +181,6 @@ public final class BoardModel {
     section = .board
   }
 
-  /// Selects the task and shows its detail in place of the board.
   public func open(_ taskID: String) async {
     select(taskID)
     if openTaskID != taskID {
@@ -203,7 +192,6 @@ public final class BoardModel {
     if await loadDetail() { await refresh() }
   }
 
-  /// Back to the board, keeping the task selected.
   public func closeDetail() {
     navigation += 1
     detailGeneration += 1
@@ -212,15 +200,11 @@ public final class BoardModel {
     detailError = nil
   }
 
-  /// Opens the next (`offset` 1) or previous (-1) task in the open task's column.
-  /// Moves only when the board shows the task in the column of the status on screen. Otherwise it
-  /// waits for a board read (joining one in flight) and moves only if the user is still on the same
-  /// detail and the two now agree; otherwise the key is dropped.
+  /// A key press that waits for a refresh applies only to the same detail and page.
   public func openNeighbor(_ offset: Int) async {
     if !boardMatchesDetail {
       let pressedOn = navigation
       await refresh()
-      // The key belongs to the page and task it was pressed on.
       guard navigation == pressedOn else { return }
     }
     guard boardMatchesDetail, let openTaskID, let projection, let column = column(of: openTaskID)
@@ -257,14 +241,12 @@ public final class BoardModel {
       guard let shown = column(of: taskID) else { return false }
       return shown != TaskCard(task: loaded.task).column
     case .failure(let error):
-      // Never leave an older read on screen as if it were current.
       detail = nil
       detailError = Self.message(for: error)
       return false
     }
   }
 
-  /// True unless the shown detail puts the open task in a different column than the board.
   private var boardMatchesDetail: Bool {
     guard let openTaskID, let detail, detail.task.id == openTaskID else { return true }
     return column(of: openTaskID) == TaskCard(task: detail.task).column
@@ -280,7 +262,6 @@ public final class BoardModel {
   private func finish(_ result: Result<String, any Error>) async -> ActionOutcome {
     switch result {
     case .success(let taskID):
-      // Show the board, where the new card is selected, even if a task was open.
       closeDetail()
       await refresh()
       select(taskID)

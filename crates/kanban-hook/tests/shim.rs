@@ -1,5 +1,3 @@
-//! Black-box tests of the compiled shim. Always point KANBAN_HOME at a temp dir.
-
 use serde_json::Value;
 use std::io::Write;
 use std::path::Path;
@@ -77,7 +75,6 @@ fn records_claude_permission_request() {
         "Remove node_modules directory"
     );
     assert_eq!(l[0]["env"]["tmux_pane"], "%3");
-    // Do not store tool_input itself
     assert!(!l[0].to_string().contains("rm -rf"));
     assert!(l[0]["ts_ms"].as_u64().unwrap() > 0);
 }
@@ -217,8 +214,7 @@ fn unwritable_home_still_exit_0() {
 
 #[test]
 fn claude_session_start_does_not_touch_the_env_file() {
-    // KANBAN_SESSION is a user-set override only: an exported one would be inherited by an agent started from this
-    // shell and shadow that agent's own session variable
+    // A nested agent would inherit an exported override and target the parent session.
     let d = tempfile::tempdir().unwrap();
     let envf = d.path().join("claude-env.sh");
     let o = run(

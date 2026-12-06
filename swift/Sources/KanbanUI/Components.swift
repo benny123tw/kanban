@@ -1,7 +1,7 @@
 import AppKit
 import SwiftUI
 
-/// Status glyph from docs/m2-app-ui.md §2.2. Decorative: callers put the status word in their label.
+/// Decorative glyph. Callers supply the accessible status label.
 public struct StatusGlyph: View {
   let kind: StatusKind
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -27,8 +27,7 @@ public struct StatusGlyph: View {
     case .blocked:
       RoundedRectangle(cornerRadius: 2).fill(Theme.blocked).frame(width: 8, height: 8)
     case .working:
-      // The angle comes from the clock, not a repeating animation: a `repeatForever` started on
-      // appear also animates any layout change, which made the glyph slide back and forth.
+      // A repeating SwiftUI animation would also animate unrelated layout changes.
       TimelineView(.animation(paused: reduceMotion)) { context in
         Circle()
           .trim(from: 0, to: 0.75)
@@ -44,7 +43,6 @@ public struct StatusGlyph: View {
   }
 }
 
-/// Square outline used for the Board sidebar item.
 struct BoardGlyph: View {
   var body: some View {
     RoundedRectangle(cornerRadius: 3)
@@ -76,7 +74,6 @@ struct Keycap: View {
   }
 }
 
-/// Button kinds from docs/m2-app-ui.md §2.5.
 struct KanbanButtonStyle: ButtonStyle {
   enum Kind { case primary, secondary, ghost }
 
@@ -137,7 +134,6 @@ private struct KanbanButtonBody: View {
   }
 }
 
-/// A label followed by its shortcut keycap.
 struct ShortcutLabel: View {
   let title: String
   let keys: String
@@ -307,7 +303,6 @@ struct TaskCardView: View {
   }
 }
 
-/// A Needs-you row in the board (40 pt) or the Needs-you view (44 pt).
 struct AttentionRow: View {
   let item: AttentionItem
   let now: UInt64
@@ -362,7 +357,6 @@ struct AttentionRow: View {
   }
 }
 
-/// A 32 pt group header on a faint band.
 struct GroupHeader: View {
   let status: StatusKind?
   let title: String
@@ -383,7 +377,6 @@ struct GroupHeader: View {
   }
 }
 
-/// An unassigned session with an inline “Create task” title field (docs/m2-app-ui.md §6).
 struct UnassignedRow: View {
   let item: UnassignedItem
   let model: BoardModel

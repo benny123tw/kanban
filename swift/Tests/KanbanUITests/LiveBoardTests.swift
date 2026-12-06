@@ -114,7 +114,6 @@ private final class ReadGate: @unchecked Sendable {
     let first = reads == 1
     lock.unlock()
     guard first else { return try board.snapshot() }
-    // Signal and pause even when the read throws.
     defer {
       firstStarted.signal()
       _ = gate.wait(timeout: .now() + Self.limit)
@@ -131,15 +130,13 @@ private final class ReadGate: @unchecked Sendable {
   let model = BoardModel(
     dataDirectory: directory.path, launchError: nil, loadNow: false, readSnapshot: gate.read)
 
-  // The first read takes its snapshot of the old log, then stalls.
   let stale = Task { await model.refresh() }
   let started = await Task.detached { gate.waitForFirstRead() }.value
   try #require(started, "the first read never started")
   #expect(model.isRefreshing)
 
   let create = Task { await model.createTask(title: "Fresh") }
-  // Let the create write before the stale snapshot comes back, but give up if it never does
-  // (for example, a failed write); the paused read is released either way.
+  // Release the paused read even if the write fails, so the test can finish.
   let log = directory.appendingPathComponent("tasks.jsonl")
   let deadline = ContinuousClock.now + .seconds(5)
   while (try? String(contentsOf: log, encoding: .utf8))?.contains("Fresh") != true,
@@ -162,7 +159,6 @@ private final class ReadGate: @unchecked Sendable {
   defer { try? FileManager.default.removeItem(at: directory) }
   let model = BoardModel(dataDirectory: directory.path, loadNow: false)
   await model.refresh()
-  // Another client claims the only unassigned session first.
   _ = try Board(dataDir: directory.path).createTaskFromSession(sessionKey: "codex:loose", title: "CLI")
 
   let outcome = await model.createTask(fromSession: "codex:loose", title: "Mine")
