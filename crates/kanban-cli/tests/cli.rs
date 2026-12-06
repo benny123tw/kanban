@@ -1,5 +1,3 @@
-//! CLI end-to-end tests: a real git repo + worktree (temp dir). Events are produced with core's normalize().
-
 use kanban_core::schema::{normalize, to_line, EnvInfo, NormalizeOptions};
 use kanban_core::Kanban;
 use serde_json::{json, Value};
@@ -126,6 +124,7 @@ fn ab_json(env: &Env, cwd: &Path, args: &[&str]) -> Value {
     v
 }
 
+// The worktree has a working claude:s1 and idle codex:s2. claude:s3 is in scratch.
 fn seed(env: &Env) {
     let t = now() - 60_000;
     let wt = env.wt.to_str().unwrap();
@@ -165,16 +164,14 @@ fn whoami(env: &Env, cwd: &Path, extra_args: &[&str], vars: &[(&str, &str)]) -> 
 #[test]
 fn session_resolution_sources_and_precedence() {
     let env = setup();
-    seed(&env); // in the worktree: claude:s1 is working, codex:s2 is idle; claude:s3 lives in scratch
+    seed(&env);
 
-    // 4. cwd only: the one active session in the worktree
     let v = whoami(&env, &env.wt, &[], &[]);
     assert_eq!(
         (v["session"].as_str(), v["via"].as_str()),
         (Some("claude:s1"), Some("cwd"))
     );
 
-    // 3. the agent's own variable beats cwd (cwd alone would pick claude:s1)
     let v = whoami(&env, &env.wt, &[], &[("CODEX_SESSION_ID", "s2")]);
     assert_eq!(
         (v["session"].as_str(), v["via"].as_str()),
@@ -185,7 +182,6 @@ fn session_resolution_sources_and_precedence() {
         (v["session"].as_str(), v["via"].as_str()),
         (Some("claude:s3"), Some("CLAUDE_CODE_SESSION_ID"))
     );
-    // an id that is not in the log yet is still accepted, flagged as not in the log
     let v = whoami(
         &env,
         &env.wt,
@@ -197,7 +193,6 @@ fn session_resolution_sources_and_precedence() {
         (Some("claude:brand-new"), Some(false))
     );
 
-    // 2. KANBAN_SESSION beats the agent variables
     let v = whoami(
         &env,
         &env.wt,
@@ -213,7 +208,6 @@ fn session_resolution_sources_and_precedence() {
         (Some("claude:s3"), Some("KANBAN_SESSION"))
     );
 
-    // 1. --session beats everything
     let v = whoami(
         &env,
         &env.wt,
@@ -228,7 +222,6 @@ fn session_resolution_sources_and_precedence() {
         (Some("codex:s2"), Some("--session"))
     );
 
-    // Human output names the source too
     let (code, out, _) = ab(&env, &env.wt, &["whoami"], &[("CODEX_SESSION_ID", "s2")]);
     assert_eq!(code, 0);
     assert!(
@@ -272,7 +265,6 @@ fn nested_agent_shell_must_name_the_session() {
             "{msg}"
         );
     }
-    // Nothing was written against the parent's task
     let v = ab_json(&env, &env.repo, &["show", "KAN-1"]);
     assert_eq!(v["task"]["status"], "open");
     let ops: Vec<&str> = v["task"]["activity"]
@@ -294,7 +286,6 @@ fn nested_agent_shell_must_name_the_session() {
         "the parent's claim was not released"
     );
 
-    // Naming the session works, with --session or a KANBAN_SESSION you set yourself
     let (code, out, _) = ab(
         &env,
         &env.wt,
@@ -330,7 +321,6 @@ fn clear_successor_release_falls_back_to_the_branch_and_reclaim_restores_the_cla
         json!({"session_id":"old","cwd":wt,"hook_event_name":"UserPromptSubmit","prompt":"x"}),
         t + 1000,
     );
-    // The old session claims KAN-1 from the worktree, which binds feature/login
     let old = [("CLAUDE_CODE_SESSION_ID", "old")];
     ab(&env, &env.repo, &["new", "login page redirect"], &[]);
     let (code, out, err) = ab(&env, &env.wt, &["claim", "KAN-1", "--json"], &old);
@@ -375,11 +365,9 @@ fn clear_successor_release_falls_back_to_the_branch_and_reclaim_restores_the_cla
     ab(&env, &env.wt, &["release", "--session", "claude:old"], &[]);
     assert_eq!(me(&new), pair("KAN-1", "claimed"));
 
-    // The successor's own release sticks: it falls back to the bound branch, not to the old claim
     let (code, _, err) = ab(&env, &env.wt, &["release"], &new);
     assert_eq!(code, 0, "{err}");
     assert_eq!(me(&new), pair("KAN-1", "branch"));
-    // …and its own claim brings the explicit claim back
     let (code, _, err) = ab(&env, &env.wt, &["claim", "KAN-1"], &new);
     assert_eq!(code, 0, "{err}");
     assert_eq!(me(&new), pair("KAN-1", "claimed"));
@@ -393,7 +381,6 @@ fn agent_workflow_claim_note_block_done() {
     let v = ab_json(&env, &env.repo, &["new", "login page redirect"]);
     assert_eq!(v["task"], "KAN-1");
 
-    // The agent runs the CLI inside the worktree; cwd finds the only working session s1
     let v = ab_json(&env, &env.wt, &["claim", "KAN-1"]);
     assert_eq!(v["session"], "claude:s1");
     assert_eq!(v["branch"], "feature/login");
@@ -403,7 +390,6 @@ fn agent_workflow_claim_note_block_done() {
     assert_eq!(v["via"], "cwd");
     assert_eq!(v["assignment"], "claimed");
 
-    // A Codex session on the same branch is auto-assigned to KAN-1; the scratch session stays unassigned
     let v = ab_json(&env, &env.repo, &["list"]);
     let t = &v["tasks"][0];
     assert_eq!(t["id"], "KAN-1");
@@ -450,7 +436,6 @@ fn agent_workflow_claim_note_block_done() {
         "done"
     );
 
-    // Completed tasks are hidden by default
     let v = ab_json(&env, &env.repo, &["list"]);
     assert_eq!(v["tasks"].as_array().unwrap().len(), 0);
     let v = ab_json(&env, &env.repo, &["list", "--all"]);
@@ -799,15 +784,12 @@ fn repeated_common_options_allow_explicit_overrides() {
 fn errors_are_clear() {
     let env = setup();
     seed(&env);
-    // Unknown task
     let v = ab_json(&env, &env.wt, &["claim", "KAN-42"]);
     assert_eq!(v["ok"], false);
     assert!(v["error"].as_str().unwrap().contains("KAN-42"));
-    // note without a task
     let v = ab_json(&env, &env.wt, &["note", "hi"]);
     assert_eq!(v["ok"], false);
     assert!(v["error"].as_str().unwrap().contains("claim"));
-    // Directory that belongs to no session
     let v = ab_json(&env, &env.repo, &["whoami"]);
     assert_eq!(v["ok"], false);
 

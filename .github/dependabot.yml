@@ -1,6 +1,6 @@
 version: 2
 
-# rust-toolchain.toml pins Rust 1.96.0 and is updated manually.
+# The Rust toolchain pin is updated manually.
 updates:
   - package-ecosystem: cargo
     directory: /

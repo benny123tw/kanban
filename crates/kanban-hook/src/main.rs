@@ -1,15 +1,3 @@
-//! kanban-hook: hook shim for Claude Code / Codex (DESIGN §4).
-//!
-//! Guarantees:
-//! - Print `{}` and flush immediately, so stdout is valid JSON no matter what happens later (panic, timeout, write failure).
-//!   ✅ Codex `Stop` / `Interrupt` require JSON on stdout when exiting 0.
-//! - 800ms watchdog; always exit 0.
-//! - If `KANBAN_INTERNAL` is set, record nothing (prevents a summarizer loop).
-//! - Data dir: `KANBAN_HOME` wins, otherwise the platform default (see kanban_core::paths).
-//! - Write exactly one line (a single write + O_APPEND, ≤ 8KB); new files are mode 0600.
-//!
-//! Usage: `kanban-hook --agent claude|codex`
-
 use kanban_core::schema::{
     enforce_line_cap, normalize, to_line, EnvInfo, Kind, NormalizeOptions, MAX_LINE_BYTES,
 };
@@ -22,13 +10,12 @@ const WATCHDOG_MS: u64 = 800;
 const MAX_STDIN: u64 = 1 << 20;
 
 fn main() {
-    // 1) Emit valid JSON first
+    // Codex Stop and Interrupt require valid JSON on stdout even if the rest of the hook fails.
     {
         let mut out = std::io::stdout().lock();
         let _ = out.write_all(b"{}\n");
         let _ = out.flush();
     }
-    // 2) watchdog
     let ms = std::env::var("KANBAN_HOOK_WATCHDOG_MS")
         .ok()
         .and_then(|v| v.parse::<u64>().ok())
@@ -37,7 +24,6 @@ fn main() {
         std::thread::sleep(Duration::from_millis(ms));
         std::process::exit(0);
     });
-    // 3) Main work; swallow panics (release used to be panic=abort, which would exit non-zero, so the body avoids unwrap)
     let _ = std::panic::catch_unwind(run);
     std::process::exit(0);
 }
@@ -64,6 +50,7 @@ fn env_flag(name: &str) -> bool {
 fn run() {
     let mut buf = Vec::new();
     let _ = std::io::stdin().take(MAX_STDIN).read_to_end(&mut buf);
+    // A summarizer's own agent calls would otherwise generate more events to summarize.
     if env_flag("KANBAN_INTERNAL") {
         return;
     }
@@ -91,13 +78,12 @@ fn run() {
         enforce_line_cap(&mut ev, MAX_LINE_BYTES);
     }
 
-    // The only side effect. The shim does not export KANBAN_SESSION through CLAUDE_ENV_FILE: `kan` reads the agent's
-    // own CLAUDE_CODE_SESSION_ID, and an exported override would be inherited by an agent started from this shell
-    // and shadow that agent's own variable (DESIGN §4.1).
+    // Exporting KANBAN_SESSION via CLAUDE_ENV_FILE would make nested agents target the parent session.
     let dir = paths::data_dir();
     if std::fs::create_dir_all(&dir).is_ok() {
         if let Ok(mut f) = kanban_core::task::open_append(&dir.join(paths::EVENTS_FILE)) {
-            let _ = f.write_all(to_line(&ev).as_bytes()); // single write
+            // Concurrent hooks can interleave separate writes, so pass the full line as one buffer.
+            let _ = f.write_all(to_line(&ev).as_bytes());
         }
     }
 }

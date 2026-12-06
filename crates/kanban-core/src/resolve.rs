@@ -1,22 +1,12 @@
-//! Resolve "which session am I" for the CLI, in this order:
-//! 1. `--session` (full key `claude:<id>`, a session id, or a unique prefix)
-//! 2. Env `KANBAN_SESSION` (an override you set yourself; nothing sets it automatically)
-//! 3. The agent's own session variable, which both agents put in the shell they run commands in
-//!    (✅ verified in M0): `CLAUDE_CODE_SESSION_ID` (== the hook `session_id`, agent claude) and
-//!    `CODEX_SESSION_ID` (== the hook `session_id`, agent codex). If **both** are set (one agent started inside the
-//!    other's shell), this is an error asking for `--session`: the inherited parent variable must never win silently.
-//! 4. cwd: unfinished sessions in the same git worktree (or the same directory / a subdirectory if there is no git);
-//!    prefer working / needs_input (an agent running the CLI is necessarily working)
-
 use crate::board::{BoardSnapshot, SessionView};
 use crate::error::BoardError;
 use crate::git::GitResolver;
 use crate::session::SessionState;
 
 pub const SESSION_ENV: &str = "KANBAN_SESSION";
-/// Set by Claude Code in the shell it runs commands in; equals the hook `session_id` (✅ M0).
+/// Claude Code exposes the same session ID in hooks and in the command shell.
 pub const CLAUDE_SESSION_ENV: &str = "CLAUDE_CODE_SESSION_ID";
-/// Set by Codex in the shell it runs commands in; equals the hook `session_id` (✅ M0).
+/// Codex exposes the same session ID in hooks and in the command shell.
 pub const CODEX_SESSION_ENV: &str = "CODEX_SESSION_ID";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -46,7 +36,6 @@ impl ResolvedVia {
     }
 }
 
-/// The session-related environment variables, passed in explicitly so resolution stays a pure function.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct SessionEnv {
     pub kanban_session: Option<String>,
@@ -107,7 +96,6 @@ fn explicit(
             view: Some(v),
         });
     }
-    // Not in the log: only a full agent:id is accepted
     match raw.split_once(':') {
         Some((a, id)) if !a.is_empty() && !id.is_empty() => Ok(ResolvedSession {
             key: crate::schema::session_key(a, id),
@@ -130,9 +118,7 @@ pub fn describe(s: &SessionView) -> String {
     )
 }
 
-/// Resolve from the agent's own session variable(s). Normally exactly one is set. If both are, one agent was started
-/// from inside the other's shell and inherited its variable, so either could be "me": the parent may be the one in
-/// the log, or the more recently active, while the command really runs in the child. Refuse to guess.
+/// Nested agents can inherit the parent’s variable. If both are set, either might identify the caller.
 fn from_agent_env(
     snap: &BoardSnapshot,
     env: &SessionEnv,
@@ -280,7 +266,6 @@ mod tests {
                 Err(BoardError::Ambiguous { .. })
             )
         };
-        // both in the log, one in the log (child not logged yet), or neither: never guess
         for (c, x) in [("c1", "x1"), ("c1", "child"), ("ghost", "x1"), ("g1", "g2")] {
             let env = SessionEnv {
                 claude_session_id: Some(c.into()),
@@ -289,7 +274,6 @@ mod tests {
             };
             assert!(ambiguous(&env), "{c} / {x}");
         }
-        // --session or a user-set KANBAN_SESSION settles it
         let env = SessionEnv {
             claude_session_id: Some("c1".into()),
             codex_session_id: Some("child".into()),

@@ -26,7 +26,7 @@ Put every value in one `Theme` file. Views refer to tokens by name and never use
 
 ### 2.1 Color
 
-The app forces the dark appearance with `.preferredColorScheme(.dark)` in M2. A light theme is out of scope.
+The app sets a dark appearance at launch, including for the system material behind the menu bar popover (§5). A light theme is out of scope.
 
 | Token | Value | Use |
 | --- | --- | --- |
@@ -193,6 +193,8 @@ Accessible labels spell the value out, for example “updated 12 seconds ago”.
 
 `Window("Kanban", id: "board")` with `.defaultLaunchBehavior(.suppressed)`. Default size 1280 × 800, minimum 960 × 600.
 
+The content extends under the hidden title bar. The sidebar reserves space above the app mark for the window controls.
+
 ### 4.1 Sidebar
 
 From top to bottom:
@@ -236,6 +238,8 @@ Width 376 pt. Sections, top to bottom, separated by hairlines:
 
 Sections with no rows are omitted, except Needs you, which shows “Nothing needs you.” The popover sizes to its sections, and they scroll only when the popover would exceed the screen height.
 
+Show the result of **Create task** outside the scrolling session list so it stays visible even after the list empties. The board sidebar follows the same rule.
+
 Open Board and row clicks call `openWindow(id: "board")` and then `NSApp.activate()`.
 
 ## 6. Actions
@@ -272,6 +276,8 @@ All Rust calls run off the main actor. Errors surface as text near the control t
 ## 9. Task detail (PR 5)
 
 PR 5 adds this view when a card or an attention row is opened. It replaces the board columns; the sidebar stays. Its data comes from one `Board.task_detail(task_id)` call, which returns the task view, `ResumeContext`, and timeline from a single read of the logs, so the three always agree. A refresh reloads the open detail. A load for an earlier selection that finishes late is discarded.
+
+The board window keeps keyboard focus at its root so replacing or closing the detail preserves keyboard navigation.
 
 - **Header**: the toolbar keeps **Refresh** and **New Task**, and its title becomes the breadcrumb “Board › KAN-n”; clicking “Board” goes back. Key hints on the trailing side: `esc` back, `J` / `K` next task. Escape goes back, and J / K open the next and previous task in the same board column, stopping at the ends. The board and the detail are separate reads; when the detail puts the task in a different column, the board is read again so the column J / K follow matches the status shown. J / K move only when the two agree: otherwise they wait for a board read, then move only if the user is still on the same detail (no page change, other task, or close in between, even returning to the same task) and the two now agree; otherwise the key is dropped. Refreshes alone do not cancel a waiting key. If a refresh can no longer read the open task, the old detail is replaced by a failure view with Try again. Creating a task with ⌘N closes the detail so the new card shows selected on the board.
 - **Main column** (max 980 pt including 32 × 48 padding):

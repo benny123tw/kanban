@@ -20,10 +20,10 @@ serde_json = "1"
 tempfile = "3"
 uniffi = { version = "=0.33.0", default-features = false }
 
-# Keep the shim small and fast to start (DESIGN §4.2, Tauri size settings)
+# Optimize the hook shim for size and startup latency.
+# Keep panic unwinding so the hook can catch panics and exit successfully.
 [profile.release]
 opt-level = "s"
 lto = true
 codegen-units = 1
-# Do not use panic = "abort": the shim relies on catch_unwind so it can always exit 0
 strip = true

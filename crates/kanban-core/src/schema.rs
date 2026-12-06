@@ -1,8 +1,4 @@
-//! Event schema v1 (DESIGN §5.1, §7.3).
-//!
-//! One [`Event`] per line in `events.jsonl`. The shim stores only the raw event name; normalizing to [`Kind`]
-//! happens at read time, so replaying an old log picks up a fixed mapping table.
-//! Every field has `serde(default)`; unknown fields are ignored (DESIGN §7.5).
+//! Normalize raw hook names during replay so existing logs pick up mapping corrections.
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -10,16 +6,13 @@ use serde_json::Value;
 /// Schema version we write. Higher versions are still parsed for known fields.
 pub const SCHEMA_VERSION: u32 = 1;
 
-/// Max line length (DESIGN §4.1: a single write, about 8KB).
+/// Target size for a JSONL record that can fit in one write to the shared log.
 pub const MAX_LINE_BYTES: usize = 8 * 1024;
-/// Store only the first 200 characters of `prompt` (default intent).
 pub const PROMPT_CHARS: usize = 200;
-/// Store only the last 600 characters of `last_assistant_message` (to extract `NEXT:`).
+/// Retain the end of the last assistant message, where the agent writes `NEXT:`.
 pub const LAST_MESSAGE_CHARS: usize = 600;
-/// Cap for other short strings (message, error, description, …).
 pub const SHORT_CHARS: usize = 300;
 
-/// Supported agents. The company only uses Claude Code and Codex (scope reduced).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Agent {
@@ -45,7 +38,6 @@ impl Agent {
     }
 }
 
-/// Event detail. All Option; already truncated by the shim.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Detail {
@@ -75,16 +67,14 @@ pub struct Detail {
     pub model: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub session_title: Option<String>,
-    /// Present on tool events that come from a subagent (✅ M0: they share the parent `session_id`).
+    /// Subagent tool events share the parent’s `session_id`.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub agent_id: Option<String>,
-    /// Tool-call identity (`tool_use_id`) on tool events. Claude's `PermissionRequest` does not carry it (✅ M0), so
-    /// the fold pairs a request with the in-flight `PreToolUse` of the same tool (see `session::apply`).
+    /// Claude permission requests omit the tool ID, so the fold can infer it from `PreToolUse`.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub tool_use_id: Option<String>,
 }
 
-/// Terminal environment seen by the hook process (⚠️ unverified that hook children inherit it).
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct EnvInfo {
@@ -94,7 +84,6 @@ pub struct EnvInfo {
     pub term_program: Option<String>,
 }
 
-/// One line of `events.jsonl`.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Event {
@@ -117,7 +106,6 @@ pub struct Event {
     pub env: EnvInfo,
 }
 
-/// Normalized event kind (DESIGN §5.1; Claude Code and Codex only).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Kind {
     SessionStart,
@@ -133,7 +121,6 @@ pub enum Kind {
     Ignored,
 }
 
-/// Claude `Notification` types that mean "waiting on you" (✅ values listed in the official docs).
 const BLOCKING_NOTIFICATIONS: &[&str] = &[
     "permission_prompt",
     "elicitation_dialog",
@@ -155,26 +142,22 @@ impl Event {
         match self.event.as_str() {
             "SessionStart" => Kind::SessionStart,
             "UserPromptSubmit" => Kind::Prompt,
-            // Codex has no Notification event; PermissionRequest is the only needs_input signal (✅).
-            // Claude PermissionRequest fires about 6 seconds earlier than Notification(permission_prompt) (✅).
+            // Codex signals pending tool approval via PermissionRequest. Claude can also send a Notification.
             "PermissionRequest" | "Elicitation" => Kind::Blocked,
             "Notification" => match self.detail.notification_type.as_deref() {
                 Some(t) if BLOCKING_NOTIFICATIONS.contains(&t) => Kind::Blocked,
-                // `idle_prompt` was never observed in M0 (not after ~4 minutes idle): nothing may depend on it, and
-                // it is not activity either (the fold does not let it advance the inactivity clock).
+                // Claude's idle_prompt reports inactivity and must never put a session in needs_input.
                 _ => Kind::Ignored,
             },
             "PostToolUse" | "PostToolUseFailure" => Kind::ToolDone,
             "Stop" => Kind::TurnEnd,
             "StopFailure" => Kind::TurnError,
-            // Codex-only; Claude emits no event on Esc (✅), so we use the stale rule.
             "Interrupt" => Kind::Interrupted,
             "SessionEnd" => Kind::SessionEnd,
             _ => Kind::Ignored,
         }
     }
 
-    /// Usable only when both session_id and event name are present.
     pub fn is_usable(&self) -> bool {
         !self.session_id.trim().is_empty() && !self.event.trim().is_empty()
     }
@@ -184,7 +167,6 @@ pub fn session_key(agent: &str, session_id: &str) -> String {
     format!("{}:{}", Agent::parse(agent).as_str(), session_id)
 }
 
-/// Normalization options (used by the shim).
 #[derive(Debug, Clone)]
 pub struct NormalizeOptions {
     /// When false, do not store prompt / last_message / message (`KANBAN_NO_TEXT=1`).
@@ -201,12 +183,10 @@ fn s<'a>(p: &'a Value, k: &str) -> Option<&'a str> {
     p.get(k).and_then(Value::as_str)
 }
 
-/// Take the first n characters (by char, so UTF-8 stays intact).
 pub fn trunc_chars(x: &str, n: usize) -> String {
     x.chars().take(n).collect()
 }
 
-/// Take the last n characters.
 pub fn tail_chars(x: &str, n: usize) -> String {
     let count = x.chars().count();
     x.chars().skip(count.saturating_sub(n)).collect()
@@ -217,8 +197,6 @@ fn short(p: &Value, k: &str) -> Option<String> {
 }
 
 /// Turn Claude / Codex hook stdin JSON into an [`Event`]. Returns `None` if the payload is not an object.
-///
-/// Shared fields are the same for both (✅): `session_id` `transcript_path` `cwd` `hook_event_name`.
 pub fn normalize(
     agent: &str,
     payload: &Value,
@@ -280,14 +258,13 @@ pub fn normalize(
     Some(ev)
 }
 
-/// Serialize as one line (including the trailing newline).
 pub fn to_line(ev: &Event) -> String {
     let mut line = serde_json::to_string(ev).unwrap_or_else(|_| "{}".to_string());
     line.push('\n');
     line
 }
 
-/// Ensure the line is at most `cap` bytes: shorten long text fields, then drop them.
+/// Target `cap` bytes while preserving hook fields such as `turn_id` verbatim.
 pub fn enforce_line_cap(ev: &mut Event, cap: usize) {
     let fits = |e: &Event| to_line(e).len() <= cap;
     if fits(ev) {
@@ -311,7 +288,6 @@ pub fn enforce_line_cap(ev: &mut Event, cap: usize) {
     if fits(ev) {
         return;
     }
-    // Last resort: paths that are still too long
     ev.transcript_path = None;
     ev.worktree = None;
     ev.cwd = trunc_chars(&ev.cwd, 1024);

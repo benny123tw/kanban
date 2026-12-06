@@ -1,6 +1,5 @@
 import SwiftUI
 
-/// The single board window (docs/m2-app-ui.md §4).
 public struct BoardWindowView: View {
   @Bindable var model: BoardModel
   @FocusState private var keysFocused: Bool
@@ -21,13 +20,12 @@ public struct BoardWindowView: View {
       .background(Theme.window)
     }
     .background(Theme.window)
-    // Content extends under the hidden title bar; the sidebar's top spacer keeps clear of the window controls.
+    // Extending into the title bar relies on the sidebar's spacer to clear the window controls.
     .ignoresSafeArea(.container, edges: .top)
     .foregroundStyle(Theme.ink)
     .frame(minWidth: Theme.Metric.windowMinimum.width, minHeight: Theme.Metric.windowMinimum.height)
     .preferredColorScheme(.dark)
-    // Keys live on the root, which never leaves the window. On the detail view they lost focus
-    // as soon as Esc removed it or J/K replaced its content, so the next key went nowhere.
+    // The root retains keyboard focus as Esc, J, or K replaces the detail.
     .focusable()
     .focusEffectDisabled()
     .focused($keysFocused)
@@ -69,15 +67,13 @@ public struct BoardWindowView: View {
   }
 }
 
-// MARK: - Sidebar
-
 private struct SidebarView: View {
   @Bindable var model: BoardModel
 
   var body: some View {
     let projection = model.projection
     VStack(alignment: .leading, spacing: 14) {
-      // Room for the window controls drawn over the hidden title bar.
+      // Clear the window controls where BoardWindowView ignores the top safe area.
       Color.clear.frame(height: 30)
       HStack(spacing: 8) {
         AppMark()
@@ -101,15 +97,12 @@ private struct SidebarView: View {
         }
       }
 
-      // Only the unassigned list scrolls, so navigation and the footer stay in the window.
       ScrollView(.vertical) {
         UnassignedSection(model: model)
       }
       .scrollIndicators(.automatic)
       .frame(maxHeight: .infinity, alignment: .top)
 
-      // Outside the scroll area: the result of Create shows without scrolling, even when the
-      // list is long or a conflict has just emptied it.
       if let notice = model.unassignedNotice {
         UnassignedNotice(text: notice) { model.unassignedNotice = nil }
           .padding(.leading, 8)
@@ -235,8 +228,6 @@ private struct UnassignedSection: View {
   }
 }
 
-// MARK: - Toolbar
-
 private struct Breadcrumb: View {
   let taskID: String
   let back: () -> Void
@@ -318,8 +309,6 @@ private struct ToolbarView: View {
     }
   }
 }
-
-// MARK: - Board
 
 private struct BoardContentView: View {
   @Bindable var model: BoardModel
@@ -435,8 +424,6 @@ private struct ColumnView: View {
   }
 }
 
-// MARK: - Needs you
-
 private struct NeedsYouListView: View {
   @Bindable var model: BoardModel
   let projection: BoardProjection
@@ -480,8 +467,6 @@ private struct NeedsYouListView: View {
     }
   }
 }
-
-// MARK: - New task and failure
 
 private struct NewTaskSheet: View {
   let model: BoardModel

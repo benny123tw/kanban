@@ -1,5 +1,3 @@
-//! Session state machine (DESIGN §5.2–5.3): a pure fold of `events → sessions`.
-
 use crate::schema::{Agent, Event, Kind};
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
@@ -153,7 +151,6 @@ impl Session {
     }
 }
 
-/// Apply one event.
 pub fn apply(s: &mut Session, ev: &Event) {
     apply_event(s, ev, None);
 }
@@ -168,7 +165,6 @@ fn apply_event(s: &mut Session, ev: &Event, event_order: Option<usize>) {
         None => s.ended,
     };
     if kind == Kind::Blocked && late_blocked {
-        // Dropped whole: it says nothing about the session now, so it does not count as activity either
         return;
     }
     if !is_idle_notice(ev) {
@@ -210,9 +206,7 @@ fn apply_event(s: &mut Session, ev: &Event, event_order: Option<usize>) {
             }
         }
         Kind::Prompt => {
-            // Stop is not final (✅ M0): a background subagent or task keeps going and later reports back with a
-            // synthetic prompt, so any prompt returns the session to working. A session that only ever got
-            // SessionEnd (resumed) comes back to life the same way.
+            // A Claude background task or subagent can report back with a synthetic prompt after Stop.
             s.ended = false;
             s.end_reason = None;
             s.ended_ms = None;
@@ -223,7 +217,6 @@ fn apply_event(s: &mut Session, ev: &Event, event_order: Option<usize>) {
             }
             s.interrupted = false;
             s.last_error = None;
-            // Synthetic prompts are not the user's intent
             if let Some(p) = ev
                 .detail
                 .prompt
@@ -246,8 +239,7 @@ fn apply_event(s: &mut Session, ev: &Event, event_order: Option<usize>) {
             if let Some(id) = &pending {
                 s.in_flight_tools.retain(|(tool, _)| tool != id);
             }
-            // A follow-up without identity (Notification(permission_prompt) after PermissionRequest) keeps the
-            // identity of the request it repeats
+            // Claude can repeat a permission request as a notification without its identity.
             if pending.is_some()
                 || ev.event != "Notification"
                 || s.raw_state != SessionState::NeedsInput
@@ -259,10 +251,7 @@ fn apply_event(s: &mut Session, ev: &Event, event_order: Option<usize>) {
             s.blocked_reason = Some(blocked_reason(ev));
         }
         Kind::ToolDone => {
-            // 💡 Only working / needs_input are affected by tool_done; idle is left unchanged,
-            // because an async hook may arrive late (✅ Codex docs: background hooks may finish out of order).
-            // Exception: a tool event from a subagent (carries `agent_id`) means work continues after the
-            // main turn's Stop (✅ M0), and a brand-new session whose first event is a tool event is mid-turn.
+            // Async tool completions can arrive after Stop. Subagent tool events can signal ongoing work.
             let done = ev
                 .detail
                 .tool_use_id
@@ -272,8 +261,7 @@ fn apply_event(s: &mut Session, ev: &Event, event_order: Option<usize>) {
                 s.in_flight_tools.retain(|(t, _)| t != id);
             }
             if s.raw_state == SessionState::NeedsInput {
-                // Parallel tool calls (✅ M0): another call finishing does not answer the open approval. Only when
-                // both identities are known and differ; without identity any completion clears it, as before.
+                // A parallel tool can finish while the approval is still open.
                 let other_call =
                     matches!((s.pending_tool.as_deref(), done), (Some(p), Some(d)) if p != d);
                 if !other_call {
@@ -326,7 +314,7 @@ fn apply_event(s: &mut Session, ev: &Event, event_order: Option<usize>) {
             s.ended_ms = Some(ev.ts_ms);
         }
         Kind::Ignored => {
-            // PreToolUse and friends: unknown or uninteresting, but they still prove the agent is active
+            // PreToolUse is evidence of activity even though it has no state transition of its own.
             if ev.event == "PreToolUse" {
                 if let Some(id) = ev
                     .detail
@@ -354,7 +342,6 @@ fn apply_event(s: &mut Session, ev: &Event, event_order: Option<usize>) {
     }
 }
 
-/// Cap on remembered in-flight tool calls per session.
 const MAX_IN_FLIGHT: usize = 32;
 
 /// An approval uses its own tool ID or the only unpaired in-flight call with the same tool name.
@@ -386,9 +373,7 @@ fn end_turn(s: &mut Session, turn: Option<&str>) {
     s.in_flight_tools.clear();
 }
 
-/// A tool event emitted by a subagent (extra `agent_id` field, ✅ M0). Subagents share the parent `session_id`, so
-/// this is activity of the same session, never a separate one. Only recognized tool events count: `SubagentStop`
-/// also carries `agent_id`, but it reports that a subagent finished, not that work continues.
+/// Subagents share the parent’s session ID. `SubagentStop` also carries an agent ID and only signals completion.
 fn subagent_activity(ev: &Event) -> bool {
     is_tool_event(ev) && !is_blank(ev.detail.agent_id.as_deref())
 }
@@ -408,7 +393,7 @@ fn is_blank(v: Option<&str>) -> bool {
     v.map(|x| x.trim().is_empty()).unwrap_or(true)
 }
 
-/// Codex often emits no `SessionStart` (✅ M0), so the first event we see for a session can be a tool event.
+/// Codex can omit `SessionStart`, so the first event may arrive mid-turn.
 fn first_event_mid_turn(s: &Session, ev: &Event) -> bool {
     s.event_count == 1 && is_tool_event(ev)
 }
@@ -467,15 +452,14 @@ fn ends_with_question(msg: &str) -> bool {
     t.ends_with('?') || t.ends_with('？')
 }
 
-/// Fold events into sessions by time (stable file order when timestamps tie).
-/// 💡 Sort by timestamp because an async hook may be written out of occurrence order.
+/// Async hook writes can arrive out of order. Use timestamps and keep log order for ties.
 pub fn fold_sessions(events: &[Event]) -> Vec<Session> {
     let mut order: Vec<_> = events
         .iter()
         .enumerate()
         .filter(|(_, e)| e.is_usable())
         .collect();
-    order.sort_by_key(|(_, e)| e.ts_ms); // stable
+    order.sort_by_key(|(_, e)| e.ts_ms);
     let mut map: HashMap<String, Session> = HashMap::new();
     let mut keys: Vec<String> = Vec::new();
     for (i, ev) in order {
@@ -491,12 +475,10 @@ pub fn fold_sessions(events: &[Event]) -> Vec<Session> {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct StateConfig {
-    /// DESIGN §5.3: same 10-minute window as Pitwall
     pub stale_after_ms: u64,
     /// If Claude stays working this long with no events, inspect the transcript tail for an interrupt marker
     pub transcript_check_after_ms: u64,
-    /// Same check for a Claude session sitting in needs_input. Shorter, because denying (or Esc at) a permission
-    /// dialog emits no hook event at all (✅ M0) and the transcript is the only signal that the dialog is gone.
+    /// Denying or dismissing a Claude permission dialog emits no hook event, so probe its transcript sooner.
     pub needs_input_check_after_ms: u64,
 }
 
@@ -552,7 +534,7 @@ pub fn effective_state(
         SessionState::Working
             if s.agent == Agent::Claude && quiet >= cfg.transcript_check_after_ms =>
         {
-            // ✅ Claude Esc does not fire Stop. Check whether the transcript tail is an interrupt marker.
+            // Claude can interrupt a turn with Esc without emitting Stop.
             if interrupted_in_transcript() {
                 SessionState::Idle
             } else if quiet > cfg.stale_after_ms {
@@ -564,9 +546,7 @@ pub fn effective_state(
         SessionState::NeedsInput
             if s.agent == Agent::Claude && quiet >= cfg.needs_input_check_after_ms =>
         {
-            // ✅ M0: deny or Esc at a permission dialog emits no event; the transcript gets
-            // "[Request interrupted by user for tool use]". While the dialog is still open the tail is the
-            // assistant's tool call, so this only fires once the dialog is gone.
+            // A dismissed dialog leaves an interrupt marker. An open dialog still ends with the tool call.
             if interrupted_in_transcript() {
                 SessionState::Idle
             } else if quiet > cfg.stale_after_ms {
@@ -582,10 +562,7 @@ pub fn effective_state(
     }
 }
 
-/// Read the tail of a Claude transcript (up to 64KB). Returns true if the last user / assistant message is
-/// `[Request interrupted by user…]`, including `… for tool use]` (approach and string from Pitwall's
-/// `ClaudeTranscript.swift` ✅; the `for tool use` variant for a denied permission dialog ✅ verified in M0;
-/// ⚠️ the transcript format is not a stable interface — if it breaks we just fall back to stale).
+/// Claude’s transcript format can change. When its tail no longer matches, stale detection still applies.
 pub fn claude_transcript_shows_interrupt(path: &str) -> bool {
     tail_shows_interrupt(Path::new(path)).unwrap_or(false)
 }
@@ -634,7 +611,6 @@ mod tests {
             parse_next_step("All done.\nNEXT: write tests"),
             Some("write tests".into())
         );
-        // The Chinese marker (with a full-width colon) is supported on purpose
         assert_eq!(
             parse_next_step("下一步：部署到 staging"),
             Some("部署到 staging".into())

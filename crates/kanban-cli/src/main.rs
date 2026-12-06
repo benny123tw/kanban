@@ -1,10 +1,3 @@
-//! `kan`: CLI for agents and humans.
-//!
-//! For agents: claim / note / block / unblock / done / release / whoami
-//! For humans: list / show / new / reopen (and note / block / done with `--task`)
-//! Task and session commands accept `--json`.
-//! Set `KANBAN_HOME` to override the default data directory.
-
 mod cli;
 
 use clap::{error::ErrorKind, CommandFactory, Parser};
@@ -129,8 +122,6 @@ fn required_text(words: &[String], what: &str) -> Result<String, BoardError> {
         Ok(text)
     }
 }
-
-// ───────────── list / show ─────────────
 
 fn ago(now: u64, then: u64) -> String {
     let s = now.saturating_sub(then) / 1000;
@@ -340,8 +331,6 @@ fn cmd_show(ctx: &Ctx, id: &str) -> Result<(), BoardError> {
     Ok(())
 }
 
-// ───────────── write commands ─────────────
-
 fn cmd_new(ctx: &Ctx, title: &str, here: bool) -> Result<(), BoardError> {
     let git = if here {
         let git = ctx
@@ -367,7 +356,6 @@ fn cmd_new(ctx: &Ctx, title: &str, here: bool) -> Result<(), BoardError> {
 fn cmd_claim(ctx: &Ctx, target: ClaimTarget) -> Result<(), BoardError> {
     let snap = ctx.snapshot()?;
     let who = ctx.resolve(&snap)?;
-    // Bind the branch: prefer the session's own worktree, otherwise the CLI cwd
     let git = who
         .view
         .as_ref()
@@ -410,7 +398,6 @@ fn cmd_task_op(ctx: &Ctx, command: TaskCommand<'_>) -> Result<(), BoardError> {
     let snap = ctx.snapshot()?;
     let (task_id, session_key, by) = match &ctx.task {
         Some(task_id) => {
-            // Issued from a human terminal; record the session if one can be resolved
             let session_key = ctx.resolve(&snap).ok().map(|who| who.key);
             let by = if session_key.is_some() {
                 "agent"

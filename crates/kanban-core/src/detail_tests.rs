@@ -96,7 +96,6 @@ fn reassigned_session_is_historical_on_the_first_task_and_current_on_the_second(
         assert_eq!(detail.timeline[1].ts_ms, 10);
         assert_eq!(detail.timeline[2].ts_ms, claimed_at);
         assert_eq!(detail.timeline[2].by.as_deref(), Some("agent"));
-        // The SessionEnd at 70, not the late hook at 80.
         assert_eq!(detail.timeline[3].ts_ms, 70);
         for row in [&detail.timeline[1], &detail.timeline[3]] {
             assert_eq!(row.session_key.as_deref(), Some("claude:moved"));
@@ -144,7 +143,6 @@ fn equal_timestamps_keep_ops_in_log_order_then_session_rows_in_key_order() {
             Reopened,
             SessionStarted,
             SessionStarted,
-            // claude:z ends at its start time; codex:ended ends at 20 too.
             SessionEnded,
             SessionEnded,
             LastActivity,

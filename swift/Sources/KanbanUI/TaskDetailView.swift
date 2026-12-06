@@ -1,6 +1,5 @@
 import SwiftUI
 
-/// The task detail that replaces the board when a task is opened (docs/m2-app-ui.md §9).
 struct TaskDetailView: View {
   @Bindable var model: BoardModel
 

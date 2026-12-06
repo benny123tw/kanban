@@ -1,8 +1,6 @@
 import SwiftUI
 
-/// Design tokens from docs/m2-app-ui.md §2. Views use these names, never literal values.
 public enum Theme {
-  // MARK: Surfaces
 
   public static let sidebar = Color(hex: 0x0B0C0E)
   public static let window = Color(hex: 0x0F1012)
@@ -21,8 +19,6 @@ public enum Theme {
   /// The task detail's properties column.
   public static let properties = Color(hex: 0x0D0E10)
 
-  // MARK: Ink
-
   public static let ink = Color(hex: 0xEDEDEF)
   public static let inkBody = Color(hex: 0xD6D6DA)
   public static let inkNav = Color(hex: 0xB4B5BB)
@@ -31,16 +27,12 @@ public enum Theme {
   public static let avatar = Color(hex: 0x26272C)
   public static let avatarInk = Color(hex: 0xC8C9CE)
 
-  // MARK: Status
-
   public static let needsYou = Color(hex: 0xF2994A)
   public static let blocked = Color(hex: 0xEB5757)
   public static let blockedText = Color(hex: 0xF08C84)
   public static let working = Color(hex: 0x4EA7FC)
   public static let waiting = Color(hex: 0x808189)
   public static let done = Color(hex: 0x5C5D63)
-
-  // MARK: Buttons
 
   static let primaryTop = Color(hex: 0xF4F4F5)
   static let primaryBottom = Color(hex: 0xDADADD)
