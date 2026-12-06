@@ -352,3 +352,32 @@ private func makeModel(_ reader: DetailReader) async throws -> (BoardModel, URL)
   await model.openNeighbor(index == 0 ? 1 : -1)
   #expect(blocked.contains(try #require(model.openTaskID)))
 }
+
+@MainActor
+@Test func jAndKWaitWhileTheBoardDisagreesWithTheDetail() async throws {
+  let directory = try LiveFixture.makeDirectory()
+  defer { try? FileManager.default.removeItem(at: directory) }
+  // A board that never catches up: every snapshot is the one from before KAN-5 was blocked,
+  // which is what a key press sees mid catch-up or after the catch-ups run out.
+  let frozen = try Board(dataDir: directory.path).snapshot()
+  let model = BoardModel(
+    dataDirectory: directory.path, launchError: nil, loadNow: false, readSnapshot: { _ in frozen },
+    readDetail: { try $0.taskDetail(taskId: $1) })
+  await model.refresh()
+  let waiting = try #require(model.projection?.cards(in: .waiting).map(\.id))
+  let index = try #require(waiting.firstIndex(of: "KAN-5"))
+  #expect(waiting.indices.contains(index + 1) || waiting.indices.contains(index - 1))
+
+  let log = directory.appendingPathComponent("tasks.jsonl")
+  let handle = try FileHandle(forWritingTo: log)
+  try handle.seekToEnd()
+  let now = UInt64(Date().timeIntervalSince1970 * 1_000)
+  try handle.write(contentsOf: Data(#"\#n{"ts_ms":\#(now),"op":"block","task":"KAN-5","text":"Need a label"}"#.utf8))
+  try handle.close()
+
+  await model.open("KAN-5")
+  #expect(model.detail?.task.status == .blocked)
+  // One key toward a Waiting neighbour that the older board offers.
+  await model.openNeighbor(waiting.indices.contains(index + 1) ? 1 : -1)
+  #expect(model.openTaskID == "KAN-5")
+}

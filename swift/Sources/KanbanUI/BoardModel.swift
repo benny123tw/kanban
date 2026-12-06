@@ -206,8 +206,13 @@ public final class BoardModel {
   }
 
   /// Opens the next (`offset` 1) or previous (-1) task in the open task's column.
+  /// Moves only when the board shows the task in the column of the status on screen. Otherwise it
+  /// waits for a board read (joining one in flight) and, if they still disagree because the logs
+  /// keep changing, ignores the key rather than follow the older column.
   public func openNeighbor(_ offset: Int) async {
-    guard let openTaskID, let projection, let column = column(of: openTaskID) else { return }
+    if !boardMatchesDetail { await refresh() }
+    guard boardMatchesDetail, let openTaskID, let projection, let column = column(of: openTaskID)
+    else { return }
     let cards = projection.cards(in: column)
     guard let index = cards.firstIndex(where: { $0.id == openTaskID }),
       cards.indices.contains(index + offset)
@@ -245,6 +250,12 @@ public final class BoardModel {
       detailError = Self.message(for: error)
       return false
     }
+  }
+
+  /// True unless the shown detail puts the open task in a different column than the board.
+  private var boardMatchesDetail: Bool {
+    guard let openTaskID, let detail, detail.task.id == openTaskID else { return true }
+    return column(of: openTaskID) == TaskCard(task: detail.task).column
   }
 
   private func column(of taskID: String) -> BoardColumn? {
