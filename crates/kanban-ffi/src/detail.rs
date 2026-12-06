@@ -1,0 +1,192 @@
+use kanban_core::detail as core;
+
+use crate::snapshot::{SessionView, TaskView};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+pub enum TimelineEntryKind {
+    Created,
+    Claimed,
+    Released,
+    Note,
+    Blocked,
+    Unblocked,
+    Done,
+    Reopened,
+    SessionStarted,
+    SessionEnded,
+    LastActivity,
+}
+
+impl From<core::TimelineEntryKind> for TimelineEntryKind {
+    fn from(kind: core::TimelineEntryKind) -> Self {
+        use core::TimelineEntryKind as K;
+        match kind {
+            K::Created => Self::Created,
+            K::Claimed => Self::Claimed,
+            K::Released => Self::Released,
+            K::Note => Self::Note,
+            K::Blocked => Self::Blocked,
+            K::Unblocked => Self::Unblocked,
+            K::Done => Self::Done,
+            K::Reopened => Self::Reopened,
+            K::SessionStarted => Self::SessionStarted,
+            K::SessionEnded => Self::SessionEnded,
+            K::LastActivity => Self::LastActivity,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct TimelineEntry {
+    pub ts_ms: u64,
+    pub kind: TimelineEntryKind,
+    pub text: Option<String>,
+    pub session_key: Option<String>,
+    pub agent: Option<String>,
+    pub by: Option<String>,
+}
+
+impl From<core::TimelineEntry> for TimelineEntry {
+    fn from(entry: core::TimelineEntry) -> Self {
+        let core::TimelineEntry {
+            ts_ms,
+            kind,
+            text,
+            session_key,
+            agent,
+            by,
+        } = entry;
+        Self {
+            ts_ms,
+            kind: kind.into(),
+            text,
+            session_key,
+            agent,
+            by,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+pub enum NextStepSource {
+    SessionTurn,
+    LatestNote,
+}
+
+impl From<core::NextStepSource> for NextStepSource {
+    fn from(source: core::NextStepSource) -> Self {
+        match source {
+            core::NextStepSource::SessionTurn => Self::SessionTurn,
+            core::NextStepSource::LatestNote => Self::LatestNote,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct NextStep {
+    pub text: String,
+    pub source: NextStepSource,
+    pub session_key: Option<String>,
+    pub agent: Option<String>,
+    pub ts_ms: u64,
+}
+
+impl From<core::NextStep> for NextStep {
+    fn from(step: core::NextStep) -> Self {
+        let core::NextStep {
+            text,
+            source,
+            session_key,
+            agent,
+            ts_ms,
+        } = step;
+        Self {
+            text,
+            source: source.into(),
+            session_key,
+            agent,
+            ts_ms,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct LatestNote {
+    pub ts_ms: u64,
+    pub text: String,
+    pub session_key: Option<String>,
+}
+
+impl From<core::LatestNote> for LatestNote {
+    fn from(note: core::LatestNote) -> Self {
+        let core::LatestNote {
+            ts_ms,
+            text,
+            session_key,
+        } = note;
+        Self {
+            ts_ms,
+            text,
+            session_key,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct ResumeContext {
+    pub task_id: String,
+    pub intent: Option<String>,
+    pub latest_note: Option<LatestNote>,
+    pub next_step: Option<NextStep>,
+    pub branch: Option<String>,
+    pub worktree: Option<String>,
+    pub sessions: Vec<SessionView>,
+}
+
+impl From<core::ResumeContext> for ResumeContext {
+    fn from(context: core::ResumeContext) -> Self {
+        let core::ResumeContext {
+            task_id,
+            intent,
+            latest_note,
+            next_step,
+            branch,
+            worktree,
+            sessions,
+        } = context;
+        Self {
+            task_id,
+            intent,
+            latest_note: latest_note.map(LatestNote::from),
+            next_step: next_step.map(NextStep::from),
+            branch,
+            worktree,
+            sessions: sessions.into_iter().map(SessionView::from).collect(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct TaskDetail {
+    pub now_ms: u64,
+    pub task: TaskView,
+    pub resume: ResumeContext,
+    pub timeline: Vec<TimelineEntry>,
+}
+
+impl From<core::TaskDetail> for TaskDetail {
+    fn from(detail: core::TaskDetail) -> Self {
+        let core::TaskDetail {
+            now_ms,
+            task,
+            resume,
+            timeline,
+        } = detail;
+        Self {
+            now_ms,
+            task: task.into(),
+            resume: resume.into(),
+            timeline: timeline.into_iter().map(TimelineEntry::from).collect(),
+        }
+    }
+}

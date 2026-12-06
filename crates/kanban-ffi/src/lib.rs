@@ -1,5 +1,6 @@
 //! Board API for the desktop app.
 
+mod detail;
 mod error;
 mod observer;
 mod snapshot;
@@ -8,6 +9,10 @@ use std::{path::Path, sync::Arc};
 
 use kanban_core::{now_ms, Kanban};
 
+pub use detail::{
+    LatestNote, NextStep, NextStepSource, ResumeContext, TaskDetail, TimelineEntry,
+    TimelineEntryKind,
+};
 pub use error::BoardError;
 pub use observer::{BoardIssue, BoardNotification, BoardObserver, NotificationKind, ObserverError};
 pub use snapshot::{
@@ -48,6 +53,12 @@ impl Board {
     /// Read and project the logs on demand. Call off the UI thread.
     pub fn snapshot(&self) -> Result<BoardSnapshot, BoardError> {
         Ok(self.kanban.snapshot(now_ms())?.into())
+    }
+
+    /// One task's view, resume context, and timeline from one read. Unknown IDs are `NotFound`.
+    /// Call off the UI thread.
+    pub fn task_detail(&self, task_id: String) -> Result<TaskDetail, BoardError> {
+        Ok(self.kanban.task_detail(&task_id, now_ms())?.into())
     }
 
     /// Create an unassigned task for the user and return its ID. Call off the UI thread.

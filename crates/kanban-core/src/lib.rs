@@ -6,6 +6,7 @@
 //! - Snapshots use owned data for the planned UniFFI adapter. Rust callers can borrow command input.
 
 pub mod board;
+pub mod detail;
 pub mod error;
 pub mod git;
 pub mod paths;
@@ -18,6 +19,10 @@ pub mod task;
 pub use board::{
     build_board, new_notifications, Assignment, BoardNotification, BoardSnapshot, NotificationKind,
     SessionView, TaskRollup, TaskView,
+};
+pub use detail::{
+    LatestNote, NextStep, NextStepSource, ResumeContext, TaskDetail, TimelineEntry,
+    TimelineEntryKind,
 };
 pub use error::BoardError;
 pub use git::{CommandGitResolver, GitInfo, GitResolver, NoGit, StaticGitResolver};
@@ -123,6 +128,28 @@ impl Kanban {
         let mut snap = build_board(&sessions, &ledger, git, now_ms, &self.cfg, interrupt_probe);
         snap.bad_event_lines = parsed.bad_lines;
         Ok(snap)
+    }
+
+    /// The detail for one task: its view, resume context, and timeline, from one read of the logs.
+    /// Unknown IDs are `NotFound`. Uses real git and the Claude transcript probe.
+    pub fn task_detail(&self, task_id: &str, now_ms: u64) -> Result<TaskDetail, BoardError> {
+        self.task_detail_with(
+            task_id,
+            now_ms,
+            &CommandGitResolver::new(),
+            &session::claude_transcript_shows_interrupt,
+        )
+    }
+
+    pub fn task_detail_with(
+        &self,
+        task_id: &str,
+        now_ms: u64,
+        git: &dyn GitResolver,
+        interrupt_probe: &dyn Fn(&str) -> bool,
+    ) -> Result<TaskDetail, BoardError> {
+        let _ = (task_id, now_ms, git, interrupt_probe);
+        todo!("PR 5: task_detail_with")
     }
 
     /// Create a task (human). Returns the new id.
