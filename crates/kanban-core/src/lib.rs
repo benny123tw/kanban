@@ -28,6 +28,10 @@ pub use task::{Task, TaskOp, TaskOpKind, TaskStatus, TaskStore};
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
+use board::{clear_handoffs, AssignmentLookup};
+use reader::EventLogFingerprint;
+use task::TaskLedger;
+
 pub fn now_ms() -> u64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -129,10 +133,7 @@ impl Kanban {
         binding: Option<&GitInfo>,
         now_ms: u64,
     ) -> Result<String, BoardError> {
-        let title = title.trim();
-        if title.is_empty() {
-            return Err(BoardError::Invalid("task title must not be empty".into()));
-        }
+        let title = task_title(title)?;
         self.store().transact(|ledger| {
             let id = ledger.next_id();
             let mut op = TaskOp::new(TaskOpKind::Create, now_ms);
@@ -144,7 +145,7 @@ impl Kanban {
         })
     }
 
-    /// Session claims a task. `git` is that session's worktree (used to bind the branch).
+    /// Session claims a task. Git metadata can bind a known feature branch.
     pub fn claim(
         &self,
         session_key: &str,
@@ -152,39 +153,109 @@ impl Kanban {
         git: Option<&GitInfo>,
         now_ms: u64,
     ) -> Result<String, BoardError> {
-        self.store().transact(|ledger| {
-            let mut ops = Vec::new();
-            let id = match &target {
-                ClaimTarget::Existing(id) => {
-                    ledger.get(id).map(|t| t.id.clone()).ok_or_else(|| {
-                        BoardError::NotFound(format!(
-                            "task {id} (use claim --new \"title\" to create one)"
+        self.claim_as(session_key, target, git, "agent", now_ms)
+    }
+
+    /// Claim an existing or new task and record the actor on the operations.
+    pub fn claim_as(
+        &self,
+        session_key: &str,
+        target: ClaimTarget,
+        git: Option<&GitInfo>,
+        by: &str,
+        now_ms: u64,
+    ) -> Result<String, BoardError> {
+        self.store()
+            .transact(|ledger| claim_ops(ledger, session_key, &target, git, by, now_ms))
+    }
+
+    /// Create and claim a task if the session is still unassigned.
+    pub fn create_task_from_session(
+        &self,
+        session_key: &str,
+        title: &str,
+    ) -> Result<String, BoardError> {
+        self.create_task_from_session_with(
+            session_key,
+            title,
+            now_ms,
+            |cwd| CommandGitResolver::new().resolve(cwd),
+            reader::event_log_fingerprint,
+        )
+    }
+
+    fn create_task_from_session_with(
+        &self,
+        session_key: &str,
+        title: &str,
+        mut clock: impl FnMut() -> u64,
+        mut resolve_git: impl FnMut(&str) -> Option<GitInfo>,
+        mut fingerprint: impl FnMut(&Path) -> Result<EventLogFingerprint, BoardError>,
+    ) -> Result<String, BoardError> {
+        const MAX_ATTEMPTS: usize = 3;
+        let target = ClaimTarget::New(task_title(title)?.to_owned());
+        if session_key.is_empty() {
+            return Err(BoardError::Invalid("session key must not be empty".into()));
+        }
+
+        let store = self.store();
+        for _ in 0..MAX_ATTEMPTS {
+            let before = fingerprint(&self.dir)?;
+            let parsed = reader::read_all_events(&self.dir)?;
+            let sessions = session::fold_sessions(&parsed.events);
+            let session = sessions.iter().find(|session| session.key == session_key);
+            let git = session.and_then(|session| resolve_git(&session.cwd));
+            if fingerprint(&self.dir)? != before {
+                continue;
+            }
+            let session =
+                session.ok_or_else(|| BoardError::NotFound(format!("session {session_key}")))?;
+            let last_clear_end = session.clear_ends.iter().map(|mark| mark.ts_ms).max();
+
+            // Pair event-time handoffs before taking the task lock. Their claims depend on the locked ledger.
+            let handoffs = clear_handoffs(&sessions);
+            let task_id = store.transact(|ledger| {
+                let (assigned, _) =
+                    AssignmentLookup::new(ledger).resolve(session_key, git.as_ref(), &handoffs);
+                if fingerprint(&self.dir)? != before {
+                    // A retry can only happen before TaskStore appends any operations.
+                    return Ok((Vec::new(), None));
+                }
+                if let Some(i) = assigned {
+                    let task_id = ledger.tasks[i].id.clone();
+                    return Err(BoardError::Conflict {
+                        message: format!("session {session_key} is already assigned to {task_id}"),
+                        task_id,
+                    });
+                }
+                let mut claimed_at = clock();
+                if let Some(ended_at) = last_clear_end {
+                    // A /clear successor can inherit claims dated at or before the handoff.
+                    let after_clear = ended_at.checked_add(1).ok_or_else(|| {
+                        BoardError::Invalid(format!(
+                            "session {session_key} has a /clear timestamp too large to follow"
                         ))
-                    })?
+                    })?;
+                    claimed_at = claimed_at.max(after_clear);
                 }
-                ClaimTarget::New(title) => {
-                    let title = title.trim();
-                    if title.is_empty() {
-                        return Err(BoardError::Invalid("task title must not be empty".into()));
-                    }
-                    let id = ledger.next_id();
-                    let mut c = TaskOp::new(TaskOpKind::Create, now_ms);
-                    c.task = Some(id.clone());
-                    c.text = Some(title.to_string());
-                    c.by = Some("agent".into());
-                    c.session = Some(session_key.to_string());
-                    ops.push(c);
-                    id
-                }
-            };
-            let mut op = TaskOp::new(TaskOpKind::Claim, now_ms);
-            op.task = Some(id.clone());
-            op.session = Some(session_key.to_string());
-            op.by = Some("agent".into());
-            set_git(&mut op, git);
-            ops.push(op);
-            Ok((ops, id))
-        })
+                let (ops, task_id) = claim_ops(
+                    ledger,
+                    session_key,
+                    &target,
+                    git.as_ref(),
+                    "user",
+                    claimed_at,
+                )?;
+                Ok((ops, Some(task_id)))
+            })?;
+            if let Some(task_id) = task_id {
+                return Ok(task_id);
+            }
+        }
+
+        Err(BoardError::Unavailable(format!(
+            "event logs kept changing while checking session {session_key}. Refresh and try again."
+        )))
     }
 
     /// Drop the session's claim (falls back to the branch rule or unassigned).
@@ -229,6 +300,53 @@ impl Kanban {
     }
 }
 
+fn task_title(title: &str) -> Result<&str, BoardError> {
+    let title = title.trim();
+    if title.is_empty() {
+        return Err(BoardError::Invalid("task title must not be empty".into()));
+    }
+    Ok(title)
+}
+
+fn claim_ops(
+    ledger: &TaskLedger,
+    session_key: &str,
+    target: &ClaimTarget,
+    git: Option<&GitInfo>,
+    by: &str,
+    now_ms: u64,
+) -> Result<(Vec<TaskOp>, String), BoardError> {
+    let mut ops = Vec::new();
+    let id = match target {
+        ClaimTarget::Existing(id) => {
+            ledger.get(id).map(|task| task.id.clone()).ok_or_else(|| {
+                BoardError::NotFound(format!(
+                    "task {id} (use claim --new \"title\" to create one)"
+                ))
+            })?
+        }
+        ClaimTarget::New(title) => {
+            let title = task_title(title)?;
+            let id = ledger.next_id();
+            let mut create = TaskOp::new(TaskOpKind::Create, now_ms);
+            create.task = Some(id.clone());
+            create.text = Some(title.to_owned());
+            create.session = Some(session_key.to_owned());
+            create.by = Some(by.to_owned());
+            ops.push(create);
+            id
+        }
+    };
+
+    let mut claim = TaskOp::new(TaskOpKind::Claim, now_ms);
+    claim.task = Some(id.clone());
+    claim.session = Some(session_key.to_owned());
+    claim.by = Some(by.to_owned());
+    set_git(&mut claim, git);
+    ops.push(claim);
+    Ok((ops, id))
+}
+
 fn set_git(op: &mut TaskOp, g: Option<&GitInfo>) {
     if let Some(g) = g {
         op.repo_id = Some(g.repo_id.clone());
@@ -236,6 +354,9 @@ fn set_git(op: &mut TaskOp, g: Option<&GitInfo>) {
         op.branch = g.branch.clone();
     }
 }
+
+#[cfg(test)]
+mod create_task_tests;
 
 #[cfg(test)]
 mod tests {

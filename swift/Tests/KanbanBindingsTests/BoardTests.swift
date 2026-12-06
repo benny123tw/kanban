@@ -23,6 +23,31 @@ import Testing
   }
 }
 
+@Test func createsAndClaimsATaskThroughSwiftBindings() throws {
+  let fixtures = try #require(Bundle.module.url(forResource: "Fixtures", withExtension: nil))
+  let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+  try FileManager.default.copyItem(at: fixtures, to: directory)
+  defer { try? FileManager.default.removeItem(at: directory) }
+
+  let board = try Board(dataDir: directory.path)
+  let sessionKey = "codex:swift-fixture"
+  let taskID = try board.createTaskFromSession(sessionKey: sessionKey, title: "Follow up")
+  let snapshot = try board.snapshot()
+  let task = try #require(snapshot.tasks.first { $0.id == taskID })
+  #expect(taskID == "KAN-2")
+  #expect(task.title == "Follow up")
+  #expect(task.sessions.map(\.key) == [sessionKey])
+  #expect(task.sessions.map(\.assignment) == [.claimed])
+  #expect(snapshot.unassigned.isEmpty)
+
+  let conflict = BoardError.Conflict(
+    message: "session \(sessionKey) is already assigned to \(taskID)", taskId: taskID
+  )
+  #expect(throws: conflict) {
+    _ = try board.createTaskFromSession(sessionKey: sessionKey, title: "Duplicate")
+  }
+}
+
 // A Swift implementation must compile before the live worker subscribes it.
 private final class SwiftObserver: BoardObserver {
   func onChange(revision: UInt64, snapshot: BoardSnapshot) throws {}

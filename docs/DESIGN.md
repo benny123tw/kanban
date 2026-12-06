@@ -568,11 +568,12 @@ The adapter uses typed records and enums. Use `kan list --json` to inspect the c
 
 ### 8.2 Rust side
 
-[`kanban-ffi`](../crates/kanban-ffi/src/lib.rs) declares the interface with UniFFI 0.33 proc macros. `Board` wraps `kanban_core::Kanban` and exports three operations.
+[`kanban-ffi`](../crates/kanban-ffi/src/lib.rs) declares the interface with UniFFI 0.33 proc macros. `Board` wraps `kanban_core::Kanban` and exposes snapshots and task creation.
 
 - `new(data_dir: Option<String>) -> Result<Arc<Board>, BoardError>` opens an absolute data path. An omitted or empty value uses `KANBAN_HOME` or the platform default. A relative path returns `BoardError::Invalid`.
 - `data_dir()` returns the configured path for display.
 - `snapshot() -> Result<BoardSnapshot, BoardError>` reads on demand and includes tasks, sessions, and both bad-line counts. A missing directory yields an empty snapshot. I/O errors carry the failed path and its error message.
+- `create_task_from_session(session_key, title) -> Result<String, BoardError>` creates a task and claims it for the selected session. It checks for existing assignment under the task lock. An assigned session returns `Conflict` with its task ID, and repeatedly changing event logs return `Unavailable`.
 
 ### 8.3 Swift integration
 

@@ -11,7 +11,7 @@ use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::path::Path;
 
-use crate::git::GitResolver;
+use crate::git::{GitInfo, GitResolver};
 use crate::schema::trunc_chars;
 use crate::session::{effective_state, half_done, ClearMark, Session, SessionState, StateConfig};
 use crate::task::{Binding, Task, TaskLedger, TaskNote, TaskStatus};
@@ -19,7 +19,7 @@ use crate::task::{Binding, Task, TaskLedger, TaskNote, TaskStatus};
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Assignment {
-    /// The agent ran `kan claim`
+    /// An explicit claim or one inherited across `/clear`
     Claimed,
     /// Inferred from the git branch / worktree
     Branch,
@@ -280,19 +280,19 @@ pub fn clear_handoffs(sessions: &[Session]) -> HashMap<&str, (&str, u64)> {
 
 /// A session's claim as it stood at `at_ms`: its last explicit claim / release at or before then, otherwise what it
 /// had inherited across its own `/clear` (read at that handoff's time, recursively).
-fn claim_as_of(
+fn claim_as_of<'a>(
     key: &str,
     at_ms: u64,
-    ledger: &TaskLedger,
+    ledger: &'a TaskLedger,
     handoffs: &HashMap<&str, (&str, u64)>,
     depth: usize,
-) -> Option<String> {
+) -> Option<&'a str> {
     if let Some((_, claim)) = ledger
         .history
         .get(key)
         .and_then(|h| h.iter().rev().find(|(ts, _)| *ts <= at_ms))
     {
-        return claim.clone();
+        return claim.as_deref();
     }
     let (pred, end_ms) = handoffs.get(key)?;
     if depth == 0 {
@@ -301,21 +301,96 @@ fn claim_as_of(
     claim_as_of(pred, *end_ms, ledger, handoffs, depth - 1)
 }
 
+fn effective_claim<'a>(
+    key: &str,
+    ledger: &'a TaskLedger,
+    handoffs: &HashMap<&str, (&str, u64)>,
+) -> Option<&'a str> {
+    if let Some(claim) = ledger.claims.get(key) {
+        return Some(claim);
+    }
+    if ledger.released.contains(key) {
+        return None;
+    }
+    let (predecessor, ended_at) = handoffs.get(key)?;
+    claim_as_of(predecessor, *ended_at, ledger, handoffs, handoffs.len())
+}
+
 /// Effective claims: explicit claims, plus claims inherited across `/clear`. Chains work (`/clear` twice).
 /// The successor's own claim or release always wins; the inherited task is the predecessor's claim **as of the
 /// handoff**, so releasing, reclaiming or resuming the predecessor later does not change the successor's task.
 pub fn effective_claims(sessions: &[Session], ledger: &TaskLedger) -> HashMap<String, String> {
     let handoffs = clear_handoffs(sessions);
-    let mut eff: HashMap<String, String> = ledger.claims.clone();
-    for (succ, (pred, end_ms)) in &handoffs {
-        if eff.contains_key(*succ) || ledger.released.contains(*succ) {
-            continue;
-        }
-        if let Some(task) = claim_as_of(pred, *end_ms, ledger, &handoffs, sessions.len()) {
-            eff.insert(succ.to_string(), task);
+    let mut claims = ledger.claims.clone();
+    for &key in handoffs.keys() {
+        if let Some(task) = effective_claim(key, ledger, &handoffs) {
+            claims.insert(key.to_owned(), task.to_owned());
         }
     }
-    eff
+    claims
+}
+
+/// Shared assignment rules for the board projection and checked task creation.
+pub(crate) struct AssignmentLookup<'a> {
+    ledger: &'a TaskLedger,
+    task_index: HashMap<String, usize>,
+    by_branch: HashMap<(&'a str, &'a str), (u64, usize)>,
+}
+
+impl<'a> AssignmentLookup<'a> {
+    pub(crate) fn new(ledger: &'a TaskLedger) -> Self {
+        // (repo_id, branch) → open task (most recent binding).
+        let mut by_branch = HashMap::new();
+        for (i, task) in ledger.tasks.iter().enumerate() {
+            if task.status == TaskStatus::Done {
+                continue;
+            }
+            for binding in &task.bindings {
+                let key = (binding.repo_id.as_str(), binding.branch.as_str());
+                if by_branch
+                    .get(&key)
+                    .is_none_or(|(ms, _)| binding.bound_ms >= *ms)
+                {
+                    by_branch.insert(key, (binding.bound_ms, i));
+                }
+            }
+        }
+        let task_index = ledger
+            .tasks
+            .iter()
+            .enumerate()
+            .map(|(i, task)| (task.id.to_ascii_uppercase(), i))
+            .collect();
+        Self {
+            ledger,
+            task_index,
+            by_branch,
+        }
+    }
+
+    pub(crate) fn resolve(
+        &self,
+        session_key: &str,
+        git: Option<&GitInfo>,
+        handoffs: &HashMap<&str, (&str, u64)>,
+    ) -> (Option<usize>, Assignment) {
+        let claimed = effective_claim(session_key, self.ledger, handoffs)
+            .and_then(|id| self.task_index.get(&id.to_ascii_uppercase()).copied());
+        if let Some(i) = claimed {
+            return (Some(i), Assignment::Claimed);
+        }
+
+        let bound = git.and_then(|info| {
+            let branch = info.branch.as_deref()?;
+            self.by_branch
+                .get(&(info.repo_id.as_str(), branch))
+                .map(|(_, i)| *i)
+        });
+        match bound {
+            Some(i) => (Some(i), Assignment::Branch),
+            None => (None, Assignment::Unassigned),
+        }
+    }
 }
 
 /// Build the snapshot.
@@ -327,53 +402,15 @@ pub fn build_board(
     cfg: &StateConfig,
     interrupt_probe: &dyn Fn(&str) -> bool,
 ) -> BoardSnapshot {
-    // (repo_id, branch) → open task (most recent binding)
-    let mut by_branch: HashMap<(String, String), (u64, usize)> = HashMap::new();
-    for (i, t) in ledger.tasks.iter().enumerate() {
-        if t.status == TaskStatus::Done {
-            continue;
-        }
-        for b in &t.bindings {
-            let k = (b.repo_id.clone(), b.branch.clone());
-            let better = by_branch
-                .get(&k)
-                .map(|(ms, _)| b.bound_ms >= *ms)
-                .unwrap_or(true);
-            if better {
-                by_branch.insert(k, (b.bound_ms, i));
-            }
-        }
-    }
-    let task_index: HashMap<String, usize> = ledger
-        .tasks
-        .iter()
-        .enumerate()
-        .map(|(i, t)| (t.id.to_ascii_uppercase(), i))
-        .collect();
-
-    let claims = effective_claims(sessions, ledger);
+    let handoffs = clear_handoffs(sessions);
+    let assignments = AssignmentLookup::new(ledger);
     let mut per_task: Vec<Vec<SessionView>> = vec![Vec::new(); ledger.tasks.len()];
     let mut unassigned = Vec::new();
 
     for s in sessions {
         let gi = git.resolve(&s.cwd);
         let state = effective_state(s, now_ms, cfg, interrupt_probe);
-        let claimed = claims
-            .get(&s.key)
-            .and_then(|id| task_index.get(&id.to_ascii_uppercase()).copied());
-        let (task_idx, assignment) = match claimed {
-            Some(i) => (Some(i), Assignment::Claimed),
-            None => {
-                let hit = gi.as_ref().and_then(|g| {
-                    let br = g.branch.clone()?;
-                    by_branch.get(&(g.repo_id.clone(), br)).map(|(_, i)| *i)
-                });
-                match hit {
-                    Some(i) => (Some(i), Assignment::Branch),
-                    None => (None, Assignment::Unassigned),
-                }
-            }
-        };
+        let (task_idx, assignment) = assignments.resolve(&s.key, gi.as_ref(), &handoffs);
         let task: Option<&Task> = task_idx.map(|i| &ledger.tasks[i]);
         let notifiable = state == SessionState::NeedsInput
             && task.map(|t| t.status != TaskStatus::Done).unwrap_or(false);

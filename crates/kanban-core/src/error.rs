@@ -18,6 +18,10 @@ pub enum BoardError {
         message: String,
         candidates: Vec<String>,
     },
+    /// The selected session is already assigned to a task.
+    Conflict { message: String, task_id: String },
+    /// The board inputs changed throughout a checked operation.
+    Unavailable(String),
 }
 
 impl BoardError {
@@ -45,6 +49,8 @@ impl fmt::Display for BoardError {
                 }
                 Ok(())
             }
+            BoardError::Conflict { message, .. } => write!(f, "conflict: {message}"),
+            BoardError::Unavailable(message) => write!(f, "unavailable: {message}"),
         }
     }
 }

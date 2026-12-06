@@ -145,3 +145,30 @@ fn ambiguous_error_preserves_the_candidate_list() {
         }
     );
 }
+
+#[test]
+fn create_task_from_session_updates_the_board_and_returns_typed_conflicts() {
+    let tmp = tempfile::tempdir().unwrap();
+    mixed_board::write(tmp.path());
+    let board = Board::new(Some(tmp.path().to_str().unwrap().into())).unwrap();
+
+    let id = board
+        .create_task_from_session("codex:scratch".into(), "Turn scratch into a task".into())
+        .unwrap();
+    assert_eq!(id, "KAN-3");
+
+    let snapshot = board.snapshot().unwrap();
+    let task = snapshot.tasks.iter().find(|task| task.id == id).unwrap();
+    assert_eq!(task.title, "Turn scratch into a task");
+    assert_eq!(task.sessions[0].key, "codex:scratch");
+    assert_eq!(task.sessions[0].assignment, Assignment::Claimed);
+    assert!(snapshot.unassigned.is_empty());
+
+    assert_eq!(
+        board.create_task_from_session("codex:scratch".into(), "Duplicate".into()),
+        Err(BoardError::Conflict {
+            message: "session codex:scratch is already assigned to KAN-3".into(),
+            task_id: id,
+        })
+    );
+}

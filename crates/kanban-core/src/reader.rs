@@ -3,10 +3,17 @@
 //! M1 only has a polling tailer (the caller calls `poll()` on a timer). FSEvents / `notify` watching is left for
 //! the M2 app; ⚠️ FSEvents cannot be verified on the Linux box.
 
-use crate::{error::BoardError, schema::Event};
-use std::fs::File;
+use crate::{
+    error::BoardError,
+    paths::{EVENTS_FILE, EVENTS_ROTATED_FILE},
+    schema::Event,
+};
+use std::fs::{self, File};
 use std::io::{self, Read, Seek, SeekFrom};
+#[cfg(unix)]
+use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
+use std::time::SystemTime;
 
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct ParseOutcome {
@@ -58,11 +65,53 @@ pub fn read_events_file(path: &Path) -> Result<ParseOutcome, BoardError> {
 
 /// Read every event in the data dir: the rotated file first, then the main file.
 pub fn read_all_events(dir: &Path) -> Result<ParseOutcome, BoardError> {
-    let mut out = read_events_file(&dir.join(crate::paths::EVENTS_ROTATED_FILE))?;
-    let main = read_events_file(&dir.join(crate::paths::EVENTS_FILE))?;
+    let mut out = read_events_file(&dir.join(EVENTS_ROTATED_FILE))?;
+    let main = read_events_file(&dir.join(EVENTS_FILE))?;
     out.events.extend(main.events);
     out.bad_lines += main.bad_lines;
     Ok(out)
+}
+
+/// Metadata for both paths in the event log. A missing file is distinct from an empty one.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) struct EventLogFingerprint {
+    rotated: Option<FileFingerprint>,
+    current: Option<FileFingerprint>,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+struct FileFingerprint {
+    len: u64,
+    modified: Option<SystemTime>,
+    #[cfg(unix)]
+    identity: (u64, u64),
+    #[cfg(unix)]
+    changed: (i64, i64),
+}
+
+impl FileFingerprint {
+    fn read(path: &Path) -> Result<Option<Self>, BoardError> {
+        let metadata = match fs::metadata(path) {
+            Ok(metadata) => metadata,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
+            Err(error) => return Err(BoardError::io(path, error)),
+        };
+        Ok(Some(Self {
+            len: metadata.len(),
+            modified: metadata.modified().ok(),
+            #[cfg(unix)]
+            identity: (metadata.dev(), metadata.ino()),
+            #[cfg(unix)]
+            changed: (metadata.ctime(), metadata.ctime_nsec()),
+        }))
+    }
+}
+
+pub(crate) fn event_log_fingerprint(dir: &Path) -> Result<EventLogFingerprint, BoardError> {
+    Ok(EventLogFingerprint {
+        rotated: FileFingerprint::read(&dir.join(EVENTS_ROTATED_FILE))?,
+        current: FileFingerprint::read(&dir.join(EVENTS_FILE))?,
+    })
 }
 
 /// Incremental read: remember the offset, buffer a trailing partial line, rewind if the file shrinks.
