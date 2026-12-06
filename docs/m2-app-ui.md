@@ -1,0 +1,301 @@
+# M2 app UI specification
+
+This document is the source of truth for how the M2 desktop app looks and behaves. It turns the approved mockups into requirements that any contributor, human or agent, can implement and review without the mockups. The [M2 plan](m2-plan.md) still owns scope, PR order, and the Rust and build work. Where this document is silent, follow the plan, then [DESIGN §9](DESIGN.md#9-desktop-app-swiftui-shell-and-build-m2m3).
+
+The mockups live in a private Claude canvas (page “v3 Linear + Glass”, approved by Benny on 2026-12-06). They are a reference only. If a mockup and this document disagree, this document wins.
+
+| Section | Used by |
+| --- | --- |
+| [Principles](#1-principles), [Tokens](#2-tokens), [Data mapping](#3-data-mapping) | Every app PR |
+| [Board window](#4-board-window), [Menu bar popover](#5-menu-bar-popover), [Actions](#6-actions), [States](#7-states) | PR 4 |
+| [Task detail](#9-task-detail-pr-5) | PR 5 |
+| [Deferred to M3](#10-deferred-to-m3) | Planning |
+
+## 1. Principles
+
+1. **Dark, dense, quiet.** A dark-first surface with hairline separators. Most of the screen is gray text on near-black. The app follows the dense, keyboard-first style of tools like Linear without copying any product's branding, colors, or layout.
+2. **Color only means status.** Color appears in 8 pt status glyphs, the blocked reason text, and the needs-you count. Nothing else is tinted. There are no colored chips, tinted cards, or colored section headers.
+3. **Shape and word, never color alone.** Each status has its own glyph shape, and its name always appears next to it or in its column header.
+4. **Keyboard first.** Frequent actions have shortcuts, and buttons show them.
+5. **Glass only on floating layers.** The menu bar popover uses the system Liquid Glass material. The board, cards, and detail stay solid. Content never sits on glass.
+6. **Avoid generated-UI habits.** No uppercase letter-spaced labels, no pill badges for counts, no left-border accent cards, no gradient washes, no emoji, and no filler subtitles.
+
+## 2. Tokens
+
+Put every value in one `Theme` file. Views refer to tokens by name and never use literal colors or sizes.
+
+### 2.1 Color
+
+The app forces the dark appearance with `.preferredColorScheme(.dark)` in M2. A light theme is out of scope.
+
+| Token | Value | Use |
+| --- | --- | --- |
+| `sidebar` | `#0B0C0E` | Sidebar background |
+| `window` | `#0F1012` | Main content background |
+| `card` | `#141518` | Cards |
+| `cardHover` | `#18191D` | Card under the pointer |
+| `rowHover` | white 5% | List rows and sidebar items under the pointer |
+| `rowSelected` | white 7% | Current sidebar item |
+| `hairline` | white 6% | Separators, toolbar and sidebar edges |
+| `cardBorder` | white 7% | Card border, 1 pt |
+| `cardBorderStrong` | white 13% | Hovered card border; selected card uses white 20% |
+| `ink` | `#EDEDEF` | Titles and primary text |
+| `inkBody` | `#D6D6DA` | Body text and secondary buttons |
+| `inkNav` | `#B4B5BB` | Inactive sidebar items |
+| `inkSecondary` | `#A0A1A8` | Permission text and supporting copy |
+| `inkTertiary` | `#808189` | IDs, times, counts, metadata. 4.9:1 on `window` |
+| `avatar` | `#26272C` | Agent avatar fill; letter uses `#C8C9CE` |
+
+Status colors appear only in glyphs and in the two text uses noted.
+
+| Token | Value | Use |
+| --- | --- | --- |
+| `needsYou` | `#F2994A` | Needs-you glyph and the needs-you count |
+| `blocked` | `#EB5757` | Blocked glyph |
+| `blockedText` | `#F08C84` | Blocked reason text |
+| `working` | `#4EA7FC` | Working glyph |
+| `waiting` | `#808189` | Waiting-for-next glyph |
+| `done` | `#5C5D63` | Done glyph |
+
+### 2.2 Status glyphs
+
+| Status | Glyph | Size |
+| --- | --- | --- |
+| Needs you | Filled circle, `needsYou` | 8 pt |
+| Blocked | Filled square with 2 pt corners, `blocked` | 8 pt |
+| Working | Ring with a quarter gap, 2 pt stroke, `working`. Rotates once every 1.2 s, linear. Static under Reduce Motion | 9 pt |
+| Waiting for next | Hollow ring, 1.5 pt stroke, `waiting` | 9 pt |
+| Done | Filled circle, `done` | 8 pt |
+
+Glyphs are decorative for VoiceOver. The status word must be in the accessible label of the row, card, or header that contains them.
+
+### 2.3 Type
+
+Use the system font (SF Pro) and SF Mono. Do not bundle Inter, which the mockups used only to approximate the look. Every number that changes uses `.monospacedDigit()`.
+
+| Role | Size / weight |
+| --- | --- |
+| Detail title (PR 5) | 22 / semibold, tracking −0.4 |
+| Toolbar title, card title, row title, sidebar item | 13 / medium |
+| Supporting text, permission text | 12.5 / regular |
+| Metadata, counts, times | 12 / regular |
+| Small metadata | 11.5 / regular |
+| Branch, paths, resume commands | SF Mono 11 |
+| Shortcut keycap | 11 / regular |
+
+Card titles wrap to at most two lines. Long titles in rows truncate at the tail.
+
+### 2.4 Layout, radii, and motion
+
+Use a 4 pt grid. Inner radius equals outer radius minus padding, with a 4 pt minimum. Pills and circles stay fully round.
+
+| Element | Value |
+| --- | --- |
+| Sidebar width | 232 pt |
+| Toolbar height | 48 pt |
+| Sidebar item height | 28 pt, corner 6 |
+| Board attention row | 40 pt, corner 6 |
+| Needs-you list row | 44 pt, corner 6 |
+| Column gap | 12 pt |
+| Column minimum width | 200 pt; the board scrolls horizontally below that |
+| Card | padding 10 × 12, internal gap 8, corner 8, stack gap 6 |
+| Buttons | height 28 (24 in rows), corner 6 |
+| Shortcut keycap | height 18, corner 4, 1 pt white 10% border, white 4% fill |
+| Popover row | corner 10 inside 6 pt popover padding |
+
+| Motion | Value |
+| --- | --- |
+| Hover fill or border | 120 ms ease-out |
+| Disclosure chevron | 200 ms ease-in-out |
+| Button press | moves 1 pt down |
+| Refresh | the button’s own icon spins; label and width stay fixed. No spin for waits under 300 ms; once shown, at least one full turn |
+| Reduce Motion | no rotation or movement; keep opacity changes |
+
+### 2.5 Buttons
+
+| Kind | Look | Where |
+| --- | --- | --- |
+| Primary | Light gray vertical gradient `#F4F4F5` → `#DADADD`, label `#0B0C0E`, 1 pt top highlight | One per surface: New Task in the toolbar, Open Board in the popover |
+| Secondary | White 4% fill, white 8% border, label `inkBody` | Refresh, Copy resume, Cancel |
+| Ghost | No fill until hover | Create task in lists, Quit |
+
+Buttons that have a shortcut show it as a keycap after the label.
+
+## 3. Data mapping
+
+All values come from one `BoardSnapshot`. Projections are pure functions of the snapshot, so they can be unit-tested without the UI. Times are relative to `snapshot.now_ms`.
+
+### 3.1 Columns
+
+| Column | Tasks | Card label |
+| --- | --- | --- |
+| Needs you | `rollup == needs_you` | none |
+| Blocked | `rollup == blocked` | none; the card shows `blocked_reason` |
+| Working | `rollup == working` | none |
+| Waiting for next | `rollup` is `idle`, `stale`, or `open` | `Idle`, `Stale`, or `Open` |
+| Done | `rollup == done` | none |
+
+Sort each column by `updated_ms`, newest first. Sort Done by `done_ms`, newest first, and show at most 10 cards followed by the text “N more”. Done cards render at 55% opacity.
+
+### 3.2 Card
+
+| Field | Source |
+| --- | --- |
+| ID | `task.id` in `inkTertiary` |
+| Agents | Distinct `session.agent` values, in order of first session. Show a 18 pt avatar with one letter: `claude` → C (“Claude”), `codex` → X (“Codex”), anything else → its first letter, capitalized. Avatars overlap by 4 pt |
+| Title | `task.title` |
+| Blocked reason | `task.blocked_reason`, Blocked column only, `blockedText`, at most two lines |
+| Label | Waiting-for-next only, from §3.1 |
+| Branch | `branch` of the session with the latest `last_event_ms` that has one; otherwise the latest binding’s branch; otherwise hidden |
+| Sessions | “1 session”, “N sessions”, or “No sessions” |
+| Updated | Relative time of `task.updated_ms` |
+
+### 3.3 Attention
+
+The attention set is every unfinished task whose rollup is `needs_you` or `blocked` ([DESIGN §9.0](DESIGN.md#90-what-the-desktop-app-must-show-required)). Show `needs_you` tasks first, then `blocked`, each newest first.
+
+| Field | Needs you | Blocked |
+| --- | --- | --- |
+| Glyph | Needs you | Blocked |
+| Text | `blocked_reason` of the newest `needs_input` session, shown as written (for example `PermissionRequest: Bash`); fallback “Waiting for your input” | `task.blocked_reason`; fallback “Blocked” |
+| Text color | `inkSecondary` | `blockedText` |
+| Agent | That session’s agent | Agent of the newest session, if any |
+| Resume command | That session’s `resume_command` | `resume_command` of the newest session that has one |
+
+Hide Copy resume when there is no resume command.
+
+### 3.4 Counts
+
+The toolbar and popover header count tasks by rollup: `needs_you`, `blocked`, and `working`. Sessions without a task are never counted. The menu bar item shows the attention count (needs you plus blocked) and hides the number at zero.
+
+### 3.5 Half-done (popover)
+
+Unfinished tasks outside the attention set whose rollup is `idle`, `stale`, or `open`, and that have a `half_done` session or a note in `activity`. The next-step line is the newest session `next_step` that is not `done`; otherwise the newest note’s text. Newest first, at most 3.
+
+### 3.6 Unassigned sessions
+
+Rows show `session.title`, then “Agent · state · time” where state is one of working, needs input, idle, completed, or stale, then the `cwd` folder name. Unassigned sessions are never counted in the header and never notify.
+
+### 3.7 Relative time
+
+| Age | Text |
+| --- | --- |
+| Under 10 s | now |
+| Under 1 min | `12s` |
+| Under 1 h | `3m` |
+| Under 1 day | `2h` |
+| Under 7 days | `3d` |
+| Older | Short date, `Dec 4` |
+
+Accessible labels spell the value out, for example “updated 12 seconds ago”.
+
+## 4. Board window
+
+`Window("Kanban", id: "board")` with `.defaultLaunchBehavior(.suppressed)`. Default size 1280 × 800, minimum 960 × 600.
+
+### 4.1 Sidebar
+
+From top to bottom:
+
+1. App mark (20 pt rounded square with three bars) and “Kanban”.
+2. Navigation: **Board** (⌘1) and **Needs you** (⌘2) with its count in `needsYou`. The current item uses `rowSelected` and `ink`.
+3. **Unassigned** disclosure with the session count, collapsed at launch. Expanded, it lists §3.6 rows, each with a ghost **Create task** button, followed by “Unassigned sessions never notify.” It is disabled at zero.
+4. Footer pinned to the bottom: the resolved data directory from `Board.data_dir()` in SF Mono 10.5, `inkTertiary`, selectable. When the snapshot skipped lines, add “N log lines skipped” above it.
+
+M2 has no other sidebar items. See [§10](#10-deferred-to-m3).
+
+### 4.2 Toolbar
+
+Title of the current view (“Board” or “Needs you”) and a subtitle in `inkTertiary` (“N open tasks” or “Agents waiting on you”). On the trailing edge: **Refresh** (secondary, ⌘R) and **New Task** (primary, ⌘N).
+
+### 4.3 Board view
+
+1. **Needs you** section: a 32 pt group header with the needs-you glyph, “Needs you”, and the attention count, on a white 2.5% band. Then one 40 pt row per attention task: glyph, ID, title, attention text (fills the remaining width and truncates), agent avatar, relative time, and **Copy resume**. Clicking the row selects that task’s card. When the set is empty, show one row: “Nothing needs you.”
+2. **Columns**: five columns in §3.1 order. Each header has the glyph, column name, and count. Cards stack below. An empty column shows “No tasks” in `inkTertiary`.
+
+Clicking a card selects it. Selection has no other effect until PR 5 adds the detail view.
+
+### 4.4 Needs you view
+
+The attention set as a full-height list in two groups, **Needs input** and **Blocked**, each with a group header like §4.3. Rows are 44 pt with the same fields as the board’s attention rows. A footer line reads: “These are the tasks that send notifications. A row leaves once the agent gets its answer or the task is unblocked.” With nothing to show: “All clear. You will get a notification when an agent asks.”
+
+## 5. Menu bar popover
+
+`MenuBarExtra` with `.menuBarExtraStyle(.window)`. The label is a template image of three bars plus the attention count from §3.4.
+
+Leave the popover background to the system so macOS 26 draws its Liquid Glass material and handles Reduce Transparency. Do not paint an opaque background or a custom blur. Rows inside use white 8% on hover, never a gray wash.
+
+Width 376 pt. Sections, top to bottom, separated by hairlines:
+
+1. **Header**: “Kanban” and the three counts from §3.4 as glyph plus number.
+2. **Needs you**: every attention task, at most 5, then “N more on the board”. Each row has the glyph, title, attention text, a line with ID · agent · time, and **Copy resume**. Clicking a row opens the board with that task selected.
+3. **Half-done**: §3.5 rows with a hollow glyph, title, “Next: …”, and ID · label · time.
+4. **Working**: at most 5 single-line rows with the working glyph, title, and time.
+5. **Unassigned**: collapsed disclosure with the count. Expanded rows show the title, agent, and a ghost **Create task**.
+6. **Footer**: **Open Board** (primary, ⌘O), **New Task** (secondary, ⌘N), and **Quit** (ghost) on the trailing edge.
+
+Sections with no rows are omitted, except Needs you, which shows “Nothing needs you.” The middle sections scroll when the popover would exceed the screen height.
+
+Open Board and row clicks call `openWindow(id: "board")` and then `NSApp.activate()`.
+
+## 6. Actions
+
+All Rust calls run off the main actor. Errors surface as text near the control that triggered them; there are no alerts.
+
+| Action | Behavior |
+| --- | --- |
+| Refresh (⌘R) | Reads a new snapshot. The button is disabled while the read runs. Until PR 6 adds live updates, this is the only way to see new log entries |
+| Copy resume | Puts the exact `resume_command` string on the pasteboard. The label changes to “Copied” for 1.5 s with the button width locked |
+| Create task from session | The row’s title becomes a text field prefilled with `session.title` and selected. Return calls `create_task_from_session(session_key, title)`; Escape cancels; an empty title disables Return. On success, refresh and select the new card. On `Conflict`, show “Already assigned to KAN-n” and refresh. On `NotFound`, show “This session no longer exists” and refresh. Otherwise show the error message |
+| New Task (⌘N) | Opens a sheet on the board window with a title field, **Create** (primary), and **Cancel**. Create calls `create_task(title)`, which writes `by = "user"`. On success, refresh and select the new card. From the popover, New Task opens the board window first |
+| Open Board (⌘O) | Opens and activates the board window |
+| Quit | Terminates the app |
+
+## 7. States
+
+| State | Behavior |
+| --- | --- |
+| First read | Read the snapshot at launch. If it takes longer than 300 ms, show the layout with empty columns and no spinner |
+| Read failure | Board: replace the content with “Couldn’t read Kanban logs”, the error message, and **Try again**. Popover: the same as one row |
+| Skipped log lines | Sidebar footer note from §4.1. The board still renders |
+| No tasks | Board columns show “No tasks yet. Create one with ⌘N or `kan new`.” centered across the column area |
+| Pending action | Disable the control. Show a spinner only after 300 ms |
+
+## 8. Accessibility
+
+- Cards and rows are buttons. Their label reads ID, title, status, agents, session count, and age, for example “KAN-19, Task timeline projection in core, Working, Claude and Codex, 3 sessions, updated 12 seconds ago”.
+- Icon-only and repeated buttons carry a specific label, for example “Copy resume command for KAN-18”.
+- Everything is reachable with the keyboard. Focus rings use the system style.
+- Text colors meet 4.5:1 on their background. Do not add a text color below `inkTertiary`.
+- Respect Reduce Motion (§2.4), Reduce Transparency (system material in §5), and Increase Contrast (raise hairlines to white 12%).
+
+## 9. Task detail (PR 5)
+
+PR 5 adds this view when a card is opened. Its data comes from the `ResumeContext` and timeline projections in the plan.
+
+- **Header**: breadcrumb “Board › KAN-n”, with Escape to go back and J / K for the next and previous task in the same column.
+- **Main column** (max 980 pt, 32 × 48 padding): title (22 semibold); a **Next step** panel on `card` with its source (“from Claude’s last turn, 12s ago”) and the step at 15 medium; **Intent**; **Sessions** as rows of glyph, agent, state, last active, the resume command in SF Mono, and **Copy**; then **Activity**, a timeline with a 1 pt rule, a small glyph per entry, “Who did what”, optional text, and the time on the trailing edge.
+- **Properties column** (280–340 pt, `#0D0E10`): Status, Branch, Worktree, Agents, Latest note, Updated, Created.
+
+## 10. Deferred to M3
+
+Decided on 2026-12-06.
+
+| Item | Reason |
+| --- | --- |
+| ⌘K command palette (jump to a task, run an action) | Not in the M2 plan. M2 gives frequent actions their own shortcuts instead. When it lands, it is a glass layer over the board, like the popover |
+| Sidebar views for Working, Waiting for next, and Done | The plan’s PR 4 needs only the board, the attention list, and the unassigned panel. The mockups show these views as filtered lists grouped by status |
+| Light theme | M2 ships dark only |
+
+## 11. PR 4 checklist
+
+In addition to the plan’s acceptance criteria for PR 4:
+
+- [ ] `Theme` holds every token in §2, and views use no literal colors or sizes.
+- [ ] Column, attention, half-done, and count projections are pure and covered by Swift tests on synthetic snapshots for every rollup.
+- [ ] A fixture test writes events with timestamps relative to the current time, so working and needs-input sessions stay live, and checks that every column and attention row is populated.
+- [ ] The sidebar shows only Board, Needs you, and Unassigned, and Unassigned starts collapsed.
+- [ ] The resolved data directory is visible in the sidebar footer.
+- [ ] Creating a task from a session and New Task both write through Rust, and the result is visible in `kan list` against the same data directory.
+- [ ] ⌘R, ⌘N, ⌘O, ⌘1, and ⌘2 work and appear on their buttons or in menus.
+- [ ] The popover draws the system material, and Reduce Motion stops the working glyph.
