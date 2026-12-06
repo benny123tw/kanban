@@ -43,7 +43,7 @@ public enum Theme {
   static let primaryTop = Color(hex: 0xF4F4F5)
   static let primaryBottom = Color(hex: 0xDADADD)
   static let primaryInk = Color(hex: 0x0B0C0E)
-  static let primaryKeycapInk = Color(hex: 0x4B4C52)
+  static let primaryKeycapInk = Color(hex: 0x6E6F76)
 
   public enum Metric {
     public static let sidebarWidth: CGFloat = 232

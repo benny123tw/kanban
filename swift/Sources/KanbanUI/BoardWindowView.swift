@@ -76,9 +76,12 @@ private struct SidebarView: View {
         }
       }
 
-      UnassignedSection(model: model)
-
-      Spacer(minLength: 0)
+      // Only the unassigned list scrolls, so navigation and the footer stay in the window.
+      ScrollView(.vertical) {
+        UnassignedSection(model: model)
+      }
+      .scrollIndicators(.automatic)
+      .frame(maxHeight: .infinity, alignment: .top)
 
       VStack(alignment: .leading, spacing: 4) {
         if let skipped = projection?.skippedLines, skipped > 0 {
@@ -163,6 +166,7 @@ private struct UnassignedSection: View {
     let items = model.projection?.unassigned ?? []
     VStack(alignment: .leading, spacing: 2) {
       Button {
+        model.unassignedNotice = nil
         withAnimation(Theme.Motion.disclosure) { model.unassignedExpanded.toggle() }
       } label: {
         HStack(spacing: 8) {
@@ -187,12 +191,13 @@ private struct UnassignedSection: View {
         ForEach(items) { item in
           UnassignedRow(item: item, model: model)
         }
-        if let notice = model.unassignedNotice {
-          Text(notice)
-            .font(Theme.Font.small)
-            .foregroundStyle(Theme.blockedText)
-            .padding(.leading, 25)
-        }
+      }
+      // Outside the list: a conflict on the last session empties it, and the reason must stay visible.
+      if let notice = model.unassignedNotice {
+        UnassignedNotice(text: notice) { model.unassignedNotice = nil }
+          .padding(.leading, 25)
+      }
+      if model.unassignedExpanded && !items.isEmpty {
         Text("Unassigned sessions never notify.")
           .font(.system(size: 11))
           .foregroundStyle(Theme.inkTertiary)

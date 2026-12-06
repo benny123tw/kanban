@@ -36,11 +36,27 @@ public final class BoardModel {
 
   @ObservationIgnored private let board: Board?
   @ObservationIgnored private let explicitDirectory: String?
+  @ObservationIgnored private let readSnapshot: @Sendable (Board) throws -> BoardSnapshot
+  /// Reads asked for, and the newest request the last applied snapshot started after.
+  @ObservationIgnored private var requestedReads = 0
+  @ObservationIgnored private var completedReads = 0
+  @ObservationIgnored private var reader: Task<Void, Never>?
 
   /// Opens the logs in `dataDirectory`, or the core default when it is nil.
   /// A `launchError` (malformed arguments) is shown instead of reading anything.
-  public init(dataDirectory: String?, launchError: String? = nil, loadNow: Bool = true) {
+  public convenience init(dataDirectory: String?, launchError: String? = nil, loadNow: Bool = true) {
+    self.init(
+      dataDirectory: dataDirectory, launchError: launchError, loadNow: loadNow,
+      readSnapshot: { try $0.snapshot() })
+  }
+
+  /// `readSnapshot` lets tests hold a read in flight.
+  init(
+    dataDirectory: String?, launchError: String?, loadNow: Bool,
+    readSnapshot: @escaping @Sendable (Board) throws -> BoardSnapshot
+  ) {
     explicitDirectory = dataDirectory
+    self.readSnapshot = readSnapshot
     if let launchError {
       board = nil
       self.dataDirectory = dataDirectory ?? ""
@@ -62,20 +78,40 @@ public final class BoardModel {
     }
   }
 
-  /// Reads a new snapshot off the main actor. Concurrent calls are ignored.
+  /// Returns once a snapshot that started after this call has been applied.
+  /// Calls made while a read is running queue one more read instead of being dropped.
   public func refresh() async {
-    guard let board, !isRefreshing else { return }
+    guard board != nil else { return }
+    requestedReads += 1
+    if reader == nil {
+      reader = Task { await self.readUntilCurrent() }
+    }
+    await reader?.value
+  }
+
+  private func readUntilCurrent() async {
+    guard let board else { return }
     isRefreshing = true
-    defer { isRefreshing = false }
-    let directory = explicitDirectory
-    let result = await Task.detached(priority: .userInitiated) {
-      Result {
-        if let directory {
-          try DataDirectory.require(directory)
+    while completedReads < requestedReads {
+      let generation = requestedReads
+      let directory = explicitDirectory
+      let read = readSnapshot
+      let result = await Task.detached(priority: .userInitiated) {
+        Result {
+          if let directory {
+            try DataDirectory.require(directory)
+          }
+          return try read(board)
         }
-        return try board.snapshot()
-      }
-    }.value
+      }.value
+      apply(result)
+      completedReads = generation
+    }
+    isRefreshing = false
+    reader = nil
+  }
+
+  private func apply(_ result: Result<BoardSnapshot, any Error>) {
     switch result {
     case .success(let snapshot):
       projection = BoardProjection(snapshot: snapshot)
@@ -93,8 +129,12 @@ public final class BoardModel {
     let title = title.trimmingCharacters(in: .whitespacesAndNewlines)
     guard let board else { return .failed("The board is not available.") }
     guard !title.isEmpty else { return .failed("Enter a title.") }
+    let directory = explicitDirectory
     let result = await Task.detached(priority: .userInitiated) {
-      Result { try board.createTask(title: title) }
+      Result {
+        try DirectoryUnavailable.check(directory)
+        return try board.createTask(title: title)
+      }
     }.value
     return await finish(result)
   }
@@ -105,8 +145,12 @@ public final class BoardModel {
     guard let board else { return .failed("The board is not available.") }
     guard !title.isEmpty else { return .failed("Enter a title.") }
     unassignedNotice = nil
+    let directory = explicitDirectory
     let result = await Task.detached(priority: .userInitiated) {
-      Result { try board.createTaskFromSession(sessionKey: sessionKey, title: title) }
+      Result {
+        try DirectoryUnavailable.check(directory)
+        return try board.createTaskFromSession(sessionKey: sessionKey, title: title)
+      }
     }.value
     let outcome = await finish(result)
     if case .failed(let message) = outcome {
@@ -128,6 +172,9 @@ public final class BoardModel {
       return .created(taskID: taskID)
     case .failure(let error):
       let message: String
+      if let error = error as? DirectoryUnavailable {
+        return .failed(error.message)
+      }
       switch error as? BoardError {
       case .Conflict(_, let taskID):
         message = "Already assigned to \(taskID)"
@@ -150,6 +197,20 @@ public final class BoardModel {
       return message
     case .Ambiguous(let message, _), .Conflict(let message, _):
       return message
+    }
+  }
+}
+
+/// An explicit data directory went missing. Writing anyway would make Rust create it.
+struct DirectoryUnavailable: Error {
+  let message: String
+
+  static func check(_ directory: String?) throws {
+    guard let directory else { return }
+    do {
+      try DataDirectory.require(directory)
+    } catch {
+      throw DirectoryUnavailable(message: BoardModel.message(for: error))
     }
   }
 }

@@ -238,7 +238,8 @@ public struct BoardProjection: Sendable {
       status: .needsYou,
       text: session?.blockedReason ?? "Waiting for your input",
       agent: session.map { AgentBadge(agent: $0.agent) },
-      resumeCommand: session?.resumeCommand ?? newestResumeCommand(task),
+      // Only the waiting session: another session's command would resume the wrong conversation.
+      resumeCommand: session?.resumeCommand,
       updatedMs: task.updatedMs
     )
   }

@@ -74,3 +74,90 @@ import Testing
   #expect(model.phase == .failed("Expected --data-dir"))
   #expect(model.projection == nil)
 }
+
+@MainActor
+@Test func createRefusesToWriteToAMissingExplicitDirectory() async throws {
+  let directory = try LiveFixture.makeDirectory()
+  let model = BoardModel(dataDirectory: directory.path, loadNow: false)
+  await model.refresh()
+  try FileManager.default.removeItem(at: directory)
+
+  let plain = await model.createTask(title: "Lost")
+  let fromSession = await model.createTask(fromSession: "codex:loose", title: "Lost")
+
+  guard case .failed(let message) = plain, case .failed = fromSession else {
+    Issue.record("expected failures, got \(plain) and \(fromSession)")
+    return
+  }
+  #expect(message.hasPrefix("data directory does not exist"))
+  #expect(model.unassignedNotice?.hasPrefix("data directory does not exist") == true)
+  #expect(!FileManager.default.fileExists(atPath: directory.path))
+}
+
+/// Holds the first snapshot read until the test releases it.
+private final class ReadGate: @unchecked Sendable {
+  private let lock = NSLock()
+  private var reads = 0
+  let firstStarted = DispatchSemaphore(value: 0)
+  let release = DispatchSemaphore(value: 0)
+
+  func waitForFirstRead() { firstStarted.wait() }
+
+  func read(_ board: Board) throws -> BoardSnapshot {
+    lock.lock()
+    reads += 1
+    let first = reads == 1
+    lock.unlock()
+    let snapshot = try board.snapshot()
+    if first {
+      firstStarted.signal()
+      release.wait()
+    }
+    return snapshot
+  }
+}
+
+@MainActor
+@Test func createAfterAnInFlightRefreshShowsAndSelectsTheNewCard() async throws {
+  let directory = try LiveFixture.makeDirectory()
+  defer { try? FileManager.default.removeItem(at: directory) }
+  let gate = ReadGate()
+  let model = BoardModel(
+    dataDirectory: directory.path, launchError: nil, loadNow: false, readSnapshot: gate.read)
+
+  // The first read takes its snapshot of the old log, then stalls.
+  let stale = Task { await model.refresh() }
+  await Task.detached { gate.waitForFirstRead() }.value
+  #expect(model.isRefreshing)
+
+  let create = Task { await model.createTask(title: "Fresh") }
+  // Let the create write before the stale snapshot comes back.
+  while !(try String(contentsOf: directory.appendingPathComponent("tasks.jsonl"), encoding: .utf8))
+    .contains("Fresh")
+  {
+    try await Task.sleep(for: .milliseconds(5))
+  }
+  gate.release.signal()
+
+  #expect(await create.value == .created(taskID: "KAN-8"))
+  await stale.value
+  #expect(model.selectedTaskID == "KAN-8")
+  #expect(model.projection?.cards(in: .waiting).contains { $0.id == "KAN-8" } == true)
+  #expect(!model.isRefreshing)
+}
+
+@MainActor
+@Test func aConflictOnTheLastUnassignedSessionKeepsItsNotice() async throws {
+  let directory = try LiveFixture.makeDirectory()
+  defer { try? FileManager.default.removeItem(at: directory) }
+  let model = BoardModel(dataDirectory: directory.path, loadNow: false)
+  await model.refresh()
+  // Another client claims the only unassigned session first.
+  _ = try Board(dataDir: directory.path).createTaskFromSession(sessionKey: "codex:loose", title: "CLI")
+
+  let outcome = await model.createTask(fromSession: "codex:loose", title: "Mine")
+
+  #expect(outcome == .failed("Already assigned to KAN-8"))
+  #expect(model.projection?.unassigned.isEmpty == true)
+  #expect(model.unassignedNotice == "Already assigned to KAN-8")
+}

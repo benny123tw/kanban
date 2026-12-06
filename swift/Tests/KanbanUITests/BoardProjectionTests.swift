@@ -165,3 +165,19 @@ import Testing
     card.accessibilityLabel(now: 20_000)
       == "KAN-19, Task KAN-19, Working, Claude and Codex, 3 sessions, updated 12 seconds ago")
 }
+
+@Test func needsYouRowNeverBorrowsAnotherSessionsResumeCommand() {
+  let item = BoardProjection(
+    snapshot: snapshot(tasks: [
+      task(
+        "KAN-1", .needsYou,
+        sessions: [
+          session("waiting", state: .needsInput, last: 1, blocked: "PermissionRequest: Bash"),
+          session("other", state: .idle, last: 9, resume: "codex resume other"),
+        ])
+    ])
+  ).attention[0]
+
+  #expect(item.text == "PermissionRequest: Bash")
+  #expect(item.resumeCommand == nil)
+}

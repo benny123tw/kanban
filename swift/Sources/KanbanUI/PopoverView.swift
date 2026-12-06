@@ -99,10 +99,11 @@ public struct PopoverView: View {
         }
       }
 
-      if !projection.unassigned.isEmpty {
+      if !projection.unassigned.isEmpty || model.unassignedNotice != nil {
         Hairline()
         VStack(alignment: .leading, spacing: 0) {
           PopoverRowButton {
+            model.unassignedNotice = nil
             withAnimation(Theme.Motion.disclosure) { model.unassignedExpanded.toggle() }
           } content: {
             HStack(spacing: 10) {
@@ -121,9 +122,10 @@ public struct PopoverView: View {
             ForEach(projection.unassigned) { item in
               UnassignedRow(item: item, model: model, compact: true)
             }
-            if let notice = model.unassignedNotice {
-              Text(notice).font(Theme.Font.small).foregroundStyle(Theme.blockedText).padding(.leading, 28)
-            }
+          }
+          if let notice = model.unassignedNotice {
+            UnassignedNotice(text: notice) { model.unassignedNotice = nil }
+              .padding(.leading, 28)
           }
         }
         .padding(Theme.Metric.popoverPadding)

@@ -59,15 +59,15 @@ struct Keycap: View {
     Text(text)
       .font(Theme.Font.keycap)
       .foregroundStyle(onLight ? Theme.primaryKeycapInk : Theme.inkSecondary)
-      .padding(.horizontal, 4)
-      .frame(minWidth: 18, minHeight: 18)
+      .padding(.horizontal, onLight ? 0 : 4)
+      .frame(minWidth: onLight ? nil : 18, minHeight: 18)
       .background(
         RoundedRectangle(cornerRadius: Theme.Metric.keycapRadius)
-          .fill(onLight ? Color.black.opacity(0.05) : Color.white.opacity(0.04))
+          .fill(onLight ? Color.clear : Color.white.opacity(0.04))
       )
       .overlay(
         RoundedRectangle(cornerRadius: Theme.Metric.keycapRadius)
-          .strokeBorder(onLight ? Color.black.opacity(0.14) : Color.white.opacity(0.10), lineWidth: 1)
+          .strokeBorder(onLight ? Color.clear : Color.white.opacity(0.10), lineWidth: 1)
       )
       .accessibilityHidden(true)
   }
@@ -103,7 +103,6 @@ private struct KanbanButtonBody: View {
       .foregroundStyle(kind == .primary ? Theme.primaryInk : Theme.inkBody)
       .background(fill.clipShape(shape))
       .overlay(border.clipShape(shape))
-      .shadow(color: kind == .primary ? .black.opacity(0.5) : .clear, radius: 1, y: 1)
       .contentShape(shape)
       .offset(y: configuration.isPressed ? 1 : 0)
       .opacity(isEnabled ? 1 : 0.5)
@@ -114,10 +113,7 @@ private struct KanbanButtonBody: View {
   @ViewBuilder private var fill: some View {
     switch kind {
     case .primary:
-      LinearGradient(
-        colors: configuration.isPressed
-          ? [Theme.primaryBottom, Theme.primaryTop] : [Theme.primaryTop, Theme.primaryBottom],
-        startPoint: .top, endPoint: .bottom)
+      configuration.isPressed ? Theme.primaryBottom : hovering ? Color.white : Theme.primaryTop
     case .secondary:
       Color.white.opacity(configuration.isPressed ? 0.02 : hovering ? 0.07 : 0.04)
     case .ghost:
@@ -129,10 +125,7 @@ private struct KanbanButtonBody: View {
     let shape = RoundedRectangle(cornerRadius: Theme.Metric.buttonRadius)
     switch kind {
     case .primary:
-      shape.strokeBorder(Color.white.opacity(0.6), lineWidth: 1)
-        .overlay(alignment: .top) {
-          Rectangle().fill(Color.white).frame(height: 1).padding(.horizontal, 2).padding(.top, 1)
-        }
+      shape.strokeBorder(Color.black.opacity(0.12), lineWidth: 1)
     case .secondary:
       shape.strokeBorder(Color.white.opacity(0.08), lineWidth: 1)
     case .ghost:
@@ -458,5 +451,30 @@ struct UnassignedRow: View {
       pending = false
       if case .created = outcome { editing = false }
     }
+  }
+}
+
+/// A create-from-session failure. It stays until dismissed, even after the list empties.
+struct UnassignedNotice: View {
+  let text: String
+  let dismiss: () -> Void
+
+  var body: some View {
+    HStack(alignment: .firstTextBaseline, spacing: 6) {
+      Text(text)
+        .font(Theme.Font.small)
+        .foregroundStyle(Theme.blockedText)
+        .fixedSize(horizontal: false, vertical: true)
+      Spacer(minLength: 0)
+      Button(action: dismiss) {
+        Image(systemName: "xmark").font(.system(size: 8.5, weight: .bold))
+      }
+      .buttonStyle(.plain)
+      .foregroundStyle(Theme.inkTertiary)
+      .accessibilityLabel("Dismiss")
+    }
+    .padding(.trailing, 8)
+    .padding(.vertical, 2)
+    .accessibilityElement(children: .combine)
   }
 }
