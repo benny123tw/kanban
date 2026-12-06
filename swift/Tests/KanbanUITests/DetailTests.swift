@@ -223,3 +223,23 @@ private func makeModel(_ reader: DetailReader) async throws -> (BoardModel, URL)
   #expect(model.detail == nil)
   #expect(model.detailError == "task KAN-99")
 }
+
+@Test func taskDetailThroughRustMatchesTheBoardAndCopiesTheRustResumeCommand() throws {
+  let directory = try LiveFixture.makeDirectory()
+  defer { try? FileManager.default.removeItem(at: directory) }
+  let board = try Board(dataDir: directory.path)
+  let snapshotTask = try #require(try board.snapshot().tasks.first { $0.id == "KAN-5" })
+
+  let detail = try board.taskDetail(taskId: "kan-5")
+
+  #expect(detail.task.id == "KAN-5")
+  #expect(detail.task.title == snapshotTask.title)
+  #expect(detail.resume.nextStep?.text == "write docs")
+  #expect(detail.resume.nextStep?.source == .sessionTurn)
+  #expect(detail.resume.intent == "Draft docs")
+  #expect(detail.timeline.map(\.kind) == [.created, .claimed, .sessionStarted, .lastActivity])
+  let projection = DetailProjection(detail: detail)
+  #expect(projection.sessions.first?.resumeCommand == detail.task.sessions.first?.resumeCommand)
+  #expect(projection.sessions.first?.resumeCommand != nil)
+  #expect(throws: BoardError.self) { try board.taskDetail(taskId: "KAN-99") }
+}
