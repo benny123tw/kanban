@@ -1,0 +1,333 @@
+import AppKit
+import SwiftUI
+
+/// The menu bar popover (docs/m2-app-ui.md §5). The system draws its glass background.
+public struct PopoverView: View {
+  @Bindable var model: BoardModel
+  @Environment(\.openWindow) private var openWindow
+  @State private var contentHeight: CGFloat = 0
+
+  public init(model: BoardModel) { self.model = model }
+
+  public var body: some View {
+    VStack(spacing: 0) {
+      header
+      Hairline()
+      body(for: model.phase)
+      Hairline()
+      footer
+    }
+    .frame(width: Theme.Metric.popoverWidth)
+    .foregroundStyle(Theme.ink)
+    .preferredColorScheme(.dark)
+  }
+
+  /// Room for the menu bar, header, footer, and a margin below the popover.
+  private static var maxContentHeight: CGFloat {
+    max(200, (NSScreen.main?.visibleFrame.height ?? 800) - 160)
+  }
+
+  private var header: some View {
+    let counts = model.projection?.counts ?? BoardCounts()
+    return HStack(spacing: 12) {
+      Text("Kanban").font(Theme.Font.heading)
+      Spacer()
+      CountGlyph(status: .needsYou, count: counts.needsYou)
+      CountGlyph(status: .blocked, count: counts.blocked)
+      CountGlyph(status: .working, count: counts.working)
+    }
+    .padding(.horizontal, 16)
+    .padding(.top, 14)
+    .padding(.bottom, 10)
+  }
+
+  @ViewBuilder private func body(for phase: BoardModel.Phase) -> some View {
+    switch phase {
+    case .failed(let message):
+      VStack(alignment: .leading, spacing: 8) {
+        Text("Couldn’t read Kanban logs").font(Theme.Font.title)
+        Text(message).font(Theme.Font.meta).foregroundStyle(Theme.inkSecondary).lineLimit(3)
+        Button("Try again") { Task { await model.refresh() } }
+          .buttonStyle(KanbanButtonStyle(kind: .secondary, height: 26))
+      }
+      .frame(maxWidth: .infinity, alignment: .leading)
+      .padding(16)
+    case .loading, .ready:
+      let projection = model.projection ?? .empty(now: 0)
+      // Size to the content and scroll only past the screen's height. A bare ScrollView has
+      // no height of its own, so in a window that sizes to fit it would collapse to nothing.
+      ScrollView(.vertical) {
+        sections(projection)
+          .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { contentHeight = $0 }
+      }
+      .scrollBounceBehavior(.basedOnSize)
+      .frame(height: min(contentHeight, Self.maxContentHeight))
+      // Outside the scroll area, so the result of Create is visible without scrolling.
+      if let notice = model.unassignedNotice {
+        UnassignedNotice(text: notice) { model.unassignedNotice = nil }
+          .padding(.horizontal, 16)
+          .padding(.bottom, 8)
+      }
+    }
+  }
+
+  private func sections(_ projection: BoardProjection) -> some View {
+    VStack(alignment: .leading, spacing: 0) {
+      section("Needs you") {
+        if projection.attention.isEmpty {
+          Text(model.projection == nil ? " " : "Nothing needs you.")
+            .font(Theme.Font.body)
+            .foregroundStyle(Theme.inkSecondary)
+            .padding(.horizontal, 10)
+            .padding(.vertical, 8)
+        }
+        ForEach(projection.attention.prefix(BoardProjection.popoverAttentionLimit)) { item in
+          PopoverAttentionRow(item: item, now: projection.nowMs) { openBoard(selecting: item.id) }
+        }
+        let more = projection.attention.count - BoardProjection.popoverAttentionLimit
+        if more > 0 {
+          Button("\(more) more on the board") { openBoard(selecting: nil) }
+            .buttonStyle(.plain)
+            .font(Theme.Font.meta)
+            .foregroundStyle(Theme.inkSecondary)
+            .padding(.horizontal, 10)
+            .padding(.vertical, 6)
+        }
+      }
+
+      if !projection.halfDone.isEmpty {
+        Hairline()
+        section("Half-done") {
+          ForEach(projection.halfDone) { item in
+            PopoverHalfDoneRow(item: item, now: projection.nowMs) { openBoard(selecting: item.id) }
+          }
+        }
+      }
+
+      let working = projection.cards(in: .working).prefix(BoardProjection.popoverWorkingLimit)
+      if !working.isEmpty {
+        Hairline()
+        section("Working") {
+          ForEach(working) { card in
+            PopoverWorkingRow(card: card, now: projection.nowMs) { openBoard(selecting: card.id) }
+          }
+        }
+      }
+
+      if !projection.unassigned.isEmpty {
+        Hairline()
+        VStack(alignment: .leading, spacing: 0) {
+          PopoverRowButton {
+            model.unassignedNotice = nil
+            withAnimation(Theme.Motion.disclosure) { model.unassignedExpanded.toggle() }
+          } content: {
+            HStack(spacing: 10) {
+              Image(systemName: "chevron.right")
+                .font(.system(size: 8, weight: .bold))
+                .rotationEffect(.degrees(model.unassignedExpanded ? 90 : 0))
+              Text("Unassigned").font(.system(size: 12, weight: .medium))
+              Spacer()
+              Text("\(projection.unassigned.count)").font(Theme.Font.meta).monospacedDigit()
+            }
+            .foregroundStyle(Theme.inkSecondary)
+          }
+          .accessibilityLabel("Unassigned, \(projection.unassigned.count) sessions")
+          .accessibilityValue(model.unassignedExpanded ? "expanded" : "collapsed")
+          if model.unassignedExpanded {
+            ForEach(projection.unassigned) { item in
+              UnassignedRow(item: item, model: model, compact: true)
+            }
+          }
+        }
+        .padding(Theme.Metric.popoverPadding)
+      }
+    }
+  }
+
+  private func section<Content: View>(_ title: String, @ViewBuilder content: () -> Content) -> some View {
+    VStack(alignment: .leading, spacing: 0) {
+      Text(title)
+        .font(.system(size: 11.5, weight: .medium))
+        .foregroundStyle(Theme.inkSecondary)
+        .padding(.horizontal, 10)
+        .padding(.top, 6)
+        .padding(.bottom, 4)
+        .accessibilityAddTraits(.isHeader)
+      content()
+    }
+    .padding(Theme.Metric.popoverPadding)
+  }
+
+  private var footer: some View {
+    HStack(spacing: 6) {
+      Button {
+        openBoard(selecting: nil)
+      } label: {
+        ShortcutLabel(title: "Open Board", keys: "⌘O", onLight: true)
+      }
+      .buttonStyle(KanbanButtonStyle(kind: .primary))
+      .keyboardShortcut("o", modifiers: .command)
+
+      Button {
+        openBoard(selecting: nil)
+        model.newTaskRequested = true
+      } label: {
+        ShortcutLabel(title: "New Task", keys: "⌘N")
+      }
+      .buttonStyle(KanbanButtonStyle(kind: .secondary))
+      .keyboardShortcut("n", modifiers: .command)
+
+      Spacer()
+      Button("Quit") { NSApp.terminate(nil) }
+        .buttonStyle(KanbanButtonStyle(kind: .ghost))
+    }
+    .padding(.horizontal, 12)
+    .padding(.vertical, 10)
+  }
+
+  private func openBoard(selecting taskID: String?) {
+    if let taskID { model.select(taskID) }
+    openWindow(id: "board")
+    NSApp.activate()
+  }
+}
+
+/// The menu bar item: a template image plus the attention count, hidden at zero.
+public struct MenuBarLabel: View {
+  let count: Int
+
+  public init(count: Int) { self.count = count }
+
+  public var body: some View {
+    HStack(spacing: 3) {
+      Image(systemName: "rectangle.split.3x1")
+      if count > 0 {
+        Text("\(count)").monospacedDigit()
+      }
+    }
+    .accessibilityLabel(count > 0 ? "Kanban, \(count) need you" : "Kanban")
+  }
+}
+
+private struct CountGlyph: View {
+  let status: StatusKind
+  let count: Int
+
+  var body: some View {
+    HStack(spacing: 6) {
+      StatusGlyph(status)
+      Text("\(count)").font(Theme.Font.meta).monospacedDigit().foregroundStyle(Theme.inkSecondary)
+    }
+    .accessibilityElement(children: .ignore)
+    .accessibilityLabel("\(count) \(status.name)")
+  }
+}
+
+/// A full-width popover row with the lighter-glass hover.
+private struct PopoverRowButton<Content: View>: View {
+  let action: () -> Void
+  @ViewBuilder let content: Content
+  @State private var hovering = false
+
+  var body: some View {
+    Button(action: action) {
+      content
+        .padding(.horizontal, 10)
+        .padding(.vertical, 8)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(
+          RoundedRectangle(cornerRadius: Theme.Metric.popoverRowRadius)
+            .fill(hovering ? Theme.popoverRowHover : .clear)
+        )
+        .contentShape(Rectangle())
+    }
+    .buttonStyle(.plain)
+    .onHover { hovering = $0 }
+    .animation(Theme.Motion.hover, value: hovering)
+  }
+}
+
+private struct PopoverAttentionRow: View {
+  let item: AttentionItem
+  let now: UInt64
+  let open: () -> Void
+
+  var body: some View {
+    HStack(alignment: .center, spacing: 8) {
+      PopoverRowButton(action: open) {
+        HStack(alignment: .top, spacing: 10) {
+          StatusGlyph(item.status).padding(.top, 3)
+          VStack(alignment: .leading, spacing: 3) {
+            Text(item.title).font(Theme.Font.title).lineLimit(2)
+            Text(item.text)
+              .font(Theme.Font.meta)
+              .foregroundStyle(item.status == .blocked ? Theme.blockedText : Theme.inkSecondary)
+              .lineLimit(1)
+            Text(meta)
+              .font(.system(size: 11))
+              .monospacedDigit()
+              .foregroundStyle(Theme.inkSecondary)
+          }
+        }
+      }
+      .accessibilityLabel("\(item.id), \(item.title), \(item.status.name), \(item.text)")
+      if let command = item.resumeCommand {
+        CopyResumeButton(command: command, taskID: item.id, height: 26)
+          .padding(.trailing, 8)
+      }
+    }
+  }
+
+  private var meta: String {
+    [item.id, item.agent?.name, RelativeTime.short(item.updatedMs, now: now)]
+      .compactMap(\.self).joined(separator: " · ")
+  }
+}
+
+private struct PopoverHalfDoneRow: View {
+  let item: HalfDoneItem
+  let now: UInt64
+  let open: () -> Void
+
+  var body: some View {
+    PopoverRowButton(action: open) {
+      HStack(alignment: .top, spacing: 10) {
+        StatusGlyph(.waiting).padding(.top, 3)
+        VStack(alignment: .leading, spacing: 3) {
+          Text(item.title).font(Theme.Font.title).lineLimit(2)
+          if let next = item.next {
+            Text("Next: \(next)")
+              .font(Theme.Font.meta)
+              .foregroundStyle(Theme.inkSecondary)
+              .lineLimit(2)
+          }
+          Text("\(item.id) · \(item.label) · \(RelativeTime.short(item.updatedMs, now: now))")
+            .font(.system(size: 11))
+            .monospacedDigit()
+            .foregroundStyle(Theme.inkSecondary)
+        }
+      }
+    }
+  }
+}
+
+private struct PopoverWorkingRow: View {
+  let card: TaskCard
+  let now: UInt64
+  let open: () -> Void
+
+  var body: some View {
+    PopoverRowButton(action: open) {
+      HStack(spacing: 10) {
+        StatusGlyph(.working)
+        Text(card.title).font(Theme.Font.title).lineLimit(1)
+        Spacer(minLength: 4)
+        Text(RelativeTime.short(card.updatedMs, now: now))
+          .font(.system(size: 11))
+          .monospacedDigit()
+          .foregroundStyle(Theme.inkSecondary)
+      }
+    }
+    .accessibilityLabel(card.accessibilityLabel(now: now))
+  }
+}

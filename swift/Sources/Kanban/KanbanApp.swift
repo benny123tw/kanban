@@ -1,4 +1,6 @@
+import AppKit
 import Foundation
+import KanbanUI
 import SwiftUI
 
 @main
@@ -7,6 +9,9 @@ enum KanbanMain {
   static func main() {
     let arguments = CommandLine.arguments.dropFirst()
     guard arguments.first == "--snapshot" else {
+      // M2 is dark only. The app appearance, unlike a view's color scheme, also turns the
+      // system glass behind the menu bar popover dark when the Mac is in light mode.
+      NSApplication.shared.appearance = NSAppearance(named: .darkAqua)
       KanbanApp.main()
       return
     }
@@ -24,9 +29,30 @@ enum KanbanMain {
 }
 
 private struct KanbanApp: App {
+  @State private var model = Self.makeModel()
+
   var body: some Scene {
+    MenuBarExtra {
+      PopoverView(model: model)
+    } label: {
+      MenuBarLabel(count: model.projection?.counts.attention ?? 0)
+    }
+    .menuBarExtraStyle(.window)
+
     Window("Kanban", id: "board") {
-      SnapshotView(arguments: CommandLine.arguments.dropFirst())
+      BoardWindowView(model: model)
+    }
+    .defaultLaunchBehavior(.suppressed)
+    .defaultSize(Theme.Metric.windowDefault)
+    .windowStyle(.hiddenTitleBar)
+  }
+
+  private static func makeModel() -> BoardModel {
+    do {
+      let dataDirectory = try LaunchMode.window.dataDirectory(from: CommandLine.arguments.dropFirst())
+      return BoardModel(dataDirectory: dataDirectory)
+    } catch {
+      return BoardModel(dataDirectory: nil, launchError: error.localizedDescription)
     }
   }
 }

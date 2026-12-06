@@ -1,0 +1,99 @@
+import Foundation
+import KanbanBindings
+
+func session(
+  _ id: String,
+  agent: String = "codex",
+  state: SessionState = .idle,
+  last: UInt64 = 0,
+  branch: String? = nil,
+  blocked: String? = nil,
+  resume: String? = nil,
+  halfDone: Bool = false,
+  next: String? = nil,
+  cwd: String? = nil,
+  task: String? = nil
+) -> SessionView {
+  SessionView(
+    key: "\(agent):\(id)", agent: agent, sessionId: id, cwd: cwd ?? "/tmp/\(id)", repo: nil, repoId: nil,
+    worktree: nil, branch: branch, state: state, ended: false, halfDone: halfDone, title: "Session \(id)",
+    intent: nil, nextStep: next, blockedReason: blocked, lastError: nil, startedMs: 0, lastEventMs: last,
+    resumeCommand: resume, taskId: task, assignment: task == nil ? .unassigned : .claimed,
+    notifiable: task != nil
+  )
+}
+
+func task(
+  _ id: String,
+  _ rollup: TaskRollup,
+  updated: UInt64 = 0,
+  sessions: [SessionView] = [],
+  blocked: String? = nil,
+  done: UInt64? = nil,
+  bindings: [TaskBinding] = [],
+  activity: [TaskNote] = []
+) -> TaskView {
+  let status: TaskStatus =
+    switch rollup {
+    case .done: .done
+    case .blocked: .blocked
+    default: .open
+    }
+  return TaskView(
+    id: id, title: "Task \(id)", status: status, rollup: rollup, blockedReason: blocked, createdMs: 0,
+    updatedMs: updated, doneMs: done, bindings: bindings, activity: activity, sessions: sessions
+  )
+}
+
+func snapshot(
+  now: UInt64 = 1_000_000_000, tasks: [TaskView], unassigned: [SessionView] = [], bad: UInt64 = 0
+) -> BoardSnapshot {
+  BoardSnapshot(nowMs: now, tasks: tasks, unassigned: unassigned, badEventLines: bad, badTaskLines: 0)
+}
+
+/// Writes logs whose timestamps are relative to now, so working and needs-input sessions stay live.
+enum LiveFixture {
+  static func write(to directory: URL) throws {
+    let now = UInt64(Date().timeIntervalSince1970 * 1_000)
+    func at(_ secondsAgo: UInt64) -> UInt64 { now - secondsAgo * 1_000 }
+    let events = [
+      #"{"ts_ms":\#(at(30)),"agent":"codex","session_id":"needs","event":"UserPromptSubmit","detail":{"prompt":"Run the suite"}}"#,
+      #"{"ts_ms":\#(at(20)),"agent":"codex","session_id":"needs","event":"PermissionRequest","detail":{"tool_description":"Run tests"}}"#,
+      #"{"ts_ms":\#(at(5)),"agent":"codex","session_id":"busy","event":"UserPromptSubmit","detail":{"prompt":"Build it"}}"#,
+      #"{"ts_ms":\#(at(1_200)),"agent":"codex","session_id":"old","event":"UserPromptSubmit","detail":{"prompt":"Long job"}}"#,
+      #"{"ts_ms":\#(at(120)),"agent":"codex","session_id":"idle","event":"UserPromptSubmit","detail":{"prompt":"Draft docs"}}"#,
+      #"{"ts_ms":\#(at(60)),"agent":"codex","session_id":"idle","event":"Stop","detail":{"last_message":"Drafted.\nNEXT: write docs"}}"#,
+      #"{"ts_ms":\#(at(200)),"agent":"codex","session_id":"blk","event":"UserPromptSubmit","detail":{"prompt":"Wire CI"}}"#,
+      #"{"ts_ms":\#(at(190)),"agent":"codex","session_id":"blk","event":"Stop","detail":{"last_message":"Need a label."}}"#,
+      #"{"ts_ms":\#(at(10)),"agent":"codex","session_id":"loose","event":"SessionStart"}"#,
+    ]
+    let t = at(300)
+    let tasks = [
+      #"{"ts_ms":\#(t),"op":"create","task":"KAN-1","text":"Needs input task"}"#,
+      #"{"ts_ms":\#(t),"op":"claim","task":"KAN-1","session":"codex:needs"}"#,
+      #"{"ts_ms":\#(t),"op":"create","task":"KAN-2","text":"Blocked task"}"#,
+      #"{"ts_ms":\#(t),"op":"claim","task":"KAN-2","session":"codex:blk"}"#,
+      #"{"ts_ms":\#(t + 1),"op":"block","task":"KAN-2","text":"Need a runner label"}"#,
+      #"{"ts_ms":\#(t),"op":"create","task":"KAN-3","text":"Working task"}"#,
+      #"{"ts_ms":\#(t),"op":"claim","task":"KAN-3","session":"codex:busy"}"#,
+      #"{"ts_ms":\#(t),"op":"create","task":"KAN-4","text":"Stale task"}"#,
+      #"{"ts_ms":\#(t),"op":"claim","task":"KAN-4","session":"codex:old"}"#,
+      #"{"ts_ms":\#(t),"op":"create","task":"KAN-5","text":"Idle task"}"#,
+      #"{"ts_ms":\#(t),"op":"claim","task":"KAN-5","session":"codex:idle"}"#,
+      #"{"ts_ms":\#(t),"op":"create","task":"KAN-6","text":"Open task"}"#,
+      #"{"ts_ms":\#(t),"op":"create","task":"KAN-7","text":"Done task"}"#,
+      #"{"ts_ms":\#(t + 1),"op":"done","task":"KAN-7"}"#,
+    ]
+    try (events.joined(separator: "\n") + "\n").write(
+      to: directory.appendingPathComponent("events.jsonl"), atomically: true, encoding: .utf8)
+    try (tasks.joined(separator: "\n") + "\n").write(
+      to: directory.appendingPathComponent("tasks.jsonl"), atomically: true, encoding: .utf8)
+  }
+
+  static func makeDirectory() throws -> URL {
+    let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+    try write(to: directory)
+    return directory
+  }
+}

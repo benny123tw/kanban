@@ -100,7 +100,7 @@ Use a 4 pt grid. Inner radius equals outer radius minus padding, with a 4 pt min
 | Column minimum width | 200 pt; the board scrolls horizontally below that |
 | Card | padding 10 × 12, internal gap 8, corner 8, stack gap 6 |
 | Buttons | height 28 (24 in rows), corner 6 |
-| Shortcut keycap | height 18, corner 4, 1 pt white 10% border, white 4% fill |
+| Shortcut keycap | height 18, corner 4, 1 pt white 10% border, white 4% fill; on a primary button, text only in `#6E6F76` |
 | Popover row | corner 10 inside 6 pt popover padding |
 
 | Motion | Value |
@@ -115,7 +115,7 @@ Use a 4 pt grid. Inner radius equals outer radius minus padding, with a 4 pt min
 
 | Kind | Look | Where |
 | --- | --- | --- |
-| Primary | Light gray vertical gradient `#F4F4F5` → `#DADADD`, label `#0B0C0E`, 1 pt top highlight | One per surface: New Task in the toolbar, Open Board in the popover |
+| Primary | Flat `#F4F4F5` fill (white on hover, `#DADADD` pressed), 1 pt black 12% border, label `#0B0C0E` | One per surface: New Task in the toolbar, Open Board in the popover |
 | Secondary | White 4% fill, white 8% border, label `inkBody` | Refresh, Copy resume, Cancel |
 | Ghost | No fill until hover | Create task in lists, Quit |
 
@@ -160,9 +160,9 @@ The attention set is every unfinished task whose rollup is `needs_you` or `block
 | Text | `blocked_reason` of the newest `needs_input` session, shown as written (for example `PermissionRequest: Bash`); fallback “Waiting for your input” | `task.blocked_reason`; fallback “Blocked” |
 | Text color | `inkSecondary` | `blockedText` |
 | Agent | That session’s agent | Agent of the newest session, if any |
-| Resume command | That session’s `resume_command` | `resume_command` of the newest session that has one |
+| Resume command | That session’s `resume_command` only | `resume_command` of the newest session that has one |
 
-Hide Copy resume when there is no resume command.
+Hide Copy resume when there is no resume command. A needs-you row never borrows another session’s command: it would resume the wrong conversation.
 
 ### 3.4 Counts
 
@@ -199,7 +199,7 @@ From top to bottom:
 
 1. App mark (20 pt rounded square with three bars) and “Kanban”.
 2. Navigation: **Board** (⌘1) and **Needs you** (⌘2) with its count in `needsYou`. The current item uses `rowSelected` and `ink`.
-3. **Unassigned** disclosure with the session count, collapsed at launch. Expanded, it lists §3.6 rows, each with a ghost **Create task** button, followed by “Unassigned sessions never notify.” It is disabled at zero.
+3. **Unassigned** disclosure with the session count, collapsed at launch. Expanded, it lists §3.6 rows, each with a ghost **Create task** button, followed by “Unassigned sessions never notify.” It is disabled at zero. Only this list scrolls: navigation above it and the footer below it stay in the window.
 4. Footer pinned to the bottom: the resolved data directory from `Board.data_dir()` in SF Mono 10.5, `inkTertiary`, selectable. When the snapshot skipped lines, add “N log lines skipped” above it.
 
 M2 has no other sidebar items. See [§10](#10-deferred-to-m3).
@@ -223,7 +223,7 @@ The attention set as a full-height list in two groups, **Needs input** and **Blo
 
 `MenuBarExtra` with `.menuBarExtraStyle(.window)`. The label is a template image of three bars plus the attention count from §3.4.
 
-Leave the popover background to the system so macOS 26 draws its Liquid Glass material and handles Reduce Transparency. Do not paint an opaque background or a custom blur. Rows inside use white 8% on hover, never a gray wash.
+Leave the popover background to the system so macOS 26 draws its Liquid Glass material and handles Reduce Transparency. Do not paint an opaque background or a custom blur. The app sets a dark appearance at launch so this glass is dark even when the Mac uses light mode; a view-level color scheme does not reach the system background. Rows inside use white 8% on hover, never a gray wash.
 
 Width 376 pt. Sections, top to bottom, separated by hairlines:
 
@@ -234,7 +234,7 @@ Width 376 pt. Sections, top to bottom, separated by hairlines:
 5. **Unassigned**: collapsed disclosure with the count. Expanded rows show the title, agent, and a ghost **Create task**.
 6. **Footer**: **Open Board** (primary, ⌘O), **New Task** (secondary, ⌘N), and **Quit** (ghost) on the trailing edge.
 
-Sections with no rows are omitted, except Needs you, which shows “Nothing needs you.” The middle sections scroll when the popover would exceed the screen height.
+Sections with no rows are omitted, except Needs you, which shows “Nothing needs you.” The popover sizes to its sections, and they scroll only when the popover would exceed the screen height.
 
 Open Board and row clicks call `openWindow(id: "board")` and then `NSApp.activate()`.
 
@@ -246,8 +246,8 @@ All Rust calls run off the main actor. Errors surface as text near the control t
 | --- | --- |
 | Refresh (⌘R) | Reads a new snapshot. The button is disabled while the read runs. Until PR 6 adds live updates, this is the only way to see new log entries |
 | Copy resume | Puts the exact `resume_command` string on the pasteboard. The label changes to “Copied” for 1.5 s with the button width locked |
-| Create task from session | The row’s title becomes a text field prefilled with `session.title` and selected. Return calls `create_task_from_session(session_key, title)`; Escape cancels; an empty title disables Return. On success, refresh and select the new card. On `Conflict`, show “Already assigned to KAN-n” and refresh. On `NotFound`, show “This session no longer exists” and refresh. Otherwise show the error message |
-| New Task (⌘N) | Opens a sheet on the board window with a title field, **Create** (primary), and **Cancel**. Create calls `create_task(title)`, which writes `by = "user"`. On success, refresh and select the new card. From the popover, New Task opens the board window first |
+| Create task from session | The row’s title becomes a text field prefilled with `session.title` and selected. Return calls `create_task_from_session(session_key, title)`; Escape cancels; an empty title disables Return. On success, refresh and select the new card. On `Conflict`, show “Already assigned to KAN-n” and refresh. On `NotFound`, show “This session no longer exists” and refresh. Otherwise show the error message. The message stays below the list, even when the list is now empty, until dismissed or the disclosure is toggled |
+| New Task (⌘N) | Opens a sheet on the board window with a title field, **Create** (primary), and **Cancel**. Create calls `create_task(title)`, which writes `by = "user"`. On success, refresh and select the new card. Both create actions first check that an explicit data directory still exists, so a mistyped `--data-dir` is never created. “On success, refresh” means a read that starts after the write: a read already running is followed by one more. From the popover, New Task opens the board window first |
 | Open Board (⌘O) | Opens and activates the board window |
 | Quit | Terminates the app |
 

@@ -50,6 +50,11 @@ impl Board {
         Ok(self.kanban.snapshot(now_ms())?.into())
     }
 
+    /// Create an unassigned task for the user and return its ID. Call off the UI thread.
+    pub fn create_task(&self, title: String) -> Result<String, BoardError> {
+        Ok(self.kanban.create_task(&title, "user", None, now_ms())?)
+    }
+
     /// Create and claim a task for a session that is still unassigned. Call off the UI thread.
     pub fn create_task_from_session(
         &self,

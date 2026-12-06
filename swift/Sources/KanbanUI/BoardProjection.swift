@@ -1,0 +1,351 @@
+import Foundation
+import KanbanBindings
+
+/// Glyph and status word shared by columns, rows, and the sidebar (docs/m2-app-ui.md §2.2).
+public enum StatusKind: Hashable, Sendable {
+  case needsYou, blocked, working, waiting, done
+
+  public var name: String {
+    switch self {
+    case .needsYou: "Needs you"
+    case .blocked: "Blocked"
+    case .working: "Working"
+    case .waiting: "Waiting for next"
+    case .done: "Done"
+    }
+  }
+}
+
+/// Board columns in display order (docs/m2-app-ui.md §3.1).
+public enum BoardColumn: CaseIterable, Hashable, Identifiable, Sendable {
+  case needsYou, blocked, working, waiting, done
+
+  public var id: Self { self }
+  public var title: String { status.name }
+
+  public var status: StatusKind {
+    switch self {
+    case .needsYou: .needsYou
+    case .blocked: .blocked
+    case .working: .working
+    case .waiting: .waiting
+    case .done: .done
+    }
+  }
+
+  init(rollup: TaskRollup) {
+    switch rollup {
+    case .needsYou: self = .needsYou
+    case .blocked: self = .blocked
+    case .working: self = .working
+    case .stale, .idle, .open: self = .waiting
+    case .done: self = .done
+    }
+  }
+}
+
+public struct AgentBadge: Hashable, Sendable {
+  public let name: String
+  public let initial: String
+
+  public init(agent: String) {
+    switch agent.lowercased() {
+    case "claude":
+      name = "Claude"
+      initial = "C"
+    case "codex":
+      name = "Codex"
+      initial = "X"
+    default:
+      let first = agent.first.map { String($0).uppercased() } ?? "?"
+      name = first + agent.dropFirst()
+      initial = first
+    }
+  }
+}
+
+public struct TaskCard: Identifiable, Hashable, Sendable {
+  public let id: String
+  public let title: String
+  public let column: BoardColumn
+  /// Idle, Stale, or Open for Waiting-for-next cards.
+  public let label: String?
+  /// Shown only on Blocked cards.
+  public let blockedReason: String?
+  public let agents: [AgentBadge]
+  public let sessionCount: Int
+  public let branch: String?
+  public let updatedMs: UInt64
+
+  init(task: TaskView) {
+    id = task.id
+    title = task.title
+    column = BoardColumn(rollup: task.rollup)
+    label =
+      switch task.rollup {
+      case .idle: "Idle"
+      case .stale: "Stale"
+      case .open: "Open"
+      default: nil
+      }
+    blockedReason = column == .blocked ? task.blockedReason : nil
+    agents = Self.agents(task.sessions)
+    sessionCount = task.sessions.count
+    branch =
+      task.sessions.newestFirst.lazy.compactMap(\.branch).first { !$0.isEmpty }
+      ?? task.bindings.max { $0.boundMs < $1.boundMs }?.branch
+    updatedMs = task.updatedMs
+  }
+
+  public var sessionsText: String {
+    switch sessionCount {
+    case 0: "No sessions"
+    case 1: "1 session"
+    default: "\(sessionCount) sessions"
+    }
+  }
+
+  public func accessibilityLabel(now: UInt64) -> String {
+    var parts = [id, title, label ?? column.title]
+    if let blockedReason { parts.append(blockedReason) }
+    if !agents.isEmpty {
+      parts.append(ListFormatter.localizedString(byJoining: agents.map(\.name)))
+    }
+    parts.append(sessionsText)
+    parts.append("updated \(RelativeTime.spoken(updatedMs, now: now))")
+    return parts.joined(separator: ", ")
+  }
+
+  static func agents(_ sessions: [SessionView]) -> [AgentBadge] {
+    var seen = Set<AgentBadge>()
+    return sessions.map { AgentBadge(agent: $0.agent) }.filter { seen.insert($0).inserted }
+  }
+}
+
+/// A task that needs the user (docs/m2-app-ui.md §3.3).
+public struct AttentionItem: Identifiable, Hashable, Sendable {
+  public let id: String
+  public let title: String
+  public let status: StatusKind
+  public let text: String
+  public let agent: AgentBadge?
+  public let resumeCommand: String?
+  public let updatedMs: UInt64
+}
+
+public struct HalfDoneItem: Identifiable, Hashable, Sendable {
+  public let id: String
+  public let title: String
+  public let label: String
+  public let next: String?
+  public let updatedMs: UInt64
+}
+
+public struct UnassignedItem: Identifiable, Hashable, Sendable {
+  /// The session key passed to `createTaskFromSession`.
+  public let id: String
+  public let title: String
+  public let agent: AgentBadge
+  public let state: String
+  public let folder: String
+  public let lastEventMs: UInt64
+}
+
+public struct BoardCounts: Hashable, Sendable {
+  public var needsYou = 0
+  public var blocked = 0
+  public var working = 0
+
+  /// Needs you plus blocked: the menu bar number and the sidebar count.
+  public var attention: Int { needsYou + blocked }
+}
+
+/// Everything the board and popover show, computed once per snapshot.
+public struct BoardProjection: Sendable {
+  public static let doneLimit = 10
+  public static let popoverAttentionLimit = 5
+  public static let halfDoneLimit = 3
+  public static let popoverWorkingLimit = 5
+
+  public let nowMs: UInt64
+  public let doneOverflow: Int
+  public let attention: [AttentionItem]
+  public let halfDone: [HalfDoneItem]
+  public let unassigned: [UnassignedItem]
+  public let counts: BoardCounts
+  public let openTaskCount: Int
+  public let taskCount: Int
+  public let skippedLines: UInt64
+  private let columns: [BoardColumn: [TaskCard]]
+
+  public init(snapshot: BoardSnapshot) {
+    nowMs = snapshot.nowMs
+    taskCount = snapshot.tasks.count
+    skippedLines = snapshot.badEventLines + snapshot.badTaskLines
+
+    let byUpdate = snapshot.tasks.sorted {
+      ($0.updatedMs, $0.id) > ($1.updatedMs, $1.id)
+    }
+    var columns: [BoardColumn: [TaskCard]] = [:]
+    for task in byUpdate where task.rollup != .done {
+      let card = TaskCard(task: task)
+      columns[card.column, default: []].append(card)
+    }
+    let done = snapshot.tasks.filter { $0.rollup == .done }.sorted {
+      ($0.doneMs ?? $0.updatedMs, $0.id) > ($1.doneMs ?? $1.updatedMs, $1.id)
+    }
+    columns[.done] = done.prefix(Self.doneLimit).map(TaskCard.init)
+    doneOverflow = max(0, done.count - Self.doneLimit)
+    self.columns = columns
+
+    let unfinished = byUpdate.filter { $0.status != .done }
+    attention =
+      unfinished.filter { $0.rollup == .needsYou }.map(Self.needsYouItem)
+      + unfinished.filter { $0.rollup == .blocked }.map(Self.blockedItem)
+    halfDone = Array(unfinished.compactMap(Self.halfDoneItem).prefix(Self.halfDoneLimit))
+    unassigned = snapshot.unassigned.newestFirst.map(Self.unassignedItem)
+    openTaskCount = unfinished.count
+
+    var counts = BoardCounts()
+    for task in snapshot.tasks {
+      switch task.rollup {
+      case .needsYou: counts.needsYou += 1
+      case .blocked: counts.blocked += 1
+      case .working: counts.working += 1
+      default: break
+      }
+    }
+    self.counts = counts
+  }
+
+  /// An empty board, shown while the first snapshot loads.
+  public static func empty(now: UInt64) -> Self {
+    Self(snapshot: BoardSnapshot(nowMs: now, tasks: [], unassigned: [], badEventLines: 0, badTaskLines: 0))
+  }
+
+  public func cards(in column: BoardColumn) -> [TaskCard] {
+    columns[column] ?? []
+  }
+
+  public var needsInput: [AttentionItem] { attention.filter { $0.status == .needsYou } }
+  public var blockedAttention: [AttentionItem] { attention.filter { $0.status == .blocked } }
+
+  private static func needsYouItem(_ task: TaskView) -> AttentionItem {
+    let session = task.sessions.newestFirst.first { $0.state == .needsInput }
+    return AttentionItem(
+      id: task.id,
+      title: task.title,
+      status: .needsYou,
+      text: session?.blockedReason ?? "Waiting for your input",
+      agent: session.map { AgentBadge(agent: $0.agent) },
+      // Only the waiting session: another session's command would resume the wrong conversation.
+      resumeCommand: session?.resumeCommand,
+      updatedMs: task.updatedMs
+    )
+  }
+
+  private static func blockedItem(_ task: TaskView) -> AttentionItem {
+    AttentionItem(
+      id: task.id,
+      title: task.title,
+      status: .blocked,
+      text: task.blockedReason ?? "Blocked",
+      agent: task.sessions.newestFirst.first.map { AgentBadge(agent: $0.agent) },
+      resumeCommand: newestResumeCommand(task),
+      updatedMs: task.updatedMs
+    )
+  }
+
+  private static func newestResumeCommand(_ task: TaskView) -> String? {
+    task.sessions.newestFirst.lazy.compactMap(\.resumeCommand).first
+  }
+
+  private static func halfDoneItem(_ task: TaskView) -> HalfDoneItem? {
+    let label: String
+    switch task.rollup {
+    case .idle: label = "idle"
+    case .stale: label = "stale"
+    case .open: label = "open"
+    default: return nil
+    }
+    let notes = task.activity.filter { $0.op == .note }
+    guard task.sessions.contains(where: \.halfDone) || !notes.isEmpty else { return nil }
+    let next =
+      task.sessions.newestFirst.lazy.compactMap(\.nextStep).first {
+        let step = $0.trimmingCharacters(in: .whitespacesAndNewlines)
+        return !step.isEmpty && step.lowercased() != "done"
+      }
+      ?? notes.max { $0.tsMs < $1.tsMs }?.text
+    return HalfDoneItem(id: task.id, title: task.title, label: label, next: next, updatedMs: task.updatedMs)
+  }
+
+  private static func unassignedItem(_ session: SessionView) -> UnassignedItem {
+    UnassignedItem(
+      id: session.key,
+      title: session.title,
+      agent: AgentBadge(agent: session.agent),
+      state: session.state.word,
+      folder: URL(fileURLWithPath: session.cwd).lastPathComponent,
+      lastEventMs: session.lastEventMs
+    )
+  }
+}
+
+extension SessionState {
+  public var word: String {
+    switch self {
+    case .working: "working"
+    case .needsInput: "needs input"
+    case .idle: "idle"
+    case .completed: "completed"
+    case .stale: "stale"
+    }
+  }
+}
+
+extension [SessionView] {
+  /// Newest activity first; ties keep log order.
+  var newestFirst: [SessionView] {
+    enumerated().sorted { ($0.element.lastEventMs, $1.offset) > ($1.element.lastEventMs, $0.offset) }
+      .map(\.element)
+  }
+}
+
+/// Relative times from docs/m2-app-ui.md §3.7.
+public enum RelativeTime {
+  public static func short(_ ms: UInt64, now: UInt64) -> String {
+    let seconds = age(ms, now: now)
+    switch seconds {
+    case ..<10: return "now"
+    case ..<60: return "\(seconds)s"
+    case ..<3_600: return "\(seconds / 60)m"
+    case ..<86_400: return "\(seconds / 3_600)h"
+    case ..<(7 * 86_400): return "\(seconds / 86_400)d"
+    default: return shortDate(ms)
+    }
+  }
+
+  public static func spoken(_ ms: UInt64, now: UInt64) -> String {
+    let seconds = age(ms, now: now)
+    func unit(_ value: UInt64, _ name: String) -> String {
+      "\(value) \(name)\(value == 1 ? "" : "s") ago"
+    }
+    switch seconds {
+    case ..<10: return "just now"
+    case ..<60: return unit(seconds, "second")
+    case ..<3_600: return unit(seconds / 60, "minute")
+    case ..<86_400: return unit(seconds / 3_600, "hour")
+    case ..<(7 * 86_400): return unit(seconds / 86_400, "day")
+    default: return "on \(shortDate(ms))"
+    }
+  }
+
+  private static func age(_ ms: UInt64, now: UInt64) -> UInt64 {
+    now > ms ? (now - ms) / 1_000 : 0
+  }
+
+  private static func shortDate(_ ms: UInt64) -> String {
+    Date(timeIntervalSince1970: Double(ms) / 1_000)
+      .formatted(.dateTime.month(.abbreviated).day().locale(Locale(identifier: "en_US_POSIX")))
+  }
+}
