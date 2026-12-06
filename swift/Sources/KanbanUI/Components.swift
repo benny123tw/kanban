@@ -172,6 +172,7 @@ struct CopyResumeButton: View {
   let command: String
   let taskID: String
   var height: CGFloat = Theme.Metric.rowButtonHeight
+  var title = "Copy resume"
   @State private var copied = false
   @State private var reset: Task<Void, Never>?
 
@@ -187,7 +188,7 @@ struct CopyResumeButton: View {
       }
     } label: {
       ZStack {
-        Text("Copy resume").opacity(copied ? 0 : 1)
+        Text(title).opacity(copied ? 0 : 1)
         Text("Copied").opacity(copied ? 1 : 0)
       }
     }

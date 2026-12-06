@@ -35,6 +35,8 @@ public struct BoardWindowView: View {
     case .loading, .ready:
       let projection = model.projection ?? .empty(now: 0)
       switch model.section {
+      case .board where model.openTaskID != nil:
+        TaskDetailView(model: model)
       case .board:
         BoardContentView(model: model, projection: projection, loading: model.projection == nil)
       case .needsYou:
@@ -212,14 +214,55 @@ private struct UnassignedSection: View {
 
 // MARK: - Toolbar
 
+private struct Breadcrumb: View {
+  let taskID: String
+  let back: () -> Void
+  @State private var hovering = false
+
+  var body: some View {
+    HStack(spacing: 8) {
+      Button("Board", action: back)
+        .buttonStyle(.plain)
+        .foregroundStyle(hovering ? Theme.ink : Theme.inkNav)
+        .onHover { hovering = $0 }
+        .accessibilityLabel("Back to the board")
+      Text("›").foregroundStyle(Theme.done)
+      Text(taskID).foregroundStyle(Theme.inkTertiary)
+    }
+    .font(.system(size: 13))
+  }
+}
+
+private struct DetailKeyHints: View {
+  var body: some View {
+    HStack(spacing: 6) {
+      Keycap(text: "esc")
+      Text("back")
+      Keycap(text: "J").padding(.leading, 8)
+      Keycap(text: "K")
+      Text("next task")
+    }
+    .font(Theme.Font.meta)
+    .foregroundStyle(Theme.inkTertiary)
+    .accessibilityHidden(true)
+  }
+}
+
 private struct ToolbarView: View {
   @Bindable var model: BoardModel
 
   var body: some View {
     HStack(spacing: 10) {
-      Text(model.section == .board ? "Board" : "Needs you").font(Theme.Font.heading)
-      Text(subtitle).font(Theme.Font.meta).foregroundStyle(Theme.inkTertiary)
-      Spacer()
+      if let taskID = model.openTaskID, model.section == .board {
+        Breadcrumb(taskID: taskID) { model.closeDetail() }
+        Spacer()
+        DetailKeyHints()
+          .padding(.trailing, 6)
+      } else {
+        Text(model.section == .board ? "Board" : "Needs you").font(Theme.Font.heading)
+        Text(subtitle).font(Theme.Font.meta).foregroundStyle(Theme.inkTertiary)
+        Spacer()
+      }
       Button {
         Task { await model.refresh() }
       } label: {
@@ -285,7 +328,7 @@ private struct BoardContentView: View {
           .padding(.horizontal, 10)
       }
       ForEach(projection.attention) { item in
-        AttentionRow(item: item, now: projection.nowMs) { model.select(item.id) }
+        AttentionRow(item: item, now: projection.nowMs) { Task { await model.open(item.id) } }
       }
     }
   }
@@ -307,7 +350,7 @@ private struct BoardContentView: View {
             now: projection.nowMs,
             showEmpty: !loading && projection.taskCount > 0,
             selectedTaskID: model.selectedTaskID
-          ) { model.select($0) }
+          ) { id in Task { await model.open(id) } }
           .frame(width: columnWidth)
         }
       }
@@ -408,7 +451,7 @@ private struct NeedsYouListView: View {
         .padding(.top, 8)
       ForEach(items) { item in
         AttentionRow(item: item, now: projection.nowMs, height: Theme.Metric.listRowHeight) {
-          model.select(item.id)
+          Task { await model.open(item.id) }
         }
       }
     }

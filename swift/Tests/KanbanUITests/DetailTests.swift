@@ -1,0 +1,225 @@
+import Foundation
+import KanbanBindings
+import Testing
+
+@testable import KanbanUI
+
+private let utc = TimeZone(identifier: "UTC")!
+/// 2026-12-04 (a Friday) 10:00:00 UTC.
+private let friday: UInt64 = 1_796_378_400_000
+
+private func entry(
+  _ kind: TimelineEntryKind, _ ts: UInt64, text: String? = nil, session: String? = nil, agent: String? = nil,
+  by: String? = nil
+) -> TimelineEntry {
+  TimelineEntry(tsMs: ts, kind: kind, text: text, sessionKey: session, agent: agent, by: by)
+}
+
+private func detail(
+  _ task: TaskView, now: UInt64 = friday, timeline: [TimelineEntry] = [], intent: String? = nil,
+  note: LatestNote? = nil, next: NextStep? = nil, branch: String? = nil, worktree: String? = nil
+) -> TaskDetail {
+  TaskDetail(
+    nowMs: now, task: task,
+    resume: ResumeContext(
+      taskId: task.id, intent: intent, latestNote: note, nextStep: next, branch: branch, worktree: worktree,
+      sessions: task.sessions),
+    timeline: timeline)
+}
+
+@Test func detailShowsNextStepSourceIntentAndSessions() {
+  let sessions = [
+    session("7f3a2c1e", agent: "claude", state: .working, last: friday - 12_000, resume: "claude --resume 7f3a"),
+    session("019a4d2b", state: .idle, last: friday - 360_000),
+  ]
+  let projection = DetailProjection(
+    detail: detail(
+      task("KAN-19", .working, updated: friday - 12_000, sessions: sessions),
+      intent: "  Add task_timeline  ",
+      next: NextStep(
+        text: "Cover equal timestamps", source: .sessionTurn, sessionKey: "claude:7f3a2c1e", agent: "claude",
+        tsMs: friday - 12_000),
+      branch: "feat/core-timeline",
+      worktree: FileManager.default.homeDirectoryForCurrentUser.path + "/src/kanban"),
+    timeZone: utc)
+
+  #expect(projection.title == "Task KAN-19")
+  #expect(projection.status == .working)
+  #expect(projection.statusLabel == "Working")
+  #expect(projection.nextStep == .init(text: "Cover equal timestamps", source: "from Claude’s last turn, 12s ago"))
+  #expect(projection.intent == "Add task_timeline")
+  #expect(projection.sessions.map(\.agent) == ["Claude", "Codex"])
+  #expect(projection.sessions.map(\.status) == [.working, .waiting])
+  #expect(projection.sessions.map(\.state) == ["working", "idle"])
+  #expect(projection.sessions.map(\.lastActive) == ["12 seconds ago", "6 minutes ago"])
+  #expect(projection.sessions.map(\.resumeCommand) == ["claude --resume 7f3a", nil])
+  #expect(projection.branch == "feat/core-timeline")
+  #expect(projection.worktree == "~/src/kanban")
+  #expect(projection.agents == "Claude and Codex")
+  #expect(projection.updated == "12 seconds ago")
+}
+
+@Test func missingContextLeavesTheOptionalSectionsEmpty() {
+  let projection = DetailProjection(
+    detail: detail(
+      task("KAN-6", .open, updated: friday - 1_000, created: friday - 3_600_000),
+      timeline: [entry(.created, friday - 3_600_000, text: "Task KAN-6", by: "user")]),
+    timeZone: utc)
+
+  #expect(projection.statusLabel == "Open")
+  #expect(projection.nextStep == nil)
+  #expect(projection.intent == nil)
+  #expect(projection.sessions.isEmpty)
+  #expect(projection.branch == nil)
+  #expect(projection.agents == nil)
+  #expect(projection.latestNote == nil)
+  #expect(projection.activity.map(\.action) == ["created the task"])
+  #expect(projection.created == "09:00 by you")
+}
+
+@Test func latestNoteFallbackNamesItsSource() {
+  let projection = DetailProjection(
+    detail: detail(
+      task("KAN-5", .idle),
+      note: LatestNote(tsMs: friday - 300_000, text: "check CI", sessionKey: "codex:abc"),
+      next: NextStep(text: "check CI", source: .latestNote, sessionKey: "codex:abc", agent: nil, tsMs: friday - 300_000)),
+    timeZone: utc)
+
+  #expect(projection.nextStep?.source == "from the latest note, 5m ago")
+  #expect(projection.latestNote == "check CI")
+  #expect(projection.latestNoteSource == "Codex · 5m")
+}
+
+@Test func activityIsNewestFirstWithWhoActionTextAndClockTime() {
+  let timeline = [
+    entry(.created, friday - 2 * 86_400_000, text: "Timeline", by: "user"),
+    entry(.claimed, friday - 3_600_000, session: "codex:019a4d2b", agent: "codex", by: "agent"),
+    entry(.sessionStarted, friday - 3_000_000, text: "Timeline review", session: "codex:019a4d2b", agent: "codex"),
+    entry(.note, friday - 600_000, text: "Use last_event_ms", session: "codex:019a4d2b", agent: "codex", by: "agent"),
+    entry(.blocked, friday - 500_000, text: "Need a label", by: nil),
+    entry(.lastActivity, friday - 60_000, text: "Timeline review", session: "codex:019a4d2b", agent: "codex"),
+  ]
+  let rows = DetailProjection(detail: detail(task("KAN-19", .working), timeline: timeline), timeZone: utc).activity
+
+  #expect(rows.map(\.action) == [
+    "was last active", "blocked", "added a note", "started", "claimed the task", "created the task",
+  ])
+  #expect(rows.map(\.who) == ["Codex 019a", "You", "Codex", "Codex 019a", "Codex", "You"])
+  #expect(rows.map(\.marker) == [.session, .blocked, .note, .session, .op, .op])
+  #expect(rows.map(\.text) == [nil, "Need a label", "Use last_event_ms", "Timeline review", nil, nil])
+  #expect(rows.map(\.time) == ["09:59", "09:51", "09:50", "09:10", "09:00", "Wed"])
+  #expect(Set(rows.map(\.id)).count == rows.count)
+}
+
+@Test func absoluteTimeUsesClockWeekdayThenDate() {
+  #expect(AbsoluteTime.short(friday - 60_000, now: friday, timeZone: utc) == "09:59")
+  #expect(AbsoluteTime.short(friday - 86_400_000, now: friday, timeZone: utc) == "Thu")
+  #expect(AbsoluteTime.short(friday - 10 * 86_400_000, now: friday, timeZone: utc) == "Nov 24")
+  #expect(AbsoluteTime.withTime(friday - 86_400_000, now: friday, timeZone: utc) == "Thu 10:00")
+}
+
+// MARK: - Model
+
+/// Returns a canned detail per task, and can hold one task's read until released.
+private final class DetailReader: @unchecked Sendable {
+  private let lock = NSLock()
+  private var held: String?
+  private let gate = DispatchSemaphore(value: 0)
+  private(set) var reads: [String] = []
+
+  func hold(_ taskID: String) {
+    lock.withLock { held = taskID }
+  }
+
+  func release() { gate.signal() }
+
+  func read(_ board: Board, _ taskID: String) throws -> TaskDetail {
+    let shouldHold = lock.withLock {
+      reads.append(taskID)
+      return held == taskID
+    }
+    if shouldHold { _ = gate.wait(timeout: .now() + 10) }
+    guard let task = try board.snapshot().tasks.first(where: { $0.id == taskID }) else {
+      throw BoardError.NotFound(message: "task \(taskID)")
+    }
+    return detail(task)
+  }
+}
+
+@MainActor
+private func makeModel(_ reader: DetailReader) async throws -> (BoardModel, URL) {
+  let directory = try LiveFixture.makeDirectory()
+  let model = BoardModel(
+    dataDirectory: directory.path, launchError: nil, loadNow: false, readSnapshot: { try $0.snapshot() },
+    readDetail: reader.read)
+  await model.refresh()
+  return (model, directory)
+}
+
+@MainActor
+@Test func openLoadsTheDetailAndCloseReturnsToTheSelectedCard() async throws {
+  let reader = DetailReader()
+  let (model, directory) = try await makeModel(reader)
+  defer { try? FileManager.default.removeItem(at: directory) }
+
+  await model.open("KAN-5")
+  #expect(model.openTaskID == "KAN-5")
+  #expect(model.selectedTaskID == "KAN-5")
+  #expect(model.detail?.task.id == "KAN-5")
+
+  // A refresh reloads the open detail from the same revision.
+  await model.refresh()
+  #expect(reader.reads == ["KAN-5", "KAN-5"])
+
+  model.closeDetail()
+  #expect(model.openTaskID == nil)
+  #expect(model.detail == nil)
+  #expect(model.selectedTaskID == "KAN-5")
+}
+
+@MainActor
+@Test func neighborsStayInTheOpenTasksColumn() async throws {
+  let reader = DetailReader()
+  let (model, directory) = try await makeModel(reader)
+  defer { try? FileManager.default.removeItem(at: directory) }
+  let waiting = try #require(model.projection?.cards(in: .waiting).map(\.id))
+  #expect(waiting.count == 3)
+
+  await model.open(waiting[0])
+  await model.openNeighbor(-1)
+  #expect(model.openTaskID == waiting[0])
+  await model.openNeighbor(1)
+  #expect(model.openTaskID == waiting[1])
+  await model.openNeighbor(1)
+  await model.openNeighbor(1)
+  #expect(model.openTaskID == waiting[2])
+  #expect(model.detail?.task.id == waiting[2])
+}
+
+@MainActor
+@Test func aSlowDetailForAnEarlierTaskIsDiscarded() async throws {
+  let reader = DetailReader()
+  let (model, directory) = try await makeModel(reader)
+  defer { try? FileManager.default.removeItem(at: directory) }
+
+  reader.hold("KAN-1")
+  let slow = Task { await model.open("KAN-1") }
+  while !reader.reads.contains("KAN-1") { try await Task.sleep(for: .milliseconds(5)) }
+  await model.open("KAN-3")
+  reader.release()
+  await slow.value
+
+  #expect(model.openTaskID == "KAN-3")
+  #expect(model.detail?.task.id == "KAN-3")
+}
+
+@MainActor
+@Test func anUnknownTaskShowsTheError() async throws {
+  let reader = DetailReader()
+  let (model, directory) = try await makeModel(reader)
+  defer { try? FileManager.default.removeItem(at: directory) }
+
+  await model.open("KAN-99")
+  #expect(model.detail == nil)
+  #expect(model.detailError == "task KAN-99")
+}

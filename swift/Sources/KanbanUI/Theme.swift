@@ -18,6 +18,8 @@ public enum Theme {
   public static let cardBorderStrong = Color.white.opacity(0.13)
   public static let cardBorderSelected = Color.white.opacity(0.20)
   public static let field = Color.white.opacity(0.04)
+  /// The task detail's properties column.
+  public static let properties = Color(hex: 0x0D0E10)
 
   // MARK: Ink
 
@@ -68,6 +70,9 @@ public enum Theme {
     public static let popoverPadding: CGFloat = 6
     public static let popoverRowRadius: CGFloat = 10
     public static let avatarSize: CGFloat = 18
+    /// 980 pt including the 48 pt side padding.
+    public static let detailMainMaxWidth: CGFloat = 884
+    public static let detailPropertiesWidth: CGFloat = 300
     public static let windowDefault = CGSize(width: 1280, height: 800)
     public static let windowMinimum = CGSize(width: 960, height: 600)
   }

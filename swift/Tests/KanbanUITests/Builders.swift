@@ -27,6 +27,7 @@ func task(
   _ id: String,
   _ rollup: TaskRollup,
   updated: UInt64 = 0,
+  created: UInt64 = 0,
   sessions: [SessionView] = [],
   blocked: String? = nil,
   done: UInt64? = nil,
@@ -40,7 +41,7 @@ func task(
     default: .open
     }
   return TaskView(
-    id: id, title: "Task \(id)", status: status, rollup: rollup, blockedReason: blocked, createdMs: 0,
+    id: id, title: "Task \(id)", status: status, rollup: rollup, blockedReason: blocked, createdMs: created,
     updatedMs: updated, doneMs: done, bindings: bindings, activity: activity, sessions: sessions
   )
 }

@@ -34,9 +34,18 @@ public final class BoardModel {
   /// The last create-from-session failure, shown under the unassigned list.
   public var unassignedNotice: String?
 
+  /// The task whose detail replaces the board, if any (docs/m2-app-ui.md §9).
+  public private(set) var openTaskID: String?
+  /// The open task's detail, once loaded. It always describes `openTaskID`.
+  public private(set) var detail: TaskDetail?
+  public private(set) var detailError: String?
+
   @ObservationIgnored private let board: Board?
   @ObservationIgnored private let explicitDirectory: String?
   @ObservationIgnored private let readSnapshot: @Sendable (Board) throws -> BoardSnapshot
+  @ObservationIgnored private let readDetail: @Sendable (Board, String) throws -> TaskDetail
+  /// Bumped per detail load, so a slower load for an earlier selection is discarded.
+  @ObservationIgnored private var detailGeneration = 0
   /// Reads asked for, and the newest request the last applied snapshot started after.
   @ObservationIgnored private var requestedReads = 0
   @ObservationIgnored private var completedReads = 0
@@ -47,16 +56,18 @@ public final class BoardModel {
   public convenience init(dataDirectory: String?, launchError: String? = nil, loadNow: Bool = true) {
     self.init(
       dataDirectory: dataDirectory, launchError: launchError, loadNow: loadNow,
-      readSnapshot: { try $0.snapshot() })
+      readSnapshot: { try $0.snapshot() }, readDetail: { try $0.taskDetail(taskId: $1) })
   }
 
   /// `readSnapshot` lets tests hold a read in flight.
   init(
     dataDirectory: String?, launchError: String?, loadNow: Bool,
-    readSnapshot: @escaping @Sendable (Board) throws -> BoardSnapshot
+    readSnapshot: @escaping @Sendable (Board) throws -> BoardSnapshot,
+    readDetail: @escaping @Sendable (Board, String) throws -> TaskDetail = { try $0.taskDetail(taskId: $1) }
   ) {
     explicitDirectory = dataDirectory
     self.readSnapshot = readSnapshot
+    self.readDetail = readDetail
     if let launchError {
       board = nil
       self.dataDirectory = dataDirectory ?? ""
@@ -106,6 +117,10 @@ public final class BoardModel {
       }.value
       apply(result)
       completedReads = generation
+    }
+    // The open detail follows the board, so both show the same revision of the logs.
+    if openTaskID != nil, case .ready = phase {
+      await loadDetail()
     }
     isRefreshing = false
     reader = nil
@@ -162,6 +177,63 @@ public final class BoardModel {
   public func select(_ taskID: String) {
     selectedTaskID = taskID
     section = .board
+  }
+
+  /// Selects the task and shows its detail in place of the board.
+  public func open(_ taskID: String) async {
+    select(taskID)
+    if openTaskID != taskID {
+      openTaskID = taskID
+      if detail?.task.id != taskID { detail = nil }
+      detailError = nil
+    }
+    await loadDetail()
+  }
+
+  /// Back to the board, keeping the task selected.
+  public func closeDetail() {
+    detailGeneration += 1
+    openTaskID = nil
+    detail = nil
+    detailError = nil
+  }
+
+  /// Opens the next (`offset` 1) or previous (-1) task in the open task's column.
+  public func openNeighbor(_ offset: Int) async {
+    guard let openTaskID, let projection,
+      let column = BoardColumn.allCases.first(where: { column in
+        projection.cards(in: column).contains { $0.id == openTaskID }
+      })
+    else { return }
+    let cards = projection.cards(in: column)
+    guard let index = cards.firstIndex(where: { $0.id == openTaskID }),
+      cards.indices.contains(index + offset)
+    else { return }
+    await open(cards[index + offset].id)
+  }
+
+  private func loadDetail() async {
+    guard let board, let taskID = openTaskID else { return }
+    detailGeneration += 1
+    let generation = detailGeneration
+    let directory = explicitDirectory
+    let read = readDetail
+    let result = await Task.detached(priority: .userInitiated) {
+      Result {
+        if let directory {
+          try DataDirectory.require(directory)
+        }
+        return try read(board, taskID)
+      }
+    }.value
+    guard generation == detailGeneration, openTaskID == taskID else { return }
+    switch result {
+    case .success(let loaded):
+      detail = loaded
+      detailError = nil
+    case .failure(let error):
+      detailError = Self.message(for: error)
+    }
   }
 
   private func finish(_ result: Result<String, any Error>) async -> ActionOutcome {
