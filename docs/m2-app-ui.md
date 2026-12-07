@@ -240,7 +240,7 @@ Sections with no rows are omitted, except Needs you, which shows “Nothing need
 
 Show the result of **Create task** outside the scrolling session list so it stays visible even after the list empties. The board sidebar follows the same rule.
 
-Open Board, New Task, and row clicks present the board: set the regular activation policy, call `openWindow(id: "board")`, and then `NSApp.activate()`.
+Open Board, New Task, and row clicks present the board: set the regular activation policy, call `openWindow(id: "board")`, and then `NSApp.activate(ignoringOtherApps: true)`. The cooperative `NSApp.activate()` can leave the board behind the previous app right after the switch from the accessory policy.
 
 ## 6. Actions
 

@@ -92,3 +92,18 @@ private func makeWindow() -> NSWindow {
 
   #expect(recorder.steps == ["accessory", "accessory"])
 }
+
+@MainActor
+@Test func aReusedBoardWindowReturnsToAccessoryOnEveryClose() {
+  let recorder = Recorder()
+  let presenter = recorder.presenter()
+  presenter.connect { recorder.steps.append("open") }
+  let board = makeWindow()
+  presenter.track(boardWindow: board)
+
+  recorder.close(board)
+  presenter.present()
+  recorder.close(board)
+
+  #expect(recorder.steps == ["accessory", "regular", "open", "activate", "accessory"])
+}

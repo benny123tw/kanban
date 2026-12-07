@@ -53,9 +53,8 @@ final class BoardPresenter {
     }
   }
 
+  /// SwiftUI reuses the board's NSWindow when it reopens, without moving the reader view again, so the observer stays.
   private func boardWindowWillClose() {
-    stopObservingClose()
-    boardWindow = nil
     setActivationPolicy(.accessory)
   }
 
