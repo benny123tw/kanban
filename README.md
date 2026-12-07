@@ -51,7 +51,7 @@ Quit any running Kanban instance before launching with the sample logs.
 make -C swift run DATA_DIR="$(pwd)/swift/Tests/KanbanBindingsTests/Fixtures"
 ```
 
-The app runs from the menu bar without a Dock icon. Click its icon to see what needs you, and choose **Open Board** (⌘O) for the full window. Until live updates land, use **Refresh** (⌘R) to reread the logs. The [M2 app UI specification](docs/m2-app-ui.md) describes every view.
+The app runs from the menu bar without a Dock icon. Click its icon to see what needs you, and choose **Open Board** (⌘O) for the full window. The board, open task detail, and menu bar follow changes to the logs automatically. **Refresh** (⌘R) requests an immediate reread. The [M2 app UI specification](docs/m2-app-ui.md) describes every view.
 
 Omit `DATA_DIR` for a normal launch. An explicit `DATA_DIR` must point to an existing directory. To print a one-shot summary from the executable with a data directory from your shell, run `KANBAN_HOME=/absolute/path swift/.build/Kanban.app/Contents/MacOS/Kanban --snapshot`.
 
@@ -146,8 +146,7 @@ KAN-1 marked done
 
 ## Known limits
 
-- File watching is a polling `Tailer` only; FSEvents / `notify` waits for M2.
 - Log rotation is not implemented (the reader already accepts `events.1.jsonl`).
-- The macOS app reads a snapshot at launch. The board, menu bar, and live updates are later steps in [M2](docs/m2-plan.md#pr-sequence).
+- macOS system notification delivery is a later step in [M2](docs/m2-plan.md#pr-sequence).
 - No `doctor` yet.
 - See the [M0 findings and open checks](docs/m0/README.md#remaining-checks) for desktop agent hook compatibility and macOS smoke tests with real agents.

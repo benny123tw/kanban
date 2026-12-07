@@ -55,8 +55,14 @@ public struct PopoverView: View {
       let projection = model.projection ?? .empty(now: 0)
       // A bare ScrollView collapses in a window that sizes to its content.
       ScrollView(.vertical) {
-        sections(projection)
-          .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { contentHeight = $0 }
+        VStack(alignment: .leading, spacing: 0) {
+          if let issue = model.issue {
+            issueBanner(issue)
+            Hairline()
+          }
+          sections(projection)
+        }
+        .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { contentHeight = $0 }
       }
       .scrollBounceBehavior(.basedOnSize)
       .frame(height: min(contentHeight, Self.maxContentHeight))
@@ -66,6 +72,22 @@ public struct PopoverView: View {
           .padding(.bottom, 8)
       }
     }
+  }
+
+  private func issueBanner(_ issue: String) -> some View {
+    HStack(alignment: .center, spacing: 10) {
+      Text(issue)
+        .font(Theme.Font.small)
+        .foregroundStyle(Theme.blockedText)
+        .lineLimit(3)
+        .textSelection(.enabled)
+        .frame(maxWidth: .infinity, alignment: .leading)
+      Button("Try again") { Task { await model.refresh() } }
+        .buttonStyle(KanbanButtonStyle(kind: .secondary, height: 26))
+        .disabled(model.isRefreshing)
+    }
+    .padding(.horizontal, 16)
+    .padding(.vertical, 10)
   }
 
   private func sections(_ projection: BoardProjection) -> some View {
@@ -79,7 +101,7 @@ public struct PopoverView: View {
             .padding(.vertical, 8)
         }
         ForEach(projection.attention.prefix(BoardProjection.popoverAttentionLimit)) { item in
-          PopoverAttentionRow(item: item, now: projection.nowMs) { openBoard(selecting: item.id) }
+          PopoverAttentionRow(item: item, now: model.nowMs) { openBoard(selecting: item.id) }
         }
         let more = projection.attention.count - BoardProjection.popoverAttentionLimit
         if more > 0 {
@@ -96,7 +118,7 @@ public struct PopoverView: View {
         Hairline()
         section("Half-done") {
           ForEach(projection.halfDone) { item in
-            PopoverHalfDoneRow(item: item, now: projection.nowMs) { openBoard(selecting: item.id) }
+            PopoverHalfDoneRow(item: item, now: model.nowMs) { openBoard(selecting: item.id) }
           }
         }
       }
@@ -106,7 +128,7 @@ public struct PopoverView: View {
         Hairline()
         section("Working") {
           ForEach(working) { card in
-            PopoverWorkingRow(card: card, now: projection.nowMs) { openBoard(selecting: card.id) }
+            PopoverWorkingRow(card: card, now: model.nowMs) { openBoard(selecting: card.id) }
           }
         }
       }

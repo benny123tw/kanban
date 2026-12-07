@@ -1,0 +1,415 @@
+use std::{
+    fs::{self, OpenOptions},
+    io::Write,
+    path::Path,
+    sync::{mpsc, Arc, Weak},
+    time::{Duration, Instant},
+};
+
+use kanban_core::paths::{EVENTS_FILE, EVENTS_ROTATED_FILE, TASKS_FILE};
+use kanban_ffi::{
+    Board, BoardError, BoardIssue, BoardNotification, BoardObserver, BoardSnapshot, ObserverError,
+    SessionState, TaskStatus, TimelineEntryKind,
+};
+
+const TIMEOUT: Duration = Duration::from_secs(6);
+const TASK: &str = r#"{"ts_ms":1,"op":"create","task":"KAN-1","text":"First"}"#;
+
+#[derive(Debug)]
+enum Message {
+    Change(u64, BoardSnapshot),
+    Issue(BoardIssue),
+    Notification(BoardNotification),
+}
+
+struct Observer {
+    send: mpsc::Sender<Message>,
+    fail_first_change: std::sync::atomic::AtomicBool,
+}
+
+impl BoardObserver for Observer {
+    fn on_change(&self, revision: u64, snapshot: BoardSnapshot) -> Result<(), ObserverError> {
+        let _ = self.send.send(Message::Change(revision, snapshot));
+        if self
+            .fail_first_change
+            .swap(false, std::sync::atomic::Ordering::Relaxed)
+        {
+            Err(ObserverError::Failed {
+                message: "injected callback error".into(),
+            })
+        } else {
+            Ok(())
+        }
+    }
+
+    fn on_notification(&self, notification: BoardNotification) -> Result<(), ObserverError> {
+        let _ = self.send.send(Message::Notification(notification));
+        Ok(())
+    }
+
+    fn on_error(&self, issue: BoardIssue) -> Result<(), ObserverError> {
+        let _ = self.send.send(Message::Issue(issue));
+        Ok(())
+    }
+}
+
+fn start(board: &Board, fail_first_change: bool) -> mpsc::Receiver<Message> {
+    let (send, receive) = mpsc::channel();
+    board
+        .start(Arc::new(Observer {
+            send,
+            fail_first_change: fail_first_change.into(),
+        }))
+        .unwrap();
+    receive
+}
+
+fn board(directory: &Path) -> Arc<Board> {
+    Board::new(Some(directory.to_str().unwrap().into())).unwrap()
+}
+
+fn next(receive: &mpsc::Receiver<Message>) -> Message {
+    receive.recv_timeout(TIMEOUT).unwrap()
+}
+
+fn updated(
+    receive: &mpsc::Receiver<Message>,
+    accept: impl Fn(&BoardSnapshot) -> bool,
+) -> (u64, BoardSnapshot) {
+    let deadline = Instant::now() + TIMEOUT;
+    loop {
+        match receive
+            .recv_timeout(deadline.saturating_duration_since(Instant::now()))
+            .unwrap()
+        {
+            Message::Change(revision, snapshot) if accept(&snapshot) => {
+                return (revision, snapshot)
+            }
+            Message::Issue(issue) => panic!("unexpected issue: {issue:?}"),
+            _ => {}
+        }
+    }
+}
+
+fn append(dir: &Path, file: &str, line: &str) {
+    let mut file = OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(dir.join(file))
+        .unwrap();
+    writeln!(file, "{line}").unwrap();
+}
+
+#[test]
+fn updates_from_both_logs_and_keeps_a_single_detail_revision() {
+    let directory = tempfile::tempdir().unwrap();
+    let dir = directory.path();
+    append(dir, TASKS_FILE, TASK);
+    append(
+        dir,
+        TASKS_FILE,
+        r#"{"ts_ms":1,"op":"claim","task":"KAN-1","session":"codex:work"}"#,
+    );
+    let now = kanban_core::now_ms();
+    append(
+        dir,
+        EVENTS_FILE,
+        &format!(
+            r#"{{"agent":"codex","session_id":"work","event":"UserPromptSubmit","ts_ms":{now}}}"#
+        ),
+    );
+    let board = board(dir);
+    let receive = start(&board, true);
+    let (first, baseline) = updated(&receive, |snap| !snap.tasks.is_empty());
+    assert_eq!(baseline.tasks[0].sessions[0].state, SessionState::Working);
+
+    append(
+        dir,
+        TASKS_FILE,
+        r#"{"ts_ms":1,"op":"block","task":"KAN-1","text":"Question"}"#,
+    );
+    let (blocked, snapshot) = updated(&receive, |s| s.tasks[0].status == TaskStatus::Blocked);
+    assert!(blocked > first);
+    assert_eq!(board.snapshot().unwrap(), snapshot);
+    let detail = board.task_detail_at("KAN-1".into(), blocked).unwrap();
+    assert_eq!(detail.task, snapshot.tasks[0]);
+    assert!(detail
+        .timeline
+        .iter()
+        .any(|entry| entry.kind == TimelineEntryKind::Blocked));
+    assert_eq!(
+        board.task_detail_at("KAN-1".into(), first),
+        Err(BoardError::Superseded { current: blocked })
+    );
+    assert!(matches!(next(&receive), Message::Notification(n) if n.id == "task-blocked:KAN-1"));
+
+    append(
+        dir,
+        EVENTS_FILE,
+        &format!(
+            r#"{{"agent":"codex","session_id":"work","event":"PermissionRequest","ts_ms":{now}}}"#
+        ),
+    );
+    let (waiting, _) = updated(&receive, |s| {
+        s.tasks[0].sessions[0].state == SessionState::NeedsInput
+    });
+    assert!(waiting > blocked);
+    assert!(matches!(next(&receive), Message::Notification(n) if n.id == "needs-input:codex:work"));
+    assert_eq!(board.refresh().unwrap(), waiting);
+    assert!(receive.try_recv().is_err());
+    board.stop();
+}
+
+#[test]
+fn replacement_rotation_and_a_partial_line_converge() {
+    let directory = tempfile::tempdir().unwrap();
+    let dir = directory.path();
+    append(dir, TASKS_FILE, TASK);
+    let now = kanban_core::now_ms();
+    append(
+        dir,
+        EVENTS_FILE,
+        &format!(
+            r#"{{"agent":"codex","session_id":"rotate","event":"UserPromptSubmit","ts_ms":{now}}}"#
+        ),
+    );
+    let board = board(dir);
+    let receive = start(&board, false);
+    let (first, _) = updated(&receive, |s| s.unassigned.len() == 1);
+    let replacement = dir.join("replacement");
+    fs::write(
+        &replacement,
+        format!("{}\n", TASK.replace("First", "Other")),
+    )
+    .unwrap();
+    fs::rename(replacement, dir.join(TASKS_FILE)).unwrap();
+    fs::rename(dir.join(EVENTS_FILE), dir.join(EVENTS_ROTATED_FILE)).unwrap();
+    fs::write(dir.join(EVENTS_FILE), b"{").unwrap();
+
+    let (broken, broken_snap) = updated(&receive, |s| {
+        s.tasks[0].title == "Other" && s.bad_event_lines == 1
+    });
+    assert!(broken > first);
+    assert_eq!(broken_snap.unassigned.len(), 1);
+
+    append(
+        dir,
+        EVENTS_FILE,
+        &format!(r#""agent":"codex","session_id":"rotate","event":"Stop","ts_ms":{now}}}"#),
+    );
+    let (recovered, recovered_snap) = updated(&receive, |s| {
+        s.bad_event_lines == 0 && s.unassigned[0].state == SessionState::Idle
+    });
+    assert!(recovered > broken);
+    assert_eq!(recovered_snap.unassigned.len(), 1);
+
+    fs::write(dir.join(TASKS_FILE), b"").unwrap();
+    let (truncated, snapshot) = updated(&receive, |s| s.tasks.is_empty());
+    assert!(truncated > recovered);
+    assert_eq!(snapshot.unassigned.len(), 1);
+    board.stop();
+}
+
+#[test]
+fn a_failed_refresh_reports_before_return_and_keeps_the_last_good_snapshot() {
+    let directory = tempfile::tempdir().unwrap();
+    let dir = directory.path();
+    append(dir, TASKS_FILE, TASK);
+    let board = board(dir);
+    let receive = start(&board, false);
+    let (first, baseline) = updated(&receive, |s| !s.tasks.is_empty());
+
+    let saved = dir.join("saved");
+    fs::rename(dir.join(TASKS_FILE), &saved).unwrap();
+    fs::create_dir(dir.join(TASKS_FILE)).unwrap();
+    assert!(matches!(board.refresh(), Err(BoardError::Io { .. })));
+    assert!(matches!(next(&receive), Message::Issue(issue) if issue.code == "read_failed"));
+    while let Ok(message) = receive.try_recv() {
+        assert!(matches!(message, Message::Issue(issue) if issue.code == "read_failed"));
+    }
+    assert_eq!(board.snapshot().unwrap(), baseline);
+
+    fs::remove_dir(dir.join(TASKS_FILE)).unwrap();
+    fs::rename(saved, dir.join(TASKS_FILE)).unwrap();
+    let (recovered, snapshot) = updated(&receive, |s| s.tasks == baseline.tasks);
+    assert!(recovered > first);
+    assert_eq!(snapshot.tasks[0].title, "First");
+    board.stop();
+}
+
+#[test]
+fn an_explicit_missing_directory_recovers_on_the_safety_poll() {
+    let parent = tempfile::tempdir().unwrap();
+    let missing = parent.path().join("logs");
+    let board = board(&missing);
+    let receive = start(&board, false);
+    assert!(matches!(next(&receive), Message::Issue(issue) if issue.code == "data_dir_missing"));
+    assert!(matches!(
+        board.snapshot(),
+        Err(BoardError::Unavailable { .. })
+    ));
+
+    fs::create_dir(&missing).unwrap();
+    append(&missing, TASKS_FILE, TASK);
+    let (_revision, snapshot) = updated(&receive, |s| !s.tasks.is_empty());
+    assert_eq!(snapshot.tasks[0].title, "First");
+
+    fs::remove_dir_all(&missing).unwrap();
+    assert!(matches!(next(&receive), Message::Issue(issue) if issue.code == "data_dir_missing"));
+    assert_eq!(board.snapshot().unwrap(), snapshot);
+    board.stop();
+    assert!(board.snapshot().unwrap().tasks.is_empty());
+}
+
+struct StopInCallback {
+    board: Weak<Board>,
+    send: mpsc::Sender<u64>,
+}
+
+impl BoardObserver for StopInCallback {
+    fn on_change(&self, revision: u64, _: BoardSnapshot) -> Result<(), ObserverError> {
+        self.board.upgrade().unwrap().stop();
+        let _ = self.send.send(revision);
+        Ok(())
+    }
+
+    fn on_notification(&self, _: BoardNotification) -> Result<(), ObserverError> {
+        Ok(())
+    }
+
+    fn on_error(&self, _: BoardIssue) -> Result<(), ObserverError> {
+        Ok(())
+    }
+}
+
+#[test]
+fn a_callback_can_stop_and_restart_advances_the_revision() {
+    let directory = tempfile::tempdir().unwrap();
+    let board = board(directory.path());
+    let (send, receive) = mpsc::channel();
+    board
+        .start(Arc::new(StopInCallback {
+            board: Arc::downgrade(&board),
+            send,
+        }))
+        .unwrap();
+    let first = receive.recv_timeout(TIMEOUT).unwrap();
+    board.stop();
+    board.stop();
+    assert!(matches!(
+        receive.try_recv(),
+        Err(mpsc::TryRecvError::Disconnected)
+    ));
+    assert!(matches!(
+        board.refresh(),
+        Err(BoardError::Unavailable { .. })
+    ));
+
+    append(directory.path(), TASKS_FILE, TASK);
+    assert_eq!(board.snapshot().unwrap().tasks[0].title, "First");
+    let restarted = start(&board, false);
+    let (second, _) = updated(&restarted, |s| !s.tasks.is_empty());
+    assert!(second > first);
+    let (send, _) = mpsc::channel();
+    assert!(matches!(
+        board.start(Arc::new(Observer {
+            send,
+            fail_first_change: false.into()
+        })),
+        Err(BoardError::Unavailable { .. })
+    ));
+    board.stop();
+    assert!(matches!(
+        restarted.try_recv(),
+        Err(mpsc::TryRecvError::Disconnected)
+    ));
+}
+
+#[test]
+fn startup_is_quiet_and_a_cleared_condition_can_notify_again() {
+    let directory = tempfile::tempdir().unwrap();
+    append(directory.path(), TASKS_FILE, TASK);
+    append(
+        directory.path(),
+        TASKS_FILE,
+        r#"{"ts_ms":1,"op":"block","task":"KAN-1"}"#,
+    );
+    let board = board(directory.path());
+    let receive = start(&board, false);
+    let (baseline, _) = updated(&receive, |s| s.tasks[0].status == TaskStatus::Blocked);
+    assert_eq!(board.refresh().unwrap(), baseline);
+    assert!(receive.try_recv().is_err());
+
+    append(
+        directory.path(),
+        TASKS_FILE,
+        r#"{"ts_ms":2,"op":"unblock","task":"KAN-1"}"#,
+    );
+    let (cleared, _) = updated(&receive, |s| s.tasks[0].status == TaskStatus::Open);
+    assert!(cleared > baseline);
+
+    append(
+        directory.path(),
+        TASKS_FILE,
+        r#"{"ts_ms":3,"op":"block","task":"KAN-1"}"#,
+    );
+    let (blocked, _) = updated(&receive, |s| s.tasks[0].status == TaskStatus::Blocked);
+    assert!(blocked > cleared);
+    assert!(matches!(next(&receive), Message::Notification(n) if n.id == "task-blocked:KAN-1"));
+    board.stop();
+}
+
+#[test]
+fn dropping_the_board_releases_the_observer() {
+    let directory = tempfile::tempdir().unwrap();
+    let board = board(directory.path());
+    let receive = start(&board, false);
+    updated(&receive, |s| s.tasks.is_empty());
+    drop(board);
+    assert!(matches!(
+        receive.recv_timeout(TIMEOUT),
+        Err(mpsc::RecvTimeoutError::Disconnected)
+    ));
+}
+
+#[test]
+fn concurrent_task_and_event_writes_converge_in_one_revision() {
+    let directory = tempfile::tempdir().unwrap();
+    let dir = directory.path();
+    let board = board(dir);
+    let receive = start(&board, false);
+    let (baseline, _) = updated(&receive, |s| s.tasks.is_empty());
+    let count = 24;
+    std::thread::scope(|scope| {
+        scope.spawn(|| {
+            for i in 0..count {
+                board.create_task(format!("Task {i}")).unwrap();
+            }
+        });
+        scope.spawn(|| {
+            let now = kanban_core::now_ms();
+            for i in 0..count {
+                append(dir, EVENTS_FILE, &format!(
+                    r#"{{"agent":"codex","session_id":"session-{i}","event":"SessionStart","ts_ms":{now}}}"#
+                ));
+            }
+        });
+    });
+    let final_revision = board.refresh().unwrap();
+    let (observed, snapshot) = updated(&receive, |s| {
+        s.tasks.len() == count && s.unassigned.len() == count
+    });
+    assert!(observed > baseline);
+    assert_eq!(observed, final_revision);
+    assert_eq!(snapshot.bad_event_lines, 0);
+    assert_eq!(snapshot.bad_task_lines, 0);
+    assert_eq!(
+        board
+            .task_detail_at("KAN-1".into(), observed)
+            .unwrap()
+            .task
+            .id,
+        "KAN-1"
+    );
+    board.stop();
+}

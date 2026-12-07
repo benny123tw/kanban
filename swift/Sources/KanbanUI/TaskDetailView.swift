@@ -6,7 +6,7 @@ struct TaskDetailView: View {
   var body: some View {
     Group {
       if let detail = model.detail {
-        content(DetailProjection(detail: detail))
+        content(DetailProjection(detail: detail, now: model.nowMs))
       } else if let error = model.detailError {
         FailureView(title: "Couldn’t open \(model.openTaskID ?? "the task")", message: error) {
           Task { await model.refresh() }

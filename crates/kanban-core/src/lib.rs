@@ -28,6 +28,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use board::{clear_handoffs, AssignmentLookup};
 use reader::EventLogFingerprint;
+use session::Session;
 use task::TaskLedger;
 
 pub fn now_ms() -> u64 {
@@ -41,6 +42,37 @@ pub fn now_ms() -> u64 {
 pub struct Kanban {
     dir: PathBuf,
     cfg: StateConfig,
+}
+
+pub struct BoardLogs {
+    sessions: Vec<Session>,
+    ops: Vec<TaskOp>,
+    ledger: TaskLedger,
+    bad_event_lines: u64,
+}
+
+impl BoardLogs {
+    /// Logs can change a task's timeline without changing its board card.
+    pub fn same_detail_inputs(&self, other: &Self) -> bool {
+        self.ops == other.ops && self.sessions == other.sessions
+    }
+
+    pub fn task_detail(
+        &self,
+        snapshot: &BoardSnapshot,
+        task_id: &str,
+    ) -> Result<TaskDetail, BoardError> {
+        let task = snapshot
+            .task(task_id)
+            .cloned()
+            .ok_or_else(|| BoardError::NotFound(format!("task {task_id}")))?;
+        Ok(TaskDetail {
+            now_ms: snapshot.now_ms,
+            resume: detail::resume_context(&task),
+            timeline: detail::task_timeline(&task.id, &self.ops, &self.sessions, snapshot),
+            task,
+        })
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -113,12 +145,42 @@ impl Kanban {
         git: &dyn GitResolver,
         interrupt_probe: &dyn Fn(&str) -> bool,
     ) -> Result<BoardSnapshot, BoardError> {
+        let logs = self.read_board_logs()?;
+        Ok(self.project_board(&logs, now_ms, git, interrupt_probe))
+    }
+
+    pub fn read_board_logs(&self) -> Result<BoardLogs, BoardError> {
         let parsed = reader::read_all_events(&self.dir)?;
-        let sessions = session::fold_sessions(&parsed.events);
-        let ledger = self.store().load()?;
-        let mut snap = build_board(&sessions, &ledger, git, now_ms, &self.cfg, interrupt_probe);
-        snap.bad_event_lines = parsed.bad_lines;
-        Ok(snap)
+        let (ops, bad_lines) = self.store().load_ops()?;
+        let ledger = TaskLedger {
+            bad_lines,
+            ..task::fold_tasks(&ops)
+        };
+        Ok(BoardLogs {
+            sessions: session::fold_sessions(&parsed.events),
+            ops,
+            ledger,
+            bad_event_lines: parsed.bad_lines,
+        })
+    }
+
+    pub fn project_board(
+        &self,
+        logs: &BoardLogs,
+        now_ms: u64,
+        git: &dyn GitResolver,
+        interrupt_probe: &dyn Fn(&str) -> bool,
+    ) -> BoardSnapshot {
+        let mut snapshot = build_board(
+            &logs.sessions,
+            &logs.ledger,
+            git,
+            now_ms,
+            &self.cfg,
+            interrupt_probe,
+        );
+        snapshot.bad_event_lines = logs.bad_event_lines;
+        snapshot
     }
 
     /// The detail for one task: its view, resume context, and timeline, from one read of the logs.
@@ -139,25 +201,9 @@ impl Kanban {
         git: &dyn GitResolver,
         interrupt_probe: &dyn Fn(&str) -> bool,
     ) -> Result<TaskDetail, BoardError> {
-        let parsed = reader::read_all_events(&self.dir)?;
-        let sessions = session::fold_sessions(&parsed.events);
-        let (ops, bad_lines) = self.store().load_ops()?;
-        let ledger = TaskLedger {
-            bad_lines,
-            ..task::fold_tasks(&ops)
-        };
-        let mut snap = build_board(&sessions, &ledger, git, now_ms, &self.cfg, interrupt_probe);
-        snap.bad_event_lines = parsed.bad_lines;
-        let task = snap
-            .task(task_id)
-            .cloned()
-            .ok_or_else(|| BoardError::NotFound(format!("task {task_id}")))?;
-        Ok(TaskDetail {
-            now_ms,
-            resume: detail::resume_context(&task),
-            timeline: detail::task_timeline(&task.id, &ops, &sessions, &snap),
-            task,
-        })
+        let logs = self.read_board_logs()?;
+        let snapshot = self.project_board(&logs, now_ms, git, interrupt_probe);
+        logs.task_detail(&snapshot, task_id)
     }
 
     /// Create a task (human). Returns the new id.

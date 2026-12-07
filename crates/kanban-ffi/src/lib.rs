@@ -1,5 +1,6 @@
 mod detail;
 mod error;
+mod live;
 mod observer;
 mod snapshot;
 
@@ -24,6 +25,8 @@ uniffi::setup_scaffolding!();
 #[derive(uniffi::Object)]
 pub struct Board {
     kanban: Kanban,
+    explicit_directory: bool,
+    live: live::LiveBoard,
 }
 
 #[uniffi::export]
@@ -31,7 +34,9 @@ impl Board {
     /// Open an absolute directory. An omitted or empty path uses the core default.
     #[uniffi::constructor]
     pub fn new(data_dir: Option<String>) -> Result<Arc<Self>, BoardError> {
-        let kanban = match data_dir.filter(|dir| !dir.is_empty()) {
+        let data_dir = data_dir.filter(|dir| !dir.is_empty());
+        let explicit_directory = data_dir.is_some();
+        let kanban = match data_dir {
             Some(dir) if !Path::new(&dir).is_absolute() => {
                 return Err(BoardError::Invalid {
                     message: format!("data directory must be an absolute path: {dir}"),
@@ -40,7 +45,11 @@ impl Board {
             Some(dir) => Kanban::open(dir),
             None => Kanban::open_default(),
         };
-        Ok(Arc::new(Self { kanban }))
+        Ok(Arc::new(Self {
+            kanban,
+            explicit_directory,
+            live: live::LiveBoard::default(),
+        }))
     }
 
     /// The configured data directory, for display. Non-UTF-8 bytes use replacement characters.
@@ -48,15 +57,46 @@ impl Board {
         self.kanban.dir().to_string_lossy().into_owned()
     }
 
-    /// Read and project the logs on demand. Call off the UI thread.
+    /// Read on demand or return the current live publication. Call off the UI thread.
     pub fn snapshot(&self) -> Result<BoardSnapshot, BoardError> {
+        if let Some(current) = self.live.publication()? {
+            return Ok(current.snapshot.clone().into());
+        }
         Ok(self.kanban.snapshot(now_ms())?.into())
     }
 
     /// One task's view, resume context, and timeline from one read. Unknown IDs are `NotFound`.
     /// Call off the UI thread.
     pub fn task_detail(&self, task_id: String) -> Result<TaskDetail, BoardError> {
+        if let Some(current) = self.live.publication()? {
+            return current.task_detail(&task_id);
+        }
         Ok(self.kanban.task_detail(&task_id, now_ms())?.into())
+    }
+
+    pub fn start(&self, observer: Arc<dyn BoardObserver>) -> Result<(), BoardError> {
+        self.live
+            .start(self.kanban.dir(), self.explicit_directory, observer)
+    }
+
+    /// Wait for in-flight callbacks and watcher teardown. Call off the UI thread.
+    pub fn stop(&self) {
+        self.live.stop();
+    }
+
+    /// Successful reads and read errors reach the observer before the caller resumes.
+    pub fn refresh(&self) -> Result<u64, BoardError> {
+        self.live.refresh()
+    }
+
+    pub fn task_detail_at(&self, task_id: String, revision: u64) -> Result<TaskDetail, BoardError> {
+        let current = self.live.publication()?.ok_or_else(live::inactive)?;
+        if current.revision != revision {
+            return Err(BoardError::Superseded {
+                current: current.revision,
+            });
+        }
+        current.task_detail(&task_id)
     }
 
     /// Create an unassigned task for the user and return its ID. Call off the UI thread.
