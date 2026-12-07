@@ -359,6 +359,19 @@ private struct BoardContentView: View {
   }
 
   private var columns: some View {
+    VStack(spacing: 0) {
+      columnScroller
+      if !loading && projection.taskCount == 0 {
+        Text("No tasks yet. Create one with ⌘N or `kan new`.")
+          .font(Theme.Font.body)
+          .foregroundStyle(Theme.inkTertiary)
+          .frame(maxWidth: .infinity)
+          .padding(.top, 28)
+      }
+    }
+  }
+
+  private var columnScroller: some View {
     ScrollView(.horizontal) {
       HStack(alignment: .top, spacing: Theme.Metric.columnGap) {
         ForEach(BoardColumn.allCases) { column in
@@ -376,14 +389,6 @@ private struct BoardContentView: View {
       .padding(.horizontal, 16)
       .padding(.top, 12)
       .padding(.bottom, 20)
-      .overlay {
-        if !loading && projection.taskCount == 0 {
-          Text("No tasks yet. Create one with ⌘N or `kan new`.")
-            .font(Theme.Font.body)
-            .foregroundStyle(Theme.inkTertiary)
-            .padding(.top, 60)
-        }
-      }
     }
     .scrollBounceBehavior(.basedOnSize, axes: .horizontal)
   }
