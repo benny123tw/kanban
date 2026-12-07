@@ -93,20 +93,20 @@ private final class HeldLiveDetail: @unchecked Sendable {
 /// records whether each pull detail read began after the stop finished.
 private final class HeldStop: @unchecked Sendable {
   private let lock = NSLock()
+  private var started = false
   private var stopped = false
   private var reads: [(taskID: String, afterStop: Bool)] = []
-  private let started = DispatchSemaphore(value: 0)
-  private let gate = DispatchSemaphore(value: 0)
+  private let gate = AsyncStream<Void>.makeStream()
 
+  var hasStarted: Bool { lock.withLock { started } }
   var detailReads: [(taskID: String, afterStop: Bool)] { lock.withLock { reads } }
 
-  func waitForHeldStop() -> Bool { started.wait(timeout: .now() + 10) == .success }
+  func release() { gate.continuation.finish() }
 
-  func release() { gate.signal() }
-
-  func stop(_ board: Board) {
-    started.signal()
-    _ = gate.wait(timeout: .now() + 10)
+  func stop(_ board: Board) async {
+    lock.withLock { started = true }
+    var release = gate.stream.makeAsyncIterator()
+    _ = await release.next()
     board.stop()
     lock.withLock { stopped = true }
   }
@@ -414,7 +414,7 @@ func aPullDetailWaitsForTheWorkerToStopBeforeReading() async throws {
 
   try observer.onError(issue: BoardIssue(code: "worker_stopped", message: "Live updates stopped."))
   try #require(await eventually { !model.isLive })
-  try #require(await Task.detached { held.waitForHeldStop() }.value, "the worker stop never started")
+  try #require(await eventually { held.hasStarted }, "the worker stop never started")
   try append(
     #"{"ts_ms":\#(wallMs()),"op":"note","task":"KAN-6","text":"Written while stopping"}"#,
     to: directory.appendingPathComponent("tasks.jsonl"))

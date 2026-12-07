@@ -55,7 +55,7 @@ public final class BoardModel {
   @ObservationIgnored private let readSnapshot: @Sendable (Board) throws -> BoardSnapshot
   @ObservationIgnored private let readDetail: @Sendable (Board, String) throws -> TaskDetail
   @ObservationIgnored private let readLiveDetail: @Sendable (Board, String, UInt64) throws -> TaskDetail
-  @ObservationIgnored private let stopBoard: @Sendable (Board) -> Void
+  @ObservationIgnored private let stopBoard: @Sendable (Board) async -> Void
   /// Bumped per detail load, so a slower load for an earlier selection is discarded.
   @ObservationIgnored private var detailGeneration = 0
   /// Reads asked for, and the newest request the last applied snapshot started after.
@@ -111,7 +111,7 @@ public final class BoardModel {
     readLiveDetail: @escaping @Sendable (Board, String, UInt64) throws -> TaskDetail = {
       try $0.taskDetailAt(taskId: $1, revision: $2)
     },
-    stopBoard: @escaping @Sendable (Board) -> Void = { $0.stop() }
+    stopBoard: @escaping @Sendable (Board) async -> Void = { $0.stop() }
   ) {
     explicitDirectory = dataDirectory
     self.readSnapshot = readSnapshot
@@ -406,7 +406,7 @@ public final class BoardModel {
     let stopBoard = stopBoard
     let stop = Task.detached {
       _ = await start.value
-      if let board { stopBoard(board) }
+      if let board { await stopBoard(board) }
     }
     nativeStop = stop
     return stop
