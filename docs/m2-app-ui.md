@@ -191,7 +191,7 @@ Accessible labels spell the value out, for example “updated 12 seconds ago”.
 
 ## 4. Board window
 
-`Window("Kanban", id: "board")` with `.defaultLaunchBehavior(.suppressed)`. Default size 1280 × 800, minimum 960 × 600.
+`Window("Kanban", id: "board")` with `.defaultLaunchBehavior(.suppressed)`. Default size 1280 × 800, minimum 960 × 600. A user launch and a reopen while running present it. While it is open, Kanban appears in the Dock and Cmd-Tab; closing it returns the app to the menu bar only.
 
 The content extends under the hidden title bar. The sidebar reserves space above the app mark for the window controls.
 
@@ -240,7 +240,7 @@ Sections with no rows are omitted, except Needs you, which shows “Nothing need
 
 Show the result of **Create task** outside the scrolling session list so it stays visible even after the list empties. The board sidebar follows the same rule.
 
-Open Board and row clicks call `openWindow(id: "board")` and then `NSApp.activate()`.
+Open Board, New Task, and row clicks present the board: set the regular activation policy, call `openWindow(id: "board")`, and then `NSApp.activate(ignoringOtherApps: true)`. The cooperative `NSApp.activate()` can leave the board behind the previous app right after the switch from the accessory policy.
 
 ## 6. Actions
 

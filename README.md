@@ -51,7 +51,7 @@ Quit any running Kanban instance before launching with the sample logs.
 make -C swift run DATA_DIR="$(pwd)/swift/Tests/KanbanBindingsTests/Fixtures"
 ```
 
-The app runs from the menu bar without a Dock icon. Click its icon to see what needs you, and choose **Open Board** (⌘O) for the full window. The board, open task detail, and menu bar follow changes to the logs automatically. **Refresh** (⌘R) requests an immediate reread. The [M2 app UI specification](docs/m2-app-ui.md) describes every view.
+Opening the app, or choosing **Open Board** (⌘O) from its menu bar icon, shows the board window and puts Kanban in the Dock and Cmd-Tab. Closing the window removes those entries and leaves the menu bar item, which shows what needs you. The board, open task detail, and menu bar follow changes to the logs automatically. **Refresh** (⌘R) requests an immediate reread. The [M2 app UI specification](docs/m2-app-ui.md) describes every view.
 
 Omit `DATA_DIR` for a normal launch. An explicit `DATA_DIR` must point to an existing directory. To print a one-shot summary from the executable with a data directory from your shell, run `KANBAN_HOME=/absolute/path swift/.build/Kanban.app/Contents/MacOS/Kanban --snapshot`.
 

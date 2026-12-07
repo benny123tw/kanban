@@ -32,15 +32,20 @@ private struct KanbanApp: App {
   @State private var model = Self.makeModel()
 
   var body: some Scene {
+    let presenter = appDelegate.presenter
     MenuBarExtra {
-      PopoverView(model: model)
+      PopoverView(model: model, presentBoard: presenter.present)
     } label: {
-      MenuBarLabel(count: model.projection?.counts.attention ?? 0)
+      ConnectingMenuBarLabel(presenter: presenter) {
+        MenuBarLabel(count: model.projection?.counts.attention ?? 0)
+      }
     }
     .menuBarExtraStyle(.window)
 
-    Window("Kanban", id: "board") {
+    // Suppressed so a future login-item launch can stay in the menu bar; user launches present it from the delegate.
+    Window("Kanban", id: BoardPresenter.windowID) {
       BoardWindowView(model: model)
+        .background(WindowReader { presenter.track(boardWindow: $0) })
     }
     .defaultLaunchBehavior(.suppressed)
     .defaultSize(Theme.Metric.windowDefault)
@@ -62,7 +67,17 @@ private struct KanbanApp: App {
 @MainActor
 private final class AppDelegate: NSObject, NSApplicationDelegate {
   static weak var model: BoardModel?
+  let presenter = BoardPresenter()
   private var terminating = false
+
+  func applicationDidFinishLaunching(_ notification: Notification) {
+    presenter.present()
+  }
+
+  func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
+    presenter.present()
+    return false
+  }
 
   func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
     guard let model = Self.model else { return .terminateNow }
