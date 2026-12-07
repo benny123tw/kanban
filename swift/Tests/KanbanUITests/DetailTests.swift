@@ -229,7 +229,7 @@ private func makeModel(_ reader: DetailReader) async throws -> (BoardModel, URL)
 
   reader.hold("KAN-1")
   let slow = Task { await model.open("KAN-1") }
-  try #require(await Task.detached { reader.waitForHeldRead() }.value, "the slow read never started")
+  try #require(await runBlocking { reader.waitForHeldRead() }, "the slow read never started")
   await model.open("KAN-3")
   reader.release()
   await slow.value
@@ -278,7 +278,7 @@ private func makeModel(_ reader: DetailReader) async throws -> (BoardModel, URL)
 
   reader.hold("KAN-5")
   let first = Task { await model.refresh() }
-  try #require(await Task.detached { reader.waitForHeldRead() }.value, "the detail read never started")
+  try #require(await runBlocking { reader.waitForHeldRead() }, "the detail read never started")
   let written = try Board(dataDir: directory.path).createTask(title: "Written during the detail read")
   let second = Task { await model.refresh() }
   try await Task.sleep(for: .milliseconds(20))
@@ -439,7 +439,7 @@ private func makeDisagreeingModel() async throws -> (BoardModel, SnapshotGate, U
 
   gate.holdNextRead()
   let key = Task { await model.openNeighbor(1) }
-  try #require(await Task.detached { gate.waitForHeldRead() }.value, "the board read never started")
+  try #require(await runBlocking { gate.waitForHeldRead() }, "the board read never started")
   gate.catchUpAndRelease()
   await key.value
 
@@ -454,7 +454,7 @@ private func makeDisagreeingModel() async throws -> (BoardModel, SnapshotGate, U
 
   gate.holdNextRead()
   let key = Task { await model.openNeighbor(1) }
-  try #require(await Task.detached { gate.waitForHeldRead() }.value, "the board read never started")
+  try #require(await runBlocking { gate.waitForHeldRead() }, "the board read never started")
   model.section = .needsYou
   model.section = .board
   gate.catchUpAndRelease()
@@ -471,7 +471,7 @@ private func makeDisagreeingModel() async throws -> (BoardModel, SnapshotGate, U
 
   gate.holdNextRead()
   let key = Task { await model.openNeighbor(1) }
-  try #require(await Task.detached { gate.waitForHeldRead() }.value, "the board read never started")
+  try #require(await runBlocking { gate.waitForHeldRead() }, "the board read never started")
   model.section = .needsYou
   gate.catchUpAndRelease()
   await key.value

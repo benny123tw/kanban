@@ -131,7 +131,7 @@ private final class ReadGate: @unchecked Sendable {
     dataDirectory: directory.path, launchError: nil, loadNow: false, readSnapshot: gate.read)
 
   let stale = Task { await model.refresh() }
-  let started = await Task.detached { gate.waitForFirstRead() }.value
+  let started = await runBlocking { gate.waitForFirstRead() }
   try #require(started, "the first read never started")
   #expect(model.isRefreshing)
 
