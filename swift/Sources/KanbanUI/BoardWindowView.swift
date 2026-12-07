@@ -348,7 +348,6 @@ private struct BoardContentView: View {
   private var emptyBoard: some View {
     VStack(spacing: 0) {
       columnScroller
-        .opacity(0.5)
       EmptyBoardBlock { model.newTaskRequested = true }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
@@ -386,6 +385,7 @@ private struct BoardContentView: View {
             overflow: column == .done ? projection.doneOverflow : 0,
             now: model.nowMs,
             showEmpty: !loading && projection.taskCount > 0,
+            dimmed: isEmpty,
             selectedTaskID: model.selectedTaskID
           ) { id in Task { await model.open(id) } }
           .frame(width: columnWidth, alignment: .topLeading)
@@ -459,7 +459,7 @@ private struct BoardMarkTile: View {
         HStack(alignment: .top, spacing: 1.1 * scale) {
           ForEach([9.0, 6.0, 3.5], id: \.self) { height in
             RoundedRectangle(cornerRadius: scale)
-              .stroke(Theme.inkTertiary, lineWidth: scale)
+              .strokeBorder(Theme.inkTertiary, lineWidth: 1)
               .frame(width: 2.6 * scale, height: height * scale)
           }
         }
@@ -476,6 +476,7 @@ private struct ColumnView: View {
   let overflow: Int
   let now: UInt64
   let showEmpty: Bool
+  let dimmed: Bool
   let selectedTaskID: String?
   let select: (String) -> Void
 
@@ -483,7 +484,10 @@ private struct ColumnView: View {
     VStack(alignment: .leading, spacing: Theme.Metric.cardStackGap) {
       HStack(spacing: 9) {
         StatusGlyph(column.status)
+          .opacity(dimmed ? 0.5 : 1)
+        // Dim text with inkTertiary, not opacity: opacity would take the counts below the contrast floor.
         Text(column.title).font(Theme.Font.title)
+          .foregroundStyle(dimmed ? Theme.inkTertiary : Theme.ink)
         Text("\(cards.count + overflow)").font(Theme.Font.meta).monospacedDigit().foregroundStyle(Theme.inkTertiary)
       }
       .padding(.horizontal, 4)
