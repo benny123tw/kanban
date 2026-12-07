@@ -111,7 +111,9 @@ public final class BoardModel {
     readLiveDetail: @escaping @Sendable (Board, String, UInt64) throws -> TaskDetail = {
       try $0.taskDetailAt(taskId: $1, revision: $2)
     },
-    stopBoard: @escaping @Sendable (Board) async -> Void = { $0.stop() }
+    stopBoard: @escaping @Sendable (Board) async -> Void = { board in
+      await runBlocking { board.stop() }
+    }
   ) {
     explicitDirectory = dataDirectory
     self.readSnapshot = readSnapshot
@@ -190,14 +192,14 @@ public final class BoardModel {
         let generation = requestedReads
         let directory = explicitDirectory
         let read = readSnapshot
-        let result = await Task.detached(priority: .userInitiated) {
+        let result = await runBlocking {
           Result {
             if let directory {
               try DataDirectory.require(directory)
             }
             return try read(board)
           }
-        }.value
+        }
         guard epoch == readEpoch else { continue }
         apply(result)
         completedReads = generation
@@ -245,7 +247,7 @@ public final class BoardModel {
     let start = Task.detached(priority: .userInitiated) { () async -> Result<Void, any Error> in
       // Rust rejects a start while the previous worker is still stopping.
       await previousStop?.value
-      return Result { try board.start(observer: observer) }
+      return await runBlocking { Result { try board.start(observer: observer) } }
     }
     let session = LiveSession(
       id: id, continuation: continuation, observer: observer, consumer: consumer, start: start)
@@ -340,7 +342,7 @@ public final class BoardModel {
     }
     guard isCurrent(session) else { return false }
     let shownBefore = appliedRevision
-    let result = await Task.detached(priority: .userInitiated) { Result { try board.refresh() } }.value
+    let result = await runBlocking { Result { try board.refresh() } }
     guard isCurrent(session) else { return false }
     switch result {
     case .success(let revision):
@@ -445,9 +447,9 @@ public final class BoardModel {
   private func loadLiveDetail(_ key: DetailKey, session: LiveSession, generation: Int) async {
     guard let board else { return }
     let read = readLiveDetail
-    let result = await Task.detached(priority: .userInitiated) {
+    let result = await runBlocking {
       Result { try read(board, key.taskID, key.revision) }
-    }.value
+    }
     if liveDetailLoad?.generation == generation { liveDetailLoad = nil }
     guard isCurrent(session), generation == detailGeneration, openTaskID == key.taskID,
       appliedRevision == key.revision
@@ -477,12 +479,12 @@ public final class BoardModel {
     guard let board else { return .failed("The board is not available.") }
     guard !title.isEmpty else { return .failed("Enter a title.") }
     let directory = explicitDirectory
-    let result = await Task.detached(priority: .userInitiated) {
+    let result = await runBlocking {
       Result {
         try DirectoryUnavailable.check(directory)
         return try board.createTask(title: title)
       }
-    }.value
+    }
     return await finish(result)
   }
 
@@ -492,12 +494,12 @@ public final class BoardModel {
     guard !title.isEmpty else { return .failed("Enter a title.") }
     unassignedNotice = nil
     let directory = explicitDirectory
-    let result = await Task.detached(priority: .userInitiated) {
+    let result = await runBlocking {
       Result {
         try DirectoryUnavailable.check(directory)
         return try board.createTaskFromSession(sessionKey: sessionKey, title: title)
       }
-    }.value
+    }
     let outcome = await finish(result)
     if case .failed(let message) = outcome {
       unassignedNotice = message
@@ -579,14 +581,14 @@ public final class BoardModel {
     }
     let directory = explicitDirectory
     let read = readDetail
-    let result = await Task.detached(priority: .userInitiated) {
+    let result = await runBlocking {
       Result {
         if let directory {
           try DataDirectory.require(directory)
         }
         return try read(board, taskID)
       }
-    }.value
+    }
     guard isCurrentRead() else { return false }
     switch result {
     case .success(let loaded):

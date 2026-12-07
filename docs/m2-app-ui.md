@@ -212,7 +212,7 @@ Title of the current view (“Board” or “Needs you”) and a subtitle in `in
 
 ### 4.3 Board view
 
-1. **Needs you** section: a 32 pt group header with the needs-you glyph, “Needs you”, and the attention count, on a white 2.5% band. Then one 40 pt row per attention task: glyph, ID, title, attention text (fills the remaining width and truncates), agent avatar, relative time, and **Copy resume**. Clicking the row opens that task’s detail (§9). When the set is empty, show one row: “Nothing needs you.”
+1. **Needs you** section: a 32 pt group header with the needs-you glyph, “Needs you”, and the attention count, on a white 2.5% band. Then one 40 pt row per attention task: glyph, ID, title, attention text (fills the remaining width and truncates), agent avatar, relative time, and **Copy resume**. Clicking the row opens that task’s detail (§9). When the set is empty but the board has tasks, show one row: “Nothing needs you.” When there are no tasks at all, hide the section: it would only repeat the empty Needs you column (§7, No tasks).
 2. **Columns**: five columns in §3.1 order. Each header has the glyph, column name, and count. Cards stack below. An empty column shows “No tasks” in `inkTertiary`.
 
 Clicking a card selects it and opens its detail (§9). Closing the detail returns to the board with the card still selected.
@@ -262,7 +262,7 @@ All Rust calls run off the main actor. Errors surface as text near the control t
 | First read | Read the snapshot at launch. If it takes longer than 300 ms, show the layout with empty columns and no spinner |
 | Read failure | Board: replace the content with “Couldn’t read Kanban logs”, the error message, and **Try again**. Popover: the same as one row |
 | Skipped log lines | Sidebar footer note from §4.1. The board still renders |
-| No tasks | Board columns show “No tasks yet. Create one with ⌘N or `kan new`.” centered across the column area |
+| No tasks | Hide the Needs you section. Keep the five column headers dimmed: glyphs at 50% opacity, names in `inkTertiary`, and counts (0) in `inkTertiary` as usual. Use colors rather than opacity for the text, so it stays at or above `inkTertiary` (§8). Below them, fill the remaining height and center one block, about 48 pt padding above and 96 pt below, with about 14 pt between groups: a 36 pt rounded tile (9 pt radius, `#17181B`, white 8% inner hairline) holding the board mark as an `inkTertiary` outline drawn inside each bar so the bars stay apart, hidden from VoiceOver; the header “No tasks yet” (14 pt semibold, `ink`); “Create a task for the work you hand to an agent. Its sessions, branch, and questions show up here.” (13 pt, `inkSecondary`, at most 380 pt wide); one row with a secondary **New Task** button (⌘N hint, same action as the toolbar’s), “or run” in `inkTertiary`, and the selectable chip `kan new "Fix the login redirect"` (SF Mono 12, card fill, hairline); and “Agent sessions that start without a task appear under Unassigned in the sidebar.” (12 pt, `inkTertiary`, at most 380 pt wide). The block does not scroll vertically; the 960 × 600 minimum leaves room for it. While the first read loads, show neither the block nor the Needs you text |
 | Pending action | Disable the control. Show a spinner only after 300 ms |
 
 ## 8. Accessibility

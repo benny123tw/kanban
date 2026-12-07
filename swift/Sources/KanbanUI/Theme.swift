@@ -16,6 +16,8 @@ public enum Theme {
   public static let cardBorderStrong = Color.white.opacity(0.13)
   public static let cardBorderSelected = Color.white.opacity(0.20)
   public static let field = Color.white.opacity(0.04)
+  public static let tile = Color(hex: 0x17181B)
+  public static let tileBorder = Color.white.opacity(0.08)
   /// The task detail's properties column.
   public static let properties = Color(hex: 0x0D0E10)
 
@@ -62,6 +64,9 @@ public enum Theme {
     public static let popoverPadding: CGFloat = 6
     public static let popoverRowRadius: CGFloat = 10
     public static let avatarSize: CGFloat = 18
+    public static let emptyTileSize: CGFloat = 36
+    public static let emptyTileRadius: CGFloat = 9
+    public static let emptyTextMaxWidth: CGFloat = 380
     /// 980 pt including the 48 pt side padding.
     public static let detailMainMaxWidth: CGFloat = 884
     public static let detailPropertiesWidth: CGFloat = 300
@@ -73,11 +78,14 @@ public enum Theme {
     public static let detailTitle = SwiftUI.Font.system(size: 22, weight: .semibold)
     public static let title = SwiftUI.Font.system(size: 13, weight: .medium)
     public static let heading = SwiftUI.Font.system(size: 13, weight: .semibold)
+    public static let emptyTitle = SwiftUI.Font.system(size: 14, weight: .semibold)
+    public static let emptyBody = SwiftUI.Font.system(size: 13)
     public static let body = SwiftUI.Font.system(size: 12.5)
     public static let meta = SwiftUI.Font.system(size: 12)
     public static let small = SwiftUI.Font.system(size: 11.5)
     public static let keycap = SwiftUI.Font.system(size: 11)
     public static let mono = SwiftUI.Font.system(size: 11, design: .monospaced)
+    public static let command = SwiftUI.Font.system(size: 12, design: .monospaced)
     public static let monoSmall = SwiftUI.Font.system(size: 10.5, design: .monospaced)
   }
 

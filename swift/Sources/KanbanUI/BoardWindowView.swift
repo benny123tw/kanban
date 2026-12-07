@@ -324,16 +324,33 @@ private struct BoardContentView: View {
   @State private var width: CGFloat = 0
 
   var body: some View {
-    ScrollView(.vertical) {
-      VStack(alignment: .leading, spacing: 0) {
-        attention
-          .padding(.horizontal, 8)
-          .padding(.top, 8)
-          .padding(.bottom, 4)
-        columns
+    Group {
+      if isEmpty {
+        emptyBoard
+      } else {
+        ScrollView(.vertical) {
+          VStack(alignment: .leading, spacing: 0) {
+            attention
+              .padding(.horizontal, 8)
+              .padding(.top, 8)
+              .padding(.bottom, 4)
+            columnScroller
+          }
+        }
       }
     }
     .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
+  }
+
+  private var isEmpty: Bool { !loading && projection.taskCount == 0 }
+
+  // No vertical scroller: the block centers in the remaining height, and the 960 × 600 window minimum leaves room for it.
+  private var emptyBoard: some View {
+    VStack(spacing: 0) {
+      columnScroller
+      EmptyBoardBlock { model.newTaskRequested = true }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
   }
 
   private var attention: some View {
@@ -358,19 +375,6 @@ private struct BoardContentView: View {
     return max(Theme.Metric.columnMinWidth, (available / count).rounded(.down))
   }
 
-  private var columns: some View {
-    VStack(spacing: 0) {
-      columnScroller
-      if !loading && projection.taskCount == 0 {
-        Text("No tasks yet. Create one with ⌘N or `kan new`.")
-          .font(Theme.Font.body)
-          .foregroundStyle(Theme.inkTertiary)
-          .frame(maxWidth: .infinity)
-          .padding(.top, 28)
-      }
-    }
-  }
-
   private var columnScroller: some View {
     ScrollView(.horizontal) {
       HStack(alignment: .top, spacing: Theme.Metric.columnGap) {
@@ -381,6 +385,7 @@ private struct BoardContentView: View {
             overflow: column == .done ? projection.doneOverflow : 0,
             now: model.nowMs,
             showEmpty: !loading && projection.taskCount > 0,
+            dimmed: isEmpty,
             selectedTaskID: model.selectedTaskID
           ) { id in Task { await model.open(id) } }
           .frame(width: columnWidth, alignment: .topLeading)
@@ -388,9 +393,80 @@ private struct BoardContentView: View {
       }
       .padding(.horizontal, 16)
       .padding(.top, 12)
-      .padding(.bottom, 20)
+      .padding(.bottom, isEmpty ? 0 : 20)
     }
     .scrollBounceBehavior(.basedOnSize, axes: .horizontal)
+  }
+}
+
+private struct EmptyBoardBlock: View {
+  let newTask: () -> Void
+
+  var body: some View {
+    VStack(spacing: 14) {
+      BoardMarkTile()
+      VStack(spacing: 6) {
+        Text("No tasks yet")
+          .font(Theme.Font.emptyTitle)
+          .foregroundStyle(Theme.ink)
+          .accessibilityAddTraits(.isHeader)
+        Text("Create a task for the work you hand to an agent. Its sessions, branch, and questions show up here.")
+          .font(Theme.Font.emptyBody)
+          .foregroundStyle(Theme.inkSecondary)
+          .lineSpacing(3)
+      }
+      .frame(maxWidth: Theme.Metric.emptyTextMaxWidth)
+      HStack(spacing: 10) {
+        Button(action: newTask) {
+          ShortcutLabel(title: "New Task", keys: "⌘N")
+        }
+        .buttonStyle(KanbanButtonStyle(kind: .secondary))
+        Text("or run")
+          .font(Theme.Font.meta)
+          .foregroundStyle(Theme.inkTertiary)
+        Text(#"kan new "Fix the login redirect""#)
+          .font(Theme.Font.command)
+          .foregroundStyle(Theme.inkBody)
+          .textSelection(.enabled)
+          .padding(.horizontal, 10)
+          .frame(height: Theme.Metric.buttonHeight)
+          .background(RoundedRectangle(cornerRadius: Theme.Metric.rowRadius).fill(Theme.card))
+          .overlay(RoundedRectangle(cornerRadius: Theme.Metric.rowRadius).strokeBorder(Theme.cardBorder))
+      }
+      Text("Agent sessions that start without a task appear under Unassigned in the sidebar.")
+        .font(Theme.Font.meta)
+        .foregroundStyle(Theme.inkTertiary)
+        .lineSpacing(3)
+        .frame(maxWidth: Theme.Metric.emptyTextMaxWidth)
+        .padding(.top, 6)
+    }
+    .multilineTextAlignment(.center)
+    .fixedSize(horizontal: false, vertical: true)
+    .padding(.horizontal, 24)
+    .padding(.top, 48)
+    .padding(.bottom, 96)
+  }
+}
+
+private struct BoardMarkTile: View {
+  private let scale: CGFloat = 16.0 / 12.0
+
+  var body: some View {
+    RoundedRectangle(cornerRadius: Theme.Metric.emptyTileRadius)
+      .fill(Theme.tile)
+      .overlay(RoundedRectangle(cornerRadius: Theme.Metric.emptyTileRadius).strokeBorder(Theme.tileBorder))
+      .overlay {
+        HStack(alignment: .top, spacing: 1.1 * scale) {
+          ForEach([9.0, 6.0, 3.5], id: \.self) { height in
+            RoundedRectangle(cornerRadius: scale)
+              .strokeBorder(Theme.inkTertiary, lineWidth: 1)
+              .frame(width: 2.6 * scale, height: height * scale)
+          }
+        }
+        .frame(height: 9 * scale, alignment: .top)
+      }
+      .frame(width: Theme.Metric.emptyTileSize, height: Theme.Metric.emptyTileSize)
+      .accessibilityHidden(true)
   }
 }
 
@@ -400,6 +476,7 @@ private struct ColumnView: View {
   let overflow: Int
   let now: UInt64
   let showEmpty: Bool
+  let dimmed: Bool
   let selectedTaskID: String?
   let select: (String) -> Void
 
@@ -407,7 +484,10 @@ private struct ColumnView: View {
     VStack(alignment: .leading, spacing: Theme.Metric.cardStackGap) {
       HStack(spacing: 9) {
         StatusGlyph(column.status)
+          .opacity(dimmed ? 0.5 : 1)
+        // Dim text with inkTertiary, not opacity: opacity would take the counts below the contrast floor.
         Text(column.title).font(Theme.Font.title)
+          .foregroundStyle(dimmed ? Theme.inkTertiary : Theme.ink)
         Text("\(cards.count + overflow)").font(Theme.Font.meta).monospacedDigit().foregroundStyle(Theme.inkTertiary)
       }
       .padding(.horizontal, 4)

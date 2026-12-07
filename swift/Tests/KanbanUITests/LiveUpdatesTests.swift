@@ -322,7 +322,7 @@ func aPullReadThatFinishesAfterLiveStartsIsDiscarded() async throws {
   let model = BoardModel(dataDirectory: directory.path, launchError: nil, loadNow: false, readSnapshot: held.read)
 
   let pull = Task { await model.refresh() }
-  try #require(await Task.detached { held.waitForHeldRead() }.value, "the pull read never started")
+  try #require(await runBlocking { held.waitForHeldRead() }, "the pull read never started")
   await model.startLive()
   #expect(await eventually { model.projection?.taskCount == 7 })
   held.release()
@@ -342,7 +342,7 @@ func aLiveDetailReadForAnOlderRevisionIsDiscarded() async throws {
 
   held.hold("KAN-5")
   let opening = Task { await model.open("KAN-5") }
-  try #require(await Task.detached { held.waitForHeldRead() }.value, "the detail read never started")
+  try #require(await runBlocking { held.waitForHeldRead() }, "the detail read never started")
   try append(blockLine("KAN-5"), to: directory.appendingPathComponent("tasks.jsonl"))
   #expect(await eventually { model.detail?.task.status == .blocked })
   held.release()
@@ -362,7 +362,7 @@ func aLiveDetailReadThatFinishesAfterStopIsDiscarded() async throws {
 
   held.hold("KAN-5")
   let opening = Task { await model.open("KAN-5") }
-  try #require(await Task.detached { held.waitForHeldRead() }.value, "the detail read never started")
+  try #require(await runBlocking { held.waitForHeldRead() }, "the detail read never started")
   await model.stopLive()
   held.release()
   await opening.value
@@ -385,7 +385,7 @@ func reopeningATaskWhileAnotherDetailLoadsReadsItAgain() async throws {
 
   held.hold("KAN-6")
   let other = Task { await model.open("KAN-6") }
-  try #require(await Task.detached { held.waitForHeldRead() }.value, "the detail read never started")
+  try #require(await runBlocking { held.waitForHeldRead() }, "the detail read never started")
   await model.open("KAN-5")
   #expect(model.openTaskID == "KAN-5")
   #expect(model.detail?.task.id == "KAN-5")
