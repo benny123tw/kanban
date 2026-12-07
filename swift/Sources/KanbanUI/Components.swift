@@ -52,6 +52,56 @@ struct BoardGlyph: View {
   }
 }
 
+/// The app's three-bar mark, on a 12-unit grid scaled to `size`.
+struct BoardMark: View {
+  enum Style {
+    case filled(Color)
+    case outlined(Color)
+  }
+
+  private static let barHeights: [CGFloat] = [9, 6, 3.5]
+
+  let size: CGFloat
+  let style: Style
+
+  var body: some View {
+    let unit = size / 12
+    HStack(alignment: .top, spacing: 1.1 * unit) {
+      ForEach(Self.barHeights, id: \.self) { height in
+        bar(unit: unit).frame(width: 2.6 * unit, height: height * unit)
+      }
+    }
+    .frame(height: 9 * unit, alignment: .top)
+    .accessibilityHidden(true)
+  }
+
+  // An inner stroke keeps the 1.1-unit gaps open; a centered stroke would close them.
+  @ViewBuilder private func bar(unit: CGFloat) -> some View {
+    let shape = RoundedRectangle(cornerRadius: unit)
+    switch style {
+    case .filled(let color): shape.fill(color)
+    case .outlined(let color): shape.strokeBorder(color, lineWidth: 1)
+    }
+  }
+}
+
+struct BoardMarkTile: View {
+  let size: CGFloat
+  let radius: CGFloat
+  let fill: Color
+  let markSize: CGFloat
+  let style: BoardMark.Style
+
+  var body: some View {
+    RoundedRectangle(cornerRadius: radius)
+      .fill(fill)
+      .overlay(RoundedRectangle(cornerRadius: radius).strokeBorder(Theme.tileBorder))
+      .overlay { BoardMark(size: markSize, style: style) }
+      .frame(width: size, height: size)
+      .accessibilityHidden(true)
+  }
+}
+
 struct Keycap: View {
   let text: String
   var onLight = false
