@@ -17,6 +17,7 @@ public enum Theme {
   public static let cardBorderSelected = Color.white.opacity(0.20)
   public static let field = Color.white.opacity(0.04)
   public static let tile = Color(hex: 0x17181B)
+  public static let markTile = Color(hex: 0x1F2024)
   public static let tileBorder = Color.white.opacity(0.08)
   /// The task detail's properties column.
   public static let properties = Color(hex: 0x0D0E10)

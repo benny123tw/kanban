@@ -76,7 +76,8 @@ private struct SidebarView: View {
       // Clear the window controls where BoardWindowView ignores the top safe area.
       Color.clear.frame(height: 30)
       HStack(spacing: 8) {
-        AppMark()
+        BoardMarkTile(
+          size: 20, radius: 5, fill: Theme.markTile, markSize: 12, style: .filled(Theme.avatarInk))
         Text("Kanban").font(Theme.Font.heading)
       }
       .padding(.horizontal, 6)
@@ -133,24 +134,6 @@ private struct SidebarView: View {
     .padding(.bottom, 12)
     .frame(maxHeight: .infinity, alignment: .top)
     .background(Theme.sidebar)
-  }
-}
-
-private struct AppMark: View {
-  var body: some View {
-    RoundedRectangle(cornerRadius: 5)
-      .fill(Color(hex: 0x1F2024))
-      .overlay(RoundedRectangle(cornerRadius: 5).strokeBorder(Color.white.opacity(0.08)))
-      .overlay {
-        HStack(alignment: .top, spacing: 1.1) {
-          ForEach([9.0, 6.0, 3.5], id: \.self) { height in
-            RoundedRectangle(cornerRadius: 1).fill(Theme.avatarInk).frame(width: 2.6, height: height)
-          }
-        }
-        .frame(height: 9, alignment: .top)
-      }
-      .frame(width: 20, height: 20)
-      .accessibilityHidden(true)
   }
 }
 
@@ -404,7 +387,9 @@ private struct EmptyBoardBlock: View {
 
   var body: some View {
     VStack(spacing: 14) {
-      BoardMarkTile()
+      BoardMarkTile(
+        size: Theme.Metric.emptyTileSize, radius: Theme.Metric.emptyTileRadius, fill: Theme.tile,
+        markSize: 16, style: .outlined(Theme.inkTertiary))
       VStack(spacing: 6) {
         Text("No tasks yet")
           .font(Theme.Font.emptyTitle)
@@ -445,28 +430,6 @@ private struct EmptyBoardBlock: View {
     .padding(.horizontal, 24)
     .padding(.top, 48)
     .padding(.bottom, 96)
-  }
-}
-
-private struct BoardMarkTile: View {
-  private let scale: CGFloat = 16.0 / 12.0
-
-  var body: some View {
-    RoundedRectangle(cornerRadius: Theme.Metric.emptyTileRadius)
-      .fill(Theme.tile)
-      .overlay(RoundedRectangle(cornerRadius: Theme.Metric.emptyTileRadius).strokeBorder(Theme.tileBorder))
-      .overlay {
-        HStack(alignment: .top, spacing: 1.1 * scale) {
-          ForEach([9.0, 6.0, 3.5], id: \.self) { height in
-            RoundedRectangle(cornerRadius: scale)
-              .strokeBorder(Theme.inkTertiary, lineWidth: 1)
-              .frame(width: 2.6 * scale, height: height * scale)
-          }
-        }
-        .frame(height: 9 * scale, alignment: .top)
-      }
-      .frame(width: Theme.Metric.emptyTileSize, height: Theme.Metric.emptyTileSize)
-      .accessibilityHidden(true)
   }
 }
 
