@@ -3,6 +3,9 @@ import SwiftUI
 public struct BoardWindowView: View {
   @Bindable var model: BoardModel
   @FocusState private var keysFocused: Bool
+  /// The running swipe's amount: positive reveals the previous page, negative the next.
+  @State private var swipe: CGFloat?
+  @State private var pageWidth: CGFloat = 0
 
   public init(model: BoardModel) { self.model = model }
 
@@ -54,16 +57,119 @@ public struct BoardWindowView: View {
     case .failed(let message):
       FailureView(message: message) { Task { await model.refresh() } }
     case .loading, .ready:
-      let projection = model.projection ?? .empty(now: 0)
-      switch model.section {
-      case .board where model.openTaskID != nil:
-        TaskDetailView(model: model)
-      case .board:
-        BoardContentView(model: model, projection: projection, loading: model.projection == nil)
-      case .needsYou:
-        NeedsYouListView(model: model, projection: projection)
-      }
+      pages
     }
+  }
+
+  /// The current page, and while a swipe runs, the page it reveals. Going back slides the current
+  /// page off to the right over the previous one; going forward slides the next page in over it.
+  private var pages: some View {
+    let amount = swipe ?? 0
+    let revealed = amount > 0 ? model.backHistory.last : amount < 0 ? model.forwardHistory.last : nil
+    let progress = min(abs(amount), 1)
+    let parallax = Theme.Motion.swipeParallax * pageWidth
+    let currentOffset = amount < 0 && revealed != nil ? -parallax * progress : amount * pageWidth
+    let revealedOffset = amount > 0 ? -parallax * (1 - progress) : pageWidth * (1 - progress)
+    return ZStack(alignment: .topLeading) {
+      if let revealed {
+        PageView(model: model, page: revealed.page, revealing: revealed)
+          .equatable()
+          .overlay { if amount > 0 { Theme.swipeShade.opacity(1 - progress) } }
+          .overlay(alignment: .leading) { if amount < 0 { SwipeEdgeShadow() } }
+          .offset(x: revealedOffset)
+          .allowsHitTesting(false)
+          .accessibilityHidden(true)
+          .zIndex(amount > 0 ? 0 : 2)
+      }
+      PageView(model: model, page: model.page, revealing: nil)
+        .equatable()
+        .id(model.page)
+        .overlay { if amount < 0, revealed != nil { Theme.swipeShade.opacity(progress) } }
+        .overlay(alignment: .leading) { if amount > 0 { SwipeEdgeShadow() } }
+        .offset(x: currentOffset)
+        .allowsHitTesting(swipe == nil)
+        .zIndex(1)
+    }
+    .clipped()
+    .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { pageWidth = $0 }
+    .background(
+      PageSwipeReader(
+        isEnabled: model.page != .board || !BoardContentView.columnsOverflow(in: pageWidth),
+        canGoBack: model.canGoBack, canGoForward: model.canGoForward, update: swiped))
+  }
+
+  /// A finished swipe swaps the pages without animation: the revealed page is already in place.
+  private func swiped(_ update: PageSwipeUpdate) {
+    switch update {
+    case .progress(let amount):
+      swipe = amount
+    case .finished(let committed):
+      var transaction = Transaction()
+      transaction.disablesAnimations = true
+      withTransaction(transaction) {
+        go(committed)
+        swipe = nil
+      }
+    case .discrete(let direction):
+      go(direction)
+    }
+  }
+
+  private func go(_ direction: SwipeDirection?) {
+    switch direction {
+    case .back: model.goBack()
+    case .forward: model.goForward()
+    case nil: break
+    }
+  }
+}
+
+/// One page of the content area. It reads the model itself and compares equal while it shows the
+/// same page, so the many updates of a running swipe move it without rebuilding its contents.
+private struct PageView: View, @MainActor Equatable {
+  let model: BoardModel
+  let page: Page
+  /// The history entry the page is drawn from while a swipe reveals it.
+  let revealing: HistoryEntry?
+
+  static func == (lhs: PageView, rhs: PageView) -> Bool {
+    lhs.model === rhs.model && lhs.page == rhs.page && (lhs.revealing == nil) == (rhs.revealing == nil)
+  }
+
+  /// Each page paints its own background, so a swipe moves a whole page rather than its content.
+  var body: some View {
+    content
+      .frame(maxWidth: .infinity, maxHeight: .infinity)
+      .background(Theme.window)
+  }
+
+  @ViewBuilder private var content: some View {
+    let projection = model.projection ?? .empty(now: 0)
+    let scroll = revealing.map(PageScroll.revealed) ?? .current(model)
+    switch page {
+    case .board:
+      BoardContentView(
+        model: model, projection: projection, loading: model.projection == nil,
+        selectedTaskID: revealing.map(\.selectedTaskID) ?? model.selectedTaskID, scroll: scroll)
+    case .needsYou:
+      NeedsYouListView(model: model, projection: projection, scroll: scroll)
+    case .task(let taskID):
+      TaskDetailView(
+        taskID: taskID, detail: revealing.map(\.detail) ?? model.detail,
+        error: revealing == nil ? model.detailError : nil, now: model.nowMs, scroll: scroll
+      ) { Task { await model.refresh() } }
+    }
+  }
+}
+
+/// A gradient just outside the leading edge of the page a swipe moves, cheaper than a shadow of
+/// the whole page.
+private struct SwipeEdgeShadow: View {
+  var body: some View {
+    LinearGradient(colors: [.clear, Theme.swipeShadow], startPoint: .leading, endPoint: .trailing)
+      .frame(width: Theme.Metric.swipeShadowWidth)
+      .offset(x: -Theme.Metric.swipeShadowWidth)
+      .allowsHitTesting(false)
   }
 }
 
@@ -241,7 +347,7 @@ private struct DetailKeyHints: View {
   var body: some View {
     HStack(spacing: 6) {
       Keycap(text: "esc")
-      Text("back")
+      Text("board")
       Keycap(text: "J").padding(.leading, 8)
       Keycap(text: "K")
       Text("next task")
@@ -304,7 +410,15 @@ private struct BoardContentView: View {
   @Bindable var model: BoardModel
   let projection: BoardProjection
   let loading: Bool
+  let selectedTaskID: String?
+  let scroll: PageScroll
   @State private var width: CGFloat = 0
+
+  /// When the columns are wider than the page, horizontal scrolls move them instead of swiping.
+  static func columnsOverflow(in width: CGFloat) -> Bool {
+    let count = CGFloat(BoardColumn.allCases.count)
+    return (width - 32 - Theme.Metric.columnGap * (count - 1)) / count < Theme.Metric.columnMinWidth
+  }
 
   var body: some View {
     Group {
@@ -320,6 +434,7 @@ private struct BoardContentView: View {
             columnScroller
           }
         }
+        .remembersScroll(.board, in: scroll)
       }
     }
     .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
@@ -369,7 +484,7 @@ private struct BoardContentView: View {
             now: model.nowMs,
             showEmpty: !loading && projection.taskCount > 0,
             dimmed: isEmpty,
-            selectedTaskID: model.selectedTaskID
+            selectedTaskID: selectedTaskID
           ) { id in Task { await model.open(id) } }
           .frame(width: columnWidth, alignment: .topLeading)
         }
@@ -379,6 +494,7 @@ private struct BoardContentView: View {
       .padding(.bottom, isEmpty ? 0 : 20)
     }
     .scrollBounceBehavior(.basedOnSize, axes: .horizontal)
+    .remembersScroll(.columns, in: scroll)
   }
 }
 
@@ -482,6 +598,7 @@ private struct ColumnView: View {
 private struct NeedsYouListView: View {
   @Bindable var model: BoardModel
   let projection: BoardProjection
+  let scroll: PageScroll
 
   var body: some View {
     ScrollView(.vertical) {
@@ -507,6 +624,7 @@ private struct NeedsYouListView: View {
       .padding(.horizontal, 8)
       .padding(.vertical, 8)
     }
+    .remembersScroll(.needsYou, in: scroll)
   }
 
   @ViewBuilder

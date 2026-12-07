@@ -34,9 +34,12 @@ public final class BoardModel {
   public private(set) var issue: String?
   public let dataDirectory: String
 
-  public var section: BoardSection = .board {
-    didSet { if section != oldValue { navigation += 1 } }
+  /// Setting it is a navigation the user can go back from.
+  public var section: BoardSection {
+    get { shownSection }
+    set { navigate { shownSection = newValue } }
   }
+  private var shownSection: BoardSection = .board
   public var selectedTaskID: String?
   public var unassignedExpanded = false
   public var newTaskRequested = false
@@ -45,6 +48,15 @@ public final class BoardModel {
   public private(set) var openTaskID: String?
   public private(set) var detail: TaskDetail?
   public private(set) var detailError: String?
+
+  public private(set) var backHistory: [HistoryEntry] = []
+  public private(set) var forwardHistory: [HistoryEntry] = []
+  public var canGoBack: Bool { !backHistory.isEmpty }
+  public var canGoForward: Bool { !forwardHistory.isEmpty }
+  public var page: Page { entry().page }
+  /// Offsets of the scroll views on screen. Views write it as they scroll and read it only when
+  /// they appear, so it is not observed.
+  @ObservationIgnored public var scroll: [ScrollKey: CGPoint] = [:]
 
   /// Rust publishes only when the board changes, so relative times need a local clock while live.
   private var clockMs: UInt64 = 0
@@ -87,6 +99,7 @@ public final class BoardModel {
     case live(LiveSession)
   }
 
+  private static let historyLimit = 50
   private static let workerStopped = "worker_stopped"
   private static let clockTick: Duration = .seconds(10)
 
@@ -508,35 +521,97 @@ public final class BoardModel {
   }
 
   public func select(_ taskID: String) {
-    selectedTaskID = taskID
-    section = .board
+    navigate {
+      selectedTaskID = taskID
+      shownSection = .board
+    }
   }
 
   public func open(_ taskID: String) async {
-    select(taskID)
-    if openTaskID != taskID {
-      navigation += 1
-      openTaskID = taskID
-      if detail?.task.id != taskID { detail = nil }
-      detailError = nil
-      loadedDetail = nil
+    navigate {
+      selectedTaskID = taskID
+      shownSection = .board
+      show(taskID, cached: nil)
     }
-    if isLive {
-      // The board and the detail come from the same revision, so they cannot disagree.
-      await ensureLiveDetail()
-      return
-    }
-    if await loadDetail() { await refresh() }
+    await loadOpenDetail()
   }
 
   public func closeDetail() {
+    navigate { hideDetail() }
+  }
+
+  /// Shows the previous page at once, as a swipe that just finished expects, and returns the
+  /// load of its detail.
+  @discardableResult
+  public func goBack() -> Task<Void, Never>? {
+    guard let target = backHistory.popLast() else { return nil }
+    forwardHistory.append(entry())
+    return restore(target)
+  }
+
+  @discardableResult
+  public func goForward() -> Task<Void, Never>? {
+    guard let target = forwardHistory.popLast() else { return nil }
+    backHistory.append(entry())
+    return restore(target)
+  }
+
+  private func entry() -> HistoryEntry {
+    HistoryEntry(
+      section: shownSection, openTaskID: openTaskID, selectedTaskID: selectedTaskID,
+      detail: detail?.task.id == openTaskID ? detail : nil, scroll: scroll)
+  }
+
+  /// Records the page `change` leaves, when it leaves one. Every page change also invalidates a
+  /// J or K press that is waiting for a board read.
+  private func navigate(_ change: () -> Void) {
+    let left = entry()
+    change()
+    guard left.page != page else { return }
     navigation += 1
+    backHistory.append(left)
+    if backHistory.count > Self.historyLimit { backHistory.removeFirst() }
+    forwardHistory.removeAll()
+    scroll = scroll.filter { !$0.key.belongsToTask }
+  }
+
+  private func restore(_ target: HistoryEntry) -> Task<Void, Never>? {
+    navigation += 1
+    shownSection = target.section
+    selectedTaskID = target.selectedTaskID
+    scroll = target.scroll
+    guard let taskID = target.openTaskID else {
+      hideDetail()
+      return nil
+    }
+    show(taskID, cached: target.detail)
+    return Task { await loadOpenDetail() }
+  }
+
+  private func show(_ taskID: String, cached: TaskDetail?) {
+    guard openTaskID != taskID else { return }
+    openTaskID = taskID
+    if detail?.task.id != taskID { detail = cached?.task.id == taskID ? cached : nil }
+    detailError = nil
+    loadedDetail = nil
+  }
+
+  private func hideDetail() {
     detailGeneration += 1
     openTaskID = nil
     detail = nil
     detailError = nil
     loadedDetail = nil
     liveDetailLoad = nil
+  }
+
+  private func loadOpenDetail() async {
+    if isLive {
+      // The board and the detail come from the same revision, so they cannot disagree.
+      await ensureLiveDetail()
+      return
+    }
+    if await loadDetail() { await refresh() }
   }
 
   /// A key press that waits for a refresh applies only to the same detail and page.
@@ -561,7 +636,17 @@ public final class BoardModel {
     guard let index = cards.firstIndex(where: { $0.id == openTaskID }),
       cards.indices.contains(index + offset)
     else { return }
-    await open(cards[index + offset].id)
+    await moveDetail(to: cards[index + offset].id)
+  }
+
+  /// J and K move within one visit to the detail, so they replace the open task instead of adding
+  /// a page, and leave the forward pages alone.
+  private func moveDetail(to taskID: String) async {
+    navigation += 1
+    selectedTaskID = taskID
+    show(taskID, cached: nil)
+    scroll = scroll.filter { !$0.key.belongsToTask }
+    await loadOpenDetail()
   }
 
   /// Returns true when the detail puts the task in a different column than the board shows, that

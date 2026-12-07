@@ -1,0 +1,154 @@
+import CoreGraphics
+import Foundation
+import KanbanBindings
+import Testing
+
+@testable import KanbanUI
+
+@MainActor
+private func makeModel() async throws -> (BoardModel, URL) {
+  let directory = try LiveFixture.makeDirectory()
+  let model = BoardModel(
+    dataDirectory: directory.path, launchError: nil, loadNow: false, readSnapshot: { try $0.snapshot() })
+  await model.refresh()
+  return (model, directory)
+}
+
+@MainActor
+private func waitingColumn(_ model: BoardModel) throws -> [String] {
+  let waiting = try #require(model.projection?.cards(in: .waiting).map(\.id))
+  try #require(waiting.count == 3)
+  return waiting
+}
+
+@MainActor
+@Test func jAndKStayInOneVisitSoOneBackReturnsToTheBoard() async throws {
+  let (model, directory) = try await makeModel()
+  defer { try? FileManager.default.removeItem(at: directory) }
+  let waiting = try waitingColumn(model)
+
+  await model.open(waiting[0])
+  await model.openNeighbor(1)
+  await model.openNeighbor(1)
+  await model.openNeighbor(-1)
+  #expect(model.page == .task(waiting[1]))
+  #expect(model.selectedTaskID == waiting[1])
+  #expect(model.backHistory.map(\.page) == [.board])
+
+  await model.goBack()?.value
+  #expect(model.page == .board)
+  #expect(model.selectedTaskID == nil)
+
+  let load = model.goForward()
+  #expect(model.page == .task(waiting[1]), "forward returns to the task the visit ended on")
+  #expect(model.detail?.task.id == waiting[1], "the detail left behind shows before it loads again")
+  await load?.value
+  #expect(model.detail?.task.id == waiting[1])
+}
+
+@MainActor
+@Test func jAndKKeepTheForwardPages() async throws {
+  let (model, directory) = try await makeModel()
+  defer { try? FileManager.default.removeItem(at: directory) }
+  let waiting = try waitingColumn(model)
+
+  await model.open(waiting[0])
+  model.section = .needsYou
+  await model.goBack()?.value
+  #expect(model.page == .task(waiting[0]))
+
+  await model.openNeighbor(1)
+  #expect(model.forwardHistory.map(\.page) == [.needsYou])
+}
+
+@MainActor
+@Test func escapeGoesStraightToTheBoardAndBackReturnsToTheLastTask() async throws {
+  let (model, directory) = try await makeModel()
+  defer { try? FileManager.default.removeItem(at: directory) }
+  let waiting = try waitingColumn(model)
+
+  await model.open(waiting[0])
+  await model.openNeighbor(1)
+  model.closeDetail()
+  #expect(model.page == .board)
+  #expect(model.selectedTaskID == waiting[1])
+
+  await model.goBack()?.value
+  #expect(model.page == .task(waiting[1]))
+  #expect(model.detail?.task.id == waiting[1])
+}
+
+@MainActor
+@Test func aNewPageAfterGoingBackDropsTheForwardPages() async throws {
+  let (model, directory) = try await makeModel()
+  defer { try? FileManager.default.removeItem(at: directory) }
+
+  await model.open("KAN-5")
+  await model.goBack()?.value
+  #expect(model.canGoForward)
+
+  model.section = .needsYou
+  #expect(!model.canGoForward)
+  await model.goBack()?.value
+  #expect(model.page == .board)
+}
+
+@MainActor
+@Test func backFromATaskOpenedInNeedsYouReturnsToNeedsYou() async throws {
+  let (model, directory) = try await makeModel()
+  defer { try? FileManager.default.removeItem(at: directory) }
+
+  model.section = .needsYou
+  await model.open("KAN-5")
+  #expect(model.page == .task("KAN-5"))
+
+  await model.goBack()?.value
+  #expect(model.page == .needsYou)
+  #expect(model.section == .needsYou)
+}
+
+@MainActor
+@Test func eachPageGetsBackTheScrollOffsetsItWasLeftWith() async throws {
+  let (model, directory) = try await makeModel()
+  defer { try? FileManager.default.removeItem(at: directory) }
+  let waiting = try waitingColumn(model)
+  model.scroll[.board] = CGPoint(x: 0, y: 120)
+
+  await model.open(waiting[0])
+  #expect(model.scroll[.detailMain] == nil)
+  model.scroll[.detailMain] = CGPoint(x: 0, y: 300)
+
+  model.section = .needsYou
+  await model.goBack()?.value
+  #expect(model.scroll[.detailMain] == CGPoint(x: 0, y: 300))
+
+  await model.openNeighbor(1)
+  #expect(model.scroll[.detailMain] == nil, "J starts the next task at the top")
+  #expect(model.scroll[.board] == CGPoint(x: 0, y: 120))
+
+  model.closeDetail()
+  #expect(model.scroll[.board] == CGPoint(x: 0, y: 120), "Escape keeps the board where it was")
+}
+
+@MainActor
+@Test func reopeningTheShownPageAddsNoHistory() async throws {
+  let (model, directory) = try await makeModel()
+  defer { try? FileManager.default.removeItem(at: directory) }
+
+  model.section = .board
+  await model.open("KAN-5")
+  await model.open("KAN-5")
+  #expect(model.backHistory.map(\.page) == [.board])
+}
+
+@MainActor
+@Test func historyKeepsOnlyTheNewestPages() async throws {
+  let (model, directory) = try await makeModel()
+  defer { try? FileManager.default.removeItem(at: directory) }
+
+  for _ in 0..<40 {
+    model.section = .needsYou
+    model.section = .board
+  }
+  #expect(model.backHistory.count == 50)
+}

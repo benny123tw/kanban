@@ -50,6 +50,16 @@ private struct KanbanApp: App {
     .defaultLaunchBehavior(.suppressed)
     .defaultSize(Theme.Metric.windowDefault)
     .windowStyle(.hiddenTitleBar)
+    .commands {
+      CommandMenu("Go") {
+        Button("Back") { model.goBack() }
+          .keyboardShortcut("[", modifiers: .command)
+          .disabled(!model.canGoBack || model.newTaskRequested)
+        Button("Forward") { model.goForward() }
+          .keyboardShortcut("]", modifiers: .command)
+          .disabled(!model.canGoForward || model.newTaskRequested)
+      }
+    }
   }
 
   private static func makeModel() -> BoardModel {
