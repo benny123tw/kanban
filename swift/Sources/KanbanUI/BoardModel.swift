@@ -55,6 +55,7 @@ public final class BoardModel {
   @ObservationIgnored private let readSnapshot: @Sendable (Board) throws -> BoardSnapshot
   @ObservationIgnored private let readDetail: @Sendable (Board, String) throws -> TaskDetail
   @ObservationIgnored private let readLiveDetail: @Sendable (Board, String, UInt64) throws -> TaskDetail
+  @ObservationIgnored private let stopBoard: @Sendable (Board) -> Void
   /// Bumped per detail load, so a slower load for an earlier selection is discarded.
   @ObservationIgnored private var detailGeneration = 0
   /// Reads asked for, and the newest request the last applied snapshot started after.
@@ -109,12 +110,14 @@ public final class BoardModel {
     readDetail: @escaping @Sendable (Board, String) throws -> TaskDetail = { try $0.taskDetail(taskId: $1) },
     readLiveDetail: @escaping @Sendable (Board, String, UInt64) throws -> TaskDetail = {
       try $0.taskDetailAt(taskId: $1, revision: $2)
-    }
+    },
+    stopBoard: @escaping @Sendable (Board) -> Void = { $0.stop() }
   ) {
     explicitDirectory = dataDirectory
     self.readSnapshot = readSnapshot
     self.readDetail = readDetail
     self.readLiveDetail = readLiveDetail
+    self.stopBoard = stopBoard
     if let launchError {
       board = nil
       self.dataDirectory = dataDirectory ?? ""
@@ -400,9 +403,10 @@ public final class BoardModel {
   private func stopWorker(after session: LiveSession) -> Task<Void, Never> {
     let board = board
     let start = session.start
+    let stopBoard = stopBoard
     let stop = Task.detached {
       _ = await start.value
-      board?.stop()
+      if let board { stopBoard(board) }
     }
     nativeStop = stop
     return stop
@@ -513,6 +517,7 @@ public final class BoardModel {
       openTaskID = taskID
       if detail?.task.id != taskID { detail = nil }
       detailError = nil
+      loadedDetail = nil
     }
     if isLive {
       // The board and the detail come from the same revision, so they cannot disagree.
@@ -561,9 +566,17 @@ public final class BoardModel {
   /// is, the logs changed between the two reads and the board is behind.
   @discardableResult
   private func loadDetail() async -> Bool {
-    guard let board, let taskID = openTaskID else { return false }
+    guard let board, let taskID = openTaskID, !isLive else { return false }
     detailGeneration += 1
     let generation = detailGeneration
+    let readEpoch = epoch
+    func isCurrentRead() -> Bool {
+      epoch == readEpoch && !isLive && generation == detailGeneration && openTaskID == taskID
+    }
+    if let nativeStop {
+      await nativeStop.value
+      guard isCurrentRead() else { return false }
+    }
     let directory = explicitDirectory
     let read = readDetail
     let result = await Task.detached(priority: .userInitiated) {
@@ -574,7 +587,7 @@ public final class BoardModel {
         return try read(board, taskID)
       }
     }.value
-    guard generation == detailGeneration, openTaskID == taskID else { return false }
+    guard isCurrentRead() else { return false }
     switch result {
     case .success(let loaded):
       detail = loaded

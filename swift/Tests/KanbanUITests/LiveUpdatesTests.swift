@@ -89,6 +89,34 @@ private final class HeldLiveDetail: @unchecked Sendable {
   }
 }
 
+/// Pauses the worker stop, as a board that keeps serving its last publication while it stops, and
+/// records whether each pull detail read began after the stop finished.
+private final class HeldStop: @unchecked Sendable {
+  private let lock = NSLock()
+  private var stopped = false
+  private var reads: [(taskID: String, afterStop: Bool)] = []
+  private let started = DispatchSemaphore(value: 0)
+  private let gate = DispatchSemaphore(value: 0)
+
+  var detailReads: [(taskID: String, afterStop: Bool)] { lock.withLock { reads } }
+
+  func waitForHeldStop() -> Bool { started.wait(timeout: .now() + 10) == .success }
+
+  func release() { gate.signal() }
+
+  func stop(_ board: Board) {
+    started.signal()
+    _ = gate.wait(timeout: .now() + 10)
+    board.stop()
+    lock.withLock { stopped = true }
+  }
+
+  func readDetail(_ board: Board, _ taskID: String) throws -> TaskDetail {
+    lock.withLock { reads.append((taskID, stopped)) }
+    return try board.taskDetail(taskId: taskID)
+  }
+}
+
 @MainActor
 private func startLiveModel(liveDetail: HeldLiveDetail? = nil) async throws -> (BoardModel, URL) {
   let directory = try LiveFixture.makeDirectory()
@@ -342,6 +370,69 @@ func aLiveDetailReadThatFinishesAfterStopIsDiscarded() async throws {
   #expect(model.openTaskID == "KAN-5")
   #expect(model.detail == nil)
   #expect(model.detailError == nil)
+}
+
+@MainActor
+@Test(.timeLimit(.minutes(1)))
+func reopeningATaskWhileAnotherDetailLoadsReadsItAgain() async throws {
+  let held = HeldLiveDetail()
+  let (model, directory) = try await startLiveModel(liveDetail: held)
+  defer { try? FileManager.default.removeItem(at: directory) }
+  defer { held.release() }
+
+  await model.open("KAN-5")
+  #expect(model.detail?.task.id == "KAN-5")
+
+  held.hold("KAN-6")
+  let other = Task { await model.open("KAN-6") }
+  try #require(await Task.detached { held.waitForHeldRead() }.value, "the detail read never started")
+  await model.open("KAN-5")
+  #expect(model.openTaskID == "KAN-5")
+  #expect(model.detail?.task.id == "KAN-5")
+
+  held.release()
+  await other.value
+  #expect(model.openTaskID == "KAN-5")
+  #expect(model.detail?.task.id == "KAN-5")
+  #expect(model.detailError == nil)
+  await model.stopLive()
+}
+
+@MainActor
+@Test(.timeLimit(.minutes(1)))
+func aPullDetailWaitsForTheWorkerToStopBeforeReading() async throws {
+  let directory = try LiveFixture.makeDirectory()
+  defer { try? FileManager.default.removeItem(at: directory) }
+  let held = HeldStop()
+  defer { held.release() }
+  let model = BoardModel(
+    dataDirectory: directory.path, launchError: nil, loadNow: false, readSnapshot: { try $0.snapshot() },
+    readDetail: held.readDetail, stopBoard: held.stop)
+  await model.startLive()
+  try #require(await eventually { model.phase == .ready }, "the first live snapshot never arrived")
+  let observer = try #require(model.liveObserver)
+
+  try observer.onError(issue: BoardIssue(code: "worker_stopped", message: "Live updates stopped."))
+  try #require(await eventually { !model.isLive })
+  try #require(await Task.detached { held.waitForHeldStop() }.value, "the worker stop never started")
+  try append(
+    #"{"ts_ms":\#(wallMs()),"op":"note","task":"KAN-6","text":"Written while stopping"}"#,
+    to: directory.appendingPathComponent("tasks.jsonl"))
+
+  let preempted = Task { await model.open("KAN-5") }
+  try #require(await eventually { model.openTaskID == "KAN-5" })
+  let opening = Task { await model.open("KAN-6") }
+  try #require(await eventually { model.openTaskID == "KAN-6" })
+  held.release()
+  await preempted.value
+  await opening.value
+
+  #expect(held.detailReads.allSatisfy { $0.afterStop })
+  #expect(!held.detailReads.contains { $0.taskID == "KAN-5" })
+  #expect(model.openTaskID == "KAN-6")
+  #expect(model.detail?.task.id == "KAN-6")
+  #expect(model.detail?.resume.latestNote?.text == "Written while stopping")
+  await model.stopLive()
 }
 
 @MainActor
