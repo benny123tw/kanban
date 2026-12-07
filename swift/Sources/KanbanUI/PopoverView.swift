@@ -3,10 +3,13 @@ import SwiftUI
 
 public struct PopoverView: View {
   @Bindable var model: BoardModel
-  @Environment(\.openWindow) private var openWindow
+  let presentBoard: @MainActor () -> Void
   @State private var contentHeight: CGFloat = 0
 
-  public init(model: BoardModel) { self.model = model }
+  public init(model: BoardModel, presentBoard: @escaping @MainActor () -> Void) {
+    self.model = model
+    self.presentBoard = presentBoard
+  }
 
   public var body: some View {
     VStack(spacing: 0) {
@@ -206,8 +209,7 @@ public struct PopoverView: View {
 
   private func openBoard(selecting taskID: String?) {
     if let taskID { Task { await model.open(taskID) } }
-    openWindow(id: "board")
-    NSApp.activate()
+    presentBoard()
   }
 }
 

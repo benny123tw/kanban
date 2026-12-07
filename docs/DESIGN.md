@@ -615,7 +615,7 @@ Data availability today (🧪 in `SessionView` / `TaskView`): intent, next_step,
 - Tapping a notification opens the window and selects that task (needs `UNUserNotificationCenterDelegate`).
 - **Bundle:** use the permanent ID `io.github.benny123tw.kanban` and ad-hoc signing with `codesign -s -`. Notification behavior in the signed bundle is unverified. The earlier report of a bare executable failing or crashing also remains unverified.
 
-**Keep it resident:** set a fixed `LSUIElement = true` in `Info.plist` and activate the board window explicitly. Switching activation policy to show a Dock entry while the window is open remains an option after the M2 smoke test. [M2 menu bar, window, and notifications](m2-plan.md#menu-bar-window-and-notifications)
+**Keep it resident:** `LSUIElement = true` stays in `Info.plist`, so the process starts as an accessory app without a Dock entry. While the board window is open the app uses the regular activation policy, so the board appears in the Dock and Cmd-Tab. Closing the window returns to the accessory policy and leaves the menu bar item and the live worker running. [M2 menu bar, window, and notifications](m2-plan.md#menu-bar-window-and-notifications)
 
 ### 9.2 Build pipeline
 
