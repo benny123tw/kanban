@@ -1,7 +1,8 @@
 mod cli;
 
 use clap::{error::ErrorKind, CommandFactory, Parser};
-use cli::{Cli, Command};
+use cli::{Cli, Command, HooksCommand};
+use kanban_core::hooks::{self, Agent, HookHome, HookReport};
 use kanban_core::resolve::{resolve_session, ResolvedSession, SessionEnv};
 use kanban_core::{
     now_ms, BoardError, BoardSnapshot, ClaimTarget, CommandGitResolver, GitResolver, Kanban,
@@ -9,7 +10,7 @@ use kanban_core::{
     TimelineEntryKind,
 };
 use serde_json::json;
-use std::process::ExitCode;
+use std::{path::PathBuf, process::ExitCode};
 
 fn main() -> ExitCode {
     let cli = Cli::parse();
@@ -23,7 +24,7 @@ fn main() -> ExitCode {
     }
     let json = cli.json;
     match run(cli) {
-        Ok(()) => ExitCode::SUCCESS,
+        Ok(code) => code,
         Err(e) => {
             if json {
                 println!("{}", json!({"ok": false, "error": e.to_string()}));
@@ -71,8 +72,11 @@ impl Ctx {
     }
 }
 
-fn run(cli: Cli) -> Result<(), BoardError> {
+fn run(cli: Cli) -> Result<ExitCode, BoardError> {
     let command = cli.command.unwrap_or(Command::List { all: false });
+    if let Command::Hooks { command } = command {
+        return cmd_hooks(command, cli.json);
+    }
     let ctx = Ctx {
         board: Kanban::open_default(),
         git: CommandGitResolver::new(),
@@ -111,7 +115,129 @@ fn run(cli: Cli) -> Result<(), BoardError> {
         Command::Done => cmd_task_op(&ctx, TaskCommand::Done),
         Command::Reopen { task_id } => cmd_reopen(&ctx, ctx.task_id(task_id.as_deref())?),
         Command::Whoami => cmd_whoami(&ctx),
+        Command::Hooks { .. } => unreachable!(),
     }
+    .map(|()| ExitCode::SUCCESS)
+}
+
+fn cmd_hooks(command: HooksCommand, json: bool) -> Result<ExitCode, BoardError> {
+    let home = HookHome {
+        home: absolute_env_path("HOME").ok_or_else(|| {
+            BoardError::Invalid("HOME must be an absolute path for kan hooks".into())
+        })?,
+        claude_config_dir: absolute_env_path("CLAUDE_CONFIG_DIR"),
+        codex_home: absolute_env_path("CODEX_HOME"),
+    };
+    let timestamp = now_ms();
+    let (command, usage) = match command {
+        HooksCommand::Install { ref agents, .. } if agents.is_empty() => (
+            HooksCommand::Status,
+            Some("kan hooks install --agent <claude|codex> [--agent <claude|codex>] [--dry-run] [--json]"),
+        ),
+        command => (command, None),
+    };
+    let preview = matches!(&command, HooksCommand::Install { dry_run: true, .. });
+    let reports: Vec<HookReport> = match command {
+        HooksCommand::Status => Agent::ALL
+            .into_iter()
+            .map(|agent| hooks::status(&home, agent))
+            .collect(),
+        HooksCommand::Install { agents, dry_run } => agents
+            .into_iter()
+            .map(|agent| {
+                if dry_run {
+                    hooks::plan_install(&home, agent.into(), timestamp)
+                } else {
+                    hooks::install(&home, agent.into(), timestamp)
+                }
+            })
+            .collect(),
+        HooksCommand::Uninstall { agents } => agents
+            .into_iter()
+            .map(|agent| hooks::uninstall(&home, agent.into(), timestamp))
+            .collect(),
+    };
+    let ok = reports.iter().all(|report| report.error.is_none());
+    if json {
+        let agents: Vec<_> = reports
+            .into_iter()
+            .map(|report| {
+                json!({
+                    "agent": report.agent,
+                    "file_path": report.file_path.to_string_lossy(),
+                    "state": report.state,
+                    "events_to_add": report.events_to_add,
+                    "events_to_fix": report.events_to_fix,
+                    "kept_count": report.kept_count,
+                    "backup_path": report.backup_path.as_deref().map(|path| path.to_string_lossy()),
+                    "json_fragment": report.json_fragment,
+                    "changed": report.changed,
+                    "error": report.error,
+                })
+            })
+            .collect();
+        let mut result = json!({"ok": ok, "agents": agents});
+        if let Some(usage) = usage {
+            result["usage"] = json!(usage);
+        }
+        println!("{result}");
+    } else {
+        for report in reports {
+            println!(
+                "{} {}  {}",
+                report.agent.as_str(),
+                report.state.as_str(),
+                report.file_path.display()
+            );
+            if preview && !report.events_to_add.is_empty() {
+                let updates = report
+                    .events_to_add
+                    .iter()
+                    .filter(|event| !report.events_to_fix.contains(event))
+                    .map(String::as_str)
+                    .collect::<Vec<_>>();
+                if !updates.is_empty() {
+                    println!("  update {}", updates.join(", "));
+                }
+            }
+            if !report.events_to_fix.is_empty() {
+                let label = if report.changed {
+                    "fixed timing"
+                } else {
+                    "fix timing"
+                };
+                println!("  {label} {}", report.events_to_fix.join(", "));
+            }
+            if preview && !report.events_to_add.is_empty() {
+                println!("  keep {} existing handler(s)", report.kept_count);
+            }
+            if let Some(backup) = report.backup_path {
+                let label = if preview {
+                    "would back up to"
+                } else {
+                    "backup"
+                };
+                println!("  {label} {}", backup.display());
+            }
+            if let Some(error) = report.error {
+                println!("  error {error}");
+            }
+        }
+        if let Some(usage) = usage {
+            println!("Usage: {usage}");
+        }
+    }
+    Ok(if ok {
+        ExitCode::SUCCESS
+    } else {
+        ExitCode::from(1)
+    })
+}
+
+fn absolute_env_path(name: &str) -> Option<PathBuf> {
+    std::env::var_os(name)
+        .map(PathBuf::from)
+        .filter(|path| path.is_absolute())
 }
 
 fn required_text(words: &[String], what: &str) -> Result<String, BoardError> {

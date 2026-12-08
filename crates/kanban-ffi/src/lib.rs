@@ -2,6 +2,7 @@ mod detail;
 mod error;
 mod live;
 mod observer;
+mod setup;
 mod snapshot;
 
 use std::{path::Path, sync::Arc};
@@ -14,6 +15,10 @@ pub use detail::{
 };
 pub use error::BoardError;
 pub use observer::{BoardIssue, BoardNotification, BoardObserver, NotificationKind, ObserverError};
+pub use setup::{
+    hook_status, install_hooks, install_tools, AgentHookStatus, AgentInstallResult, HookAgent,
+    HookState, ToolInstallResult, ToolInstallState,
+};
 pub use snapshot::{
     Assignment, BoardSnapshot, SessionState, SessionView, TaskBinding, TaskNote, TaskOpKind,
     TaskRollup, TaskStatus, TaskView,
