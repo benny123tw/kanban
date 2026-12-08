@@ -328,7 +328,7 @@ The copy comes from Rust, so the CLI and the app use the same wording. Each noti
 
 **Clicking.** A click presents the board through the same path as Open Board (§5) and opens the task’s detail. It adds a page to the history (§9.1), so Back returns to the page that was on screen before. A click that launches the app waits until the board window can open and the model exists, then does the same. If the task no longer exists, the detail shows its failure view.
 
-**Permission.** The app asks for alert and sound permission once at launch. If Benny declines, nothing else changes: the count, popover, and board keep showing attention, and no in-app prompt asks again.
+**Permission.** The app asks for alert and sound permission at launch. macOS asks only the first time. Until that request resolves, the app holds new notifications, because macOS silently drops requests added while the first prompt is unanswered, and Rust reports each condition only once. If Benny allows, the held notifications whose conditions still apply are posted. If Benny declines, they are dropped. Later notifications are still submitted, so they appear once notifications are turned on in System Settings. Declining changes nothing else: the count, popover, and board keep showing attention, and no in-app prompt asks again.
 
 **Testing.** Delivery goes through a sink protocol. Tests use a fake sink and never touch `UNUserNotificationCenter`, because the test runner is not an app bundle.
 

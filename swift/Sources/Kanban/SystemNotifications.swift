@@ -8,11 +8,15 @@ final class SystemNotifications: NSObject, NotificationSink, UNUserNotificationC
   private nonisolated static let taskIDKey = "task_id"
   private let center = UNUserNotificationCenter.current()
   private var routing: NotificationRouting?
+  private lazy var delivery = AuthorizedDelivery { [center] in Self.add($0, to: center) }
 
   func start(routing: NotificationRouting) {
     self.routing = routing
     center.delegate = self
-    Task { _ = try? await center.requestAuthorization(options: [.alert, .sound]) }
+    Task {
+      let granted = (try? await center.requestAuthorization(options: [.alert, .sound])) ?? false
+      delivery.resolve(granted: granted)
+    }
   }
 
   func deliveredIDs() async -> Set<String> {
@@ -20,16 +24,21 @@ final class SystemNotifications: NSObject, NotificationSink, UNUserNotificationC
   }
 
   func post(_ notification: BoardNotification) {
+    delivery.post(notification)
+  }
+
+  private static func add(_ notification: BoardNotification, to center: UNUserNotificationCenter) {
     let content = UNMutableNotificationContent()
     content.title = notification.title
     content.body = notification.body
     content.sound = .default
-    content.userInfo = [Self.taskIDKey: notification.taskId]
+    content.userInfo = [taskIDKey: notification.taskId]
     let request = UNNotificationRequest(identifier: notification.id, content: content, trigger: nil)
     center.add(request, withCompletionHandler: nil)
   }
 
   func withdraw(_ ids: Set<String>) {
+    delivery.withdraw(ids)
     let identifiers = Array(ids)
     center.removePendingNotificationRequests(withIdentifiers: identifiers)
     center.removeDeliveredNotifications(withIdentifiers: identifiers)
@@ -48,6 +57,36 @@ final class SystemNotifications: NSObject, NotificationSink, UNUserNotificationC
       let taskID = response.notification.request.content.userInfo[Self.taskIDKey] as? String
     else { return }
     await routing?.receive(taskID: taskID)
+  }
+}
+
+/// macOS silently drops requests added before the user answers the first authorization prompt,
+/// and Rust reports each condition only once, so posts wait until authorization resolves.
+@MainActor
+final class AuthorizedDelivery {
+  private let deliver: @MainActor (BoardNotification) -> Void
+  private var held: [BoardNotification]? = []
+
+  init(deliver: @escaping @MainActor (BoardNotification) -> Void) {
+    self.deliver = deliver
+  }
+
+  func post(_ notification: BoardNotification) {
+    if held != nil {
+      held?.append(notification)
+    } else {
+      deliver(notification)
+    }
+  }
+
+  func withdraw(_ ids: Set<String>) {
+    held?.removeAll { ids.contains($0.id) }
+  }
+
+  func resolve(granted: Bool) {
+    guard let pending = held else { return }
+    held = nil
+    if granted { pending.forEach(deliver) }
   }
 }
 
