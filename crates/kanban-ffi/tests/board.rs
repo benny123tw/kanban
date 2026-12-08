@@ -50,6 +50,7 @@ fn missing_directory_has_an_empty_snapshot_and_is_not_created() {
     let snapshot = board.snapshot().unwrap();
     assert!(snapshot.tasks.is_empty());
     assert!(snapshot.unassigned.is_empty());
+    assert!(snapshot.notification_ids.is_empty());
     assert_eq!(snapshot.bad_event_lines, 0);
     assert_eq!(snapshot.bad_task_lines, 0);
     assert!(!dir.exists());
@@ -107,6 +108,7 @@ fn snapshot_preserves_the_core_board_projection() {
 
     assert_eq!(snapshot.bad_event_lines, 1);
     assert_eq!(snapshot.bad_task_lines, 1);
+    assert_eq!(snapshot.notification_ids, ["needs-input:claude:work"]);
 
     let [active, done] = snapshot.tasks.as_slice() else {
         panic!("expected an active task and a done task");

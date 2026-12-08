@@ -29,7 +29,14 @@ enum KanbanMain {
 
 private struct KanbanApp: App {
   @NSApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
-  @State private var model = Self.makeModel()
+  @State private var model: BoardModel
+
+  init() {
+    let notifications = SystemNotifications()
+    let model = Self.makeModel(notificationSink: notifications)
+    _model = State(initialValue: model)
+    appDelegate.configure(model: model, notifications: notifications)
+  }
 
   var body: some Scene {
     let presenter = appDelegate.presenter
@@ -62,12 +69,10 @@ private struct KanbanApp: App {
     }
   }
 
-  private static func makeModel() -> BoardModel {
+  private static func makeModel(notificationSink: any NotificationSink) -> BoardModel {
     do {
       let dataDirectory = try LaunchMode.window.dataDirectory(from: CommandLine.arguments.dropFirst())
-      let model = BoardModel(dataDirectory: dataDirectory, live: true)
-      AppDelegate.model = model
-      return model
+      return BoardModel(dataDirectory: dataDirectory, live: true, notificationSink: notificationSink)
     } catch {
       return BoardModel(dataDirectory: nil, launchError: error.localizedDescription)
     }
@@ -76,9 +81,23 @@ private struct KanbanApp: App {
 
 @MainActor
 private final class AppDelegate: NSObject, NSApplicationDelegate {
-  static weak var model: BoardModel?
   let presenter = BoardPresenter()
+  private lazy var routing = NotificationRouting(present: presenter.present)
+  private weak var model: BoardModel?
+  private var notifications: SystemNotifications?
   private var terminating = false
+
+  func configure(model: BoardModel, notifications: SystemNotifications) {
+    self.model = model
+    self.notifications = notifications
+    Task {
+      await routing.register { [weak model] in await model?.open($0) }
+    }
+  }
+
+  func applicationWillFinishLaunching(_ notification: Notification) {
+    notifications?.start(routing: routing)
+  }
 
   func applicationDidFinishLaunching(_ notification: Notification) {
     presenter.present()
@@ -90,7 +109,7 @@ private final class AppDelegate: NSObject, NSApplicationDelegate {
   }
 
   func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
-    guard let model = Self.model else { return .terminateNow }
+    guard let model else { return .terminateNow }
     if !terminating {
       terminating = true
       Task { [weak model] in

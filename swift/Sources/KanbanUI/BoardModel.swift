@@ -68,6 +68,7 @@ public final class BoardModel {
   @ObservationIgnored private let readDetail: @Sendable (Board, String) throws -> TaskDetail
   @ObservationIgnored private let readLiveDetail: @Sendable (Board, String, UInt64) throws -> TaskDetail
   @ObservationIgnored private let stopBoard: @Sendable (Board) async -> Void
+  @ObservationIgnored private let attentionNotifier: AttentionNotifier?
   /// Bumped per detail load, so a slower load for an earlier selection is discarded.
   @ObservationIgnored private var detailGeneration = 0
   /// Reads asked for, and the newest request the last applied snapshot started after.
@@ -107,11 +108,13 @@ public final class BoardModel {
   /// A `launchError` (malformed arguments) is shown instead of reading anything.
   /// `live` subscribes to the Rust worker instead of reading once.
   public convenience init(
-    dataDirectory: String?, launchError: String? = nil, loadNow: Bool = true, live: Bool = false
+    dataDirectory: String?, launchError: String? = nil, loadNow: Bool = true, live: Bool = false,
+    notificationSink: (any NotificationSink)? = nil
   ) {
     self.init(
       dataDirectory: dataDirectory, launchError: launchError, loadNow: loadNow && !live,
-      readSnapshot: { try $0.snapshot() }, readDetail: { try $0.taskDetail(taskId: $1) })
+      readSnapshot: { try $0.snapshot() }, readDetail: { try $0.taskDetail(taskId: $1) },
+      notificationSink: notificationSink)
     if live && loadNow && board != nil {
       Task { await self.startLive() }
     }
@@ -126,13 +129,15 @@ public final class BoardModel {
     },
     stopBoard: @escaping @Sendable (Board) async -> Void = { board in
       await runBlocking { board.stop() }
-    }
+    },
+    notificationSink: (any NotificationSink)? = nil
   ) {
     explicitDirectory = dataDirectory
     self.readSnapshot = readSnapshot
     self.readDetail = readDetail
     self.readLiveDetail = readLiveDetail
     self.stopBoard = stopBoard
+    attentionNotifier = notificationSink.map(AttentionNotifier.init)
     if let launchError {
       board = nil
       self.dataDirectory = dataDirectory ?? ""
@@ -235,6 +240,7 @@ public final class BoardModel {
       if let selectedTaskID, !snapshot.tasks.contains(where: { $0.id == selectedTaskID }) {
         self.selectedTaskID = nil
       }
+      attentionNotifier?.reconcile(eligibleIDs: snapshot.notificationIds)
     case .failure(let error):
       phase = .failed(Self.message(for: error))
     }
@@ -315,6 +321,8 @@ public final class BoardModel {
       if openTaskID != nil {
         Task { await self.ensureLiveDetail() }
       }
+    case .notification(let notification):
+      attentionNotifier?.post(notification)
     case .issue(let issue) where issue.code == Self.workerStopped:
       endSession(session)
       _ = stopWorker(after: session)
