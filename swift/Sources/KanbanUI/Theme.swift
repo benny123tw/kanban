@@ -56,6 +56,8 @@ public enum Theme {
     public static let columnGap: CGFloat = 12
     public static let columnMinWidth: CGFloat = 200
     public static let swipeShadowWidth: CGFloat = 16
+    /// Back and forward icons sit in square ghost buttons: this width plus the button's padding.
+    public static let historyIconWidth: CGFloat = 8
     public static let cardPaddingH: CGFloat = 12
     public static let cardPaddingV: CGFloat = 10
     public static let cardGap: CGFloat = 8
@@ -90,6 +92,7 @@ public enum Theme {
     public static let meta = SwiftUI.Font.system(size: 12)
     public static let small = SwiftUI.Font.system(size: 11.5)
     public static let keycap = SwiftUI.Font.system(size: 11)
+    public static let historyIcon = SwiftUI.Font.system(size: 12, weight: .semibold)
     public static let mono = SwiftUI.Font.system(size: 11, design: .monospaced)
     public static let command = SwiftUI.Font.system(size: 12, design: .monospaced)
     public static let monoSmall = SwiftUI.Font.system(size: 10.5, design: .monospaced)

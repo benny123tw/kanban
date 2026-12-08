@@ -1,36 +1,39 @@
 import AppKit
 import SwiftUI
 
-public enum SwipeDirection: Sendable {
+public enum PageDirection: Sendable {
   case back, forward
 }
 
-/// What a page swipe reports while it runs.
-enum PageSwipeUpdate {
+/// What the reader reports: a running swipe, or a single step back or forward.
+enum PageNavigationUpdate {
   /// The swipe follows the fingers: positive amounts reveal the previous page, negative ones the
   /// next, and 1 means a whole page. Amounts past a page that has no neighbor are dampened.
   case progress(CGFloat)
   /// The pages finished moving. `committed` is the direction the user swiped through, or nil
   /// when the swipe fell short and the page slid back.
-  case finished(committed: SwipeDirection?)
-  /// A discrete swipe, which reports no progress.
-  case discrete(SwipeDirection)
+  case finished(committed: PageDirection?)
+  /// A discrete swipe or a mouse side button, which report no progress.
+  case step(PageDirection)
 }
 
-/// Turns the system's “Swipe between pages” gestures into page navigation for the view it backs.
+/// Turns the system's “Swipe between pages” gestures and the mouse's back and forward buttons
+/// into page navigation for the window of the view it backs. SwiftUI has no API for either.
 ///
 /// AppKit delivers the gesture in one of two forms, chosen in System Settings: scroll events that
 /// `trackSwipeEvent` follows (scroll with one finger on a Magic Mouse, or with two on a trackpad),
 /// or discrete swipe events (swipe with two fingers on a Magic Mouse, or with three on a
 /// trackpad). The reader handles both and leaves every other scroll to the views under it.
-struct PageSwipeReader: NSViewRepresentable {
+/// Swipes start only over the backing view; the mouse buttons work anywhere in the window, as in
+/// Finder.
+struct PageNavigationReader: NSViewRepresentable {
   /// False while the page under the pointer scrolls horizontally, so its scrolls stay scrolls.
-  let isEnabled: Bool
+  let swipesEnabled: Bool
   let canGoBack: Bool
   let canGoForward: Bool
   /// Changing it stops a running swipe, so it cannot commit after the page changed under it.
   let cancellation: Int
-  let update: (PageSwipeUpdate) -> Void
+  let update: (PageNavigationUpdate) -> Void
 
   func makeNSView(context: Context) -> ReaderView {
     let view = ReaderView()
@@ -50,7 +53,7 @@ struct PageSwipeReader: NSViewRepresentable {
   }
 
   final class ReaderView: NSView {
-    var configuration: PageSwipeReader?
+    var configuration: PageNavigationReader?
     private var monitor: Any?
     private var gesture = Gesture.idle
     /// Movement of the undecided gesture so far; the direction is chosen once it passes the slop.
@@ -81,7 +84,7 @@ struct PageSwipeReader: NSViewRepresentable {
       super.viewDidMoveToWindow()
       stopMonitoring()
       guard window != nil else { return }
-      monitor = NSEvent.addLocalMonitorForEvents(matching: [.scrollWheel, .swipe]) { [weak self] event in
+      monitor = NSEvent.addLocalMonitorForEvents(matching: [.scrollWheel, .swipe, .otherMouseDown]) { [weak self] event in
         guard let self, event.window === self.window else { return event }
         return self.handle(event)
       }
@@ -96,14 +99,15 @@ struct PageSwipeReader: NSViewRepresentable {
       switch event.type {
       case .swipe: return handleSwipe(event)
       case .scrollWheel: return handleScroll(event)
+      case .otherMouseDown: return handleMouseButton(event)
       default: return event
       }
     }
 
     private func handleSwipe(_ event: NSEvent) -> NSEvent? {
-      guard let configuration, configuration.isEnabled, contains(event) else { return event }
+      guard let configuration, configuration.swipesEnabled, contains(event) else { return event }
       // Swipe events report a swipe toward the left as a positive deltaX, which goes back.
-      let direction: SwipeDirection
+      let direction: PageDirection
       if event.deltaX > 0.5, configuration.canGoBack {
         direction = .back
       } else if event.deltaX < -0.5, configuration.canGoForward {
@@ -111,12 +115,28 @@ struct PageSwipeReader: NSViewRepresentable {
       } else {
         return event
       }
-      configuration.update(.discrete(direction))
+      configuration.update(.step(direction))
       return nil
     }
 
     func cancelSwipe() {
       if gesture == .swiping { cancelRequested = true }
+    }
+
+    /// Mice number the side buttons 3 (back) and 4 (forward), counting the left button as 0.
+    private func handleMouseButton(_ event: NSEvent) -> NSEvent? {
+      guard let configuration else { return event }
+      switch event.buttonNumber {
+      case 3 where configuration.canGoBack:
+        configuration.update(.step(.back))
+      case 4 where configuration.canGoForward:
+        configuration.update(.step(.forward))
+      case 3, 4:
+        break
+      default:
+        return event
+      }
+      return nil
     }
 
     private func handleScroll(_ event: NSEvent) -> NSEvent? {
@@ -157,7 +177,7 @@ struct PageSwipeReader: NSViewRepresentable {
       travel.height += abs(event.scrollingDeltaY)
       guard max(travel.width, travel.height) >= Self.decisionSlop else { return event }
       guard travel.width > travel.height, NSEvent.isSwipeTrackingFromScrollEventsEnabled,
-        let configuration, configuration.isEnabled, contains(event)
+        let configuration, configuration.swipesEnabled, contains(event)
       else {
         gesture = .scrolling
         return event
@@ -168,11 +188,11 @@ struct PageSwipeReader: NSViewRepresentable {
 
     /// AppKit animates the release: past the threshold the amount runs to ±1 and the phase is
     /// `.ended`; short of it the amount returns to 0 and the phase is `.cancelled`.
-    private func track(_ event: NSEvent, _ configuration: PageSwipeReader) {
+    private func track(_ event: NSEvent, _ configuration: PageNavigationReader) {
       gesture = .swiping
       trackerLastHeard = Date()
       cancelRequested = false
-      var committed: SwipeDirection?
+      var committed: PageDirection?
       let canGoBack = configuration.canGoBack
       let canGoForward = configuration.canGoForward
       let update = configuration.update

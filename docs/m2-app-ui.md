@@ -208,7 +208,7 @@ M2 has no other sidebar items. See [§10](#10-deferred-to-m3).
 
 ### 4.2 Toolbar
 
-Title of the current view (“Board” or “Needs you”) and a subtitle in `inkTertiary` (“N open tasks” or “Agents waiting on you”). On the trailing edge: **Refresh** (secondary, ⌘R) and **New Task** (primary, ⌘N).
+On the leading edge, **Back** and **Forward** as ghost icon buttons (‹ ›, see §9.1). Then the title of the current view (“Board” or “Needs you”) and a subtitle in `inkTertiary` (“N open tasks” or “Agents waiting on you”). On the trailing edge: **Refresh** (secondary, ⌘R) and **New Task** (primary, ⌘N).
 
 ### 4.3 Board view
 
@@ -296,6 +296,8 @@ The board window keeps a history of the pages it showed: the board, Needs you, a
 | Input | Behavior |
 | --- | --- |
 | ⌘[ / ⌘] | **Go › Back** and **Go › Forward** in the menu bar, as in Finder. Disabled with nothing to go to and while the New Task sheet is open |
+| Toolbar ‹ › | Square ghost icon buttons at the leading edge of the toolbar, disabled with nothing to go to. Their help reads “Back (⌘[)” and “Forward (⌘])”, and VoiceOver names the destination, for example “Back to Needs you”. The shortcuts stay on the Go menu only |
+| Mouse side buttons | Back (button 4) and forward (button 5) anywhere in the board window, as in Finder |
 | Swipe between pages | Follows System Settings: scrolling sideways with one finger on a Magic Mouse or two on a trackpad, or swiping with two fingers on a Magic Mouse or three on a trackpad. The app reads the setting from AppKit and never counts fingers itself |
 
 A scroll swipe moves with the fingers as in Safari. Going back slides the current page off to the right over the previous page, which trails at 30% of the width and lightens as it is uncovered; going forward slides the next page in from the right. Releasing short of the threshold slides the page back, and swiping toward a page that does not exist stretches with resistance and springs back. AppKit animates the release; the pages swap without animation once it finishes, because the revealed page is already in place. The revealed page draws from the history: the board as it is now, or the detail that was on screen when the page was left, until that detail loads again. Discrete swipes change the page at once.
@@ -306,7 +308,7 @@ The swipe is a direct manipulation, so it follows the fingers under Reduce Motio
 
 J / K stay out of the history for two reasons. A history entry per task would turn Back into a slow K, and 50 presses would push the board out of the history, leaving only Escape to reach it. The other options were rejected too: making K pop the page J pushed makes the same key go forward or back depending on the path, and folding a run of J / K into one entry on leaving still leaves the history deep while reading.
 
-The history lives in `BoardModel` rather than a `NavigationStack`, for three reasons: the popover opens tasks through the same model, `NavigationStack` would bring the system toolbar into the custom title area, and on macOS it provides none of these inputs. AppKit has no SwiftUI API for page swipes, so a local event monitor on the board window handles them.
+The history lives in `BoardModel` rather than a `NavigationStack`, for three reasons: the popover opens tasks through the same model, `NavigationStack` would bring the system toolbar into the custom title area, and on macOS it provides none of these inputs. SwiftUI has no API for page swipes or the mouse's side buttons, so a local event monitor on the board window handles them.
 
 ## 10. Deferred to M3
 
