@@ -34,6 +34,7 @@ pub enum HookState {
     NotConnected,
     Partial,
     Connected,
+    Invalid,
 }
 
 impl From<core::HookState> for HookState {
@@ -43,6 +44,7 @@ impl From<core::HookState> for HookState {
             core::HookState::NotConnected => Self::NotConnected,
             core::HookState::Partial => Self::Partial,
             core::HookState::Connected => Self::Connected,
+            core::HookState::Invalid => Self::Invalid,
         }
     }
 }
@@ -53,6 +55,7 @@ pub struct AgentHookStatus {
     pub file_path: String,
     pub state: HookState,
     pub events_to_add: Vec<String>,
+    pub events_to_fix: Vec<String>,
     pub kept_count: u64,
     pub backup_path: Option<String>,
     pub json_fragment: Option<String>,
@@ -66,6 +69,7 @@ impl From<core::HookReport> for AgentHookStatus {
             file_path: report.file_path.to_string_lossy().into_owned(),
             state: report.state.into(),
             events_to_add: report.events_to_add,
+            events_to_fix: report.events_to_fix,
             kept_count: report.kept_count as u64,
             backup_path: report
                 .backup_path
@@ -107,26 +111,32 @@ pub struct ToolInstallResult {
 }
 
 #[uniffi::export]
-pub fn hook_status(home: String) -> Result<Vec<AgentHookStatus>, BoardError> {
-    let home = absolute_path(&home, "home")?;
+pub fn hook_status(
+    home: String,
+    claude_config_dir: Option<String>,
+    codex_home: Option<String>,
+) -> Result<Vec<AgentHookStatus>, BoardError> {
+    let home = hook_home(&home, claude_config_dir.as_deref(), codex_home.as_deref())?;
     let timestamp = now_ms();
     Ok(core::Agent::ALL
         .into_iter()
-        .map(|agent| core::plan_install(home, agent, timestamp).into())
+        .map(|agent| core::plan_install(&home, agent, timestamp).into())
         .collect())
 }
 
 #[uniffi::export]
 pub fn install_hooks(
     home: String,
+    claude_config_dir: Option<String>,
+    codex_home: Option<String>,
     agents: Vec<HookAgent>,
 ) -> Result<Vec<AgentInstallResult>, BoardError> {
-    let home = absolute_path(&home, "home")?;
+    let home = hook_home(&home, claude_config_dir.as_deref(), codex_home.as_deref())?;
     let timestamp = now_ms();
     Ok(agents
         .into_iter()
         .map(|agent| {
-            let report = core::install(home, agent.into(), timestamp);
+            let report = core::install(&home, agent.into(), timestamp);
             AgentInstallResult {
                 changed: report.changed,
                 status: report.into(),
@@ -150,6 +160,24 @@ pub fn install_tools(
             error: result.error,
         })
         .collect())
+}
+
+fn hook_home(
+    home: &str,
+    claude_config_dir: Option<&str>,
+    codex_home: Option<&str>,
+) -> Result<core::HookHome, BoardError> {
+    Ok(core::HookHome {
+        home: absolute_path(home, "home")?.to_path_buf(),
+        claude_config_dir: claude_config_dir
+            .map(|path| absolute_path(path, "Claude config directory"))
+            .transpose()?
+            .map(Path::to_path_buf),
+        codex_home: codex_home
+            .map(|path| absolute_path(path, "Codex home"))
+            .transpose()?
+            .map(Path::to_path_buf),
+    })
 }
 
 fn absolute_path<'a>(path: &'a str, name: &str) -> Result<&'a Path, BoardError> {

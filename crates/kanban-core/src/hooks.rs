@@ -12,6 +12,15 @@ use serde_json::{json, Map, Value};
 
 use crate::BoardError;
 
+const KANBAN_BIN_PREFIX: &str = "$HOME/.kanban/bin/";
+
+#[derive(Debug)]
+pub struct HookHome {
+    pub home: PathBuf,
+    pub claude_config_dir: Option<PathBuf>,
+    pub codex_home: Option<PathBuf>,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Agent {
@@ -29,11 +38,15 @@ impl Agent {
         }
     }
 
-    pub fn config_path(self, home: &Path) -> PathBuf {
-        home.join(match self {
-            Self::Claude => ".claude/settings.json",
-            Self::Codex => ".codex/hooks.json",
-        })
+    pub fn config_path(self, home: &HookHome) -> PathBuf {
+        let (override_dir, default_dir, file) = match self {
+            Self::Claude => (&home.claude_config_dir, ".claude", "settings.json"),
+            Self::Codex => (&home.codex_home, ".codex", "hooks.json"),
+        };
+        match override_dir.as_deref().filter(|dir| dir.is_absolute()) {
+            Some(dir) => dir.join(file),
+            None => home.home.join(default_dir).join(file),
+        }
     }
 
     fn command(self) -> &'static str {
@@ -44,11 +57,34 @@ impl Agent {
     }
 
     fn owns_handler(self, handler: &Value) -> bool {
-        let suffix = self.command().trim_start_matches("$HOME/.kanban/bin/");
-        handler["type"] == "command"
-            && handler["command"]
-                .as_str()
-                .is_some_and(|command| command.ends_with(suffix))
+        if handler["type"] != "command" {
+            return false;
+        }
+        let (executable, args) = self
+            .command()
+            .strip_prefix(KANBAN_BIN_PREFIX)
+            .unwrap()
+            .split_at("kanban-hook".len());
+        let Some(path) = handler["command"]
+            .as_str()
+            .and_then(|command| command.trim().strip_suffix(args))
+        else {
+            return false;
+        };
+        if let Some(prefix) = path.strip_suffix(executable) {
+            return prefix.is_empty()
+                || prefix.ends_with('/')
+                || prefix.ends_with(char::is_whitespace);
+        }
+        ['"', '\''].into_iter().any(|quote| {
+            path.strip_suffix(quote)
+                .and_then(|path| path.strip_suffix(executable))
+                .and_then(|prefix| prefix.rsplit_once(quote))
+                .is_some_and(|(before_quote, directory)| {
+                    (before_quote.is_empty() || before_quote.ends_with(char::is_whitespace))
+                        && (directory.is_empty() || directory.ends_with('/'))
+                })
+        })
     }
 
     fn events(self) -> &'static [(&'static str, Timing)] {
@@ -86,12 +122,29 @@ enum Timing {
 }
 
 impl Timing {
-    fn group(self, command: &str) -> Value {
-        let handler = match self {
+    fn handler(self, command: &str) -> Value {
+        match self {
             Self::Async => json!({"type": "command", "async": true, "command": command}),
             Self::Sync => json!({"type": "command", "timeout": 2, "command": command}),
-        };
-        json!({"hooks": [handler]})
+        }
+    }
+
+    fn matches(self, handler: &Value) -> bool {
+        let asynchronous = &handler["async"];
+        match self {
+            Self::Async => asynchronous == &Value::Bool(true),
+            Self::Sync => handler.get("timeout").is_some() && !is_truthy(asynchronous),
+        }
+    }
+}
+
+fn is_truthy(value: &Value) -> bool {
+    match value {
+        Value::Null => false,
+        Value::Bool(value) => *value,
+        Value::Number(value) => value.as_f64() != Some(0.0),
+        Value::String(value) => !value.is_empty(),
+        Value::Array(_) | Value::Object(_) => true,
     }
 }
 
@@ -102,6 +155,7 @@ pub enum HookState {
     NotConnected,
     Partial,
     Connected,
+    Invalid,
 }
 
 impl HookState {
@@ -111,6 +165,7 @@ impl HookState {
             Self::NotConnected => "not_connected",
             Self::Partial => "partial",
             Self::Connected => "connected",
+            Self::Invalid => "invalid",
         }
     }
 }
@@ -121,6 +176,7 @@ pub struct HookReport {
     pub file_path: PathBuf,
     pub state: HookState,
     pub events_to_add: Vec<String>,
+    pub events_to_fix: Vec<String>,
     pub kept_count: usize,
     pub backup_path: Option<PathBuf>,
     pub json_fragment: Option<Value>,
@@ -128,20 +184,20 @@ pub struct HookReport {
     pub error: Option<String>,
 }
 
-pub fn status(home: &Path, agent: Agent) -> HookReport {
+pub fn status(home: &HookHome, agent: Agent) -> HookReport {
     report(home, agent, Action::Status)
 }
 
 /// Backup names use UTC. If a name exists, use the next available second.
-pub fn plan_install(home: &Path, agent: Agent, timestamp_ms: u64) -> HookReport {
+pub fn plan_install(home: &HookHome, agent: Agent, timestamp_ms: u64) -> HookReport {
     report(home, agent, Action::Plan(timestamp_ms))
 }
 
-pub fn install(home: &Path, agent: Agent, timestamp_ms: u64) -> HookReport {
+pub fn install(home: &HookHome, agent: Agent, timestamp_ms: u64) -> HookReport {
     report(home, agent, Action::Install(timestamp_ms))
 }
 
-pub fn uninstall(home: &Path, agent: Agent, timestamp_ms: u64) -> HookReport {
+pub fn uninstall(home: &HookHome, agent: Agent, timestamp_ms: u64) -> HookReport {
     report(home, agent, Action::Uninstall(timestamp_ms))
 }
 
@@ -153,12 +209,13 @@ enum Action {
     Uninstall(u64),
 }
 
-fn report(home: &Path, agent: Agent, action: Action) -> HookReport {
+fn report(home: &HookHome, agent: Agent, action: Action) -> HookReport {
     let mut report = HookReport {
         agent,
         file_path: agent.config_path(home),
-        state: HookState::NotConnected,
+        state: HookState::Invalid,
         events_to_add: Vec::new(),
+        events_to_fix: Vec::new(),
         kept_count: 0,
         backup_path: None,
         json_fragment: None,
@@ -207,18 +264,34 @@ fn process_config(report: &mut HookReport, action: Action) -> Result<(), BoardEr
         .and_then(Value::as_object)
         .unwrap_or(&empty);
 
-    let missing: Vec<_> = agent
-        .events()
-        .iter()
-        .filter(|(event, _)| {
-            !handlers(hooks.get(*event)).any(|handler| agent.owns_handler(handler))
-        })
-        .map(|(event, timing)| (*event, timing.group(agent.command())))
-        .collect();
+    let mut installed = 0;
+    let mut changes = Vec::new();
+    let mut timing_fixes = Vec::new();
+    for &(event, timing) in agent.events() {
+        let (owned_count, correct) = handlers(hooks.get(event))
+            .filter(|handler| agent.owns_handler(handler))
+            .fold((0, None), |(count, correct), handler| {
+                (
+                    count + 1,
+                    correct.or_else(|| timing.matches(handler).then_some(handler)),
+                )
+            });
+        installed += usize::from(correct.is_some());
+        if correct.is_some() && owned_count == 1 {
+            continue;
+        }
+        if correct.is_none() && owned_count > 0 {
+            timing_fixes.push(event.to_owned());
+        }
+        let handler = correct
+            .cloned()
+            .unwrap_or_else(|| timing.handler(agent.command()));
+        changes.push((event, handler, correct.is_none()));
+    }
 
-    report.state = match missing.len() {
-        0 => HookState::Connected,
-        count if count == agent.events().len() => HookState::NotConnected,
+    report.state = match installed {
+        0 => HookState::NotConnected,
+        count if count == agent.events().len() => HookState::Connected,
         _ => HookState::Partial,
     };
     report.kept_count = hooks
@@ -234,23 +307,15 @@ fn process_config(report: &mut HookReport, action: Action) -> Result<(), BoardEr
         }
         return Ok(());
     }
-    if missing.is_empty() {
+    if changes.is_empty() {
         return Ok(());
     }
 
-    for (event, _) in &missing {
-        if hooks.get(*event).is_some_and(|value| !value.is_array()) {
-            return Err(invalid_config(
-                path,
-                format!("hooks.{event} must be an array"),
-            ));
-        }
-    }
-
-    report.events_to_add = missing
+    report.events_to_add = changes
         .iter()
-        .map(|(event, _)| (*event).to_owned())
+        .map(|(event, _, _)| (*event).to_owned())
         .collect();
+    report.events_to_fix = timing_fixes;
     let mut fragment = Map::new();
     if agent == Agent::Codex && original.is_none() {
         fragment.insert("description".into(), json!("kanban event logger"));
@@ -258,9 +323,9 @@ fn process_config(report: &mut HookReport, action: Action) -> Result<(), BoardEr
     fragment.insert(
         "hooks".into(),
         Value::Object(
-            missing
+            changes
                 .iter()
-                .map(|(event, group)| ((*event).into(), Value::Array(vec![group.clone()])))
+                .map(|(event, handler, _)| ((*event).into(), json!([{"hooks": [handler]}])))
                 .collect(),
         ),
     );
@@ -279,13 +344,13 @@ fn process_config(report: &mut HookReport, action: Action) -> Result<(), BoardEr
                 .or_insert_with(|| Value::Object(Map::new()))
                 .as_object_mut()
                 .unwrap();
-            for (event, added) in missing {
-                hooks
+            for (event, handler, replace_first) in changes {
+                let groups = hooks
                     .entry(event)
                     .or_insert_with(|| Value::Array(Vec::new()))
                     .as_array_mut()
-                    .unwrap()
-                    .push(added);
+                    .unwrap();
+                install_handler(groups, agent, handler, replace_first);
             }
             write_config(report, &target, original.as_ref(), &document, timestamp_ms)?;
             report.state = HookState::Connected;
@@ -304,11 +369,18 @@ fn parse_config(path: &Path, bytes: &[u8]) -> Result<Map<String, Value>, BoardEr
     let Value::Object(document) = value else {
         return Err(invalid_config(path, "expected a JSON object"));
     };
-    if document
-        .get("hooks")
-        .is_some_and(|hooks| !hooks.is_object())
-    {
-        return Err(invalid_config(path, "hooks must be an object"));
+    if let Some(hooks) = document.get("hooks") {
+        let hooks = hooks
+            .as_object()
+            .ok_or_else(|| invalid_config(path, "hooks must be an object"))?;
+        for (event, groups) in hooks {
+            if !groups.is_array() {
+                return Err(invalid_config(
+                    path,
+                    format!("hooks.{event} must be an array"),
+                ));
+            }
+        }
     }
     Ok(document)
 }
@@ -320,6 +392,31 @@ fn handlers(groups: Option<&Value>) -> impl Iterator<Item = &Value> {
         .flatten()
         .filter_map(|group| group["hooks"].as_array())
         .flatten()
+}
+
+fn install_handler(groups: &mut Vec<Value>, agent: Agent, handler: Value, replace_first: bool) {
+    let mut pending = Some(handler);
+    for handlers in groups
+        .iter_mut()
+        .filter_map(|group| group.get_mut("hooks").and_then(Value::as_array_mut))
+    {
+        handlers.retain_mut(|existing| {
+            if !agent.owns_handler(existing) {
+                return true;
+            }
+            let Some(handler) = &pending else {
+                return false;
+            };
+            if !replace_first && existing != handler {
+                return false;
+            }
+            *existing = pending.take().unwrap();
+            true
+        });
+    }
+    if let Some(handler) = pending {
+        groups.push(json!({"hooks": [handler]}));
+    }
 }
 
 fn remove_handlers(document: &mut Map<String, Value>, agent: Agent) -> bool {

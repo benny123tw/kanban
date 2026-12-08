@@ -2,7 +2,7 @@ mod cli;
 
 use clap::{error::ErrorKind, CommandFactory, Parser};
 use cli::{Cli, Command, HooksCommand};
-use kanban_core::hooks::{self, Agent, HookReport};
+use kanban_core::hooks::{self, Agent, HookHome, HookReport};
 use kanban_core::resolve::{resolve_session, ResolvedSession, SessionEnv};
 use kanban_core::{
     now_ms, BoardError, BoardSnapshot, ClaimTarget, CommandGitResolver, GitResolver, Kanban,
@@ -121,10 +121,13 @@ fn run(cli: Cli) -> Result<ExitCode, BoardError> {
 }
 
 fn cmd_hooks(command: HooksCommand, json: bool) -> Result<ExitCode, BoardError> {
-    let home = std::env::var_os("HOME")
-        .map(PathBuf::from)
-        .filter(|home| home.is_absolute())
-        .ok_or_else(|| BoardError::Invalid("HOME must be an absolute path for kan hooks".into()))?;
+    let home = HookHome {
+        home: absolute_env_path("HOME").ok_or_else(|| {
+            BoardError::Invalid("HOME must be an absolute path for kan hooks".into())
+        })?,
+        claude_config_dir: absolute_env_path("CLAUDE_CONFIG_DIR"),
+        codex_home: absolute_env_path("CODEX_HOME"),
+    };
     let timestamp = now_ms();
     let (command, usage) = match command {
         HooksCommand::Install { ref agents, .. } if agents.is_empty() => (
@@ -164,6 +167,7 @@ fn cmd_hooks(command: HooksCommand, json: bool) -> Result<ExitCode, BoardError> 
                     "file_path": report.file_path.to_string_lossy(),
                     "state": report.state,
                     "events_to_add": report.events_to_add,
+                    "events_to_fix": report.events_to_fix,
                     "kept_count": report.kept_count,
                     "backup_path": report.backup_path.as_deref().map(|path| path.to_string_lossy()),
                     "json_fragment": report.json_fragment,
@@ -186,11 +190,26 @@ fn cmd_hooks(command: HooksCommand, json: bool) -> Result<ExitCode, BoardError> 
                 report.file_path.display()
             );
             if preview && !report.events_to_add.is_empty() {
-                println!(
-                    "  add {} · keep {} existing handler(s)",
-                    report.events_to_add.join(", "),
-                    report.kept_count
-                );
+                let updates = report
+                    .events_to_add
+                    .iter()
+                    .filter(|event| !report.events_to_fix.contains(event))
+                    .map(String::as_str)
+                    .collect::<Vec<_>>();
+                if !updates.is_empty() {
+                    println!("  update {}", updates.join(", "));
+                }
+            }
+            if !report.events_to_fix.is_empty() {
+                let label = if report.changed {
+                    "fixed timing"
+                } else {
+                    "fix timing"
+                };
+                println!("  {label} {}", report.events_to_fix.join(", "));
+            }
+            if preview && !report.events_to_add.is_empty() {
+                println!("  keep {} existing handler(s)", report.kept_count);
             }
             if let Some(backup) = report.backup_path {
                 let label = if preview {
@@ -213,6 +232,12 @@ fn cmd_hooks(command: HooksCommand, json: bool) -> Result<ExitCode, BoardError> 
     } else {
         ExitCode::from(1)
     })
+}
+
+fn absolute_env_path(name: &str) -> Option<PathBuf> {
+    std::env::var_os(name)
+        .map(PathBuf::from)
+        .filter(|path| path.is_absolute())
 }
 
 fn required_text(words: &[String], what: &str) -> Result<String, BoardError> {

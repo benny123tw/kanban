@@ -4,13 +4,18 @@ use std::process::{Command, Output};
 
 use serde_json::Value;
 
-fn kan(home: &Path, args: &[&str]) -> Output {
-    Command::new(env!("CARGO_BIN_EXE_kan"))
+fn kan_command(home: &Path) -> Command {
+    let mut command = Command::new(env!("CARGO_BIN_EXE_kan"));
+    command
         .arg("hooks")
-        .args(args)
         .env("HOME", home)
-        .output()
-        .unwrap()
+        .env_remove("CLAUDE_CONFIG_DIR")
+        .env_remove("CODEX_HOME");
+    command
+}
+
+fn kan(home: &Path, args: &[&str]) -> Output {
+    kan_command(home).args(args).output().unwrap()
 }
 
 fn json_output(output: &Output) -> Value {
@@ -91,7 +96,7 @@ fn dry_run_reports_each_selected_agent_and_writes_nothing() {
 }
 
 #[test]
-fn status_reports_all_four_states_and_uninstall_removes_the_hooks() {
+fn status_reports_all_states_and_uninstall_removes_the_hooks() {
     let home = tempfile::tempdir().unwrap();
     let claude = home.path().join(".claude");
     let codex = home.path().join(".codex");
@@ -105,7 +110,7 @@ fn status_reports_all_four_states_and_uninstall_removes_the_hooks() {
     fs::create_dir(&claude).unwrap();
     fs::write(
         claude.join("settings.json"),
-        r#"{"hooks":{"Stop":[{"hooks":[{"type":"command","command":"kanban-hook --agent claude"}]}]}}"#,
+        r#"{"hooks":{"Stop":[{"hooks":[{"type":"command","command":"kanban-hook --agent claude","async":true}]}]}}"#,
     ).unwrap();
     assert_eq!(status()["agents"][0]["state"], "partial");
 
@@ -131,6 +136,105 @@ fn status_reports_all_four_states_and_uninstall_removes_the_hooks() {
     let after = status();
     assert_eq!(after["agents"][0]["state"], "connected");
     assert_eq!(after["agents"][1]["state"], "not_connected");
+
+    fs::write(codex.join("hooks.json"), r#"{"hooks":{"Stop":false}}"#).unwrap();
+    let invalid = kan(home.path(), &["status", "--json"]);
+    assert_eq!(invalid.status.code(), Some(1));
+    assert_eq!(json_output(&invalid)["agents"][1]["state"], "invalid");
+    let text = kan(home.path(), &["status"]);
+    assert_eq!(text.status.code(), Some(1));
+    assert!(String::from_utf8(text.stdout)
+        .unwrap()
+        .contains("codex invalid"));
+}
+
+#[test]
+fn hook_commands_respect_absolute_environment_overrides() {
+    let home = tempfile::tempdir().unwrap();
+    let overrides = tempfile::tempdir().unwrap();
+    let claude_dir = overrides.path().join("claude");
+    let codex_home = overrides.path().join("codex");
+    fs::create_dir(&claude_dir).unwrap();
+    fs::create_dir(&codex_home).unwrap();
+    let claude = claude_dir.join("settings.json");
+    let codex = codex_home.join("hooks.json");
+    let run = |args: &[&str]| {
+        let output = kan_command(home.path())
+            .args(args)
+            .env("CLAUDE_CONFIG_DIR", &claude_dir)
+            .env("CODEX_HOME", &codex_home)
+            .output()
+            .unwrap();
+        assert!(output.status.success());
+        json_output(&output)
+    };
+    let status = run(&["status", "--json"]);
+    for (report, path) in status["agents"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .zip([&claude, &codex])
+    {
+        assert_eq!(report["file_path"], path.to_str().unwrap());
+        assert_eq!(report["state"], "not_connected");
+    }
+    let agents = ["--agent", "claude", "--agent", "codex", "--json"];
+    run(&[&["install", "--dry-run"][..], &agents].concat());
+    assert!(!claude.exists());
+    assert!(!codex.exists());
+    run(&[&["install"][..], &agents].concat());
+    assert!(claude.is_file());
+    assert!(codex.is_file());
+    let removed = run(&[&["uninstall"][..], &agents].concat());
+    for report in removed["agents"].as_array().unwrap() {
+        assert_eq!(report["state"], "not_connected");
+        assert_eq!(report["changed"], true);
+    }
+    assert_eq!(fs::read_dir(home.path()).unwrap().count(), 0);
+
+    let fallback = kan_command(home.path())
+        .args(["status", "--json"])
+        .env("CLAUDE_CONFIG_DIR", "")
+        .env("CODEX_HOME", "relative")
+        .output()
+        .unwrap();
+    assert!(fallback.status.success());
+    let fallback = json_output(&fallback);
+    for (report, path) in fallback["agents"].as_array().unwrap().iter().zip([
+        home.path().join(".claude/settings.json"),
+        home.path().join(".codex/hooks.json"),
+    ]) {
+        assert_eq!(report["file_path"], path.to_str().unwrap());
+        assert_eq!(report["state"], "not_found");
+    }
+}
+
+#[test]
+fn timing_repairs_are_reported_in_json_and_text() {
+    let home = tempfile::tempdir().unwrap();
+    let codex = home.path().join(".codex");
+    fs::create_dir(&codex).unwrap();
+    fs::write(
+        codex.join("hooks.json"),
+        r#"{"hooks":{"Stop":[{"hooks":[{"type":"command","command":"kanban-hook --agent codex","async":true}]}]}}"#,
+    ).unwrap();
+
+    let status = kan(home.path(), &["status", "--json"]);
+    assert!(status.status.success());
+    assert_eq!(
+        json_output(&status)["agents"][1]["events_to_fix"],
+        serde_json::json!(["Stop"])
+    );
+
+    let preview = kan(home.path(), &["install", "--agent", "codex", "--dry-run"]);
+    assert!(preview.status.success());
+    let preview = String::from_utf8(preview.stdout).unwrap();
+    assert!(preview.lines().any(|line| line.trim() == "fix timing Stop"));
+    let updates = preview
+        .lines()
+        .find_map(|line| line.trim_start().strip_prefix("update "))
+        .unwrap();
+    assert!(!updates.contains("Stop"));
 }
 
 #[test]
@@ -149,6 +253,7 @@ fn install_reports_an_agent_error_and_keeps_other_agent_results() {
     assert_eq!(output.status.code(), Some(1));
     let json = json_output(&output);
     assert_eq!(json["ok"], false);
+    assert_eq!(json["agents"][0]["state"], "invalid");
     assert!(json["agents"][0]["error"]
         .as_str()
         .unwrap()
