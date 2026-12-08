@@ -614,7 +614,7 @@ Data availability today (🧪 in `SessionView` / `TaskView`): intent, next_step,
 
 **Notifications:** `UNUserNotificationCenter`. The app behavior is specified in [M2 app UI §10](m2-app-ui.md#10-notifications-pr-7).
 
-- Request authorization: `requestAuthorization(options: [.alert, .sound])`.
+- Request authorization with `requestAuthorization(options: [.alert, .sound])` from the setup guide's Notifications step ([M2 app UI §11](m2-app-ui.md#11-setup-guide-pr-8b)), not at launch. At launch, read the current authorization.
 - Show the startup backlog in the menu bar, popover, and board. Post via `on_notification` for conditions that become eligible after startup (§5.6). Use `BoardNotification.id` to identify repeat deliveries.
 - Tapping a notification opens the window and selects that task (needs `UNUserNotificationCenterDelegate`).
 - **Bundle:** use the permanent ID `io.github.benny123tw.kanban` and ad-hoc signing with `codesign -s -`. Notification behavior in the signed bundle is unverified. The earlier report of a bare executable failing or crashing also remains unverified.
@@ -645,7 +645,7 @@ The debug Rust dylib supplies metadata for Swift binding generation. The build p
 | **M0 hook validation on macOS** | Capture real Claude Code and Codex hook events with the [M0 kit](m0/README.md). | CLI sessions validated on 2026-12-03. [Desktop app compatibility and other checks are open.](m0/README.md#remaining-checks) |
 | **M1 core + CLI** | Rust shim, event schema and session fold, task layer, assignment, notification rules, `kan` CLI, and synthetic fixtures | Core and CLI implemented, including the M0 findings. Live macOS smoke tests are open. |
 | **M2 UniFFI + desktop app** | UniFFI bindings, `notify` / FSEvents, the five app views (§9.0), system notifications, signed app bundle, and a user-invoked hook installer for selected agents | Typed Rust snapshots, the Swift build, the signed bundle, and creating a task from an unassigned session are in place. The next step is the board and needs-you views, built to the [UI specification](m2-app-ui.md). See the [M2 PR sequence](m2-plan.md#pr-sequence). |
-| **M3 polish** | Stored state transitions in the timeline, drag-to-assign, manual intent / next-step edits (as ops in `tasks.jsonl`), settings page with health, `kan doctor`, automatic log rotation, the ⌘K command palette, and sidebar views for Working, Waiting for next, and Done ([deferred from M2](m2-app-ui.md#11-deferred-to-m3)) | Not started |
+| **M3 polish** | Stored state transitions in the timeline, drag-to-assign, manual intent / next-step edits (as ops in `tasks.jsonl`), settings page with health, `kan doctor`, automatic log rotation, the ⌘K command palette, and sidebar views for Working, Waiting for next, and Done ([deferred from M2](m2-app-ui.md#12-deferred-to-m3)) | Not started |
 | **M4 extras** | Optional auto-summary (opt-in), Backlog.md reading (if still needed) | Not started |
 | **M5 read-only Jira / Gitea mapping** | Tasks get an external key (e.g. `PROJ-123`, `gitea:org/repo#45`); periodically pull title, status and assignee read-only onto the card; **no write-back**; suggest a mapping when a branch name contains an issue key; `claim <external key>` may then auto-create the task (§13, decision 2) | Not started. Both are self-hosted and you can create API tokens freely (§13, decision 7), so access is not a blocker; ⚠️ the APIs themselves have not been researched |
 

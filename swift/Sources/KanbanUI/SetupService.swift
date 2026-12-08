@@ -1,0 +1,97 @@
+import KanbanBindings
+
+public enum SetupStep: Int, CaseIterable, Sendable {
+  case welcome, tools, agents, review, notify, done
+}
+
+public enum ToolState: Equatable, Sendable {
+  case notInstalled, installed
+  case failed(String)
+}
+
+public struct ToolStatus: Equatable, Sendable, Identifiable {
+  public let name: String
+  public let state: ToolState
+  public var id: String { name }
+
+  package init(name: String, state: ToolState) {
+    self.name = name
+    self.state = state
+  }
+}
+
+public enum LoginShell: Equatable, Sendable {
+  case zsh, bash, fish
+  case other(String)
+
+  public var pathLine: String {
+    self == .fish ? "fish_add_path ~/.kanban/bin" : #"export PATH="$HOME/.kanban/bin:$PATH""#
+  }
+
+  public var startupFile: String {
+    switch self {
+    case .fish: "~/.config/fish/config.fish"
+    case .zsh: "~/.zshrc"
+    case .bash: "~/.bash_profile"
+    case .other: "your shell’s startup file"
+    }
+  }
+}
+
+public enum PathCheck: Equatable, Sendable {
+  case notChecked, checking, found, missing, failed
+}
+
+public enum AgentAvailability: Equatable, Sendable {
+  case notFound, notConnected, partial, connected, invalid
+}
+
+public struct AgentSetup: Equatable, Sendable, Identifiable {
+  public let agent: HookAgent
+  public let displayPath: String
+  public let filePath: String
+  public let availability: AgentAvailability
+  public let eventsToAdd: [String]
+  public let eventsToFix: [String]
+  public let keptCount: Int
+  public let backupPath: String?
+  public let jsonFragment: String?
+  public let error: String?
+  public let changed: Bool
+  public var id: HookAgent { agent }
+
+  package init(
+    agent: HookAgent, displayPath: String, filePath: String, availability: AgentAvailability,
+    eventsToAdd: [String], eventsToFix: [String], keptCount: Int, backupPath: String?,
+    jsonFragment: String?, error: String?, changed: Bool
+  ) {
+    self.agent = agent
+    self.displayPath = displayPath
+    self.filePath = filePath
+    self.availability = availability
+    self.eventsToAdd = eventsToAdd
+    self.eventsToFix = eventsToFix
+    self.keptCount = keptCount
+    self.backupPath = backupPath
+    self.jsonFragment = jsonFragment
+    self.error = error
+    self.changed = changed
+  }
+}
+
+public enum NotificationAuthorization: Equatable, Sendable {
+  case notDetermined, on, off
+}
+
+public protocol SetupService: Sendable {
+  func toolStatus() async -> [ToolStatus]
+  func installTools() async -> [ToolStatus]
+  func loginShell() async -> LoginShell
+  func checkPath() async -> PathCheck
+  func agentStatus() async -> [AgentSetup]
+  func installHooks(_ agents: [HookAgent]) async -> [AgentSetup]
+  func notificationAuthorization() async -> NotificationAuthorization
+  func requestNotifications() async -> NotificationAuthorization
+  @MainActor func openNotificationSettings()
+  @MainActor func reveal(_ absolutePath: String)
+}

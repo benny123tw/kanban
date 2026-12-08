@@ -1,5 +1,6 @@
 import KanbanBindings
 import Testing
+import UserNotifications
 
 @testable import Kanban
 
@@ -49,4 +50,49 @@ private func blocked(_ taskID: String) -> BoardNotification {
 
   delivery.resolve(granted: true)
   #expect(delivered.isEmpty)
+}
+
+@MainActor
+@Test(arguments: [UNAuthorizationStatus.authorized, .provisional, .denied])
+func launchResolvesPreviouslyDecidedAuthorization(_ status: UNAuthorizationStatus) async {
+  var delivered: [String] = []
+  var requests = 0
+  let notifications = SystemNotifications(
+    readStatus: { status }, requestPermission: { requests += 1 },
+    delivery: AuthorizedDelivery { delivered.append($0.id) })
+  notifications.post(blocked("KAN-1"))
+  await notifications.start(routing: NotificationRouting {}).value
+
+  #expect(requests == 0)
+  #expect(delivered == (status == .denied ? [] : ["task-blocked:KAN-1"]))
+  notifications.post(blocked("KAN-2"))
+  #expect(delivered.last == "task-blocked:KAN-2")
+}
+
+@MainActor
+@Test(arguments: [UNAuthorizationStatus.authorized, .denied])
+func launchHoldsUndecidedNotificationsUntilTheGuideRequestsPermission(
+  _ decision: UNAuthorizationStatus
+) async {
+  var status: UNAuthorizationStatus = .notDetermined
+  var delivered: [String] = []
+  var requests = 0
+  let notifications = SystemNotifications(
+    readStatus: { status },
+    requestPermission: {
+      requests += 1
+      status = decision
+    },
+    delivery: AuthorizedDelivery { delivered.append($0.id) })
+  notifications.post(blocked("KAN-1"))
+  await notifications.start(routing: NotificationRouting {}).value
+  notifications.post(blocked("KAN-2"))
+  notifications.withdraw(["task-blocked:KAN-1"])
+
+  #expect(requests == 0)
+  #expect(delivered.isEmpty)
+  #expect(await notifications.authorization() == .notDetermined)
+  #expect(await notifications.requestAuthorization() == (decision == .authorized ? .on : .off))
+  #expect(requests == 1)
+  #expect(delivered == (decision == .authorized ? ["task-blocked:KAN-2"] : []))
 }

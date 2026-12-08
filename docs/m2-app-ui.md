@@ -10,7 +10,8 @@ The mockups live in a private Claude canvas (page “v3 Linear + Glass”, appro
 | [Board window](#4-board-window), [Menu bar popover](#5-menu-bar-popover), [Actions](#6-actions), [States](#7-states) | PR 4 |
 | [Task detail](#9-task-detail-pr-5) | PR 5 |
 | [Notifications](#10-notifications-pr-7) | PR 7 |
-| [Deferred to M3](#11-deferred-to-m3) | Planning |
+| [Setup guide](#11-setup-guide-pr-8b) | PR 8b |
+| [Deferred to M3](#12-deferred-to-m3) | Planning |
 
 ## 1. Principles
 
@@ -205,7 +206,7 @@ From top to bottom:
 3. **Unassigned** disclosure with the session count, collapsed at launch. Expanded, it lists §3.6 rows, each with a ghost **Create task** button, followed by “Unassigned sessions never notify.” It is disabled at zero. Only this list scrolls: navigation above it and the footer below it stay in the window.
 4. Footer pinned to the bottom: the resolved data directory from `Board.data_dir()` in SF Mono 10.5, `inkTertiary`, selectable. When the snapshot skipped lines, add “N log lines skipped” above it.
 
-M2 has no other sidebar items. See [§11](#11-deferred-to-m3).
+M2 has no other sidebar items. See [§12](#12-deferred-to-m3).
 
 ### 4.2 Toolbar
 
@@ -328,11 +329,80 @@ The copy comes from Rust, so the CLI and the app use the same wording. Each noti
 
 **Clicking.** A click presents the board through the same path as Open Board (§5) and opens the task’s detail. It adds a page to the history (§9.1), so Back returns to the page that was on screen before. A click that launches the app waits until the board window can open and the model exists, then does the same. If the task no longer exists, the detail shows its failure view.
 
-**Permission.** The app asks for alert and sound permission at launch. macOS asks only the first time. Until that request resolves, the app holds new notifications, because macOS silently drops requests added while the first prompt is unanswered, and Rust reports each condition only once. If Benny allows, the held notifications whose conditions still apply are posted. If Benny declines, they are dropped. Later notifications are still submitted, so they appear once notifications are turned on in System Settings. Declining changes nothing else: the count, popover, and board keep showing attention, and no in-app prompt asks again.
+**Permission.** The app no longer asks at launch. It reads the current authorization instead. If notifications are allowed (including provisional), held and new notifications are posted. If they are denied, held ones are dropped, and later ones are still submitted so they appear once notifications are turned on in System Settings. If Benny has not been asked yet, the app holds new notifications until the setup guide's Notifications step (§11) asks. macOS silently drops requests added while the first prompt is unanswered, and Rust reports each condition only once, so holding is required. Withdrawals remove held notifications whose conditions cleared, which keeps the hold bounded. Declining changes nothing else: the count, popover, and board keep showing attention, and the app does not ask again outside the guide.
 
 **Testing.** Delivery goes through a sink protocol. Tests use a fake sink and never touch `UNUserNotificationCenter`, because the test runner is not an app bundle.
 
-## 11. Deferred to M3
+## 11. Setup guide (PR 8b)
+
+A full-window guide connects Kanban to the agents. It installs the command-line tools, merges Kanban's hooks into the agents Benny picks, and asks for notification permission. The approved mockup is canvas page “v4 Setup guide” (2026-12-08). The Rust installer behind it is `kanban-core::hooks`, shared with `kan hooks` ([m2-plan, Hook installation](m2-plan.md#hook-installation)).
+
+**When it shows.** The board window shows the guide in place of the board on the first launch. UserDefaults key `setupState` is `none` (absent), `deferred`, or `completed`. Set Up Later sets `deferred`, and Open Board on Done sets `completed`. Neither shows the guide again automatically. **Kanban › Set Up Agents…** (after About in the app menu) always opens the guide at Welcome, with every status read again. While the guide shows, the window has no sidebar or toolbar, the guide is not a history page, and Go › Back and Forward are disabled.
+
+**Layout.** One step at a time in a 560 pt column, centered vertically.
+- **Header**, 48 pt: progress dots centered (current 18 × 6 pt in ink, past 6 pt in tertiary ink, later 6 pt in `progressTodo`), and Set Up Later as a ghost button on the right on every step but Done.
+- **Footer**, 64 pt, under a hairline: Back (secondary) on the left on every step but Welcome and Done; on the right, the step's skip action (ghost) and its primary button with ⏎. Buttons are 32 pt.
+- Titles are 24 pt semibold, with leads at 14 pt in secondary ink.
+
+| Step | Content | Primary | Skip |
+| --- | --- | --- | --- |
+| Welcome | App mark, “Set up Kanban”, the three steps, “Nothing outside Kanban changes until you confirm it on the step that changes it.” | Get Started | |
+| 1 Command-line tools | `~/.kanban/bin` with `kan` and `kanban-hook` and their state. “Put kan on your PATH” with the line for the login shell and Copy, and the PATH check result | Install, then Continue | Skip |
+| 2 Agents | One card per agent: checkbox, mark, name, config path, note | Continue (disabled with nothing picked) | Skip for Now (goes to Notifications) |
+| 2 Review | One card per picked agent: state, Adds, Keeps, Backup; Show what Kanban adds | Install Hooks, then Continue | |
+| 3 Notifications | A sample banner and the current state | Turn On Notifications while not asked, else Continue | Not Now |
+| Done | “You're set”, a summary row per item, and how to reopen the guide | Open Board | |
+
+**Tools.** The app bundle carries both binaries in `Contents/Helpers`, each signed ad hoc. Install copies them into `~/.kanban/bin` (mode 755), then checks the login shell (the shell from the user record, run as `<shell> -lc 'command -v kan'` with a 3 s timeout).
+- The PATH line follows that shell:
+  - fish: `fish_add_path ~/.kanban/bin` in `~/.config/fish/config.fish`
+  - zsh: `export PATH="$HOME/.kanban/bin:$PATH"` in `~/.zshrc`
+  - bash: the same line in `~/.bash_profile`
+- The result line:
+  - “Found kan on the PATH of your login shell”, with an ink dot.
+  - Not on the PATH yet, with an orange dot.
+  - “Couldn't check your login shell”, with a gray dot, on a timeout.
+
+**Agents.** Cards for Claude Code and Codex always show. The note and whether the card can be picked come from the installer's state:
+
+| State | Note | Card |
+| --- | --- | --- |
+| `not_connected` | Found | Picked by default |
+| `partial` | Partly connected | Picked by default |
+| `connected` | Connected | Checked and disabled |
+| `not_found` (no config directory) | Not installed | Disabled |
+| `invalid` (unreadable or malformed config) | Can't read the file, in red | Disabled |
+
+The config path is `$CLAUDE_CONFIG_DIR` or `~/.claude` for Claude Code, and `$CODEX_HOME` or `~/.codex` for Codex. An app opened from Finder does not inherit the shell's environment, so the app reads those two variables from the same login-shell probe and uses them only when they are absolute paths.
+
+**Review.** Each card's header shows a state:
+- Before installing: Ready, with a gray dot.
+- After installing:
+  - Claude Code shows Connected, with an ink dot.
+  - Codex shows Needs trust, with an orange dot and the `/hooks` callout. Codex runs hooks only after Benny trusts them there.
+  - An agent that failed shows Not changed, with a red square, the installer's error, Show in Finder, and Try Again.
+- Adds counts the events, and names any whose timing is fixed.
+- Keeps counts the other handlers left in place.
+- Backup is the backup path, or none when the file is new.
+
+Show what Kanban adds discloses the exact JSON per agent. When some agents fail, the primary becomes “Continue Without <agents>”. Nothing is written until Install Hooks, and only to picked agents.
+
+**Notifications.** Turn On Notifications asks macOS (alert and sound), then shows “Notifications are on.” with a check, or an Off card with Open System Settings (`x-apple.systempreferences:com.apple.Notifications-Settings.extension`). When permission was already decided, the step shows that state and the primary is Continue.
+
+**Done summary.** One row each for command-line tools, Claude Code, Codex, and Notifications. Each row has a mark and a note:
+- A check means done.
+- An orange dot means something is left to do, such as “Trust the hooks with /hooks”.
+- A short gray dash means skipped or not changed.
+
+**Agent marks.** Claude Code and Codex are identified by their marks, drawn bare at 20 pt on Agents and 14 pt on Review.
+- The shapes come from Simple Icons v16.40.0 (CC0): the Claude mark, and the OpenAI mark for Codex.
+- They are kept as SVG strings in code and loaded as template images, so no resource bundle is needed.
+- Claude uses its brand clay `#D97757` (`Theme.claudeMark`). Codex uses ink, because OpenAI's brand is black and white.
+- The trademarks belong to Anthropic and OpenAI. The marks only identify which agent a setting applies to.
+
+**Testing.** `SetupModel` takes a `SetupService` protocol, and tests use a fake. The live service honors `KANBAN_SETUP_HOME`, for manual checks against a scratch home. With it set, the service skips reading `CLAUDE_CONFIG_DIR` and `CODEX_HOME`, so a manual check never sees the real configs.
+
+## 12. Deferred to M3
 
 Decided on 2026-12-06.
 
@@ -342,7 +412,7 @@ Decided on 2026-12-06.
 | Sidebar views for Working, Waiting for next, and Done | The plan’s PR 4 needs only the board, the attention list, and the unassigned panel. The mockups show these views as filtered lists grouped by status |
 | Light theme | M2 ships dark only |
 
-## 12. PR 4 checklist
+## 13. PR 4 checklist
 
 In addition to the plan’s acceptance criteria for PR 4:
 

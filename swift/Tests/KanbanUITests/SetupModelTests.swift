@@ -1,0 +1,347 @@
+import KanbanBindings
+import Testing
+
+@testable import KanbanUI
+
+@MainActor
+final class FakeSetupService: SetupService {
+  var tools = [
+    ToolStatus(name: "kan", state: .notInstalled),
+    ToolStatus(name: "kanban-hook", state: .notInstalled),
+  ]
+  var agents = [agent(.claude, .notConnected), agent(.codex, .partial)]
+  var authorization: NotificationAuthorization = .notDetermined
+  var requestedAuthorization: NotificationAuthorization = .on
+  var nextHookResults: [HookAgent: AgentSetup] = [:]
+  var pausePathCheck = false
+  private(set) var toolInstalls = 0
+  private(set) var pathChecks = 0
+  private(set) var hookInstalls: [[HookAgent]] = []
+  private(set) var notificationRequests = 0
+  private(set) var revealed: [String] = []
+  private(set) var settingsOpens = 0
+  private var pendingPathCheck: CheckedContinuation<PathCheck, Never>?
+  private var pathCheckStarted: CheckedContinuation<Void, Never>?
+
+  static func agent(
+    _ agent: HookAgent, _ availability: AgentAvailability, error: String? = nil,
+    changed: Bool = false
+  ) -> AgentSetup {
+    let relativePath = agent == .claude ? ".claude/settings.json" : ".codex/hooks.json"
+    return AgentSetup(
+      agent: agent, displayPath: "~/\(relativePath)", filePath: "/fixture/\(relativePath)",
+      availability: availability, eventsToAdd: [], eventsToFix: [], keptCount: 0,
+      backupPath: nil, jsonFragment: nil, error: error, changed: changed)
+  }
+
+  func toolStatus() async -> [ToolStatus] { tools }
+
+  func installTools() async -> [ToolStatus] {
+    toolInstalls += 1
+    tools = tools.map { ToolStatus(name: $0.name, state: .installed) }
+    return tools
+  }
+
+  func loginShell() async -> LoginShell { .fish }
+
+  func checkPath() async -> PathCheck {
+    pathChecks += 1
+    guard pausePathCheck else { return .found }
+    return await withCheckedContinuation { continuation in
+      pendingPathCheck = continuation
+      pathCheckStarted?.resume()
+      pathCheckStarted = nil
+    }
+  }
+
+  func waitForPathCheck() async {
+    guard pendingPathCheck == nil else { return }
+    await withCheckedContinuation { pathCheckStarted = $0 }
+  }
+
+  func resolvePathCheck(_ result: PathCheck) {
+    pendingPathCheck?.resume(returning: result)
+    pendingPathCheck = nil
+  }
+
+  func agentStatus() async -> [AgentSetup] { agents }
+
+  func installHooks(_ agents: [HookAgent]) async -> [AgentSetup] {
+    hookInstalls.append(agents)
+    return agents.map { nextHookResults[$0] ?? Self.agent($0, .connected, changed: true) }
+  }
+
+  func notificationAuthorization() async -> NotificationAuthorization { authorization }
+
+  func requestNotifications() async -> NotificationAuthorization {
+    notificationRequests += 1
+    return requestedAuthorization
+  }
+
+  func openNotificationSettings() { settingsOpens += 1 }
+  func reveal(_ absolutePath: String) { revealed.append(absolutePath) }
+}
+
+@MainActor
+@Suite(.timeLimit(.minutes(1)))
+struct SetupModelTests {
+  private func toolsSkipped(_ model: SetupModel) async {
+    await model.primary()
+    model.skip()
+  }
+
+  @Test func footerAndSummaryFollowTheFullSetup() async {
+    let service = FakeSetupService()
+    var outcomes: [SetupOutcome] = []
+    let model = SetupModel(service: service) { outcomes.append($0) }
+    await model.load()
+
+    #expect(model.step == .welcome)
+    #expect(model.primaryTitle == "Get Started")
+    #expect(model.primaryEnabled)
+    #expect(model.skipTitle == nil)
+    #expect(!model.showsBack)
+    #expect(model.showsSetUpLater)
+
+    await model.primary()
+    #expect(model.step == .tools)
+    #expect(model.primaryTitle == "Install")
+    #expect(model.skipTitle == "Skip")
+    #expect(model.showsBack && model.showsSetUpLater)
+    #expect(model.shell == .fish)
+    #expect(model.pathCheck == .notChecked)
+
+    service.pausePathCheck = true
+    let install = Task { await model.primary() }
+    await service.waitForPathCheck()
+    #expect(model.tools.map(\.state) == [.installed, .installed])
+    #expect(model.pathCheck == .checking)
+    #expect(!model.primaryEnabled)
+    service.resolvePathCheck(.found)
+    await install.value
+    #expect(service.toolInstalls == 1)
+    #expect(service.pathChecks == 1)
+    #expect(model.pathCheck == .found)
+    #expect(model.primaryTitle == "Continue")
+    #expect(model.skipTitle == nil)
+
+    await model.primary()
+    #expect(model.step == .agents)
+    #expect(model.primaryTitle == "Continue")
+    #expect(model.skipTitle == "Skip for Now")
+    #expect(model.showsBack && model.showsSetUpLater)
+    #expect(model.agents.map(\.agent) == [.claude, .codex])
+    #expect(model.selected == [.claude, .codex])
+
+    await model.primary()
+    #expect(model.step == .review)
+    #expect(model.primaryTitle == "Install Hooks")
+    #expect(model.skipTitle == nil)
+    #expect(model.showsBack && model.showsSetUpLater)
+    #expect(model.installResults == nil)
+    await model.primary()
+    #expect(model.installResults?.map(\.agent) == [.claude, .codex])
+    #expect(model.primaryTitle == "Continue")
+
+    await model.primary()
+    #expect(model.step == .notify)
+    #expect(model.primaryTitle == "Turn On Notifications")
+    #expect(model.skipTitle == "Not Now")
+    #expect(model.showsBack && model.showsSetUpLater)
+    #expect(!model.notificationsAsked)
+    await model.primary()
+    #expect(model.step == .notify)
+    #expect(model.notifications == .on)
+    #expect(model.notificationsAsked)
+    #expect(service.notificationRequests == 1)
+    #expect(model.primaryTitle == "Continue")
+    #expect(model.skipTitle == nil)
+
+    await model.primary()
+    #expect(model.step == .done)
+    #expect(model.primaryTitle == "Open Board")
+    #expect(model.skipTitle == nil)
+    #expect(!model.showsBack && !model.showsSetUpLater)
+    #expect(
+      model.summary == [
+        SummaryRow(label: "Command-line tools", note: "~/.kanban/bin", mark: .ok),
+        SummaryRow(label: "Claude Code", note: "Connected", mark: .ok),
+        SummaryRow(label: "Codex", note: "Trust the hooks with /hooks", mark: .todo),
+        SummaryRow(label: "Notifications", note: "On", mark: .ok),
+      ])
+    await model.primary()
+    #expect(outcomes == [.completed])
+  }
+
+  @Test func enteringToolsChecksPathWhenBothAreInstalled() async {
+    let service = FakeSetupService()
+    service.tools = service.tools.map { ToolStatus(name: $0.name, state: .installed) }
+    let model = SetupModel(service: service) { _ in }
+    await model.primary()
+
+    #expect(model.step == .tools)
+    #expect(model.primaryTitle == "Continue")
+    #expect(model.pathCheck == .found)
+    #expect(service.pathChecks == 1)
+    #expect(service.toolInstalls == 0)
+  }
+
+  @Test(arguments: [AgentAvailability.notFound, .invalid, .connected])
+  func unavailableAgentsAreNeverSelectedOrInstalled(_ availability: AgentAvailability) async {
+    let service = FakeSetupService()
+    service.agents[1] = FakeSetupService.agent(.codex, availability)
+    let model = SetupModel(service: service) { _ in }
+    await toolsSkipped(model)
+
+    #expect(model.agents.map(\.agent) == [.claude, .codex])
+    #expect(model.selected == [.claude])
+    #expect(!model.isSelectable(.codex))
+    model.toggle(.codex)
+    model.toggle(.claude)
+    #expect(model.selected.isEmpty)
+    #expect(!model.primaryEnabled)
+    await model.primary()
+    await model.retry(.codex)
+    #expect(model.step == .agents)
+    #expect(service.hookInstalls.isEmpty)
+
+    model.toggle(.claude)
+    await model.primary()
+    await model.primary()
+    #expect(service.hookInstalls == [[.claude]])
+    #expect(model.installResults?.map(\.agent) == [.claude])
+  }
+
+  @Test func selectionSurvivesBackAndRevisitingReview() async {
+    let service = FakeSetupService()
+    let model = SetupModel(service: service) { _ in }
+    await toolsSkipped(model)
+    model.toggle(.codex)
+    await model.primary()
+    model.back()
+    #expect(model.step == .agents)
+    #expect(model.selected == [.claude])
+    #expect(model.installResults == nil)
+    await model.primary()
+    await model.primary()
+    model.back()
+    #expect(model.installResults?.map(\.agent) == [.claude])
+    #expect(model.selected == [.claude])
+
+    model.toggle(.codex)
+    await model.primary()
+    #expect(model.primaryTitle == "Install Hooks")
+    await model.primary()
+    #expect(service.hookInstalls == [[.claude], [.codex]])
+    #expect(model.installResults?.map(\.agent) == [.claude, .codex])
+  }
+
+  @Test func skippingToolsAndAgentsGoesDirectlyToNotifications() async {
+    let service = FakeSetupService()
+    let model = SetupModel(service: service) { _ in }
+    await toolsSkipped(model)
+    #expect(model.step == .agents)
+    #expect(service.toolInstalls == 0 && service.pathChecks == 0)
+
+    model.skip()
+    #expect(model.step == .notify)
+    model.back()
+    #expect(model.step == .agents)
+    model.skip()
+    model.skip()
+    #expect(model.step == .done)
+    #expect(service.hookInstalls.isEmpty)
+    #expect(service.notificationRequests == 0)
+    #expect(
+      model.summary == [
+        SummaryRow(label: "Command-line tools", note: "Skipped", mark: .skipped),
+        SummaryRow(label: "Claude Code", note: "Not connected", mark: .skipped),
+        SummaryRow(label: "Codex", note: "Not connected", mark: .skipped),
+        SummaryRow(label: "Notifications", note: "Not now", mark: .skipped),
+      ])
+  }
+
+  @Test(arguments: SetupStep.allCases)
+  func setUpLaterFinishesOnce(_ step: SetupStep) async {
+    let service = FakeSetupService()
+    var outcomes: [SetupOutcome] = []
+    let model = SetupModel(service: service) { outcomes.append($0) }
+    if step.rawValue >= SetupStep.tools.rawValue { await model.primary() }
+    if step.rawValue >= SetupStep.agents.rawValue { model.skip() }
+    if step == .review { await model.primary() }
+    if step == .notify || step == .done { model.skip() }
+    if step == .done { model.skip() }
+    #expect(model.step == step)
+
+    model.setUpLater()
+    model.setUpLater()
+    #expect(outcomes == [.deferred])
+  }
+
+  @Test(arguments: [true, false])
+  func hookFailureCanBeRetriedOrSkipped(_ retry: Bool) async throws {
+    let service = FakeSetupService()
+    let failure = FakeSetupService.agent(.codex, .invalid, error: "Invalid JSON")
+    service.nextHookResults[.codex] = failure
+    let model = SetupModel(service: service) { _ in }
+    await toolsSkipped(model)
+    await model.primary()
+    await model.primary()
+    #expect(service.hookInstalls == [[.claude, .codex]])
+    #expect(model.primaryTitle == "Continue Without Codex")
+    #expect(model.installResults?.last == failure)
+
+    model.reveal(.codex)
+    #expect(service.revealed == [failure.filePath])
+    if retry {
+      let claude = try #require(model.installResults?.first)
+      service.nextHookResults.removeValue(forKey: .codex)
+      await model.retry(.claude)
+      await model.retry(.codex)
+      #expect(service.hookInstalls == [[.claude, .codex], [.codex]])
+      #expect(model.installResults?.first == claude)
+      #expect(model.installResults?.last?.error == nil)
+      #expect(model.primaryTitle == "Continue")
+    }
+
+    await model.primary()
+    #expect(model.step == .notify)
+    model.skip()
+    #expect(model.step == .done)
+    #expect(
+      model.summary[2]
+        == SummaryRow(
+          label: "Codex", note: retry ? "Trust the hooks with /hooks" : "Not changed",
+          mark: retry ? .todo : .skipped))
+  }
+
+  @Test(arguments: [NotificationAuthorization.on, .off])
+  func decidedNotificationStatusContinuesWithoutRequesting(
+    _ authorization: NotificationAuthorization
+  ) async {
+    let service = FakeSetupService()
+    service.authorization = authorization
+    service.agents[1] = FakeSetupService.agent(.codex, .connected)
+    let model = SetupModel(service: service) { _ in }
+    await toolsSkipped(model)
+    model.skip()
+
+    #expect(model.notifications == authorization)
+    #expect(model.primaryTitle == "Continue")
+    #expect(model.skipTitle == nil)
+    if authorization == .off {
+      model.openNotificationSettings()
+      #expect(service.settingsOpens == 1)
+    }
+    await model.primary()
+    #expect(model.step == .done)
+    #expect(!model.notificationsAsked)
+    #expect(service.notificationRequests == 0)
+    #expect(model.summary[2] == SummaryRow(label: "Codex", note: "Connected", mark: .ok))
+    #expect(
+      model.summary.last
+        == SummaryRow(
+          label: "Notifications", note: authorization == .on ? "On" : "Off",
+          mark: authorization == .on ? .ok : .skipped))
+  }
+}

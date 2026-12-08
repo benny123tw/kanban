@@ -6,21 +6,64 @@ import UserNotifications
 @MainActor
 final class SystemNotifications: NSObject, NotificationSink, UNUserNotificationCenterDelegate {
   private nonisolated static let taskIDKey = "task_id"
-  private let center = UNUserNotificationCenter.current()
+  private let center: UNUserNotificationCenter?
+  private let readStatus: @MainActor () async -> UNAuthorizationStatus
+  private let requestPermission: @MainActor () async throws -> Void
+  private let delivery: AuthorizedDelivery
   private var routing: NotificationRouting?
-  private lazy var delivery = AuthorizedDelivery { [center] in Self.add($0, to: center) }
 
-  func start(routing: NotificationRouting) {
+  override convenience init() {
+    let center = UNUserNotificationCenter.current()
+    self.init(
+      readStatus: { await center.notificationSettings().authorizationStatus },
+      requestPermission: { _ = try await center.requestAuthorization(options: [.alert, .sound]) },
+      delivery: AuthorizedDelivery { Self.add($0, to: center) }, center: center)
+  }
+
+  init(
+    readStatus: @escaping @MainActor () async -> UNAuthorizationStatus,
+    requestPermission: @escaping @MainActor () async throws -> Void,
+    delivery: AuthorizedDelivery,
+    center: UNUserNotificationCenter? = nil
+  ) {
+    self.readStatus = readStatus
+    self.requestPermission = requestPermission
+    self.delivery = delivery
+    self.center = center
+  }
+
+  @discardableResult
+  func start(routing: NotificationRouting) -> Task<Void, Never> {
     self.routing = routing
-    center.delegate = self
-    Task {
-      let granted = (try? await center.requestAuthorization(options: [.alert, .sound])) ?? false
-      delivery.resolve(granted: granted)
+    center?.delegate = self
+    return Task {
+      switch await authorization() {
+      case .on: delivery.resolve(granted: true)
+      case .off: delivery.resolve(granted: false)
+      case .notDetermined: break
+      }
     }
   }
 
+  func authorization() async -> NotificationAuthorization {
+    switch await readStatus() {
+    case .authorized, .provisional, .ephemeral: .on
+    case .denied: .off
+    case .notDetermined: .notDetermined
+    @unknown default: .off
+    }
+  }
+
+  func requestAuthorization() async -> NotificationAuthorization {
+    try? await requestPermission()
+    let status = await authorization()
+    delivery.resolve(granted: status == .on)
+    return status
+  }
+
   func deliveredIDs() async -> Set<String> {
-    Set(await center.deliveredNotifications().map(\.request.identifier))
+    guard let center else { return [] }
+    return Set(await center.deliveredNotifications().map(\.request.identifier))
   }
 
   func post(_ notification: BoardNotification) {
@@ -40,8 +83,8 @@ final class SystemNotifications: NSObject, NotificationSink, UNUserNotificationC
   func withdraw(_ ids: Set<String>) {
     delivery.withdraw(ids)
     let identifiers = Array(ids)
-    center.removePendingNotificationRequests(withIdentifiers: identifiers)
-    center.removeDeliveredNotifications(withIdentifiers: identifiers)
+    center?.removePendingNotificationRequests(withIdentifiers: identifiers)
+    center?.removeDeliveredNotifications(withIdentifiers: identifiers)
   }
 
   nonisolated func userNotificationCenter(

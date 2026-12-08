@@ -30,12 +30,17 @@ enum KanbanMain {
 private struct KanbanApp: App {
   @NSApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
   @State private var model: BoardModel
+  @State private var gate: SetupGate
 
   init() {
     let notifications = SystemNotifications()
     let model = Self.makeModel(notificationSink: notifications)
+    let gate = SetupGate(defaults: .standard) { finish in
+      SetupModel(service: LiveSetupService(notifications: notifications), finish: finish)
+    }
     _model = State(initialValue: model)
-    appDelegate.configure(model: model, notifications: notifications)
+    _gate = State(initialValue: gate)
+    appDelegate.configure(model: model, notifications: notifications, gate: gate)
   }
 
   var body: some Scene {
@@ -51,20 +56,26 @@ private struct KanbanApp: App {
 
     // Suppressed so a future login-item launch can stay in the menu bar; user launches present it from the delegate.
     Window("Kanban", id: BoardPresenter.windowID) {
-      BoardWindowView(model: model)
+      SetupRoot(model: model, setup: gate)
         .background(WindowReader { presenter.track(boardWindow: $0) })
     }
     .defaultLaunchBehavior(.suppressed)
     .defaultSize(Theme.Metric.windowDefault)
     .windowStyle(.hiddenTitleBar)
     .commands {
+      CommandGroup(after: .appInfo) {
+        Button("Set Up Agents…") {
+          gate.open()
+          presenter.present()
+        }
+      }
       CommandMenu("Go") {
         Button("Back") { model.goBack() }
           .keyboardShortcut("[", modifiers: .command)
-          .disabled(!model.canGoBack || model.newTaskRequested)
+          .disabled(gate.isShowing || !model.canGoBack || model.newTaskRequested)
         Button("Forward") { model.goForward() }
           .keyboardShortcut("]", modifiers: .command)
-          .disabled(!model.canGoForward || model.newTaskRequested)
+          .disabled(gate.isShowing || !model.canGoForward || model.newTaskRequested)
       }
     }
   }
@@ -85,11 +96,13 @@ private final class AppDelegate: NSObject, NSApplicationDelegate {
   private lazy var routing = NotificationRouting(present: presenter.present)
   private weak var model: BoardModel?
   private var notifications: SystemNotifications?
+  private var gate: SetupGate?
   private var terminating = false
 
-  func configure(model: BoardModel, notifications: SystemNotifications) {
+  func configure(model: BoardModel, notifications: SystemNotifications, gate: SetupGate) {
     self.model = model
     self.notifications = notifications
+    self.gate = gate
     Task {
       await routing.register { [weak model] in await model?.open($0) }
     }
@@ -100,6 +113,7 @@ private final class AppDelegate: NSObject, NSApplicationDelegate {
   }
 
   func applicationDidFinishLaunching(_ notification: Notification) {
+    gate?.launch()
     presenter.present()
   }
 
