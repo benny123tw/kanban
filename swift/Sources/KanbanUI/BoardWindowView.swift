@@ -60,6 +60,10 @@ public struct BoardWindowView: View {
     }
   }
 
+  /// The sheet is its own window, but the board window still sees events outside it. The Go menu
+  /// is disabled the same way.
+  private var sheetOpen: Bool { model.newTaskRequested }
+
   private var detailOpen: Bool { model.section == .board && model.openTaskID != nil }
 
   @ViewBuilder private var content: some View {
@@ -103,14 +107,14 @@ public struct BoardWindowView: View {
     .clipped()
     .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { pageWidth = $0 }
     .background(
-      PageSwipeReader(
-        isEnabled: model.page != .board || !BoardContentView.columnsOverflow(in: pageWidth),
-        canGoBack: model.canGoBack, canGoForward: model.canGoForward, cancellation: swipeCancellations,
-        update: swiped))
+      PageNavigationReader(
+        swipesEnabled: !sheetOpen && (model.page != .board || !BoardContentView.columnsOverflow(in: pageWidth)),
+        canGoBack: model.canGoBack && !sheetOpen, canGoForward: model.canGoForward && !sheetOpen,
+        cancellation: swipeCancellations, update: swiped))
   }
 
   /// A finished swipe swaps the pages without animation: the revealed page is already in place.
-  private func swiped(_ update: PageSwipeUpdate) {
+  private func swiped(_ update: PageNavigationUpdate) {
     switch update {
     case .progress(let amount):
       if swipeStart == nil {
@@ -127,12 +131,12 @@ public struct BoardWindowView: View {
         swipeStart = nil
         if startedOn == model.page { go(committed) }
       }
-    case .discrete(let direction):
+    case .step(let direction):
       go(direction)
     }
   }
 
-  private func go(_ direction: SwipeDirection?) {
+  private func go(_ direction: PageDirection?) {
     switch direction {
     case .back: model.goBack()
     case .forward: model.goForward()
@@ -381,11 +385,51 @@ private struct DetailKeyHints: View {
   }
 }
 
+/// Back and forward, as at the leading edge of a Finder or Safari toolbar. Their shortcuts live on
+/// the Go menu, so the buttons only name them in their help.
+private struct HistoryButtons: View {
+  let model: BoardModel
+
+  var body: some View {
+    HStack(spacing: 2) {
+      button("Back", systemImage: "chevron.left", keys: "⌘[", target: model.backHistory.last) {
+        model.goBack()
+      }
+      button("Forward", systemImage: "chevron.right", keys: "⌘]", target: model.forwardHistory.last) {
+        model.goForward()
+      }
+    }
+  }
+
+  private func button(
+    _ title: String, systemImage: String, keys: String, target: HistoryEntry?, action: @escaping () -> Void
+  ) -> some View {
+    Button(action: action) {
+      Image(systemName: systemImage)
+        .font(Theme.Font.historyIcon)
+        .frame(width: Theme.Metric.historyIconWidth)
+    }
+    .buttonStyle(KanbanButtonStyle(kind: .ghost))
+    .disabled(target == nil)
+    .help("\(title) (\(keys))")
+    .accessibilityLabel(target.map { "\(title) to \(Self.name(of: $0.page))" } ?? title)
+  }
+
+  private static func name(of page: Page) -> String {
+    switch page {
+    case .board: "Board"
+    case .needsYou: "Needs you"
+    case .task(let taskID): taskID
+    }
+  }
+}
+
 private struct ToolbarView: View {
   @Bindable var model: BoardModel
 
   var body: some View {
     HStack(spacing: 10) {
+      HistoryButtons(model: model)
       if let taskID = model.openTaskID, model.section == .board {
         Breadcrumb(taskID: taskID) { model.closeDetail() }
         Spacer()
