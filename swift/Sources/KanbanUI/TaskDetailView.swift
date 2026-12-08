@@ -1,16 +1,20 @@
+import KanbanBindings
 import SwiftUI
 
 struct TaskDetailView: View {
-  @Bindable var model: BoardModel
+  let taskID: String
+  let detail: TaskDetail?
+  let error: String?
+  let now: UInt64
+  let scroll: PageScroll
+  let retry: () -> Void
 
   var body: some View {
     Group {
-      if let detail = model.detail {
-        content(DetailProjection(detail: detail, now: model.nowMs))
-      } else if let error = model.detailError {
-        FailureView(title: "Couldn’t open \(model.openTaskID ?? "the task")", message: error) {
-          Task { await model.refresh() }
-        }
+      if let detail {
+        content(DetailProjection(detail: detail, now: now))
+      } else if let error {
+        FailureView(title: "Couldn’t open \(taskID)", message: error, retry: retry)
       } else {
         Color.clear
       }
@@ -28,12 +32,14 @@ struct TaskDetailView: View {
           .padding(.bottom, 24)
           .frame(maxWidth: .infinity, alignment: .leading)
       }
+      .remembersScroll(.detailMain, in: scroll)
       Hairline(axis: .vertical)
       ScrollView(.vertical) {
         PropertiesColumn(detail: detail)
           .padding(.horizontal, 20)
           .padding(.vertical, 24)
       }
+      .remembersScroll(.detailProperties, in: scroll)
       .frame(width: Theme.Metric.detailPropertiesWidth)
       .background(Theme.properties)
     }

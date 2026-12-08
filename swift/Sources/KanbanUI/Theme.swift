@@ -21,6 +21,10 @@ public enum Theme {
   public static let tileBorder = Color.white.opacity(0.08)
   /// The task detail's properties column.
   public static let properties = Color(hex: 0x0D0E10)
+  /// Shades the page a swipe reveals, until it is fully uncovered.
+  public static let swipeShade = Color.black.opacity(0.28)
+  /// Shadow on the leading edge of the page a swipe moves over the other.
+  public static let swipeShadow = Color.black.opacity(0.35)
 
   public static let ink = Color(hex: 0xEDEDEF)
   public static let inkBody = Color(hex: 0xD6D6DA)
@@ -51,6 +55,7 @@ public enum Theme {
     public static let listRowHeight: CGFloat = 44
     public static let columnGap: CGFloat = 12
     public static let columnMinWidth: CGFloat = 200
+    public static let swipeShadowWidth: CGFloat = 16
     public static let cardPaddingH: CGFloat = 12
     public static let cardPaddingV: CGFloat = 10
     public static let cardGap: CGFloat = 8
@@ -100,6 +105,8 @@ public enum Theme {
     /// Waits shorter than this show no spinner.
     public static let loaderDelay: Duration = .milliseconds(300)
     public static let copiedFeedback: Duration = .milliseconds(1500)
+    /// How far the lower page trails a swipe, as a share of the page width.
+    public static let swipeParallax: CGFloat = 0.3
   }
 }
 
