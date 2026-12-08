@@ -7,7 +7,7 @@ import Testing
 /// Polls until `condition` holds or the deadline passes. Live updates arrive from FSEvents or the
 /// worker's two-second safety check, so the bound covers both.
 @MainActor
-private func eventually(seconds: Double = 8, _ condition: () -> Bool) async -> Bool {
+func eventually(seconds: Double = 8, _ condition: () -> Bool) async -> Bool {
   let deadline = ContinuousClock.now + .seconds(seconds)
   while !condition() {
     guard ContinuousClock.now < deadline else { return false }
@@ -16,19 +16,19 @@ private func eventually(seconds: Double = 8, _ condition: () -> Bool) async -> B
   return true
 }
 
-private func wallMs() -> UInt64 {
+func wallMs() -> UInt64 {
   UInt64(Date().timeIntervalSince1970 * 1_000)
 }
 
-private func append(_ line: String, to url: URL) throws {
+func append(_ line: String, to url: URL) throws {
   let handle = try FileHandle(forWritingTo: url)
   defer { try? handle.close() }
   try handle.seekToEnd()
   try handle.write(contentsOf: Data((line + "\n").utf8))
 }
 
-private func blockLine(_ taskID: String) -> String {
-  #"{"ts_ms":\#(wallMs()),"op":"block","task":"\#(taskID)","text":"Need a label"}"#
+func blockLine(_ taskID: String, reason: String = "Need a label") -> String {
+  #"{"ts_ms":\#(wallMs()),"op":"block","task":"\#(taskID)","text":"\#(reason)"}"#
 }
 
 @MainActor

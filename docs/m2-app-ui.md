@@ -9,7 +9,8 @@ The mockups live in a private Claude canvas (page “v3 Linear + Glass”, appro
 | [Principles](#1-principles), [Tokens](#2-tokens), [Data mapping](#3-data-mapping) | Every app PR |
 | [Board window](#4-board-window), [Menu bar popover](#5-menu-bar-popover), [Actions](#6-actions), [States](#7-states) | PR 4 |
 | [Task detail](#9-task-detail-pr-5) | PR 5 |
-| [Deferred to M3](#10-deferred-to-m3) | Planning |
+| [Notifications](#10-notifications-pr-7) | PR 7 |
+| [Deferred to M3](#11-deferred-to-m3) | Planning |
 
 ## 1. Principles
 
@@ -204,7 +205,7 @@ From top to bottom:
 3. **Unassigned** disclosure with the session count, collapsed at launch. Expanded, it lists §3.6 rows, each with a ghost **Create task** button, followed by “Unassigned sessions never notify.” It is disabled at zero. Only this list scrolls: navigation above it and the footer below it stay in the window.
 4. Footer pinned to the bottom: the resolved data directory from `Board.data_dir()` in SF Mono 10.5, `inkTertiary`, selectable. When the snapshot skipped lines, add “N log lines skipped” above it.
 
-M2 has no other sidebar items. See [§10](#10-deferred-to-m3).
+M2 has no other sidebar items. See [§11](#11-deferred-to-m3).
 
 ### 4.2 Toolbar
 
@@ -310,7 +311,28 @@ J / K stay out of the history for two reasons. A history entry per task would tu
 
 The history lives in `BoardModel` rather than a `NavigationStack`, for three reasons: the popover opens tasks through the same model, `NavigationStack` would bring the system toolbar into the custom title area, and on macOS it provides none of these inputs. SwiftUI has no API for page swipes or the mouse's side buttons, so a local event monitor on the board window handles them.
 
-## 10. Deferred to M3
+## 10. Notifications (PR 7)
+
+The app posts a macOS notification when a task needs Benny after the app started watching. It adds no UI of its own. The menu bar count, the popover, and the board stay the complete view of attention, and they still work when notifications are turned off in System Settings.
+
+**When one is posted.** Rust decides eligibility (`BoardSnapshot::notifications()`), and Swift only delivers. A notification is posted when an unfinished task becomes blocked, or when one of its sessions starts waiting for input. Unassigned sessions never notify. Startup is quiet: conditions that were already present when the first snapshot arrived, including ones that arose while the app was closed, show only in the count, popover, and board. A later update that leaves a condition in place posts nothing more. A condition that clears and returns posts again.
+
+| Kind | Title | Body |
+| --- | --- | --- |
+| Task blocked | “KAN-n is blocked” | The block reason, or the task title |
+| Session needs input | “claude needs you (KAN-n)” | The session’s blocked reason, or the task title |
+
+The copy comes from Rust, so the CLI and the app use the same wording. Each notification plays the default sound and shows as a banner even when Kanban is frontmost.
+
+**Identity and withdrawal.** The request identifier is the Rust notification ID (`task-blocked:KAN-n`, `needs-input:<session key>`), so a returning condition replaces its earlier notification instead of stacking. Every snapshot carries the IDs that are still eligible. When a condition clears (the task is unblocked or done, or the agent gets its input), the app withdraws the delivered notification from Notification Center. The first snapshot also withdraws notifications left from a previous run whose conditions cleared while the app was closed, and keeps those that still apply without posting them again.
+
+**Clicking.** A click presents the board through the same path as Open Board (§5) and opens the task’s detail. It adds a page to the history (§9.1), so Back returns to the page that was on screen before. A click that launches the app waits until the board window can open and the model exists, then does the same. If the task no longer exists, the detail shows its failure view.
+
+**Permission.** The app asks for alert and sound permission at launch. macOS asks only the first time. Until that request resolves, the app holds new notifications, because macOS silently drops requests added while the first prompt is unanswered, and Rust reports each condition only once. If Benny allows, the held notifications whose conditions still apply are posted. If Benny declines, they are dropped. Later notifications are still submitted, so they appear once notifications are turned on in System Settings. Declining changes nothing else: the count, popover, and board keep showing attention, and no in-app prompt asks again.
+
+**Testing.** Delivery goes through a sink protocol. Tests use a fake sink and never touch `UNUserNotificationCenter`, because the test runner is not an app bundle.
+
+## 11. Deferred to M3
 
 Decided on 2026-12-06.
 
@@ -320,7 +342,7 @@ Decided on 2026-12-06.
 | Sidebar views for Working, Waiting for next, and Done | The plan’s PR 4 needs only the board, the attention list, and the unassigned panel. The mockups show these views as filtered lists grouped by status |
 | Light theme | M2 ships dark only |
 
-## 11. PR 4 checklist
+## 12. PR 4 checklist
 
 In addition to the plan’s acceptance criteria for PR 4:
 

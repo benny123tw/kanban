@@ -108,6 +108,20 @@ private func waitingColumn(_ model: BoardModel) throws -> [String] {
 }
 
 @MainActor
+@Test func openingANotificationTaskAddsOneBackHistoryPage() async throws {
+  let (model, directory) = try await makeModel()
+  defer { try? FileManager.default.removeItem(at: directory) }
+  model.section = .needsYou
+
+  await model.open("KAN-2")
+
+  #expect(model.detail?.task.id == "KAN-2")
+  #expect(model.backHistory.map(\.page) == [.board, .needsYou])
+  await model.goBack()?.value
+  #expect(model.page == .needsYou)
+}
+
+@MainActor
 @Test func eachPageGetsBackTheScrollOffsetsItWasLeftWith() async throws {
   let (model, directory) = try await makeModel()
   defer { try? FileManager.default.removeItem(at: directory) }

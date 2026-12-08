@@ -3,6 +3,7 @@ import Synchronization
 
 enum LiveEvent: Sendable {
   case change(revision: UInt64, snapshot: BoardSnapshot)
+  case notification(BoardNotification)
   case issue(BoardIssue)
 }
 
@@ -19,7 +20,9 @@ final class LiveObserver: BoardObserver {
     continuation.yield(.change(revision: revision, snapshot: snapshot))
   }
 
-  func onNotification(notification: BoardNotification) throws {}
+  func onNotification(notification: BoardNotification) throws {
+    continuation.yield(.notification(notification))
+  }
 
   func onError(issue: BoardIssue) throws {
     continuation.yield(.issue(issue))

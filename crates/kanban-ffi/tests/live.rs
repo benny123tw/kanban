@@ -122,6 +122,7 @@ fn updates_from_both_logs_and_keeps_a_single_detail_revision() {
     let receive = start(&board, true);
     let (first, baseline) = updated(&receive, |snap| !snap.tasks.is_empty());
     assert_eq!(baseline.tasks[0].sessions[0].state, SessionState::Working);
+    assert!(baseline.notification_ids.is_empty());
 
     append(
         dir,
@@ -130,6 +131,7 @@ fn updates_from_both_logs_and_keeps_a_single_detail_revision() {
     );
     let (blocked, snapshot) = updated(&receive, |s| s.tasks[0].status == TaskStatus::Blocked);
     assert!(blocked > first);
+    assert_eq!(snapshot.notification_ids, ["task-blocked:KAN-1"]);
     assert_eq!(board.snapshot().unwrap(), snapshot);
     let detail = board.task_detail_at("KAN-1".into(), blocked).unwrap();
     assert_eq!(detail.task, snapshot.tasks[0]);
@@ -150,10 +152,14 @@ fn updates_from_both_logs_and_keeps_a_single_detail_revision() {
             r#"{{"agent":"codex","session_id":"work","event":"PermissionRequest","ts_ms":{now}}}"#
         ),
     );
-    let (waiting, _) = updated(&receive, |s| {
+    let (waiting, snapshot) = updated(&receive, |s| {
         s.tasks[0].sessions[0].state == SessionState::NeedsInput
     });
     assert!(waiting > blocked);
+    assert_eq!(
+        snapshot.notification_ids,
+        ["task-blocked:KAN-1", "needs-input:codex:work"]
+    );
     assert!(matches!(next(&receive), Message::Notification(n) if n.id == "needs-input:codex:work"));
     assert_eq!(board.refresh().unwrap(), waiting);
     assert!(receive.try_recv().is_err());
@@ -336,7 +342,8 @@ fn startup_is_quiet_and_a_cleared_condition_can_notify_again() {
     );
     let board = board(directory.path());
     let receive = start(&board, false);
-    let (baseline, _) = updated(&receive, |s| s.tasks[0].status == TaskStatus::Blocked);
+    let (baseline, snapshot) = updated(&receive, |s| s.tasks[0].status == TaskStatus::Blocked);
+    assert_eq!(snapshot.notification_ids, ["task-blocked:KAN-1"]);
     assert_eq!(board.refresh().unwrap(), baseline);
     assert!(receive.try_recv().is_err());
 
@@ -345,16 +352,18 @@ fn startup_is_quiet_and_a_cleared_condition_can_notify_again() {
         TASKS_FILE,
         r#"{"ts_ms":2,"op":"unblock","task":"KAN-1"}"#,
     );
-    let (cleared, _) = updated(&receive, |s| s.tasks[0].status == TaskStatus::Open);
+    let (cleared, snapshot) = updated(&receive, |s| s.tasks[0].status == TaskStatus::Open);
     assert!(cleared > baseline);
+    assert!(snapshot.notification_ids.is_empty());
 
     append(
         directory.path(),
         TASKS_FILE,
         r#"{"ts_ms":3,"op":"block","task":"KAN-1"}"#,
     );
-    let (blocked, _) = updated(&receive, |s| s.tasks[0].status == TaskStatus::Blocked);
+    let (blocked, snapshot) = updated(&receive, |s| s.tasks[0].status == TaskStatus::Blocked);
     assert!(blocked > cleared);
+    assert_eq!(snapshot.notification_ids, ["task-blocked:KAN-1"]);
     assert!(matches!(next(&receive), Message::Notification(n) if n.id == "task-blocked:KAN-1"));
     board.stop();
 }

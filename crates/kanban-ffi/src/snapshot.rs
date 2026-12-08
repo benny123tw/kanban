@@ -7,10 +7,13 @@ pub struct BoardSnapshot {
     pub unassigned: Vec<SessionView>,
     pub bad_event_lines: u64,
     pub bad_task_lines: u64,
+    #[uniffi(default)]
+    pub notification_ids: Vec<String>,
 }
 
 impl From<core::BoardSnapshot> for BoardSnapshot {
     fn from(snapshot: core::BoardSnapshot) -> Self {
+        let notification_ids = snapshot.notifications().into_iter().map(|n| n.id).collect();
         let core::BoardSnapshot {
             now_ms,
             tasks,
@@ -24,6 +27,7 @@ impl From<core::BoardSnapshot> for BoardSnapshot {
             unassigned: unassigned.into_iter().map(SessionView::from).collect(),
             bad_event_lines,
             bad_task_lines,
+            notification_ids,
         }
     }
 }
