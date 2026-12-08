@@ -195,6 +195,83 @@ fn partial_install_respects_alternate_paths_and_existing_codex_description() {
 }
 
 #[test]
+fn duplicate_handlers_are_reported_and_install_keeps_the_preferred_group() {
+    let (_dir, home) = temp_home();
+    let path = config_path(&home, Agent::Claude);
+    assert_eq!(hooks::install(&home, Agent::Claude, TIME).error, None);
+    let connected = read_json(&path);
+    let canonical_group = &connected["hooks"]["SessionStart"][0];
+    let canonical = &canonical_group["hooks"][0];
+    let alternate = json!({
+        "type": "command", "timeout": 2, "command": "/tmp/kanban-hook --agent claude"
+    });
+    let startup = json!({"matcher": "startup", "hooks": [alternate]});
+    let scoped_canonical = json!({"matcher": null, "hooks": [canonical]});
+    let unscoped_alternate = json!({"hooks": [alternate]});
+    let preexisting_empty = json!({"hooks": []});
+    let user = json!({"type": "command", "command": "check.sh"});
+    let mixed = json!({"matcher": "startup", "hooks": [user, alternate]});
+    let padded_command_group = json!({"hooks": [{
+        "type": "command", "timeout": 2, "command": " $HOME/.kanban/bin/kanban-hook --agent claude"
+    }]});
+    let mistimed_canonical = json!({"hooks": [{
+        "type": "command", "timeout": 2, "async": true, "command": canonical["command"]
+    }]});
+    let cases = [
+        (json!([startup, canonical_group]), json!([canonical_group])),
+        (
+            json!([scoped_canonical, canonical_group]),
+            json!([canonical_group]),
+        ),
+        (
+            json!([padded_command_group, scoped_canonical]),
+            json!([scoped_canonical]),
+        ),
+        (json!([mistimed_canonical, startup]), json!([startup])),
+        (
+            json!([mixed, preexisting_empty, unscoped_alternate]),
+            json!([{"matcher": "startup", "hooks": [user]}, preexisting_empty, unscoped_alternate]),
+        ),
+        (
+            json!([startup, {"matcher": "resume", "hooks": [alternate]}]),
+            json!([startup]),
+        ),
+    ];
+    for (groups, expected) in cases {
+        let mut original = connected.clone();
+        original["hooks"]["SessionStart"] = groups;
+        let bytes = original.to_string();
+        fs::write(&path, &bytes).unwrap();
+        for preview in [
+            hooks::status(&home, Agent::Claude),
+            hooks::plan_install(&home, Agent::Claude, TIME),
+        ] {
+            assert_eq!(preview.state, HookState::Partial);
+            assert_eq!(preview.events_to_add, ["SessionStart"]);
+            assert!(preview.events_to_fix.is_empty());
+            assert!(!preview.changed);
+        }
+        assert_eq!(fs::read_to_string(&path).unwrap(), bytes);
+
+        let installed = hooks::install(&home, Agent::Claude, TIME);
+        assert_eq!(installed.error, None);
+        assert_eq!(installed.state, HookState::Connected);
+        assert_eq!(installed.events_to_add, ["SessionStart"]);
+        assert!(installed.events_to_fix.is_empty());
+        assert!(installed.changed);
+        original["hooks"]["SessionStart"] = expected;
+        assert_eq!(read_json(&path), original);
+
+        let repeat = hooks::install(&home, Agent::Claude, TIME);
+        assert_eq!(repeat.error, None);
+        assert_eq!(repeat.state, HookState::Connected);
+        assert!(repeat.events_to_add.is_empty());
+        assert!(!repeat.changed);
+        assert_eq!(repeat.backup_path, None);
+    }
+}
+
+#[test]
 fn similar_command_names_are_preserved_on_install_and_uninstall() {
     let (_dir, home) = temp_home();
     let path = config_path(&home, Agent::Claude);
@@ -272,7 +349,6 @@ fn mistimed_codex_stop_is_replaced_in_place_and_install_is_idempotent() {
     );
     mistimed["hooks"]["Stop"] = json!([
         {"matcher": "first", "hooks": [user_before, handler, user_after]},
-        {"matcher": "second", "hooks": []},
         other_group
     ]);
     assert_eq!(read_json(&path), mistimed);
@@ -283,6 +359,50 @@ fn mistimed_codex_stop_is_replaced_in_place_and_install_is_idempotent() {
     assert!(repeat.events_to_add.is_empty());
     assert!(repeat.events_to_fix.is_empty());
     assert_eq!(repeat.backup_path, None);
+}
+
+#[test]
+fn sync_timeouts_must_be_positive_numbers_and_are_repaired_in_place() {
+    let (_dir, home) = temp_home();
+    let path = config_path(&home, Agent::Codex);
+    assert_eq!(hooks::install(&home, Agent::Codex, TIME).error, None);
+    let mut expected = read_json(&path);
+    let canonical = expected["hooks"]["Stop"][0]["hooks"][0].clone();
+    let user = json!({"type": "command", "command": "check.sh"});
+    expected["hooks"]["Stop"] = json!([{"matcher": "custom", "hooks": [user, canonical]}]);
+    for timeout in [
+        json!(null),
+        json!(false),
+        json!("2"),
+        json!([]),
+        json!(0),
+        json!(-1),
+    ] {
+        let mut mistimed = expected.clone();
+        mistimed["hooks"]["Stop"][0]["hooks"][1]["timeout"] = timeout;
+        fs::write(&path, mistimed.to_string()).unwrap();
+
+        let status = hooks::status(&home, Agent::Codex);
+        assert_eq!(status.state, HookState::Partial);
+        assert_eq!(status.events_to_fix, ["Stop"]);
+
+        let installed = hooks::install(&home, Agent::Codex, TIME);
+        assert_eq!(installed.error, None);
+        assert_eq!(installed.state, HookState::Connected);
+        assert_eq!(installed.events_to_add, ["Stop"]);
+        assert_eq!(installed.events_to_fix, ["Stop"]);
+        assert!(installed.changed);
+        assert_eq!(read_json(&path), expected);
+    }
+
+    expected["hooks"]["Stop"][0]["hooks"][1]["timeout"] = json!(0.5);
+    fs::write(&path, expected.to_string()).unwrap();
+    let installed = hooks::install(&home, Agent::Codex, TIME);
+    assert_eq!(installed.error, None);
+    assert_eq!(installed.state, HookState::Connected);
+    assert!(installed.events_to_fix.is_empty());
+    assert!(!installed.changed);
+    assert_eq!(read_json(&path), expected);
 }
 
 #[test]
@@ -445,7 +565,6 @@ fn uninstall_removes_only_owned_handlers_and_newly_empty_groups_and_events() {
         json!({"theme":"dark","hooks":{
             "PostToolUse":[
                 {"matcher":"Edit","hooks":[user, other_agent, non_command]},
-                {"matcher":"Read","hooks":[]},
                 {"matcher":"","hooks":[]}
             ]
         }})

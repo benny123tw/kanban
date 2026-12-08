@@ -133,7 +133,12 @@ impl Timing {
         let asynchronous = &handler["async"];
         match self {
             Self::Async => asynchronous == &Value::Bool(true),
-            Self::Sync => handler.get("timeout").is_some() && !is_truthy(asynchronous),
+            Self::Sync => {
+                handler["timeout"]
+                    .as_f64()
+                    .is_some_and(|timeout| timeout > 0.0)
+                    && !is_truthy(asynchronous)
+            }
         }
     }
 }
@@ -268,30 +273,51 @@ fn process_config(report: &mut HookReport, action: Action) -> Result<(), BoardEr
     let mut changes = Vec::new();
     let mut timing_fixes = Vec::new();
     for &(event, timing) in agent.events() {
-        let (owned_count, correct) = handlers(hooks.get(event))
-            .filter(|handler| agent.owns_handler(handler))
-            .fold((0, None), |(count, correct), handler| {
-                (
-                    count + 1,
-                    correct.or_else(|| timing.matches(handler).then_some(handler)),
-                )
-            });
-        installed += usize::from(correct.is_some());
-        if correct.is_some() && owned_count == 1 {
-            continue;
+        let mut owned_count = 0;
+        let mut first_owned = None;
+        let mut preferred = None;
+        let groups = hooks.get(event).and_then(Value::as_array);
+        for (group_index, group) in groups.into_iter().flatten().enumerate() {
+            let Some(handlers) = group["hooks"].as_array() else {
+                continue;
+            };
+            let without_matcher = group.get("matcher").is_none();
+            for (handler_index, handler) in handlers.iter().enumerate() {
+                if !agent.owns_handler(handler) {
+                    continue;
+                }
+                owned_count += 1;
+                let position = (group_index, handler_index);
+                first_owned.get_or_insert(position);
+                let priority = (handler["command"] == agent.command(), without_matcher);
+                if timing.matches(handler)
+                    && preferred.is_none_or(|(best_priority, _, _)| priority > best_priority)
+                {
+                    preferred = Some((priority, position, handler));
+                }
+            }
         }
-        if correct.is_none() && owned_count > 0 {
-            timing_fixes.push(event.to_owned());
-        }
-        let handler = correct
-            .cloned()
-            .unwrap_or_else(|| timing.handler(agent.command()));
-        changes.push((event, handler, correct.is_none()));
+        let (handler, position) = match preferred {
+            Some((_, position, handler)) => {
+                installed += 1;
+                if owned_count == 1 {
+                    continue;
+                }
+                (handler.clone(), Some(position))
+            }
+            None => {
+                if first_owned.is_some() {
+                    timing_fixes.push(event.to_owned());
+                }
+                (timing.handler(agent.command()), first_owned)
+            }
+        };
+        changes.push((event, handler, position));
     }
 
     report.state = match installed {
         0 => HookState::NotConnected,
-        count if count == agent.events().len() => HookState::Connected,
+        _ if changes.is_empty() => HookState::Connected,
         _ => HookState::Partial,
     };
     report.kept_count = hooks
@@ -344,13 +370,13 @@ fn process_config(report: &mut HookReport, action: Action) -> Result<(), BoardEr
                 .or_insert_with(|| Value::Object(Map::new()))
                 .as_object_mut()
                 .unwrap();
-            for (event, handler, replace_first) in changes {
+            for (event, handler, position) in changes {
                 let groups = hooks
                     .entry(event)
                     .or_insert_with(|| Value::Array(Vec::new()))
                     .as_array_mut()
                     .unwrap();
-                install_handler(groups, agent, handler, replace_first);
+                install_handler(groups, agent, handler, position);
             }
             write_config(report, &target, original.as_ref(), &document, timestamp_ms)?;
             report.state = HookState::Connected;
@@ -394,29 +420,50 @@ fn handlers(groups: Option<&Value>) -> impl Iterator<Item = &Value> {
         .flatten()
 }
 
-fn install_handler(groups: &mut Vec<Value>, agent: Agent, handler: Value, replace_first: bool) {
-    let mut pending = Some(handler);
-    for handlers in groups
-        .iter_mut()
-        .filter_map(|group| group.get_mut("hooks").and_then(Value::as_array_mut))
-    {
-        handlers.retain_mut(|existing| {
-            if !agent.owns_handler(existing) {
-                return true;
-            }
-            let Some(handler) = &pending else {
-                return false;
-            };
-            if !replace_first && existing != handler {
-                return false;
-            }
-            *existing = pending.take().unwrap();
-            true
-        });
-    }
-    if let Some(handler) = pending {
+fn install_handler(
+    groups: &mut Vec<Value>,
+    agent: Agent,
+    mut handler: Value,
+    position: Option<(usize, usize)>,
+) {
+    let Some(position) = position else {
         groups.push(json!({"hooks": [handler]}));
-    }
+        return;
+    };
+    retain_group_handlers(groups, |index, existing| {
+        if index == position {
+            *existing = std::mem::take(&mut handler);
+            true
+        } else {
+            !agent.owns_handler(existing)
+        }
+    });
+}
+
+fn retain_group_handlers(
+    groups: &mut Vec<Value>,
+    mut retain: impl FnMut((usize, usize), &mut Value) -> bool,
+) -> bool {
+    let mut changed = false;
+    let mut group_index = 0;
+    groups.retain_mut(|group| {
+        let index = group_index;
+        group_index += 1;
+        let Some(handlers) = group.get_mut("hooks").and_then(Value::as_array_mut) else {
+            return true;
+        };
+        let previous_handlers = handlers.len();
+        let mut handler_index = 0;
+        handlers.retain_mut(|handler| {
+            let keep = retain((index, handler_index), handler);
+            handler_index += 1;
+            keep
+        });
+        let removed = handlers.len() != previous_handlers;
+        changed |= removed;
+        !removed || !handlers.is_empty()
+    });
+    changed
 }
 
 fn remove_handlers(document: &mut Map<String, Value>, agent: Agent) -> bool {
@@ -428,18 +475,9 @@ fn remove_handlers(document: &mut Map<String, Value>, agent: Agent) -> bool {
         let Some(groups) = groups.as_array_mut() else {
             return true;
         };
-        let previous_groups = groups.len();
-        groups.retain_mut(|group| {
-            let Some(handlers) = group.get_mut("hooks").and_then(Value::as_array_mut) else {
-                return true;
-            };
-            let previous_handlers = handlers.len();
-            handlers.retain(|handler| !agent.owns_handler(handler));
-            let removed = handlers.len() != previous_handlers;
-            changed |= removed;
-            !removed || !handlers.is_empty()
-        });
-        groups.len() == previous_groups || !groups.is_empty()
+        let removed = retain_group_handlers(groups, |_, handler| !agent.owns_handler(handler));
+        changed |= removed;
+        !removed || !groups.is_empty()
     });
     changed
 }

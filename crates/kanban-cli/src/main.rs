@@ -157,7 +157,7 @@ fn cmd_hooks(command: HooksCommand, json: bool) -> Result<ExitCode, BoardError> 
             .map(|agent| hooks::uninstall(&home, agent.into(), timestamp))
             .collect(),
     };
-    let ok = usage.is_some() || reports.iter().all(|report| report.error.is_none());
+    let ok = reports.iter().all(|report| report.error.is_none());
     if json {
         let agents: Vec<_> = reports
             .into_iter()

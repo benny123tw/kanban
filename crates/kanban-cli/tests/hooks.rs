@@ -53,6 +53,25 @@ fn install_with_no_selection_prints_status_and_usage_without_changes() {
 }
 
 #[test]
+fn install_with_no_selection_reports_invalid_config_and_usage() {
+    let home = tempfile::tempdir().unwrap();
+    let codex = home.path().join(".codex");
+    fs::create_dir(&codex).unwrap();
+    let config = codex.join("hooks.json");
+    fs::write(&config, "{").unwrap();
+
+    let output = kan(home.path(), &["install", "--json"]);
+    assert_eq!(output.status.code(), Some(1));
+    let json = json_output(&output);
+    assert_eq!(json["ok"], false);
+    assert!(json["usage"].as_str().unwrap().contains("--agent"));
+    assert_eq!(json["agents"][1]["agent"], "codex");
+    assert_eq!(json["agents"][1]["state"], "invalid");
+    assert!(json["agents"][1]["error"].is_string());
+    assert_eq!(fs::read_to_string(config).unwrap(), "{");
+}
+
+#[test]
 fn dry_run_reports_each_selected_agent_and_writes_nothing() {
     let home = tempfile::tempdir().unwrap();
     let claude = home.path().join(".claude");
