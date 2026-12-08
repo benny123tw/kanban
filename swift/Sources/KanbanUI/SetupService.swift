@@ -60,6 +60,13 @@ public struct AgentSetup: Equatable, Sendable, Identifiable {
   public let changed: Bool
   public var id: HookAgent { agent }
 
+  var connectedAfterInstall: Self {
+    Self(
+      agent: agent, displayPath: displayPath, filePath: filePath, availability: .connected,
+      eventsToAdd: eventsToAdd, eventsToFix: eventsToFix, keptCount: keptCount,
+      backupPath: backupPath, jsonFragment: jsonFragment, error: error, changed: changed)
+  }
+
   package init(
     agent: HookAgent, displayPath: String, filePath: String, availability: AgentAvailability,
     eventsToAdd: [String], eventsToFix: [String], keptCount: Int, backupPath: String?,

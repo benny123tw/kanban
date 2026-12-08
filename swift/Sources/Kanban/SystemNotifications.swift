@@ -37,11 +37,7 @@ final class SystemNotifications: NSObject, NotificationSink, UNUserNotificationC
     self.routing = routing
     center?.delegate = self
     return Task {
-      switch await authorization() {
-      case .on: delivery.resolve(granted: true)
-      case .off: delivery.resolve(granted: false)
-      case .notDetermined: break
-      }
+      resolveDelivery(for: await authorization())
     }
   }
 
@@ -50,15 +46,23 @@ final class SystemNotifications: NSObject, NotificationSink, UNUserNotificationC
     case .authorized, .provisional, .ephemeral: .on
     case .denied: .off
     case .notDetermined: .notDetermined
-    @unknown default: .off
+    @unknown default: .notDetermined
     }
   }
 
   func requestAuthorization() async -> NotificationAuthorization {
     try? await requestPermission()
     let status = await authorization()
-    delivery.resolve(granted: status == .on)
+    resolveDelivery(for: status)
     return status
+  }
+
+  private func resolveDelivery(for status: NotificationAuthorization) {
+    switch status {
+    case .on: delivery.resolve(granted: true)
+    case .off: delivery.resolve(granted: false)
+    case .notDetermined: break
+    }
   }
 
   func deliveredIDs() async -> Set<String> {

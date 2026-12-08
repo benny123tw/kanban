@@ -226,7 +226,7 @@ private struct SetupAgentPick: View {
     .opacity(enabled || agent.availability == .connected ? 1 : 0.55)
     .onHover { hovering = $0 }
     .animation(Theme.Motion.hover, value: hovering)
-    .accessibilityAddTraits(selected ? .isSelected : [])
+    .accessibilityAddTraits(selected || agent.availability == .connected ? .isSelected : [])
     .accessibilityValue(note)
   }
 
@@ -304,8 +304,7 @@ struct SetupReviewStep: View {
   }
 
   private var rows: [AgentSetup] {
-    let source = model.installResults ?? model.agents
-    return source.filter { model.selected.contains($0.agent) }
+    model.installResults ?? model.agents.filter { model.selected.contains($0.agent) }
   }
 
   private var failed: [AgentSetup] { (model.installResults ?? []).filter { $0.error != nil } }
@@ -320,7 +319,11 @@ struct SetupReviewStep: View {
     guard let results = model.installResults else {
       return "Kanban merges its hooks into each file and keeps everything already there. It saves a backup first."
     }
-    if failed.isEmpty { return "Kanban saved a backup of each file before changing it." }
+    if failed.isEmpty {
+      return results.contains { $0.backupPath != nil }
+        ? "Kanban saved a backup of each existing file before changing it."
+        : "Kanban created the files, so there was nothing to back up."
+    }
     let connected = results.filter { $0.error == nil }.map(\.agent.displayName)
     let unchanged = ListFormatter.localizedString(byJoining: failed.map(\.agent.displayName))
     if connected.isEmpty { return "\(unchanged) \(failed.count == 1 ? "was" : "were") left as \(failed.count == 1 ? "it was" : "they were")." }
@@ -389,8 +392,10 @@ private struct SetupChangeCard: View {
             .fixedSize(horizontal: false, vertical: true)
           HStack(spacing: 8) {
             Button("Show in Finder") { model.reveal(row.agent) }
+              .accessibilityLabel("Show \(row.agent.displayName)’s file in Finder")
             Button("Try Again") { Task { await model.retry(row.agent) } }
-              .disabled(model.installingHooks)
+              .disabled(model.isBusy)
+              .accessibilityLabel("Try again for \(row.agent.displayName)")
           }
           .buttonStyle(KanbanButtonStyle(kind: .secondary))
         }
@@ -437,7 +442,14 @@ private struct SetupChangeCard: View {
   private var adds: String {
     let events = row.eventsToAdd
     guard let first = events.first, let last = events.last else { return "Nothing, already connected" }
-    var text = events.count == 1 ? "1 hook event, \(first)" : "\(events.count) hook events, from \(first) to \(last)"
+    // DESIGN §4.4 and §4.5 define 10 Claude Code events and 7 Codex events.
+    let everyEvent = events.count == (row.agent == .claude ? 10 : 7)
+    var text =
+      events.count == 1
+      ? "1 hook event, \(first)"
+      : everyEvent
+        ? "\(events.count) hook events, from \(first) to \(last)"
+        : "\(events.count) hook events: \(ListFormatter.localizedString(byJoining: events))"
     if !row.eventsToFix.isEmpty {
       text += ". Fixes the timing of \(ListFormatter.localizedString(byJoining: row.eventsToFix))"
     }

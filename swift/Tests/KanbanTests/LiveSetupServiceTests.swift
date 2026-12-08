@@ -1,3 +1,5 @@
+import Foundation
+import KanbanBindings
 import KanbanUI
 import Testing
 
@@ -21,6 +23,14 @@ func loginShellUsesTheExecutableBasename(
   #expect(detected.pathLine == line)
 }
 
+@Test(arguments: [
+  (LoginShell.zsh, "-lic"), (.bash, "-lc"), (.fish, "-lc"), (.other("tcsh"), "-lc"),
+])
+func shellProbeUsesInteractiveLoginOnlyForZsh(_ shell: LoginShell, _ flag: String) {
+  let command = "command -v kan"
+  #expect(LiveSetupService.probeArguments(for: shell, command: command) == [flag, command])
+}
+
 @Test func displayPathsAbbreviateOnlyTheSetupHome() {
   let home = "/fixture/my home"
   #expect(
@@ -42,4 +52,73 @@ func configOverridesRejectPathsThatAreNotValidAbsolutePaths(_ path: String?) {
 @Test func configOverridesPreserveAbsolutePaths() {
   let path = "/fixture/config with spaces"
   #expect(LiveSetupService.absolutePath(path) == path)
+}
+
+@Test func configProbeReadsExactlyTheFieldsAfterTheLastMarker() {
+  let earlierFrame = "startup\0KANBAN-SETUP\0/old/claude\0/old/codex\0"
+  let lastFrame = "\0KANBAN-SETUP\0\0/new/codex/KANBAN-SETUP\0"
+  let output = Data((earlierFrame + lastFrame).utf8)
+  let overrides = LiveSetupService.parseConfigOverrides(output)
+  #expect(overrides == .init(claude: nil, codex: "/new/codex/KANBAN-SETUP"))
+  #expect(LiveSetupService.parseConfigOverrides(Data("\0KANBAN-SETUP\0\0\0".utf8)) == .init())
+}
+
+@Test(arguments: [
+  "/claude\0/codex\0",
+  "\0KANBAN-SETUP\0/claude\0",
+  "\0KANBAN-SETUP\0/claude\0/codex",
+  "\0KANBAN-SETUP\0/claude\0/codex\0trailer\0",
+  "\0KANBAN-SETUP\0/claude\0/codex\0\0KANBAN-SETUP\0",
+])
+func configProbeRejectsMissingOrMalformedFrames(_ output: String) {
+  #expect(LiveSetupService.parseConfigOverrides(Data(output.utf8)) == nil)
+}
+
+@MainActor
+@Test(arguments: ["", "./fixture", "~/fixture", "/fixture\0/home"])
+func invalidSetupHomeDisablesToolAndHookOperations(_ home: String) async {
+  let service = setupService(home: home)
+  let message = "KANBAN_SETUP_HOME must be an absolute path"
+
+  #expect(await service.toolStatus().map(\.state) == [.notInstalled, .notInstalled])
+  #expect(await service.installTools().map(\.state) == [.failed(message), .failed(message)])
+  #expect(await service.checkPath() == .failed)
+
+  let status = await service.agentStatus()
+  #expect(status.map(\.agent) == [.claude, .codex])
+  #expect(status.map(\.availability) == [.invalid, .invalid])
+  #expect(status.map(\.error) == [message, message])
+  #expect(status.allSatisfy { $0.filePath.isEmpty })
+
+  let installed = await service.installHooks([.codex])
+  #expect(installed == [status[1]])
+}
+
+@MainActor
+@Test func absoluteSetupHomeUsesTheStandardizedDirectory() async throws {
+  let files = FileManager.default
+  let root = files.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+  let home = root.appendingPathComponent("home", isDirectory: true)
+  try files.createDirectory(at: home, withIntermediateDirectories: true)
+  defer { try? files.removeItem(at: root) }
+  try files.createDirectory(
+    at: root.appendingPathComponent("other"), withIntermediateDirectories: false)
+  try files.createSymbolicLink(at: root.appendingPathComponent("alias"), withDestinationURL: home)
+
+  let service = setupService(home: "\(root.path)/other/../alias")
+  let status = await service.agentStatus()
+  let canonicalHome = home.resolvingSymlinksInPath().path
+  #expect(
+    status.map(\.filePath) == [
+      "\(canonicalHome)/.claude/settings.json", "\(canonicalHome)/.codex/hooks.json",
+    ])
+  #expect(status.map(\.displayPath) == ["~/.claude/settings.json", "~/.codex/hooks.json"])
+}
+
+@MainActor
+private func setupService(home: String) -> LiveSetupService {
+  LiveSetupService(
+    notifications: SystemNotifications(
+      readStatus: { .notDetermined }, requestPermission: {}, delivery: AuthorizedDelivery { _ in }),
+    environment: ["KANBAN_SETUP_HOME": home])
 }

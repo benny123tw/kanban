@@ -11,16 +11,17 @@ public struct SetupGuideView: View {
   public var body: some View {
     VStack(spacing: 0) {
       header
-      ScrollView {
-        step
-          .frame(maxWidth: Theme.Metric.setupColumnWidth, alignment: .leading)
-          .padding(.horizontal, 24)
-          .padding(.top, 24)
-          .padding(.bottom, 40)
-          .frame(maxWidth: .infinity)
-          .containerRelativeFrame(.vertical, alignment: .center) { length, _ in length }
+      GeometryReader { viewport in
+        ScrollView {
+          step
+            .frame(maxWidth: Theme.Metric.setupColumnWidth, alignment: .leading)
+            .padding(.horizontal, 24)
+            .padding(.top, 24)
+            .padding(.bottom, 40)
+            .frame(maxWidth: .infinity, minHeight: viewport.size.height)
+        }
+        .scrollBounceBehavior(.basedOnSize)
       }
-      .scrollBounceBehavior(.basedOnSize)
       Hairline()
       footer
     }
@@ -40,6 +41,7 @@ public struct SetupGuideView: View {
         if model.showsSetUpLater {
           Button("Set Up Later") { model.setUpLater() }
             .buttonStyle(KanbanButtonStyle(kind: .ghost))
+            .disabled(model.isBusy)
         }
       }
     }
@@ -63,16 +65,18 @@ public struct SetupGuideView: View {
       if model.showsBack {
         Button("Back") { model.back() }
           .buttonStyle(KanbanButtonStyle(kind: .secondary, height: Theme.Metric.setupButtonHeight))
-          .disabled(busy)
+          .disabled(model.isBusy)
       }
       Spacer()
       if let skip = model.skipTitle {
         Button(skip) { model.skip() }
           .buttonStyle(KanbanButtonStyle(kind: .ghost, height: Theme.Metric.setupButtonHeight))
-          .disabled(busy)
+          .disabled(model.isBusy)
       }
       Button {
-        Task { await model.primary() }
+        // Captured now: a second press queued before the step changes must not act on the next step.
+        let step = model.step
+        Task { await model.primary(from: step) }
       } label: {
         ShortcutLabel(title: model.primaryTitle, keys: "⏎", onLight: true)
       }
@@ -83,8 +87,6 @@ public struct SetupGuideView: View {
     .padding(.horizontal, 24)
     .frame(height: Theme.Metric.setupFooterHeight)
   }
-
-  private var busy: Bool { model.installingTools || model.installingHooks }
 }
 
 /// One dot per step: past steps dim, the current one widens into a bar.
@@ -101,7 +103,8 @@ private struct SetupProgress: View {
     }
     .animation(Theme.Motion.disclosure, value: step)
     .accessibilityElement(children: .ignore)
-    .accessibilityLabel("Step \(step.rawValue + 1) of \(SetupStep.allCases.count), \(step.title)")
+    .accessibilityLabel("Setup progress")
+    .accessibilityValue(step.title)
   }
 
   private func color(for item: SetupStep) -> Color {
@@ -113,10 +116,10 @@ extension SetupStep {
   var title: String {
     switch self {
     case .welcome: "Welcome"
-    case .tools: "Command-line tools"
-    case .agents: "Agents"
-    case .review: "Review changes"
-    case .notify: "Notifications"
+    case .tools: "Step 1 of 3, command-line tools"
+    case .agents: "Step 2 of 3, agents"
+    case .review: "Step 2 of 3, review changes"
+    case .notify: "Step 3 of 3, notifications"
     case .done: "Done"
     }
   }

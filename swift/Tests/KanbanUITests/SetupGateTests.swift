@@ -12,6 +12,32 @@ struct SetupGateTests {
     try await test(defaults)
   }
 
+  @Test func openingOrDeferringSetupWaitsForToolInstallationToFinish() async throws {
+    try await withDefaults { defaults in
+      let service = FakeSetupService()
+      service.pausePathCheck = true
+      let gate = SetupGate(defaults: defaults) { SetupModel(service: service, finish: $0) }
+      gate.launch()
+      let guide = try #require(gate.guide)
+      await guide.primary()
+
+      let install = Task { await guide.primary() }
+      await service.waitForPathCheck()
+      #expect(guide.isBusy)
+      gate.open()
+      guide.setUpLater()
+      #expect(gate.guide === guide)
+      #expect(defaults.string(forKey: "setupState") == nil)
+
+      service.resolvePathCheck(.found)
+      await install.value
+      #expect(!guide.isBusy)
+      guide.setUpLater()
+      #expect(!gate.isShowing)
+      #expect(defaults.string(forKey: "setupState") == "deferred")
+    }
+  }
+
   @Test(arguments: [nil, "none", "deferred", "completed", "unknown"] as [String?])
   func launchUsesThePersistedSetupState(_ state: String?) async throws {
     try await withDefaults { defaults in
@@ -66,7 +92,7 @@ struct SetupGateTests {
       let guide = try #require(gate.guide)
       await guide.primary()
       guide.skip()
-      guide.skip()
+      await skipAgents(guide)
       guide.skip()
       #expect(guide.step == .done)
       await guide.primary()

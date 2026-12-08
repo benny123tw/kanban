@@ -68,6 +68,7 @@ private struct KanbanApp: App {
           gate.open()
           presenter.present()
         }
+        .disabled(gate.guide?.isBusy == true)
       }
       CommandMenu("Go") {
         Button("Back") { model.goBack() }

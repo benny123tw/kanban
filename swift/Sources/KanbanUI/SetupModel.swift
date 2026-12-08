@@ -13,6 +13,7 @@ public struct SummaryRow: Equatable, Sendable, Identifiable {
 
 @MainActor @Observable
 public final class SetupModel {
+  private static let toolNames = ["kan", "kanban-hook"]
   public private(set) var step: SetupStep = .welcome
   public private(set) var tools: [ToolStatus] = []
   public private(set) var installingTools = false
@@ -34,7 +35,6 @@ public final class SetupModel {
   private var requestingNotifications = false
   private var beforeNotifications: SetupStep = .agents
   private var hookResults: [HookAgent: AgentSetup] = [:]
-  private var reviewedAgents: Set<HookAgent> = []
 
   public init(service: any SetupService, finish: @escaping @MainActor (SetupOutcome) -> Void) {
     self.service = service
@@ -49,23 +49,18 @@ public final class SetupModel {
     async let toolStatus = service.toolStatus()
     async let loginShell = service.loginShell()
     async let agentStatus = service.agentStatus()
-    async let authorization = service.notificationAuthorization()
-    let (tools, shell, agents, notifications) = await (
-      toolStatus, loginShell, agentStatus, authorization
-    )
+    let (tools, shell, agents) = await (toolStatus, loginShell, agentStatus)
     guard !finished else { return }
     self.tools = tools
     self.shell = shell
     self.agents = agents
-    self.notifications = notifications
     selected = Set(agents.map(\.agent).filter(isSelectable))
     loaded = true
   }
 
   public func toggle(_ agent: HookAgent) {
-    guard !busy, !finished, isSelectable(agent) else { return }
+    guard !isBusy, !finished, isSelectable(agent) else { return }
     if selected.remove(agent) == nil { selected.insert(agent) }
-    updateInstallResults()
   }
 
   public func isSelectable(_ agent: HookAgent) -> Bool {
@@ -91,13 +86,13 @@ public final class SetupModel {
   }
 
   public var primaryEnabled: Bool {
-    !busy && !finished && (step != .agents || !selected.isEmpty)
+    !isBusy && !finished && (step != .agents || !selected.isEmpty || !hasSelectableAgent)
   }
 
   public var skipTitle: String? {
     switch step {
     case .tools where !toolsInstalled: "Skip"
-    case .agents: "Skip for Now"
+    case .agents where hasSelectableAgent: "Skip for Now"
     case .notify where notifications == .notDetermined: "Not Now"
     default: nil
     }
@@ -107,16 +102,20 @@ public final class SetupModel {
   public var showsSetUpLater: Bool { step != .done }
 
   public func primary() async {
-    guard primaryEnabled else { return }
+    await primary(from: step)
+  }
+
+  public func primary(from step: SetupStep) async {
+    guard self.step == step, primaryEnabled else { return }
     switch step {
     case .welcome:
       await load()
-      guard !finished, step == .welcome else { return }
-      step = .tools
+      guard !finished, self.step == .welcome else { return }
+      self.step = .tools
       await checkInstalledToolsPath()
     case .tools:
       if toolsInstalled {
-        step = .agents
+        self.step = .agents
       } else {
         installingTools = true
         defer { installingTools = false }
@@ -127,22 +126,25 @@ public final class SetupModel {
         pathCheck = await service.checkPath()
       }
     case .agents:
-      step = .review
+      if selected.isEmpty {
+        await enterNotifications().value
+      } else {
+        self.step = .review
+      }
     case .review:
       if installResults != nil {
-        enterNotifications()
+        await enterNotifications().value
       } else {
-        await install(
-          agents.map(\.agent).filter { selected.contains($0) && !reviewedAgents.contains($0) })
+        await install(agents.map(\.agent))
       }
     case .notify:
       if canAskForNotifications {
         requestingNotifications = true
         defer { requestingNotifications = false }
         notifications = await service.requestNotifications()
-        notificationsAsked = true
+        if notifications != .notDetermined { notificationsAsked = true }
       } else {
-        step = .done
+        self.step = .done
       }
     case .done:
       finishOnce(.completed)
@@ -150,7 +152,7 @@ public final class SetupModel {
   }
 
   public func skip() {
-    guard !busy, !finished, skipTitle != nil else { return }
+    guard !isBusy, !finished, skipTitle != nil else { return }
     switch step {
     case .tools: step = .agents
     case .agents: enterNotifications()
@@ -160,17 +162,14 @@ public final class SetupModel {
   }
 
   public func back() {
-    guard !busy, !finished else { return }
+    guard !isBusy, !finished else { return }
     switch step {
     case .tools: step = .welcome
     case .agents:
       step = .tools
       Task { await checkInstalledToolsPath() }
     case .review:
-      if !hookResults.values.contains(where: { $0.error == nil }) {
-        reviewedAgents.removeAll()
-        installResults = nil
-      }
+      installResults = nil
       step = .agents
     case .notify: step = beforeNotifications
     case .welcome, .done: break
@@ -178,11 +177,14 @@ public final class SetupModel {
   }
 
   public func setUpLater() {
+    guard !isBusy else { return }
     finishOnce(.deferred)
   }
 
   public func retry(_ agent: HookAgent) async {
-    guard step == .review, hookResults[agent]?.error != nil else { return }
+    guard step == .review,
+      installResults?.contains(where: { $0.agent == agent && $0.error != nil }) == true
+    else { return }
     await install([agent])
   }
 
@@ -197,26 +199,38 @@ public final class SetupModel {
   }
 
   public var summary: [SummaryRow] {
-    let toolRow = SummaryRow(
-      label: "Command-line tools", note: toolsInstalled ? "~/.kanban/bin" : "Skipped",
-      mark: toolsInstalled ? .ok : .skipped)
     let notificationRow =
       switch notifications {
       case .on: SummaryRow(label: "Notifications", note: "On", mark: .ok)
       case .off: SummaryRow(label: "Notifications", note: "Off", mark: .skipped)
       case .notDetermined: SummaryRow(label: "Notifications", note: "Not now", mark: .skipped)
       }
-    return [toolRow, agentSummary(.claude), agentSummary(.codex), notificationRow]
+    return [toolSummary, agentSummary(.claude), agentSummary(.codex), notificationRow]
   }
 
-  private var busy: Bool {
+  private var hasSelectableAgent: Bool { agents.contains { isSelectable($0.agent) } }
+
+  public var isBusy: Bool {
     loading || installingTools || installingHooks || requestingNotifications
   }
 
-  private var toolsInstalled: Bool {
-    ["kan", "kanban-hook"].allSatisfy { name in
-      tools.contains { $0.name == name && $0.state == .installed }
+  private var toolsInstalled: Bool { missingToolNames.isEmpty }
+
+  private var missingToolNames: [String] {
+    Self.toolNames.filter { name in
+      !tools.contains { $0.name == name && $0.state == .installed }
     }
+  }
+
+  private var toolSummary: SummaryRow {
+    let label = "Command-line tools"
+    let missing = missingToolNames
+    if missing.isEmpty { return SummaryRow(label: label, note: "~/.kanban/bin", mark: .ok) }
+    if missing.count == Self.toolNames.count {
+      return SummaryRow(label: label, note: "Skipped", mark: .skipped)
+    }
+    return SummaryRow(
+      label: label, note: "\(missing.joined(separator: ", ")) not installed", mark: .todo)
   }
 
   private var canAskForNotifications: Bool {
@@ -229,29 +243,38 @@ public final class SetupModel {
     pathCheck = await service.checkPath()
   }
 
-  private func enterNotifications() {
+  @discardableResult
+  private func enterNotifications() -> Task<Void, Never> {
     beforeNotifications = step
+    loading = true
     step = .notify
+    return Task {
+      defer { loading = false }
+      notifications = await service.notificationAuthorization()
+    }
   }
 
   private func install(_ candidates: [HookAgent]) async {
     let picked = candidates.filter { selected.contains($0) && isSelectable($0) }
-    guard !busy, !finished, !picked.isEmpty else { return }
+    guard !isBusy, !finished, !picked.isEmpty else { return }
     installingHooks = true
     defer { installingHooks = false }
-    for result in await service.installHooks(picked) where picked.contains(result.agent) {
+    let results = await service.installHooks(picked).filter { picked.contains($0.agent) }
+    for result in results {
       hookResults[result.agent] = result
-      reviewedAgents.insert(result.agent)
+      if result.error == nil, let index = agents.firstIndex(where: { $0.agent == result.agent }) {
+        agents[index] = result.connectedAfterInstall
+        selected.remove(result.agent)
+      }
     }
-    updateInstallResults()
-  }
 
-  private func updateInstallResults() {
-    guard !selected.isEmpty, selected.isSubset(of: reviewedAgents) else {
-      installResults = nil
-      return
+    if let installResults {
+      self.installResults = installResults.map { previous in
+        results.first { $0.agent == previous.agent } ?? previous
+      }
+    } else {
+      installResults = results
     }
-    installResults = agents.compactMap { selected.contains($0.agent) ? hookResults[$0.agent] : nil }
   }
 
   private func finishOnce(_ outcome: SetupOutcome) {
@@ -277,7 +300,7 @@ public final class SetupModel {
         return SummaryRow(label: label, note: "Trust the hooks with /hooks", mark: .todo)
       }
     }
-    let status = hookResults[agent] ?? agents.first { $0.agent == agent }
+    let status = agents.first { $0.agent == agent }
     if status?.availability == .connected {
       return SummaryRow(label: label, note: "Connected", mark: .ok)
     }

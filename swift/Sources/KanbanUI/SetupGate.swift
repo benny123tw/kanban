@@ -28,6 +28,7 @@ public final class SetupGate {
   }
 
   public func open() {
+    guard guide?.isBusy != true else { return }
     generation += 1
     let current = generation
     guide = makeModel { [weak self] outcome in

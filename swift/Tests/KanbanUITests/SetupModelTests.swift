@@ -12,11 +12,13 @@ final class FakeSetupService: SetupService {
   var agents = [agent(.claude, .notConnected), agent(.codex, .partial)]
   var authorization: NotificationAuthorization = .notDetermined
   var requestedAuthorization: NotificationAuthorization = .on
+  var nextToolStatuses: [ToolStatus]?
   var nextHookResults: [HookAgent: AgentSetup] = [:]
   var pausePathCheck = false
   private(set) var toolInstalls = 0
   private(set) var pathChecks = 0
   private(set) var hookInstalls: [[HookAgent]] = []
+  private(set) var notificationReads = 0
   private(set) var notificationRequests = 0
   private(set) var revealed: [String] = []
   private(set) var settingsOpens = 0
@@ -38,7 +40,7 @@ final class FakeSetupService: SetupService {
 
   func installTools() async -> [ToolStatus] {
     toolInstalls += 1
-    tools = tools.map { ToolStatus(name: $0.name, state: .installed) }
+    tools = nextToolStatuses ?? tools.map { ToolStatus(name: $0.name, state: .installed) }
     return tools
   }
 
@@ -71,7 +73,10 @@ final class FakeSetupService: SetupService {
     return agents.map { nextHookResults[$0] ?? Self.agent($0, .connected, changed: true) }
   }
 
-  func notificationAuthorization() async -> NotificationAuthorization { authorization }
+  func notificationAuthorization() async -> NotificationAuthorization {
+    notificationReads += 1
+    return authorization
+  }
 
   func requestNotifications() async -> NotificationAuthorization {
     notificationRequests += 1
@@ -80,6 +85,12 @@ final class FakeSetupService: SetupService {
 
   func openNotificationSettings() { settingsOpens += 1 }
   func reveal(_ absolutePath: String) { revealed.append(absolutePath) }
+}
+
+@MainActor
+func skipAgents(_ model: SetupModel) async {
+  model.skip()
+  while model.isBusy { await Task.yield() }
 }
 
 @MainActor
@@ -212,8 +223,24 @@ struct SetupModelTests {
     #expect(model.installResults?.map(\.agent) == [.claude])
   }
 
-  @Test func selectionSurvivesBackAndRevisitingReview() async {
+  @Test func queuedAgentsActivationsOnlyAdvanceToReview() async {
     let service = FakeSetupService()
+    let model = SetupModel(service: service) { _ in }
+    await toolsSkipped(model)
+
+    let first = Task { await model.primary(from: .agents) }
+    let second = Task { await model.primary(from: .agents) }
+    await first.value
+    await second.value
+
+    #expect(model.step == .review)
+    #expect(service.hookInstalls.isEmpty)
+  }
+
+  @Test func backAfterInstallingClaudeOnlyOffersCodexForTheNextInstall() async throws {
+    let service = FakeSetupService()
+    let claudeResult = FakeSetupService.agent(.claude, .partial, changed: true)
+    service.nextHookResults[.claude] = claudeResult
     let model = SetupModel(service: service) { _ in }
     await toolsSkipped(model)
     model.toggle(.codex)
@@ -224,16 +251,35 @@ struct SetupModelTests {
     #expect(model.installResults == nil)
     await model.primary()
     await model.primary()
+    #expect(model.installResults == [claudeResult])
     model.back()
-    #expect(model.installResults?.map(\.agent) == [.claude])
-    #expect(model.selected == [.claude])
+    #expect(model.step == .agents)
+    let claude = try #require(model.agents.first { $0.agent == .claude })
+    #expect(claude.availability == .connected)
+    #expect(
+      claude.filePath == claudeResult.filePath && claude.displayPath == claudeResult.displayPath)
+    #expect(!model.isSelectable(.claude))
+    #expect(model.isSelectable(.codex))
+    model.toggle(.claude)
+    #expect(model.selected.isEmpty)
 
     model.toggle(.codex)
     await model.primary()
+    #expect(model.step == .review)
     #expect(model.primaryTitle == "Install Hooks")
+    #expect(model.installResults == nil)
+    #expect(model.agents.filter { model.selected.contains($0.agent) }.map(\.agent) == [.codex])
     await model.primary()
     #expect(service.hookInstalls == [[.claude], [.codex]])
-    #expect(model.installResults?.map(\.agent) == [.claude, .codex])
+    #expect(model.installResults?.map(\.agent) == [.codex])
+
+    await model.primary()
+    model.skip()
+    #expect(model.step == .done)
+    #expect(model.summary[1] == SummaryRow(label: "Claude Code", note: "Connected", mark: .ok))
+    #expect(
+      model.summary[2]
+        == SummaryRow(label: "Codex", note: "Trust the hooks with /hooks", mark: .todo))
   }
 
   @Test func skippingToolsAndAgentsGoesDirectlyToNotifications() async {
@@ -243,11 +289,11 @@ struct SetupModelTests {
     #expect(model.step == .agents)
     #expect(service.toolInstalls == 0 && service.pathChecks == 0)
 
-    model.skip()
+    await skipAgents(model)
     #expect(model.step == .notify)
     model.back()
     #expect(model.step == .agents)
-    model.skip()
+    await skipAgents(model)
     model.skip()
     #expect(model.step == .done)
     #expect(service.hookInstalls.isEmpty)
@@ -261,6 +307,25 @@ struct SetupModelTests {
       ])
   }
 
+  @Test func doneShowsTheToolMissingAfterAPartialInstall() async {
+    let service = FakeSetupService()
+    service.nextToolStatuses = [
+      ToolStatus(name: "kan", state: .installed),
+      ToolStatus(name: "kanban-hook", state: .failed("Not in this build")),
+    ]
+    let model = SetupModel(service: service) { _ in }
+    await model.primary()
+    await model.primary()
+    model.skip()
+    await skipAgents(model)
+    model.skip()
+
+    #expect(model.step == .done)
+    #expect(
+      model.summary.first
+        == SummaryRow(label: "Command-line tools", note: "kanban-hook not installed", mark: .todo))
+  }
+
   @Test(arguments: SetupStep.allCases)
   func setUpLaterFinishesOnce(_ step: SetupStep) async {
     let service = FakeSetupService()
@@ -269,7 +334,7 @@ struct SetupModelTests {
     if step.rawValue >= SetupStep.tools.rawValue { await model.primary() }
     if step.rawValue >= SetupStep.agents.rawValue { model.skip() }
     if step == .review { await model.primary() }
-    if step == .notify || step == .done { model.skip() }
+    if step == .notify || step == .done { await skipAgents(model) }
     if step == .done { model.skip() }
     #expect(model.step == step)
 
@@ -324,7 +389,7 @@ struct SetupModelTests {
     service.agents[1] = FakeSetupService.agent(.codex, .connected)
     let model = SetupModel(service: service) { _ in }
     await toolsSkipped(model)
-    model.skip()
+    await skipAgents(model)
 
     #expect(model.notifications == authorization)
     #expect(model.primaryTitle == "Continue")
@@ -343,5 +408,69 @@ struct SetupModelTests {
         == SummaryRow(
           label: "Notifications", note: authorization == .on ? "On" : "Off",
           mark: authorization == .on ? .ok : .skipped))
+  }
+
+  @Test func undecidedNotificationRequestKeepsTheOptionToAskAgain() async {
+    let service = FakeSetupService()
+    service.requestedAuthorization = .notDetermined
+    let model = SetupModel(service: service) { _ in }
+    await toolsSkipped(model)
+    await skipAgents(model)
+
+    await model.primary()
+    #expect(service.notificationRequests == 1)
+    #expect(model.notifications == .notDetermined)
+    #expect(!model.notificationsAsked)
+    #expect(model.primaryTitle == "Turn On Notifications")
+
+    service.requestedAuthorization = .off
+    await model.primary()
+    #expect(service.notificationRequests == 2)
+    #expect(model.notifications == .off)
+    #expect(model.notificationsAsked)
+    #expect(model.primaryTitle == "Continue")
+  }
+
+  @Test func notificationStatusRefreshesOnlyOnEnteringTheStep() async {
+    let service = FakeSetupService()
+    let model = SetupModel(service: service) { _ in }
+    await toolsSkipped(model)
+    #expect(service.notificationReads == 0)
+
+    service.authorization = .off
+    await skipAgents(model)
+    #expect(model.notifications == .off)
+    #expect(service.notificationReads == 1)
+
+    model.openNotificationSettings()
+    service.authorization = .on
+    #expect(model.notifications == .off)
+    #expect(service.notificationReads == 1)
+
+    model.back()
+    await skipAgents(model)
+    #expect(model.notifications == .on)
+    #expect(service.notificationReads == 2)
+    await model.primary()
+    #expect(model.step == .done)
+    #expect(service.notificationReads == 2)
+  }
+
+  @Test func continueGoesToNotificationsWhenEveryAgentIsAlreadyConnected() async {
+    let service = FakeSetupService()
+    service.agents = [
+      FakeSetupService.agent(.claude, .connected), FakeSetupService.agent(.codex, .notFound),
+    ]
+    let model = SetupModel(service: service) { _ in }
+    await model.load()
+    await model.primary()
+    model.skip()
+    #expect(model.step == .agents)
+    #expect(model.primaryEnabled)
+    #expect(model.skipTitle == nil)
+
+    await model.primary()
+    #expect(model.step == .notify)
+    #expect(service.hookInstalls.isEmpty)
   }
 }
