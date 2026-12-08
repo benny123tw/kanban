@@ -28,6 +28,8 @@ struct PageSwipeReader: NSViewRepresentable {
   let isEnabled: Bool
   let canGoBack: Bool
   let canGoForward: Bool
+  /// Changing it stops a running swipe, so it cannot commit after the page changed under it.
+  let cancellation: Int
   let update: (PageSwipeUpdate) -> Void
 
   func makeNSView(context: Context) -> ReaderView {
@@ -37,6 +39,9 @@ struct PageSwipeReader: NSViewRepresentable {
   }
 
   func updateNSView(_ view: ReaderView, context: Context) {
+    if let previous = view.configuration, previous.cancellation != cancellation {
+      view.cancelSwipe()
+    }
     view.configuration = self
   }
 
@@ -48,6 +53,16 @@ struct PageSwipeReader: NSViewRepresentable {
     var configuration: PageSwipeReader?
     private var monitor: Any?
     private var gesture = Gesture.idle
+    /// Movement of the undecided gesture so far; the direction is chosen once it passes the slop.
+    private var travel = CGSize.zero
+    private var trackerLastHeard = Date.distantPast
+    private var cancelRequested = false
+
+    /// Trackpad noise can make the first samples of a vertical flick look horizontal.
+    private static let decisionSlop: CGFloat = 6
+    /// The tracker reports at least once per frame while it runs, so a silent one has ended
+    /// without completing.
+    private static let trackerTimeout: TimeInterval = 0.5
 
     private enum Gesture {
       case idle
@@ -100,11 +115,18 @@ struct PageSwipeReader: NSViewRepresentable {
       return nil
     }
 
+    func cancelSwipe() {
+      if gesture == .swiping { cancelRequested = true }
+    }
+
     private func handleScroll(_ event: NSEvent) -> NSEvent? {
       if event.phase.contains(.began) || event.phase.contains(.mayBegin) {
         // A new gesture during the release animation would start a second tracker over the first.
-        if gesture == .swiping { return nil }
+        if gesture == .swiping, Date().timeIntervalSince(trackerLastHeard) < Self.trackerTimeout {
+          return nil
+        }
         gesture = .undecided
+        travel = .zero
         return event
       }
       switch gesture {
@@ -126,11 +148,16 @@ struct PageSwipeReader: NSViewRepresentable {
       case .undecided:
         break
       }
-      let dx = abs(event.scrollingDeltaX)
-      let dy = abs(event.scrollingDeltaY)
-      guard dx > 0 || dy > 0 else { return event }
-      guard dx > dy, NSEvent.isSwipeTrackingFromScrollEventsEnabled, let configuration,
-        configuration.isEnabled, contains(event)
+      // AppKit tracks swipes only from a touch that is still moving.
+      guard event.phase.contains(.changed) else {
+        gesture = .idle
+        return event
+      }
+      travel.width += abs(event.scrollingDeltaX)
+      travel.height += abs(event.scrollingDeltaY)
+      guard max(travel.width, travel.height) >= Self.decisionSlop else { return event }
+      guard travel.width > travel.height, NSEvent.isSwipeTrackingFromScrollEventsEnabled,
+        let configuration, configuration.isEnabled, contains(event)
       else {
         gesture = .scrolling
         return event
@@ -143,6 +170,8 @@ struct PageSwipeReader: NSViewRepresentable {
     /// `.ended`; short of it the amount returns to 0 and the phase is `.cancelled`.
     private func track(_ event: NSEvent, _ configuration: PageSwipeReader) {
       gesture = .swiping
+      trackerLastHeard = Date()
+      cancelRequested = false
       var committed: SwipeDirection?
       let canGoBack = configuration.canGoBack
       let canGoForward = configuration.canGoForward
@@ -150,8 +179,16 @@ struct PageSwipeReader: NSViewRepresentable {
       event.trackSwipeEvent(
         options: [.lockDirection], dampenAmountThresholdMin: canGoForward ? -1 : 0,
         max: canGoBack ? 1 : 0
-      ) { [weak self] amount, phase, isComplete, _ in
+      ) { [weak self] amount, phase, isComplete, stop in
         MainActor.assumeIsolated {
+          guard let self else { return }
+          self.trackerLastHeard = Date()
+          if self.cancelRequested {
+            self.cancelRequested = false
+            stop.pointee = true
+            self.gesture = .draining
+            return
+          }
           // The amount follows the device's scrolling direction, so positive always means back.
           if phase == .ended {
             if amount > 0, canGoBack {
@@ -162,7 +199,7 @@ struct PageSwipeReader: NSViewRepresentable {
           }
           if isComplete {
             update(.finished(committed: committed))
-            if self?.gesture == .swiping { self?.gesture = .draining }
+            if self.gesture == .swiping { self.gesture = .draining }
           } else {
             update(.progress(amount))
           }

@@ -5,6 +5,9 @@ public struct BoardWindowView: View {
   @FocusState private var keysFocused: Bool
   /// The running swipe's amount: positive reveals the previous page, negative the next.
   @State private var swipe: CGFloat?
+  /// The page a running swipe started on, and the neighbors it can reveal.
+  @State private var swipeStart: SwipeStart?
+  @State private var swipeCancellations = 0
   @State private var pageWidth: CGFloat = 0
 
   public init(model: BoardModel) { self.model = model }
@@ -34,14 +37,21 @@ public struct BoardWindowView: View {
     .focused($keysFocused)
     .onAppear { keysFocused = true }
     .onChange(of: model.openTaskID) { keysFocused = true }
+    .onChange(of: model.page) {
+      // Another input changed the page during a swipe, which must not then commit on top of it.
+      guard swipeStart != nil else { return }
+      swipe = nil
+      swipeStart = nil
+      swipeCancellations += 1
+    }
     .onChange(of: model.newTaskRequested) { if !model.newTaskRequested { keysFocused = true } }
     .onKeyPress(.escape) {
-      guard detailOpen else { return .ignored }
+      guard detailOpen, swipe == nil else { return .ignored }
       model.closeDetail()
       return .handled
     }
     .onKeyPress(characters: ["j", "k"]) { press in
-      guard detailOpen else { return .ignored }
+      guard detailOpen, swipe == nil else { return .ignored }
       Task { await model.openNeighbor(press.characters == "j" ? 1 : -1) }
       return .handled
     }
@@ -65,7 +75,7 @@ public struct BoardWindowView: View {
   /// page off to the right over the previous one; going forward slides the next page in over it.
   private var pages: some View {
     let amount = swipe ?? 0
-    let revealed = amount > 0 ? model.backHistory.last : amount < 0 ? model.forwardHistory.last : nil
+    let revealed = amount > 0 ? swipeStart?.back : amount < 0 ? swipeStart?.forward : nil
     let progress = min(abs(amount), 1)
     let parallax = Theme.Motion.swipeParallax * pageWidth
     let currentOffset = amount < 0 && revealed != nil ? -parallax * progress : amount * pageWidth
@@ -95,20 +105,27 @@ public struct BoardWindowView: View {
     .background(
       PageSwipeReader(
         isEnabled: model.page != .board || !BoardContentView.columnsOverflow(in: pageWidth),
-        canGoBack: model.canGoBack, canGoForward: model.canGoForward, update: swiped))
+        canGoBack: model.canGoBack, canGoForward: model.canGoForward, cancellation: swipeCancellations,
+        update: swiped))
   }
 
   /// A finished swipe swaps the pages without animation: the revealed page is already in place.
   private func swiped(_ update: PageSwipeUpdate) {
     switch update {
     case .progress(let amount):
+      if swipeStart == nil {
+        swipeStart = SwipeStart(
+          page: model.page, back: model.backHistory.last, forward: model.forwardHistory.last)
+      }
       swipe = amount
     case .finished(let committed):
+      let startedOn = swipeStart?.page
       var transaction = Transaction()
       transaction.disablesAnimations = true
       withTransaction(transaction) {
-        go(committed)
         swipe = nil
+        swipeStart = nil
+        if startedOn == model.page { go(committed) }
       }
     case .discrete(let direction):
       go(direction)
@@ -122,6 +139,12 @@ public struct BoardWindowView: View {
     case nil: break
     }
   }
+}
+
+private struct SwipeStart {
+  let page: Page
+  let back: HistoryEntry?
+  let forward: HistoryEntry?
 }
 
 /// One page of the content area. It reads the model itself and compares equal while it shows the
