@@ -1,0 +1,22 @@
+{
+  "permissions": {
+    "deny": ["Read(./.env)"],
+    "allow": ["Bash(git status*)"]
+  },
+  "theme": "dark",
+  "hooks": {
+    "PostToolUse": [
+      {
+        "matcher": "Edit|Write",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "$HOME/.local/bin/check-format",
+            "timeout": 15
+          }
+        ]
+      }
+    ]
+  },
+  "alwaysThinkingEnabled": true
+}

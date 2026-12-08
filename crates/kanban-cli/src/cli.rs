@@ -1,4 +1,5 @@
-use clap::{Parser, Subcommand};
+use clap::{Parser, Subcommand, ValueEnum};
+use kanban_core::hooks::Agent;
 
 #[derive(Parser)]
 #[command(
@@ -8,7 +9,7 @@ use clap::{Parser, Subcommand};
     after_help = "Run kan without a command to list tasks. Set KANBAN_HOME to override the data directory."
 )]
 pub(crate) struct Cli {
-    /// Output JSON for task and session commands
+    /// Output JSON
     #[arg(long, global = true, overrides_with = "json")]
     pub json: bool,
 
@@ -98,4 +99,45 @@ pub(crate) enum Command {
     Whoami,
     /// Show the CLI version
     Version,
+    /// Inspect or configure agent hooks
+    Hooks {
+        #[command(subcommand)]
+        command: HooksCommand,
+    },
+}
+
+#[derive(Subcommand)]
+pub(crate) enum HooksCommand {
+    /// Show connection status for each agent
+    Status,
+    /// Install Kanban hooks for the selected agents
+    Install {
+        /// Agent to configure, repeatable
+        #[arg(long = "agent", value_name = "AGENT")]
+        agents: Vec<HookAgent>,
+        /// Show what would change
+        #[arg(long)]
+        dry_run: bool,
+    },
+    /// Remove Kanban hooks from the selected agents
+    Uninstall {
+        /// Agent to configure, repeatable
+        #[arg(long = "agent", value_name = "AGENT", required = true)]
+        agents: Vec<HookAgent>,
+    },
+}
+
+#[derive(Clone, Copy, ValueEnum)]
+pub(crate) enum HookAgent {
+    Claude,
+    Codex,
+}
+
+impl From<HookAgent> for Agent {
+    fn from(agent: HookAgent) -> Self {
+        match agent {
+            HookAgent::Claude => Self::Claude,
+            HookAgent::Codex => Self::Codex,
+        }
+    }
 }

@@ -248,6 +248,8 @@ Format ✅ from the official hooks docs: event → matcher group → handler. `a
 - ✅ User settings merge with project settings; they do not overwrite each other.
 - The [M0 validation config](m0/README.md#2-claude-code-claudesettingsjson) uses synchronous hooks and includes `PreToolUse` to observe event order.
 
+`kan hooks install --agent claude` merges exactly these groups into `~/.claude/settings.json` ([M2 hook installation](m2-plan.md#hook-installation)).
+
 ### 4.5 Codex config (`~/.codex/hooks.json`, for M1)
 
 Format ✅ from the official docs. `Stop` must be synchronous (it requires JSON on stdout). `SessionEnd` is always synchronous. `Interrupt` timeout is capped at 3 seconds.
@@ -272,6 +274,8 @@ Format ✅ from the official docs. `Stop` must be synchronous (it requires JSON 
 - ✅ Async hooks may finish out of order. 🧪 The core sorts by `ts_ms` before folding, and a `PostToolUse` that arrives while idle does not pull the state back to working (§5.3).
 - 🧪 The shim stamps `ts_ms` when the hook runs. An async `PermissionRequest` can arrive after its own turn's sync `Interrupt`, or before the async `UserPromptSubmit` and `SessionStart` of a resumed turn. The fold uses `turn_id` to drop requests from finished turns and to open `needs_input` for the resumed turn (§5.3).
 - ⚠️ Codex also has a legacy top-level `notify` (an external command at end of turn). This design does not use it, to avoid two overlapping mechanisms.
+
+`kan hooks install --agent codex` merges exactly these groups into `~/.codex/hooks.json` ([M2 hook installation](m2-plan.md#hook-installation)).
 
 ---
 ## 5. Unified events, session state machine, and the task layer
