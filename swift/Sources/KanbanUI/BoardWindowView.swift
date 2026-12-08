@@ -60,6 +60,10 @@ public struct BoardWindowView: View {
     }
   }
 
+  /// The sheet is its own window, but the board window still sees events outside it. The Go menu
+  /// is disabled the same way.
+  private var sheetOpen: Bool { model.newTaskRequested }
+
   private var detailOpen: Bool { model.section == .board && model.openTaskID != nil }
 
   @ViewBuilder private var content: some View {
@@ -104,9 +108,9 @@ public struct BoardWindowView: View {
     .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { pageWidth = $0 }
     .background(
       PageNavigationReader(
-        swipesEnabled: model.page != .board || !BoardContentView.columnsOverflow(in: pageWidth),
-        canGoBack: model.canGoBack, canGoForward: model.canGoForward, cancellation: swipeCancellations,
-        update: swiped))
+        swipesEnabled: !sheetOpen && (model.page != .board || !BoardContentView.columnsOverflow(in: pageWidth)),
+        canGoBack: model.canGoBack && !sheetOpen, canGoForward: model.canGoForward && !sheetOpen,
+        cancellation: swipeCancellations, update: swiped))
   }
 
   /// A finished swipe swaps the pages without animation: the revealed page is already in place.
