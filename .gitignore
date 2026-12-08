@@ -1,3 +1,4 @@
 /target
 /swift/.build/
 /swift/.generated/
+.DS_Store
