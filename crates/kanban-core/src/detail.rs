@@ -4,7 +4,7 @@ use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
 
 use crate::board::{BoardSnapshot, SessionView, TaskView};
-use crate::session::Session;
+use crate::session::{Session, SessionState};
 use crate::task::{TaskOp, TaskOpKind};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -23,9 +23,15 @@ pub enum TimelineEntryKind {
     Reopened,
     /// A session's `started_ms`
     SessionStarted,
+    /// The session started a turn or resumed work
+    SessionWorking,
+    /// The session began waiting on the user; `text` is the blocked reason
+    SessionNeedsInput,
+    /// The turn ended, failed, or was interrupted
+    SessionIdle,
     /// The recorded `SessionEnd` time (`ended_ms`), falling back to `last_event_ms`.
     SessionEnded,
-    /// A session that has not ended: its `last_event_ms`
+    /// A session that has not ended: its `last_event_ms`, unless a state change already shows that time
     LastActivity,
 }
 
@@ -249,6 +255,8 @@ pub fn task_timeline(
         .filter(|s| session_keys.contains(s.key.as_str()))
         .collect();
     related_sessions.sort_unstable_by(|a, b| a.key.cmp(&b.key));
+    let mut transitions = Vec::new();
+    let mut finishes = Vec::new();
     for session in related_sessions {
         let view = session_views.get(session.key.as_str());
         let start = TimelineEntry {
@@ -259,6 +267,26 @@ pub fn task_timeline(
             agent: view.map(|s| s.agent.clone()),
             by: None,
         };
+        let rows: Vec<_> = session
+            .transitions
+            .iter()
+            .map(|t| {
+                (
+                    t.event_order,
+                    TimelineEntry {
+                        ts_ms: t.ts_ms,
+                        kind: match t.state {
+                            SessionState::NeedsInput => TimelineEntryKind::SessionNeedsInput,
+                            SessionState::Working => TimelineEntryKind::SessionWorking,
+                            _ => TimelineEntryKind::SessionIdle,
+                        },
+                        text: t.reason.clone(),
+                        ..start.clone()
+                    },
+                )
+            })
+            .collect();
+        let last_shown = rows.last().map_or(session.started_ms, |(_, t)| t.ts_ms);
         // A late hook can advance last activity past the recorded SessionEnd.
         let finish = if session.ended {
             Some((
@@ -266,7 +294,7 @@ pub fn task_timeline(
                 session.ended_ms.unwrap_or(session.last_event_ms),
             ))
         } else {
-            (session.last_event_ms > session.started_ms)
+            (session.last_event_ms > last_shown)
                 .then_some((TimelineEntryKind::LastActivity, session.last_event_ms))
         }
         .map(|(kind, ts_ms)| TimelineEntry {
@@ -275,8 +303,13 @@ pub fn task_timeline(
             ..start.clone()
         });
         timeline.push(start);
-        timeline.extend(finish);
+        transitions.extend(rows);
+        finishes.extend(finish);
     }
+    // Starts, then state changes in log order, then ends, so tied rows across sessions follow the log.
+    transitions.sort_by_key(|(order, _)| *order);
+    timeline.extend(transitions.into_iter().map(|(_, row)| row));
+    timeline.extend(finishes);
 
     // Equal timestamps retain operation log order and keep a session start before its end.
     timeline.sort_by_key(|row| row.ts_ms);

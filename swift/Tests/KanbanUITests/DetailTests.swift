@@ -111,6 +111,22 @@ private func detail(
   #expect(Set(rows.map(\.id)).count == rows.count)
 }
 
+@Test func sessionStateRowsShowTheStateAndWhatTheSessionWaitedOn() {
+  let session = (key: "claude:7f3a90", agent: "claude")
+  let timeline = [
+    entry(.sessionWorking, friday - 300_000, session: session.key, agent: session.agent),
+    entry(.sessionNeedsInput, friday - 240_000, text: "PermissionRequest: Bash", session: session.key, agent: session.agent),
+    entry(.sessionIdle, friday - 120_000, session: session.key, agent: session.agent),
+  ]
+  let rows = DetailProjection(detail: detail(task("KAN-20", .working), timeline: timeline), timeZone: utc).activity
+
+  #expect(rows.map(\.action) == ["went idle", "needed your input", "started working"])
+  #expect(rows.map(\.who) == ["Claude 7f3a", "Claude 7f3a", "Claude 7f3a"])
+  #expect(rows.map(\.marker) == [.idle, .needsYou, .working])
+  #expect(rows.map(\.text) == [nil, "PermissionRequest: Bash", nil])
+  #expect(rows.map(\.time) == ["09:58", "09:56", "09:55"])
+}
+
 @Test func absoluteTimeUsesClockWeekdayThenDate() {
   #expect(AbsoluteTime.short(friday - 60_000, now: friday, timeZone: utc) == "09:59")
   #expect(AbsoluteTime.short(friday - 86_400_000, now: friday, timeZone: utc) == "Thu")
@@ -262,7 +278,7 @@ private func makeModel(_ reader: DetailReader) async throws -> (BoardModel, URL)
   #expect(detail.resume.nextStep?.text == "write docs")
   #expect(detail.resume.nextStep?.source == .sessionTurn)
   #expect(detail.resume.intent == "Draft docs")
-  #expect(detail.timeline.map(\.kind) == [.created, .claimed, .sessionStarted, .lastActivity])
+  #expect(detail.timeline.map(\.kind) == [.created, .claimed, .sessionStarted, .sessionWorking, .sessionIdle])
   let projection = DetailProjection(detail: detail)
   #expect(projection.sessions.first?.resumeCommand == detail.task.sessions.first?.resumeCommand)
   #expect(projection.sessions.first?.resumeCommand != nil)

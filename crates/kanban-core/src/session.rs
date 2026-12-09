@@ -78,6 +78,22 @@ pub struct Session {
     /// Every `SessionEnd` with reason `clear`, as it was at event time. Never erased by a later resume, so a `/clear`
     /// handoff cannot be rewritten by later activity of the old session.
     pub clear_ends: Vec<ClearMark>,
+    /// Each change of `raw_state` while the session was live, in fold order. Stale and transcript-inferred idle are
+    /// derived at read time and never appear here.
+    pub transitions: Vec<StateTransition>,
+    /// The state the timeline last showed, kept current while the session is ended so a revival is compared with it.
+    shown_state: SessionState,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StateTransition {
+    pub ts_ms: u64,
+    /// Position in the log when folded together with the other sessions.
+    pub event_order: Option<usize>,
+    /// Working, NeedsInput, or Idle
+    pub state: SessionState,
+    /// `blocked_reason` when the session started needing input
+    pub reason: Option<String>,
 }
 
 /// Where and when a `/clear` boundary happened (DESIGN §5.5).
@@ -139,6 +155,8 @@ impl Session {
             pending_tool: None,
             clear_start: None,
             clear_ends: Vec::new(),
+            transitions: Vec::new(),
+            shown_state: SessionState::Idle,
         }
     }
 
@@ -340,6 +358,24 @@ fn apply_event(s: &mut Session, ev: &Event, event_order: Option<usize>) {
         s.pending_tool = None;
         s.pending_turn = None;
     }
+    record_transition(s, ev.ts_ms, event_order);
+}
+
+/// Changes while ended move the baseline without a row, so a revival is compared with the state it left.
+fn record_transition(s: &mut Session, ts_ms: u64, event_order: Option<usize>) {
+    let changed = s.raw_state != s.shown_state;
+    s.shown_state = s.raw_state;
+    if s.ended || !changed {
+        return;
+    }
+    s.transitions.push(StateTransition {
+        ts_ms,
+        event_order,
+        state: s.raw_state,
+        reason: (s.raw_state == SessionState::NeedsInput)
+            .then(|| s.blocked_reason.clone())
+            .flatten(),
+    });
 }
 
 const MAX_IN_FLIGHT: usize = 32;

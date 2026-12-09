@@ -438,6 +438,9 @@ fn cmd_show(ctx: &Ctx, id: &str) -> Result<(), BoardError> {
             TimelineEntryKind::Done => "done",
             TimelineEntryKind::Reopened => "reopened",
             TimelineEntryKind::SessionStarted => "session started",
+            TimelineEntryKind::SessionWorking => "working",
+            TimelineEntryKind::SessionNeedsInput => "needs input",
+            TimelineEntryKind::SessionIdle => "idle",
             TimelineEntryKind::SessionEnded => "session ended",
             TimelineEntryKind::LastActivity => "last activity",
         };

@@ -422,3 +422,55 @@ fn concurrent_task_and_event_writes_converge_in_one_revision() {
     );
     board.stop();
 }
+
+#[test]
+fn a_state_change_that_leaves_the_card_unchanged_still_publishes_the_detail() {
+    let directory = tempfile::tempdir().unwrap();
+    let dir = directory.path();
+    append(dir, TASKS_FILE, TASK);
+    append(
+        dir,
+        TASKS_FILE,
+        r#"{"ts_ms":1,"op":"claim","task":"KAN-1","session":"codex:work"}"#,
+    );
+    let now = kanban_core::now_ms();
+    let event = |name: &str, ts_ms: u64| {
+        format!(
+            r#"{{"agent":"codex","session_id":"work","event":"{name}","ts_ms":{ts_ms},"detail":{{"tool_use_id":"call"}}}}"#
+        )
+    };
+    append(dir, EVENTS_FILE, &event("UserPromptSubmit", now - 10));
+    append(dir, EVENTS_FILE, &event("PreToolUse", now));
+    let board = board(dir);
+    let receive = start(&board, false);
+    let (first, before) = updated(&receive, |snap| !snap.tasks.is_empty());
+    assert_eq!(before.tasks[0].sessions[0].state, SessionState::Working);
+
+    // Delayed writes from earlier in the turn: the fold places them before the newest event.
+    append(dir, EVENTS_FILE, &event("PermissionRequest", now - 8));
+    append(dir, EVENTS_FILE, &event("PostToolUse", now - 6));
+    let (revision, after) = updated(&receive, |_| true);
+    assert!(revision > first);
+    assert_eq!(after.tasks, before.tasks);
+    let kinds: Vec<_> = board
+        .task_detail_at("KAN-1".into(), revision)
+        .unwrap()
+        .timeline
+        .into_iter()
+        .map(|entry| entry.kind)
+        .filter(|kind| {
+            matches!(
+                kind,
+                TimelineEntryKind::SessionWorking | TimelineEntryKind::SessionNeedsInput
+            )
+        })
+        .collect();
+    assert_eq!(
+        kinds,
+        [
+            TimelineEntryKind::SessionWorking,
+            TimelineEntryKind::SessionNeedsInput,
+            TimelineEntryKind::SessionWorking,
+        ]
+    );
+}

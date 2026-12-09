@@ -13,6 +13,9 @@ pub enum TimelineEntryKind {
     Done,
     Reopened,
     SessionStarted,
+    SessionWorking,
+    SessionNeedsInput,
+    SessionIdle,
     SessionEnded,
     LastActivity,
 }
@@ -30,6 +33,9 @@ impl From<core::TimelineEntryKind> for TimelineEntryKind {
             K::Done => Self::Done,
             K::Reopened => Self::Reopened,
             K::SessionStarted => Self::SessionStarted,
+            K::SessionWorking => Self::SessionWorking,
+            K::SessionNeedsInput => Self::SessionNeedsInput,
+            K::SessionIdle => Self::SessionIdle,
             K::SessionEnded => Self::SessionEnded,
             K::LastActivity => Self::LastActivity,
         }
