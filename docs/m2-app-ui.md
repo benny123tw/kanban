@@ -383,7 +383,7 @@ The config path is `$CLAUDE_CONFIG_DIR` or `~/.claude` for Claude Code, and `$CO
   - An agent that failed shows Not changed, with a red square, the installer's error, Show in Finder, and Try Again.
 - Adds counts the events, and names any whose timing is fixed.
 - Keeps counts the other handlers left in place.
-- Backup is the backup path, or none when the file is new.
+- Backup is none when the file is new, or after an install that found nothing to change. Before installing it shows the name pattern `<file>.kanban-backup-YYYYMMDD-HHMMSS`, because Rust stamps the name when it writes. After installing it shows the actual path.
 
 Show what Kanban adds discloses the exact JSON per agent. When some agents fail, the primary becomes “Continue Without <agents>”. Nothing is written until Install Hooks, and only to picked agents.
 

@@ -465,8 +465,11 @@ private struct SetupChangeCard: View {
   }
 
   private var backup: String {
-    if let path = row.backupPath { return path }
-    return installed ? "None, the file was new" : "None, the file is new"
+    guard let path = row.backupPath else {
+      guard installed else { return "None, the file is new" }
+      return row.changed ? "None, the file was new" : "None, nothing changed"
+    }
+    return installed ? path : "\(row.displayPath).kanban-backup-YYYYMMDD-HHMMSS"
   }
 }
 
