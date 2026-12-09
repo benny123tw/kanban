@@ -25,7 +25,7 @@ pub(crate) struct Cli {
     )]
     pub session: Option<String>,
 
-    /// Target a task directly for show, note, block, unblock, done, or reopen
+    /// Target a task directly for show, note, block, unblock, done, or reopen. Required for intent and next.
     #[arg(long, global = true, value_name = "TASK", overrides_with = "task")]
     pub task: Option<String>,
 
@@ -94,6 +94,28 @@ pub(crate) enum Command {
     Reopen {
         #[arg(value_name = "TASK")]
         task_id: Option<String>,
+    },
+    /// Set a task's intent, or clear the edit to show the first prompt again
+    #[command(
+        override_usage = "kan intent --task <TASK> <TEXT>...\n       kan intent --task <TASK> --clear"
+    )]
+    Intent {
+        #[arg(num_args = 1.., conflicts_with = "clear")]
+        text: Vec<String>,
+        /// Clear the edit
+        #[arg(long)]
+        clear: bool,
+    },
+    /// Set a task's next step until an agent's next NEXT: line, or clear the edit
+    #[command(
+        override_usage = "kan next --task <TASK> <TEXT>...\n       kan next --task <TASK> --clear"
+    )]
+    Next {
+        #[arg(num_args = 1.., conflicts_with = "clear")]
+        text: Vec<String>,
+        /// Clear the edit
+        #[arg(long)]
+        clear: bool,
     },
     /// Show the resolved session and task
     Whoami,

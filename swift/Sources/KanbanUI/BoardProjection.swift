@@ -265,14 +265,8 @@ public struct BoardProjection: Sendable {
     case .open: label = "open"
     default: return nil
     }
-    let notes = task.activity.filter { $0.op == .note }
-    guard task.sessions.contains(where: \.halfDone) || !notes.isEmpty else { return nil }
-    let next =
-      task.sessions.newestFirst.lazy.compactMap(\.nextStep).first {
-        let step = $0.trimmingCharacters(in: .whitespacesAndNewlines)
-        return !step.isEmpty && step.lowercased() != "done"
-      }
-      ?? notes.max { $0.tsMs < $1.tsMs }?.text
+    guard task.sessions.contains(where: \.halfDone) || task.nextStep != nil else { return nil }
+    let next = task.nextStep?.text
     return HalfDoneItem(id: task.id, title: task.title, label: label, next: next, updatedMs: task.updatedMs)
   }
 

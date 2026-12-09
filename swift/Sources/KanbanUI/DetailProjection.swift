@@ -73,10 +73,12 @@ public struct DetailProjection: Sendable {
           "from \(step.agent.map { AgentBadge(agent: $0).name } ?? "the agent")’s last turn, \(age) ago"
         case .latestNote:
           "from the latest note, \(age) ago"
+        case .edited:
+          "edited \(age) ago"
         }
       return NextStepLine(text: step.text, source: source.replacingOccurrences(of: "now ago", with: "just now"))
     }
-    intent = resume.intent.flatMap { $0.trimmingCharacters(in: .whitespacesAndNewlines).nilIfEmpty }
+    intent = resume.intent.flatMap { $0.text.trimmingCharacters(in: .whitespacesAndNewlines).nilIfEmpty }
 
     sessions = resume.sessions.map { session in
       SessionRow(
@@ -94,7 +96,7 @@ public struct DetailProjection: Sendable {
         id: index,
         marker: Self.marker(entry.kind),
         who: Self.who(entry, agentNames: agentNames),
-        action: Self.action(entry.kind),
+        action: Self.action(entry),
         text: Self.text(entry),
         time: AbsoluteTime.short(entry.tsMs, now: now, timeZone: timeZone)
       )
@@ -133,12 +135,13 @@ public struct DetailProjection: Sendable {
     case .note: .note
     case .blocked: .blocked
     case .done: .done
-    case .created, .claimed, .released, .unblocked, .reopened: .op
+    case .created, .claimed, .released, .unblocked, .reopened, .intentEdited, .nextStepEdited: .op
     }
   }
 
-  static func action(_ kind: TimelineEntryKind) -> String {
-    switch kind {
+  static func action(_ entry: TimelineEntry) -> String {
+    let cleared = entry.text?.trimmingCharacters(in: .whitespacesAndNewlines).nilIfEmpty == nil
+    return switch entry.kind {
     case .created: "created the task"
     case .claimed: "claimed the task"
     case .released: "released the task"
@@ -147,6 +150,8 @@ public struct DetailProjection: Sendable {
     case .unblocked: "unblocked"
     case .done: "marked it done"
     case .reopened: "reopened"
+    case .intentEdited: cleared ? "cleared the intent" : "set the intent"
+    case .nextStepEdited: cleared ? "cleared the next step" : "set the next step"
     case .sessionStarted: "started"
     case .sessionWorking: "started working"
     case .sessionNeedsInput: "needed your input"
@@ -177,7 +182,7 @@ public struct DetailProjection: Sendable {
     case .sessionEnded, .lastActivity, .sessionWorking, .sessionIdle, .created, .claimed, .released, .unblocked,
       .done, .reopened:
       return nil
-    case .sessionStarted, .sessionNeedsInput, .note, .blocked:
+    case .sessionStarted, .sessionNeedsInput, .note, .blocked, .intentEdited, .nextStepEdited:
       return entry.text.flatMap { $0.trimmingCharacters(in: .whitespacesAndNewlines).nilIfEmpty }
     }
   }

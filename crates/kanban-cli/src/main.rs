@@ -5,9 +5,9 @@ use cli::{Cli, Command, HooksCommand};
 use kanban_core::hooks::{self, Agent, HookHome, HookReport};
 use kanban_core::resolve::{resolve_session, ResolvedSession, SessionEnv};
 use kanban_core::{
-    now_ms, BoardError, BoardSnapshot, ClaimTarget, CommandGitResolver, GitResolver, Kanban,
-    NextStepSource, SessionState, SessionView, TaskCommand, TaskRollup, TaskStatus, TaskView,
-    TimelineEntryKind,
+    now_ms, BoardError, BoardSnapshot, ClaimTarget, CommandGitResolver, GitResolver, IntentSource,
+    Kanban, NextStepSource, SessionState, SessionView, TaskCommand, TaskRollup, TaskStatus,
+    TaskView, TimelineEntryKind,
 };
 use serde_json::json;
 use std::{path::PathBuf, process::ExitCode};
@@ -114,6 +114,19 @@ fn run(cli: Cli) -> Result<ExitCode, BoardError> {
         Command::Unblock => cmd_task_op(&ctx, TaskCommand::Unblock),
         Command::Done => cmd_task_op(&ctx, TaskCommand::Done),
         Command::Reopen { task_id } => cmd_reopen(&ctx, ctx.task_id(task_id.as_deref())?),
+        Command::Intent { text, clear } => {
+            let text = edit_text(&text, clear, "intent text")?;
+            cmd_edit(&ctx, "intent", TaskCommand::Intent(&text), text.is_empty())
+        }
+        Command::Next { text, clear } => {
+            let text = edit_text(&text, clear, "next step text")?;
+            cmd_edit(
+                &ctx,
+                "next step",
+                TaskCommand::NextStep(&text),
+                text.is_empty(),
+            )
+        }
         Command::Whoami => cmd_whoami(&ctx),
         Command::Hooks { .. } => unreachable!(),
     }
@@ -246,6 +259,15 @@ fn required_text(words: &[String], what: &str) -> Result<String, BoardError> {
         Err(BoardError::Invalid(format!("missing {what}")))
     } else {
         Ok(text)
+    }
+}
+
+/// An empty edit clears it.
+fn edit_text(words: &[String], clear: bool, what: &str) -> Result<String, BoardError> {
+    if clear {
+        Ok(String::new())
+    } else {
+        required_text(words, what)
     }
 }
 
@@ -397,6 +419,7 @@ fn cmd_show(ctx: &Ctx, id: &str) -> Result<(), BoardError> {
                 format!("{}'s last turn", next.agent.as_deref().unwrap_or("session"))
             }
             NextStepSource::LatestNote => "latest note".to_owned(),
+            NextStepSource::Edited => "edited".to_owned(),
         };
         println!(
             "  next: {}  ({source}, {})",
@@ -405,7 +428,14 @@ fn cmd_show(ctx: &Ctx, id: &str) -> Result<(), BoardError> {
         );
     }
     if let Some(intent) = &resume.intent {
-        println!("  intent: {intent}");
+        match intent.source {
+            IntentSource::FirstPrompt => println!("  intent: {}", intent.text),
+            IntentSource::Edited => println!(
+                "  intent: {}  (edited, {})",
+                intent.text,
+                ago(now, intent.ts_ms)
+            ),
+        }
     }
     if let Some(branch) = &resume.branch {
         println!("  branch: {branch}");
@@ -437,6 +467,10 @@ fn cmd_show(ctx: &Ctx, id: &str) -> Result<(), BoardError> {
             TimelineEntryKind::Unblocked => "unblocked",
             TimelineEntryKind::Done => "done",
             TimelineEntryKind::Reopened => "reopened",
+            TimelineEntryKind::IntentEdited if entry.text.is_some() => "intent set",
+            TimelineEntryKind::IntentEdited => "intent cleared",
+            TimelineEntryKind::NextStepEdited if entry.text.is_some() => "next step set",
+            TimelineEntryKind::NextStepEdited => "next step cleared",
             TimelineEntryKind::SessionStarted => "session started",
             TimelineEntryKind::SessionWorking => "working",
             TimelineEntryKind::SessionNeedsInput => "needs input",
@@ -555,6 +589,8 @@ fn cmd_task_op(ctx: &Ctx, command: TaskCommand<'_>) -> Result<(), BoardError> {
         TaskCommand::Unblock => "unblocked",
         TaskCommand::Done => "marked done",
         TaskCommand::Reopen => "reopened",
+        TaskCommand::Intent(_) => "intent edited",
+        TaskCommand::NextStep(_) => "next step edited",
     };
     if ctx.json {
         println!(
@@ -563,6 +599,32 @@ fn cmd_task_op(ctx: &Ctx, command: TaskCommand<'_>) -> Result<(), BoardError> {
         );
     } else {
         println!("{id} {verb}");
+    }
+    Ok(())
+}
+
+/// Intent and next step are yours to edit, so the op names no session, even when run inside one.
+fn cmd_edit(
+    ctx: &Ctx,
+    field: &str,
+    command: TaskCommand<'_>,
+    cleared: bool,
+) -> Result<(), BoardError> {
+    let task_id = ctx.task.as_deref().ok_or_else(|| {
+        BoardError::Invalid(
+            "missing --task <TASK>; intent and next step edits name the task".into(),
+        )
+    })?;
+    let id = ctx.board.task_op(command, task_id, None, "user", ctx.now)?;
+    if ctx.json {
+        println!(
+            "{}",
+            json!({"ok": true, "task": id, "op": command.kind(), "cleared": cleared})
+        );
+    } else if cleared {
+        println!("{id} {field} cleared");
+    } else {
+        println!("{id} {field} set");
     }
     Ok(())
 }

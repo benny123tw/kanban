@@ -2,6 +2,7 @@ use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::path::Path;
 
+use crate::detail::{task_intent, task_next_step, Intent, NextStep};
 use crate::git::{GitInfo, GitResolver};
 use crate::schema::trunc_chars;
 use crate::session::{effective_state, half_done, ClearMark, Session, SessionState, StateConfig};
@@ -85,6 +86,10 @@ pub struct TaskView {
     pub bindings: Vec<Binding>,
     pub activity: Vec<TaskNote>,
     pub sessions: Vec<SessionView>,
+    /// What the task set out to do: a hand edit, else the first prompt
+    pub intent: Option<Intent>,
+    /// The next step the resume panel, the half-done list, and `kan show` all show
+    pub next_step: Option<NextStep>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -450,6 +455,8 @@ pub fn build_board(
                 done_ms: t.done_ms,
                 bindings: t.bindings.clone(),
                 activity: t.activity.clone(),
+                intent: task_intent(t, &sessions),
+                next_step: task_next_step(t, &sessions),
                 sessions,
             }
         })

@@ -15,14 +15,14 @@ pub use board::{
     SessionView, TaskRollup, TaskView,
 };
 pub use detail::{
-    LatestNote, NextStep, NextStepSource, ResumeContext, TaskDetail, TimelineEntry,
-    TimelineEntryKind,
+    Intent, IntentSource, LatestNote, NextStep, NextStepSource, ResumeContext, TaskDetail,
+    TimelineEntry, TimelineEntryKind,
 };
 pub use error::BoardError;
 pub use git::{CommandGitResolver, GitInfo, GitResolver, NoGit, StaticGitResolver};
 pub use schema::{Agent, Event, Kind};
 pub use session::{SessionState, StateConfig};
-pub use task::{Task, TaskOp, TaskOpKind, TaskStatus, TaskStore};
+pub use task::{Task, TaskEdit, TaskOp, TaskOpKind, TaskStatus, TaskStore};
 
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -82,7 +82,8 @@ pub enum ClaimTarget {
     New(String),
 }
 
-/// An update to an existing task. Notes and blocks require text.
+/// An update to an existing task. Notes and blocks require text. An empty intent or next step clears the
+/// edit and restores the derived value.
 #[derive(Debug, Clone, Copy)]
 pub enum TaskCommand<'a> {
     Note(&'a str),
@@ -90,6 +91,8 @@ pub enum TaskCommand<'a> {
     Unblock,
     Done,
     Reopen,
+    Intent(&'a str),
+    NextStep(&'a str),
 }
 
 impl TaskCommand<'_> {
@@ -101,6 +104,8 @@ impl TaskCommand<'_> {
             Self::Unblock => TaskOpKind::Unblock,
             Self::Done => TaskOpKind::Done,
             Self::Reopen => TaskOpKind::Reopen,
+            Self::Intent(_) => TaskOpKind::Intent,
+            Self::NextStep(_) => TaskOpKind::NextStep,
         }
     }
 }
@@ -366,6 +371,9 @@ impl Kanban {
                 }
                 Some(text)
             }
+            TaskCommand::Intent(text) | TaskCommand::NextStep(text) => {
+                Some(text.trim()).filter(|text| !text.is_empty())
+            }
             TaskCommand::Unblock | TaskCommand::Done | TaskCommand::Reopen => None,
         };
         self.store().transact(|ledger| {
@@ -467,6 +475,18 @@ mod tests {
             (TaskCommand::Unblock, "unblock", None),
             (TaskCommand::Done, "done", None),
             (TaskCommand::Reopen, "reopen", None),
+            (
+                TaskCommand::Intent("  an intent "),
+                "intent",
+                Some("an intent"),
+            ),
+            (TaskCommand::Intent(" \n"), "intent", None),
+            (
+                TaskCommand::NextStep(" a step "),
+                "next_step",
+                Some("a step"),
+            ),
+            (TaskCommand::NextStep(""), "next_step", None),
         ];
         let mut expected = Vec::new();
         for (command, operation, text) in commands {
@@ -491,5 +511,42 @@ mod tests {
             .map(|line| serde_json::from_str(line).unwrap())
             .collect();
         assert_eq!(updates, expected);
+    }
+
+    #[test]
+    fn concurrent_notes_and_edits_lose_no_operation() {
+        const PER_THREAD: usize = 25;
+        let dir = tempfile::tempdir().unwrap();
+        let board = Kanban::open(dir.path());
+        let id = board.create_task("test", "user", None, 1).unwrap();
+
+        let writers: Vec<_> = (0..4)
+            .map(|writer| {
+                let board = board.clone();
+                let id = id.clone();
+                std::thread::spawn(move || {
+                    for i in 0..PER_THREAD {
+                        let text = format!("{writer}-{i}");
+                        let command = match writer % 3 {
+                            0 => TaskCommand::Note(&text),
+                            1 => TaskCommand::Intent(&text),
+                            _ => TaskCommand::NextStep(&text),
+                        };
+                        board.task_op(command, &id, None, "user", 2).unwrap();
+                    }
+                })
+            })
+            .collect();
+        for writer in writers {
+            writer.join().unwrap();
+        }
+
+        let (ops, bad_lines) = board.store().load_ops().unwrap();
+        assert_eq!(bad_lines, 0);
+        assert_eq!(ops.len(), 1 + 4 * PER_THREAD);
+        let count = |kind| ops.iter().filter(|op| op.op == kind).count();
+        assert_eq!(count(TaskOpKind::Note), 2 * PER_THREAD);
+        assert_eq!(count(TaskOpKind::Intent), PER_THREAD);
+        assert_eq!(count(TaskOpKind::NextStep), PER_THREAD);
     }
 }

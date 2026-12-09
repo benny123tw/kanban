@@ -1,5 +1,7 @@
 use kanban_core::{board as core, session, task};
 
+use crate::detail::{Intent, NextStep};
+
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
 pub struct BoardSnapshot {
     pub now_ms: u64,
@@ -45,6 +47,10 @@ pub struct TaskView {
     pub bindings: Vec<TaskBinding>,
     pub activity: Vec<TaskNote>,
     pub sessions: Vec<SessionView>,
+    #[uniffi(default)]
+    pub intent: Option<Intent>,
+    #[uniffi(default)]
+    pub next_step: Option<NextStep>,
 }
 
 impl From<core::TaskView> for TaskView {
@@ -61,6 +67,8 @@ impl From<core::TaskView> for TaskView {
             bindings,
             activity,
             sessions,
+            intent,
+            next_step,
         } = view;
         Self {
             id,
@@ -74,6 +82,8 @@ impl From<core::TaskView> for TaskView {
             bindings: bindings.into_iter().map(TaskBinding::from).collect(),
             activity: activity.into_iter().map(TaskNote::from).collect(),
             sessions: sessions.into_iter().map(SessionView::from).collect(),
+            intent: intent.map(Intent::from),
+            next_step: next_step.map(NextStep::from),
         }
     }
 }
@@ -297,6 +307,8 @@ pub enum TaskOpKind {
     Unblock,
     Done,
     Reopen,
+    Intent,
+    NextStep,
 }
 
 impl From<task::TaskOpKind> for TaskOpKind {
@@ -310,6 +322,8 @@ impl From<task::TaskOpKind> for TaskOpKind {
             task::TaskOpKind::Unblock => Self::Unblock,
             task::TaskOpKind::Done => Self::Done,
             task::TaskOpKind::Reopen => Self::Reopen,
+            task::TaskOpKind::Intent => Self::Intent,
+            task::TaskOpKind::NextStep => Self::NextStep,
         }
     }
 }

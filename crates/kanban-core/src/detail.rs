@@ -5,7 +5,7 @@ use std::collections::{HashMap, HashSet};
 
 use crate::board::{BoardSnapshot, SessionView, TaskView};
 use crate::session::{Session, SessionState};
-use crate::task::{TaskOp, TaskOpKind};
+use crate::task::{Task, TaskNote, TaskOp, TaskOpKind};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -21,6 +21,10 @@ pub enum TimelineEntryKind {
     Unblocked,
     Done,
     Reopened,
+    /// `intent` op; `text` is None when the edit was cleared
+    IntentEdited,
+    /// `next_step` op; `text` is None when the edit was cleared
+    NextStepEdited,
     /// A session's `started_ms`
     SessionStarted,
     /// The session started a turn or resumed work
@@ -39,7 +43,7 @@ pub enum TimelineEntryKind {
 pub struct TimelineEntry {
     pub ts_ms: u64,
     pub kind: TimelineEntryKind,
-    /// Op text (title, note, block reason), or the session title for session rows
+    /// Op text (title, note, block reason, edit), or the session title for session rows
     pub text: Option<String>,
     /// The session that wrote the op, or the session a session row describes
     pub session_key: Option<String>,
@@ -56,16 +60,37 @@ pub enum NextStepSource {
     SessionTurn,
     /// The latest task note, when no session has a usable next step
     LatestNote,
+    /// A hand edit that no later `NEXT:` line has replaced
+    Edited,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct NextStep {
     pub text: String,
     pub source: NextStepSource,
-    /// The session for `SessionTurn`; the note's session, if any, for `LatestNote`
+    /// The session for `SessionTurn`; the note's or edit's session, if any, otherwise
     pub session_key: Option<String>,
     pub agent: Option<String>,
-    /// The note's timestamp, or `next_step_ms` for a session turn with `last_event_ms` as fallback.
+    /// The note's or edit's timestamp, or `next_step_ms` for a session turn with `last_event_ms` as fallback.
+    pub ts_ms: u64,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum IntentSource {
+    /// The first prompt of the earliest-started session under the task that has one
+    FirstPrompt,
+    /// A hand edit
+    Edited,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Intent {
+    pub text: String,
+    pub source: IntentSource,
+    /// The session whose first prompt it is, or the edit's session, if any
+    pub session_key: Option<String>,
+    /// The session's `started_ms`, or the edit's timestamp
     pub ts_ms: u64,
 }
 
@@ -79,9 +104,10 @@ pub struct LatestNote {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ResumeContext {
     pub task_id: String,
-    /// `intent` of the earliest-started session under the task that has one
-    pub intent: Option<String>,
+    /// Same as `TaskView.intent`
+    pub intent: Option<Intent>,
     pub latest_note: Option<LatestNote>,
+    /// Same as `TaskView.next_step`
     pub next_step: Option<NextStep>,
     /// Newest session's non-empty branch, else the most recent binding's branch
     pub branch: Option<String>,
@@ -101,9 +127,17 @@ pub struct TaskDetail {
     pub timeline: Vec<TimelineEntry>,
 }
 
-pub fn resume_context(task: &TaskView) -> ResumeContext {
-    let intent = task
-        .sessions
+/// A hand edit wins over the first prompt.
+pub fn task_intent(task: &Task, sessions: &[SessionView]) -> Option<Intent> {
+    if let Some(edit) = &task.intent_edit {
+        return Some(Intent {
+            text: edit.text.clone(),
+            source: IntentSource::Edited,
+            session_key: edit.session.clone(),
+            ts_ms: edit.ts_ms,
+        });
+    }
+    sessions
         .iter()
         .filter(|s| {
             s.intent
@@ -111,26 +145,38 @@ pub fn resume_context(task: &TaskView) -> ResumeContext {
                 .is_some_and(|text| !text.trim().is_empty())
         })
         .min_by_key(|s| s.started_ms)
-        .and_then(|s| s.intent.clone());
-    let latest_note = task
-        .activity
-        .iter()
-        .filter(|note| note.op == TaskOpKind::Note)
-        .filter_map(|note| {
-            let text = note
-                .text
-                .as_deref()
-                .filter(|text| !text.trim().is_empty())?;
-            Some((note, text))
+        .map(|s| Intent {
+            text: s.intent.clone().unwrap_or_default(),
+            source: IntentSource::FirstPrompt,
+            session_key: Some(s.key.clone()),
+            ts_ms: s.started_ms,
         })
-        .max_by_key(|(note, _)| note.ts_ms)
-        .map(|(note, text)| LatestNote {
-            ts_ms: note.ts_ms,
-            text: text.to_owned(),
-            session_key: note.session.clone(),
+}
+
+/// The latest wins between a hand edit and the `NEXT:` lines, `NEXT: done` included, of `sessions`. Without
+/// either, the latest note.
+pub fn task_next_step(task: &Task, sessions: &[SessionView]) -> Option<NextStep> {
+    let edit = task.next_step_edit.as_ref().filter(|edit| {
+        !sessions
+            .iter()
+            .filter(|s| s.next_step.is_some())
+            .any(|s| s.next_step_ms.unwrap_or(s.last_event_ms) > edit.ts_ms)
+    });
+    if let Some(edit) = edit {
+        let agent = edit
+            .session
+            .as_ref()
+            .and_then(|key| sessions.iter().find(|s| &s.key == key))
+            .map(|s| s.agent.clone());
+        return Some(NextStep {
+            text: edit.text.clone(),
+            source: NextStepSource::Edited,
+            session_key: edit.session.clone(),
+            agent,
+            ts_ms: edit.ts_ms,
         });
-    let next_step = task
-        .sessions
+    }
+    sessions
         .iter()
         .find_map(|s| {
             let text = s.next_step.as_deref()?.trim();
@@ -146,20 +192,42 @@ pub fn resume_context(task: &TaskView) -> ResumeContext {
             })
         })
         .or_else(|| {
-            let note = latest_note.as_ref()?;
-            let agent = task
-                .sessions
+            let note = latest_note(&task.activity)?;
+            let agent = sessions
                 .iter()
                 .find(|s| Some(&s.key) == note.session_key.as_ref())
                 .map(|s| s.agent.clone());
             Some(NextStep {
-                text: note.text.clone(),
+                text: note.text,
                 source: NextStepSource::LatestNote,
-                session_key: note.session_key.clone(),
+                session_key: note.session_key,
                 agent,
                 ts_ms: note.ts_ms,
             })
-        });
+        })
+}
+
+fn latest_note(activity: &[TaskNote]) -> Option<LatestNote> {
+    activity
+        .iter()
+        .filter(|note| note.op == TaskOpKind::Note)
+        .filter_map(|note| {
+            let text = note
+                .text
+                .as_deref()
+                .filter(|text| !text.trim().is_empty())?;
+            Some((note, text))
+        })
+        .max_by_key(|(note, _)| note.ts_ms)
+        .map(|(note, text)| LatestNote {
+            ts_ms: note.ts_ms,
+            text: text.to_owned(),
+            session_key: note.session.clone(),
+        })
+}
+
+pub fn resume_context(task: &TaskView) -> ResumeContext {
+    let latest_note = latest_note(&task.activity);
     let branch = task
         .sessions
         .iter()
@@ -181,9 +249,9 @@ pub fn resume_context(task: &TaskView) -> ResumeContext {
 
     ResumeContext {
         task_id: task.id.clone(),
-        intent,
+        intent: task.intent.clone(),
         latest_note,
-        next_step,
+        next_step: task.next_step.clone(),
         branch,
         worktree,
         sessions: task.sessions.clone(),
@@ -231,6 +299,8 @@ pub fn task_timeline(
             TaskOpKind::Unblock => TimelineEntryKind::Unblocked,
             TaskOpKind::Done => TimelineEntryKind::Done,
             TaskOpKind::Reopen => TimelineEntryKind::Reopened,
+            TaskOpKind::Intent => TimelineEntryKind::IntentEdited,
+            TaskOpKind::NextStep => TimelineEntryKind::NextStepEdited,
         };
         if !task.is_some_and(|id| id.eq_ignore_ascii_case(task_id)) {
             continue;
@@ -238,10 +308,20 @@ pub fn task_timeline(
         if let Some(key) = session_key {
             session_keys.insert(key);
         }
+        let text = match kind {
+            // A blank edit clears it, the same as an edit without text.
+            TimelineEntryKind::IntentEdited | TimelineEntryKind::NextStepEdited => op
+                .text
+                .as_deref()
+                .map(str::trim)
+                .filter(|text| !text.is_empty())
+                .map(str::to_owned),
+            _ => op.text.clone(),
+        };
         timeline.push(TimelineEntry {
             ts_ms: op.ts_ms,
             kind,
-            text: op.text.clone(),
+            text,
             session_key: op.session.clone(),
             agent: session_key
                 .and_then(|key| session_views.get(key))
