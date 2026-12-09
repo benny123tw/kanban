@@ -150,6 +150,5 @@ KAN-1 marked done
 ## Known limits
 
 - Log rotation is not implemented (the reader already accepts `events.1.jsonl`).
-- macOS system notification delivery is a later step in [M2](docs/m2-plan.md#pr-sequence).
 - No `doctor` yet.
-- See the [M0 findings and open checks](docs/m0/README.md#remaining-checks) for desktop agent hook compatibility and macOS smoke tests with real agents.
+- See the [M0 findings and open checks](docs/m0/README.md#remaining-checks) for desktop agent hook compatibility and other checks still open.
