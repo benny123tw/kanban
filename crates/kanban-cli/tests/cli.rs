@@ -862,3 +862,97 @@ fn user_can_target_task_directly() {
     let v = ab_json(&env, &env.repo, &["show", "--task", "KAN-1"]);
     assert_eq!(v["task"]["status"], "open");
 }
+
+#[test]
+fn intent_and_next_edits_need_the_task_and_your_own_terminal() {
+    let env = setup();
+    assert_eq!(
+        ab_json(&env, &env.repo, &["new", "Fix login"])["task"],
+        "KAN-1"
+    );
+    for (args, vars, message) in [
+        (
+            vec!["--task", "KAN-1", "next", "Ship it"],
+            vec![("CODEX_SESSION_ID", "s2")],
+            "intent and next step are yours to edit; run kan from your own terminal. Agents write NEXT: lines or kan note",
+        ),
+        (
+            vec!["intent", "Edited"],
+            vec![],
+            "missing --task <TASK>; intent and next step edits name the task",
+        ),
+        (vec!["--task", "KAN-1", "intent"], vec![], "missing intent text"),
+        (vec!["--task", "KAN-1", "next"], vec![], "missing next step text"),
+    ] {
+        let (code, out, _) = ab(
+            &env,
+            &env.repo,
+            &[args.as_slice(), &["--json"]].concat(),
+            &vars,
+        );
+        assert_eq!(code, 1, "{args:?}: {out}");
+        assert_eq!(
+            serde_json::from_str::<Value>(&out).unwrap(),
+            json!({"ok": false, "error": format!("invalid input: {message}")})
+        );
+    }
+
+    for (args, printed) in [
+        (
+            vec!["intent", "--task", "KAN-1", "Edited", "intent"],
+            "KAN-1 intent set\n",
+        ),
+        (
+            vec!["--task", "kan-1", "next", "Do the thing"],
+            "KAN-1 next step set\n",
+        ),
+    ] {
+        let (code, out, err) = ab(&env, &env.repo, &args, &[]);
+        assert_eq!((code, out.as_str()), (0, printed), "{err}");
+    }
+    let (_, show, _) = ab(&env, &env.repo, &["show", "KAN-1"], &[]);
+    assert!(show.contains("  next: Do the thing  (edited, "), "{show}");
+    assert!(
+        show.contains("  intent: Edited intent  (edited, "),
+        "{show}"
+    );
+    assert!(show.contains("  intent set  Edited intent\n"), "{show}");
+    assert!(show.contains("  next step set  Do the thing\n"), "{show}");
+
+    let cleared = ab_json(&env, &env.repo, &["--task", "KAN-1", "next", "--clear"]);
+    assert_eq!(
+        cleared,
+        json!({"ok": true, "task": "KAN-1", "op": "next_step", "cleared": true})
+    );
+    let (code, out, _) = ab(&env, &env.repo, &["--task", "KAN-1", "intent", "  "], &[]);
+    assert_eq!((code, out.as_str()), (0, "KAN-1 intent cleared\n"));
+    let (_, show, _) = ab(&env, &env.repo, &["show", "KAN-1"], &[]);
+    assert!(
+        !show.contains("  next:") && !show.contains("  intent:"),
+        "{show}"
+    );
+    assert!(
+        show.contains("  intent cleared\n") && show.contains("  next step cleared\n"),
+        "{show}"
+    );
+
+    let log = std::fs::read_to_string(env.home.join("tasks.jsonl")).unwrap();
+    let edits: Vec<Value> = log
+        .lines()
+        .skip(1)
+        .map(|line| serde_json::from_str(line).unwrap())
+        .map(|mut op: Value| {
+            op.as_object_mut().unwrap().remove("ts_ms");
+            op
+        })
+        .collect();
+    assert_eq!(
+        edits,
+        [
+            json!({"v": 1, "op": "intent", "task": "KAN-1", "text": "Edited intent", "by": "user"}),
+            json!({"v": 1, "op": "next_step", "task": "KAN-1", "text": "Do the thing", "by": "user"}),
+            json!({"v": 1, "op": "next_step", "task": "KAN-1", "by": "user"}),
+            json!({"v": 1, "op": "intent", "task": "KAN-1", "by": "user"}),
+        ]
+    );
+}

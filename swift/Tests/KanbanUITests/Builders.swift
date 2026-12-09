@@ -32,7 +32,8 @@ func task(
   blocked: String? = nil,
   done: UInt64? = nil,
   bindings: [TaskBinding] = [],
-  activity: [TaskNote] = []
+  activity: [TaskNote] = [],
+  next: NextStep? = nil
 ) -> TaskView {
   let status: TaskStatus =
     switch rollup {
@@ -42,7 +43,7 @@ func task(
     }
   return TaskView(
     id: id, title: "Task \(id)", status: status, rollup: rollup, blockedReason: blocked, createdMs: created,
-    updatedMs: updated, doneMs: done, bindings: bindings, activity: activity, sessions: sessions
+    updatedMs: updated, doneMs: done, bindings: bindings, activity: activity, sessions: sessions, nextStep: next
   )
 }
 

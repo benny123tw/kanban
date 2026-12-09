@@ -251,7 +251,10 @@ fn resume_prefers_the_first_usable_session_fields_and_keeps_session_order() {
         .task_detail_with("KAN-1", NOW, &git, &|_| false)
         .unwrap();
 
-    assert_eq!(detail.resume.intent.as_deref(), Some("  Original intent  "));
+    assert_eq!(
+        detail.resume.intent.as_ref().map(|i| i.text.as_str()),
+        Some("  Original intent  ")
+    );
     assert_eq!(detail.resume.branch.as_deref(), Some("feature/writer"));
     assert_eq!(detail.resume.worktree.as_deref(), Some("/writer"));
     assert_eq!(detail.resume.sessions, detail.task.sessions);
@@ -477,4 +480,207 @@ fn tied_state_changes_across_sessions_follow_the_log() {
         .map(|row| row.session_key.as_deref().unwrap())
         .collect();
     assert_eq!(working, ["claude:z", "claude:a"]);
+}
+
+const DERIVED: &str = r#"{"ts_ms":10,"agent":"claude","session_id":"s","event":"UserPromptSubmit","detail":{"prompt":"Derived intent"}}
+{"ts_ms":20,"agent":"claude","session_id":"s","event":"Stop","detail":{"last_message":"NEXT: Derived step"}}"#;
+
+type Resolved<'a> = (
+    Option<(&'a str, IntentSource)>,
+    Option<(&'a str, NextStepSource)>,
+);
+
+fn resolved(detail: &TaskDetail) -> Resolved<'_> {
+    assert_eq!(detail.resume.intent, detail.task.intent);
+    assert_eq!(detail.resume.next_step, detail.task.next_step);
+    (
+        detail
+            .task
+            .intent
+            .as_ref()
+            .map(|i| (i.text.as_str(), i.source)),
+        detail
+            .task
+            .next_step
+            .as_ref()
+            .map(|n| (n.text.as_str(), n.source)),
+    )
+}
+
+#[test]
+fn edits_replace_the_derived_intent_and_next_step_until_cleared() {
+    let edited = format!(
+        "{CLAIM}\n{}\n{}",
+        r#"{"ts_ms":30,"op":"intent","task":"KAN-1","text":"Edited intent","by":"user"}"#,
+        r#"{"ts_ms":31,"op":"next_step","task":"kan-1","text":"Edited step","by":"user"}"#,
+    );
+    let detail = read_detail(&logs(DERIVED, &edited), "KAN-1");
+    assert_eq!(
+        resolved(&detail),
+        (
+            Some(("Edited intent", IntentSource::Edited)),
+            Some(("Edited step", NextStepSource::Edited))
+        )
+    );
+    assert_eq!(
+        detail
+            .task
+            .next_step
+            .as_ref()
+            .map(|n| (n.ts_ms, n.agent.clone())),
+        Some((31, None))
+    );
+
+    let cleared = format!(
+        "{edited}\n{}\n{}",
+        r#"{"ts_ms":40,"op":"intent","task":"KAN-1","by":"user"}"#,
+        r#"{"ts_ms":41,"op":"next_step","task":"KAN-1","text":"  ","by":"user"}"#,
+    );
+    let detail = read_detail(&logs(DERIVED, &cleared), "KAN-1");
+    assert_eq!(
+        resolved(&detail),
+        (
+            Some(("Derived intent", IntentSource::FirstPrompt)),
+            Some(("Derived step", NextStepSource::SessionTurn))
+        )
+    );
+    let edits: Vec<_> = detail
+        .timeline
+        .iter()
+        .filter(|row| matches!(row.kind, IntentEdited | NextStepEdited))
+        .map(|row| (row.ts_ms, row.kind, row.text.as_deref(), row.by.as_deref()))
+        .collect();
+    assert_eq!(
+        edits,
+        [
+            (30, IntentEdited, Some("Edited intent"), Some("user")),
+            (31, NextStepEdited, Some("Edited step"), Some("user")),
+            (40, IntentEdited, None, Some("user")),
+            (41, NextStepEdited, None, Some("user")),
+        ]
+    );
+}
+
+#[test]
+fn the_latest_wins_between_a_next_step_edit_and_a_next_line() {
+    let ops = |edits: &str| format!("{CLAIM}\n{edits}");
+    let edit = |ts: u64| {
+        format!(
+            r#"{{"ts_ms":{ts},"op":"next_step","task":"KAN-1","text":"Edited step","by":"user"}}"#
+        )
+    };
+    let later_turn = |message: &str| {
+        format!(
+            r#"{DERIVED}
+{{"ts_ms":50,"agent":"claude","session_id":"s","event":"Stop","detail":{{"last_message":"{message}"}}}}"#
+        )
+    };
+
+    let detail = read_detail(
+        &logs(&later_turn("NEXT: Agent step"), &ops(&edit(30))),
+        "KAN-1",
+    );
+    assert_eq!(
+        resolved(&detail).1,
+        Some(("Agent step", NextStepSource::SessionTurn))
+    );
+
+    let detail = read_detail(
+        &logs(&later_turn("NEXT: Agent step"), &ops(&edit(60))),
+        "KAN-1",
+    );
+    assert_eq!(
+        resolved(&detail).1,
+        Some(("Edited step", NextStepSource::Edited))
+    );
+
+    let with_note = format!(
+        "{}\n{}",
+        r#"{"ts_ms":5,"op":"note","task":"KAN-1","text":"Older note"}"#,
+        edit(30)
+    );
+    let detail = read_detail(&logs(&later_turn("NEXT: done"), &ops(&with_note)), "KAN-1");
+    assert_eq!(
+        resolved(&detail).1,
+        Some(("Older note", NextStepSource::LatestNote))
+    );
+
+    let detail = read_detail(&logs(&later_turn("No marker"), &ops(&edit(30))), "KAN-1");
+    assert_eq!(
+        resolved(&detail).1,
+        Some(("Edited step", NextStepSource::Edited))
+    );
+}
+
+#[test]
+fn edits_on_another_task_or_an_unknown_task_change_nothing() {
+    let ops = format!(
+        "{CLAIM}\n{}\n{}\n{}",
+        r#"{"ts_ms":2,"op":"create","task":"KAN-2"}"#,
+        r#"{"ts_ms":30,"op":"intent","task":"KAN-2","text":"Other task","by":"user"}"#,
+        r#"{"ts_ms":31,"op":"next_step","task":"KAN-9","text":"Missing task","by":"user"}"#,
+    );
+    let dir = logs(DERIVED, &ops);
+    let detail = read_detail(&dir, "KAN-1");
+    assert_eq!(
+        resolved(&detail),
+        (
+            Some(("Derived intent", IntentSource::FirstPrompt)),
+            Some(("Derived step", NextStepSource::SessionTurn))
+        )
+    );
+    assert_eq!(
+        resolved(&read_detail(&dir, "KAN-2")).0,
+        Some(("Other task", IntentSource::Edited))
+    );
+}
+
+#[test]
+fn an_edit_superseded_by_one_session_never_shows_an_older_line_from_another() {
+    let events = r#"{"ts_ms":10,"agent":"claude","session_id":"a","event":"Stop","detail":{"last_message":"NEXT: Old step"}}
+{"ts_ms":30,"agent":"codex","session_id":"b","event":"Stop","detail":{"last_message":"MARKER"}}
+{"ts_ms":40,"agent":"claude","session_id":"a","event":"PostToolUse","detail":{"agent_id":"sub"}}"#;
+    let ops = format!(
+        "{}\n{}\n{}\n{}",
+        r#"{"ts_ms":1,"op":"create","task":"KAN-1"}"#,
+        r#"{"ts_ms":2,"op":"claim","task":"KAN-1","session":"claude:a"}"#,
+        r#"{"ts_ms":3,"op":"claim","task":"KAN-1","session":"codex:b"}"#,
+        r#"{"ts_ms":20,"op":"next_step","task":"KAN-1","text":"Edited step","by":"user"}"#,
+    );
+    let next = |marker: &str| {
+        let detail = read_detail(&logs(&events.replace("MARKER", marker), &ops), "KAN-1");
+        assert_eq!(detail.task.sessions[0].key, "claude:a");
+        resolved(&detail)
+            .1
+            .map(|(text, source)| (text.to_owned(), source))
+    };
+
+    assert_eq!(
+        next("NEXT: New step"),
+        Some(("New step".into(), NextStepSource::SessionTurn))
+    );
+    assert_eq!(next("NEXT: done"), None);
+    assert_eq!(
+        next("No marker"),
+        Some(("Edited step".into(), NextStepSource::Edited))
+    );
+}
+
+#[test]
+fn a_superseded_edit_stays_gone_after_a_turn_without_a_next_line() {
+    let events = format!(
+        "{DERIVED}\n{}\n{}",
+        r#"{"ts_ms":40,"agent":"claude","session_id":"s","event":"Stop","detail":{"last_message":"NEXT: Agent step"}}"#,
+        r#"{"ts_ms":50,"agent":"claude","session_id":"s","event":"Stop","detail":{"last_message":"No marker"}}"#,
+    );
+    let ops = format!(
+        "{CLAIM}\n{}\n{}",
+        r#"{"ts_ms":5,"op":"note","task":"KAN-1","text":"A note"}"#,
+        r#"{"ts_ms":30,"op":"next_step","task":"KAN-1","text":"Edited step","by":"user"}"#,
+    );
+    let detail = read_detail(&logs(&events, &ops), "KAN-1");
+    assert_eq!(
+        resolved(&detail).1,
+        Some(("A note", NextStepSource::LatestNote))
+    );
 }

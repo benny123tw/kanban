@@ -2,6 +2,7 @@ use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::path::Path;
 
+use crate::detail::{task_intent, task_next_step, Intent, NextStep};
 use crate::git::{GitInfo, GitResolver};
 use crate::schema::trunc_chars;
 use crate::session::{effective_state, half_done, ClearMark, Session, SessionState, StateConfig};
@@ -35,6 +36,8 @@ pub struct SessionView {
     pub next_step: Option<String>,
     /// When the turn that wrote `next_step` ended.
     pub next_step_ms: Option<u64>,
+    /// When a turn last wrote a `NEXT:` line, even if a later turn cleared `next_step`
+    pub next_marker_ms: Option<u64>,
     pub blocked_reason: Option<String>,
     pub last_error: Option<String>,
     pub started_ms: u64,
@@ -85,6 +88,10 @@ pub struct TaskView {
     pub bindings: Vec<Binding>,
     pub activity: Vec<TaskNote>,
     pub sessions: Vec<SessionView>,
+    /// What the task set out to do: a hand edit, else the first prompt
+    pub intent: Option<Intent>,
+    /// The next step the resume panel, the half-done list, and `kan show` all show
+    pub next_step: Option<NextStep>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -409,6 +416,7 @@ pub fn build_board(
             intent: s.first_prompt.clone(),
             next_step: s.next_step.clone(),
             next_step_ms: s.next_step_ms,
+            next_marker_ms: s.next_marker_ms,
             blocked_reason: if state == SessionState::NeedsInput {
                 s.blocked_reason.clone()
             } else {
@@ -450,6 +458,8 @@ pub fn build_board(
                 done_ms: t.done_ms,
                 bindings: t.bindings.clone(),
                 activity: t.activity.clone(),
+                intent: task_intent(t, &sessions),
+                next_step: task_next_step(t, &sessions),
                 sessions,
             }
         })

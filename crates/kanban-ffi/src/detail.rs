@@ -12,6 +12,8 @@ pub enum TimelineEntryKind {
     Unblocked,
     Done,
     Reopened,
+    IntentEdited,
+    NextStepEdited,
     SessionStarted,
     SessionWorking,
     SessionNeedsInput,
@@ -32,6 +34,8 @@ impl From<core::TimelineEntryKind> for TimelineEntryKind {
             K::Unblocked => Self::Unblocked,
             K::Done => Self::Done,
             K::Reopened => Self::Reopened,
+            K::IntentEdited => Self::IntentEdited,
+            K::NextStepEdited => Self::NextStepEdited,
             K::SessionStarted => Self::SessionStarted,
             K::SessionWorking => Self::SessionWorking,
             K::SessionNeedsInput => Self::SessionNeedsInput,
@@ -77,6 +81,7 @@ impl From<core::TimelineEntry> for TimelineEntry {
 pub enum NextStepSource {
     SessionTurn,
     LatestNote,
+    Edited,
 }
 
 impl From<core::NextStepSource> for NextStepSource {
@@ -84,6 +89,47 @@ impl From<core::NextStepSource> for NextStepSource {
         match source {
             core::NextStepSource::SessionTurn => Self::SessionTurn,
             core::NextStepSource::LatestNote => Self::LatestNote,
+            core::NextStepSource::Edited => Self::Edited,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+pub enum IntentSource {
+    FirstPrompt,
+    Edited,
+}
+
+impl From<core::IntentSource> for IntentSource {
+    fn from(source: core::IntentSource) -> Self {
+        match source {
+            core::IntentSource::FirstPrompt => Self::FirstPrompt,
+            core::IntentSource::Edited => Self::Edited,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct Intent {
+    pub text: String,
+    pub source: IntentSource,
+    pub session_key: Option<String>,
+    pub ts_ms: u64,
+}
+
+impl From<core::Intent> for Intent {
+    fn from(intent: core::Intent) -> Self {
+        let core::Intent {
+            text,
+            source,
+            session_key,
+            ts_ms,
+        } = intent;
+        Self {
+            text,
+            source: source.into(),
+            session_key,
+            ts_ms,
         }
     }
 }
@@ -141,7 +187,7 @@ impl From<core::LatestNote> for LatestNote {
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
 pub struct ResumeContext {
     pub task_id: String,
-    pub intent: Option<String>,
+    pub intent: Option<Intent>,
     pub latest_note: Option<LatestNote>,
     pub next_step: Option<NextStep>,
     pub branch: Option<String>,
@@ -162,7 +208,7 @@ impl From<core::ResumeContext> for ResumeContext {
         } = context;
         Self {
             task_id,
-            intent,
+            intent: intent.map(Intent::from),
             latest_note: latest_note.map(LatestNote::from),
             next_step: next_step.map(NextStep::from),
             branch,

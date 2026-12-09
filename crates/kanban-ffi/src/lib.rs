@@ -10,8 +10,8 @@ use std::{path::Path, sync::Arc};
 use kanban_core::{now_ms, Kanban};
 
 pub use detail::{
-    LatestNote, NextStep, NextStepSource, ResumeContext, TaskDetail, TimelineEntry,
-    TimelineEntryKind,
+    Intent, IntentSource, LatestNote, NextStep, NextStepSource, ResumeContext, TaskDetail,
+    TimelineEntry, TimelineEntryKind,
 };
 pub use error::BoardError;
 pub use observer::{BoardIssue, BoardNotification, BoardObserver, NotificationKind, ObserverError};

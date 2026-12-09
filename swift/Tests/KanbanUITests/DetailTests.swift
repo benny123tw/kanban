@@ -22,7 +22,8 @@ private func detail(
   TaskDetail(
     nowMs: now, task: task,
     resume: ResumeContext(
-      taskId: task.id, intent: intent, latestNote: note, nextStep: next, branch: branch, worktree: worktree,
+      taskId: task.id, intent: intent.map { Intent(text: $0, source: .firstPrompt, sessionKey: nil, tsMs: 0) },
+      latestNote: note, nextStep: next, branch: branch, worktree: worktree,
       sessions: task.sessions),
     timeline: timeline)
 }
@@ -125,6 +126,23 @@ private func detail(
   #expect(rows.map(\.marker) == [.idle, .needsYou, .working])
   #expect(rows.map(\.text) == [nil, "PermissionRequest: Bash", nil])
   #expect(rows.map(\.time) == ["09:58", "09:56", "09:55"])
+}
+
+@Test func editRowsSayWhatYouSetOrClearedAndTheNextStepSaysItWasEdited() {
+  let timeline = [
+    entry(.intentEdited, friday - 300_000, text: "Ship the resume panel", by: "user"),
+    entry(.nextStepEdited, friday - 240_000, text: "Review the copy", by: "user"),
+    entry(.intentEdited, friday - 120_000, by: "user"),
+  ]
+  let next = NextStep(text: "Review the copy", source: .edited, sessionKey: nil, agent: nil, tsMs: friday - 240_000)
+  let projection = DetailProjection(
+    detail: detail(task("KAN-21", .idle), timeline: timeline, next: next), timeZone: utc)
+
+  #expect(projection.nextStep == .init(text: "Review the copy", source: "edited 4m ago"))
+  #expect(projection.activity.map(\.action) == ["cleared the intent", "set the next step", "set the intent"])
+  #expect(projection.activity.map(\.who) == ["You", "You", "You"])
+  #expect(projection.activity.map(\.marker) == [.op, .op, .op])
+  #expect(projection.activity.map(\.text) == [nil, "Review the copy", "Ship the resume panel"])
 }
 
 @Test func absoluteTimeUsesClockWeekdayThenDate() {
@@ -277,7 +295,7 @@ private func makeModel(_ reader: DetailReader) async throws -> (BoardModel, URL)
   #expect(detail.task.title == snapshotTask.title)
   #expect(detail.resume.nextStep?.text == "write docs")
   #expect(detail.resume.nextStep?.source == .sessionTurn)
-  #expect(detail.resume.intent == "Draft docs")
+  #expect(detail.resume.intent?.text == "Draft docs")
   #expect(detail.timeline.map(\.kind) == [.created, .claimed, .sessionStarted, .sessionWorking, .sessionIdle])
   let projection = DetailProjection(detail: detail)
   #expect(projection.sessions.first?.resumeCommand == detail.task.sessions.first?.resumeCommand)

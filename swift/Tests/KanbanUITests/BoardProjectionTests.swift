@@ -106,19 +106,24 @@ import Testing
   #expect(projection.counts.attention == 3)
 }
 
-@Test func halfDonePrefersAnUnfinishedNextStepThenTheLatestNote() {
-  let note = { (ts: UInt64, text: String) in TaskNote(tsMs: ts, op: .note, text: text, session: nil) }
+@Test func halfDoneShowsTheTasksResolvedNextStep() {
+  let next = { (text: String, source: NextStepSource) in
+    NextStep(text: text, source: source, sessionKey: nil, agent: nil, tsMs: 1)
+  }
   let projection = BoardProjection(
     snapshot: snapshot(tasks: [
-      task("KAN-1", .idle, updated: 3, sessions: [session("a", halfDone: true, next: "write docs")]),
-      task("KAN-2", .stale, updated: 2, sessions: [session("b", next: "done")], activity: [note(1, "old"), note(2, "check CI")]),
-      task("KAN-3", .idle, updated: 1, sessions: [session("c")]),
-      task("KAN-4", .working, sessions: [session("d", halfDone: true, next: "busy")]),
+      task(
+        "KAN-1", .idle, updated: 4, sessions: [session("a", halfDone: true, next: "write docs")],
+        next: next("write docs", .sessionTurn)),
+      task("KAN-2", .stale, updated: 3, sessions: [session("b", next: "done")], next: next("check CI", .latestNote)),
+      task("KAN-3", .open, updated: 2, sessions: [session("c", next: "agent step")], next: next("my step", .edited)),
+      task("KAN-4", .idle, updated: 1, sessions: [session("d")]),
+      task("KAN-5", .working, sessions: [session("e", halfDone: true, next: "busy")], next: next("busy", .sessionTurn)),
     ]))
 
-  #expect(projection.halfDone.map(\.id) == ["KAN-1", "KAN-2"])
-  #expect(projection.halfDone.map(\.next) == ["write docs", "check CI"])
-  #expect(projection.halfDone.map(\.label) == ["idle", "stale"])
+  #expect(projection.halfDone.map(\.id) == ["KAN-1", "KAN-2", "KAN-3"])
+  #expect(projection.halfDone.map(\.next) == ["write docs", "check CI", "my step"])
+  #expect(projection.halfDone.map(\.label) == ["idle", "stale", "open"])
 }
 
 @Test func unassignedRowsShowFolderAndStateNewestFirst() {

@@ -22,6 +22,10 @@ pub enum TaskOpKind {
     Unblock,
     Done,
     Reopen,
+    /// Replaces the derived intent; no text restores it
+    Intent,
+    /// Replaces the derived next step until a later `NEXT:` line; no text restores it
+    NextStep,
 }
 
 /// One line of `tasks.jsonl`. Fields are optional depending on the op.
@@ -37,7 +41,7 @@ pub struct TaskOp {
     /// Session key that performed the op, "claude:<id>"; None when a human ran it from a terminal
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub session: Option<String>,
-    /// create title, note body, or block reason
+    /// create title, note body, block reason, or edited intent or next step
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub text: Option<String>,
     /// "agent" | "user"
@@ -92,6 +96,14 @@ pub struct TaskNote {
     pub session: Option<String>,
 }
 
+/// A hand edit of a task's intent or next step.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TaskEdit {
+    pub text: String,
+    pub ts_ms: u64,
+    pub session: Option<String>,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Task {
     pub id: String,
@@ -104,6 +116,8 @@ pub struct Task {
     pub done_ms: Option<u64>,
     pub bindings: Vec<Binding>,
     pub activity: Vec<TaskNote>,
+    pub intent_edit: Option<TaskEdit>,
+    pub next_step_edit: Option<TaskEdit>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -178,6 +192,8 @@ pub fn fold_tasks(ops: &[TaskOp]) -> TaskLedger {
                 done_ms: None,
                 bindings: Vec::new(),
                 activity: Vec::new(),
+                intent_edit: None,
+                next_step_edit: None,
             };
             add_binding(&mut task, op);
             index.insert(k, ledger.tasks.len());
@@ -236,6 +252,8 @@ pub fn fold_tasks(ops: &[TaskOp]) -> TaskLedger {
                 task.status = TaskStatus::Open;
                 task.done_ms = None;
             }
+            TaskOpKind::Intent => task.intent_edit = task_edit(op),
+            TaskOpKind::NextStep => task.next_step_edit = task_edit(op),
             TaskOpKind::Create | TaskOpKind::Release => unreachable!(),
         }
         task.activity.push(TaskNote {
@@ -246,6 +264,19 @@ pub fn fold_tasks(ops: &[TaskOp]) -> TaskLedger {
         });
     }
     ledger
+}
+
+fn task_edit(op: &TaskOp) -> Option<TaskEdit> {
+    let text = op
+        .text
+        .as_deref()
+        .map(str::trim)
+        .filter(|t| !t.is_empty())?;
+    Some(TaskEdit {
+        text: text.to_owned(),
+        ts_ms: op.ts_ms,
+        session: op.session.clone(),
+    })
 }
 
 fn add_binding(task: &mut Task, op: &TaskOp) {

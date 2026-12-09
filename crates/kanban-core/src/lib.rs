@@ -15,14 +15,14 @@ pub use board::{
     SessionView, TaskRollup, TaskView,
 };
 pub use detail::{
-    LatestNote, NextStep, NextStepSource, ResumeContext, TaskDetail, TimelineEntry,
-    TimelineEntryKind,
+    Intent, IntentSource, LatestNote, NextStep, NextStepSource, ResumeContext, TaskDetail,
+    TimelineEntry, TimelineEntryKind,
 };
 pub use error::BoardError;
 pub use git::{CommandGitResolver, GitInfo, GitResolver, NoGit, StaticGitResolver};
 pub use schema::{Agent, Event, Kind};
 pub use session::{SessionState, StateConfig};
-pub use task::{Task, TaskOp, TaskOpKind, TaskStatus, TaskStore};
+pub use task::{Task, TaskEdit, TaskOp, TaskOpKind, TaskStatus, TaskStore};
 
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -82,7 +82,8 @@ pub enum ClaimTarget {
     New(String),
 }
 
-/// An update to an existing task. Notes and blocks require text.
+/// An update to an existing task. Notes and blocks require text. An empty intent or next step clears the
+/// edit and restores the derived value.
 #[derive(Debug, Clone, Copy)]
 pub enum TaskCommand<'a> {
     Note(&'a str),
@@ -90,6 +91,8 @@ pub enum TaskCommand<'a> {
     Unblock,
     Done,
     Reopen,
+    Intent(&'a str),
+    NextStep(&'a str),
 }
 
 impl TaskCommand<'_> {
@@ -101,6 +104,8 @@ impl TaskCommand<'_> {
             Self::Unblock => TaskOpKind::Unblock,
             Self::Done => TaskOpKind::Done,
             Self::Reopen => TaskOpKind::Reopen,
+            Self::Intent(_) => TaskOpKind::Intent,
+            Self::NextStep(_) => TaskOpKind::NextStep,
         }
     }
 }
@@ -349,7 +354,8 @@ impl Kanban {
         })
     }
 
-    /// Update an existing task. Returns its canonical ID.
+    /// Update an existing task. Returns its canonical ID. Intent and next-step edits are yours only (M3 D2),
+    /// so they must come from the user without a session.
     pub fn task_op(
         &self,
         command: TaskCommand<'_>,
@@ -366,13 +372,35 @@ impl Kanban {
                 }
                 Some(text)
             }
+            TaskCommand::Intent(text) | TaskCommand::NextStep(text) => {
+                if by != "user" || session_key.is_some() {
+                    return Err(BoardError::Invalid(
+                        "intent and next step edits come from you, not an agent session".into(),
+                    ));
+                }
+                Some(text.trim()).filter(|text| !text.is_empty())
+            }
             TaskCommand::Unblock | TaskCommand::Done | TaskCommand::Reopen => None,
         };
         self.store().transact(|ledger| {
             let t = ledger
                 .get(task_id)
                 .ok_or_else(|| BoardError::NotFound(format!("task {task_id}")))?;
-            let mut op = TaskOp::new(command.kind(), now_ms);
+            // Replay keeps the last edit in file order, but resolution compares edit times with NEXT: lines, so
+            // an edit that waited for the lock must not carry a time older than the edit it follows.
+            let previous_edit = match command {
+                TaskCommand::Intent(_) | TaskCommand::NextStep(_) => t
+                    .activity
+                    .iter()
+                    .filter(|note| note.op == command.kind())
+                    .map(|note| note.ts_ms)
+                    .max(),
+                _ => None,
+            };
+            let mut op = TaskOp::new(
+                command.kind(),
+                previous_edit.map_or(now_ms, |ts| ts.max(now_ms)),
+            );
             op.task = Some(t.id.clone());
             op.text = text.map(str::to_owned);
             op.session = session_key.map(str::to_string);
@@ -484,6 +512,33 @@ mod tests {
             expected.push(line);
         }
 
+        for (command, operation, text) in [
+            (
+                TaskCommand::Intent("  an intent "),
+                "intent",
+                Some("an intent"),
+            ),
+            (TaskCommand::Intent(" \n"), "intent", None),
+            (
+                TaskCommand::NextStep(" a step "),
+                "next_step",
+                Some("a step"),
+            ),
+            (TaskCommand::NextStep(""), "next_step", None),
+        ] {
+            for (session, by) in [(Some("codex:test"), "user"), (None, "agent")] {
+                let err = board.task_op(command, &id, session, by, 2).unwrap_err();
+                assert!(matches!(err, BoardError::Invalid(message)
+                    if message == "intent and next step edits come from you, not an agent session"));
+            }
+            board.task_op(command, "kan-1", None, "user", 2).unwrap();
+            let mut line = json!({"v": 1, "ts_ms": 2, "op": operation, "task": id, "by": "user"});
+            if let Some(text) = text {
+                line["text"] = json!(text);
+            }
+            expected.push(line);
+        }
+
         let text = std::fs::read_to_string(board.store().path()).unwrap();
         let updates: Vec<Value> = text
             .lines()
@@ -491,5 +546,73 @@ mod tests {
             .map(|line| serde_json::from_str(line).unwrap())
             .collect();
         assert_eq!(updates, expected);
+    }
+
+    #[test]
+    fn concurrent_notes_and_edits_lose_no_operation() {
+        const PER_THREAD: usize = 25;
+        let dir = tempfile::tempdir().unwrap();
+        let board = Kanban::open(dir.path());
+        let id = board.create_task("test", "user", None, 1).unwrap();
+
+        let writers: Vec<_> = (0..4)
+            .map(|writer| {
+                let board = board.clone();
+                let id = id.clone();
+                std::thread::spawn(move || {
+                    for i in 0..PER_THREAD {
+                        let text = format!("{writer}-{i}");
+                        let command = match writer % 3 {
+                            0 => TaskCommand::Note(&text),
+                            1 => TaskCommand::Intent(&text),
+                            _ => TaskCommand::NextStep(&text),
+                        };
+                        board.task_op(command, &id, None, "user", 2).unwrap();
+                    }
+                })
+            })
+            .collect();
+        for writer in writers {
+            writer.join().unwrap();
+        }
+
+        let (ops, bad_lines) = board.store().load_ops().unwrap();
+        assert_eq!(bad_lines, 0);
+        assert_eq!(ops.len(), 1 + 4 * PER_THREAD);
+        let count = |kind| ops.iter().filter(|op| op.op == kind).count();
+        assert_eq!(count(TaskOpKind::Note), 2 * PER_THREAD);
+        assert_eq!(count(TaskOpKind::Intent), PER_THREAD);
+        assert_eq!(count(TaskOpKind::NextStep), PER_THREAD);
+    }
+
+    #[test]
+    fn an_edit_that_waited_for_the_lock_is_not_older_than_the_edit_before_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let board = Kanban::open(dir.path());
+        let id = board.create_task("test", "user", None, 1).unwrap();
+        board
+            .task_op(TaskCommand::NextStep("later"), &id, None, "user", 30)
+            .unwrap();
+        board
+            .task_op(TaskCommand::NextStep("waited"), &id, None, "user", 10)
+            .unwrap();
+        board
+            .task_op(TaskCommand::Intent("own clock"), &id, None, "user", 20)
+            .unwrap();
+        board
+            .task_op(TaskCommand::Note("not an edit"), &id, None, "user", 5)
+            .unwrap();
+
+        let (ops, _) = board.store().load_ops().unwrap();
+        let times: Vec<_> = ops.iter().skip(1).map(|op| (op.op, op.ts_ms)).collect();
+        assert_eq!(
+            times,
+            [
+                (TaskOpKind::NextStep, 30),
+                (TaskOpKind::NextStep, 30),
+                (TaskOpKind::Intent, 20),
+                (TaskOpKind::Note, 5),
+            ]
+        );
     }
 }
