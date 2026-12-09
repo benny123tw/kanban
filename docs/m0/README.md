@@ -50,10 +50,11 @@ Benny ran M0 on 2026-12-03 with Claude Code 2.1.335 and codex-cli 0.173.0 on mac
 
 ### Remaining checks
 
+The Rust shim and CLI passed a smoke test with real Claude Code and Codex CLI sessions on 2026-12-09. [M2 real-agent check](../m2-plan.md#hook-installation)
+
 - Whether the Claude and Codex desktop apps read the same hook config and emit the same events.
 - Esc during a running Claude tool and Ctrl-D / Ctrl-C exits.
 - Codex trust after a hook definition change or a shim-only update.
-- A macOS smoke test of the Rust shim and CLI with real agents.
 - Whether Codex emits further tool events in the same turn after `Stop`. A tool event while idle is ignored unless it carries `agent_id`, so the board may briefly show idle in this case.
 
 ## Rerun the validation
