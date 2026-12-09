@@ -31,6 +31,7 @@ public struct DetailDraft: Equatable, Sendable {
 
 public enum ActionOutcome: Equatable, Sendable {
   case created(taskID: String)
+  case assigned(taskID: String)
   case failed(String)
 }
 
@@ -560,6 +561,40 @@ public final class BoardModel {
 
   public var canActOnDetail: Bool {
     openTaskID != nil && detailReadFor == openTaskID && !isSavingDetail
+  }
+
+  /// Files an unassigned session, running or ended, under an open task. Failures also show in
+  /// the Unassigned notice, because a drop has no other place to report them.
+  public func assign(session sessionKey: String, to taskID: String) async -> ActionOutcome {
+    guard let board else { return .failed("The board is not available.") }
+    unassignedNotice = nil
+    let directory = explicitDirectory
+    let result = await runBlocking {
+      Result {
+        try DirectoryUnavailable.check(directory)
+        return try board.assignSession(sessionKey: sessionKey, taskId: taskID)
+      }
+    }
+    switch result {
+    case .success(let taskID):
+      await refresh()
+      if openTaskID == nil { select(taskID) }
+      return .assigned(taskID: taskID)
+    case .failure(let error):
+      let message: String
+      switch error as? BoardError {
+      case .Conflict(_, let owner):
+        message = "Already assigned to \(owner)"
+        await refresh()
+      case .NotFound:
+        message = "That session or task no longer exists"
+        await refresh()
+      default:
+        message = (error as? DirectoryUnavailable)?.message ?? Self.message(for: error)
+      }
+      unassignedNotice = message
+      return .failed(message)
+    }
   }
 
   /// Starts from the text the detail shows, which may be the agent's. One edit is open at a time,

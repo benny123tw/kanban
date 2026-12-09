@@ -44,6 +44,8 @@ public enum Theme {
   /// Setup guide: an agent card that is picked or hovered, and its picked outline.
   public static let pickSelected = Color(hex: 0x17181C)
   public static let pickBorderSelected = Color.white.opacity(0.34)
+  /// A card a dragged session would land on.
+  public static let dropTarget = working.opacity(0.85)
   /// Setup progress dots for steps not reached yet.
   public static let progressTodo = Color(hex: 0x2A2B30)
   public static let notificationPreview = Color(red: 40 / 255, green: 41 / 255, blue: 46 / 255).opacity(0.72)

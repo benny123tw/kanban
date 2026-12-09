@@ -139,7 +139,7 @@ public struct HalfDoneItem: Identifiable, Hashable, Sendable {
 }
 
 public struct UnassignedItem: Identifiable, Hashable, Sendable {
-  /// The session key passed to `createTaskFromSession`.
+  /// The session key passed to `createTaskFromSession` and `assignSession`.
   public let id: String
   public let title: String
   public let agent: AgentBadge
@@ -222,6 +222,11 @@ public struct BoardProjection: Sendable {
 
   public func cards(in column: BoardColumn) -> [TaskCard] {
     columns[column] ?? []
+  }
+
+  /// The tasks a session can be assigned to: every open task, in board order.
+  public var assignableTasks: [TaskCard] {
+    BoardColumn.allCases.filter { $0 != .done }.flatMap { cards(in: $0) }
   }
 
   public var needsInput: [AttentionItem] { attention.filter { $0.status == .needsYou } }
