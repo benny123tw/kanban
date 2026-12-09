@@ -8,6 +8,8 @@ struct TaskDetailView: View {
   let error: String?
   let now: UInt64
   let scroll: PageScroll
+  /// False for a page a swipe reveals, which may never commit, so it shows no editor or actions.
+  let interactive: Bool
   let retry: () -> Void
 
   var body: some View {
@@ -26,7 +28,7 @@ struct TaskDetailView: View {
   private func content(_ detail: DetailProjection) -> some View {
     HStack(alignment: .top, spacing: 0) {
       ScrollView(.vertical) {
-        MainColumn(detail: detail, model: model)
+        MainColumn(detail: detail, model: model, interactive: interactive)
           .frame(maxWidth: Theme.Metric.detailMainMaxWidth, alignment: .leading)
           .padding(.horizontal, 48)
           .padding(.top, 32)
@@ -50,6 +52,7 @@ struct TaskDetailView: View {
 private struct MainColumn: View {
   let detail: DetailProjection
   let model: BoardModel
+  let interactive: Bool
 
   var body: some View {
     VStack(alignment: .leading, spacing: 0) {
@@ -60,12 +63,13 @@ private struct MainColumn: View {
           .textSelection(.enabled)
           .frame(maxWidth: .infinity, alignment: .leading)
         Button(detail.isDone ? "Reopen" : "Mark done") {
-          Task { detail.isDone ? await model.reopen() : await model.markDone() }
+          let taskID = detail.id
+          Task { detail.isDone ? await model.reopen(on: taskID) : await model.markDone(on: taskID) }
         }
         .buttonStyle(KanbanButtonStyle(kind: .secondary))
-        .disabled(model.isSavingDetail)
+        .disabled(!interactive || !model.canActOnDetail || model.draft != nil)
       }
-      if let error = model.detailActionError {
+      if interactive, let error = model.detailActionError {
         Text(error)
           .font(Theme.Font.meta)
           .foregroundStyle(Theme.blockedText)
@@ -73,14 +77,16 @@ private struct MainColumn: View {
           .padding(.top, 8)
       }
 
-      NextStepPanel(detail: detail, model: model)
+      NextStepPanel(detail: detail, model: model, interactive: interactive)
         .padding(.top, 22)
 
       HStack(alignment: .firstTextBaseline) {
         heading(detail.intentSource.map { "Intent · \($0)" } ?? "Intent")
         Spacer(minLength: 12)
         if editing(.intent) == nil {
-          FieldActions(field: .intent, edited: detail.intentSource != nil, model: model)
+          FieldActions(
+            field: .intent, taskID: detail.id, edited: detail.intentSource != nil, model: model,
+            enabled: interactive)
         }
       }
       .padding(.top, 22)
@@ -119,7 +125,8 @@ private struct MainColumn: View {
   }
 
   private func editing(_ field: DetailField) -> DetailDraft? {
-    model.draft.flatMap { $0.taskID == detail.id && $0.field == field ? $0 : nil }
+    guard interactive else { return nil }
+    return model.draft.flatMap { $0.taskID == detail.id && $0.field == field ? $0 : nil }
   }
 
   private func heading(_ text: String) -> some View {
@@ -134,9 +141,11 @@ private struct MainColumn: View {
 private struct NextStepPanel: View {
   let detail: DetailProjection
   let model: BoardModel
+  let interactive: Bool
 
   private var editing: Bool {
-    model.draft.map { $0.taskID == detail.id && $0.field == .nextStep } ?? false
+    guard interactive else { return false }
+    return model.draft.map { $0.taskID == detail.id && $0.field == .nextStep } ?? false
   }
 
   var body: some View {
@@ -148,7 +157,9 @@ private struct NextStepPanel: View {
           .foregroundStyle(Theme.inkTertiary)
         Spacer(minLength: 12)
         if !editing {
-          FieldActions(field: .nextStep, edited: detail.nextStepEdited, model: model)
+          FieldActions(
+            field: .nextStep, taskID: detail.id, edited: detail.nextStepEdited, model: model,
+            enabled: interactive)
         }
       }
       if editing {
@@ -172,17 +183,18 @@ private struct NextStepPanel: View {
   }
 }
 
-/// Edit, plus Clear edit while your edit is the one shown.
 private struct FieldActions: View {
   let field: DetailField
+  let taskID: String
   let edited: Bool
   let model: BoardModel
+  let enabled: Bool
 
   var body: some View {
     let name = field == .intent ? "intent" : "next step"
     HStack(spacing: 2) {
       if edited {
-        Button("Clear edit") { Task { await model.clearEdit(field) } }
+        Button("Clear edit") { Task { await model.clearEdit(field, on: taskID) } }
           .help("Show the derived \(name) again")
           .accessibilityLabel("Clear your \(name) edit")
       }
@@ -190,7 +202,7 @@ private struct FieldActions: View {
         .accessibilityLabel("Edit the \(name)")
     }
     .buttonStyle(KanbanButtonStyle(kind: .ghost, height: 22))
-    .disabled(model.isSavingDetail)
+    .disabled(!enabled || !model.canActOnDetail || model.draft != nil)
   }
 }
 
@@ -228,6 +240,7 @@ private struct DraftEditor: View {
         Spacer(minLength: 12)
         Button("Cancel") { model.cancelEditing() }
           .buttonStyle(KanbanButtonStyle(kind: .ghost, height: 22))
+          .disabled(model.isSavingDetail)
         Button(action: save) { ShortcutLabel(title: "Save", keys: "↩", onLight: true) }
           .buttonStyle(KanbanButtonStyle(kind: .primary, height: 22))
           .disabled(model.isSavingDetail)
@@ -238,10 +251,13 @@ private struct DraftEditor: View {
       await Task.yield()
       focused = true
     }
+    // Closing the New Task sheet hands the keyboard back to the window, not to this field.
+    .onChange(of: model.newTaskRequested) { if !model.newTaskRequested { focused = true } }
   }
 
   private func save() {
-    Task { await model.saveDraft() }
+    let clicked = model.draft
+    Task { await model.saveDraft(clicked) }
   }
 }
 

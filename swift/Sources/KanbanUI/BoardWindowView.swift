@@ -44,10 +44,13 @@ public struct BoardWindowView: View {
       swipeStart = nil
       swipeCancellations += 1
     }
-    .onChange(of: model.newTaskRequested) { if !model.newTaskRequested { keysFocused = true } }
+    .onChange(of: model.newTaskRequested) {
+      if !model.newTaskRequested { keysFocused = model.draft == nil }
+    }
     // The root lets go while an edit is open, so the editor's field can take the keyboard.
     .onChange(of: model.draft == nil) { keysFocused = model.draft == nil }
-    .onKeyPress(.escape) {
+    // Key repeat is left out: a held Esc would cancel the edit and then close the detail.
+    .onKeyPress(.escape, phases: .down) { _ in
       guard detailOpen, swipe == nil else { return .ignored }
       // An open edit takes Esc even when its field has lost focus, so the draft is not dropped
       // together with the detail.
@@ -191,7 +194,8 @@ private struct PageView: View, @MainActor Equatable {
     case .task(let taskID):
       TaskDetailView(
         model: model, taskID: taskID, detail: revealing.map(\.detail) ?? model.detail,
-        error: revealing == nil ? model.detailError : nil, now: model.nowMs, scroll: scroll
+        error: revealing == nil ? model.detailError : nil, now: model.nowMs, scroll: scroll,
+        interactive: revealing == nil
       ) { Task { await model.refresh() } }
     }
   }

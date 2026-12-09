@@ -140,3 +140,59 @@ func aLiveRefreshWhileEditingKeepsTheDraftAndSaveWritesYourEdit() async throws {
   model.cancelEditing()
   #expect(model.draft == nil && model.detailActionError == nil)
 }
+
+@MainActor
+@Test func anUntouchedSaveWritesNothingEvenAfterTheShownValueChanged() async throws {
+  let (model, directory) = try await openPulled("KAN-5")
+  defer { try? FileManager.default.removeItem(at: directory) }
+
+  model.beginEditing(.nextStep)
+  try append(
+    #"{"ts_ms":\#(wallMs()),"op":"next_step","task":"KAN-5","text":"Set elsewhere","by":"user"}"#,
+    to: directory.appendingPathComponent("tasks.jsonl"))
+  await model.refresh()
+  #expect(model.detail?.task.nextStep?.text == "Set elsewhere")
+  let before = try taskLog(directory)
+
+  await model.saveDraft()
+  #expect(model.draft == nil)
+  #expect(try taskLog(directory) == before)
+  #expect(model.detail?.task.nextStep?.text == "Set elsewhere")
+}
+
+@MainActor
+@Test func oneEditIsOpenAtATimeAndActionsKeepToTheClickedTask() async throws {
+  let (model, directory) = try await openPulled("KAN-5")
+  defer { try? FileManager.default.removeItem(at: directory) }
+
+  model.beginEditing(.nextStep)
+  model.draft?.text = "Unsaved"
+  model.beginEditing(.intent)
+  #expect(model.draft?.field == .nextStep)
+  #expect(model.draft?.text == "Unsaved")
+  model.cancelEditing()
+
+  let before = try taskLog(directory)
+  await model.markDone(on: "KAN-6")
+  await model.clearEdit(.intent, on: "KAN-6")
+  #expect(try taskLog(directory) == before)
+  #expect(model.detail?.task.status != .done)
+}
+
+@MainActor
+@Test func aSaveQueuedBehindNavigationDoesNotSaveAnotherDraft() async throws {
+  let (model, directory) = try await openPulled("KAN-5")
+  defer { try? FileManager.default.removeItem(at: directory) }
+
+  model.beginEditing(.nextStep)
+  model.draft?.text = "Typed on KAN-5"
+  let clicked = model.draft
+  await model.open("KAN-6")
+  model.beginEditing(.nextStep)
+  model.draft?.text = "Typed on KAN-6"
+  let before = try taskLog(directory)
+
+  await model.saveDraft(clicked)
+  #expect(try taskLog(directory) == before)
+  #expect(model.draft?.text == "Typed on KAN-6")
+}
