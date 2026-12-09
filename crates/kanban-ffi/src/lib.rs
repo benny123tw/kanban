@@ -7,7 +7,7 @@ mod snapshot;
 
 use std::{path::Path, sync::Arc};
 
-use kanban_core::{now_ms, Kanban};
+use kanban_core::{now_ms, Kanban, TaskCommand};
 
 pub use detail::{
     Intent, IntentSource, LatestNote, NextStep, NextStepSource, ResumeContext, TaskDetail,
@@ -109,6 +109,27 @@ impl Board {
         Ok(self.kanban.create_task(&title, "user", None, now_ms())?)
     }
 
+    /// Replace the task's intent; empty text clears the edit. Returns the canonical ID. Call off the UI thread.
+    pub fn set_intent(&self, task_id: String, text: String) -> Result<String, BoardError> {
+        self.user_op(TaskCommand::Intent(&text), &task_id)
+    }
+
+    /// Replace the task's next step until a later `NEXT:` line; empty text clears the edit. Returns the
+    /// canonical ID. Call off the UI thread.
+    pub fn set_next_step(&self, task_id: String, text: String) -> Result<String, BoardError> {
+        self.user_op(TaskCommand::NextStep(&text), &task_id)
+    }
+
+    /// Returns the canonical ID. Call off the UI thread.
+    pub fn mark_done(&self, task_id: String) -> Result<String, BoardError> {
+        self.user_op(TaskCommand::Done, &task_id)
+    }
+
+    /// Returns the canonical ID. Call off the UI thread.
+    pub fn reopen(&self, task_id: String) -> Result<String, BoardError> {
+        self.user_op(TaskCommand::Reopen, &task_id)
+    }
+
     /// Create and claim a task for a session that is still unassigned. Call off the UI thread.
     pub fn create_task_from_session(
         &self,
@@ -116,5 +137,13 @@ impl Board {
         title: String,
     ) -> Result<String, BoardError> {
         Ok(self.kanban.create_task_from_session(&session_key, &title)?)
+    }
+}
+
+impl Board {
+    fn user_op(&self, command: TaskCommand<'_>, task_id: &str) -> Result<String, BoardError> {
+        Ok(self
+            .kanban
+            .task_op(command, task_id, None, "user", now_ms())?)
     }
 }

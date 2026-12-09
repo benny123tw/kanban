@@ -44,14 +44,25 @@ public struct BoardWindowView: View {
       swipeStart = nil
       swipeCancellations += 1
     }
-    .onChange(of: model.newTaskRequested) { if !model.newTaskRequested { keysFocused = true } }
-    .onKeyPress(.escape) {
+    .onChange(of: model.newTaskRequested) {
+      if !model.newTaskRequested { keysFocused = model.draft == nil }
+    }
+    // The root lets go while an edit is open, so the editor's field can take the keyboard.
+    .onChange(of: model.draft == nil) { keysFocused = model.draft == nil }
+    // Key repeat is left out: a held Esc would cancel the edit and then close the detail.
+    .onKeyPress(.escape, phases: .down) { _ in
       guard detailOpen, swipe == nil else { return .ignored }
-      model.closeDetail()
+      // An open edit takes Esc even when its field has lost focus, so the draft is not dropped
+      // together with the detail.
+      if model.draft != nil {
+        model.cancelEditing()
+      } else {
+        model.closeDetail()
+      }
       return .handled
     }
     .onKeyPress(characters: ["j", "k"]) { press in
-      guard detailOpen, swipe == nil else { return .ignored }
+      guard detailOpen, swipe == nil, model.draft == nil else { return .ignored }
       Task { await model.openNeighbor(press.characters == "j" ? 1 : -1) }
       return .handled
     }
@@ -182,8 +193,9 @@ private struct PageView: View, @MainActor Equatable {
       NeedsYouListView(model: model, projection: projection, scroll: scroll)
     case .task(let taskID):
       TaskDetailView(
-        taskID: taskID, detail: revealing.map(\.detail) ?? model.detail,
-        error: revealing == nil ? model.detailError : nil, now: model.nowMs, scroll: scroll
+        model: model, taskID: taskID, detail: revealing.map(\.detail) ?? model.detail,
+        error: revealing == nil ? model.detailError : nil, now: model.nowMs, scroll: scroll,
+        interactive: revealing == nil
       ) { Task { await model.refresh() } }
     }
   }

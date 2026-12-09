@@ -7,6 +7,28 @@ public enum BoardSection: Hashable, Sendable {
   case board, needsYou
 }
 
+public enum DetailField: Hashable, Sendable {
+  case intent, nextStep
+}
+
+/// An edit in progress in the open task's detail. It belongs to one task, so moving to another
+/// task or back to the board drops it, while refreshes of the same task leave it alone.
+public struct DetailDraft: Equatable, Sendable {
+  public let taskID: String
+  public let field: DetailField
+  public var text: String
+  /// What the editor opened with. A refresh can change the shown value, and saving the opening
+  /// text must still write nothing.
+  public let original: String
+
+  public init(taskID: String, field: DetailField, text: String, original: String? = nil) {
+    self.taskID = taskID
+    self.field = field
+    self.text = text
+    self.original = original ?? text
+  }
+}
+
 public enum ActionOutcome: Equatable, Sendable {
   case created(taskID: String)
   case failed(String)
@@ -48,6 +70,10 @@ public final class BoardModel {
   public private(set) var openTaskID: String?
   public private(set) var detail: TaskDetail?
   public private(set) var detailError: String?
+  public var draft: DetailDraft?
+  /// Why the last edit, Done, or Reopen in the detail failed.
+  public private(set) var detailActionError: String?
+  public private(set) var isSavingDetail = false
 
   public private(set) var backHistory: [HistoryEntry] = []
   public private(set) var forwardHistory: [HistoryEntry] = []
@@ -91,6 +117,9 @@ public final class BoardModel {
   /// the worker stay until the worker publishes again.
   @ObservationIgnored private var timeoutShown = false
   @ObservationIgnored private var loadedDetail: DetailKey?
+  /// The task whose detail was read since it was opened. A page restored from history shows a
+  /// cached copy until then, and edits must not act on it.
+  private var detailReadFor: String?
   @ObservationIgnored private var liveDetailLoad: (key: DetailKey, generation: Int, task: Task<Void, Never>)?
   /// Pull reads wait for this, because a board that is still running serves its last publication.
   @ObservationIgnored private var nativeStop: Task<Void, Never>?
@@ -479,6 +508,7 @@ public final class BoardModel {
     case .success(let loaded):
       detail = loaded
       detailError = nil
+      detailReadFor = key.taskID
       loadedDetail = key
     case .failure(let error):
       switch error as? BoardError {
@@ -526,6 +556,118 @@ public final class BoardModel {
       unassignedNotice = message
     }
     return outcome
+  }
+
+  public var canActOnDetail: Bool {
+    openTaskID != nil && detailReadFor == openTaskID && !isSavingDetail
+  }
+
+  /// Starts from the text the detail shows, which may be the agent's. One edit is open at a time,
+  /// so another field's Edit cannot drop unsaved text.
+  public func beginEditing(_ field: DetailField) {
+    guard draft == nil, canActOnDetail, let taskID = openTaskID else { return }
+    let task = detail?.task.id == taskID ? detail?.task : nil
+    let shown = field == .intent ? task?.intent?.text : task?.nextStep?.text
+    draft = DetailDraft(taskID: taskID, field: field, text: shown ?? "")
+    detailActionError = nil
+  }
+
+  /// A save that has started cannot be taken back, so it also cannot be cancelled.
+  public func cancelEditing() {
+    guard !isSavingDetail else { return }
+    draft = nil
+    detailActionError = nil
+  }
+
+  /// Empty text clears your edit. Saving the text the editor opened with, or the text shown now,
+  /// writes nothing, so opening and saving an agent's next step does not turn it into your edit.
+  /// Pass the draft read at the click, so a save queued behind navigation does not save another.
+  public func saveDraft(_ clicked: DetailDraft? = nil) async {
+    guard let draft, clicked == nil || clicked == draft, !isSavingDetail else { return }
+    let text = draft.text.trimmingCharacters(in: .whitespacesAndNewlines)
+    let task = detail?.task.id == draft.taskID ? detail?.task : nil
+    let shown = (draft.field == .intent ? task?.intent?.text : task?.nextStep?.text) ?? ""
+    if text == draft.original.trimmingCharacters(in: .whitespacesAndNewlines)
+      || text == shown.trimmingCharacters(in: .whitespacesAndNewlines)
+    {
+      cancelEditing()
+      return
+    }
+    let saved = await updateTask(draft.taskID) { board, taskID in
+      switch draft.field {
+      case .intent: try board.setIntent(taskId: taskID, text: text)
+      case .nextStep: try board.setNextStep(taskId: taskID, text: text)
+      }
+    }
+    if saved, self.draft?.taskID == draft.taskID, self.draft?.field == draft.field {
+      self.draft = nil
+    }
+  }
+
+  /// Drops your edit so the derived value shows again. Each action takes the task the click was
+  /// on, so one queued behind navigation does not act on the next page.
+  public func clearEdit(_ field: DetailField, on clicked: String? = nil) async {
+    guard let taskID = actionTarget(clicked) else { return }
+    await updateTask(taskID) { board, taskID in
+      switch field {
+      case .intent: try board.setIntent(taskId: taskID, text: "")
+      case .nextStep: try board.setNextStep(taskId: taskID, text: "")
+      }
+    }
+  }
+
+  public func markDone(on clicked: String? = nil) async {
+    guard let taskID = actionTarget(clicked) else { return }
+    await updateTask(taskID) { board, taskID in try board.markDone(taskId: taskID) }
+  }
+
+  public func reopen(on clicked: String? = nil) async {
+    guard let taskID = actionTarget(clicked) else { return }
+    await updateTask(taskID) { board, taskID in try board.reopen(taskId: taskID) }
+  }
+
+  private func actionTarget(_ clicked: String?) -> String? {
+    guard draft == nil, canActOnDetail, let openTaskID, clicked == nil || clicked == openTaskID
+    else { return nil }
+    return openTaskID
+  }
+
+  @discardableResult
+  private func updateTask(
+    _ taskID: String, _ write: @escaping @Sendable (Board, String) throws -> String
+  ) async -> Bool {
+    guard let board else {
+      detailActionError = "The board is not available."
+      return false
+    }
+    guard !isSavingDetail else { return false }
+    isSavingDetail = true
+    defer { isSavingDetail = false }
+    detailActionError = nil
+    let directory = explicitDirectory
+    let result = await runBlocking {
+      Result {
+        try DirectoryUnavailable.check(directory)
+        return try write(board, taskID)
+      }
+    }
+    switch result {
+    case .success:
+      await refresh()
+      return true
+    case .failure(let error):
+      let message = (error as? DirectoryUnavailable)?.message ?? Self.message(for: error)
+      // Navigation does not wait for a write, so a failure after leaving still has to be seen.
+      detailActionError = openTaskID == taskID ? message : "\(taskID) was not updated: \(message)"
+
+      if case .NotFound = error as? BoardError { await refresh() }
+      return false
+    }
+  }
+
+  private func endDetailEditing() {
+    draft = nil
+    detailActionError = nil
   }
 
   public func select(_ taskID: String) {
@@ -598,6 +740,8 @@ public final class BoardModel {
 
   private func show(_ taskID: String, cached: TaskDetail?) {
     guard openTaskID != taskID else { return }
+    endDetailEditing()
+    detailReadFor = nil
     openTaskID = taskID
     if detail?.task.id != taskID { detail = cached?.task.id == taskID ? cached : nil }
     detailError = nil
@@ -605,6 +749,8 @@ public final class BoardModel {
   }
 
   private func hideDetail() {
+    endDetailEditing()
+    detailReadFor = nil
     detailGeneration += 1
     openTaskID = nil
     detail = nil
@@ -638,7 +784,9 @@ public final class BoardModel {
       guard navigation == pressedOn else { return }
       if !live { break }
     }
-    guard detailMatchesBoard, let openTaskID, let projection, let column = column(of: openTaskID)
+    // An edit opened while this press waited must not be dropped by the move.
+    guard draft == nil, detailMatchesBoard, let openTaskID, let projection,
+      let column = column(of: openTaskID)
     else { return }
     let cards = projection.cards(in: column)
     guard let index = cards.firstIndex(where: { $0.id == openTaskID }),
@@ -687,6 +835,7 @@ public final class BoardModel {
     case .success(let loaded):
       detail = loaded
       detailError = nil
+      detailReadFor = taskID
       guard let shown = column(of: taskID) else { return false }
       return shown != TaskCard(task: loaded.task).column
     case .failure(let error):

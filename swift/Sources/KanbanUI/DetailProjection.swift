@@ -37,7 +37,11 @@ public struct DetailProjection: Sendable {
   public let statusLabel: String
   public let blockedReason: String?
   public let nextStep: NextStepLine?
+  public let nextStepEdited: Bool
   public let intent: String?
+  /// "edited 20m ago" for your edit; nil for the first prompt.
+  public let intentSource: String?
+  public let isDone: Bool
   public let sessions: [SessionRow]
   /// Newest first.
   public let activity: [ActivityRow]
@@ -78,7 +82,12 @@ public struct DetailProjection: Sendable {
         }
       return NextStepLine(text: step.text, source: source.replacingOccurrences(of: "now ago", with: "just now"))
     }
+    nextStepEdited = resume.nextStep?.source == .edited
     intent = resume.intent.flatMap { $0.text.trimmingCharacters(in: .whitespacesAndNewlines).nilIfEmpty }
+    intentSource = resume.intent.flatMap { intent in
+      intent.source == .edited ? Self.ago("edited", intent.tsMs, now: now) : nil
+    }
+    isDone = task.status == .done
 
     sessions = resume.sessions.map { session in
       SessionRow(
@@ -185,6 +194,10 @@ public struct DetailProjection: Sendable {
     case .sessionStarted, .sessionNeedsInput, .note, .blocked, .intentEdited, .nextStepEdited:
       return entry.text.flatMap { $0.trimmingCharacters(in: .whitespacesAndNewlines).nilIfEmpty }
     }
+  }
+
+  static func ago(_ prefix: String, _ ms: UInt64, now: UInt64) -> String {
+    "\(prefix) \(RelativeTime.short(ms, now: now)) ago".replacingOccurrences(of: "now ago", with: "just now")
   }
 
   static func agentName(fromKey key: String) -> String? {
