@@ -681,9 +681,11 @@ pub struct ToolInstallResult {
     pub error: Option<String>,
 }
 
+pub const TOOL_NAMES: [&str; 2] = ["kan", "kanban-hook"];
+
 pub fn install_tools(source_dir: &Path, home: &Path) -> Vec<ToolInstallResult> {
     let bin = home.join(".kanban/bin");
-    ["kan", "kanban-hook"]
+    TOOL_NAMES
         .into_iter()
         .map(|name| {
             let file_path = bin.join(name);

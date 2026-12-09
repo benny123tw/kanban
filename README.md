@@ -71,6 +71,7 @@ cp target/release/kanban-hook target/release/kan ~/.kanban/bin/
 kan hooks status
 kan hooks install --agent claude --agent codex --dry-run   # show what would change
 kan hooks install --agent claude --agent codex
+kan doctor                                                 # check hooks, tools, PATH, and logs
 ```
 
 `kan hooks install` writes only the agents you name. It backs up each config first (`~/.claude/settings.json`, `~/.codex/hooks.json`), merges the [Claude Code](docs/DESIGN.md#44-claude-code-config-claudesettingsjson-for-m1) or [Codex](docs/DESIGN.md#45-codex-config-codexhooksjson-for-m1) handlers next to your existing hooks, and leaves a file it cannot parse untouched. For Codex, review and trust the hooks in `/hooks`. `kan hooks uninstall --agent <agent>` removes only Kanban's handlers. Put `~/.kanban/bin` on PATH so agents can find the CLI, and add the [agent convention](docs/DESIGN.md#6-intent--next-step-fields-what-pitwall-does-not-have) to `CLAUDE.md` / `AGENTS.md`.

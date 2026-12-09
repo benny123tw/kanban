@@ -2,6 +2,7 @@ pub mod board;
 pub mod detail;
 pub mod error;
 pub mod git;
+pub mod health;
 pub mod hooks;
 pub mod paths;
 pub mod reader;

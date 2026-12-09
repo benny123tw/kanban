@@ -2,6 +2,7 @@ mod cli;
 
 use clap::{error::ErrorKind, CommandFactory, Parser};
 use cli::{Cli, Command, HooksCommand};
+use kanban_core::health::{self, HealthOptions, HealthReport, Level};
 use kanban_core::hooks::{self, Agent, HookHome, HookReport};
 use kanban_core::resolve::{resolve_session, ResolvedSession, SessionEnv};
 use kanban_core::{
@@ -9,8 +10,9 @@ use kanban_core::{
     Kanban, NextStepSource, SessionState, SessionView, TaskCommand, TaskRollup, TaskStatus,
     TaskView, TimelineEntryKind,
 };
-use serde_json::json;
-use std::{path::PathBuf, process::ExitCode};
+use serde_json::{json, Value};
+use std::path::{Path, PathBuf};
+use std::process::ExitCode;
 
 fn main() -> ExitCode {
     let cli = Cli::parse();
@@ -74,8 +76,10 @@ impl Ctx {
 
 fn run(cli: Cli) -> Result<ExitCode, BoardError> {
     let command = cli.command.unwrap_or(Command::List { all: false });
-    if let Command::Hooks { command } = command {
-        return cmd_hooks(command, cli.json);
+    match command {
+        Command::Hooks { command } => return cmd_hooks(command, cli.json),
+        Command::Doctor { app } => return cmd_doctor(app, cli.json),
+        _ => {}
     }
     let ctx = Ctx {
         board: Kanban::open_default(),
@@ -128,19 +132,175 @@ fn run(cli: Cli) -> Result<ExitCode, BoardError> {
             )
         }
         Command::Whoami => cmd_whoami(&ctx),
-        Command::Hooks { .. } => unreachable!(),
+        Command::Hooks { .. } | Command::Doctor { .. } => unreachable!(),
     }
     .map(|()| ExitCode::SUCCESS)
 }
 
-fn cmd_hooks(command: HooksCommand, json: bool) -> Result<ExitCode, BoardError> {
-    let home = HookHome {
+fn hook_home(command: &str) -> Result<HookHome, BoardError> {
+    Ok(HookHome {
         home: absolute_env_path("HOME").ok_or_else(|| {
-            BoardError::Invalid("HOME must be an absolute path for kan hooks".into())
+            BoardError::Invalid(format!("HOME must be an absolute path for kan {command}"))
         })?,
         claude_config_dir: absolute_env_path("CLAUDE_CONFIG_DIR"),
         codex_home: absolute_env_path("CODEX_HOME"),
-    };
+    })
+}
+
+fn cmd_doctor(app: Option<PathBuf>, json: bool) -> Result<ExitCode, BoardError> {
+    let home = hook_home("doctor")?;
+    let reference = app_tools(app, &home.home)?;
+    let board = Kanban::open_default();
+    let path = std::env::var_os("PATH").unwrap_or_default();
+    let report = health::report(&HealthOptions {
+        hook_home: &home,
+        data_dir: board.dir(),
+        reference_tools: reference.as_deref(),
+        path: Some((&path, "this shell")),
+    });
+    let ok = report.warnings() == 0;
+    if json {
+        let fields = serde_json::to_value(&report).map_err(|error| {
+            BoardError::Invalid(format!(
+                "the health report could not be written as JSON: {error}"
+            ))
+        })?;
+        let mut result = json!({"ok": ok});
+        if let (Some(result), Value::Object(fields)) = (result.as_object_mut(), fields) {
+            result.extend(fields);
+        }
+        println!("{result}");
+    } else {
+        print_health(&report, now_ms());
+    }
+    Ok(if ok {
+        ExitCode::SUCCESS
+    } else {
+        ExitCode::from(1)
+    })
+}
+
+fn app_tools(app: Option<PathBuf>, home: &Path) -> Result<Option<PathBuf>, BoardError> {
+    if let Some(app) = app {
+        let app = std::path::absolute(&app).unwrap_or(app);
+        return bundled_tools(&app).map(Some).ok_or_else(|| {
+            BoardError::Invalid(format!(
+                "{} is not an app bundle with kan in Contents/Helpers",
+                app.display()
+            ))
+        });
+    }
+    let running_from = std::env::current_exe()
+        .and_then(std::fs::canonicalize)
+        .ok()
+        .and_then(|exe| Some(exe.parent()?.parent()?.parent()?.to_path_buf()));
+    Ok(running_from
+        .into_iter()
+        .chain(
+            [PathBuf::from("/Applications"), home.join("Applications")]
+                .map(|dir| dir.join("Kanban.app")),
+        )
+        .find_map(|app| bundled_tools(&app)))
+}
+
+fn bundled_tools(app: &Path) -> Option<PathBuf> {
+    let helpers = app.join("Contents/Helpers");
+    (app.extension().is_some_and(|ext| ext == "app")
+        && app.join("Contents/Info.plist").is_file()
+        && helpers.join("kan").is_file())
+    .then_some(helpers)
+}
+
+fn print_health(report: &HealthReport, now: u64) {
+    let row = |label: &str, value: String| println!("{label:<12} {value}");
+    row("Data", report.data_dir.display().to_string());
+    if report.data_dir_exists {
+        let logs: Vec<String> = report
+            .log_files
+            .iter()
+            .map(|file| match file.bytes {
+                Some(bytes) => format!("{} {}", file.name, byte_size(bytes)),
+                None => format!("{} none", file.name),
+            })
+            .collect();
+        row("Logs", logs.join(" · "));
+    }
+    for agent in &report.agents {
+        let name = match agent.agent {
+            Agent::Claude => "Claude Code",
+            Agent::Codex => "Codex",
+        };
+        let last = match agent.last_event_ms {
+            Some(ts) => format!("last event {}", ago(now, ts)),
+            None => "no events".into(),
+        };
+        row(
+            name,
+            format!(
+                "{} · {last} · {}",
+                agent.hook_state.as_str().replace('_', " "),
+                agent.config_path.display()
+            ),
+        );
+    }
+    for tool in &report.tools {
+        let state = if !tool.present {
+            "missing"
+        } else if !tool.executable {
+            "not executable"
+        } else {
+            match tool.matches_app {
+                Some(true) => "matches the app",
+                Some(false) => "differs from the app",
+                None => "installed",
+            }
+        };
+        row(tool.name, format!("{state} · {}", tool.path.display()));
+    }
+    if let Some(app) = &report.reference_tools {
+        row("App copy", app.display().to_string());
+    }
+    if let Some(path) = &report.path {
+        let first = path
+            .kan
+            .as_ref()
+            .map(|kan| format!("first kan: {}", kan.display()))
+            .unwrap_or_else(|| "no kan on PATH".into());
+        let state = if path.bin_on_path {
+            "includes ~/.kanban/bin"
+        } else {
+            "lacks ~/.kanban/bin"
+        };
+        row("PATH", format!("{state} ({}) · {first}", path.source));
+    }
+    if !report.findings.is_empty() {
+        println!();
+    }
+    for finding in &report.findings {
+        let mark = match finding.level {
+            Level::Warning => "!",
+            Level::Info => "-",
+        };
+        println!("{mark} {}", finding.message);
+    }
+    println!();
+    match report.warnings() {
+        0 => println!("No problems found."),
+        1 => println!("1 problem found."),
+        n => println!("{n} problems found."),
+    }
+}
+
+fn byte_size(bytes: u64) -> String {
+    match bytes {
+        0..=1023 => format!("{bytes} B"),
+        1024..=1_048_575 => format!("{:.1} KB", bytes as f64 / 1024.0),
+        _ => format!("{:.1} MB", bytes as f64 / 1_048_576.0),
+    }
+}
+
+fn cmd_hooks(command: HooksCommand, json: bool) -> Result<ExitCode, BoardError> {
+    let home = hook_home("hooks")?;
     let timestamp = now_ms();
     let (command, usage) = match command {
         HooksCommand::Install { ref agents, .. } if agents.is_empty() => (
