@@ -255,6 +255,8 @@ pub fn task_timeline(
         .filter(|s| session_keys.contains(s.key.as_str()))
         .collect();
     related_sessions.sort_unstable_by(|a, b| a.key.cmp(&b.key));
+    let mut transitions = Vec::new();
+    let mut finishes = Vec::new();
     for session in related_sessions {
         let view = session_views.get(session.key.as_str());
         let start = TimelineEntry {
@@ -265,21 +267,26 @@ pub fn task_timeline(
             agent: view.map(|s| s.agent.clone()),
             by: None,
         };
-        let transitions: Vec<_> = session
+        let rows: Vec<_> = session
             .transitions
             .iter()
-            .map(|t| TimelineEntry {
-                ts_ms: t.ts_ms,
-                kind: match t.state {
-                    SessionState::NeedsInput => TimelineEntryKind::SessionNeedsInput,
-                    SessionState::Working => TimelineEntryKind::SessionWorking,
-                    _ => TimelineEntryKind::SessionIdle,
-                },
-                text: t.reason.clone(),
-                ..start.clone()
+            .map(|t| {
+                (
+                    t.event_order,
+                    TimelineEntry {
+                        ts_ms: t.ts_ms,
+                        kind: match t.state {
+                            SessionState::NeedsInput => TimelineEntryKind::SessionNeedsInput,
+                            SessionState::Working => TimelineEntryKind::SessionWorking,
+                            _ => TimelineEntryKind::SessionIdle,
+                        },
+                        text: t.reason.clone(),
+                        ..start.clone()
+                    },
+                )
             })
             .collect();
-        let last_shown = transitions.last().map_or(session.started_ms, |t| t.ts_ms);
+        let last_shown = rows.last().map_or(session.started_ms, |(_, t)| t.ts_ms);
         // A late hook can advance last activity past the recorded SessionEnd.
         let finish = if session.ended {
             Some((
@@ -296,9 +303,13 @@ pub fn task_timeline(
             ..start.clone()
         });
         timeline.push(start);
-        timeline.extend(transitions);
-        timeline.extend(finish);
+        transitions.extend(rows);
+        finishes.extend(finish);
     }
+    // Starts, then state changes in log order, then ends, so tied rows across sessions follow the log.
+    transitions.sort_by_key(|(order, _)| *order);
+    timeline.extend(transitions.into_iter().map(|(_, row)| row));
+    timeline.extend(finishes);
 
     // Equal timestamps retain operation log order and keep a session start before its end.
     timeline.sort_by_key(|row| row.ts_ms);

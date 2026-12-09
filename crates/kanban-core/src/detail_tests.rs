@@ -437,3 +437,44 @@ fn ending_and_resuming_in_the_same_state_adds_no_rows_and_clear_starts_fresh() {
         ]
     );
 }
+
+#[test]
+fn a_turn_after_the_session_ended_is_compared_with_the_state_it_left() {
+    let dir = logs(
+        r#"{"ts_ms":10,"agent":"codex","session_id":"s","event":"UserPromptSubmit","turn_id":"a"}
+{"ts_ms":30,"agent":"codex","session_id":"s","event":"SessionEnd"}
+{"ts_ms":40,"agent":"codex","session_id":"s","event":"Stop","turn_id":"a"}
+{"ts_ms":50,"agent":"codex","session_id":"s","event":"UserPromptSubmit","turn_id":"b"}"#,
+        r#"{"ts_ms":1,"op":"create","task":"KAN-1"}
+{"ts_ms":2,"op":"claim","task":"KAN-1","session":"codex:s"}"#,
+    );
+    assert_eq!(
+        session_rows(&read_detail(&dir, "KAN-1")),
+        [
+            (10, SessionStarted, Some("(untitled)")),
+            (10, SessionWorking, None),
+            (50, SessionWorking, None),
+        ]
+    );
+}
+
+#[test]
+fn tied_state_changes_across_sessions_follow_the_log() {
+    let dir = logs(
+        r#"{"ts_ms":10,"agent":"claude","session_id":"a","event":"SessionStart"}
+{"ts_ms":10,"agent":"claude","session_id":"z","event":"SessionStart"}
+{"ts_ms":20,"agent":"claude","session_id":"z","event":"UserPromptSubmit"}
+{"ts_ms":20,"agent":"claude","session_id":"a","event":"UserPromptSubmit"}"#,
+        r#"{"ts_ms":1,"op":"create","task":"KAN-1"}
+{"ts_ms":2,"op":"claim","task":"KAN-1","session":"claude:a"}
+{"ts_ms":3,"op":"claim","task":"KAN-1","session":"claude:z"}"#,
+    );
+    let detail = read_detail(&dir, "KAN-1");
+    let working: Vec<_> = detail
+        .timeline
+        .iter()
+        .filter(|row| row.kind == SessionWorking)
+        .map(|row| row.session_key.as_deref().unwrap())
+        .collect();
+    assert_eq!(working, ["claude:z", "claude:a"]);
+}

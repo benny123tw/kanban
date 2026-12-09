@@ -81,11 +81,15 @@ pub struct Session {
     /// Each change of `raw_state` while the session was live, in fold order. Stale and transcript-inferred idle are
     /// derived at read time and never appear here.
     pub transitions: Vec<StateTransition>,
+    /// The state the timeline last showed, kept current while the session is ended so a revival is compared with it.
+    shown_state: SessionState,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct StateTransition {
     pub ts_ms: u64,
+    /// Position in the log when folded together with the other sessions.
+    pub event_order: Option<usize>,
     /// Working, NeedsInput, or Idle
     pub state: SessionState,
     /// `blocked_reason` when the session started needing input
@@ -152,6 +156,7 @@ impl Session {
             clear_start: None,
             clear_ends: Vec::new(),
             transitions: Vec::new(),
+            shown_state: SessionState::Idle,
         }
     }
 
@@ -353,17 +358,19 @@ fn apply_event(s: &mut Session, ev: &Event, event_order: Option<usize>) {
         s.pending_tool = None;
         s.pending_turn = None;
     }
-    record_transition(s, ev.ts_ms);
+    record_transition(s, ev.ts_ms, event_order);
 }
 
-/// Compares with the last recorded state, so a session that ends and resumes in the same state adds no row.
-fn record_transition(s: &mut Session, ts_ms: u64) {
-    let recorded = s.transitions.last().map_or(SessionState::Idle, |t| t.state);
-    if s.ended || s.raw_state == recorded {
+/// Changes while ended move the baseline without a row, so a revival is compared with the state it left.
+fn record_transition(s: &mut Session, ts_ms: u64, event_order: Option<usize>) {
+    let changed = s.raw_state != s.shown_state;
+    s.shown_state = s.raw_state;
+    if s.ended || !changed {
         return;
     }
     s.transitions.push(StateTransition {
         ts_ms,
+        event_order,
         state: s.raw_state,
         reason: (s.raw_state == SessionState::NeedsInput)
             .then(|| s.blocked_reason.clone())
