@@ -1,5 +1,6 @@
 use clap::{Parser, Subcommand, ValueEnum};
 use kanban_core::hooks::Agent;
+use std::path::PathBuf;
 
 #[derive(Parser)]
 #[command(
@@ -121,6 +122,12 @@ pub(crate) enum Command {
     Whoami,
     /// Show the CLI version
     Version,
+    /// Check hooks, installed tools, PATH, and logs, and exit 1 if any check warns
+    Doctor {
+        /// Compare the installed tools with this Kanban.app instead of one found in Applications
+        #[arg(long, value_name = "PATH")]
+        app: Option<PathBuf>,
+    },
     /// Inspect or configure agent hooks
     Hooks {
         #[command(subcommand)]

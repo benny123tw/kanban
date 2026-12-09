@@ -512,11 +512,11 @@ kanban/                            # on the box: /workspace/agent-board/
 - There is a `v` version; events newer than we know are still parsed for known fields (🧪).
 - Every field has `serde(default)` (🧪).
 - Lines that lack `session_id` or an event name, are not an object, or are bad JSON are counted as bad, skipped, and never panic (🧪 `kan list` shows the counts).
-- 💡 `kan doctor` subcommand (not built yet): check that both agents’ config files have the hook installed, that the shim path exists, and that the log has been written to recently.
+- 🧪 `kan doctor` (M3) reports what can be checked without running an agent. See [§7.7](#77-health-report-kan-doctor).
 
 ### 7.6 CLI contract (🧪 `kanban-cli`, binary `kan`)
 
-`kan` is the **write interface** for agents (and a terminal convenience for you). Commands should be **short, predictable, and `--json`-able**. The full list is `kan whoami / claim / note / block / unblock / done / reopen / intent / next / new / list / show / release`.
+`kan` is the **write interface** for agents (and a terminal convenience for you). Commands should be **short, predictable, and `--json`-able**. The full list is `kan whoami / claim / note / block / unblock / done / reopen / intent / next / new / list / show / release`, plus `kan hooks` and `kan doctor` for setup.
 
 | Command | Who | What it does |
 |---|---|---|
@@ -534,6 +534,7 @@ kanban/                            # on the box: /workspace/agent-board/
 | `kan intent --task <task> <text>` / `--clear` | human | Replace the task's intent, or clear the edit (§6) |
 | `kan next --task <task> <text>` / `--clear` | human | Replace the task's next step until a later `NEXT:` line, or clear the edit (§6) |
 | `kan whoami` | agent | Show the resolved session, how it was resolved, and the current task |
+| `kan doctor [--app <Kanban.app>]` | human | Check hooks, installed tools, PATH, and logs (§7.7). Exits 1 when a check warns |
 
 - Common flags: `--json`, `--session <agent:id>`, `--task <task>` (note / block / unblock / done can target a task directly; humans use this from a terminal; intent and next require it).
 - **“Current task”** = the task the current session is assigned to (claim or branch). If there is none, error and tell the caller to claim first.
@@ -562,11 +563,31 @@ For task and session commands, `--json` writes a result to stdout. Success inclu
 | `kan note / block / unblock / done --json` | `{ok, op, task, session}`. The `session` can be `null` when targeting a task directly with `--task`. |
 | `kan reopen <task> --json` | `{ok, task}` |
 | `kan intent / next --task <task> --json` | `{ok, task, op, cleared}`. The `op` is `intent` or `next_step`. |
+| `kan doctor --json` | `{ok, data_dir, data_dir_exists, log_files[{name, bytes}], bad_event_lines, bad_task_lines, agents[{agent, config_path, hook_state, events_to_add, events_to_fix, error, last_event_ms}], tools[{name, path, present, executable, matches_app}], reference_tools, path{source, bin_on_path, kan}, findings[{level, code, message}]}`. `ok` is false when any finding is a `warning`, and the exit code is then 1. |
 
 `TaskView` fields: `id`, `title`, `status`, `rollup`, `blocked_reason`, `created_ms`, `updated_ms`, `done_ms`, `bindings[{repo_id, branch, bound_ms}]`, `activity[{op, session, text, ts_ms}]`, `sessions[SessionView]`, `intent{text, source, session_key, ts_ms}`, `next_step{text, source, session_key, agent, ts_ms}`. The intent `source` is `first_prompt` or `edited`; the next-step `source` is `session_turn`, `latest_note`, or `edited`.
 `SessionView` fields: `key`, `agent`, `session_id`, `cwd`, `repo`, `repo_id`, `worktree`, `branch`, `state`, `ended`, `half_done`, `title`, `intent`, `next_step`, `blocked_reason`, `last_error`, `started_ms`, `last_event_ms`, `resume_command`, `task_id`, `assignment`, `notifiable`.
 
 The UniFFI adapter maps the same core snapshot that `kan list --json` uses into owned records.
+
+### 7.7 Health report (`kan doctor`)
+
+`health::report` in the core builds one read-only report. `kan doctor` prints it, and the app's settings page (M3 PR 7) will show the same report.
+
+| Check | How | Finding |
+|---|---|---|
+| Data directory and log sizes | `events.jsonl`, `events.1.jsonl`, `tasks.jsonl` sizes | A missing directory is a note: it appears with the first event |
+| Bad lines | The same parsers the board uses | Any bad line is a warning. An older `kan` counts newer task ops as bad lines (§7.5, version skew) |
+| Hooks per agent | `hooks::status`, the same check as `kan hooks status` | Not installed, partial, or an unreadable config is a warning. A missing config directory is a note |
+| Last event per agent | Newest `ts_ms` per agent in the event log | Never a warning: a quiet log only means no agent ran. A connected agent with no events is a note |
+| Codex trust | Not checked | Always a note when Codex is connected. Configured hooks are not proof that Codex trusts them, and the Codex desktop app does not run them (M3 PR 0) |
+| Installed tools | `~/.kanban/bin/kan` and `kanban-hook`: present, executable, and byte-equal to the app's bundled copies | Missing, not executable, or different from the app is a warning that points to Kanban › Set Up Agents… ([D11](m3-plan.md#decisions-for-benny)) |
+| PATH | One `PATH` value and who it belongs to | `~/.kanban/bin` missing is a warning. Another `kan` earlier on PATH is a note |
+
+- 💡 **Bytes, not versions.** Every crate shares the workspace version, so two builds of `kan` print the same `--version`. Comparing the installed file with the app's copy catches every difference. The report never runs `kanban-hook`, because the shim reads stdin as a hook event.
+- 💡 **Which app.** `kan doctor` compares with the app given by `--app`, else the app it runs from, else `Kanban.app` in `/Applications` or `~/Applications`. With none found, it says so in a note.
+- 💡 **Whose PATH.** `kan doctor` reports the shell it runs in. The app starts from launchd with a different environment, so it reports its own PATH and checks the login shell separately.
+- Nothing here runs in the hook's path. The report reads the whole event log, which is fine for a command a person runs.
 
 ---
 
