@@ -262,9 +262,9 @@ fn required_text(words: &[String], what: &str) -> Result<String, BoardError> {
     }
 }
 
-/// An empty edit clears it.
+/// `--clear` or blank text clears the edit; no text at all is an error.
 fn edit_text(words: &[String], clear: bool, what: &str) -> Result<String, BoardError> {
-    if clear {
+    if clear || (!words.is_empty() && words.join(" ").trim().is_empty()) {
         Ok(String::new())
     } else {
         required_text(words, what)
@@ -603,13 +603,19 @@ fn cmd_task_op(ctx: &Ctx, command: TaskCommand<'_>) -> Result<(), BoardError> {
     Ok(())
 }
 
-/// Intent and next step are yours to edit, so the op names no session, even when run inside one.
+/// Intent and next step are yours to edit (M3 D2), so an agent shell is refused and the op names no session.
 fn cmd_edit(
     ctx: &Ctx,
     field: &str,
     command: TaskCommand<'_>,
     cleared: bool,
 ) -> Result<(), BoardError> {
+    let env = SessionEnv::from_process();
+    if env.claude_session_id.is_some() || env.codex_session_id.is_some() {
+        return Err(BoardError::Invalid(
+            "intent and next step are yours to edit; run kan from your own terminal. Agents write NEXT: lines or kan note".into(),
+        ));
+    }
     let task_id = ctx.task.as_deref().ok_or_else(|| {
         BoardError::Invalid(
             "missing --task <TASK>; intent and next step edits name the task".into(),

@@ -864,27 +864,31 @@ fn user_can_target_task_directly() {
 }
 
 #[test]
-fn intent_and_next_edits_need_the_task_and_record_the_user() {
+fn intent_and_next_edits_need_the_task_and_your_own_terminal() {
     let env = setup();
     assert_eq!(
         ab_json(&env, &env.repo, &["new", "Fix login"])["task"],
         "KAN-1"
     );
-    let agent_shell = [("CLAUDE_CODE_SESSION_ID", "s1")];
-
-    for (args, message) in [
+    for (args, vars, message) in [
+        (
+            vec!["--task", "KAN-1", "next", "Ship it"],
+            vec![("CODEX_SESSION_ID", "s2")],
+            "intent and next step are yours to edit; run kan from your own terminal. Agents write NEXT: lines or kan note",
+        ),
         (
             vec!["intent", "Edited"],
+            vec![],
             "missing --task <TASK>; intent and next step edits name the task",
         ),
-        (vec!["--task", "KAN-1", "intent"], "missing intent text"),
-        (vec!["--task", "KAN-1", "next"], "missing next step text"),
+        (vec!["--task", "KAN-1", "intent"], vec![], "missing intent text"),
+        (vec!["--task", "KAN-1", "next"], vec![], "missing next step text"),
     ] {
         let (code, out, _) = ab(
             &env,
             &env.repo,
             &[args.as_slice(), &["--json"]].concat(),
-            &agent_shell,
+            &vars,
         );
         assert_eq!(code, 1, "{args:?}: {out}");
         assert_eq!(
@@ -903,7 +907,7 @@ fn intent_and_next_edits_need_the_task_and_record_the_user() {
             "KAN-1 next step set\n",
         ),
     ] {
-        let (code, out, err) = ab(&env, &env.repo, &args, &agent_shell);
+        let (code, out, err) = ab(&env, &env.repo, &args, &[]);
         assert_eq!((code, out.as_str()), (0, printed), "{err}");
     }
     let (_, show, _) = ab(&env, &env.repo, &["show", "KAN-1"], &[]);
@@ -920,12 +924,7 @@ fn intent_and_next_edits_need_the_task_and_record_the_user() {
         cleared,
         json!({"ok": true, "task": "KAN-1", "op": "next_step", "cleared": true})
     );
-    let (code, out, _) = ab(
-        &env,
-        &env.repo,
-        &["--task", "KAN-1", "intent", "--clear"],
-        &[],
-    );
+    let (code, out, _) = ab(&env, &env.repo, &["--task", "KAN-1", "intent", "  "], &[]);
     assert_eq!((code, out.as_str()), (0, "KAN-1 intent cleared\n"));
     let (_, show, _) = ab(&env, &env.repo, &["show", "KAN-1"], &[]);
     assert!(

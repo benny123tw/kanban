@@ -58,6 +58,8 @@ pub struct Session {
     pub next_step: Option<String>,
     /// When the turn that set `next_step` ended; later events such as `SessionEnd` leave it.
     pub next_step_ms: Option<u64>,
+    /// The latest turn with a `NEXT:` line, kept when a later turn without one clears `next_step`
+    pub next_marker_ms: Option<u64>,
     pub last_turn_ended_with_question: bool,
     pub blocked_reason: Option<String>,
     pub last_error: Option<String>,
@@ -143,6 +145,7 @@ impl Session {
             last_message: None,
             next_step: None,
             next_step_ms: None,
+            next_marker_ms: None,
             last_turn_ended_with_question: false,
             blocked_reason: None,
             last_error: None,
@@ -300,6 +303,7 @@ fn apply_event(s: &mut Session, ev: &Event, event_order: Option<usize>) {
                 s.last_message = Some(m.clone());
                 s.next_step = parse_next_step(m);
                 s.next_step_ms = s.next_step.as_ref().map(|_| ev.ts_ms);
+                s.next_marker_ms = s.next_step_ms.or(s.next_marker_ms);
                 s.last_turn_ended_with_question = ends_with_question(m);
             }
         }

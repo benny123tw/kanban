@@ -634,3 +634,53 @@ fn edits_on_another_task_or_an_unknown_task_change_nothing() {
         Some(("Other task", IntentSource::Edited))
     );
 }
+
+#[test]
+fn an_edit_superseded_by_one_session_never_shows_an_older_line_from_another() {
+    let events = r#"{"ts_ms":10,"agent":"claude","session_id":"a","event":"Stop","detail":{"last_message":"NEXT: Old step"}}
+{"ts_ms":30,"agent":"codex","session_id":"b","event":"Stop","detail":{"last_message":"MARKER"}}
+{"ts_ms":40,"agent":"claude","session_id":"a","event":"PostToolUse","detail":{"agent_id":"sub"}}"#;
+    let ops = format!(
+        "{}\n{}\n{}\n{}",
+        r#"{"ts_ms":1,"op":"create","task":"KAN-1"}"#,
+        r#"{"ts_ms":2,"op":"claim","task":"KAN-1","session":"claude:a"}"#,
+        r#"{"ts_ms":3,"op":"claim","task":"KAN-1","session":"codex:b"}"#,
+        r#"{"ts_ms":20,"op":"next_step","task":"KAN-1","text":"Edited step","by":"user"}"#,
+    );
+    let next = |marker: &str| {
+        let detail = read_detail(&logs(&events.replace("MARKER", marker), &ops), "KAN-1");
+        assert_eq!(detail.task.sessions[0].key, "claude:a");
+        resolved(&detail)
+            .1
+            .map(|(text, source)| (text.to_owned(), source))
+    };
+
+    assert_eq!(
+        next("NEXT: New step"),
+        Some(("New step".into(), NextStepSource::SessionTurn))
+    );
+    assert_eq!(next("NEXT: done"), None);
+    assert_eq!(
+        next("No marker"),
+        Some(("Edited step".into(), NextStepSource::Edited))
+    );
+}
+
+#[test]
+fn a_superseded_edit_stays_gone_after_a_turn_without_a_next_line() {
+    let events = format!(
+        "{DERIVED}\n{}\n{}",
+        r#"{"ts_ms":40,"agent":"claude","session_id":"s","event":"Stop","detail":{"last_message":"NEXT: Agent step"}}"#,
+        r#"{"ts_ms":50,"agent":"claude","session_id":"s","event":"Stop","detail":{"last_message":"No marker"}}"#,
+    );
+    let ops = format!(
+        "{CLAIM}\n{}\n{}",
+        r#"{"ts_ms":5,"op":"note","task":"KAN-1","text":"A note"}"#,
+        r#"{"ts_ms":30,"op":"next_step","task":"KAN-1","text":"Edited step","by":"user"}"#,
+    );
+    let detail = read_detail(&logs(&events, &ops), "KAN-1");
+    assert_eq!(
+        resolved(&detail).1,
+        Some(("A note", NextStepSource::LatestNote))
+    );
+}

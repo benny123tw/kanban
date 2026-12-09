@@ -153,16 +153,21 @@ pub fn task_intent(task: &Task, sessions: &[SessionView]) -> Option<Intent> {
         })
 }
 
-/// The latest wins between a hand edit and the `NEXT:` lines, `NEXT: done` included, of `sessions`. Without
-/// either, the latest note.
+/// The latest wins between a hand edit and the `NEXT:` lines, `NEXT: done` included, of `sessions`. Once you
+/// edit, lines older than the edit never return. Without an edit, the newest session's usable line, then the
+/// latest note.
 pub fn task_next_step(task: &Task, sessions: &[SessionView]) -> Option<NextStep> {
-    let edit = task.next_step_edit.as_ref().filter(|edit| {
-        !sessions
+    let Some(edit) = &task.next_step_edit else {
+        return sessions
             .iter()
-            .filter(|s| s.next_step.is_some())
-            .any(|s| s.next_step_ms.unwrap_or(s.last_event_ms) > edit.ts_ms)
-    });
-    if let Some(edit) = edit {
+            .find_map(session_next_step)
+            .or_else(|| note_next_step(task, sessions));
+    };
+    let superseded = sessions
+        .iter()
+        .filter_map(|s| s.next_marker_ms)
+        .any(|marker| marker > edit.ts_ms);
+    if !superseded {
         let agent = edit
             .session
             .as_ref()
@@ -178,33 +183,40 @@ pub fn task_next_step(task: &Task, sessions: &[SessionView]) -> Option<NextStep>
     }
     sessions
         .iter()
-        .find_map(|s| {
-            let text = s.next_step.as_deref()?.trim();
-            if text.is_empty() || text.eq_ignore_ascii_case("done") {
-                return None;
-            }
-            Some(NextStep {
-                text: text.to_owned(),
-                source: NextStepSource::SessionTurn,
-                session_key: Some(s.key.clone()),
-                agent: Some(s.agent.clone()),
-                ts_ms: s.next_step_ms.unwrap_or(s.last_event_ms),
-            })
-        })
-        .or_else(|| {
-            let note = latest_note(&task.activity)?;
-            let agent = sessions
-                .iter()
-                .find(|s| Some(&s.key) == note.session_key.as_ref())
-                .map(|s| s.agent.clone());
-            Some(NextStep {
-                text: note.text,
-                source: NextStepSource::LatestNote,
-                session_key: note.session_key,
-                agent,
-                ts_ms: note.ts_ms,
-            })
-        })
+        .filter(|s| s.next_step_ms.is_some_and(|ms| ms > edit.ts_ms))
+        .max_by_key(|s| s.next_step_ms)
+        .and_then(session_next_step)
+        .or_else(|| note_next_step(task, sessions))
+}
+
+/// None for a blank line or `NEXT: done`.
+fn session_next_step(s: &SessionView) -> Option<NextStep> {
+    let text = s.next_step.as_deref()?.trim();
+    if text.is_empty() || text.eq_ignore_ascii_case("done") {
+        return None;
+    }
+    Some(NextStep {
+        text: text.to_owned(),
+        source: NextStepSource::SessionTurn,
+        session_key: Some(s.key.clone()),
+        agent: Some(s.agent.clone()),
+        ts_ms: s.next_step_ms.unwrap_or(s.last_event_ms),
+    })
+}
+
+fn note_next_step(task: &Task, sessions: &[SessionView]) -> Option<NextStep> {
+    let note = latest_note(&task.activity)?;
+    let agent = sessions
+        .iter()
+        .find(|s| Some(&s.key) == note.session_key.as_ref())
+        .map(|s| s.agent.clone());
+    Some(NextStep {
+        text: note.text,
+        source: NextStepSource::LatestNote,
+        session_key: note.session_key,
+        agent,
+        ts_ms: note.ts_ms,
+    })
 }
 
 fn latest_note(activity: &[TaskNote]) -> Option<LatestNote> {
@@ -309,7 +321,6 @@ pub fn task_timeline(
             session_keys.insert(key);
         }
         let text = match kind {
-            // A blank edit clears it, the same as an edit without text.
             TimelineEntryKind::IntentEdited | TimelineEntryKind::NextStepEdited => op
                 .text
                 .as_deref()

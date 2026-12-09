@@ -36,6 +36,8 @@ pub struct SessionView {
     pub next_step: Option<String>,
     /// When the turn that wrote `next_step` ended.
     pub next_step_ms: Option<u64>,
+    /// When a turn last wrote a `NEXT:` line, even if a later turn cleared `next_step`
+    pub next_marker_ms: Option<u64>,
     pub blocked_reason: Option<String>,
     pub last_error: Option<String>,
     pub started_ms: u64,
@@ -414,6 +416,7 @@ pub fn build_board(
             intent: s.first_prompt.clone(),
             next_step: s.next_step.clone(),
             next_step_ms: s.next_step_ms,
+            next_marker_ms: s.next_marker_ms,
             blocked_reason: if state == SessionState::NeedsInput {
                 s.blocked_reason.clone()
             } else {
