@@ -559,6 +559,7 @@ private struct BoardContentView: View {
           ColumnView(
             column: column,
             cards: projection.cards(in: column),
+            dropSession: column == .done ? nil : { key, taskID in model.dropSession(key, on: taskID) },
             overflow: column == .done ? projection.doneOverflow : 0,
             now: model.nowMs,
             showEmpty: !loading && projection.taskCount > 0,
@@ -631,6 +632,8 @@ private struct EmptyBoardBlock: View {
 private struct ColumnView: View {
   let column: BoardColumn
   let cards: [TaskCard]
+  /// Session key and task ID. Nil for the Done column, which takes no sessions.
+  var dropSession: ((String, String) -> Bool)? = nil
   let overflow: Int
   let now: UInt64
   let showEmpty: Bool
@@ -661,7 +664,10 @@ private struct ColumnView: View {
           .padding(.vertical, 8)
       }
       ForEach(cards) { card in
-        TaskCardView(card: card, now: now, selected: card.id == selectedTaskID) { select(card.id) }
+        TaskCardView(
+          card: card, now: now, selected: card.id == selectedTaskID,
+          dropSession: dropSession.map { drop in { key in drop(key, card.id) } }
+        ) { select(card.id) }
       }
       if overflow > 0 {
         Text("\(overflow) more")
@@ -768,7 +774,7 @@ private struct NewTaskSheet: View {
     pending = true
     Task {
       switch await model.createTask(title: title) {
-      case .created: dismiss()
+      case .created, .assigned: dismiss()
       case .failed(let message): error = message
       }
       pending = false

@@ -203,7 +203,7 @@ From top to bottom:
 
 1. App mark (20 pt rounded square with three bars) and “Kanban”.
 2. Navigation: **Board** (⌘1) and **Needs you** (⌘2) with its count in `needsYou`. The current item uses `rowSelected` and `ink`.
-3. **Unassigned** disclosure with the session count, collapsed at launch. Expanded, it lists §3.6 rows, each with a ghost **Create task** button, followed by “Unassigned sessions never notify.” It is disabled at zero. Only this list scrolls: navigation above it and the footer below it stay in the window.
+3. **Unassigned** disclosure with the session count, collapsed at launch. Expanded, it lists §3.6 rows, each with a ghost **Create task** button (M3 folds it into an **Assign** menu; see DESIGN §9.0), followed by “Unassigned sessions never notify.” It is disabled at zero. Only this list scrolls: navigation above it and the footer below it stay in the window.
 4. Footer pinned to the bottom: the resolved data directory from `Board.data_dir()` in SF Mono 10.5, `inkTertiary`, selectable. When the snapshot skipped lines, add “N log lines skipped” above it.
 
 M2 has no other sidebar items. See [§12](#12-deferred-to-m3).

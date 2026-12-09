@@ -289,8 +289,11 @@ struct TaskCardView: View {
   let card: TaskCard
   let now: UInt64
   let selected: Bool
+  /// Takes a dropped session key and says whether it was accepted. Nil where a session cannot go.
+  var dropSession: ((String) -> Bool)? = nil
   let select: () -> Void
   @State private var hovering = false
+  @State private var dropTargeted = false
 
   var body: some View {
     let shape = RoundedRectangle(cornerRadius: Theme.Metric.cardRadius)
@@ -335,11 +338,13 @@ struct TaskCardView: View {
       }
       .padding(.horizontal, Theme.Metric.cardPaddingH)
       .padding(.vertical, Theme.Metric.cardPaddingV)
-      .background(shape.fill(hovering ? Theme.cardHover : Theme.card))
+      .background(shape.fill(hovering || dropTargeted ? Theme.cardHover : Theme.card))
       .overlay(
         shape.strokeBorder(
-          selected ? Theme.cardBorderSelected : hovering ? Theme.cardBorderStrong : Theme.cardBorder,
-          lineWidth: 1)
+          dropTargeted
+            ? Theme.dropTarget
+            : selected ? Theme.cardBorderSelected : hovering ? Theme.cardBorderStrong : Theme.cardBorder,
+          lineWidth: dropTargeted ? 1.5 : 1)
       )
       .shadow(color: .black.opacity(0.3), radius: 1, y: 1)
       .contentShape(shape)
@@ -347,9 +352,27 @@ struct TaskCardView: View {
     .buttonStyle(.plain)
     .onHover { hovering = $0 }
     .animation(Theme.Motion.hover, value: hovering)
+    .animation(Theme.Motion.hover, value: dropTargeted)
+    .sessionDrop(dropSession, targeted: $dropTargeted)
     .opacity(card.column == .done ? 0.55 : 1)
     .accessibilityLabel(card.accessibilityLabel(now: now))
     .accessibilityAddTraits(selected ? .isSelected : [])
+  }
+}
+
+extension View {
+  /// Done cards get no drop destination at all, so the cursor does not promise a drop there.
+  @ViewBuilder fileprivate func sessionDrop(
+    _ accept: ((String) -> Bool)?, targeted: Binding<Bool>
+  ) -> some View {
+    if let accept {
+      dropDestination(for: String.self) { keys, _ in
+        guard let key = keys.first else { return false }
+        return accept(key)
+      } isTargeted: { targeted.wrappedValue = $0 }
+    } else {
+      self
+    }
   }
 }
 
@@ -433,7 +456,6 @@ struct UnassignedRow: View {
   var compact = false
   @State private var editing = false
   @State private var title = ""
-  @State private var pending = false
   @FocusState private var focused: Bool
   @State private var hovering = false
 
@@ -449,7 +471,7 @@ struct UnassignedRow: View {
           .background(RoundedRectangle(cornerRadius: Theme.Metric.rowRadius).fill(Theme.field))
           .overlay(RoundedRectangle(cornerRadius: Theme.Metric.rowRadius).strokeBorder(Theme.cardBorderStrong))
           .focused($focused)
-          .disabled(pending)
+          .disabled(claiming)
           .onSubmit(create)
           .onExitCommand { editing = false }
           .accessibilityLabel("Title for the new task from \(item.title)")
@@ -460,25 +482,21 @@ struct UnassignedRow: View {
           .lineLimit(1)
       }
       HStack(spacing: 6) {
-        Text(compact ? item.agent.name : "\(item.agent.name) · \(item.state) · \(RelativeTime.short(item.lastEventMs, now: model.nowMs))")
-          .font(Theme.Font.small)
-          .foregroundStyle(Theme.inkTertiary)
-          .lineLimit(1)
+        if !editing {
+          Text(compact ? item.agent.name : "\(item.agent.name) · \(item.state) · \(RelativeTime.short(item.lastEventMs, now: model.nowMs))")
+            .font(Theme.Font.small)
+            .foregroundStyle(Theme.inkTertiary)
+            .lineLimit(1)
+        }
         Spacer(minLength: 4)
         if editing {
           Button("Cancel") { editing = false }
             .buttonStyle(KanbanButtonStyle(kind: .ghost, height: 20))
           Button("Create", action: create)
             .buttonStyle(KanbanButtonStyle(kind: .secondary, height: 20))
-            .disabled(title.trimmingCharacters(in: .whitespaces).isEmpty || pending)
+            .disabled(title.trimmingCharacters(in: .whitespaces).isEmpty || claiming)
         } else {
-          Button("Create task") {
-            title = item.title
-            editing = true
-            focused = true
-          }
-          .buttonStyle(KanbanButtonStyle(kind: .ghost, height: 20))
-          .accessibilityLabel("Create task from \(item.title)")
+          assignMenu
         }
       }
     }
@@ -486,22 +504,78 @@ struct UnassignedRow: View {
     .padding(.leading, 25)
     .padding(.trailing, 8)
     .background(RoundedRectangle(cornerRadius: Theme.Metric.rowRadius).fill(hovering ? Theme.rowHover : .clear))
+    .contentShape(Rectangle())
     .onHover { hovering = $0 }
+    .modifier(SessionDrag(item: item, model: model, enabled: !compact && !editing && !claiming))
+  }
+
+  private var assignMenu: some View {
+    let tasks = model.projection?.assignableTasks ?? []
+    return Menu {
+      Button("New Task…") {
+        title = item.title
+        editing = true
+        focused = true
+      }
+      if !tasks.isEmpty {
+        Section("Open tasks") {
+          ForEach(tasks) { task in
+            Button("\(task.id)  \(task.title)") { assign(to: task.id) }
+          }
+        }
+      }
+    } label: {
+      Text("Assign")
+    }
+    .menuStyle(.button)
+    .menuIndicator(.hidden)
+    .buttonStyle(KanbanButtonStyle(kind: .ghost, height: 20))
+    .fixedSize()
+    .disabled(claiming)
+    .help(compact ? "Assign to a new or open task" : "Assign to a new or open task, or drag onto a card")
+    .accessibilityLabel("Assign \(item.title) to a task")
+  }
+
+  private var claiming: Bool { model.claimingSessions.contains(item.id) }
+
+  private func assign(to taskID: String) {
+    model.startAssign(session: item.id, to: taskID)
   }
 
   private func create() {
     let title = title.trimmingCharacters(in: .whitespacesAndNewlines)
-    guard !title.isEmpty, !pending else { return }
-    pending = true
+    guard !title.isEmpty, !claiming else { return }
     Task {
-      let outcome = await model.createTask(fromSession: item.id, title: title)
-      pending = false
-      if case .created = outcome { editing = false }
+      if case .created = await model.createTask(fromSession: item.id, title: title) { editing = false }
     }
   }
 }
 
-/// A create-from-session failure. It stays until dismissed, even after the list empties.
+private struct SessionDrag: ViewModifier {
+  let item: UnassignedItem
+  let model: BoardModel
+  let enabled: Bool
+
+  func body(content: Content) -> some View {
+    if enabled {
+      content.draggable(model.sessionDragPayload(item.id)) {
+        HStack(spacing: 6) {
+          Text(item.agent.name).foregroundStyle(Theme.inkTertiary)
+          Text(item.title).foregroundStyle(Theme.ink).lineLimit(1)
+        }
+        .font(Theme.Font.small)
+        .padding(.horizontal, 10)
+        .frame(height: 26)
+        .background(RoundedRectangle(cornerRadius: Theme.Metric.rowRadius).fill(Theme.card))
+        .overlay(RoundedRectangle(cornerRadius: Theme.Metric.rowRadius).strokeBorder(Theme.cardBorderStrong))
+      }
+    } else {
+      content
+    }
+  }
+}
+
+/// Stays until dismissed, even after the list empties.
 struct UnassignedNotice: View {
   let text: String
   let dismiss: () -> Void
