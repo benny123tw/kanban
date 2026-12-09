@@ -515,6 +515,7 @@ fn assigning_refuses_a_claimed_session_and_a_missing_or_done_task_but_files_an_e
     let before = ledger_bytes(&board);
 
     assert_conflict(assign(&board, SESSION, &open, None), &claimed);
+    assert_eq!(ledger_bytes(&board), before);
     board.release(SESSION, 24).unwrap();
     let before_release = ledger_bytes(&board);
     assert!(matches!(
@@ -530,7 +531,6 @@ fn assigning_refuses_a_claimed_session_and_a_missing_or_done_task_but_files_an_e
         Err(BoardError::NotFound(_))
     ));
     assert_eq!(ledger_bytes(&board), before_release);
-    assert!(before_release.starts_with(&before));
 
     assert_eq!(assign(&board, "claude:gone", &open, None).unwrap(), open);
     let snapshot = board.snapshot_with(60, &NoGit, &|_| false).unwrap();
