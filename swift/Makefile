@@ -21,8 +21,11 @@ release-bindings:
 	bash scripts/prepare-bindings.sh release
 
 app: release-bindings
+	cd "$(CURDIR)/.." && cargo build --release --locked -p kanban-cli -p kanban-hook
 	$(RELEASE_SWIFT) build $(RELEASE_BUILD)
-	bash scripts/bundle-app.sh "$$($(RELEASE_SWIFT) build $(RELEASE_BUILD) --show-bin-path)/Kanban" "$(APP)"
+	helpers="$${CARGO_TARGET_DIR:-target}"; \
+	case "$$helpers" in /*) ;; *) helpers="$(CURDIR)/../$$helpers" ;; esac; \
+	bash scripts/bundle-app.sh "$$($(RELEASE_SWIFT) build $(RELEASE_BUILD) --show-bin-path)/Kanban" "$(APP)" "$$helpers/release"
 
 run: app
 	@if [ -n "$$DATA_DIR" ]; then \

@@ -1,0 +1,582 @@
+import KanbanBindings
+import SwiftUI
+
+// MARK: - Welcome
+
+struct SetupWelcomeStep: View {
+  var body: some View {
+    VStack(alignment: .leading, spacing: 24) {
+      BoardMarkTile(
+        size: 48, radius: 12, fill: Theme.markTile, markSize: 22, style: .filled(Theme.inkBody))
+      SetupHeading(
+        title: "Set up Kanban",
+        lead: Text(
+          "Kanban follows your Claude Code and Codex sessions through small hooks, and shows which tasks need you. Setup takes about a minute."
+        ))
+      SetupCard {
+        row(1, Text("Install the \(setupCode("kan", size: 12.5, color: Theme.ink)) command and the hook"))
+        Hairline()
+        row(2, Text("Connect the agents you choose"))
+        Hairline()
+        row(3, Text("Turn on notifications"))
+      }
+      Text("Nothing outside Kanban changes until you confirm it on the step that changes it.")
+        .font(Theme.Font.body)
+        .foregroundStyle(Theme.inkTertiary)
+    }
+  }
+
+  private func row(_ number: Int, _ label: Text) -> some View {
+    HStack(spacing: 14) {
+      Text(String(format: "%02d", number))
+        .font(.system(size: 12, design: .monospaced))
+        .foregroundStyle(Theme.inkTertiary)
+        .frame(width: 20, alignment: .leading)
+      label.font(Theme.Font.setupRow)
+    }
+    .padding(.horizontal, 16)
+    .padding(.vertical, 14)
+    .frame(maxWidth: .infinity, alignment: .leading)
+  }
+}
+
+// MARK: - Command-line tools
+
+struct SetupToolsStep: View {
+  let model: SetupModel
+
+  var body: some View {
+    VStack(alignment: .leading, spacing: 24) {
+      SetupHeading(
+        stepLabel: "Step 1 of 3",
+        title: "Install command-line tools",
+        lead: Text(
+          "Agents run \(setupCode("kanban-hook")) to report their sessions. You and your agents use \(setupCode("kan")) to create, claim, and block tasks. Kanban copies both from the app."
+        ))
+      SetupCard {
+        HStack(spacing: 10) {
+          Image(systemName: "folder")
+            .font(.system(size: 12))
+            .foregroundStyle(Theme.inkTertiary)
+            .accessibilityHidden(true)
+          Text("~/.kanban/bin")
+            .font(.system(size: 12.5, design: .monospaced))
+            .foregroundStyle(Theme.inkBody)
+        }
+        .padding(.horizontal, 16)
+        .frame(height: 40)
+        ForEach(model.tools) { tool in
+          Hairline()
+          toolRow(tool)
+        }
+      }
+      pathSection
+    }
+  }
+
+  private func toolRow(_ tool: ToolStatus) -> some View {
+    HStack(spacing: 14) {
+      Text(tool.name)
+        .font(.system(size: 13, design: .monospaced))
+        .frame(width: 104, alignment: .leading)
+      Text(tool.name == "kan" ? "Tasks from the terminal" : "Records agent events")
+        .font(Theme.Font.setupBody)
+        .foregroundStyle(Theme.inkSecondary)
+      Spacer(minLength: 8)
+      switch tool.state {
+      case .installed:
+        HStack(spacing: 6) {
+          SetupCheckmark(size: 12)
+          Text("Installed")
+        }
+        .font(Theme.Font.body)
+        .foregroundStyle(Theme.inkBody)
+      case .notInstalled:
+        Text(model.installingTools ? "Installing…" : "Not installed")
+          .font(Theme.Font.body)
+          .foregroundStyle(Theme.inkTertiary)
+      case .failed(let message):
+        Text(message)
+          .font(Theme.Font.body)
+          .foregroundStyle(Theme.blockedText)
+          .lineLimit(2)
+          .multilineTextAlignment(.trailing)
+          .textSelection(.enabled)
+      }
+    }
+    .padding(.horizontal, 16)
+    .padding(.vertical, 12)
+  }
+
+  @ViewBuilder private var pathSection: some View {
+    let shell = model.shell ?? .zsh
+    VStack(alignment: .leading, spacing: 10) {
+      Text("Put \(setupCode("kan", size: 12.5, color: Theme.ink)) on your PATH")
+        .font(Theme.Font.heading)
+      Text(
+        "Hooks call \(setupCode("kanban-hook", size: 12, color: Theme.inkSecondary)) by its full path. Agents call \(setupCode("kan", size: 12, color: Theme.inkSecondary)) by name, so add this line to \(setupCode(shell.startupFile, size: 12, color: Theme.inkSecondary))."
+      )
+        .font(Theme.Font.setupBody)
+        .foregroundStyle(Theme.inkSecondary)
+        .lineSpacing(3)
+        .fixedSize(horizontal: false, vertical: true)
+      HStack(spacing: 8) {
+        Text(shell.pathLine)
+          .font(.system(size: 12.5, design: .monospaced))
+          .foregroundStyle(Theme.inkBody)
+          .textSelection(.enabled)
+          .lineLimit(1)
+          .padding(.horizontal, 12)
+          .frame(maxWidth: .infinity, minHeight: Theme.Metric.setupFieldHeight, alignment: .leading)
+          .background(Theme.sidebar, in: RoundedRectangle(cornerRadius: Theme.Metric.buttonRadius))
+          .overlay(
+            RoundedRectangle(cornerRadius: Theme.Metric.buttonRadius).strokeBorder(Theme.cardBorder))
+        SetupCopyButton(text: shell.pathLine, label: "Copy the PATH line")
+      }
+      HStack(spacing: 8) {
+        pathDot.view
+        Text(pathStatus)
+      }
+      .font(Theme.Font.body)
+      .foregroundStyle(Theme.inkTertiary)
+      .accessibilityElement(children: .combine)
+    }
+  }
+
+  private var pathDot: SetupDot {
+    switch model.pathCheck {
+    case .found: .ok
+    case .missing: .attention
+    case .notChecked, .checking, .failed: .idle
+    }
+  }
+
+  private var pathStatus: String {
+    switch model.pathCheck {
+    case .notChecked: "Kanban checks your login shell once the tools are installed."
+    case .checking: "Checking your login shell…"
+    case .found: "Found kan on the PATH of your login shell."
+    case .missing: "kan isn’t on your login shell’s PATH yet. Add the line, then open a new terminal."
+    case .failed: "Couldn’t check your login shell. Add the line if kan isn’t found."
+    }
+  }
+}
+
+// MARK: - Agents
+
+struct SetupAgentsStep: View {
+  let model: SetupModel
+
+  var body: some View {
+    VStack(alignment: .leading, spacing: 24) {
+      SetupHeading(
+        stepLabel: "Step 2 of 3",
+        title: "Which agents should Kanban follow?",
+        lead: Text(
+          "Kanban adds its hooks only to the agents you pick. You can connect another later from \(Text("Kanban › Set Up Agents…").foregroundColor(Theme.inkBody))"
+        ))
+      VStack(spacing: 8) {
+        ForEach(model.agents) { agent in
+          SetupAgentPick(
+            agent: agent,
+            selected: model.selected.contains(agent.agent),
+            enabled: model.isSelectable(agent.agent)
+          ) { model.toggle(agent.agent) }
+        }
+      }
+      .accessibilityElement(children: .contain)
+      .accessibilityLabel("Agents")
+    }
+  }
+}
+
+private struct SetupAgentPick: View {
+  let agent: AgentSetup
+  let selected: Bool
+  let enabled: Bool
+  let toggle: () -> Void
+  @State private var hovering = false
+
+  var body: some View {
+    let shape = RoundedRectangle(cornerRadius: Theme.Metric.cardRadius)
+    Button(action: toggle) {
+      HStack(spacing: 14) {
+        checkbox
+        AgentMark(agent: agent.agent, size: 20).padding(.horizontal, 2)
+        VStack(alignment: .leading, spacing: 3) {
+          Text(agent.agent.displayName).font(Theme.Font.setupName)
+          Text(agent.displayPath)
+            .font(.system(size: 12, design: .monospaced))
+            .foregroundStyle(Theme.inkTertiary)
+        }
+        Spacer(minLength: 8)
+        Text(note)
+          .font(Theme.Font.body)
+          .foregroundStyle(agent.availability == .invalid ? Theme.blockedText : Theme.inkSecondary)
+      }
+      .padding(.horizontal, 16)
+      .padding(.vertical, 14)
+      .frame(maxWidth: .infinity, alignment: .leading)
+      .background(selected || (hovering && enabled) ? Theme.pickSelected : Theme.card, in: shape)
+      .overlay(shape.strokeBorder(selected ? Theme.pickBorderSelected : Theme.cardBorder))
+      .contentShape(shape)
+    }
+    .buttonStyle(.plain)
+    .disabled(!enabled)
+    .opacity(enabled || agent.availability == .connected ? 1 : 0.55)
+    .onHover { hovering = $0 }
+    .animation(Theme.Motion.hover, value: hovering)
+    .accessibilityAddTraits(selected || agent.availability == .connected ? .isSelected : [])
+    .accessibilityValue(note)
+  }
+
+  @ViewBuilder private var checkbox: some View {
+    let shape = RoundedRectangle(cornerRadius: 4)
+    ZStack {
+      if selected || agent.availability == .connected {
+        shape.fill(Theme.ink)
+        Image(systemName: "checkmark")
+          .font(.system(size: 8.5, weight: .bold))
+          .foregroundStyle(Theme.primaryInk)
+      } else {
+        shape.strokeBorder(Theme.done, lineWidth: 1.5)
+      }
+    }
+    .frame(width: 16, height: 16)
+    .accessibilityHidden(true)
+  }
+
+  private var note: String {
+    switch agent.availability {
+    case .notFound: "Not installed"
+    case .notConnected: "Found"
+    case .partial: "Partly connected"
+    case .connected: "Connected"
+    case .invalid: "Can’t read the file"
+    }
+  }
+}
+
+// MARK: - Review
+
+struct SetupReviewStep: View {
+  @Bindable var model: SetupModel
+
+  var body: some View {
+    VStack(alignment: .leading, spacing: 24) {
+      SetupHeading(stepLabel: "Step 2 of 3", title: title, lead: Text(lead))
+      ForEach(rows) { row in
+        SetupChangeCard(row: row, installed: model.installResults != nil, model: model)
+      }
+      if model.installResults == nil, !fragment.isEmpty {
+        VStack(alignment: .leading, spacing: 8) {
+          Button {
+            withAnimation(Theme.Motion.disclosure) { model.showsFragment.toggle() }
+          } label: {
+            HStack(spacing: 6) {
+              Image(systemName: "chevron.right")
+                .font(.system(size: 8, weight: .bold))
+                .rotationEffect(.degrees(model.showsFragment ? 90 : 0))
+              Text("Show what Kanban adds")
+            }
+          }
+          .buttonStyle(KanbanButtonStyle(kind: .ghost))
+          .accessibilityValue(model.showsFragment ? "Expanded" : "Collapsed")
+          if model.showsFragment {
+            ScrollView {
+              Text(fragment)
+                .font(.system(size: 11.5, design: .monospaced))
+                .foregroundStyle(Theme.inkSecondary)
+                .lineSpacing(4)
+                .textSelection(.enabled)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.horizontal, 14)
+                .padding(.vertical, 12)
+            }
+            .frame(maxHeight: 240)
+            .background(Theme.sidebar, in: RoundedRectangle(cornerRadius: Theme.Metric.rowRadius))
+            .overlay(
+              RoundedRectangle(cornerRadius: Theme.Metric.rowRadius).strokeBorder(Theme.cardBorder))
+          }
+        }
+      }
+    }
+  }
+
+  private var rows: [AgentSetup] {
+    model.installResults ?? model.agents.filter { model.selected.contains($0.agent) }
+  }
+
+  private var failed: [AgentSetup] { (model.installResults ?? []).filter { $0.error != nil } }
+
+  private var title: String {
+    guard let results = model.installResults else { return "Review the changes" }
+    if failed.isEmpty { return "Hooks installed" }
+    return failed.count == results.count ? "Kanban couldn’t update these files" : "One file couldn’t be updated"
+  }
+
+  private var lead: String {
+    guard let results = model.installResults else {
+      return "Kanban merges its hooks into each file and keeps everything already there. It saves a backup first."
+    }
+    if failed.isEmpty {
+      return results.contains { $0.backupPath != nil }
+        ? "Kanban saved a backup of each existing file before changing it."
+        : "Kanban created the files, so there was nothing to back up."
+    }
+    let connected = results.filter { $0.error == nil }.map(\.agent.displayName)
+    let unchanged = ListFormatter.localizedString(byJoining: failed.map(\.agent.displayName))
+    if connected.isEmpty { return "\(unchanged) \(failed.count == 1 ? "was" : "were") left as \(failed.count == 1 ? "it was" : "they were")." }
+    let list = ListFormatter.localizedString(byJoining: connected)
+    return "\(list) \(connected.count == 1 ? "is" : "are") connected. \(unchanged) \(failed.count == 1 ? "was left as it was" : "were left as they were")."
+  }
+
+  private var fragment: String {
+    rows.compactMap { row in
+      row.jsonFragment.map { "// \(row.agent.displayName) · \(row.displayPath)\n\($0)" }
+    }
+    .joined(separator: "\n\n")
+  }
+}
+
+private struct SetupChangeCard: View {
+  let row: AgentSetup
+  let installed: Bool
+  let model: SetupModel
+
+  var body: some View {
+    SetupCard {
+      HStack(spacing: 10) {
+        AgentMark(agent: row.agent, size: 14)
+        Text(row.agent.displayName).font(Theme.Font.setupName)
+        Text(row.displayPath)
+          .font(.system(size: 12, design: .monospaced))
+          .foregroundStyle(Theme.inkTertiary)
+          .lineLimit(1)
+          .truncationMode(.middle)
+        Spacer(minLength: 8)
+        HStack(spacing: 7) {
+          state.dot.view
+          Text(state.label)
+        }
+        .font(Theme.Font.body)
+        .foregroundStyle(Theme.inkBody)
+        .accessibilityElement(children: .combine)
+      }
+      .padding(.horizontal, 16)
+      .frame(minHeight: 44)
+      if row.error == nil {
+        Hairline()
+        details
+      }
+      if installed, row.error == nil, row.agent == .codex {
+        SetupCallout(dot: .attention) {
+          Text(
+            "Codex runs hooks only after you trust them. In Codex, run \(setupCode("/hooks", size: 12, color: Theme.ink)), review the Kanban entries, and trust them."
+          )
+            .font(Theme.Font.setupBody)
+            .foregroundStyle(Theme.inkBody)
+            .lineSpacing(3)
+            .fixedSize(horizontal: false, vertical: true)
+        }
+      }
+      if let error = row.error {
+        SetupCallout(dot: .failed) {
+          Text("Kanban left this file unchanged. Fix it, then try again.")
+            .font(Theme.Font.setupBody)
+            .foregroundStyle(Theme.inkBody)
+          Text(error)
+            .font(.system(size: 11.5, design: .monospaced))
+            .foregroundStyle(Theme.inkSecondary)
+            .textSelection(.enabled)
+            .fixedSize(horizontal: false, vertical: true)
+          HStack(spacing: 8) {
+            Button("Show in Finder") { model.reveal(row.agent) }
+              .accessibilityLabel("Show \(row.agent.displayName)’s file in Finder")
+            Button("Try Again") { Task { await model.retry(row.agent) } }
+              .disabled(model.isBusy)
+              .accessibilityLabel("Try again for \(row.agent.displayName)")
+          }
+          .buttonStyle(KanbanButtonStyle(kind: .secondary))
+        }
+      }
+    }
+  }
+
+  private var details: some View {
+    Grid(alignment: .topLeading, horizontalSpacing: 16, verticalSpacing: 8) {
+      GridRow {
+        label(installed ? "Added" : "Adds")
+        Text(adds).foregroundStyle(Theme.ink)
+      }
+      GridRow {
+        label(installed ? "Kept" : "Keeps")
+        Text(keeps).foregroundStyle(Theme.inkSecondary)
+      }
+      GridRow {
+        label("Backup")
+        Text(backup)
+          .font(.system(size: 12, design: .monospaced))
+          .foregroundStyle(Theme.inkSecondary)
+          .textSelection(.enabled)
+      }
+    }
+    .font(Theme.Font.setupBody)
+    .lineSpacing(3)
+    .fixedSize(horizontal: false, vertical: true)
+    .padding(.horizontal, 16)
+    .padding(.top, 10)
+    .padding(.bottom, 12)
+  }
+
+  private func label(_ text: String) -> some View {
+    Text(text).foregroundStyle(Theme.inkTertiary).frame(width: 56, alignment: .leading)
+  }
+
+  private var state: (label: String, dot: SetupDot) {
+    if row.error != nil { return ("Not changed", .failed) }
+    guard installed else { return ("Ready", .idle) }
+    return row.agent == .codex && row.changed ? ("Needs trust", .attention) : ("Connected", .ok)
+  }
+
+  private var adds: String {
+    let events = row.eventsToAdd
+    guard let first = events.first, let last = events.last else { return "Nothing, already connected" }
+    // DESIGN §4.4 and §4.5 define 10 Claude Code events and 7 Codex events.
+    let everyEvent = events.count == (row.agent == .claude ? 10 : 7)
+    var text =
+      events.count == 1
+      ? "1 hook event, \(first)"
+      : everyEvent
+        ? "\(events.count) hook events, from \(first) to \(last)"
+        : "\(events.count) hook events: \(ListFormatter.localizedString(byJoining: events))"
+    if !row.eventsToFix.isEmpty {
+      text += ". Fixes the timing of \(ListFormatter.localizedString(byJoining: row.eventsToFix))"
+    }
+    return text
+  }
+
+  private var keeps: String {
+    switch row.keptCount {
+    case 0: "Every other setting"
+    case 1: "1 existing hook and every other setting"
+    default: "\(row.keptCount) existing hooks and every other setting"
+    }
+  }
+
+  private var backup: String {
+    if let path = row.backupPath { return path }
+    return installed ? "None, the file was new" : "None, the file is new"
+  }
+}
+
+// MARK: - Notifications
+
+struct SetupNotifyStep: View {
+  let model: SetupModel
+
+  var body: some View {
+    VStack(alignment: .leading, spacing: 24) {
+      SetupHeading(
+        stepLabel: "Step 3 of 3",
+        title: "Get notified when an agent needs you",
+        lead: Text(
+          "Kanban posts a notification when a task is blocked or a session is waiting for your input. Anything already waiting when Kanban starts shows in the menu bar instead."
+        ))
+      SetupNotificationPreview().frame(maxWidth: .infinity)
+      switch model.notifications {
+      case .on:
+        HStack(spacing: 8) {
+          SetupCheckmark()
+          Text("Notifications are on.")
+        }
+        .font(Theme.Font.setupBody)
+        .foregroundStyle(Theme.inkBody)
+      case .off:
+        SetupCard {
+          HStack(spacing: 12) {
+            Text("Notifications are off. The menu bar still shows everything that needs you.")
+              .font(Theme.Font.setupBody)
+              .foregroundStyle(Theme.inkSecondary)
+              .fixedSize(horizontal: false, vertical: true)
+            Spacer(minLength: 8)
+            Button("Open System Settings") { model.openNotificationSettings() }
+              .buttonStyle(KanbanButtonStyle(kind: .secondary))
+          }
+          .padding(.horizontal, 14)
+          .padding(.vertical, 12)
+        }
+      case .notDetermined:
+        EmptyView()
+      }
+    }
+  }
+}
+
+/// A static picture of a Kanban banner, so the request explains itself.
+private struct SetupNotificationPreview: View {
+  var body: some View {
+    let shape = RoundedRectangle(cornerRadius: 16)
+    HStack(alignment: .top, spacing: 12) {
+      BoardMarkTile(size: 32, radius: 8, fill: Theme.markTile, markSize: 15, style: .filled(Theme.inkBody))
+      VStack(alignment: .leading, spacing: 2) {
+        HStack {
+          Text("claude needs you (KAN-12)").fontWeight(.semibold)
+          Spacer()
+          Text("now").foregroundStyle(Theme.inkTertiary)
+        }
+        Text("Allow Bash: npm run migrate?").foregroundStyle(Theme.avatarInk)
+      }
+      .font(Theme.Font.body)
+    }
+    .padding(.horizontal, 14)
+    .padding(.vertical, 12)
+    .frame(width: 360)
+    .background(Theme.notificationPreview, in: shape)
+    .overlay(shape.strokeBorder(Theme.tileBorder.opacity(1.25)))
+    .shadow(color: .black.opacity(0.7), radius: 16, y: 12)
+    .accessibilityHidden(true)
+  }
+}
+
+// MARK: - Done
+
+struct SetupDoneStep: View {
+  let model: SetupModel
+
+  var body: some View {
+    VStack(alignment: .leading, spacing: 24) {
+      SetupHeading(
+        title: "You’re set",
+        lead: Text(
+          "Start a session in Claude Code or Codex. It shows up under Unassigned until it claims a task with \(setupCode("kan claim"))."
+        ))
+      SetupCard {
+        ForEach(Array(model.summary.enumerated()), id: \.element.id) { index, row in
+          if index > 0 { Hairline() }
+          HStack(spacing: 12) {
+            mark(row.mark).frame(width: 14)
+            Text(row.label).font(Theme.Font.setupRow)
+            Spacer(minLength: 8)
+            Text(row.note).font(Theme.Font.body).foregroundStyle(Theme.inkTertiary)
+          }
+          .padding(.horizontal, 16)
+          .frame(minHeight: 44)
+          .accessibilityElement(children: .combine)
+        }
+      }
+      Text("When this window is closed, Kanban stays in the menu bar. Run this guide again from Kanban › Set Up Agents…")
+        .font(Theme.Font.body)
+        .foregroundStyle(Theme.inkTertiary)
+        .fixedSize(horizontal: false, vertical: true)
+    }
+  }
+
+  @ViewBuilder private func mark(_ mark: SummaryRow.Mark) -> some View {
+    switch mark {
+    case .ok: SetupCheckmark()
+    case .todo: Circle().fill(Theme.needsYou).frame(width: 8, height: 8)
+    case .skipped: Capsule().fill(Theme.done).frame(width: 8, height: 1.5)
+    }
+  }
+}

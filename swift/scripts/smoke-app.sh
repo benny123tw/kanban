@@ -15,11 +15,26 @@ expect_value() {
 }
 
 codesign --verify --strict "$app"
-archs=$(lipo -archs "$executable")
-if [[ "$archs" != arm64 ]]; then
-    printf 'Expected an arm64-only executable, got %s\n' "$archs" >&2
-    exit 1
-fi
+expect_arm64_executable() {
+    local path=$1 archs
+    if [[ ! -f "$path" || ! -x "$path" ]]; then
+        printf 'Expected an executable at %s\n' "$path" >&2
+        return 1
+    fi
+    archs=$(lipo -archs "$path")
+    if [[ "$archs" != arm64 ]]; then
+        printf '%s: expected an arm64-only executable, got %s\n' "$path" "$archs" >&2
+        return 1
+    fi
+}
+
+expect_arm64_executable "$executable"
+for name in kan kanban-hook; do
+    helper="$app/Contents/Helpers/$name"
+    expect_arm64_executable "$helper"
+    codesign --verify --strict "$helper"
+done
+"$app/Contents/Helpers/kan" version
 expect_value "$info" CFBundleIdentifier io.github.benny123tw.kanban
 expect_value "$info" LSMinimumSystemVersion 26.0
 expect_value "$info" LSUIElement true
@@ -64,4 +79,4 @@ if KANBAN_HOME="$logs" "$executable" --snapshot --data-dir relative > "$report" 
 fi
 grep -F 'data directory must be an absolute path' "$temp/error"
 
-echo "Signed arm64 Kanban.app read the fixture with KANBAN_HOME and --data-dir."
+echo "Signed arm64 Kanban.app and helpers verified; the app read the fixture with KANBAN_HOME and --data-dir."

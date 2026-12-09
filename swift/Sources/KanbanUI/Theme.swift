@@ -41,6 +41,15 @@ public enum Theme {
   public static let waiting = Color(hex: 0x808189)
   public static let done = Color(hex: 0x5C5D63)
 
+  /// Setup guide: an agent card that is picked or hovered, and its picked outline.
+  public static let pickSelected = Color(hex: 0x17181C)
+  public static let pickBorderSelected = Color.white.opacity(0.34)
+  /// Setup progress dots for steps not reached yet.
+  public static let progressTodo = Color(hex: 0x2A2B30)
+  public static let notificationPreview = Color(red: 40 / 255, green: 41 / 255, blue: 46 / 255).opacity(0.72)
+  /// Claude's brand clay, used only for its mark.
+  public static let claudeMark = Color(hex: 0xD97757)
+
   static let primaryTop = Color(hex: 0xF4F4F5)
   static let primaryBottom = Color(hex: 0xDADADD)
   static let primaryInk = Color(hex: 0x0B0C0E)
@@ -80,6 +89,10 @@ public enum Theme {
     public static let detailPropertiesWidth: CGFloat = 300
     public static let windowDefault = CGSize(width: 1280, height: 800)
     public static let windowMinimum = CGSize(width: 960, height: 600)
+    public static let setupColumnWidth: CGFloat = 560
+    public static let setupButtonHeight: CGFloat = 32
+    public static let setupFieldHeight: CGFloat = 36
+    public static let setupFooterHeight: CGFloat = 64
   }
 
   public enum Font {
@@ -96,6 +109,11 @@ public enum Theme {
     public static let mono = SwiftUI.Font.system(size: 11, design: .monospaced)
     public static let command = SwiftUI.Font.system(size: 12, design: .monospaced)
     public static let monoSmall = SwiftUI.Font.system(size: 10.5, design: .monospaced)
+    public static let setupTitle = SwiftUI.Font.system(size: 24, weight: .semibold)
+    public static let setupLead = SwiftUI.Font.system(size: 14)
+    public static let setupName = SwiftUI.Font.system(size: 14, weight: .medium)
+    public static let setupRow = SwiftUI.Font.system(size: 13.5)
+    public static let setupBody = SwiftUI.Font.system(size: 13)
   }
 
   public enum Motion {

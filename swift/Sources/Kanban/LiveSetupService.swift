@@ -1,0 +1,307 @@
+import AppKit
+import Darwin
+import Foundation
+import KanbanBindings
+import KanbanUI
+import Synchronization
+
+final class LiveSetupService: SetupService {
+  private static let toolNames = ["kan", "kanban-hook"]
+  private static let agents: [HookAgent] = [.claude, .codex]
+  private static let invalidHomeMessage = "KANBAN_SETUP_HOME must be an absolute path"
+  private static let configMarker = "KANBAN-SETUP"
+  private static let worker = DispatchQueue(label: "kanban.setup", qos: .userInitiated)
+  private static let shellPath: String? = {
+    guard let user = getpwuid(getuid()), let shell = user.pointee.pw_shell else { return nil }
+    return String(cString: shell)
+  }()
+
+  private let home: String?
+  private let isolatedHome: Bool
+  private let sourceDir: String
+  private let environment: [String: String]
+  private let notifications: SystemNotifications
+  private let cachedOverrides = Mutex<ConfigOverrides?>(nil)
+
+  init(
+    notifications: SystemNotifications,
+    environment: [String: String] = ProcessInfo.processInfo.environment
+  ) {
+    if let override = environment["KANBAN_SETUP_HOME"] {
+      isolatedHome = true
+      home = Self.absolutePath(override).map {
+        URL(fileURLWithPath: $0, isDirectory: true).standardizedFileURL
+          .resolvingSymlinksInPath().path
+      }
+    } else {
+      isolatedHome = false
+      home = FileManager.default.homeDirectoryForCurrentUser.path
+    }
+    sourceDir = Bundle.main.bundleURL.appendingPathComponent("Contents/Helpers").path
+    self.environment = environment
+    self.notifications = notifications
+  }
+
+  func toolStatus() async -> [ToolStatus] {
+    guard let home else { return Self.toolNames.map { ToolStatus(name: $0, state: .notInstalled) } }
+    return await runBlocking {
+      let bin = URL(fileURLWithPath: home, isDirectory: true).appendingPathComponent(".kanban/bin")
+      return Self.toolNames.map { name in
+        let path = bin.appendingPathComponent(name).path
+        var isDirectory: ObjCBool = false
+        let installed =
+          FileManager.default.fileExists(atPath: path, isDirectory: &isDirectory)
+          && !isDirectory.boolValue && FileManager.default.isExecutableFile(atPath: path)
+        return ToolStatus(name: name, state: installed ? .installed : .notInstalled)
+      }
+    }
+  }
+
+  func installTools() async -> [ToolStatus] {
+    guard let home else {
+      return Self.toolNames.map { ToolStatus(name: $0, state: .failed(Self.invalidHomeMessage)) }
+    }
+    return await runBlocking { [self] in
+      do {
+        return try KanbanBindings.installTools(sourceDir: sourceDir, home: home).map { result in
+          let name = (result.filePath as NSString).lastPathComponent
+          let state: ToolState =
+            switch result.state {
+            case .installed, .same: .installed
+            case .missingSource: .failed("Not in this build")
+            case nil: .failed(result.error ?? "Could not install \(name)")
+            }
+          return ToolStatus(name: name, state: state)
+        }
+      } catch {
+        let message = BoardModel.message(for: error)
+        return Self.toolNames.map { ToolStatus(name: $0, state: .failed(message)) }
+      }
+    }
+  }
+
+  func loginShell() async -> LoginShell {
+    await runBlocking { Self.loginShell(from: Self.shellPath ?? "") }
+  }
+
+  func checkPath() async -> PathCheck {
+    guard let home else { return .failed }
+    return await runBlocking { [self] in
+      guard let status = runShell("command -v kan", home: home, output: FileHandle.nullDevice)
+      else {
+        return .failed
+      }
+      return status == 0 ? .found : .missing
+    }
+  }
+
+  func agentStatus() async -> [AgentSetup] {
+    guard let home else { return Self.agents.map(Self.invalidHomeAgent) }
+    return await runBlocking { [self] in
+      let overrides = configOverrides(home: home)
+      do {
+        return try hookStatus(
+          home: home, claudeConfigDir: overrides.claude, codexHome: overrides.codex
+        )
+        .map { Self.agentSetup($0, home: home, changed: false) }
+      } catch {
+        let message = BoardModel.message(for: error)
+        return Self.agents.map {
+          Self.failedAgent($0, home: home, overrides: overrides, message: message)
+        }
+      }
+    }
+  }
+
+  func installHooks(_ agents: [HookAgent]) async -> [AgentSetup] {
+    guard let home else { return agents.map(Self.invalidHomeAgent) }
+    return await runBlocking { [self] in
+      let overrides = configOverrides(home: home)
+      do {
+        return try KanbanBindings.installHooks(
+          home: home, claudeConfigDir: overrides.claude, codexHome: overrides.codex, agents: agents
+        ).map { Self.agentSetup($0.status, home: home, changed: $0.changed) }
+      } catch {
+        let message = BoardModel.message(for: error)
+        return agents.map {
+          Self.failedAgent($0, home: home, overrides: overrides, message: message)
+        }
+      }
+    }
+  }
+
+  func notificationAuthorization() async -> NotificationAuthorization {
+    await notifications.authorization()
+  }
+
+  func requestNotifications() async -> NotificationAuthorization {
+    await notifications.requestAuthorization()
+  }
+
+  @MainActor func openNotificationSettings() {
+    if let url = URL(string: "x-apple.systempreferences:com.apple.Notifications-Settings.extension")
+    {
+      NSWorkspace.shared.open(url)
+    }
+  }
+
+  @MainActor func reveal(_ absolutePath: String) {
+    guard home != nil else { return }
+    NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: absolutePath)])
+  }
+
+  static func loginShell(from path: String) -> LoginShell {
+    switch (path as NSString).lastPathComponent {
+    case "zsh": .zsh
+    case "bash": .bash
+    case "fish": .fish
+    case let name: .other(name)
+    }
+  }
+
+  static func displayPath(_ path: String, home: String) -> String {
+    let prefix = home.hasSuffix("/") ? home : home + "/"
+    guard path.hasPrefix(prefix) else { return path }
+    return "~/" + path.dropFirst(prefix.count)
+  }
+
+  static func absolutePath(_ path: String?) -> String? {
+    guard let path, path.hasPrefix("/"), !path.utf8.contains(0) else { return nil }
+    return path
+  }
+
+  static func probeArguments(for shell: LoginShell, command: String) -> [String] {
+    [shell == .zsh ? "-lic" : "-lc", command]
+  }
+
+  private func configOverrides(home: String) -> ConfigOverrides {
+    guard !isolatedHome else { return ConfigOverrides() }
+    return cachedOverrides.withLock { cached in
+      if let cached { return cached }
+      guard let overrides = probeConfigOverrides(home: home) else { return ConfigOverrides() }
+      cached = overrides
+      return overrides
+    }
+  }
+
+  private func probeConfigOverrides(home: String) -> ConfigOverrides? {
+    let file = FileManager.default.temporaryDirectory.appendingPathComponent(
+      "kanban-setup-\(UUID())")
+    guard
+      FileManager.default.createFile(
+        atPath: file.path, contents: nil, attributes: [.posixPermissions: 0o600])
+    else { return nil }
+    defer { try? FileManager.default.removeItem(at: file) }
+    guard let output = try? FileHandle(forUpdating: file) else { return nil }
+    defer { try? output.close() }
+
+    let command = #"printf '\0\#(Self.configMarker)\0%s\0%s\0' "$CLAUDE_CONFIG_DIR" "$CODEX_HOME""#
+    guard runShell(command, home: home, output: output) == 0 else { return nil }
+    do {
+      let size = try output.seekToEnd()
+      try output.seek(toOffset: size > 64 * 1024 ? size - 64 * 1024 : 0)
+      guard let data = try output.readToEnd() else { return nil }
+      return Self.parseConfigOverrides(data)
+    } catch {
+      return nil
+    }
+  }
+
+  static func parseConfigOverrides(_ output: Data) -> ConfigOverrides? {
+    let marker = Data("\0\(configMarker)\0".utf8)
+    guard let frame = output.range(of: marker, options: .backwards) else { return nil }
+    let fields = output[frame.upperBound...].split(separator: 0, omittingEmptySubsequences: false)
+    guard fields.count == 3, fields[2].isEmpty,
+      let claude = String(bytes: fields[0], encoding: .utf8),
+      let codex = String(bytes: fields[1], encoding: .utf8)
+    else { return nil }
+    return ConfigOverrides(claude: absolutePath(claude), codex: absolutePath(codex))
+  }
+
+  private func runShell(_ command: String, home: String, output: FileHandle) -> Int32? {
+    guard let shell = Self.absolutePath(Self.shellPath) else { return nil }
+    let process = Process()
+    process.executableURL = URL(fileURLWithPath: shell)
+    process.arguments = Self.probeArguments(for: Self.loginShell(from: shell), command: command)
+    process.environment = environment.merging(["HOME": home]) { _, setupHome in setupHome }
+    process.standardInput = FileHandle.nullDevice
+    process.standardOutput = output
+    process.standardError = FileHandle.nullDevice
+
+    let exited = DispatchSemaphore(value: 0)
+    process.terminationHandler = { _ in exited.signal() }
+    do {
+      try process.run()
+    } catch {
+      return nil
+    }
+    guard exited.wait(timeout: .now() + .seconds(3)) == .success else {
+      if process.isRunning { kill(process.processIdentifier, SIGKILL) }
+      _ = exited.wait(timeout: .now() + .seconds(1))
+      return nil
+    }
+    return process.terminationReason == .exit ? process.terminationStatus : nil
+  }
+
+  private static func agentSetup(_ status: AgentHookStatus, home: String, changed: Bool)
+    -> AgentSetup
+  {
+    let availability: AgentAvailability =
+      switch status.state {
+      case .notFound: .notFound
+      case .notConnected: .notConnected
+      case .partial: .partial
+      case .connected: .connected
+      case .invalid: .invalid
+      }
+    return AgentSetup(
+      agent: status.agent, displayPath: Self.displayPath(status.filePath, home: home),
+      filePath: status.filePath, availability: availability, eventsToAdd: status.eventsToAdd,
+      eventsToFix: status.eventsToFix, keptCount: Int(clamping: status.keptCount),
+      backupPath: status.backupPath.map { Self.displayPath($0, home: home) },
+      jsonFragment: status.jsonFragment, error: status.error, changed: changed)
+  }
+
+  private static func failedAgent(
+    _ agent: HookAgent, home: String, overrides: ConfigOverrides, message: String
+  ) -> AgentSetup {
+    let directory: String
+    let file: String
+    switch agent {
+    case .claude:
+      directory = overrides.claude ?? (home as NSString).appendingPathComponent(".claude")
+      file = "settings.json"
+    case .codex:
+      directory = overrides.codex ?? (home as NSString).appendingPathComponent(".codex")
+      file = "hooks.json"
+    }
+    let path = (directory as NSString).appendingPathComponent(file)
+    return invalidAgent(
+      agent, path: path, displayPath: displayPath(path, home: home), message: message)
+  }
+
+  private static func invalidHomeAgent(_ agent: HookAgent) -> AgentSetup {
+    invalidAgent(agent, path: "", displayPath: "", message: invalidHomeMessage)
+  }
+
+  private static func invalidAgent(
+    _ agent: HookAgent, path: String, displayPath: String, message: String
+  ) -> AgentSetup {
+    AgentSetup(
+      agent: agent, displayPath: displayPath, filePath: path, availability: .invalid,
+      eventsToAdd: [],
+      eventsToFix: [], keptCount: 0, backupPath: nil, jsonFragment: nil, error: message,
+      changed: false)
+  }
+
+  private func runBlocking<T: Sendable>(_ work: @escaping @Sendable () -> T) async -> T {
+    await withCheckedContinuation { continuation in
+      Self.worker.async { continuation.resume(returning: work()) }
+    }
+  }
+
+  struct ConfigOverrides: Equatable {
+    var claude: String?
+    var codex: String?
+  }
+}
