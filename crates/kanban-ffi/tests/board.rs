@@ -233,6 +233,36 @@ fn create_task_from_session_updates_the_board_and_returns_typed_conflicts() {
 }
 
 #[test]
+fn assign_session_moves_an_unassigned_session_onto_a_task_and_returns_typed_errors() {
+    let tmp = tempfile::tempdir().unwrap();
+    mixed_board::write(tmp.path());
+    let board = Board::new(Some(tmp.path().to_str().unwrap().into())).unwrap();
+    let id = board.create_task("Scratch work".into()).unwrap();
+
+    assert_eq!(
+        board.assign_session("codex:scratch".into(), id.to_lowercase()),
+        Ok(id.clone())
+    );
+    let snapshot = board.snapshot().unwrap();
+    let task = snapshot.tasks.iter().find(|task| task.id == id).unwrap();
+    assert_eq!(task.sessions[0].key, "codex:scratch");
+    assert_eq!(task.sessions[0].assignment, Assignment::Claimed);
+    assert!(snapshot.unassigned.is_empty());
+
+    assert_eq!(
+        board.assign_session("codex:scratch".into(), id.clone()),
+        Err(BoardError::Conflict {
+            message: format!("session codex:scratch is already assigned to {id}"),
+            task_id: id.clone(),
+        })
+    );
+    assert!(matches!(
+        board.assign_session("codex:missing".into(), id),
+        Err(BoardError::NotFound { .. })
+    ));
+}
+
+#[test]
 fn edits_done_and_reopen_write_user_ops_and_show_on_the_task() {
     let tmp = tempfile::tempdir().unwrap();
     let board = Board::new(Some(tmp.path().to_str().unwrap().into())).unwrap();

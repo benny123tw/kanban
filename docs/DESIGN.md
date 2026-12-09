@@ -589,6 +589,7 @@ The adapter uses typed records and enums. Use `kan list --json` to inspect the c
 - `data_dir()` returns the configured path for display.
 - `snapshot() -> Result<BoardSnapshot, BoardError>` reads on demand and includes tasks, sessions, and both bad-line counts. A missing directory yields an empty snapshot. I/O errors carry the failed path and its error message.
 - `create_task_from_session(session_key, title) -> Result<String, BoardError>` creates a task and claims it for the selected session. It checks for existing assignment under the task lock. An assigned session returns `Conflict` with its task ID, and repeatedly changing event logs return `Unavailable`.
+- 🧪 (M3) `assign_session(session_key, task_id) -> Result<String, BoardError>` claims an existing task for a session that is still unassigned. It shares those checks and the stamp after a `/clear`, and attaches the session's Git info, so a feature branch binds as with `kan claim`. Git is resolved outside `tasks.lock`. An already-assigned session returns `Conflict`. An ended session or a done task returns `Invalid`. An unknown session or task returns `NotFound`. Nothing is written on any error.
 
 ### 8.3 Swift integration
 
