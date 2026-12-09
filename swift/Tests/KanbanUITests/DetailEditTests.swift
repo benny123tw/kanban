@@ -1,0 +1,142 @@
+import Foundation
+import KanbanBindings
+import Testing
+
+@testable import KanbanUI
+
+@MainActor
+private func openPulled(_ taskID: String) async throws -> (BoardModel, URL) {
+  let directory = try LiveFixture.makeDirectory()
+  let model = BoardModel(
+    dataDirectory: directory.path, launchError: nil, loadNow: false, readSnapshot: { try $0.snapshot() })
+  await model.refresh()
+  await model.open(taskID)
+  try #require(model.detail?.task.id == taskID)
+  return (model, directory)
+}
+
+private func taskLog(_ directory: URL) throws -> [String] {
+  try String(contentsOf: directory.appendingPathComponent("tasks.jsonl"), encoding: .utf8)
+    .split(separator: "\n").map(String.init)
+}
+
+@MainActor
+@Test(.timeLimit(.minutes(1)))
+func aLiveRefreshWhileEditingKeepsTheDraftAndSaveWritesYourEdit() async throws {
+  let directory = try LiveFixture.makeDirectory()
+  defer { try? FileManager.default.removeItem(at: directory) }
+  let model = BoardModel(dataDirectory: directory.path, loadNow: false)
+  await model.startLive()
+  try #require(await eventually { model.phase == .ready })
+  await model.open("KAN-5")
+  try #require(await eventually { model.detail?.task.id == "KAN-5" })
+
+  model.beginEditing(.nextStep)
+  #expect(model.draft == DetailDraft(taskID: "KAN-5", field: .nextStep, text: "write docs"))
+  model.draft?.text = "Review the docs with Sam"
+  try append(
+    #"{"ts_ms":\#(wallMs()),"op":"note","task":"KAN-5","text":"Written while editing"}"#,
+    to: directory.appendingPathComponent("tasks.jsonl"))
+  #expect(await eventually { model.detail?.resume.latestNote?.text == "Written while editing" })
+  #expect(model.draft?.text == "Review the docs with Sam")
+
+  await model.saveDraft()
+  #expect(model.draft == nil)
+  #expect(model.detailActionError == nil)
+  #expect(model.detail?.task.nextStep?.text == "Review the docs with Sam")
+  #expect(model.detail?.task.nextStep?.source == .edited)
+  let written = try #require(try taskLog(directory).last)
+  #expect(written.contains(#""op":"next_step""#) && written.contains(#""by":"user""#))
+  #expect(!written.contains("session"))
+  await model.stopLive()
+}
+
+@MainActor
+@Test func savingTheTextAlreadyShownWritesNothing() async throws {
+  let (model, directory) = try await openPulled("KAN-5")
+  defer { try? FileManager.default.removeItem(at: directory) }
+  let before = try taskLog(directory)
+
+  model.beginEditing(.nextStep)
+  model.draft?.text = "  write docs "
+  await model.saveDraft()
+
+  #expect(model.draft == nil)
+  #expect(try taskLog(directory) == before)
+  #expect(model.detail?.task.nextStep?.source == .sessionTurn)
+}
+
+@MainActor
+@Test func anEmptySaveOrClearEditShowsTheDerivedValueAgain() async throws {
+  let (model, directory) = try await openPulled("KAN-5")
+  defer { try? FileManager.default.removeItem(at: directory) }
+
+  model.beginEditing(.intent)
+  #expect(model.draft?.text == "Draft docs")
+  model.draft?.text = "Ship the docs"
+  await model.saveDraft()
+  #expect(model.detail?.task.intent?.source == .edited)
+  #expect(DetailProjection(detail: try #require(model.detail)).intentSource == "edited just now")
+
+  await model.clearEdit(.intent)
+  #expect(model.detail?.task.intent?.text == "Draft docs")
+  #expect(model.detail?.task.intent?.source == .firstPrompt)
+
+  model.beginEditing(.nextStep)
+  model.draft?.text = "Other step"
+  await model.saveDraft()
+  model.beginEditing(.nextStep)
+  model.draft?.text = "   "
+  await model.saveDraft()
+  #expect(model.detail?.task.nextStep?.text == "write docs")
+  #expect(model.detail?.task.nextStep?.source == .sessionTurn)
+}
+
+@MainActor
+@Test func markDoneAndReopenMoveTheCardAndKeepTheDetailOpen() async throws {
+  let (model, directory) = try await openPulled("KAN-6")
+  defer { try? FileManager.default.removeItem(at: directory) }
+
+  await model.markDone()
+  #expect(model.detail?.task.status == .done)
+  #expect(model.openTaskID == "KAN-6")
+  #expect(model.projection?.cards(in: .done).contains { $0.id == "KAN-6" } == true)
+  #expect(DetailProjection(detail: try #require(model.detail)).isDone)
+
+  await model.reopen()
+  #expect(model.detail?.task.status == .open)
+  #expect(model.projection?.cards(in: .done).contains { $0.id == "KAN-6" } == false)
+  let ops = try taskLog(directory).suffix(2)
+  #expect(ops.allSatisfy { $0.contains(#""by":"user""#) })
+}
+
+@MainActor
+@Test func leavingTheTaskDropsTheDraft() async throws {
+  let (model, directory) = try await openPulled("KAN-5")
+  defer { try? FileManager.default.removeItem(at: directory) }
+
+  model.beginEditing(.intent)
+  await model.open("KAN-6")
+  #expect(model.draft == nil)
+
+  model.beginEditing(.nextStep)
+  #expect(model.draft == DetailDraft(taskID: "KAN-6", field: .nextStep, text: ""))
+  model.closeDetail()
+  #expect(model.draft == nil)
+}
+
+@MainActor
+@Test func aFailedSaveKeepsTheDraftAndSaysWhy() async throws {
+  let (model, directory) = try await openPulled("KAN-5")
+  model.beginEditing(.nextStep)
+  model.draft?.text = "Unsaved"
+  try FileManager.default.removeItem(at: directory)
+
+  await model.saveDraft()
+  #expect(model.draft?.text == "Unsaved")
+  #expect(model.detailActionError?.isEmpty == false)
+  #expect(!FileManager.default.fileExists(atPath: directory.path))
+
+  model.cancelEditing()
+  #expect(model.draft == nil && model.detailActionError == nil)
+}

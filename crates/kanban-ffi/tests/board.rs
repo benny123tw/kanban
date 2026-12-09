@@ -231,3 +231,48 @@ fn create_task_from_session_updates_the_board_and_returns_typed_conflicts() {
         })
     );
 }
+
+#[test]
+fn edits_done_and_reopen_write_user_ops_and_show_on_the_task() {
+    let tmp = tempfile::tempdir().unwrap();
+    let board = Board::new(Some(tmp.path().to_str().unwrap().into())).unwrap();
+    let id = board.create_task("Fix login".into()).unwrap();
+
+    assert_eq!(
+        board.set_intent("kan-1".into(), " Land SSO users ".into()),
+        Ok(id.clone())
+    );
+    assert_eq!(
+        board.set_next_step(id.clone(), "Check staging".into()),
+        Ok(id.clone())
+    );
+    let task = board.task_detail(id.clone()).unwrap().task;
+    assert_eq!(task.intent.map(|i| i.text), Some("Land SSO users".into()));
+    assert_eq!(task.next_step.map(|n| n.text), Some("Check staging".into()));
+
+    assert_eq!(board.set_next_step(id.clone(), "  ".into()), Ok(id.clone()));
+    assert_eq!(board.task_detail(id.clone()).unwrap().task.next_step, None);
+
+    assert_eq!(board.mark_done(id.clone()), Ok(id.clone()));
+    assert_eq!(
+        board.task_detail(id.clone()).unwrap().task.status,
+        TaskStatus::Done
+    );
+    assert_eq!(board.reopen(id.clone()), Ok(id.clone()));
+    assert_eq!(
+        board.task_detail(id.clone()).unwrap().task.status,
+        TaskStatus::Open
+    );
+
+    let log = fs::read_to_string(tmp.path().join("tasks.jsonl")).unwrap();
+    for line in log.lines().skip(1) {
+        assert!(
+            line.contains(r#""by":"user""#) && !line.contains("session"),
+            "{line}"
+        );
+    }
+    assert!(matches!(
+        board.mark_done("KAN-9".into()),
+        Err(BoardError::NotFound { .. })
+    ));
+}

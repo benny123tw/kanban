@@ -2,6 +2,7 @@ import KanbanBindings
 import SwiftUI
 
 struct TaskDetailView: View {
+  let model: BoardModel
   let taskID: String
   let detail: TaskDetail?
   let error: String?
@@ -25,7 +26,7 @@ struct TaskDetailView: View {
   private func content(_ detail: DetailProjection) -> some View {
     HStack(alignment: .top, spacing: 0) {
       ScrollView(.vertical) {
-        MainColumn(detail: detail)
+        MainColumn(detail: detail, model: model)
           .frame(maxWidth: Theme.Metric.detailMainMaxWidth, alignment: .leading)
           .padding(.horizontal, 48)
           .padding(.top, 32)
@@ -48,23 +49,50 @@ struct TaskDetailView: View {
 
 private struct MainColumn: View {
   let detail: DetailProjection
+  let model: BoardModel
 
   var body: some View {
     VStack(alignment: .leading, spacing: 0) {
-      Text(detail.title)
-        .font(Theme.Font.detailTitle)
-        .fixedSize(horizontal: false, vertical: true)
-        .textSelection(.enabled)
+      HStack(alignment: .firstTextBaseline, spacing: 16) {
+        Text(detail.title)
+          .font(Theme.Font.detailTitle)
+          .fixedSize(horizontal: false, vertical: true)
+          .textSelection(.enabled)
+          .frame(maxWidth: .infinity, alignment: .leading)
+        Button(detail.isDone ? "Reopen" : "Mark done") {
+          Task { detail.isDone ? await model.reopen() : await model.markDone() }
+        }
+        .buttonStyle(KanbanButtonStyle(kind: .secondary))
+        .disabled(model.isSavingDetail)
+      }
+      if let error = model.detailActionError {
+        Text(error)
+          .font(Theme.Font.meta)
+          .foregroundStyle(Theme.blockedText)
+          .fixedSize(horizontal: false, vertical: true)
+          .padding(.top, 8)
+      }
 
-      NextStepPanel(next: detail.nextStep)
+      NextStepPanel(detail: detail, model: model)
         .padding(.top, 22)
 
-      if let intent = detail.intent {
-        heading("Intent").padding(.top, 22)
-        Text(intent)
+      HStack(alignment: .firstTextBaseline) {
+        heading(detail.intentSource.map { "Intent · \($0)" } ?? "Intent")
+        Spacer(minLength: 12)
+        if editing(.intent) == nil {
+          FieldActions(field: .intent, edited: detail.intentSource != nil, model: model)
+        }
+      }
+      .padding(.top, 22)
+      if editing(.intent) != nil {
+        DraftEditor(
+          model: model, placeholder: "What this task sets out to do", font: .system(size: 13.5),
+          hint: "Leave it empty to show the first prompt again.")
+      } else {
+        Text(detail.intent ?? "No intent yet.")
           .font(.system(size: 13.5))
           .lineSpacing(4)
-          .foregroundStyle(Theme.inkBody)
+          .foregroundStyle(detail.intent == nil ? Theme.inkTertiary : Theme.inkBody)
           .frame(maxWidth: 560, alignment: .leading)
           .fixedSize(horizontal: false, vertical: true)
           .textSelection(.enabled)
@@ -90,6 +118,10 @@ private struct MainColumn: View {
     }
   }
 
+  private func editing(_ field: DetailField) -> DetailDraft? {
+    model.draft.flatMap { $0.taskID == detail.id && $0.field == field ? $0 : nil }
+  }
+
   private func heading(_ text: String) -> some View {
     Text(text)
       .font(.system(size: 12, weight: .medium))
@@ -100,26 +132,116 @@ private struct MainColumn: View {
 }
 
 private struct NextStepPanel: View {
-  let next: DetailProjection.NextStepLine?
+  let detail: DetailProjection
+  let model: BoardModel
+
+  private var editing: Bool {
+    model.draft.map { $0.taskID == detail.id && $0.field == .nextStep } ?? false
+  }
 
   var body: some View {
+    let next = detail.nextStep
     VStack(alignment: .leading, spacing: 6) {
-      Text(next.map { "Next step · \($0.source)" } ?? "Next step")
-        .font(.system(size: 12, weight: .medium))
-        .foregroundStyle(Theme.inkTertiary)
-      Text(next?.text ?? "No next step recorded yet.")
-        .font(.system(size: 15, weight: next == nil ? .regular : .medium))
-        .lineSpacing(3)
-        .foregroundStyle(next == nil ? Theme.inkTertiary : Theme.ink)
-        .fixedSize(horizontal: false, vertical: true)
-        .textSelection(.enabled)
+      HStack(alignment: .firstTextBaseline) {
+        Text(!editing ? next.map { "Next step · \($0.source)" } ?? "Next step" : "Next step")
+          .font(.system(size: 12, weight: .medium))
+          .foregroundStyle(Theme.inkTertiary)
+        Spacer(minLength: 12)
+        if !editing {
+          FieldActions(field: .nextStep, edited: detail.nextStepEdited, model: model)
+        }
+      }
+      if editing {
+        DraftEditor(
+          model: model, placeholder: "What to do next", font: .system(size: 15, weight: .medium),
+          hint: "A later NEXT: line from an agent replaces it. Leave it empty to show the agent’s again.")
+      } else {
+        Text(next?.text ?? "No next step recorded yet.")
+          .font(.system(size: 15, weight: next == nil ? .regular : .medium))
+          .lineSpacing(3)
+          .foregroundStyle(next == nil ? Theme.inkTertiary : Theme.ink)
+          .fixedSize(horizontal: false, vertical: true)
+          .textSelection(.enabled)
+      }
     }
     .padding(.horizontal, 16)
     .padding(.vertical, 14)
     .frame(maxWidth: .infinity, alignment: .leading)
     .background(RoundedRectangle(cornerRadius: Theme.Metric.cardRadius).fill(Theme.card))
     .overlay(RoundedRectangle(cornerRadius: Theme.Metric.cardRadius).strokeBorder(Theme.cardBorder))
-    .accessibilityElement(children: .combine)
+  }
+}
+
+/// Edit, plus Clear edit while your edit is the one shown.
+private struct FieldActions: View {
+  let field: DetailField
+  let edited: Bool
+  let model: BoardModel
+
+  var body: some View {
+    let name = field == .intent ? "intent" : "next step"
+    HStack(spacing: 2) {
+      if edited {
+        Button("Clear edit") { Task { await model.clearEdit(field) } }
+          .help("Show the derived \(name) again")
+          .accessibilityLabel("Clear your \(name) edit")
+      }
+      Button("Edit") { model.beginEditing(field) }
+        .accessibilityLabel("Edit the \(name)")
+    }
+    .buttonStyle(KanbanButtonStyle(kind: .ghost, height: 22))
+    .disabled(model.isSavingDetail)
+  }
+}
+
+/// Return saves, Esc cancels; both stay inside the field so the board's Esc and J/K do not fire.
+private struct DraftEditor: View {
+  let model: BoardModel
+  let placeholder: String
+  let font: Font
+  let hint: String
+  @FocusState private var focused: Bool
+
+  var body: some View {
+    VStack(alignment: .leading, spacing: 8) {
+      TextField(
+        placeholder, text: Binding(get: { model.draft?.text ?? "" }, set: { model.draft?.text = $0 }),
+        axis: .vertical
+      )
+      .textFieldStyle(.plain)
+      .font(font)
+      .foregroundStyle(Theme.ink)
+      .lineLimit(1...6)
+      .padding(.horizontal, 10)
+      .padding(.vertical, 8)
+      .background(RoundedRectangle(cornerRadius: Theme.Metric.rowRadius).fill(Theme.field))
+      .overlay(RoundedRectangle(cornerRadius: Theme.Metric.rowRadius).strokeBorder(Theme.cardBorderStrong))
+      .focused($focused)
+      .disabled(model.isSavingDetail)
+      .onSubmit(save)
+      .onExitCommand { model.cancelEditing() }
+      HStack(spacing: 6) {
+        Text(hint)
+          .font(Theme.Font.small)
+          .foregroundStyle(Theme.inkTertiary)
+          .fixedSize(horizontal: false, vertical: true)
+        Spacer(minLength: 12)
+        Button("Cancel") { model.cancelEditing() }
+          .buttonStyle(KanbanButtonStyle(kind: .ghost, height: 22))
+        Button(action: save) { ShortcutLabel(title: "Save", keys: "↩", onLight: true) }
+          .buttonStyle(KanbanButtonStyle(kind: .primary, height: 22))
+          .disabled(model.isSavingDetail)
+      }
+    }
+    // The root gives up focus in the same update that shows this editor, so ask after that update.
+    .task {
+      await Task.yield()
+      focused = true
+    }
+  }
+
+  private func save() {
+    Task { await model.saveDraft() }
   }
 }
 

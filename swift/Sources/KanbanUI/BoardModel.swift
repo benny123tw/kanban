@@ -7,6 +7,18 @@ public enum BoardSection: Hashable, Sendable {
   case board, needsYou
 }
 
+public enum DetailField: Hashable, Sendable {
+  case intent, nextStep
+}
+
+/// An edit in progress in the open task's detail. It belongs to one task, so moving to another
+/// task or back to the board drops it, while refreshes of the same task leave it alone.
+public struct DetailDraft: Equatable, Sendable {
+  public let taskID: String
+  public let field: DetailField
+  public var text: String
+}
+
 public enum ActionOutcome: Equatable, Sendable {
   case created(taskID: String)
   case failed(String)
@@ -48,6 +60,10 @@ public final class BoardModel {
   public private(set) var openTaskID: String?
   public private(set) var detail: TaskDetail?
   public private(set) var detailError: String?
+  public var draft: DetailDraft?
+  /// Why the last edit, Done, or Reopen in the detail failed.
+  public private(set) var detailActionError: String?
+  public private(set) var isSavingDetail = false
 
   public private(set) var backHistory: [HistoryEntry] = []
   public private(set) var forwardHistory: [HistoryEntry] = []
@@ -528,6 +544,99 @@ public final class BoardModel {
     return outcome
   }
 
+  /// Starts from the text the detail shows, which may be the agent's.
+  public func beginEditing(_ field: DetailField) {
+    guard let taskID = openTaskID else { return }
+    let task = detail?.task.id == taskID ? detail?.task : nil
+    let shown = field == .intent ? task?.intent?.text : task?.nextStep?.text
+    draft = DetailDraft(taskID: taskID, field: field, text: shown ?? "")
+    detailActionError = nil
+  }
+
+  public func cancelEditing() {
+    draft = nil
+    detailActionError = nil
+  }
+
+  /// Empty text clears your edit. Saving the text already shown writes nothing, so opening and
+  /// saving an agent's next step does not turn it into your edit.
+  public func saveDraft() async {
+    guard let draft, !isSavingDetail else { return }
+    let text = draft.text.trimmingCharacters(in: .whitespacesAndNewlines)
+    let task = detail?.task.id == draft.taskID ? detail?.task : nil
+    let shown = draft.field == .intent ? task?.intent?.text : task?.nextStep?.text
+    if let shown, text == shown.trimmingCharacters(in: .whitespacesAndNewlines) {
+      cancelEditing()
+      return
+    }
+    let saved = await updateTask(draft.taskID) { board, taskID in
+      switch draft.field {
+      case .intent: try board.setIntent(taskId: taskID, text: text)
+      case .nextStep: try board.setNextStep(taskId: taskID, text: text)
+      }
+    }
+    if saved, self.draft?.taskID == draft.taskID, self.draft?.field == draft.field {
+      self.draft = nil
+    }
+  }
+
+  /// Drops your edit so the derived value shows again.
+  public func clearEdit(_ field: DetailField) async {
+    guard let taskID = openTaskID else { return }
+    await updateTask(taskID) { board, taskID in
+      switch field {
+      case .intent: try board.setIntent(taskId: taskID, text: "")
+      case .nextStep: try board.setNextStep(taskId: taskID, text: "")
+      }
+    }
+  }
+
+  public func markDone() async {
+    guard let taskID = openTaskID else { return }
+    await updateTask(taskID) { board, taskID in try board.markDone(taskId: taskID) }
+  }
+
+  public func reopen() async {
+    guard let taskID = openTaskID else { return }
+    await updateTask(taskID) { board, taskID in try board.reopen(taskId: taskID) }
+  }
+
+  @discardableResult
+  private func updateTask(
+    _ taskID: String, _ write: @escaping @Sendable (Board, String) throws -> String
+  ) async -> Bool {
+    guard let board else {
+      detailActionError = "The board is not available."
+      return false
+    }
+    guard !isSavingDetail else { return false }
+    isSavingDetail = true
+    defer { isSavingDetail = false }
+    detailActionError = nil
+    let directory = explicitDirectory
+    let result = await runBlocking {
+      Result {
+        try DirectoryUnavailable.check(directory)
+        return try write(board, taskID)
+      }
+    }
+    switch result {
+    case .success:
+      await refresh()
+      return true
+    case .failure(let error):
+      let message = (error as? DirectoryUnavailable)?.message ?? Self.message(for: error)
+      if openTaskID == taskID { detailActionError = message }
+      if case .NotFound = error as? BoardError { await refresh() }
+      return false
+    }
+  }
+
+  private func endDetailEditing() {
+    draft = nil
+    detailActionError = nil
+  }
+
   public func select(_ taskID: String) {
     navigate {
       selectedTaskID = taskID
@@ -598,6 +707,7 @@ public final class BoardModel {
 
   private func show(_ taskID: String, cached: TaskDetail?) {
     guard openTaskID != taskID else { return }
+    endDetailEditing()
     openTaskID = taskID
     if detail?.task.id != taskID { detail = cached?.task.id == taskID ? cached : nil }
     detailError = nil
@@ -605,6 +715,7 @@ public final class BoardModel {
   }
 
   private func hideDetail() {
+    endDetailEditing()
     detailGeneration += 1
     openTaskID = nil
     detail = nil
