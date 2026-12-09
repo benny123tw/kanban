@@ -46,6 +46,14 @@ Moved out of M3 and tracked as issues: the ⌘K command palette ([#36](https://g
 | 11. #33, conditional | Change how a Codex session that ends without `Stop` is classified, only if a captured `codex exec` log carries a discriminator. | Follows [D6](#decisions-for-benny). A real exec capture ends completed. Interrupt then end, an end while working without the marker, and Claude's end while working stay half-done. |
 | 12. Closeout | Repeat the M2 carry-over checks on the signed bundle: Codex click-through, Codex trust after a definition or binary change, Documents denial and rebuild, notifications denied, Claude Esc and Ctrl-D / Ctrl-C. Rerun the real-agent check. | Results recorded with Passed, Failed, or Not run. |
 
+### PR 0 results
+
+Checked on 2026-12-09 against the hooks installed in M2.
+
+- **Claude desktop app, Code session in a local folder: Passed.** This planning session ran in the desktop app (`CLAUDE_CODE_ENTRYPOINT=claude-desktop`) and logged `UserPromptSubmit`, `PreToolUse`, `PostToolUse`, `PostToolUseFailure`, `Stop`, `PermissionRequest`, and `Notification` from `~/.claude/settings.json`. Hooks installed while the session ran took effect without a restart.
+- **Claude desktop app, `SessionStart` and `SessionEnd` of a new session: Not run.** The session above began before the hooks existed. Two new sessions Benny opened, one without a project and one in this repository, left no transcript or event on this Mac, most likely because they were opened from another device over Remote Control.
+- **Codex desktop app: Failed, outside Kanban's control.** The app lists Kanban's hooks as enabled under Settings › Hooks, but its bundled codex-cli 0.171.0-alpha.13.2 never ran them, in a thread without a project or in a project, even after a restart. A logging wrapper around `kanban-hook` saw Claude calls and no Codex calls. Codex sessions are visible only from the CLI until a retest passes ([#41](https://github.com/benny123tw/kanban/issues/41)). PR 6 reports Codex hook status from the config, which cannot show this gap.
+
 Each PR that changes FFI regenerates bindings and runs `make -C swift build test smoke`. CI runs locked tests for core, CLI, and the shim on Rust 1.85 separately from the workspace.
 
 ## Risks
