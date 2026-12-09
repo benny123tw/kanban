@@ -275,12 +275,50 @@ impl Kanban {
         &self,
         session_key: &str,
         title: &str,
+        clock: impl FnMut() -> u64,
+        resolve_git: impl FnMut(&str) -> Option<GitInfo>,
+        fingerprint: impl FnMut(&Path) -> Result<EventLogFingerprint, BoardError>,
+    ) -> Result<String, BoardError> {
+        let target = ClaimTarget::New(task_title(title)?.to_owned());
+        self.claim_unassigned_with(session_key, target, clock, resolve_git, fingerprint)
+    }
+
+    /// Assign a session that is still unassigned to an unfinished task, as the user. An ended
+    /// session is accepted, so finished work can be filed. Returns the task's canonical ID.
+    pub fn assign_session(&self, session_key: &str, task_id: &str) -> Result<String, BoardError> {
+        self.assign_session_with(
+            session_key,
+            task_id,
+            now_ms,
+            |cwd| CommandGitResolver::new().resolve(cwd),
+            reader::event_log_fingerprint,
+        )
+    }
+
+    fn assign_session_with(
+        &self,
+        session_key: &str,
+        task_id: &str,
+        clock: impl FnMut() -> u64,
+        resolve_git: impl FnMut(&str) -> Option<GitInfo>,
+        fingerprint: impl FnMut(&Path) -> Result<EventLogFingerprint, BoardError>,
+    ) -> Result<String, BoardError> {
+        let target = ClaimTarget::Existing(task_id.to_owned());
+        self.claim_unassigned_with(session_key, target, clock, resolve_git, fingerprint)
+    }
+
+    /// Claims for the user only while the session is unassigned. Git is resolved outside
+    /// `tasks.lock`, so the event logs are fingerprinted around it and the check retries when they
+    /// move.
+    fn claim_unassigned_with(
+        &self,
+        session_key: &str,
+        target: ClaimTarget,
         mut clock: impl FnMut() -> u64,
         mut resolve_git: impl FnMut(&str) -> Option<GitInfo>,
         mut fingerprint: impl FnMut(&Path) -> Result<EventLogFingerprint, BoardError>,
     ) -> Result<String, BoardError> {
         const MAX_ATTEMPTS: usize = 3;
-        let target = ClaimTarget::New(task_title(title)?.to_owned());
         if session_key.is_empty() {
             return Err(BoardError::Invalid("session key must not be empty".into()));
         }
@@ -314,6 +352,17 @@ impl Kanban {
                         message: format!("session {session_key} is already assigned to {task_id}"),
                         task_id,
                     });
+                }
+                if let ClaimTarget::Existing(id) = &target {
+                    let task = ledger
+                        .get(id)
+                        .ok_or_else(|| BoardError::NotFound(format!("task {id}")))?;
+                    if task.status == TaskStatus::Done {
+                        return Err(BoardError::Invalid(format!(
+                            "{} is done. Reopen it before assigning a session.",
+                            task.id
+                        )));
+                    }
                 }
                 let mut claimed_at = clock();
                 if let Some(ended_at) = last_clear_end {

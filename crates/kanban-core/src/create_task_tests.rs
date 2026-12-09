@@ -439,3 +439,126 @@ fn event_and_task_log_io_errors_keep_their_original_path() {
         ));
     }
 }
+
+fn assign(
+    board: &Kanban,
+    key: &str,
+    task: &str,
+    git: Option<&GitInfo>,
+) -> Result<String, BoardError> {
+    board.assign_session_with(
+        key,
+        task,
+        || 50,
+        |_| git.cloned(),
+        reader::event_log_fingerprint,
+    )
+}
+
+fn ledger_bytes(board: &Kanban) -> Vec<u8> {
+    fs::read(board.store().path()).unwrap_or_default()
+}
+
+#[test]
+fn assigning_claims_an_open_task_as_the_user_and_binds_a_feature_branch() {
+    let dir = tempfile::tempdir().unwrap();
+    let board = Kanban::open(dir.path());
+    append_event(&board, start("work"));
+    let id = board.create_task("Fix login", "user", None, 20).unwrap();
+    let git = git(Some("feature/login"));
+
+    assert_eq!(
+        assign(&board, SESSION, &id.to_lowercase(), Some(&git)).unwrap(),
+        id
+    );
+    let (ops, _) = board.store().load_ops().unwrap();
+    assert_eq!(
+        serde_json::to_value(ops.last().unwrap()).unwrap(),
+        json!({
+            "v": 1, "ts_ms": 50, "op": "claim", "task": id, "session": SESSION, "by": "user",
+            "repo_id": git.repo_id, "worktree": git.worktree, "branch": "feature/login"
+        })
+    );
+    let resolver = StaticGitResolver {
+        map: [(CWD.into(), git.clone())].into_iter().collect(),
+    };
+    let snapshot = board.snapshot_with(51, &resolver, &|_| false).unwrap();
+    assert!(snapshot.unassigned.is_empty());
+    assert_eq!(
+        snapshot.tasks[0].sessions[0].assignment,
+        Assignment::Claimed
+    );
+    assert_eq!(snapshot.tasks[0].bindings[0].branch, "feature/login");
+}
+
+#[test]
+fn assigning_refuses_a_claimed_session_and_a_missing_or_done_task_but_files_an_ended_session() {
+    let dir = tempfile::tempdir().unwrap();
+    let board = Kanban::open(dir.path());
+    append_event(&board, start("work"));
+    append_event(&board, start("gone"));
+    append_event(
+        &board,
+        json!({
+            "agent": "claude", "session_id": "gone", "event": "SessionEnd", "cwd": CWD,
+            "ts_ms": 15, "detail": {"reason": "logout"},
+        }),
+    );
+    let open = board.create_task("Open", "user", None, 20).unwrap();
+    let done = board.create_task("Done", "user", None, 21).unwrap();
+    board
+        .task_op(TaskCommand::Done, &done, None, "user", 22)
+        .unwrap();
+    let claimed = board
+        .claim(SESSION, ClaimTarget::New("Claimed by kan".into()), None, 23)
+        .unwrap();
+    let before = ledger_bytes(&board);
+
+    assert_conflict(assign(&board, SESSION, &open, None), &claimed);
+    assert_eq!(ledger_bytes(&board), before);
+    board.release(SESSION, 24).unwrap();
+    let before_release = ledger_bytes(&board);
+    assert!(matches!(
+        assign(&board, SESSION, &done, None),
+        Err(BoardError::Invalid(message)) if message.contains("done")
+    ));
+    assert!(matches!(
+        assign(&board, SESSION, "KAN-99", None),
+        Err(BoardError::NotFound(_))
+    ));
+    assert!(matches!(
+        assign(&board, "claude:missing", &open, None),
+        Err(BoardError::NotFound(_))
+    ));
+    assert_eq!(ledger_bytes(&board), before_release);
+
+    assert_eq!(assign(&board, "claude:gone", &open, None).unwrap(), open);
+    let snapshot = board.snapshot_with(60, &NoGit, &|_| false).unwrap();
+    let task = snapshot.tasks.iter().find(|task| task.id == open).unwrap();
+    assert!(task
+        .sessions
+        .iter()
+        .any(|session| session.key == "claude:gone" && session.ended));
+}
+
+#[test]
+fn assigning_while_the_event_log_keeps_moving_is_unavailable_and_writes_nothing() {
+    let dir = tempfile::tempdir().unwrap();
+    let board = Kanban::open(dir.path());
+    append_event(&board, start("work"));
+    let id = board.create_task("Fix login", "user", None, 20).unwrap();
+    let before = ledger_bytes(&board);
+
+    let result = board.assign_session_with(
+        SESSION,
+        &id,
+        || panic!("a retry must happen before the clock is sampled"),
+        |_| {
+            append_event(&board, start("parallel"));
+            None
+        },
+        reader::event_log_fingerprint,
+    );
+    assert!(matches!(result, Err(BoardError::Unavailable(_))));
+    assert_eq!(ledger_bytes(&board), before);
+}
