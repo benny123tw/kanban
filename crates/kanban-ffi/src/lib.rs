@@ -139,8 +139,8 @@ impl Board {
         Ok(self.kanban.create_task_from_session(&session_key, &title)?)
     }
 
-    /// Assign a running, unassigned session to an unfinished task, binding its feature branch the way
-    /// `kan claim` does. Returns the canonical task ID. Call off the UI thread.
+    /// Assign an unassigned session, running or ended, to an unfinished task, binding its feature
+    /// branch the way `kan claim` does. Returns the canonical task ID. Call off the UI thread.
     pub fn assign_session(
         &self,
         session_key: String,

@@ -283,8 +283,8 @@ impl Kanban {
         self.claim_unassigned_with(session_key, target, clock, resolve_git, fingerprint)
     }
 
-    /// Assign a session that is still unassigned and still running to an unfinished task, as the
-    /// user. Returns the task's canonical ID.
+    /// Assign a session that is still unassigned to an unfinished task, as the user. An ended
+    /// session is accepted, so finished work can be filed. Returns the task's canonical ID.
     pub fn assign_session(&self, session_key: &str, task_id: &str) -> Result<String, BoardError> {
         self.assign_session_with(
             session_key,
@@ -335,12 +335,6 @@ impl Kanban {
             }
             let session =
                 session.ok_or_else(|| BoardError::NotFound(format!("session {session_key}")))?;
-            let assigning = matches!(target, ClaimTarget::Existing(_));
-            if assigning && session.ended {
-                return Err(BoardError::Invalid(format!(
-                    "session {session_key} has ended and cannot be assigned"
-                )));
-            }
             let last_clear_end = session.clear_ends.iter().map(|mark| mark.ts_ms).max();
 
             // Handoffs depend on event records. Inherited claims must use the locked ledger.

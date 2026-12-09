@@ -492,7 +492,7 @@ fn assigning_claims_an_open_task_as_the_user_and_binds_a_feature_branch() {
 }
 
 #[test]
-fn assigning_refuses_a_claimed_session_an_ended_session_and_a_missing_or_done_task() {
+fn assigning_refuses_a_claimed_session_and_a_missing_or_done_task_but_files_an_ended_session() {
     let dir = tempfile::tempdir().unwrap();
     let board = Kanban::open(dir.path());
     append_event(&board, start("work"));
@@ -515,10 +515,6 @@ fn assigning_refuses_a_claimed_session_an_ended_session_and_a_missing_or_done_ta
     let before = ledger_bytes(&board);
 
     assert_conflict(assign(&board, SESSION, &open, None), &claimed);
-    assert!(matches!(
-        assign(&board, "claude:gone", &open, None),
-        Err(BoardError::Invalid(message)) if message.contains("ended")
-    ));
     board.release(SESSION, 24).unwrap();
     let before_release = ledger_bytes(&board);
     assert!(matches!(
@@ -535,6 +531,14 @@ fn assigning_refuses_a_claimed_session_an_ended_session_and_a_missing_or_done_ta
     ));
     assert_eq!(ledger_bytes(&board), before_release);
     assert!(before_release.starts_with(&before));
+
+    assert_eq!(assign(&board, "claude:gone", &open, None).unwrap(), open);
+    let snapshot = board.snapshot_with(60, &NoGit, &|_| false).unwrap();
+    let task = snapshot.tasks.iter().find(|task| task.id == open).unwrap();
+    assert!(task
+        .sessions
+        .iter()
+        .any(|session| session.key == "claude:gone" && session.ended));
 }
 
 #[test]
