@@ -456,7 +456,6 @@ struct UnassignedRow: View {
   var compact = false
   @State private var editing = false
   @State private var title = ""
-  @State private var pending = false
   @FocusState private var focused: Bool
   @State private var hovering = false
 
@@ -472,7 +471,7 @@ struct UnassignedRow: View {
           .background(RoundedRectangle(cornerRadius: Theme.Metric.rowRadius).fill(Theme.field))
           .overlay(RoundedRectangle(cornerRadius: Theme.Metric.rowRadius).strokeBorder(Theme.cardBorderStrong))
           .focused($focused)
-          .disabled(pending)
+          .disabled(claiming)
           .onSubmit(create)
           .onExitCommand { editing = false }
           .accessibilityLabel("Title for the new task from \(item.title)")
@@ -483,7 +482,6 @@ struct UnassignedRow: View {
           .lineLimit(1)
       }
       HStack(spacing: 6) {
-        // The sidebar is too narrow for the session line and both edit buttons.
         if !editing {
           Text(compact ? item.agent.name : "\(item.agent.name) · \(item.state) · \(RelativeTime.short(item.lastEventMs, now: model.nowMs))")
             .font(Theme.Font.small)
@@ -496,7 +494,7 @@ struct UnassignedRow: View {
             .buttonStyle(KanbanButtonStyle(kind: .ghost, height: 20))
           Button("Create", action: create)
             .buttonStyle(KanbanButtonStyle(kind: .secondary, height: 20))
-            .disabled(title.trimmingCharacters(in: .whitespaces).isEmpty || pending)
+            .disabled(title.trimmingCharacters(in: .whitespaces).isEmpty || claiming)
         } else {
           assignMenu
         }
@@ -508,11 +506,9 @@ struct UnassignedRow: View {
     .background(RoundedRectangle(cornerRadius: Theme.Metric.rowRadius).fill(hovering ? Theme.rowHover : .clear))
     .contentShape(Rectangle())
     .onHover { hovering = $0 }
-    .modifier(SessionDrag(item: item, enabled: !compact && !editing))
+    .modifier(SessionDrag(item: item, model: model, enabled: !compact && !editing && !claiming))
   }
 
-  /// One menu keeps the narrow sidebar row readable. It is also the keyboard and VoiceOver path
-  /// to what a drag onto a card does.
   private var assignMenu: some View {
     let tasks = model.projection?.assignableTasks ?? []
     return Menu {
@@ -535,40 +531,34 @@ struct UnassignedRow: View {
     .menuIndicator(.hidden)
     .buttonStyle(KanbanButtonStyle(kind: .ghost, height: 20))
     .fixedSize()
-    .disabled(pending)
+    .disabled(claiming)
     .help(compact ? "Assign to a new or open task" : "Assign to a new or open task, or drag onto a card")
     .accessibilityLabel("Assign \(item.title) to a task")
   }
 
+  private var claiming: Bool { model.claimingSessions.contains(item.id) }
+
   private func assign(to taskID: String) {
-    guard !pending else { return }
-    pending = true
-    Task {
-      _ = await model.assign(session: item.id, to: taskID)
-      pending = false
-    }
+    model.startAssign(session: item.id, to: taskID)
   }
 
   private func create() {
     let title = title.trimmingCharacters(in: .whitespacesAndNewlines)
-    guard !title.isEmpty, !pending else { return }
-    pending = true
+    guard !title.isEmpty, !claiming else { return }
     Task {
-      let outcome = await model.createTask(fromSession: item.id, title: title)
-      pending = false
-      if case .created = outcome { editing = false }
+      if case .created = await model.createTask(fromSession: item.id, title: title) { editing = false }
     }
   }
 }
 
-/// Drags the session key as plain text; a card accepts only keys still listed as unassigned.
 private struct SessionDrag: ViewModifier {
   let item: UnassignedItem
+  let model: BoardModel
   let enabled: Bool
 
   func body(content: Content) -> some View {
     if enabled {
-      content.draggable(item.id) {
+      content.draggable(model.sessionDragPayload(item.id)) {
         HStack(spacing: 6) {
           Text(item.agent.name).foregroundStyle(Theme.inkTertiary)
           Text(item.title).foregroundStyle(Theme.ink).lineLimit(1)
@@ -585,7 +575,7 @@ private struct SessionDrag: ViewModifier {
   }
 }
 
-/// A create-from-session failure. It stays until dismissed, even after the list empties.
+/// Stays until dismissed, even after the list empties.
 struct UnassignedNotice: View {
   let text: String
   let dismiss: () -> Void

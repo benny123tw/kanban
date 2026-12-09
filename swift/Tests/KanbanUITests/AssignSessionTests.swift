@@ -64,3 +64,37 @@ import Testing
   #expect(await model.assign(session: "codex:loose", to: "KAN-4") == .assigned(taskID: "KAN-4"))
   #expect(model.openTaskID == "KAN-5")
 }
+
+@MainActor
+@Test func onlyTheSessionThisWindowDragsCanBeDropped() async throws {
+  let directory = try LiveFixture.makeDirectory()
+  defer { try? FileManager.default.removeItem(at: directory) }
+  let model = BoardModel(dataDirectory: directory.path, loadNow: false)
+  await model.refresh()
+
+  #expect(!model.dropSession("codex:loose", on: "KAN-4"))
+  #expect(model.sessionDragPayload("codex:loose") == "codex:loose")
+  #expect(model.dropSession("codex:loose", on: "KAN-4"))
+  #expect(!model.dropSession("codex:loose", on: "KAN-5"))
+  #expect(model.claimingSessions == ["codex:loose"])
+  #expect(await model.assign(session: "codex:loose", to: "KAN-5") == .failed("Already being filed"))
+  #expect(await eventually { model.projection?.unassigned.isEmpty == true && model.claimingSessions.isEmpty })
+  let snapshot = try Board(dataDir: directory.path).snapshot()
+  #expect(snapshot.tasks.first { $0.id == "KAN-4" }?.sessions.contains { $0.key == "codex:loose" } == true)
+}
+
+@MainActor
+@Test func aRefusalRefreshesABoardThatFellBehind() async throws {
+  let directory = try LiveFixture.makeDirectory()
+  defer { try? FileManager.default.removeItem(at: directory) }
+  let model = BoardModel(dataDirectory: directory.path, loadNow: false)
+  await model.refresh()
+  _ = try Board(dataDir: directory.path).markDone(taskId: "KAN-4")
+  #expect(model.projection?.assignableTasks.contains { $0.id == "KAN-4" } == true)
+
+  guard case .failed = await model.assign(session: "codex:loose", to: "KAN-4") else {
+    Issue.record("expected a refusal")
+    return
+  }
+  #expect(model.projection?.assignableTasks.contains { $0.id == "KAN-4" } == false)
+}

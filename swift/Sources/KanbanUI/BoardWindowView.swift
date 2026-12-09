@@ -552,13 +552,6 @@ private struct BoardContentView: View {
     return max(Theme.Metric.columnMinWidth, (available / count).rounded(.down))
   }
 
-  /// Text dragged in from elsewhere is ignored unless it names a session still in Unassigned.
-  private func acceptDrop(_ key: String, on taskID: String) -> Bool {
-    guard projection.unassigned.contains(where: { $0.id == key }) else { return false }
-    Task { _ = await model.assign(session: key, to: taskID) }
-    return true
-  }
-
   private var columnScroller: some View {
     ScrollView(.horizontal) {
       HStack(alignment: .top, spacing: Theme.Metric.columnGap) {
@@ -566,7 +559,7 @@ private struct BoardContentView: View {
           ColumnView(
             column: column,
             cards: projection.cards(in: column),
-            dropSession: column == .done ? nil : { key, taskID in acceptDrop(key, on: taskID) },
+            dropSession: column == .done ? nil : { key, taskID in model.dropSession(key, on: taskID) },
             overflow: column == .done ? projection.doneOverflow : 0,
             now: model.nowMs,
             showEmpty: !loading && projection.taskCount > 0,

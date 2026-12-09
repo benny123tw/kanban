@@ -67,6 +67,12 @@ public final class BoardModel {
   public var unassignedExpanded = false
   public var newTaskRequested = false
   public var unassignedNotice: String?
+  /// Sessions with a create or assign write in flight. Rows, menus, and drops share it, so one
+  /// session never has two claims racing.
+  public private(set) var claimingSessions: Set<String> = []
+  /// The session the board window is dragging. A drop names it, so plain text from another app
+  /// cannot assign anything, and a row a refresh removed mid-drag still reports why it failed.
+  @ObservationIgnored private var draggedSession: String?
 
   public private(set) var openTaskID: String?
   public private(set) var detail: TaskDetail?
@@ -544,6 +550,8 @@ public final class BoardModel {
     let title = title.trimmingCharacters(in: .whitespacesAndNewlines)
     guard let board else { return .failed("The board is not available.") }
     guard !title.isEmpty else { return .failed("Enter a title.") }
+    guard claimingSessions.insert(sessionKey).inserted else { return .failed("Already being filed") }
+    defer { claimingSessions.remove(sessionKey) }
     unassignedNotice = nil
     let directory = explicitDirectory
     let result = await runBlocking {
@@ -566,8 +574,16 @@ public final class BoardModel {
   /// Files an unassigned session, running or ended, under an open task. Failures also show in
   /// the Unassigned notice, because a drop has no other place to report them.
   public func assign(session sessionKey: String, to taskID: String) async -> ActionOutcome {
+    guard claimingSessions.insert(sessionKey).inserted else { return .failed("Already being filed") }
+    return await assignReserved(sessionKey, to: taskID)
+  }
+
+  /// The caller has put the session in `claimingSessions`. This takes it out again.
+  private func assignReserved(_ sessionKey: String, to taskID: String) async -> ActionOutcome {
+    defer { claimingSessions.remove(sessionKey) }
     guard let board else { return .failed("The board is not available.") }
     unassignedNotice = nil
+    let startedOn = navigation
     let directory = explicitDirectory
     let result = await runBlocking {
       Result {
@@ -578,23 +594,46 @@ public final class BoardModel {
     switch result {
     case .success(let taskID):
       await refresh()
-      if openTaskID == nil { select(taskID) }
+      if openTaskID == nil, navigation == startedOn { select(taskID) }
       return .assigned(taskID: taskID)
     case .failure(let error):
+      if let error = error as? DirectoryUnavailable {
+        unassignedNotice = error.message
+        return .failed(error.message)
+      }
       let message: String
       switch error as? BoardError {
-      case .Conflict(_, let owner):
-        message = "Already assigned to \(owner)"
-        await refresh()
-      case .NotFound:
-        message = "That session or task no longer exists"
-        await refresh()
-      default:
-        message = (error as? DirectoryUnavailable)?.message ?? Self.message(for: error)
+      case .Conflict(_, let owner): message = "Already assigned to \(owner)"
+      case .NotFound: message = "That session or task no longer exists"
+      default: message = Self.message(for: error)
       }
       unassignedNotice = message
+      // Every refusal means the board on screen is behind, such as a task finished elsewhere.
+      await refresh()
       return .failed(message)
     }
+  }
+
+  /// The drag payload for a session row. SwiftUI asks for it when the drag starts.
+  public func sessionDragPayload(_ sessionKey: String) -> String {
+    draggedSession = sessionKey
+    return sessionKey
+  }
+
+  /// Accepts a drop only for the session this window is dragging.
+  public func dropSession(_ sessionKey: String, on taskID: String) -> Bool {
+    guard sessionKey == draggedSession else { return false }
+    draggedSession = nil
+    return startAssign(session: sessionKey, to: taskID)
+  }
+
+  /// For a click or drop: reserves the session before the write's task starts, so nothing else can
+  /// claim it in between. False when a claim is already in flight.
+  @discardableResult
+  public func startAssign(session sessionKey: String, to taskID: String) -> Bool {
+    guard claimingSessions.insert(sessionKey).inserted else { return false }
+    Task { _ = await assignReserved(sessionKey, to: taskID) }
+    return true
   }
 
   /// Starts from the text the detail shows, which may be the agent's. One edit is open at a time,
