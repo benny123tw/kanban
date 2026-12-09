@@ -18,7 +18,7 @@ public struct DetailProjection: Sendable {
   }
 
   public enum Marker: Hashable, Sendable {
-    case session, note, op, blocked, done
+    case session, working, needsYou, idle, note, op, blocked, done
   }
 
   public struct ActivityRow: Identifiable, Hashable, Sendable {
@@ -127,6 +127,9 @@ public struct DetailProjection: Sendable {
   static func marker(_ kind: TimelineEntryKind) -> Marker {
     switch kind {
     case .sessionStarted, .sessionEnded, .lastActivity: .session
+    case .sessionWorking: .working
+    case .sessionNeedsInput: .needsYou
+    case .sessionIdle: .idle
     case .note: .note
     case .blocked: .blocked
     case .done: .done
@@ -145,6 +148,9 @@ public struct DetailProjection: Sendable {
     case .done: "marked it done"
     case .reopened: "reopened"
     case .sessionStarted: "started"
+    case .sessionWorking: "started working"
+    case .sessionNeedsInput: "needed your input"
+    case .sessionIdle: "went idle"
     case .sessionEnded: "ended"
     case .lastActivity: "was last active"
     }
@@ -155,7 +161,7 @@ public struct DetailProjection: Sendable {
     let agent = entry.agent.map { AgentBadge(agent: $0).name }
       ?? entry.sessionKey.flatMap { agentNames[$0] ?? agentName(fromKey: $0) }
     switch entry.kind {
-    case .sessionStarted, .sessionEnded, .lastActivity:
+    case .sessionStarted, .sessionWorking, .sessionNeedsInput, .sessionIdle, .sessionEnded, .lastActivity:
       let short = entry.sessionKey.map { String($0.split(separator: ":", maxSplits: 1).last ?? "").prefix(4) }
       return [agent ?? "Session", short.map(String.init)].compactMap { $0 }.filter { !$0.isEmpty }
         .joined(separator: " ")
@@ -165,12 +171,13 @@ public struct DetailProjection: Sendable {
     }
   }
 
-  /// Op text, or the session title on a session's start row only.
+  /// Op text, the session title on a session's start row, or what a session waited on.
   static func text(_ entry: TimelineEntry) -> String? {
     switch entry.kind {
-    case .sessionEnded, .lastActivity, .created, .claimed, .released, .unblocked, .done, .reopened:
+    case .sessionEnded, .lastActivity, .sessionWorking, .sessionIdle, .created, .claimed, .released, .unblocked,
+      .done, .reopened:
       return nil
-    case .sessionStarted, .note, .blocked:
+    case .sessionStarted, .sessionNeedsInput, .note, .blocked:
       return entry.text.flatMap { $0.trimmingCharacters(in: .whitespacesAndNewlines).nilIfEmpty }
     }
   }

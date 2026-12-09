@@ -519,8 +519,14 @@ fn show_renders_resume_context_and_timeline_and_adds_them_to_json() {
     }
     assert!(lines.any(|line| line.contains("codex resume work")));
     assert_eq!(lines.next(), Some("  timeline:"));
-    assert!(lines.any(|line| line.ends_with("note  First line Second line  (codex)")));
-    assert!(lines.any(|line| line.ends_with("last activity  Fix the login redirect  (codex)")));
+    for row in [
+        "session started  Fix the login redirect  (codex)",
+        "working  (codex)",
+        "note  First line Second line  (codex)",
+        "idle  (codex)",
+    ] {
+        assert!(lines.any(|line| line.ends_with(row)), "{row}\n{human}");
+    }
     assert!(!human.contains("  activity:"));
     let fallback = show("KAN-2", &[]);
     assert!(fallback.contains("  next: Check the settings  (latest note, "));

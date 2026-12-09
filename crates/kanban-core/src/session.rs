@@ -78,6 +78,18 @@ pub struct Session {
     /// Every `SessionEnd` with reason `clear`, as it was at event time. Never erased by a later resume, so a `/clear`
     /// handoff cannot be rewritten by later activity of the old session.
     pub clear_ends: Vec<ClearMark>,
+    /// Each change of `raw_state` while the session was live, in fold order. Stale and transcript-inferred idle are
+    /// derived at read time and never appear here.
+    pub transitions: Vec<StateTransition>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StateTransition {
+    pub ts_ms: u64,
+    /// Working, NeedsInput, or Idle
+    pub state: SessionState,
+    /// `blocked_reason` when the session started needing input
+    pub reason: Option<String>,
 }
 
 /// Where and when a `/clear` boundary happened (DESIGN §5.5).
@@ -139,6 +151,7 @@ impl Session {
             pending_tool: None,
             clear_start: None,
             clear_ends: Vec::new(),
+            transitions: Vec::new(),
         }
     }
 
@@ -340,6 +353,22 @@ fn apply_event(s: &mut Session, ev: &Event, event_order: Option<usize>) {
         s.pending_tool = None;
         s.pending_turn = None;
     }
+    record_transition(s, ev.ts_ms);
+}
+
+/// Compares with the last recorded state, so a session that ends and resumes in the same state adds no row.
+fn record_transition(s: &mut Session, ts_ms: u64) {
+    let recorded = s.transitions.last().map_or(SessionState::Idle, |t| t.state);
+    if s.ended || s.raw_state == recorded {
+        return;
+    }
+    s.transitions.push(StateTransition {
+        ts_ms,
+        state: s.raw_state,
+        reason: (s.raw_state == SessionState::NeedsInput)
+            .then(|| s.blocked_reason.clone())
+            .flatten(),
+    });
 }
 
 const MAX_IN_FLIGHT: usize = 32;

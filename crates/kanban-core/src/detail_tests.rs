@@ -145,7 +145,7 @@ fn equal_timestamps_keep_ops_in_log_order_then_session_rows_in_key_order() {
             SessionStarted,
             SessionEnded,
             SessionEnded,
-            LastActivity,
+            SessionWorking,
         ]
     );
     assert_eq!(detail.timeline[3].text.as_deref(), Some("First"));
@@ -273,7 +273,7 @@ fn resume_prefers_the_first_usable_session_fields_and_keeps_session_order() {
                 (row.session_key.as_deref() == Some("codex:writer")).then_some(row.kind)
             })
             .collect::<Vec<_>>(),
-        [SessionStarted, LastActivity]
+        [SessionStarted, SessionWorking, SessionIdle]
     );
 }
 
@@ -324,5 +324,116 @@ fn a_hook_after_session_end_does_not_move_the_end_row() {
     assert_eq!(
         kinds(&detail),
         [Created, SessionStarted, Claimed, SessionEnded]
+    );
+}
+
+fn session_rows(detail: &TaskDetail) -> Vec<(u64, TimelineEntryKind, Option<&str>)> {
+    detail
+        .timeline
+        .iter()
+        .filter(|row| !matches!(row.kind, Created | Claimed))
+        .map(|row| (row.ts_ms, row.kind, row.text.as_deref()))
+        .collect()
+}
+
+const CLAIM: &str = r#"{"ts_ms":1,"op":"create","task":"KAN-1"}
+{"ts_ms":2,"op":"claim","task":"KAN-1","session":"claude:s"}"#;
+
+#[test]
+fn state_changes_become_rows_at_their_event_times() {
+    let dir = logs(
+        r#"{"ts_ms":10,"agent":"claude","session_id":"s","event":"SessionStart","detail":{"session_title":"Fix login"}}
+{"ts_ms":20,"agent":"claude","session_id":"s","event":"UserPromptSubmit","detail":{"prompt":"go"}}
+{"ts_ms":30,"agent":"claude","session_id":"s","event":"PermissionRequest","detail":{"tool_name":"Bash","tool_use_id":"t1"}}
+{"ts_ms":31,"agent":"claude","session_id":"s","event":"Notification","detail":{"notification_type":"permission_prompt","message":"Claude needs your permission"}}
+{"ts_ms":35,"agent":"claude","session_id":"s","event":"PostToolUse","detail":{"tool_use_id":"t1"}}
+{"ts_ms":40,"agent":"claude","session_id":"s","event":"Stop"}
+{"ts_ms":45,"agent":"claude","session_id":"s","event":"Notification","detail":{"notification_type":"idle_prompt"}}
+{"ts_ms":50,"agent":"claude","session_id":"s","event":"PostToolUse","detail":{"tool_use_id":"late"}}"#,
+        CLAIM,
+    );
+    assert_eq!(
+        session_rows(&read_detail(&dir, "KAN-1")),
+        [
+            (10, SessionStarted, Some("Fix login")),
+            (20, SessionWorking, None),
+            (30, SessionNeedsInput, Some("PermissionRequest: Bash")),
+            (35, SessionWorking, None),
+            (40, SessionIdle, None),
+            (50, LastActivity, Some("Fix login")),
+        ]
+    );
+}
+
+#[test]
+fn equal_timestamps_keep_the_order_the_events_were_written() {
+    let dir = logs(
+        r#"{"ts_ms":10,"agent":"claude","session_id":"s","event":"SessionStart"}
+{"ts_ms":20,"agent":"claude","session_id":"s","event":"UserPromptSubmit"}
+{"ts_ms":20,"agent":"claude","session_id":"s","event":"PermissionRequest","detail":{"tool_name":"Edit"}}
+{"ts_ms":20,"agent":"claude","session_id":"s","event":"Stop"}"#,
+        CLAIM,
+    );
+    assert_eq!(
+        kinds(&read_detail(&dir, "KAN-1")),
+        [
+            Created,
+            Claimed,
+            SessionStarted,
+            SessionWorking,
+            SessionNeedsInput,
+            SessionIdle
+        ]
+    );
+}
+
+#[test]
+fn stale_and_transcript_idle_add_no_rows() {
+    let dir = logs(
+        r#"{"ts_ms":10,"agent":"claude","session_id":"s","event":"SessionStart","transcript_path":"/t.jsonl"}
+{"ts_ms":20,"agent":"claude","session_id":"s","event":"UserPromptSubmit"}"#,
+        CLAIM,
+    );
+    let late = 20 + 24 * 60 * 60 * 1000;
+    for interrupted in [false, true] {
+        let detail = Kanban::open(dir.path())
+            .task_detail_with("KAN-1", late, &NoGit, &move |_| interrupted)
+            .unwrap();
+        assert_ne!(detail.task.sessions[0].state, SessionState::Working);
+        assert_eq!(
+            kinds(&detail),
+            [Created, Claimed, SessionStarted, SessionWorking]
+        );
+    }
+}
+
+#[test]
+fn ending_and_resuming_in_the_same_state_adds_no_rows_and_clear_starts_fresh() {
+    let dir = logs(
+        r#"{"ts_ms":10,"agent":"claude","session_id":"s","event":"SessionStart"}
+{"ts_ms":20,"agent":"claude","session_id":"s","event":"UserPromptSubmit"}
+{"ts_ms":30,"agent":"claude","session_id":"s","event":"Stop"}
+{"ts_ms":40,"agent":"claude","session_id":"s","event":"SessionEnd","detail":{"reason":"clear"}}
+{"ts_ms":41,"agent":"claude","session_id":"n","event":"SessionStart","detail":{"source":"clear"}}
+{"ts_ms":45,"agent":"claude","session_id":"s","event":"PostToolUse","detail":{"tool_use_id":"x"}}
+{"ts_ms":60,"agent":"claude","session_id":"s","event":"SessionStart","detail":{"source":"resume"}}
+{"ts_ms":70,"agent":"claude","session_id":"s","event":"UserPromptSubmit"}"#,
+        CLAIM,
+    );
+    let detail = read_detail(&dir, "KAN-1");
+    let rows: Vec<_> = detail
+        .timeline
+        .iter()
+        .filter(|row| row.session_key.as_deref() == Some("claude:s") && row.kind != Claimed)
+        .map(|row| (row.ts_ms, row.kind))
+        .collect();
+    assert_eq!(
+        rows,
+        [
+            (10, SessionStarted),
+            (20, SessionWorking),
+            (30, SessionIdle),
+            (70, SessionWorking),
+        ]
     );
 }

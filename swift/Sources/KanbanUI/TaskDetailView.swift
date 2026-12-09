@@ -205,6 +205,12 @@ private struct TimelineMarker: View {
       switch marker {
       case .session:
         Circle().strokeBorder(Theme.done, lineWidth: 1.5)
+      case .working:
+        Circle().fill(Theme.working)
+      case .needsYou:
+        Circle().fill(Theme.needsYou)
+      case .idle:
+        Circle().strokeBorder(Theme.waiting, lineWidth: 1.5)
       case .note:
         Circle().fill(Theme.inkBody)
       case .op:
