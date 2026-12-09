@@ -21,6 +21,7 @@ impl Env {
         let helpers = app.join("Contents/Helpers");
         let bin = home.join(".kanban/bin");
         fs::create_dir_all(&helpers).unwrap();
+        fs::write(app.join("Contents/Info.plist"), "<plist/>").unwrap();
         fs::create_dir_all(&bin).unwrap();
         for (name, bytes) in [("kan", "kan v2"), ("kanban-hook", "hook v2")] {
             fs::write(helpers.join(name), bytes).unwrap();
@@ -107,5 +108,27 @@ fn an_app_without_bundled_tools_is_an_error() {
     assert_eq!(output.status.code(), Some(1));
     let result = json(&output);
     assert_eq!(result["ok"], false);
-    assert!(result["error"].as_str().unwrap().contains("no bundled kan"));
+    assert!(result["error"]
+        .as_str()
+        .unwrap()
+        .contains("is not an app bundle"));
+}
+
+#[cfg(unix)]
+#[test]
+fn a_report_that_cannot_be_json_is_a_command_error() {
+    use std::os::unix::ffi::OsStrExt;
+    let env = Env::new();
+    let data = env.home.join(std::ffi::OsStr::from_bytes(b"data-\xff"));
+    let output = Command::new(env!("CARGO_BIN_EXE_kan"))
+        .args(["doctor", "--json", "--app", path_str(&env.app)])
+        .env("HOME", &env.home)
+        .env("KANBAN_HOME", &data)
+        .env("PATH", env.home.join(".kanban/bin"))
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(1));
+    let result = json(&output);
+    assert_eq!(result["ok"], false);
+    assert!(result["error"].as_str().unwrap().contains("JSON"));
 }

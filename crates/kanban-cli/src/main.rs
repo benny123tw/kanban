@@ -160,10 +160,13 @@ fn cmd_doctor(app: Option<PathBuf>, json: bool) -> Result<ExitCode, BoardError> 
     });
     let ok = report.warnings() == 0;
     if json {
+        let fields = serde_json::to_value(&report).map_err(|error| {
+            BoardError::Invalid(format!(
+                "the health report could not be written as JSON: {error}"
+            ))
+        })?;
         let mut result = json!({"ok": ok});
-        if let (Value::Object(result), Ok(Value::Object(fields))) =
-            (&mut result, serde_json::to_value(&report))
-        {
+        if let (Some(result), Value::Object(fields)) = (result.as_object_mut(), fields) {
             result.extend(fields);
         }
         println!("{result}");
@@ -177,33 +180,35 @@ fn cmd_doctor(app: Option<PathBuf>, json: bool) -> Result<ExitCode, BoardError> 
     })
 }
 
-/// The bundled tools of the Kanban.app given, of the app this `kan` runs from, or of one in an
-/// Applications folder.
 fn app_tools(app: Option<PathBuf>, home: &Path) -> Result<Option<PathBuf>, BoardError> {
     if let Some(app) = app {
         let app = std::path::absolute(&app).unwrap_or(app);
-        let helpers = app.join("Contents/Helpers");
-        return if helpers.join("kan").is_file() {
-            Ok(Some(helpers))
-        } else {
-            Err(BoardError::Invalid(format!(
-                "{} has no bundled kan in Contents/Helpers",
+        return bundled_tools(&app).map(Some).ok_or_else(|| {
+            BoardError::Invalid(format!(
+                "{} is not an app bundle with kan in Contents/Helpers",
                 app.display()
-            )))
-        };
+            ))
+        });
     }
     let running_from = std::env::current_exe()
         .and_then(std::fs::canonicalize)
         .ok()
-        .and_then(|exe| exe.parent().map(Path::to_path_buf))
-        .filter(|dir| dir.ends_with("Contents/Helpers"));
+        .and_then(|exe| Some(exe.parent()?.parent()?.parent()?.to_path_buf()));
     Ok(running_from
         .into_iter()
         .chain(
             [PathBuf::from("/Applications"), home.join("Applications")]
-                .map(|dir| dir.join("Kanban.app/Contents/Helpers")),
+                .map(|dir| dir.join("Kanban.app")),
         )
-        .find(|dir| dir.join("kan").is_file()))
+        .find_map(|app| bundled_tools(&app)))
+}
+
+fn bundled_tools(app: &Path) -> Option<PathBuf> {
+    let helpers = app.join("Contents/Helpers");
+    (app.extension().is_some_and(|ext| ext == "app")
+        && app.join("Contents/Info.plist").is_file()
+        && helpers.join("kan").is_file())
+    .then_some(helpers)
 }
 
 fn print_health(report: &HealthReport, now: u64) {

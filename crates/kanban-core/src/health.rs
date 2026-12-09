@@ -6,7 +6,8 @@
 
 use std::collections::BTreeMap;
 use std::ffi::OsStr;
-use std::fs;
+use std::fs::{self, File};
+use std::io::{self, Read};
 use std::path::{Path, PathBuf};
 
 use serde::Serialize;
@@ -68,7 +69,7 @@ pub struct ToolHealth {
     pub path: PathBuf,
     pub present: bool,
     pub executable: bool,
-    /// None when there is no app copy to compare with.
+    /// None when there was no app copy to compare with.
     pub matches_app: Option<bool>,
 }
 
@@ -107,74 +108,73 @@ impl HealthReport {
 pub fn report(options: &HealthOptions<'_>) -> HealthReport {
     let mut findings = Vec::new();
     let data_dir = options.data_dir.to_path_buf();
-    let data_dir_exists = data_dir.is_dir();
-    if !data_dir_exists {
-        findings.push(info(
-            "no_data_yet",
-            format!(
-                "{} does not exist yet. It appears with the first hook event.",
-                data_dir.display()
-            ),
-        ));
-    }
+    let data_dir_state = check_data_dir(&data_dir, &mut findings);
+    let data_dir_exists = data_dir_state == Some(true);
     let log_files = LOG_FILES
         .into_iter()
         .map(|name| LogFile {
             name,
             bytes: fs::metadata(data_dir.join(name))
                 .ok()
+                .filter(|meta| meta.is_file())
                 .map(|meta| meta.len()),
         })
         .collect();
 
-    let (last_events, bad_event_lines) = if data_dir_exists {
-        match reader::read_all_events(&data_dir) {
-            Ok(parsed) => {
-                let mut last = BTreeMap::<String, u64>::new();
-                for event in &parsed.events {
-                    let entry = last.entry(event.agent.clone()).or_default();
-                    *entry = (*entry).max(event.ts_ms);
+    let mut events_known = data_dir_state.is_some();
+    let mut last_events = BTreeMap::<&'static str, u64>::new();
+    let mut bad_event_lines = 0;
+    if data_dir_exists {
+        for name in [paths::EVENTS_ROTATED_FILE, paths::EVENTS_FILE] {
+            let path = data_dir.join(name);
+            match read_log(&path, reader::read_events_file) {
+                Ok(parsed) => {
+                    for event in &parsed.events {
+                        let last = last_events.entry(event.agent().as_str()).or_default();
+                        *last = (*last).max(event.ts_ms);
+                    }
+                    bad_event_lines += parsed.bad_lines;
                 }
-                (last, parsed.bad_lines)
-            }
-            Err(error) => {
-                findings.push(warning(
-                    "event_log_unreadable",
-                    format!("The event log could not be read: {error}"),
-                ));
-                (BTreeMap::new(), 0)
+                Err(error) => {
+                    events_known = false;
+                    findings.push(warning(
+                        "event_log_unreadable",
+                        format!("{} could not be read: {error}", path.display()),
+                    ));
+                }
             }
         }
-    } else {
-        (BTreeMap::new(), 0)
-    };
+    }
     if bad_event_lines > 0 {
         findings.push(warning(
             "bad_event_lines",
-            format!("{bad_event_lines} event log lines could not be read and were skipped."),
+            format!(
+                "{} in the event log could not be parsed and {} skipped.",
+                lines(bad_event_lines),
+                if bad_event_lines == 1 { "was" } else { "were" }
+            ),
         ));
     }
 
-    let bad_task_lines = if data_dir_exists {
-        match TaskStore::new(&data_dir).load_ops() {
-            Ok((_, bad)) => bad,
-            Err(error) => {
-                findings.push(warning(
-                    "task_log_unreadable",
-                    format!("The task log could not be read: {error}"),
-                ));
-                0
-            }
+    let mut bad_task_lines = 0;
+    if data_dir_exists {
+        let path = data_dir.join(paths::TASKS_FILE);
+        match read_log(&path, |_| TaskStore::new(&data_dir).load_ops()) {
+            Ok((_, bad)) => bad_task_lines = bad,
+            Err(error) => findings.push(warning(
+                "task_log_unreadable",
+                format!("{} could not be read: {error}", path.display()),
+            )),
         }
-    } else {
-        0
-    };
+    }
     if bad_task_lines > 0 {
         findings.push(warning(
             "bad_task_lines",
             format!(
-                "{bad_task_lines} task log lines could not be read and were skipped. \
-                 An older kan skips operations it does not know."
+                "{} in the task log could not be parsed and {} skipped. \
+                 A torn write or an operation from a newer kan can cause this.",
+                lines(bad_task_lines),
+                if bad_task_lines == 1 { "was" } else { "were" }
             ),
         ));
     }
@@ -192,7 +192,7 @@ pub fn report(options: &HealthOptions<'_>) -> HealthReport {
                 error: status.error,
                 last_event_ms: last_events.get(agent.as_str()).copied(),
             };
-            agent_findings(&health, &mut findings);
+            agent_findings(&health, events_known, &mut findings);
             health
         })
         .collect();
@@ -200,11 +200,7 @@ pub fn report(options: &HealthOptions<'_>) -> HealthReport {
     let bin = options.hook_home.home.join(".kanban/bin");
     let tools = TOOL_NAMES
         .into_iter()
-        .map(|name| {
-            let tool = tool_health(name, &bin, options.reference_tools);
-            tool_findings(&tool, options.reference_tools, &mut findings);
-            tool
-        })
+        .map(|name| check_tool(name, &bin, options.reference_tools, &mut findings))
         .collect();
     if options.reference_tools.is_none() {
         findings.push(info(
@@ -214,36 +210,9 @@ pub fn report(options: &HealthOptions<'_>) -> HealthReport {
         ));
     }
 
-    let path = options.path.map(|(value, source)| {
-        let dirs: Vec<PathBuf> = std::env::split_paths(value).collect();
-        let health = PathHealth {
-            source: source.to_owned(),
-            bin_on_path: dirs.iter().any(|dir| same_dir(dir, &bin)),
-            kan: dirs
-                .iter()
-                .map(|dir| dir.join("kan"))
-                .find(|candidate| is_executable(candidate)),
-        };
-        if !health.bin_on_path {
-            findings.push(warning(
-                "bin_not_on_path",
-                format!(
-                    "{} is not on PATH for {source}, so agents there cannot run kan.",
-                    bin.display()
-                ),
-            ));
-        } else if let Some(kan) = health.kan.as_ref().filter(|kan| **kan != bin.join("kan")) {
-            findings.push(info(
-                "other_kan_first",
-                format!(
-                    "{} comes before {} on PATH for {source}.",
-                    kan.display(),
-                    bin.join("kan").display()
-                ),
-            ));
-        }
-        health
-    });
+    let path = options
+        .path
+        .map(|(value, source)| check_path(value, source, &bin, &mut findings));
 
     findings.sort_by_key(|finding| std::cmp::Reverse(finding.level));
     HealthReport {
@@ -260,33 +229,90 @@ pub fn report(options: &HealthOptions<'_>) -> HealthReport {
     }
 }
 
-fn agent_findings(health: &AgentHealth, findings: &mut Vec<Finding>) {
+/// Whether the data dir exists, or None when the path is there but unusable.
+fn check_data_dir(data_dir: &Path, findings: &mut Vec<Finding>) -> Option<bool> {
+    match fs::metadata(data_dir) {
+        Ok(meta) if meta.is_dir() => Some(true),
+        Ok(_) => {
+            findings.push(warning(
+                "data_dir_not_directory",
+                format!(
+                    "{} is not a directory, so no events can be recorded.",
+                    data_dir.display()
+                ),
+            ));
+            None
+        }
+        Err(error) if error.kind() == io::ErrorKind::NotFound => {
+            findings.push(info(
+                "no_data_yet",
+                format!(
+                    "{} does not exist yet. It appears with the first hook event.",
+                    data_dir.display()
+                ),
+            ));
+            Some(false)
+        }
+        Err(error) => {
+            findings.push(warning(
+                "data_dir_unreadable",
+                format!("{} could not be read: {error}", data_dir.display()),
+            ));
+            None
+        }
+    }
+}
+
+/// Reads a log only when it is a regular file, so a FIFO or a directory at the path cannot block
+/// or fail the report. A missing log reads as empty.
+fn read_log<T: Default>(
+    path: &Path,
+    read: impl FnOnce(&Path) -> Result<T, crate::BoardError>,
+) -> Result<T, String> {
+    match fs::metadata(path) {
+        Ok(meta) if meta.is_file() => read(path).map_err(|error| error.to_string()),
+        Ok(_) => Err("it is not a regular file".into()),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(T::default()),
+        Err(error) => Err(error.to_string()),
+    }
+}
+
+fn agent_findings(health: &AgentHealth, events_known: bool, findings: &mut Vec<Finding>) {
     let name = agent_name(health.agent);
-    let flag = health.agent.as_str();
-    let config = health.config_path.display();
+    let fix = format!("Run `kan hooks install --agent {}`.", health.agent.as_str());
+    let needs_repair = || {
+        let events = if health.events_to_add.is_empty() {
+            String::new()
+        } else {
+            format!(" for {}", health.events_to_add.join(", "))
+        };
+        warning(
+            "hooks_need_repair",
+            format!("{name} hooks need repair{events}. {fix}"),
+        )
+    };
     match health.hook_state {
         HookState::NotFound => findings.push(info(
             "agent_not_set_up",
             format!(
                 "{name} is not set up on this Mac: {} does not exist.",
-                health.config_path.parent().unwrap_or(&health.config_path).display()
+                health
+                    .config_path
+                    .parent()
+                    .unwrap_or(&health.config_path)
+                    .display()
             ),
         )),
-        HookState::NotConnected => findings.push(warning(
+        HookState::NotConnected if health.events_to_fix.is_empty() => findings.push(warning(
             "hooks_not_installed",
-            format!("{name} hooks are not installed. Run `kan hooks install --agent {flag}`."),
+            format!("{name} hooks are not installed. {fix}"),
         )),
-        HookState::Partial => findings.push(warning(
-            "hooks_partial",
-            format!(
-                "{name} hooks are missing or outdated for {}. Run `kan hooks install --agent {flag}`.",
-                health.events_to_add.join(", ")
-            ),
-        )),
+        HookState::NotConnected | HookState::Partial => findings.push(needs_repair()),
         HookState::Invalid => findings.push(warning(
             "hooks_config_invalid",
             format!(
-                "{config} could not be read: {}",
+                "{} could not be read: {}",
+                health.config_path.display(),
                 health.error.as_deref().unwrap_or("invalid configuration")
             ),
         )),
@@ -299,7 +325,7 @@ fn agent_findings(health: &AgentHealth, findings: &mut Vec<Finding>) {
                         .into(),
                 ));
             }
-            if health.last_event_ms.is_none() {
+            if events_known && health.last_event_ms.is_none() {
                 findings.push(info(
                     "no_events_yet",
                     format!("No {name} events have been recorded yet."),
@@ -309,43 +335,170 @@ fn agent_findings(health: &AgentHealth, findings: &mut Vec<Finding>) {
     }
 }
 
-fn tool_health(name: &'static str, bin: &Path, reference: Option<&Path>) -> ToolHealth {
+fn check_tool(
+    name: &'static str,
+    bin: &Path,
+    reference: Option<&Path>,
+    findings: &mut Vec<Finding>,
+) -> ToolHealth {
     let path = bin.join(name);
-    let installed = fs::read(&path).ok();
-    let matches_app = reference.map(|dir| {
-        let app_copy = fs::read(dir.join(name)).ok();
-        installed.is_some() && installed == app_copy
-    });
-    ToolHealth {
+    let shown = path.display();
+    let mut tool = ToolHealth {
         name,
-        present: installed.is_some(),
-        executable: is_executable(&path),
-        path,
-        matches_app,
+        present: false,
+        executable: false,
+        matches_app: None,
+        path: path.clone(),
+    };
+    let meta = match fs::metadata(&path) {
+        Ok(meta) => meta,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => {
+            findings.push(warning(
+                "tool_missing",
+                format!("{shown} is missing. {REINSTALL}"),
+            ));
+            return tool;
+        }
+        Err(error) => {
+            findings.push(warning(
+                "tool_unreadable",
+                format!("{shown} could not be read: {error}"),
+            ));
+            return tool;
+        }
+    };
+    tool.present = true;
+    if !meta.is_file() {
+        findings.push(warning(
+            "tool_not_a_file",
+            format!("{shown} is not a regular file. {REINSTALL}"),
+        ));
+        return tool;
+    }
+    tool.executable = has_execute_bit(&meta);
+    if !tool.executable {
+        findings.push(warning(
+            "tool_not_executable",
+            format!("{shown} is not executable. {REINSTALL}"),
+        ));
+    }
+    let Some(app_copy) = reference.map(|dir| dir.join(name)) else {
+        return tool;
+    };
+    if !fs::metadata(&app_copy).is_ok_and(|meta| meta.is_file()) {
+        findings.push(info(
+            "app_copy_missing",
+            format!(
+                "{} is missing, so {name} was not compared with the app.",
+                app_copy.display()
+            ),
+        ));
+        return tool;
+    }
+    match same_bytes(&path, &app_copy) {
+        Ok(same) => {
+            tool.matches_app = Some(same);
+            if !same {
+                findings.push(warning(
+                    "tool_differs_from_app",
+                    format!("{shown} differs from {}. {REINSTALL}", app_copy.display()),
+                ));
+            }
+        }
+        Err(error) => findings.push(warning(
+            "tool_unreadable",
+            format!(
+                "{shown} could not be compared with {}: {error}",
+                app_copy.display()
+            ),
+        )),
+    }
+    tool
+}
+
+fn check_path(value: &OsStr, source: &str, bin: &Path, findings: &mut Vec<Finding>) -> PathHealth {
+    // A shell searches an empty PATH entry as the current directory.
+    let dirs: Vec<PathBuf> = std::env::split_paths(value)
+        .map(|dir| {
+            if dir.as_os_str().is_empty() {
+                PathBuf::from(".")
+            } else {
+                dir
+            }
+        })
+        .collect();
+    let installed = bin.join("kan");
+    let health = PathHealth {
+        source: source.to_owned(),
+        bin_on_path: dirs.iter().any(|dir| same_file(dir, bin)),
+        kan: dirs
+            .iter()
+            .map(|dir| dir.join("kan"))
+            .find(|candidate| fs::metadata(candidate).is_ok_and(|meta| is_program(&meta))),
+    };
+    match &health.kan {
+        None => findings.push(warning(
+            "kan_not_on_path",
+            format!(
+                "No kan is on PATH for {source}, so agents there cannot run it. Add {} to PATH.",
+                bin.display()
+            ),
+        )),
+        Some(kan) if same_file(kan, &installed) => {}
+        Some(kan) if health.bin_on_path => findings.push(info(
+            "other_kan_first",
+            format!(
+                "{} comes before {} on PATH for {source}.",
+                kan.display(),
+                installed.display()
+            ),
+        )),
+        Some(kan) => findings.push(warning(
+            "bin_not_on_path",
+            format!(
+                "{} is not on PATH for {source}, so kan there runs {}.",
+                bin.display(),
+                kan.display()
+            ),
+        )),
+    }
+    health
+}
+
+fn same_bytes(a: &Path, b: &Path) -> io::Result<bool> {
+    let (mut a, mut b) = (File::open(a)?, File::open(b)?);
+    if a.metadata()?.len() != b.metadata()?.len() {
+        return Ok(false);
+    }
+    let (mut left, mut right) = (vec![0; 64 * 1024], vec![0; 64 * 1024]);
+    loop {
+        let read = fill(&mut a, &mut left)?;
+        let other = fill(&mut b, &mut right)?;
+        if left[..read] != right[..other] {
+            return Ok(false);
+        }
+        if read == 0 {
+            return Ok(true);
+        }
     }
 }
 
-fn tool_findings(tool: &ToolHealth, reference: Option<&Path>, findings: &mut Vec<Finding>) {
-    let path = tool.path.display();
-    if !tool.present {
-        findings.push(warning(
-            "tool_missing",
-            format!("{path} is missing. {REINSTALL}"),
-        ));
-    } else if !tool.executable {
-        findings.push(warning(
-            "tool_not_executable",
-            format!("{path} is not executable. {REINSTALL}"),
-        ));
-    } else if tool.matches_app == Some(false) {
-        let app = reference.map(Path::display);
-        findings.push(warning(
-            "tool_differs_from_app",
-            format!(
-                "{path} differs from the copy in {}. {REINSTALL}",
-                app.map(|dir| dir.to_string()).unwrap_or_default()
-            ),
-        ));
+fn fill(file: &mut File, buffer: &mut [u8]) -> io::Result<usize> {
+    let mut filled = 0;
+    while filled < buffer.len() {
+        match file.read(&mut buffer[filled..])? {
+            0 => break,
+            read => filled += read,
+        }
+    }
+    Ok(filled)
+}
+
+fn lines(count: u64) -> String {
+    if count == 1 {
+        "1 line".into()
+    } else {
+        format!("{count} lines")
     }
 }
 
@@ -356,22 +509,28 @@ fn agent_name(agent: Agent) -> &'static str {
     }
 }
 
-fn same_dir(a: &Path, b: &Path) -> bool {
+fn same_file(a: &Path, b: &Path) -> bool {
     a == b
         || fs::canonicalize(a)
             .ok()
             .is_some_and(|a| Some(a) == fs::canonicalize(b).ok())
 }
 
+fn is_program(meta: &fs::Metadata) -> bool {
+    meta.is_file() && has_execute_bit(meta)
+}
+
+/// Any execute bit counts: std cannot ask whether this process may execute a file without
+/// running it, and `install_tools` always writes mode 755.
 #[cfg(unix)]
-fn is_executable(path: &Path) -> bool {
+fn has_execute_bit(meta: &fs::Metadata) -> bool {
     use std::os::unix::fs::PermissionsExt;
-    fs::metadata(path).is_ok_and(|meta| meta.is_file() && meta.permissions().mode() & 0o111 != 0)
+    meta.permissions().mode() & 0o111 != 0
 }
 
 #[cfg(not(unix))]
-fn is_executable(path: &Path) -> bool {
-    path.is_file()
+fn has_execute_bit(_meta: &fs::Metadata) -> bool {
+    true
 }
 
 fn info(code: &'static str, message: String) -> Finding {

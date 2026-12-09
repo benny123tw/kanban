@@ -263,4 +263,121 @@ fn path_reports_whether_the_tools_directory_is_reachable() {
         .unwrap();
     assert_eq!(finding.level, Level::Warning);
     assert!(finding.message.contains("this shell"));
+    assert!(finding
+        .message
+        .contains(&other.join("kan").display().to_string()));
+}
+
+#[test]
+fn a_data_path_that_is_a_file_is_a_problem_not_a_new_mac() {
+    let fixture = Fixture::new();
+    fixture.connect(Agent::Claude);
+    fs::write(&fixture.data, "not a directory").unwrap();
+    fixture.install_tools(b"hook");
+
+    let report = fixture.report(true, None);
+
+    assert!(!report.data_dir_exists);
+    assert_eq!(
+        codes(&report),
+        [
+            (Level::Warning, "data_dir_not_directory"),
+            (Level::Info, "agent_not_set_up"),
+        ]
+    );
+}
+
+#[test]
+fn an_unreadable_event_file_keeps_what_the_other_file_shows() {
+    let fixture = Fixture::new();
+    fixture.connect(Agent::Claude);
+    fixture.connect(Agent::Codex);
+    fixture.logs(
+        "{\"ts_ms\":5,\"agent\":\"claude-code\",\"session_id\":\"a\",\"event\":\"Stop\"}\n",
+        "",
+    );
+    fs::create_dir(fixture.data.join(paths::EVENTS_ROTATED_FILE)).unwrap();
+    fixture.install_tools(b"hook");
+
+    let report = fixture.report(true, None);
+
+    assert_eq!(report.agents[0].last_event_ms, Some(5));
+    assert_eq!(report.log_files[1].bytes, None);
+    assert_eq!(
+        codes(&report),
+        [
+            (Level::Warning, "event_log_unreadable"),
+            (Level::Info, "codex_trust_unknown"),
+        ]
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn a_fifo_in_place_of_a_log_or_tool_does_not_block_the_report() {
+    let fixture = Fixture::new();
+    fixture.logs("", "");
+    fixture.install_tools(b"hook");
+    for path in [
+        fixture.data.join(paths::EVENTS_FILE),
+        fixture.bin().join("kan"),
+    ] {
+        fs::remove_file(&path).unwrap();
+        let made = std::process::Command::new("mkfifo")
+            .arg(&path)
+            .status()
+            .unwrap();
+        assert!(made.success());
+    }
+
+    let report = fixture.report(true, None);
+
+    let found = codes(&report);
+    assert!(found.contains(&(Level::Warning, "event_log_unreadable")));
+    assert!(found.contains(&(Level::Warning, "tool_not_a_file")));
+}
+
+#[test]
+fn a_missing_app_copy_is_not_reported_as_a_difference() {
+    let fixture = Fixture::new();
+    fixture.install_tools(b"hook");
+    fs::remove_file(fixture.app_tools.join("kanban-hook")).unwrap();
+
+    let report = fixture.report(true, None);
+
+    assert_eq!(report.tools[0].matches_app, Some(true));
+    assert_eq!(report.tools[1].matches_app, None);
+    assert!(codes(&report).contains(&(Level::Info, "app_copy_missing")));
+    assert_eq!(report.warnings(), 0);
+}
+
+#[cfg(unix)]
+#[test]
+fn a_symlink_to_the_tools_directory_counts_as_the_installed_kan() {
+    let fixture = Fixture::new();
+    fixture.install_tools(b"hook");
+    let link = fixture.home.home.join("linked-bin");
+    std::os::unix::fs::symlink(fixture.bin(), &link).unwrap();
+
+    let value = path_of(&[&link]);
+    let report = fixture.report(true, Some(&value));
+
+    assert!(report.path.as_ref().unwrap().bin_on_path);
+    assert_eq!(report.warnings(), 0);
+    assert!(!codes(&report).contains(&(Level::Info, "other_kan_first")));
+}
+
+#[test]
+fn no_kan_on_path_says_agents_cannot_run_it() {
+    let fixture = Fixture::new();
+    fixture.install_tools(b"hook");
+    let empty = fixture.home.home.join("empty");
+    fs::create_dir_all(&empty).unwrap();
+
+    let value = path_of(&[&empty]);
+    let report = fixture.report(true, Some(&value));
+
+    assert_eq!(report.path.as_ref().unwrap().kan, None);
+    assert_eq!(report.warnings(), 1);
+    assert_eq!(codes(&report)[0], (Level::Warning, "kan_not_on_path"));
 }

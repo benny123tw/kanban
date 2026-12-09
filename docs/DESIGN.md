@@ -576,18 +576,20 @@ The UniFFI adapter maps the same core snapshot that `kan list --json` uses into 
 
 | Check | How | Finding |
 |---|---|---|
-| Data directory and log sizes | `events.jsonl`, `events.1.jsonl`, `tasks.jsonl` sizes | A missing directory is a note: it appears with the first event |
-| Bad lines | The same parsers the board uses | Any bad line is a warning. An older `kan` counts newer task ops as bad lines (§7.5, version skew) |
-| Hooks per agent | `hooks::status`, the same check as `kan hooks status` | Not installed, partial, or an unreadable config is a warning. A missing config directory is a note |
-| Last event per agent | Newest `ts_ms` per agent in the event log | Never a warning: a quiet log only means no agent ran. A connected agent with no events is a note |
+| Data directory and log sizes | `events.jsonl`, `events.1.jsonl`, `tasks.jsonl` sizes | A missing directory is a note: it appears with the first event. A path that is not a directory, or cannot be read, is a warning |
+| Bad lines | The same parsers the board uses, each file on its own. A log that is not a regular file is not opened | Any bad or unreadable log is a warning. A torn write or a task op from a newer `kan` makes a bad line (§7.5, version skew) |
+| Hooks per agent | `hooks::status`, the same check as `kan hooks status` | Not installed, needing repair, or an unreadable config is a warning. A missing config directory is a note |
+| Last event per agent | Newest `ts_ms` per agent in the event log, with the board's agent aliases | Never a warning: a quiet log only means no agent ran. A connected agent with no events is a note, unless a log could not be read |
 | Codex trust | Not checked | Always a note when Codex is connected. Configured hooks are not proof that Codex trusts them, and the Codex desktop app does not run them (M3 PR 0) |
-| Installed tools | `~/.kanban/bin/kan` and `kanban-hook`: present, executable, and byte-equal to the app's bundled copies | Missing, not executable, or different from the app is a warning that points to Kanban › Set Up Agents… ([D11](m3-plan.md#decisions-for-benny)) |
-| PATH | One `PATH` value and who it belongs to | `~/.kanban/bin` missing is a warning. Another `kan` earlier on PATH is a note |
+| Installed tools | `~/.kanban/bin/kan` and `kanban-hook`: present, a regular file, an execute bit, and byte-equal to the app's bundled copies | Missing, not a file, not executable, or different from the app is a warning that points to Kanban › Set Up Agents… ([D11](m3-plan.md#decisions-for-benny)). A missing app copy is a note, not a difference |
+| PATH | One `PATH` value and who it belongs to. An empty entry is the current directory, and paths compare after resolving symlinks | No `kan` on PATH, or a `kan` other than the installed one without `~/.kanban/bin`, is a warning. Another `kan` ahead of `~/.kanban/bin` is a note |
 
 - 💡 **Bytes, not versions.** Every crate shares the workspace version, so two builds of `kan` print the same `--version`. Comparing the installed file with the app's copy catches every difference. The report never runs `kanban-hook`, because the shim reads stdin as a hook event.
-- 💡 **Which app.** `kan doctor` compares with the app given by `--app`, else the app it runs from, else `Kanban.app` in `/Applications` or `~/Applications`. With none found, it says so in a note.
+- 💡 **Which app.** `kan doctor` compares with the app given by `--app`, else the app it runs from, else `Kanban.app` in `/Applications` or `~/Applications`. Each must be a `.app` with `Contents/Info.plist` and `Contents/Helpers/kan`. With none found, it says so in a note.
+- 💡 **Execute bit only.** Any execute bit counts, because std cannot ask whether this process may run a file without running it. `install_tools` always writes mode 755.
 - 💡 **Whose PATH.** `kan doctor` reports the shell it runs in. The app starts from launchd with a different environment, so it reports its own PATH and checks the login shell separately.
-- Nothing here runs in the hook's path. The report reads the whole event log, which is fine for a command a person runs.
+- Nothing here runs in the hook's path. The report reads the whole event log, as the board already does; rotation (M3 PR 10) bounds it. Tools are compared in 64 KiB chunks.
+- `--json` fails with the usual `{ok: false, error}` when a path is not UTF-8, instead of printing a partial report.
 
 ---
 
