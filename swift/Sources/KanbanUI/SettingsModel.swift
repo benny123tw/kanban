@@ -37,7 +37,6 @@ public final class SettingsModel {
 
   public var offersReplace: Bool {
     tools?.needsReplace == true
-      || report?.tools.contains { !$0.present || !$0.executable || $0.matchesApp == false } == true
   }
 
   /// Reads the report and the notification setting; it never asks for notification permission.
@@ -65,7 +64,7 @@ public final class SettingsModel {
     guard !replacing else { return }
     replacing = true
     replaceErrors = []
-    let results = await service.installTools()
+    let results = await service.installTools(replace: true)
     replaceErrors = results.compactMap { tool in
       if case .failed(let message) = tool.state { "\(tool.name): \(message)" } else { nil }
     }

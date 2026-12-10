@@ -91,6 +91,8 @@ pub enum ToolInstallState {
     Installed,
     Same,
     MissingSource,
+    /// The guide's Install found a tool already there and changed nothing.
+    Kept,
 }
 
 impl From<tools::ToolInstallState> for ToolInstallState {
@@ -99,6 +101,7 @@ impl From<tools::ToolInstallState> for ToolInstallState {
             tools::ToolInstallState::Installed => Self::Installed,
             tools::ToolInstallState::Same => Self::Same,
             tools::ToolInstallState::MissingSource => Self::MissingSource,
+            tools::ToolInstallState::Kept => Self::Kept,
         }
     }
 }
@@ -288,17 +291,24 @@ pub fn update_tools_at_launch(
     })
 }
 
-/// Installs the app's copies and records the pair; the guide's Install and Settings' Replace Tools.
+/// Installs the app's copies and records the pair. The guide's Install passes `replace: false`, so it changes
+/// nothing once a tool is there; Settings' and the guide's Replace Tools pass `true`.
 #[uniffi::export]
 pub fn install_tools(
     source_dir: String,
     home: String,
     bundle: Option<BundleVersion>,
+    replace: bool,
 ) -> Result<Vec<ToolInstallResult>, BoardError> {
     let source_dir = absolute_path(&source_dir, "source directory")?;
     let home = absolute_path(&home, "home")?;
+    let mode = if replace {
+        tools::InstallMode::Replace
+    } else {
+        tools::InstallMode::IfMissing
+    };
     Ok(
-        tools::install_tools(source_dir, home, bundle.map(Into::into).as_ref())
+        tools::install_tools(source_dir, home, bundle.map(Into::into).as_ref(), mode)
             .into_iter()
             .map(|result| ToolInstallResult {
                 file_path: result.file_path.to_string_lossy().into_owned(),

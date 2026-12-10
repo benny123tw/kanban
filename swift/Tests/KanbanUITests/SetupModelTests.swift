@@ -41,8 +41,11 @@ final class FakeSetupService: SetupService {
   var summary = ToolsSummary(line: "Kanban 0.1.0 (build 1), installed by Kanban.", needsReplace: false)
   func toolsSummary() async -> ToolsSummary { summary }
 
-  func installTools() async -> [ToolStatus] {
+  private(set) var replaceRequests: [Bool] = []
+
+  func installTools(replace: Bool) async -> [ToolStatus] {
     toolInstalls += 1
+    replaceRequests.append(replace)
     tools = nextToolStatuses ?? tools.map { ToolStatus(name: $0.name, state: .installed) }
     return tools
   }
@@ -245,6 +248,7 @@ struct SetupModelTests {
 
     await model.primary()
     #expect(service.toolInstalls == 1)
+    #expect(service.replaceRequests == [true])
     #expect(!model.toolsNeedReplace)
     #expect(model.primaryTitle == "Continue")
   }

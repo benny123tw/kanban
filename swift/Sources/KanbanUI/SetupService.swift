@@ -111,8 +111,8 @@ public enum HealthCheck: Equatable, Sendable {
 public protocol SetupService: Sendable {
   func toolStatus() async -> [ToolStatus]
   func toolsSummary() async -> ToolsSummary
-  /// Installs or replaces both tools with the app's copies and records the pair.
-  func installTools() async -> [ToolStatus]
+  /// Installs both tools and records the pair. Without `replace` it changes nothing once a tool is there.
+  func installTools(replace: Bool) async -> [ToolStatus]
   func loginShell() async -> LoginShell
   func checkPath() async -> PathCheck
   func agentStatus() async -> [AgentSetup]

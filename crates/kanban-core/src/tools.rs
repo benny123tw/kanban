@@ -3,9 +3,14 @@
 //! Every install records the pair it wrote in `.kanban-tools.json`. At launch the app replaces the pair on its own
 //! only when both files are still the recorded ones and the app is newer; anything else waits for the user to choose
 //! Replace Tools. `kanban-hook` is never run to learn its version: it would treat its input as a hook event.
+//!
+//! A replacement is a small transaction. It writes a journal, stages the new files, keeps a copy of each file it
+//! replaces, renames the staged files into place, writes the record, then removes the journal and the copies. The
+//! next install or launch reads a leftover journal and finishes the transaction, or rolls it back, but only when
+//! every tool is still in one of the two states the journal names.
 
 use std::collections::BTreeMap;
-use std::fs::{self, OpenOptions, Permissions};
+use std::fs::{self, File, OpenOptions, Permissions};
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 
@@ -17,7 +22,6 @@ use sha2::{Digest, Sha256};
 
 use crate::error::BoardError;
 use crate::hooks::sidecar;
-use crate::lock::FileLock;
 
 pub const TOOL_NAMES: [&str; 2] = ["kan", "kanban-hook"];
 pub const BIN_DIR: &str = ".kanban/bin";
@@ -25,6 +29,7 @@ pub const RECORD_FILE: &str = ".kanban-tools.json";
 pub const RECOVERY_FILE: &str = ".kanban-tools.recovery.json";
 const LOCK_FILE: &str = ".kanban-tools.lock";
 const STAGED_SUFFIX: &str = ".kanban-tmp";
+const PREVIOUS_SUFFIX: &str = ".kanban-previous";
 #[cfg(unix)]
 const TOOL_MODE: u32 = 0o755;
 
@@ -72,19 +77,22 @@ impl ToolRecord {
     }
 }
 
-/// Written before a replacement renames anything, and removed once the record is written.
+/// The journal of a replacement, written before anything is renamed.
 #[derive(Debug, Serialize, Deserialize)]
-struct Recovery {
+struct Journal {
+    /// The record to write once both tools are in place, when the app knows its version.
+    target: Option<BundleVersion>,
+    updated_from: Option<BundleVersion>,
     /// What each tool becomes.
     sha256: BTreeMap<String, String>,
-    /// What each tool was, or `None` when it was missing.
+    /// What each replaced tool was, or `None` when it was missing. Tools already in place are not listed.
     previous: BTreeMap<String, Option<String>>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ToolsState {
-    /// Both tools match the app's copies byte for byte.
+    /// Both tools are regular files that match the app's copies byte for byte.
     Current,
     /// `~/.kanban/bin` holds neither tool: the setup guide installs them.
     Missing,
@@ -94,7 +102,7 @@ pub enum ToolsState {
     NotRecorded,
     /// A tool differs from the record: edited, from another build, or missing.
     Changed,
-    /// A tool is a link or not a regular file.
+    /// A tool, `~/.kanban`, or `~/.kanban/bin` is a link, or a tool is not a regular file.
     NotAFile,
     /// The recorded pair, and the app is not newer.
     NotNewer,
@@ -107,7 +115,7 @@ impl ToolsState {
     pub fn needs_replace(self) -> bool {
         matches!(
             self,
-            Self::NotRecorded | Self::Changed | Self::NotAFile | Self::NotNewer
+            Self::Upgradable | Self::NotRecorded | Self::Changed | Self::NotAFile | Self::NotNewer
         )
     }
 }
@@ -133,6 +141,8 @@ pub enum ToolInstallState {
     Installed,
     Same,
     MissingSource,
+    /// An install that expected an empty folder found a tool there and changed nothing.
+    Kept,
 }
 
 #[derive(Debug, Serialize)]
@@ -142,14 +152,23 @@ pub struct ToolInstallResult {
     pub error: Option<String>,
 }
 
+/// What an install may do to tools that are already there.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum InstallMode {
+    /// The guide's Install: only into a folder that holds neither tool.
+    IfMissing,
+    /// Replace Tools: overwrite whatever is there.
+    Replace,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Recovered {
-    /// An interrupted replacement from this app was finished.
+    /// An interrupted replacement was finished from its staged files or this app's copies.
     Finished,
-    /// An interrupted replacement had renamed nothing, so its staged files were removed.
+    /// An interrupted replacement was undone from the copies it kept.
     RolledBack,
-    /// An interrupted replacement left a pair this app cannot finish; it waits for Replace Tools.
+    /// A tool changed since the interruption, so the files were left for Replace Tools.
     Abandoned,
 }
 
@@ -172,34 +191,32 @@ pub fn assess(
     bundle: Option<&BundleVersion>,
 ) -> Result<ToolsAssessment, BoardError> {
     let bin = bin_dir(home);
+    let linked_folder = linked_folder(home)?;
     let mut files = Vec::new();
-    let mut installed = BTreeMap::new();
+    let mut hashes = BTreeMap::new();
     let mut missing_source = false;
-    let mut not_a_file = false;
+    let mut not_a_file = linked_folder;
     for name in TOOL_NAMES {
         let source = read_tool(&source_dir.join(name))?;
         missing_source |= source.is_none();
         let path = bin.join(name);
-        let present = match fs::symlink_metadata(&path) {
-            Ok(metadata) => {
-                not_a_file |= !metadata.is_file();
-                true
-            }
-            Err(error) if error.kind() == io::ErrorKind::NotFound => false,
-            Err(error) => return Err(BoardError::io(&path, error)),
-        };
-        let contents = if present { read_tool(&path)? } else { None };
-        let matches_app =
-            matches!((&source, &contents), (Some(app), Some(tool)) if tool.same_as(app));
-        installed.insert(name, contents.map(|tool| sha256_hex(&tool.bytes)));
+        let installed = read_installed(&path)?;
+        not_a_file |= installed.as_ref().is_some_and(|tool| !tool.regular);
+        let matches_app = !linked_folder
+            && matches!((&source, &installed), (Some(app), Some(tool)) if tool.same_as(app));
+        hashes.insert(name, installed.as_ref().and_then(Installed::hash));
         files.push(ToolFile {
             name,
             path,
-            present,
+            present: installed.is_some(),
             matches_app,
         });
     }
-    let record = read_json::<ToolRecord>(&bin.join(RECORD_FILE))?;
+    let record = if linked_folder {
+        None
+    } else {
+        read_json::<ToolRecord>(&bin.join(RECORD_FILE))?
+    };
     let state = if missing_source {
         ToolsState::NoSource
     } else if files.iter().all(|file| file.matches_app) {
@@ -211,7 +228,7 @@ pub fn assess(
     } else {
         match &record {
             None => ToolsState::NotRecorded,
-            Some(record) if !matches_record(record, &installed) => ToolsState::Changed,
+            Some(record) if !matches_record(record, &hashes) => ToolsState::Changed,
             Some(record) if bundle.is_some_and(|bundle| bundle.is_newer_than(&record.bundle())) => {
                 ToolsState::Upgradable
             }
@@ -225,19 +242,33 @@ pub fn assess(
     })
 }
 
-fn matches_record(record: &ToolRecord, installed: &BTreeMap<&str, Option<String>>) -> bool {
-    TOOL_NAMES.iter().all(|name| {
-        installed[name].is_some() && record.sha256.get(*name) == installed[name].as_ref()
-    })
+fn matches_record(record: &ToolRecord, hashes: &BTreeMap<&str, Option<String>>) -> bool {
+    TOOL_NAMES
+        .iter()
+        .all(|name| hashes[name].is_some() && record.sha256.get(*name) == hashes[name].as_ref())
 }
 
-/// Installs the app's copies, as the guide's Install and Settings' Replace Tools do, and records the pair.
+/// `~/.kanban` or `~/.kanban/bin` is a link, so writes would land somewhere Kanban does not own.
+fn linked_folder(home: &Path) -> Result<bool, BoardError> {
+    for path in [home.join(".kanban"), bin_dir(home)] {
+        match fs::symlink_metadata(&path) {
+            Ok(metadata) if metadata.file_type().is_symlink() => return Ok(true),
+            Ok(_) => {}
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+            Err(error) => return Err(BoardError::io(path, error)),
+        }
+    }
+    Ok(false)
+}
+
+/// Installs the app's copies and records the pair: the guide's Install and Settings' Replace Tools.
 pub fn install_tools(
     source_dir: &Path,
     home: &Path,
     bundle: Option<&BundleVersion>,
+    mode: InstallMode,
 ) -> Vec<ToolInstallResult> {
-    install_with(source_dir, home, bundle, &mut |from, to| {
+    install_with(source_dir, home, bundle, mode, &mut |from, to| {
         fs::rename(from, to)
     })
 }
@@ -247,23 +278,29 @@ pub fn install_with(
     source_dir: &Path,
     home: &Path,
     bundle: Option<&BundleVersion>,
+    mode: InstallMode,
     rename: &mut dyn FnMut(&Path, &Path) -> io::Result<()>,
 ) -> Vec<ToolInstallResult> {
     let bin = bin_dir(home);
-    let locked = fs::create_dir_all(&bin)
+    let result = fs::create_dir_all(&bin)
         .map_err(|error| BoardError::io(&bin, error))
-        .and_then(|()| FileLock::acquire(&bin.join(LOCK_FILE)));
-    match locked {
-        Ok(_lock) => install_locked(source_dir, &bin, bundle, None, rename),
-        Err(error) => TOOL_NAMES
-            .iter()
-            .map(|name| ToolInstallResult {
-                file_path: bin.join(name),
-                state: None,
-                error: Some(error.to_string()),
-            })
-            .collect(),
-    }
+        .and_then(|()| ToolsLock::acquire(&bin))
+        .and_then(|_lock| {
+            recover(source_dir, &bin, rename)?;
+            Ok(install_locked(source_dir, &bin, bundle, None, mode, rename))
+        });
+    result.unwrap_or_else(|error| failed_results(&bin, &error))
+}
+
+fn failed_results(bin: &Path, error: &BoardError) -> Vec<ToolInstallResult> {
+    TOOL_NAMES
+        .iter()
+        .map(|name| ToolInstallResult {
+            file_path: bin.join(name),
+            state: None,
+            error: Some(error.to_string()),
+        })
+        .collect()
 }
 
 /// Run at launch: finishes or undoes an interrupted replacement, then replaces the recorded pair if the app is newer.
@@ -285,94 +322,43 @@ pub fn update_at_launch_with(
     rename: &mut dyn FnMut(&Path, &Path) -> io::Result<()>,
 ) -> Result<LaunchUpdate, BoardError> {
     let bin = bin_dir(home);
-    if !bin.is_dir() {
+    if linked_folder(home)? || !bin.is_dir() {
         return Ok(LaunchUpdate {
             recovered: None,
             updated: false,
             assessment: assess(source_dir, home, bundle)?,
         });
     }
-    let _lock = FileLock::acquire(&bin.join(LOCK_FILE))?;
-    let recovered = recover(source_dir, &bin, bundle, rename)?;
+    let _lock = ToolsLock::acquire(&bin)?;
+    let recovered = recover(source_dir, &bin, rename)?;
     let before = assess(source_dir, home, bundle)?;
-    let mut updated = false;
-    if before.state == ToolsState::Upgradable {
-        let from = before.record.as_ref().map(ToolRecord::bundle);
-        let results = install_locked(source_dir, &bin, bundle, from, rename);
-        if let Some(error) = results.iter().find_map(|result| result.error.clone()) {
-            return Err(BoardError::Unavailable(error));
-        }
-        updated = true;
+    if before.state != ToolsState::Upgradable {
+        return Ok(LaunchUpdate {
+            recovered,
+            updated: false,
+            assessment: before,
+        });
+    }
+    let from = before.record.as_ref().map(ToolRecord::bundle);
+    let results = install_locked(source_dir, &bin, bundle, from, InstallMode::Replace, rename);
+    if let Some(error) = results.iter().find_map(|result| result.error.clone()) {
+        return Err(BoardError::Unavailable(error));
     }
     Ok(LaunchUpdate {
         recovered,
-        updated,
-        assessment: if updated {
-            assess(source_dir, home, bundle)?
-        } else {
-            before
-        },
+        updated: true,
+        assessment: assess(source_dir, home, bundle)?,
     })
 }
 
-fn recover(
-    source_dir: &Path,
-    bin: &Path,
-    bundle: Option<&BundleVersion>,
-    rename: &mut dyn FnMut(&Path, &Path) -> io::Result<()>,
-) -> Result<Option<Recovered>, BoardError> {
-    let recovery_path = bin.join(RECOVERY_FILE);
-    if fs::symlink_metadata(&recovery_path).is_err() {
-        return Ok(None);
-    }
-    let recovery = read_json::<Recovery>(&recovery_path)?;
-    let mut app = BTreeMap::new();
-    let mut installed = BTreeMap::new();
-    for name in TOOL_NAMES {
-        app.insert(
-            name.to_string(),
-            read_tool(&source_dir.join(name))?.map(|tool| sha256_hex(&tool.bytes)),
-        );
-        installed.insert(
-            name.to_string(),
-            read_tool(&bin.join(name))?.map(|tool| sha256_hex(&tool.bytes)),
-        );
-    }
-    let outcome = match recovery {
-        Some(recovery)
-            if TOOL_NAMES
-                .iter()
-                .all(|name| app[*name].as_ref() == recovery.sha256.get(*name)) =>
-        {
-            let updated_from = read_json::<ToolRecord>(&bin.join(RECORD_FILE))?
-                .filter(|record| matches_previous(record, &recovery))
-                .map(|record| record.bundle());
-            let results = install_locked(source_dir, bin, bundle, updated_from, rename);
-            if let Some(error) = results.iter().find_map(|result| result.error.clone()) {
-                return Err(BoardError::Unavailable(error));
-            }
-            return Ok(Some(Recovered::Finished));
-        }
-        Some(recovery) if recovery.previous == installed => Recovered::RolledBack,
-        _ => Recovered::Abandoned,
-    };
-    remove_staged(bin)?;
-    remove_if_present(&recovery_path)?;
-    Ok(Some(outcome))
-}
-
-fn matches_previous(record: &ToolRecord, recovery: &Recovery) -> bool {
-    TOOL_NAMES.iter().all(|name| {
-        recovery.previous.get(*name).and_then(Option::as_ref) == record.sha256.get(*name)
-    })
-}
-
-/// Stages every tool that differs, renames them in order, then writes the record. The caller holds the lock.
+/// Stages both tools, keeps a copy of each one it replaces, renames them into place, then writes the record.
+/// The caller holds the lock and has run `recover`.
 fn install_locked(
     source_dir: &Path,
     bin: &Path,
     bundle: Option<&BundleVersion>,
     updated_from: Option<BundleVersion>,
+    mode: InstallMode,
     rename: &mut dyn FnMut(&Path, &Path) -> io::Result<()>,
 ) -> Vec<ToolInstallResult> {
     let mut results: Vec<ToolInstallResult> = TOOL_NAMES
@@ -383,129 +369,297 @@ fn install_locked(
             error: None,
         })
         .collect();
-    let fail_all = |results: &mut Vec<ToolInstallResult>, error: BoardError| {
-        for result in results.iter_mut().filter(|result| result.state.is_none()) {
-            result.error = Some(error.to_string());
-        }
-    };
 
     let mut sources = Vec::new();
+    let mut installed = Vec::new();
     for (index, name) in TOOL_NAMES.iter().enumerate() {
-        match read_tool(&source_dir.join(name)) {
-            Ok(source) => {
-                if source.is_none() {
-                    results[index].state = Some(ToolInstallState::MissingSource);
-                }
+        let source = read_tool(&source_dir.join(name));
+        let existing = read_installed(&results[index].file_path);
+        match (source, existing) {
+            (Ok(source), Ok(existing)) => {
                 sources.push(source);
+                installed.push(existing);
             }
-            Err(error) => {
-                results[index].error = Some(error.to_string());
-                sources.push(None);
-            }
+            (Err(error), _) | (_, Err(error)) => return failed_results(bin, &error),
         }
     }
-    let mut previous = BTreeMap::new();
-    let mut pending = Vec::new();
-    for (index, name) in TOOL_NAMES.iter().enumerate() {
-        let Some(source) = &sources[index] else {
-            continue;
-        };
-        if results[index].error.is_some() {
-            continue;
-        }
-        match read_tool(&results[index].file_path) {
-            Ok(Some(existing)) if existing.same_as(source) => {
-                results[index].state = Some(ToolInstallState::Same);
+    // A pair is replaced together or not at all, so one missing app copy stops both.
+    if let Some(missing) = TOOL_NAMES
+        .iter()
+        .zip(&sources)
+        .find_map(|(name, source)| source.is_none().then_some(*name))
+    {
+        for (index, source) in sources.iter().enumerate() {
+            if source.is_none() {
+                results[index].state = Some(ToolInstallState::MissingSource);
+            } else {
+                results[index].error = Some(format!(
+                    "Not changed, because this app has no copy of {missing}"
+                ));
             }
-            Ok(existing) => {
-                previous.insert(
-                    name.to_string(),
-                    existing.map(|tool| sha256_hex(&tool.bytes)),
-                );
-                pending.push(index);
-            }
-            Err(error) => results[index].error = Some(error.to_string()),
         }
+        return results;
     }
-
-    if !pending.is_empty() {
-        let recovery = Recovery {
-            sha256: TOOL_NAMES
-                .iter()
-                .zip(&sources)
-                .filter_map(|(name, source)| {
-                    source
-                        .as_ref()
-                        .map(|tool| (name.to_string(), sha256_hex(&tool.bytes)))
-                })
-                .collect(),
-            previous,
-        };
-        let staged = remove_staged(bin)
-            .and_then(|()| write_json(&bin.join(RECOVERY_FILE), &recovery))
-            .and_then(|()| {
-                pending
-                    .iter()
-                    .map(|&index| {
-                        let destination = &results[index].file_path;
-                        stage(destination, sources[index].as_ref().unwrap())
-                            .map(|staged| (index, staged))
-                    })
-                    .collect::<Result<Vec<_>, _>>()
-            });
-        let staged = match staged {
-            Ok(staged) => staged,
-            Err(error) => {
-                let _ = remove_staged(bin);
-                fail_all(&mut results, error);
-                return results;
-            }
-        };
-        for (index, staged) in staged {
-            let destination = results[index].file_path.clone();
-            if let Err(error) = rename(&staged, &destination) {
-                fail_all(&mut results, BoardError::io(&destination, error));
-                return results;
-            }
-            results[index].state = Some(ToolInstallState::Installed);
+    let sources: Vec<Tool> = sources.into_iter().map(Option::unwrap).collect();
+    if mode == InstallMode::IfMissing && installed.iter().any(Option::is_some) {
+        for result in &mut results {
+            result.state = Some(ToolInstallState::Kept);
         }
+        return results;
     }
 
-    let complete = results.iter().all(|result| {
-        matches!(
-            result.state,
-            Some(ToolInstallState::Installed | ToolInstallState::Same)
-        )
-    });
-    if let (true, Some(bundle)) = (complete, bundle) {
-        let record = ToolRecord {
-            version: bundle.version.clone(),
-            build: bundle.build,
-            sha256: TOOL_NAMES
-                .iter()
-                .zip(&sources)
-                .map(|(name, source)| {
-                    (
-                        name.to_string(),
-                        sha256_hex(&source.as_ref().unwrap().bytes),
-                    )
-                })
-                .collect(),
-            updated_from,
-        };
-        if let Err(error) = write_json(&bin.join(RECORD_FILE), &record) {
-            for result in &mut results {
+    let pending: Vec<usize> = (0..TOOL_NAMES.len())
+        .filter(|&index| {
+            !installed[index]
+                .as_ref()
+                .is_some_and(|tool| tool.same_as(&sources[index]))
+        })
+        .collect();
+    let journal = Journal {
+        target: bundle.cloned(),
+        updated_from,
+        sha256: TOOL_NAMES
+            .iter()
+            .zip(&sources)
+            .map(|(name, source)| (name.to_string(), sha256_hex(&source.bytes)))
+            .collect(),
+        previous: pending
+            .iter()
+            .map(|&index| {
+                (
+                    TOOL_NAMES[index].to_string(),
+                    installed[index].as_ref().and_then(Installed::hash),
+                )
+            })
+            .collect(),
+    };
+    let journal_path = bin.join(RECOVERY_FILE);
+    let prepared = remove_leftovers(bin)
+        .and_then(|()| write_json(&journal_path, &journal))
+        .and_then(|()| {
+            pending.iter().try_for_each(|&index| {
+                let destination = &results[index].file_path;
+                stage(destination, &sources[index])?;
+                keep_previous(destination)
+            })
+        });
+    if let Err(error) = prepared {
+        let _ = remove_leftovers(bin);
+        let _ = remove_if_present(&journal_path);
+        return failed_results(bin, &error);
+    }
+    for (index, result) in results.iter_mut().enumerate() {
+        if !pending.contains(&index) {
+            result.state = Some(ToolInstallState::Same);
+        }
+    }
+    for &index in &pending {
+        let destination = results[index].file_path.clone();
+        if let Err(error) = rename(&sidecar(&destination, STAGED_SUFFIX), &destination) {
+            let error = BoardError::io(&destination, error);
+            for result in results.iter_mut().filter(|result| result.state.is_none()) {
                 result.error = Some(error.to_string());
             }
             return results;
         }
+        results[index].state = Some(ToolInstallState::Installed);
     }
-    if let Err(error) = remove_if_present(&bin.join(RECOVERY_FILE)) {
+    if let Err(error) = commit(bin, &journal) {
         for result in &mut results {
             result.error = Some(error.to_string());
         }
     }
     results
+}
+
+/// Writes the record the journal names, then removes the journal and the copies it kept.
+fn commit(bin: &Path, journal: &Journal) -> Result<(), BoardError> {
+    if let Some(target) = &journal.target {
+        let record = ToolRecord {
+            version: target.version.clone(),
+            build: target.build,
+            sha256: journal.sha256.clone(),
+            updated_from: journal.updated_from.clone(),
+        };
+        write_json(&bin.join(RECORD_FILE), &record)?;
+    }
+    remove_leftovers(bin)?;
+    remove_if_present(&bin.join(RECOVERY_FILE))
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Phase {
+    Previous,
+    Target,
+}
+
+/// Finishes or undoes a replacement that a journal shows was interrupted. The caller holds the lock.
+fn recover(
+    source_dir: &Path,
+    bin: &Path,
+    rename: &mut dyn FnMut(&Path, &Path) -> io::Result<()>,
+) -> Result<Option<Recovered>, BoardError> {
+    let journal_path = bin.join(RECOVERY_FILE);
+    match fs::symlink_metadata(&journal_path) {
+        Ok(_) => {}
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
+        Err(error) => return Err(BoardError::io(journal_path, error)),
+    }
+    let Some(journal) = read_json::<Journal>(&journal_path)? else {
+        return abandon(bin);
+    };
+
+    let mut phases = BTreeMap::new();
+    for name in TOOL_NAMES {
+        let Some(target) = journal.sha256.get(name) else {
+            return abandon(bin);
+        };
+        let installed = read_installed(&bin.join(name))?;
+        let hash = installed.as_ref().and_then(Installed::hash);
+        let at_target = installed
+            .as_ref()
+            .is_some_and(|tool| tool.regular && tool.executable)
+            && hash.as_ref() == Some(target);
+        let phase = match journal.previous.get(name) {
+            _ if at_target => Phase::Target,
+            Some(previous) if *previous == hash => Phase::Previous,
+            _ => return abandon(bin),
+        };
+        phases.insert(name, phase);
+    }
+
+    let mut finish_from = BTreeMap::new();
+    for (name, phase) in &phases {
+        if *phase == Phase::Target {
+            continue;
+        }
+        let destination = bin.join(name);
+        let staged = sidecar(&destination, STAGED_SUFFIX);
+        let target = &journal.sha256[*name];
+        if read_tool(&staged)?.is_some_and(|tool| &sha256_hex(&tool.bytes) == target) {
+            finish_from.insert(*name, None);
+        } else if let Some(app) =
+            read_tool(&source_dir.join(name))?.filter(|tool| &sha256_hex(&tool.bytes) == target)
+        {
+            finish_from.insert(*name, Some(app));
+        } else {
+            break;
+        }
+    }
+    let can_finish = phases
+        .iter()
+        .all(|(name, phase)| *phase == Phase::Target || finish_from.contains_key(name));
+    if can_finish {
+        for (name, app) in finish_from {
+            let destination = bin.join(name);
+            if let Some(app) = app {
+                remove_if_present(&sidecar(&destination, STAGED_SUFFIX))?;
+                stage(&destination, &app)?;
+            }
+            rename(&sidecar(&destination, STAGED_SUFFIX), &destination)
+                .map_err(|error| BoardError::io(&destination, error))?;
+        }
+        commit(bin, &journal)?;
+        return Ok(Some(Recovered::Finished));
+    }
+
+    // A tool the journal does not list was already in place and stays.
+    let can_roll_back = phases.iter().all(|(name, phase)| {
+        *phase == Phase::Previous
+            || !journal.previous.contains_key(*name)
+            || journal.previous.get(*name) == Some(&None)
+            || fs::symlink_metadata(sidecar(&bin.join(name), PREVIOUS_SUFFIX)).is_ok()
+    });
+    if !can_roll_back {
+        return abandon(bin);
+    }
+    for (name, phase) in phases {
+        if phase == Phase::Previous || !journal.previous.contains_key(name) {
+            continue;
+        }
+        let destination = bin.join(name);
+        if journal.previous.get(name) == Some(&None) {
+            remove_if_present(&destination)?;
+        } else {
+            rename(&sidecar(&destination, PREVIOUS_SUFFIX), &destination)
+                .map_err(|error| BoardError::io(&destination, error))?;
+        }
+    }
+    remove_leftovers(bin)?;
+    remove_if_present(&journal_path)?;
+    Ok(Some(Recovered::RolledBack))
+}
+
+/// Leaves the tools as they are for Replace Tools and clears what the interrupted replacement left behind.
+fn abandon(bin: &Path) -> Result<Option<Recovered>, BoardError> {
+    remove_leftovers(bin)?;
+    remove_if_present(&bin.join(RECOVERY_FILE))?;
+    Ok(Some(Recovered::Abandoned))
+}
+
+/// Holds an advisory lock on `.kanban-tools.lock`. The system releases it when the process exits, so a crash
+/// never leaves it behind, and it is never taken from a live holder.
+struct ToolsLock {
+    _file: File,
+}
+
+impl ToolsLock {
+    fn acquire(bin: &Path) -> Result<Self, BoardError> {
+        let path = bin.join(LOCK_FILE);
+        let mut options = OpenOptions::new();
+        options.create(true).truncate(false).write(true);
+        #[cfg(unix)]
+        options.custom_flags(libc::O_NOFOLLOW).mode(0o600);
+        let file = options
+            .open(&path)
+            .map_err(|error| BoardError::io(&path, error))?;
+        #[cfg(unix)]
+        {
+            use std::os::unix::io::AsRawFd;
+            loop {
+                // SAFETY: the descriptor stays open for the lifetime of `file`.
+                if unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_EX) } == 0 {
+                    break;
+                }
+                let error = io::Error::last_os_error();
+                if error.kind() != io::ErrorKind::Interrupted {
+                    return Err(BoardError::io(&path, error));
+                }
+            }
+        }
+        Ok(Self { _file: file })
+    }
+}
+
+/// A tool at its installed path, with whether the path itself is a regular file rather than a link.
+struct Installed {
+    regular: bool,
+    executable: bool,
+    contents: Option<Tool>,
+}
+
+impl Installed {
+    fn same_as(&self, app: &Tool) -> bool {
+        self.regular && self.contents.as_ref().is_some_and(|tool| tool.same_as(app))
+    }
+
+    fn hash(&self) -> Option<String> {
+        self.contents.as_ref().map(|tool| sha256_hex(&tool.bytes))
+    }
+}
+
+fn read_installed(path: &Path) -> Result<Option<Installed>, BoardError> {
+    let metadata = match fs::symlink_metadata(path) {
+        Ok(metadata) => metadata,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
+        Err(error) => return Err(BoardError::io(path, error)),
+    };
+    let contents = read_tool(path)?;
+    Ok(Some(Installed {
+        regular: metadata.is_file(),
+        executable: contents.as_ref().is_some_and(|tool| tool.executable),
+        contents,
+    }))
 }
 
 struct Tool {
@@ -520,7 +674,7 @@ impl Tool {
     }
 }
 
-/// A tool's bytes and whether its mode is the one Kanban installs, or `None` when it is missing.
+/// A tool's bytes and whether its mode is the one Kanban installs, or `None` when it is missing or not a file.
 fn read_tool(path: &Path) -> Result<Option<Tool>, BoardError> {
     let metadata = match fs::metadata(path) {
         Ok(metadata) if metadata.is_file() => metadata,
@@ -536,7 +690,7 @@ fn read_tool(path: &Path) -> Result<Option<Tool>, BoardError> {
     Ok(Some(Tool { bytes, executable }))
 }
 
-fn stage(destination: &Path, tool: &Tool) -> Result<PathBuf, BoardError> {
+fn stage(destination: &Path, tool: &Tool) -> Result<(), BoardError> {
     let path = sidecar(destination, STAGED_SUFFIX);
     let mut options = OpenOptions::new();
     options.write(true).create_new(true);
@@ -551,14 +705,34 @@ fn stage(destination: &Path, tool: &Tool) -> Result<PathBuf, BoardError> {
     file.set_permissions(Permissions::from_mode(TOOL_MODE))
         .map_err(|error| BoardError::io(&path, error))?;
     file.sync_all()
-        .map_err(|error| BoardError::io(&path, error))?;
-    Ok(path)
+        .map_err(|error| BoardError::io(&path, error))
 }
 
-fn remove_staged(bin: &Path) -> Result<(), BoardError> {
-    TOOL_NAMES
-        .iter()
-        .try_for_each(|name| remove_if_present(&sidecar(&bin.join(name), STAGED_SUFFIX)))
+/// Keeps the file about to be replaced, so an interrupted replacement can be undone.
+fn keep_previous(destination: &Path) -> Result<(), BoardError> {
+    let previous = sidecar(destination, PREVIOUS_SUFFIX);
+    let metadata = match fs::symlink_metadata(destination) {
+        Ok(metadata) => metadata,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(()),
+        Err(error) => return Err(BoardError::io(destination, error)),
+    };
+    #[cfg(unix)]
+    if metadata.file_type().is_symlink() {
+        let target =
+            fs::read_link(destination).map_err(|error| BoardError::io(destination, error))?;
+        return std::os::unix::fs::symlink(target, &previous)
+            .map_err(|error| BoardError::io(&previous, error));
+    }
+    let _ = metadata;
+    fs::hard_link(destination, &previous).map_err(|error| BoardError::io(&previous, error))
+}
+
+fn remove_leftovers(bin: &Path) -> Result<(), BoardError> {
+    TOOL_NAMES.iter().try_for_each(|name| {
+        let tool = bin.join(name);
+        remove_if_present(&sidecar(&tool, STAGED_SUFFIX))?;
+        remove_if_present(&sidecar(&tool, PREVIOUS_SUFFIX))
+    })
 }
 
 fn remove_if_present(path: &Path) -> Result<(), BoardError> {
@@ -569,8 +743,14 @@ fn remove_if_present(path: &Path) -> Result<(), BoardError> {
     }
 }
 
-/// `None` when the file is missing or does not parse: an unreadable record proves nothing about the pair.
+/// `None` when the file is missing, not a regular file, or does not parse: none of those proves who installed the pair.
 fn read_json<T: for<'de> Deserialize<'de>>(path: &Path) -> Result<Option<T>, BoardError> {
+    match fs::symlink_metadata(path) {
+        Ok(metadata) if metadata.is_file() => {}
+        Ok(_) => return Ok(None),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
+        Err(error) => return Err(BoardError::io(path, error)),
+    }
     match fs::read(path) {
         Ok(bytes) => Ok(serde_json::from_slice(&bytes).ok()),
         Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
@@ -582,10 +762,12 @@ fn write_json<T: Serialize>(path: &Path, value: &T) -> Result<(), BoardError> {
     let mut bytes = serde_json::to_vec_pretty(value).expect("tool records serialize");
     bytes.push(b'\n');
     let staged = sidecar(path, STAGED_SUFFIX);
-    let _ = fs::remove_file(&staged);
-    let mut file = OpenOptions::new()
-        .write(true)
-        .create_new(true)
+    remove_if_present(&staged)?;
+    let mut options = OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    options.mode(0o644);
+    let mut file = options
         .open(&staged)
         .map_err(|error| BoardError::io(&staged, error))?;
     file.write_all(&bytes)

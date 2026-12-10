@@ -29,7 +29,7 @@ fn the_report_compares_tools_with_the_app_and_labels_the_path() {
     fs::write(helpers.join("kan"), b"kan").unwrap();
     fs::write(helpers.join("kanban-hook"), b"hook").unwrap();
     let text = |path: &std::path::Path| path.to_str().unwrap().to_owned();
-    install_tools(text(&helpers), text(&home), None).unwrap();
+    install_tools(text(&helpers), text(&home), None, true).unwrap();
     fs::write(helpers.join("kan"), b"newer kan").unwrap();
 
     let report = health_report(

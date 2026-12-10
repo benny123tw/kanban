@@ -83,8 +83,11 @@ final class LiveSetupService: SetupService {
     return await runBlocking { [self] in
       do {
         try sandbox?.checkSetupDestinations()
-        return try assessTools(sourceDir: sourceDir, home: home, bundle: bundle).files.map { file in
-          let state: ToolState = !file.present ? .notInstalled : file.matchesApp ? .installed : .differs
+        let assessment = try assessTools(sourceDir: sourceDir, home: home, bundle: bundle)
+        return assessment.files.map { file in
+          let state: ToolState =
+            assessment.state == .noSource ? .failed("Not in this build")
+            : !file.present ? .notInstalled : file.matchesApp ? .installed : .differs
           return ToolStatus(name: file.name, state: state)
         }
       } catch {
@@ -157,29 +160,31 @@ final class LiveSetupService: SetupService {
     "Kanban \(bundle.version) (build \(bundle.build))"
   }
 
-  func installTools() async -> [ToolStatus] {
+  func installTools(replace: Bool) async -> [ToolStatus] {
     guard let home else {
       return Self.toolNames.map { ToolStatus(name: $0, state: .failed(Self.invalidHomeMessage)) }
     }
     _ = await launchUpdate.value
-    return await runBlocking { [self] in
+    let failures: [ToolStatus]? = await runBlocking { [self] in
       do {
         try sandbox?.checkSetupDestinations()
-        return try KanbanBindings.installTools(sourceDir: sourceDir, home: home, bundle: bundle).map { result in
+        let results = try KanbanBindings.installTools(
+          sourceDir: sourceDir, home: home, bundle: bundle, replace: replace)
+        guard results.contains(where: { $0.error != nil || $0.state == .missingSource }) else { return nil }
+        return results.map { result in
           let name = (result.filePath as NSString).lastPathComponent
-          let state: ToolState =
-            switch result.state {
-            case .installed, .same: .installed
-            case .missingSource: .failed("Not in this build")
-            case nil: .failed(result.error ?? "Could not install \(name)")
-            }
-          return ToolStatus(name: name, state: state)
+          if let error = result.error { return ToolStatus(name: name, state: .failed(error)) }
+          if result.state == .missingSource { return ToolStatus(name: name, state: .failed("Not in this build")) }
+          return ToolStatus(name: name, state: .installed)
         }
       } catch {
         let message = BoardModel.message(for: error)
         return Self.toolNames.map { ToolStatus(name: $0, state: .failed(message)) }
       }
     }
+    // Read the pair again: an Install that found a tool already there changed nothing.
+    if let failures { return failures }
+    return await toolStatus()
   }
 
   func loginShell() async -> LoginShell {

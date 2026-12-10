@@ -119,7 +119,7 @@ public final class SetupModel {
       } else {
         installingTools = true
         defer { installingTools = false }
-        let statuses = await service.installTools()
+        let statuses = await service.installTools(replace: toolsNeedReplace)
         guard !finished else { return }
         tools = statuses
         pathCheck = .checking

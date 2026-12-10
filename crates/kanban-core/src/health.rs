@@ -18,6 +18,7 @@ use crate::tools::TOOL_NAMES;
 use crate::{paths, reader, TaskStore};
 
 const REINSTALL: &str = "Choose Replace Tools in Kanban’s Settings to replace them.";
+const INSTALL: &str = "Install the tools from Kanban › Set Up Agents…";
 const LOG_FILES: [&str; 3] = [
     paths::EVENTS_FILE,
     paths::EVENTS_ROTATED_FILE,
@@ -377,7 +378,7 @@ fn check_tool(
         Err(error) if error.kind() == io::ErrorKind::NotFound => {
             findings.push(warning(
                 "tool_missing",
-                format!("{shown} is missing. {REINSTALL}"),
+                format!("{shown} is missing. {INSTALL}"),
             ));
             return tool;
         }

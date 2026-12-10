@@ -81,7 +81,7 @@ func invalidSetupHomeDisablesToolAndHookOperations(_ home: String) async {
   let message = "KANBAN_SETUP_HOME must be an absolute path"
 
   #expect(await service.toolStatus().map(\.state) == [.notInstalled, .notInstalled])
-  #expect(await service.installTools().map(\.state) == [.failed(message), .failed(message)])
+  #expect(await service.installTools(replace: true).map(\.state) == [.failed(message), .failed(message)])
   #expect(await service.checkPath() == .failed)
 
   let status = await service.agentStatus()

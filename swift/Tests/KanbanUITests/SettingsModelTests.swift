@@ -60,32 +60,29 @@ struct SettingsModelTests {
     #expect(!settings.offersReplace)
   }
 
-  @Test(arguments: [
-    ([tool("kan"), tool("kanban-hook")], false),
-    ([tool("kan", matches: nil), tool("kanban-hook", matches: nil)], false),
-    ([tool("kan", matches: false), tool("kanban-hook")], true),
-    ([tool("kan", present: false), tool("kanban-hook")], true),
-  ])
-  func reinstallIsOfferedOnlyForAToolThatIsMissingOrNotTheAppsCopy(tools: [ToolHealth], offered: Bool)
-    async
-  {
+  @Test(arguments: [false, true])
+  func replaceIsOfferedOnlyWhenTheToolsWaitForIt(needsReplace: Bool) async {
     let service = FakeSetupService()
-    service.health = .report(report(tools: tools))
+    service.health = .report(report(tools: [tool("kan", present: false), tool("kanban-hook")]))
+    service.summary = ToolsSummary(line: "", needsReplace: needsReplace)
     let settings = SettingsModel(service: service, dataDirectory: "/fixture/data")
 
     await settings.refresh()
 
-    #expect(settings.offersReplace == offered)
+    #expect(settings.offersReplace == needsReplace)
     #expect(service.toolInstalls == 0)
   }
 
   @Test func replacingCopiesTheToolsAndChecksAgain() async {
     let service = FakeSetupService()
     service.health = .report(report(tools: [tool("kan", matches: false), tool("kanban-hook")]))
+    service.summary = ToolsSummary(line: "", needsReplace: true)
     let settings = SettingsModel(service: service, dataDirectory: "/fixture/data")
     await settings.refresh()
+    #expect(settings.offersReplace)
 
     service.health = .report(report())
+    service.summary = ToolsSummary(line: "", needsReplace: false)
     service.nextToolStatuses = [
       ToolStatus(name: "kan", state: .installed),
       ToolStatus(name: "kanban-hook", state: .failed("Not in this build")),
@@ -93,6 +90,7 @@ struct SettingsModelTests {
     await settings.replaceTools()
 
     #expect(service.toolInstalls == 1)
+    #expect(service.replaceRequests == [true])
     #expect(service.healthReads.count == 2)
     #expect(settings.replaceErrors == ["kanban-hook: Not in this build"])
     #expect(!settings.offersReplace)
