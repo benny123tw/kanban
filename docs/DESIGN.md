@@ -458,7 +458,7 @@ Each session has three derived fields. Tasks also have notes the agent writes (�
 
 ### 7.1 Storage
 
-💡 **MVP: two append-only logs — `events.jsonl` and `tasks.jsonl` — are the source of truth; replay them each time.** 🧪 The CLI currently replays both files in full on every run (tens of thousands of lines should be milliseconds; ⚠️ not measured on a large file).
+💡 **MVP: two append-only logs — `events.jsonl` and `tasks.jsonl` — are the source of truth; replay them each time.** 🧪 The CLI and the app's live worker replay both files in full on every change. Measured in M3 PR 9: about 3 ms per MB, so 31 ms at 10 MB and 328 ms at 100 MB, with peak memory about 4.5 times the log size ([M3 plan](m3-plan.md#replay-measurements-pr-9)). Rotation (D4) keeps it near 20 MB.
 
 - If replay gets slow, add SQLite later (`rusqlite`, bundled) for snapshots and the last-read offset.
 - When a log grows too large, rotate: rename to `events.1.jsonl` once it exceeds 10MB. 🧪 The reader already reads `events.1.jsonl` then `events.jsonl`. ⚠️ **Rotation itself is not implemented** (several shims renaming at once is a race; 💡 I would have the app do it at startup, not the shim).
