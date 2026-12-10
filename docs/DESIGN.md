@@ -688,11 +688,15 @@ Data availability today (🧪 in `SessionView` / `TaskView`): intent, next_step,
 Build and sign the arm64 app on macOS 26.
 
 ```sh
-make -C swift app
-make -C swift smoke
+make -C swift app      # Kanban Dev
+make -C swift release  # Kanban
+make -C swift smoke    # both
 ```
 
-The debug Rust dylib supplies metadata for Swift binding generation. The build pairs the generated header and Clang module map with the selected debug or release static archive. SwiftPM links that XCFramework into `KanbanBindings`. The signed bundle is `swift/.build/Kanban.app`. [M2 build details](m2-plan.md#repo-layout-and-cli-build)
+The debug Rust dylib supplies metadata for Swift binding generation. The build pairs the generated header and Clang module map with the selected debug or release static archive. SwiftPM links that XCFramework into `KanbanBindings`. Both bundles come from the same build:
+
+- **Kanban:** `swift/.build/Kanban.app`, with the permanent ID.
+- **Kanban Dev:** `swift/.build/Kanban Dev.app`, with the ID `io.github.benny123tw.kanban.dev`. `DevSandbox` keeps it out of the real board, tools, and agent configs, and it posts no notifications ([release plan](release-plan.md) D2). [M2 build details](m2-plan.md#repo-layout-and-cli-build)
 
 ### 9.3 Minimum macOS version
 
