@@ -62,16 +62,22 @@ report="$temp/snapshot.json"
 cp -R Tests/KanbanBindingsTests/Fixtures "$logs"
 mkdir "$temp/empty"
 
-KANBAN_HOME="$logs" "$executable" --snapshot > "$report"
 if [[ "$flavor" == dev ]]; then
-    support=$(cd "$HOME/Library/Application Support" && pwd -P)
+    # A throwaway home keeps Dev's checks off the developer's own kanban-dev board.
+    home="$temp/home"
+    mkdir -p "$home/Library/Application Support"
+    support=$(cd "$home/Library/Application Support" && pwd -P)
+    HOME="$home" CFFIXED_USER_HOME="$home" KANBAN_HOME="$logs" "$executable" --snapshot > "$report"
     expect_value "$report" dataDirectory "$support/kanban-dev/data"
-    if "$executable" --snapshot --data-dir "$HOME/Library/Application Support/kanban" > /dev/null 2> "$temp/error"; then
+    expect_value "$report" taskCount 0
+    if HOME="$home" CFFIXED_USER_HOME="$home" "$executable" --snapshot --data-dir "$home/Library/Application Support/kanban" \
+        > /dev/null 2> "$temp/error"; then
         echo "Expected Kanban Dev to refuse the real data directory." >&2
         exit 1
     fi
     grep -F 'Kanban Dev does not open the real board.' "$temp/error"
 else
+    KANBAN_HOME="$logs" "$executable" --snapshot > "$report"
     expect_value "$report" dataDirectory "$logs"
     expect_value "$report" taskCount 1
     expect_value "$report" unassignedSessionCount 1

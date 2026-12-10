@@ -190,3 +190,46 @@ func devRefusesABoardWhoseLogLinksToTheRealOne(_ name: String) throws {
 
   #expect(throws: DevSandboxError.self) { try sandbox.dataDirectory(launchArgument: board.path) }
 }
+
+@Test func devRefusesALogThatLinksToARealLogNotCreatedYet() throws {
+  let scratch = try Scratch()
+  defer { scratch.remove() }
+  try scratch.make(scratch.realData)
+  let fixture = scratch.base.appendingPathComponent("fixture", isDirectory: true)
+  try scratch.link(fixture.appendingPathComponent("tasks.jsonl"), to: scratch.realData.appendingPathComponent("tasks.jsonl"))
+
+  #expect(throws: DevSandboxError.self) { try scratch.sandbox.dataDirectory(launchArgument: fixture.path) }
+}
+
+@Test func devRefusesTheDefaultBoardUnderTheHomeVariable() throws {
+  let scratch = try Scratch()
+  defer { scratch.remove() }
+  let other = scratch.base.appendingPathComponent("other home", isDirectory: true)
+  let board = other.appendingPathComponent("Library/Application Support/kanban", isDirectory: true)
+  try scratch.make(board)
+  let sandbox = DevSandbox.standard(home: scratch.home, environment: ["HOME": other.path])
+
+  #expect(throws: DevSandboxError.self) { try sandbox.dataDirectory(launchArgument: board.path) }
+}
+
+@Test func devDoesNotCreateItsBoardWhenKanbanHomeNamesIt() throws {
+  let scratch = try Scratch()
+  defer { scratch.remove() }
+  let devBoard = DevSandbox.standard(home: scratch.home, environment: [:]).dataDirectory
+  let sandbox = DevSandbox.standard(home: scratch.home, environment: ["KANBAN_HOME": devBoard.path])
+
+  #expect(throws: DevSandboxError.self) { try sandbox.dataDirectory(launchArgument: nil) }
+  #expect(!FileManager.default.fileExists(atPath: devBoard.path))
+}
+
+@Test func devFindsKanOnItsLaunchPath() throws {
+  let scratch = try Scratch()
+  defer { scratch.remove() }
+  let bin = scratch.base.appendingPathComponent("bin", isDirectory: true)
+  try scratch.make(bin)
+  FileManager.default.createFile(
+    atPath: bin.appendingPathComponent("kan").path, contents: Data(), attributes: [.posixPermissions: 0o755])
+
+  #expect(LiveSetupService.searchPath("/usr/bin:\(bin.path)", for: "kan"))
+  #expect(!LiveSetupService.searchPath("/usr/bin:relative", for: "kan"))
+}

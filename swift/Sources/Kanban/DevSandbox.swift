@@ -39,14 +39,17 @@ struct DevSandbox {
     environment: [String: String] = ProcessInfo.processInfo.environment,
     workingDirectory: String = FileManager.default.currentDirectoryPath
   ) -> DevSandbox {
+    let base = URL(fileURLWithPath: workingDirectory, isDirectory: true)
+    func absolute(_ path: String) -> URL {
+      URL(fileURLWithPath: path, isDirectory: true, relativeTo: base).absoluteURL
+    }
     let support = resolve(home.appendingPathComponent("Library/Application Support", isDirectory: true))
-    // The first entry must match kanban-core's macOS default in paths.rs.
+    // These follow kanban-core's paths.rs: its macOS default under HOME, which may not be the account home,
+    // and a nonempty KANBAN_HOME taken as is, so relative to the working directory.
     var real = [support.appendingPathComponent("kanban", isDirectory: true)]
-    // kanban-core takes a nonempty KANBAN_HOME as is, so a relative one is relative to the working directory.
+    real.append(absolute(environment["HOME"] ?? ".").appendingPathComponent("Library/Application Support/kanban"))
     if let kanbanHome = environment["KANBAN_HOME"], !kanbanHome.isEmpty {
-      real.append(
-        URL(fileURLWithPath: kanbanHome, isDirectory: true, relativeTo: URL(fileURLWithPath: workingDirectory))
-          .absoluteURL)
+      real.append(absolute(kanbanHome))
     }
     return DevSandbox(root: support.appendingPathComponent("kanban-dev", isDirectory: true), realDataDirectories: real)
   }
@@ -56,6 +59,7 @@ struct DevSandbox {
     guard let launchArgument else {
       try requirePinnedRoot()
       try requireInsideRoot(dataDirectory)
+      try requireOutsideRealBoards(dataDirectory, shown: dataDirectory.path)
       try FileManager.default.createDirectory(at: dataDirectory, withIntermediateDirectories: true)
       try checkBoard(dataDirectory)
       return dataDirectory.path
@@ -118,8 +122,9 @@ struct DevSandbox {
     return try FileManager.default.contentsOfDirectory(atPath: directory.path)
   }
 
-  /// Resolves every symlink in the path, including in the parts that do not exist yet.
-  static func resolve(_ url: URL) -> URL {
+  /// Resolves every symlink in the path, including in the parts that do not exist yet and links to missing targets,
+  /// since opening a log with create follows a link whose target does not exist yet.
+  static func resolve(_ url: URL, hops: Int = 32) -> URL {
     var existing = url.standardizedFileURL
     var missing: [String] = []
     while true {
@@ -131,6 +136,11 @@ struct DevSandbox {
       }
       let parent = existing.deletingLastPathComponent()
       guard parent.path != existing.path else { return url.standardizedFileURL }
+      if hops > 0, let target = try? FileManager.default.destinationOfSymbolicLink(atPath: existing.path) {
+        var followed = URL(fileURLWithPath: target, isDirectory: true, relativeTo: parent).absoluteURL
+        for component in missing.reversed() { followed.appendPathComponent(component) }
+        return resolve(followed, hops: hops - 1)
+      }
       missing.append(existing.lastPathComponent)
       existing = parent
     }

@@ -50,7 +50,12 @@ final class LiveSetupService: SetupService {
 
   func toolStatus() async -> [ToolStatus] {
     guard let home else { return Self.toolNames.map { ToolStatus(name: $0, state: .notInstalled) } }
-    return await runBlocking {
+    return await runBlocking { [sandbox] in
+      do {
+        try sandbox?.checkSetupDestinations()
+      } catch {
+        return Self.toolNames.map { ToolStatus(name: $0, state: .failed(error.localizedDescription)) }
+      }
       let bin = URL(fileURLWithPath: home, isDirectory: true).appendingPathComponent(".kanban/bin")
       return Self.toolNames.map { name in
         let path = bin.appendingPathComponent(name).path
@@ -93,6 +98,9 @@ final class LiveSetupService: SetupService {
 
   func checkPath() async -> PathCheck {
     guard let home else { return .failed }
+    if sandbox != nil {
+      return Self.searchPath(environment["PATH"] ?? "", for: "kan") ? .found : .missing
+    }
     return await runBlocking { [self] in
       guard let status = runShell("command -v kan", home: home, output: FileHandle.nullDevice)
       else {
@@ -142,6 +150,11 @@ final class LiveSetupService: SetupService {
   func healthReport(dataDirectory: String) async -> HealthCheck {
     guard let home else { return .failed(Self.invalidHomeMessage) }
     return await runBlocking { [self] in
+      do {
+        try sandbox?.checkSetupDestinations()
+      } catch {
+        return .failed(error.localizedDescription)
+      }
       // Settings shows Checking… meanwhile, and a login shell started right after launch can take longer than 3 s.
       let probed = probeVariables(["CLAUDE_CONFIG_DIR", "CODEX_HOME", "PATH"], home: home, timeout: .seconds(10))
       let overrides: ConfigOverrides
@@ -221,6 +234,14 @@ final class LiveSetupService: SetupService {
       return path
     }
     return report
+  }
+
+  /// Kanban Dev checks the PATH it was launched with, since it never starts a login shell.
+  static func searchPath(_ path: String, for name: String) -> Bool {
+    path.split(separator: ":").contains { directory in
+      directory.hasPrefix("/")
+        && FileManager.default.isExecutableFile(atPath: (String(directory) as NSString).appendingPathComponent(name))
+    }
   }
 
   static func loginShell(from path: String) -> LoginShell {
