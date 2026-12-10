@@ -1,6 +1,6 @@
 # Release plan for kanban 0.1.0
 
-Claude drafted this plan on 2026-12-10, after M3 closed, and Grok reviewed it against the code. Decisions waiting for Benny are in the [decisions table](#decisions-for-benny).
+Claude drafted this plan on 2026-12-10, after M3 closed, and Grok reviewed it against the code. Benny accepted every recommendation in the [decisions table](#decisions-for-benny) on 2026-12-10.
 
 ## Goal and scope
 
