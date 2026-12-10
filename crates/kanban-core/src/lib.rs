@@ -56,6 +56,18 @@ pub struct BoardLogs {
 }
 
 impl BoardLogs {
+    /// A Codex session ended mid-turn within `window_ms` and its rollout has not confirmed the
+    /// turn yet. Codex can write the rollout after the hook, so a reader should look again.
+    pub fn awaits_codex_rollout(&self, now_ms: u64, window_ms: u64) -> bool {
+        self.sessions.iter().any(|s| {
+            s.ended
+                && !s.open_turns_at_end.is_empty()
+                && !s.open_turns_completed
+                && s.ended_ms
+                    .is_some_and(|end| now_ms.saturating_sub(end) < window_ms)
+        })
+    }
+
     /// Logs can change a task's timeline without changing its board card.
     pub fn same_detail_inputs(&self, other: &Self) -> bool {
         self.ops == other.ops && self.sessions == other.sessions
@@ -165,8 +177,10 @@ impl Kanban {
             bad_lines,
             ..task::fold_tasks(&ops)
         };
+        let mut sessions = session::fold_sessions(&parsed.events);
+        session::confirm_codex_completions(&mut sessions);
         Ok(BoardLogs {
-            sessions: session::fold_sessions(&parsed.events),
+            sessions,
             ops,
             ledger,
             bad_event_lines: parsed.bad_lines,

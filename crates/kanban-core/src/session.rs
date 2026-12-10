@@ -1,7 +1,7 @@
 use crate::schema::{Agent, Event, Kind};
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
-use std::io::{Read, Seek, SeekFrom};
+use std::io::{BufRead, Read, Seek, SeekFrom};
 use std::path::Path;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -50,6 +50,12 @@ pub struct Session {
     /// `source` of the `SessionStart` that began this session: startup / resume / clear / compact
     pub start_source: Option<String>,
     pub state_before_end: Option<SessionState>,
+    /// Codex turns still live when the session ended mid-turn, sorted. A `codex exec` run can end
+    /// without its `Stop` hook, so its rollout is the only record that these turns finished (#33).
+    pub open_turns_at_end: Vec<String>,
+    /// The rollout recorded an error-free `task_complete` for every turn in `open_turns_at_end`.
+    /// Set by [`confirm_codex_completions`] when the logs are read, never by the fold.
+    pub open_turns_completed: bool,
     pub interrupted: bool,
     pub first_prompt: Option<String>,
     pub last_prompt: Option<String>,
@@ -138,6 +144,8 @@ impl Session {
             ended_ms: None,
             start_source: None,
             state_before_end: None,
+            open_turns_at_end: Vec::new(),
+            open_turns_completed: false,
             interrupted: false,
             first_prompt: None,
             last_prompt: None,
@@ -320,6 +328,20 @@ fn apply_event(s: &mut Session, ev: &Event, event_order: Option<usize>) {
             s.interrupted = true;
         }
         Kind::SessionEnd => {
+            if !s.ended {
+                let mid_turn = matches!(
+                    s.raw_state,
+                    SessionState::Working | SessionState::NeedsInput
+                );
+                s.open_turns_at_end = if s.agent == Agent::Codex && mid_turn {
+                    let mut turns: Vec<String> = s.live_turns.iter().cloned().collect();
+                    turns.sort();
+                    turns
+                } else {
+                    Vec::new()
+                };
+                s.open_turns_completed = false;
+            }
             end_turn(s, turn);
             s.ended_turns.extend(s.live_turns.drain());
             // A repeated end with no new lifecycle in between (a hook registered twice) is the same boundary
@@ -543,11 +565,86 @@ pub fn half_done(s: &Session) -> bool {
     }
     s.next_step.is_some()
         || s.last_turn_ended_with_question
-        || matches!(
+        || (matches!(
             s.state_before_end,
             Some(SessionState::Working) | Some(SessionState::NeedsInput)
-        )
+        ) && !s.open_turns_completed)
 }
+
+/// Reads the rollout of each Codex session that ended mid-turn and marks its turns completed when
+/// Codex recorded an error-free `task_complete` for each one. `turn_aborted`, no marker, or a
+/// rollout that cannot be read or belongs to another session keep the session half-done.
+pub fn confirm_codex_completions(sessions: &mut [Session]) {
+    for s in sessions
+        .iter_mut()
+        .filter(|s| s.ended && !s.open_turns_at_end.is_empty())
+    {
+        let Some(path) = &s.transcript_path else {
+            continue;
+        };
+        s.open_turns_completed =
+            codex_rollout_completed_turns(Path::new(path), &s.session_id, &s.open_turns_at_end)
+                .unwrap_or(false);
+    }
+}
+
+/// Codex's rollout format can change. When it no longer matches, the session stays half-done.
+/// The path comes from the event log, so only a regular file whose header names this session counts.
+fn codex_rollout_completed_turns(
+    path: &Path,
+    session_id: &str,
+    turns: &[String],
+) -> std::io::Result<bool> {
+    if !std::fs::metadata(path)?.is_file() {
+        return Ok(false);
+    }
+    let mut f = std::fs::File::open(path)?;
+    let mut header = String::new();
+    std::io::BufReader::new((&f).take(ROLLOUT_HEADER_BYTES)).read_line(&mut header)?;
+    let header: serde_json::Value = serde_json::from_str(header.trim()).unwrap_or_default();
+    if header["type"] != "session_meta" || header["payload"]["id"] != session_id {
+        return Ok(false);
+    }
+
+    let len = f.metadata()?.len();
+    let start = len.saturating_sub(ROLLOUT_TAIL_BYTES);
+    f.seek(SeekFrom::Start(start))?;
+    let mut buf = Vec::new();
+    f.take(len - start).read_to_end(&mut buf)?;
+    let text = String::from_utf8_lossy(&buf);
+    let mut lines: Vec<&str> = text.lines().collect();
+    if start > 0 && !lines.is_empty() {
+        lines.remove(0);
+    }
+    let mut pending: Vec<&str> = turns.iter().map(String::as_str).collect();
+    for line in lines.into_iter().rev() {
+        let Ok(v) = serde_json::from_str::<serde_json::Value>(line.trim()) else {
+            continue;
+        };
+        if v["type"] != "event_msg" {
+            continue;
+        }
+        let payload = &v["payload"];
+        let Some(index) = pending.iter().position(|turn| payload["turn_id"] == *turn) else {
+            continue;
+        };
+        let completed = payload["type"] == "task_complete"
+            && payload.get("error").is_none_or(serde_json::Value::is_null);
+        if !completed {
+            return Ok(false);
+        }
+        pending.remove(index);
+        if pending.is_empty() {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
+/// The turns end just before the session does, so their markers sit near the end of the rollout.
+const ROLLOUT_TAIL_BYTES: u64 = 1024 * 1024;
+/// The first line holds the session's metadata, including its base instructions.
+const ROLLOUT_HEADER_BYTES: u64 = 256 * 1024;
 
 /// Derived state. `interrupt_probe` is the Claude interrupt fallback (passed the transcript path).
 pub fn effective_state(
