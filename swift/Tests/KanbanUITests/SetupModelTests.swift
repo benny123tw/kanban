@@ -83,6 +83,35 @@ final class FakeSetupService: SetupService {
     return requestedAuthorization
   }
 
+  var health: HealthCheck = .failed("No report")
+  var pauseHealth = false
+  private(set) var healthReads: [String] = []
+  private var pendingHealth: CheckedContinuation<Void, Never>?
+  private var healthStarted: CheckedContinuation<Void, Never>?
+
+  func healthReport(dataDirectory: String) async -> HealthCheck {
+    healthReads.append(dataDirectory)
+    if pauseHealth {
+      await withCheckedContinuation { continuation in
+        pendingHealth = continuation
+        healthStarted?.resume()
+        healthStarted = nil
+      }
+    }
+    return health
+  }
+
+  func waitForHealth() async {
+    guard pendingHealth == nil else { return }
+    await withCheckedContinuation { healthStarted = $0 }
+  }
+
+  func resumeHealth() {
+    pauseHealth = false
+    pendingHealth?.resume()
+    pendingHealth = nil
+  }
+
   func openNotificationSettings() { settingsOpens += 1 }
   func reveal(_ absolutePath: String) { revealed.append(absolutePath) }
 }

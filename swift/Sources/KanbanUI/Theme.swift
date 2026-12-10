@@ -95,6 +95,7 @@ public enum Theme {
     public static let setupButtonHeight: CGFloat = 32
     public static let setupFieldHeight: CGFloat = 36
     public static let setupFooterHeight: CGFloat = 64
+    public static let settingsWidth: CGFloat = 640
   }
 
   public enum Font {

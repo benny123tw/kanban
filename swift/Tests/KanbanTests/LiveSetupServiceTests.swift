@@ -122,3 +122,31 @@ private func setupService(home: String) -> LiveSetupService {
       readStatus: { .notDetermined }, requestPermission: {}, delivery: AuthorizedDelivery { _ in }),
     environment: ["KANBAN_SETUP_HOME": home])
 }
+
+@Test func theProbeReadsAnyNumberOfVariablesAfterTheLastMarker() {
+  let output = Data("noise\0KANBAN-SETUP\0stale\0KANBAN-SETUP\0/usr/bin:/Users/me/.kanban/bin\0".utf8)
+  #expect(LiveSetupService.parseProbe(output, count: 1) == ["/usr/bin:/Users/me/.kanban/bin"])
+  #expect(LiveSetupService.parseProbe(output, count: 2) == nil)
+  #expect(LiveSetupService.parseProbe(Data("\0KANBAN-SETUP\0a\0b".utf8), count: 2) == nil)
+}
+
+@Test func settingsShowsTheSetupHomeAsTilde() {
+  let home = "/Users/me"
+  let report = HealthReport(
+    dataDir: "/Users/me/data", dataDirExists: true, logFiles: [], badEventLines: 0, badTaskLines: 0,
+    agents: [AgentHealth(agent: .claude, configPath: "/Users/me/.claude/settings.json", hookState: .connected, lastEventMs: nil)],
+    tools: [ToolHealth(name: "kan", path: "/Users/me/.kanban/bin/kan", present: true, executable: true, matchesApp: true)],
+    path: PathHealth(source: "your login shell (zsh)", binOnPath: false, kan: "/Users/me2/bin/kan"),
+    findings: [
+      HealthFinding(level: .warning, code: "bin_not_on_path", message: "/Users/me/.kanban/bin is not on PATH, so kan there runs /Users/me2/bin/kan."),
+      HealthFinding(level: .info, code: "agent_not_set_up", message: "Codex is not set up on this Mac: /Volumes/Backup/Users/me/.codex does not exist."),
+    ])
+
+  let shown = LiveSetupService.displayReport(report, home: home)
+
+  #expect(shown.findings[0].message == "~/.kanban/bin is not on PATH, so kan there runs /Users/me2/bin/kan.")
+  #expect(shown.findings[1].message == "Codex is not set up on this Mac: /Volumes/Backup/Users/me/.codex does not exist.")
+  #expect(shown.agents[0].configPath == "~/.claude/settings.json")
+  #expect(shown.tools[0].path == "~/.kanban/bin/kan")
+  #expect(shown.path?.kan == "/Users/me2/bin/kan")
+}

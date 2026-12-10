@@ -1,5 +1,6 @@
 mod detail;
 mod error;
+mod health;
 mod live;
 mod observer;
 mod setup;
@@ -14,6 +15,10 @@ pub use detail::{
     TimelineEntry, TimelineEntryKind,
 };
 pub use error::BoardError;
+pub use health::{
+    health_report, AgentHealth, HealthFinding, HealthLevel, HealthReport, LogFileSize, PathHealth,
+    ToolHealth,
+};
 pub use observer::{BoardIssue, BoardNotification, BoardObserver, NotificationKind, ObserverError};
 pub use setup::{
     hook_status, install_hooks, install_tools, AgentHookStatus, AgentInstallResult, HookAgent,

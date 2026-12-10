@@ -90,6 +90,11 @@ public enum NotificationAuthorization: Equatable, Sendable {
   case notDetermined, on, off
 }
 
+public enum HealthCheck: Equatable, Sendable {
+  case report(HealthReport)
+  case failed(String)
+}
+
 public protocol SetupService: Sendable {
   func toolStatus() async -> [ToolStatus]
   func installTools() async -> [ToolStatus]
@@ -99,6 +104,8 @@ public protocol SetupService: Sendable {
   func installHooks(_ agents: [HookAgent]) async -> [AgentSetup]
   func notificationAuthorization() async -> NotificationAuthorization
   func requestNotifications() async -> NotificationAuthorization
+  /// The core health report for `dataDirectory`, with the login shell's PATH.
+  func healthReport(dataDirectory: String) async -> HealthCheck
   @MainActor func openNotificationSettings()
   @MainActor func reveal(_ absolutePath: String)
 }

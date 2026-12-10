@@ -572,7 +572,7 @@ The UniFFI adapter maps the same core snapshot that `kan list --json` uses into 
 
 ### 7.7 Health report (`kan doctor`)
 
-`health::report` in the core builds one read-only report. `kan doctor` prints it, and the app's settings page (M3 PR 7) will show the same report.
+`health::report` in the core builds one read-only report. `kan doctor` prints it, and the app's Settings window shows the same report (§9.0, item 6).
 
 | Check | How | Finding |
 |---|---|---|
@@ -587,7 +587,7 @@ The UniFFI adapter maps the same core snapshot that `kan list --json` uses into 
 - 💡 **Bytes, not versions.** Every crate shares the workspace version, so two builds of `kan` print the same `--version`. Comparing the installed file with the app's copy catches every difference. The report never runs `kanban-hook`, because the shim reads stdin as a hook event.
 - 💡 **Which app.** `kan doctor` compares with the app given by `--app`, else the app it runs from, else `Kanban.app` in `/Applications` or `~/Applications`. Each must be a `.app` with `Contents/Info.plist` and `Contents/Helpers/kan`. With none found, it says so in a note.
 - 💡 **Execute bit only.** Any execute bit counts, because std cannot ask whether this process may run a file without running it. `install_tools` always writes mode 755.
-- 💡 **Whose PATH.** `kan doctor` reports the shell it runs in. The app starts from launchd with a different environment, so it reports its own PATH and checks the login shell separately.
+- 💡 **Whose PATH.** `kan doctor` reports the shell it runs in. The app starts from launchd, whose PATH agents never see, so Settings reads `PATH` from the login shell with the same probe it uses for `CLAUDE_CONFIG_DIR` and `CODEX_HOME`, and reports that.
 - Nothing here runs in the hook's path. The report reads the whole event log, as the board already does; rotation (M3 PR 10) bounds it. Tools are compared in 64 KiB chunks.
 - `--json` fails with the usual `{ok: false, error}` when a path is not UTF-8, instead of printing a partial report.
 
@@ -612,6 +612,7 @@ The adapter uses typed records and enums. Use `kan list --json` to inspect the c
 - `data_dir()` returns the configured path for display.
 - `snapshot() -> Result<BoardSnapshot, BoardError>` reads on demand and includes tasks, sessions, and both bad-line counts. A missing directory yields an empty snapshot. I/O errors carry the failed path and its error message.
 - `create_task_from_session(session_key, title) -> Result<String, BoardError>` creates a task and claims it for the selected session. It checks for existing assignment under the task lock. An assigned session returns `Conflict` with its task ID, and repeatedly changing event logs return `Unavailable`.
+- 🧪 (M3) `health_report(home, claude_config_dir, codex_home, data_dir, app_tools, path, path_source) -> Result<HealthReport, BoardError>` is a free function over `health::report` (§7.7). Relative paths return `Invalid`; everything else becomes a finding.
 - 🧪 (M3) `assign_session(session_key, task_id) -> Result<String, BoardError>` claims an existing task for a session that is still unassigned. It shares those checks and the stamp after a `/clear`, and attaches the session's Git info, so a feature branch binds as with `kan claim`. Git is resolved outside `tasks.lock`. An ended session is accepted, so finished work can be filed. An already-assigned session returns `Conflict`. A done task returns `Invalid`. An unknown session or task returns `NotFound`. None of these refusals, nor exhausted retries, writes anything. An I/O error during the append itself can still leave the claim in the ledger, as with every ledger write.
 
 ### 8.3 Swift integration
@@ -631,6 +632,13 @@ The desktop app is the human-readable half of the product. These five views are 
 3. **"Needs you" attention.** A pinned list at the top of the popover and the window: tasks whose rollup is `needs_you` or `blocked`, showing `blocked_reason` or the pending `PermissionRequest` text, with "copy resume command" and "open task". This is the same set that notifies (§5.6).
 4. **Unassigned list (collapsed).** "Unassigned: N sessions" sits in a collapsed section. Expanding it lists sessions with no task. M2 lets you create a task from a session. 🧪 (M3) Drag a session from the board window's sidebar onto any card that is not Done to assign it with `assign_session`; the card shows a blue border while it would accept the drop. Each row's ghost **Assign** menu does the same from the keyboard or VoiceOver: **New Task…** (the M2 create-from-session field), then the open tasks in board order. One menu replaces the separate Create task button, because the sidebar row is too narrow for both and the session line. A drop accepts only the session this window started dragging, so text dragged in from another app is ignored, and a row a refresh removed mid-drag still reports its refusal. While the title of a new task is typed, the row hides its session line so Cancel and Create fit. A session with a create or assign in flight cannot be dragged or chosen again until it returns. Success selects the card unless a detail is open. A refusal (already assigned, done task, gone) shows in the Unassigned notice. **No notifications** come from this list.
 5. **Resume-context view.** The view you open when you come back to a task. It shows: **intent** (what you set out to do), the **last note**, the **next step** (your edit, `NEXT:` line, or last note; §6), the **branch / worktree**, and the **sessions** under the task (agent, state, last active, `resume_command`) with one-click copy of the resume command. This is the "what was I in the middle of" answer in one screen. 🧪 (M3) Edit replaces the intent or next step in place, and Clear edit drops your edit; Return saves, Esc cancels only the edit, and J/K do not switch tasks while an edit is open. The draft lives in `BoardModel`, so live refreshes of the same task keep it, and moving to another task drops it. Saving the text already shown writes nothing, so opening and saving an agent's next step does not make it yours. Mark done and Reopen sit beside the title and write the same `done` and `reopen` ops as `kan`.
+6. 🧪 **(M3) Settings.** A separate window, opened with ⌘, from the app menu or the gear in the popover footer, also when only the menu bar item is showing. It has four sections:
+   - **Health:** the §7.7 report, with warnings first, then notes, then one row per agent, tool, PATH, and logs. When a tool is missing, unusable, or not this app's copy, **Reinstall Tools** copies the bundled `kan` and `kanban-hook` into `~/.kanban/bin` (D11). It runs only on that click, and the report is read again afterwards.
+   - **Notifications:** the current permission. **Turn On…** appears only when it was never asked; otherwise the button opens System Settings.
+   - **Data:** the data folder, with Show in Finder.
+   - **Agents:** opens the setup guide (Set Up Agents…).
+
+   Opening Settings reads the report and the permission, off the main actor, and never asks for notification permission. It reads them again on Check Again and whenever the app becomes active. Each check reads `CLAUDE_CONFIG_DIR`, `CODEX_HOME`, and `PATH` from the login shell in one probe, and refreshes the overrides the setup guide uses. Settings gets the data folder from the board's model and shares the setup service, and it never opens a `Board`, so it starts no second live subscription. A permission answered while a check is in flight is kept, not overwritten by the older reading. The app stays in the Dock while the board or Settings is visible, including after the Window menu reopens one.
 
 Data availability today (🧪 in `SessionView` / `TaskView`): intent, next_step, branch, worktree, resume_command, started_ms / last_event_ms, activity, bindings are all present. The merged timeline projection (M2), session state transitions (M3), and the resolved task intent and next step with your edits (M3) are present too.
 

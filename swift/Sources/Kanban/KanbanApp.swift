@@ -31,22 +31,27 @@ private struct KanbanApp: App {
   @NSApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
   @State private var model: BoardModel
   @State private var gate: SetupGate
+  @State private var settings: SettingsModel
 
   init() {
     let notifications = SystemNotifications()
     let model = Self.makeModel(notificationSink: notifications)
+    let service = LiveSetupService(notifications: notifications)
     let gate = SetupGate(defaults: .standard) { finish in
-      SetupModel(service: LiveSetupService(notifications: notifications), finish: finish)
+      SetupModel(service: service, finish: finish)
     }
     _model = State(initialValue: model)
     _gate = State(initialValue: gate)
+    _settings = State(initialValue: SettingsModel(service: service, dataDirectory: model.dataDirectory))
     appDelegate.configure(model: model, notifications: notifications, gate: gate)
   }
 
   var body: some Scene {
     let presenter = appDelegate.presenter
     MenuBarExtra {
-      PopoverView(model: model, presentBoard: presenter.present)
+      PopoverView(
+        model: model, presentBoard: { presenter.present() },
+        presentSettings: { presenter.present(.settings) })
     } label: {
       ConnectingMenuBarLabel(presenter: presenter) {
         MenuBarLabel(count: model.projection?.counts.attention ?? 0)
@@ -54,15 +59,30 @@ private struct KanbanApp: App {
     }
     .menuBarExtraStyle(.window)
 
+    Window("Settings", id: BoardPresenter.settingsWindowID) {
+      SettingsView(settings: settings, setUpBusy: gate.guide?.isBusy == true) {
+        gate.open()
+        presenter.present()
+      }
+      .background(WindowReader { presenter.track($0, as: .settings) })
+    }
+    .defaultLaunchBehavior(.suppressed)
+    .defaultSize(width: Theme.Metric.settingsWidth, height: 760)
+    .windowResizability(.contentMinSize)
+
     // Suppressed so a future login-item launch can stay in the menu bar; user launches present it from the delegate.
     Window("Kanban", id: BoardPresenter.windowID) {
       SetupRoot(model: model, setup: gate)
-        .background(WindowReader { presenter.track(boardWindow: $0) })
+        .background(WindowReader { presenter.track($0) })
     }
     .defaultLaunchBehavior(.suppressed)
     .defaultSize(Theme.Metric.windowDefault)
     .windowStyle(.hiddenTitleBar)
     .commands {
+      CommandGroup(replacing: .appSettings) {
+        Button("Settings…") { presenter.present(.settings) }
+          .keyboardShortcut(",", modifiers: .command)
+      }
       CommandGroup(after: .appInfo) {
         Button("Set Up Agents…") {
           gate.open()
@@ -94,7 +114,7 @@ private struct KanbanApp: App {
 @MainActor
 private final class AppDelegate: NSObject, NSApplicationDelegate {
   let presenter = BoardPresenter()
-  private lazy var routing = NotificationRouting(present: presenter.present)
+  private lazy var routing = NotificationRouting(present: { [presenter] in presenter.present() })
   private weak var model: BoardModel?
   private var notifications: SystemNotifications?
   private var gate: SetupGate?

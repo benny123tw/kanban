@@ -130,6 +130,38 @@ final class LiveSetupService: SetupService {
     }
   }
 
+  func healthReport(dataDirectory: String) async -> HealthCheck {
+    guard let home else { return .failed(Self.invalidHomeMessage) }
+    return await runBlocking { [self] in
+      // Settings shows Checking… meanwhile, and a login shell started right after launch can take longer than 3 s.
+      let probed = probeVariables(["CLAUDE_CONFIG_DIR", "CODEX_HOME", "PATH"], home: home, timeout: .seconds(10))
+      let overrides: ConfigOverrides
+      if isolatedHome {
+        overrides = ConfigOverrides()
+      } else if let probed {
+        overrides = ConfigOverrides(claude: Self.absolutePath(probed[0]), codex: Self.absolutePath(probed[1]))
+        cachedOverrides.withLock { $0 = overrides }
+      } else {
+        overrides = configOverrides(home: home)
+      }
+      let shell = Self.loginShell(from: Self.shellPath ?? "")
+      let shellName = if case .other(let name) = shell { name } else { "\(shell)" }
+      let appTools =
+        FileManager.default.isExecutableFile(atPath: (sourceDir as NSString).appendingPathComponent("kan"))
+        ? sourceDir : nil
+      do {
+        let report = try KanbanBindings.healthReport(
+          home: home, claudeConfigDir: overrides.claude, codexHome: overrides.codex,
+          dataDir: dataDirectory, appTools: appTools,
+          path: probed?[2],
+          pathSource: "your login shell (\(shellName))")
+        return .report(Self.displayReport(report, home: home))
+      } catch {
+        return .failed(BoardModel.message(for: error))
+      }
+    }
+  }
+
   func notificationAuthorization() async -> NotificationAuthorization {
     await notifications.authorization()
   }
@@ -148,6 +180,38 @@ final class LiveSetupService: SetupService {
   @MainActor func reveal(_ absolutePath: String) {
     guard home != nil else { return }
     NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: absolutePath)])
+  }
+
+  /// Shortens the setup home to `~` in what Settings shows; the home may be an isolated test home.
+  static func displayReport(_ report: HealthReport, home: String) -> HealthReport {
+    let prefix = home.hasSuffix("/") ? home : home + "/"
+    // Only a path that starts at the home counts, not one that merely contains it.
+    let startOfPath = try? NSRegularExpression(
+      pattern: "(^|(?<=[\\s(]))" + NSRegularExpression.escapedPattern(for: prefix))
+    var report = report
+    report.findings = report.findings.map { finding in
+      let message = finding.message
+      let shown =
+        startOfPath?.stringByReplacingMatches(
+          in: message, range: NSRange(message.startIndex..., in: message), withTemplate: "~/") ?? message
+      return HealthFinding(level: finding.level, code: finding.code, message: shown)
+    }
+    report.agents = report.agents.map {
+      var agent = $0
+      agent.configPath = displayPath($0.configPath, home: home)
+      return agent
+    }
+    report.tools = report.tools.map {
+      var tool = $0
+      tool.path = displayPath($0.path, home: home)
+      return tool
+    }
+    report.path = report.path.map {
+      var path = $0
+      path.kan = $0.kan.map { displayPath($0, home: home) }
+      return path
+    }
+    return report
   }
 
   static func loginShell(from path: String) -> LoginShell {
@@ -185,6 +249,15 @@ final class LiveSetupService: SetupService {
   }
 
   private func probeConfigOverrides(home: String) -> ConfigOverrides? {
+    probeVariables(["CLAUDE_CONFIG_DIR", "CODEX_HOME"], home: home).map {
+      ConfigOverrides(claude: Self.absolutePath($0[0]), codex: Self.absolutePath($0[1]))
+    }
+  }
+
+  /// The values of `names` in the login shell, which can differ from the app's launchd environment.
+  private func probeVariables(
+    _ names: [String], home: String, timeout: DispatchTimeInterval = .seconds(3)
+  ) -> [String]? {
     let file = FileManager.default.temporaryDirectory.appendingPathComponent(
       "kanban-setup-\(UUID())")
     guard
@@ -195,30 +268,38 @@ final class LiveSetupService: SetupService {
     guard let output = try? FileHandle(forUpdating: file) else { return nil }
     defer { try? output.close() }
 
-    let command = #"printf '\0\#(Self.configMarker)\0%s\0%s\0' "$CLAUDE_CONFIG_DIR" "$CODEX_HOME""#
-    guard runShell(command, home: home, output: output) == 0 else { return nil }
+    let formats = String(repeating: "%s\\0", count: names.count)
+    let values = names.map { "\"$\($0)\"" }.joined(separator: " ")
+    let command = "printf '\\0\(Self.configMarker)\\0\(formats)' \(values)"
+    guard runShell(command, home: home, output: output, timeout: timeout) == 0 else { return nil }
     do {
       let size = try output.seekToEnd()
       try output.seek(toOffset: size > 64 * 1024 ? size - 64 * 1024 : 0)
       guard let data = try output.readToEnd() else { return nil }
-      return Self.parseConfigOverrides(data)
+      return Self.parseProbe(data, count: names.count)
     } catch {
       return nil
     }
   }
 
   static func parseConfigOverrides(_ output: Data) -> ConfigOverrides? {
+    parseProbe(output, count: 2).map {
+      ConfigOverrides(claude: absolutePath($0[0]), codex: absolutePath($0[1]))
+    }
+  }
+
+  static func parseProbe(_ output: Data, count: Int) -> [String]? {
     let marker = Data("\0\(configMarker)\0".utf8)
     guard let frame = output.range(of: marker, options: .backwards) else { return nil }
     let fields = output[frame.upperBound...].split(separator: 0, omittingEmptySubsequences: false)
-    guard fields.count == 3, fields[2].isEmpty,
-      let claude = String(bytes: fields[0], encoding: .utf8),
-      let codex = String(bytes: fields[1], encoding: .utf8)
-    else { return nil }
-    return ConfigOverrides(claude: absolutePath(claude), codex: absolutePath(codex))
+    guard fields.count == count + 1, fields[count].isEmpty else { return nil }
+    let values = fields.prefix(count).compactMap { String(bytes: $0, encoding: .utf8) }
+    return values.count == count ? values : nil
   }
 
-  private func runShell(_ command: String, home: String, output: FileHandle) -> Int32? {
+  private func runShell(
+    _ command: String, home: String, output: FileHandle, timeout: DispatchTimeInterval = .seconds(3)
+  ) -> Int32? {
     guard let shell = Self.absolutePath(Self.shellPath) else { return nil }
     let process = Process()
     process.executableURL = URL(fileURLWithPath: shell)
@@ -235,7 +316,7 @@ final class LiveSetupService: SetupService {
     } catch {
       return nil
     }
-    guard exited.wait(timeout: .now() + .seconds(3)) == .success else {
+    guard exited.wait(timeout: .now() + timeout) == .success else {
       if process.isRunning { kill(process.processIdentifier, SIGKILL) }
       _ = exited.wait(timeout: .now() + .seconds(1))
       return nil
