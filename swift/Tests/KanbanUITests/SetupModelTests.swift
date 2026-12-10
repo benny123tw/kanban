@@ -83,6 +83,14 @@ final class FakeSetupService: SetupService {
     return requestedAuthorization
   }
 
+  var health: HealthCheck = .failed("No report")
+  private(set) var healthReads: [String] = []
+
+  func healthReport(dataDirectory: String) async -> HealthCheck {
+    healthReads.append(dataDirectory)
+    return health
+  }
+
   func openNotificationSettings() { settingsOpens += 1 }
   func reveal(_ absolutePath: String) { revealed.append(absolutePath) }
 }

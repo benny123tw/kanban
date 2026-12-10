@@ -4,11 +4,16 @@ import SwiftUI
 public struct PopoverView: View {
   @Bindable var model: BoardModel
   let presentBoard: @MainActor () -> Void
+  let presentSettings: @MainActor () -> Void
   @State private var contentHeight: CGFloat = 0
 
-  public init(model: BoardModel, presentBoard: @escaping @MainActor () -> Void) {
+  public init(
+    model: BoardModel, presentBoard: @escaping @MainActor () -> Void,
+    presentSettings: @escaping @MainActor () -> Void
+  ) {
     self.model = model
     self.presentBoard = presentBoard
+    self.presentSettings = presentSettings
   }
 
   public var body: some View {
@@ -200,6 +205,14 @@ public struct PopoverView: View {
       .keyboardShortcut("n", modifiers: .command)
 
       Spacer()
+      Button {
+        presentSettings()
+      } label: {
+        Image(systemName: "gearshape").frame(width: Theme.Metric.historyIconWidth + 8)
+      }
+      .buttonStyle(KanbanButtonStyle(kind: .ghost))
+      .help("Settings (⌘,)")
+      .accessibilityLabel("Settings")
       Button("Quit") { NSApp.terminate(nil) }
         .buttonStyle(KanbanButtonStyle(kind: .ghost))
     }

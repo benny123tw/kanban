@@ -130,6 +130,28 @@ final class LiveSetupService: SetupService {
     }
   }
 
+  func healthReport(dataDirectory: String) async -> HealthCheck {
+    guard let home else { return .failed(Self.invalidHomeMessage) }
+    return await runBlocking { [self] in
+      let overrides = configOverrides(home: home)
+      let shell = Self.loginShell(from: Self.shellPath ?? "")
+      let shellName = if case .other(let name) = shell { name } else { "\(shell)" }
+      let appTools =
+        FileManager.default.isExecutableFile(atPath: (sourceDir as NSString).appendingPathComponent("kan"))
+        ? sourceDir : nil
+      do {
+        let report = try KanbanBindings.healthReport(
+          home: home, claudeConfigDir: overrides.claude, codexHome: overrides.codex,
+          dataDir: dataDirectory, appTools: appTools,
+          path: probeVariables(["PATH"], home: home)?.first,
+          pathSource: "your login shell (\(shellName))")
+        return .report(Self.displayReport(report, home: home))
+      } catch {
+        return .failed(BoardModel.message(for: error))
+      }
+    }
+  }
+
   func notificationAuthorization() async -> NotificationAuthorization {
     await notifications.authorization()
   }
@@ -148,6 +170,31 @@ final class LiveSetupService: SetupService {
   @MainActor func reveal(_ absolutePath: String) {
     guard home != nil else { return }
     NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: absolutePath)])
+  }
+
+  /// Shortens the setup home to `~` in what Settings shows; the home may be an isolated test home.
+  static func displayReport(_ report: HealthReport, home: String) -> HealthReport {
+    let prefix = home.hasSuffix("/") ? home : home + "/"
+    var report = report
+    report.findings = report.findings.map {
+      HealthFinding(level: $0.level, code: $0.code, message: $0.message.replacingOccurrences(of: prefix, with: "~/"))
+    }
+    report.agents = report.agents.map {
+      var agent = $0
+      agent.configPath = displayPath($0.configPath, home: home)
+      return agent
+    }
+    report.tools = report.tools.map {
+      var tool = $0
+      tool.path = displayPath($0.path, home: home)
+      return tool
+    }
+    report.path = report.path.map {
+      var path = $0
+      path.kan = $0.kan.map { displayPath($0, home: home) }
+      return path
+    }
+    return report
   }
 
   static func loginShell(from path: String) -> LoginShell {
@@ -185,6 +232,13 @@ final class LiveSetupService: SetupService {
   }
 
   private func probeConfigOverrides(home: String) -> ConfigOverrides? {
+    probeVariables(["CLAUDE_CONFIG_DIR", "CODEX_HOME"], home: home).map {
+      ConfigOverrides(claude: Self.absolutePath($0[0]), codex: Self.absolutePath($0[1]))
+    }
+  }
+
+  /// The values of `names` in the login shell, which can differ from the app's launchd environment.
+  private func probeVariables(_ names: [String], home: String) -> [String]? {
     let file = FileManager.default.temporaryDirectory.appendingPathComponent(
       "kanban-setup-\(UUID())")
     guard
@@ -195,27 +249,33 @@ final class LiveSetupService: SetupService {
     guard let output = try? FileHandle(forUpdating: file) else { return nil }
     defer { try? output.close() }
 
-    let command = #"printf '\0\#(Self.configMarker)\0%s\0%s\0' "$CLAUDE_CONFIG_DIR" "$CODEX_HOME""#
+    let formats = String(repeating: "%s\\0", count: names.count)
+    let values = names.map { "\"$\($0)\"" }.joined(separator: " ")
+    let command = "printf '\\0\(Self.configMarker)\\0\(formats)' \(values)"
     guard runShell(command, home: home, output: output) == 0 else { return nil }
     do {
       let size = try output.seekToEnd()
       try output.seek(toOffset: size > 64 * 1024 ? size - 64 * 1024 : 0)
       guard let data = try output.readToEnd() else { return nil }
-      return Self.parseConfigOverrides(data)
+      return Self.parseProbe(data, count: names.count)
     } catch {
       return nil
     }
   }
 
   static func parseConfigOverrides(_ output: Data) -> ConfigOverrides? {
+    parseProbe(output, count: 2).map {
+      ConfigOverrides(claude: absolutePath($0[0]), codex: absolutePath($0[1]))
+    }
+  }
+
+  static func parseProbe(_ output: Data, count: Int) -> [String]? {
     let marker = Data("\0\(configMarker)\0".utf8)
     guard let frame = output.range(of: marker, options: .backwards) else { return nil }
     let fields = output[frame.upperBound...].split(separator: 0, omittingEmptySubsequences: false)
-    guard fields.count == 3, fields[2].isEmpty,
-      let claude = String(bytes: fields[0], encoding: .utf8),
-      let codex = String(bytes: fields[1], encoding: .utf8)
-    else { return nil }
-    return ConfigOverrides(claude: absolutePath(claude), codex: absolutePath(codex))
+    guard fields.count == count + 1, fields[count].isEmpty else { return nil }
+    let values = fields.prefix(count).compactMap { String(bytes: $0, encoding: .utf8) }
+    return values.count == count ? values : nil
   }
 
   private func runShell(_ command: String, home: String, output: FileHandle) -> Int32? {

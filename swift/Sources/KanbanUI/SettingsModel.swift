@@ -1,0 +1,87 @@
+import Foundation
+import KanbanBindings
+import Observation
+
+@MainActor @Observable
+public final class SettingsModel {
+  public enum Health: Equatable {
+    case checking
+    case ready(HealthReport)
+    case failed(String)
+  }
+
+  public private(set) var health: Health = .checking
+  public private(set) var notifications: NotificationAuthorization?
+  public private(set) var checking = false
+  public private(set) var reinstalling = false
+  public private(set) var reinstallErrors: [String] = []
+  public private(set) var requestingNotifications = false
+  public let dataDirectory: String
+
+  private let service: any SetupService
+  private var generation = 0
+
+  public init(service: any SetupService, dataDirectory: String) {
+    self.service = service
+    self.dataDirectory = dataDirectory
+  }
+
+  public var report: HealthReport? {
+    if case .ready(let report) = health { report } else { nil }
+  }
+
+  public var warnings: [HealthFinding] { findings(.warning) }
+  public var notes: [HealthFinding] { findings(.info) }
+
+  /// D11: offered when an installed tool is missing, unusable, or not the app's copy, never applied on its own.
+  public var offersReinstall: Bool {
+    report?.tools.contains { !$0.present || !$0.executable || $0.matchesApp == false } == true
+  }
+
+  /// Reads the report and the notification setting; it never asks for notification permission.
+  public func refresh() async {
+    generation += 1
+    let current = generation
+    checking = true
+    async let health = service.healthReport(dataDirectory: dataDirectory)
+    async let notifications = service.notificationAuthorization()
+    let (check, authorization) = await (health, notifications)
+    guard current == generation else { return }
+    switch check {
+    case .report(let report): self.health = .ready(report)
+    case .failed(let message): self.health = .failed(message)
+    }
+    self.notifications = authorization
+    checking = false
+  }
+
+  public func reinstallTools() async {
+    guard !reinstalling else { return }
+    reinstalling = true
+    let results = await service.installTools()
+    reinstallErrors = results.compactMap { tool in
+      if case .failed(let message) = tool.state { "\(tool.name): \(message)" } else { nil }
+    }
+    reinstalling = false
+    await refresh()
+  }
+
+  public func turnOnNotifications() async {
+    guard notifications == .notDetermined, !requestingNotifications else { return }
+    requestingNotifications = true
+    notifications = await service.requestNotifications()
+    requestingNotifications = false
+  }
+
+  public func openNotificationSettings() {
+    service.openNotificationSettings()
+  }
+
+  public func revealDataDirectory() {
+    service.reveal(dataDirectory)
+  }
+
+  private func findings(_ level: HealthLevel) -> [HealthFinding] {
+    report?.findings.filter { $0.level == level } ?? []
+  }
+}

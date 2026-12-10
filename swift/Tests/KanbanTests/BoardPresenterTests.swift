@@ -57,7 +57,7 @@ private func makeWindow() -> NSWindow {
   let recorder = Recorder()
   let presenter = recorder.presenter()
   let board = makeWindow()
-  presenter.track(boardWindow: board)
+  presenter.track(board)
 
   recorder.close(board)
 
@@ -69,7 +69,7 @@ private func makeWindow() -> NSWindow {
   let recorder = Recorder()
   let presenter = recorder.presenter()
   let board = makeWindow()
-  presenter.track(boardWindow: board)
+  presenter.track(board)
 
   recorder.close(makeWindow())
   recorder.close(makeWindow())
@@ -82,11 +82,11 @@ private func makeWindow() -> NSWindow {
   let recorder = Recorder()
   let presenter = recorder.presenter()
   let first = makeWindow()
-  presenter.track(boardWindow: first)
+  presenter.track(first)
   recorder.close(first)
 
   let second = makeWindow()
-  presenter.track(boardWindow: second)
+  presenter.track(second)
   recorder.close(first)
   recorder.close(second)
 
@@ -99,11 +99,44 @@ private func makeWindow() -> NSWindow {
   let presenter = recorder.presenter()
   presenter.connect { recorder.steps.append("open") }
   let board = makeWindow()
-  presenter.track(boardWindow: board)
+  presenter.track(board)
 
   recorder.close(board)
   presenter.present()
   recorder.close(board)
 
   #expect(recorder.steps == ["accessory", "regular", "open", "activate", "accessory"])
+}
+
+@MainActor
+@Test func settingsOpensLikeTheBoard() {
+  let recorder = Recorder()
+  let presenter = recorder.presenter()
+  presenter.connect(.settings) { recorder.steps.append("open settings") }
+
+  presenter.present(.settings)
+
+  #expect(recorder.steps == ["regular", "open settings", "activate"])
+}
+
+@MainActor
+@Test func theAppStaysInTheDockUntilBothBoardAndSettingsClose() {
+  let recorder = Recorder()
+  let presenter = recorder.presenter()
+  let board = makeWindow()
+  let settings = makeWindow()
+  presenter.track(board)
+  presenter.track(settings, as: .settings)
+
+  recorder.close(board)
+  #expect(recorder.steps.isEmpty)
+  recorder.close(settings)
+  #expect(recorder.steps == ["accessory"])
+
+  presenter.connect(.board) { recorder.steps.append("open") }
+  presenter.present()
+  recorder.close(settings)
+  #expect(recorder.steps == ["accessory", "regular", "open", "activate"])
+  recorder.close(board)
+  #expect(recorder.steps.last == "accessory")
 }

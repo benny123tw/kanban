@@ -1,16 +1,20 @@
 import AppKit
 import SwiftUI
 
-/// Shows the board in the Dock and Cmd-Tab while its window is open; the process otherwise stays an accessory app.
+enum PresentedWindow: Hashable {
+  case board, settings
+}
+
+/// Shows the app in the Dock and Cmd-Tab while the board or Settings is open; the process otherwise stays an accessory app.
 @MainActor
 final class BoardPresenter {
   private let setActivationPolicy: (NSApplication.ActivationPolicy) -> Void
   private let activate: () -> Void
   private let notificationCenter: NotificationCenter
-  private var openBoardWindow: (() -> Void)?
-  private var presentWhenConnected = false
-  private weak var boardWindow: NSWindow?
-  private var closeObserver: NSObjectProtocol?
+  private var openers: [PresentedWindow: () -> Void] = [:]
+  private var presentWhenConnected: Set<PresentedWindow> = []
+  private var open: Set<PresentedWindow> = []
+  private var tracked: [PresentedWindow: TrackedWindow] = [:]
 
   init(
     setActivationPolicy: @escaping (NSApplication.ActivationPolicy) -> Void = { NSApp.setActivationPolicy($0) },
@@ -24,43 +28,45 @@ final class BoardPresenter {
   }
 
   /// SwiftUI hands out the window opener only inside a view, which may appear after launch asks to present.
-  func connect(openBoardWindow: @escaping () -> Void) {
-    self.openBoardWindow = openBoardWindow
-    if presentWhenConnected {
-      presentWhenConnected = false
-      present()
+  func connect(_ window: PresentedWindow = .board, opener: @escaping () -> Void) {
+    openers[window] = opener
+    if presentWhenConnected.remove(window) != nil {
+      present(window)
     }
   }
 
-  func present() {
-    guard let openBoardWindow else {
-      presentWhenConnected = true
+  func present(_ window: PresentedWindow = .board) {
+    guard let opener = openers[window] else {
+      presentWhenConnected.insert(window)
       return
     }
+    open.insert(window)
     setActivationPolicy(.regular)
-    openBoardWindow()
+    opener()
     activate()
   }
 
-  func track(boardWindow window: NSWindow) {
-    guard window !== boardWindow else { return }
-    stopObservingClose()
-    boardWindow = window
-    closeObserver = notificationCenter.addObserver(
-      forName: NSWindow.willCloseNotification, object: window, queue: nil
+  func track(_ nsWindow: NSWindow, as window: PresentedWindow = .board) {
+    open.insert(window)
+    guard nsWindow !== tracked[window]?.window else { return }
+    if let observer = tracked[window]?.observer { notificationCenter.removeObserver(observer) }
+    let observer = notificationCenter.addObserver(
+      forName: NSWindow.willCloseNotification, object: nsWindow, queue: nil
     ) { [weak self] _ in
-      MainActor.assumeIsolated { self?.boardWindowWillClose() }
+      MainActor.assumeIsolated { self?.willClose(window) }
     }
+    tracked[window] = TrackedWindow(window: nsWindow, observer: observer)
   }
 
-  /// SwiftUI reuses the board's NSWindow when it reopens, without moving the reader view again, so the observer stays.
-  private func boardWindowWillClose() {
-    setActivationPolicy(.accessory)
+  /// SwiftUI reuses a window's NSWindow when it reopens, without moving the reader view again, so the observer stays.
+  private func willClose(_ window: PresentedWindow) {
+    open.remove(window)
+    if open.isEmpty { setActivationPolicy(.accessory) }
   }
 
-  private func stopObservingClose() {
-    if let closeObserver { notificationCenter.removeObserver(closeObserver) }
-    closeObserver = nil
+  private struct TrackedWindow {
+    weak var window: NSWindow?
+    let observer: NSObjectProtocol
   }
 }
 
@@ -96,11 +102,13 @@ struct ConnectingMenuBarLabel<Label: View>: View {
 
   var body: some View {
     label.onAppear {
-      presenter.connect { openWindow(id: BoardPresenter.windowID) }
+      presenter.connect(.board) { openWindow(id: BoardPresenter.windowID) }
+      presenter.connect(.settings) { openWindow(id: BoardPresenter.settingsWindowID) }
     }
   }
 }
 
 extension BoardPresenter {
   static let windowID = "board"
+  static let settingsWindowID = "settings"
 }

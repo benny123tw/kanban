@@ -162,7 +162,7 @@ pub fn install_tools(
         .collect())
 }
 
-fn hook_home(
+pub(crate) fn hook_home(
     home: &str,
     claude_config_dir: Option<&str>,
     codex_home: Option<&str>,
@@ -180,7 +180,7 @@ fn hook_home(
     })
 }
 
-fn absolute_path<'a>(path: &'a str, name: &str) -> Result<&'a Path, BoardError> {
+pub(crate) fn absolute_path<'a>(path: &'a str, name: &str) -> Result<&'a Path, BoardError> {
     let absolute = Path::new(path);
     if !absolute.is_absolute() || path.contains('\0') {
         return Err(BoardError::Invalid {
