@@ -133,7 +133,8 @@ final class LiveSetupService: SetupService {
   func healthReport(dataDirectory: String) async -> HealthCheck {
     guard let home else { return .failed(Self.invalidHomeMessage) }
     return await runBlocking { [self] in
-      let probed = probeVariables(["CLAUDE_CONFIG_DIR", "CODEX_HOME", "PATH"], home: home)
+      // Settings shows Checking… meanwhile, and a login shell started right after launch can take longer than 3 s.
+      let probed = probeVariables(["CLAUDE_CONFIG_DIR", "CODEX_HOME", "PATH"], home: home, timeout: .seconds(10))
       let overrides: ConfigOverrides
       if isolatedHome {
         overrides = ConfigOverrides()
@@ -254,7 +255,9 @@ final class LiveSetupService: SetupService {
   }
 
   /// The values of `names` in the login shell, which can differ from the app's launchd environment.
-  private func probeVariables(_ names: [String], home: String) -> [String]? {
+  private func probeVariables(
+    _ names: [String], home: String, timeout: DispatchTimeInterval = .seconds(3)
+  ) -> [String]? {
     let file = FileManager.default.temporaryDirectory.appendingPathComponent(
       "kanban-setup-\(UUID())")
     guard
@@ -268,7 +271,7 @@ final class LiveSetupService: SetupService {
     let formats = String(repeating: "%s\\0", count: names.count)
     let values = names.map { "\"$\($0)\"" }.joined(separator: " ")
     let command = "printf '\\0\(Self.configMarker)\\0\(formats)' \(values)"
-    guard runShell(command, home: home, output: output) == 0 else { return nil }
+    guard runShell(command, home: home, output: output, timeout: timeout) == 0 else { return nil }
     do {
       let size = try output.seekToEnd()
       try output.seek(toOffset: size > 64 * 1024 ? size - 64 * 1024 : 0)
@@ -294,7 +297,9 @@ final class LiveSetupService: SetupService {
     return values.count == count ? values : nil
   }
 
-  private func runShell(_ command: String, home: String, output: FileHandle) -> Int32? {
+  private func runShell(
+    _ command: String, home: String, output: FileHandle, timeout: DispatchTimeInterval = .seconds(3)
+  ) -> Int32? {
     guard let shell = Self.absolutePath(Self.shellPath) else { return nil }
     let process = Process()
     process.executableURL = URL(fileURLWithPath: shell)
@@ -311,7 +316,7 @@ final class LiveSetupService: SetupService {
     } catch {
       return nil
     }
-    guard exited.wait(timeout: .now() + .seconds(3)) == .success else {
+    guard exited.wait(timeout: .now() + timeout) == .success else {
       if process.isRunning { kill(process.processIdentifier, SIGKILL) }
       _ = exited.wait(timeout: .now() + .seconds(1))
       return nil
