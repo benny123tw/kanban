@@ -381,3 +381,29 @@ fn no_kan_on_path_says_agents_cannot_run_it() {
     assert_eq!(report.warnings(), 1);
     assert_eq!(codes(&report)[0], (Level::Warning, "kan_not_on_path"));
 }
+
+#[test]
+fn an_event_log_twice_the_rotation_size_is_a_problem() {
+    let fixture = Fixture::new();
+    fixture.logs("", "");
+    let events = fixture.data.join(paths::EVENTS_FILE);
+    let file = fs::File::options().write(true).open(&events).unwrap();
+    file.set_len(2 * crate::rotate::ROTATE_BYTES - 1).unwrap();
+    assert!(
+        !codes(&fixture.report(true, None)).contains(&(Level::Warning, "event_log_not_rotated"))
+    );
+
+    file.set_len(2 * crate::rotate::ROTATE_BYTES).unwrap();
+    let report = fixture.report(true, None);
+    assert!(codes(&report).contains(&(Level::Warning, "event_log_not_rotated")));
+    let finding = report
+        .findings
+        .iter()
+        .find(|finding| finding.code == "event_log_not_rotated")
+        .unwrap();
+    assert!(
+        finding.message.contains("holds 20 MB"),
+        "{}",
+        finding.message
+    );
+}

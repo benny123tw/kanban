@@ -134,7 +134,7 @@ flowchart LR
 - `KANBAN_HOME` wins if set (tests always use a temp dir and never touch real dirs).
 - macOS: `~/Library/Application Support/kanban/` (⚠️ this branch cannot be executed on Linux; it is compile-time only).
 - Linux: `$XDG_DATA_HOME/kanban/`, or `~/.local/share/kanban/` if unset.
-- In the directory: `events.jsonl` (hook), `tasks.jsonl` (CLI), `tasks.lock` (ephemeral lock file), `raw-events.jsonl` (M0 shell shim only).
+- In the directory: `events.jsonl` (hook), `events.1.jsonl` (the previous generation, after rotation, §7.1), `tasks.jsonl` (CLI), `tasks.lock` and `events.lock` (ephemeral lock files), `raw-events.jsonl` (M0 shell shim only).
 
 ---
 ## 3. Hook events as documented (verified)
@@ -461,7 +461,18 @@ Each session has three derived fields. Tasks also have notes the agent writes (�
 💡 **MVP: two append-only logs — `events.jsonl` and `tasks.jsonl` — are the source of truth; replay them each time.** 🧪 The CLI and the app's live worker replay both files in full on every change. Measured in M3 PR 9, core replay takes about 3 ms per MB: 33 ms at 10 MB and 322 ms at 100 MB. The CLI's peak memory is about 4.5 times the log size. With rotation (D4), about 20 MB of events stay to replay, and the app spends about 12% of a core at one event a second ([M3 plan](m3-plan.md#replay-measurements-pr-9)).
 
 - If replay gets slow, add SQLite later (`rusqlite`, bundled) for snapshots and the last-read offset.
-- When a log grows too large, rotate: rename to `events.1.jsonl` once it exceeds 10MB. 🧪 The reader already reads `events.1.jsonl` then `events.jsonl`. ⚠️ **Rotation itself is not implemented** (several shims renaming at once is a race; 💡 I would have the app do it at startup, not the shim).
+- 🧪 **Rotation (M3 PR 10, D4 A).** Once `events.jsonl` holds 10 MB (10,000,000 bytes), it is renamed over `events.1.jsonl`, so the reader replays at most two generations: the previous file and the current one. `tasks.jsonl` never rotates.
+  - 💡 **One atomic rename.** A crash leaves either the old pair of files or the new pair. The older `events.1.jsonl` is dropped by the same rename.
+  - 💡 **Hooks never rotate.** Each hook opens `events.jsonl` with `O_APPEND` and writes its line with one `write_all`, which is a single write for a line this size. A hook that opened the file just before a rename writes its whole line into `events.1.jsonl`, which is still read. The next hook creates a new `events.jsonl`.
+  - 💡 **A renamed file is kept for 10 minutes.** The next rotation skips while `events.1.jsonl` changed (renamed or appended to) within the last 10 minutes. A hook stalled between its open and its write would otherwise write into a file the rename just unlinked. Two rotations are normally days apart, so this delays almost nothing.
+  - 💡 **Only the app rotates.** The live worker checks the size it already reads for its change fingerprint, at startup and on every pass (normally every 2 seconds). It tries `events.lock`, created like `tasks.lock`, without waiting: another holder means it skips the pass. Under the lock it checks the size again, so a rotator that saw the old file cannot rename the new small one and drop a generation. A lock older than 10 seconds is taken over, as with `tasks.lock`; a holder stalled that long between its check and its rename could still drop a generation. A failed rotation leaves the board readable and is tried on the next pass. `kan` does not rotate, and `kan doctor` warns when `events.jsonl` reaches twice the limit, which means the app has not run or cannot rename in the data directory.
+  - 💡 **Readers retry across a rotation.** A full read compares the files' identities (device and inode) before and after. If a rotation landed between reading `events.1.jsonl` and `events.jsonl`, it reads again, up to three times. Rotations are at least 10 minutes apart, so the second read is consistent.
+  - 💡 **No notification from dropped history.** Dropping a generation can change how retained events fold: a Codex permission request whose turn ended in the dropped file reads as waiting again. On a pass that dropped a generation, the worker posts a needs-input notification only for a session with an event newer than the previous snapshot.
+  - ⚠️ **What a dropped generation takes with it.** Each of these needs history about 10 MB old, about ten days at the measured rate:
+    - Its sessions leave the board and timelines. Explicit claims live in `tasks.jsonl` and stay, but a task whose sessions are all gone shows no sessions.
+    - A `/clear` successor inherits its task from the boundary events (§5.5). A successor still running after its `/clear` start was dropped returns to Unassigned, or to a task its branch binds. If one of two candidate predecessors was dropped, the successor can inherit from the other. Drag a session onto its task to make the claim explicit.
+    - A task's timeline shows the first retained event of a session as its start.
+    - An assignment that passes its checks just as its session's generation is dropped still writes its claim. The session is not on the board to show it.
 
 ### 7.2 Workspace layout (🧪 already created; repo `benny123tw/kanban`, on the box at `/workspace/agent-board/`)
 
@@ -576,7 +587,7 @@ The UniFFI adapter maps the same core snapshot that `kan list --json` uses into 
 
 | Check | How | Finding |
 |---|---|---|
-| Data directory and log sizes | `events.jsonl`, `events.1.jsonl`, `tasks.jsonl` sizes | A missing directory is a note: it appears with the first event. A path that is not a directory, or cannot be read, is a warning |
+| Data directory and log sizes | `events.jsonl`, `events.1.jsonl`, `tasks.jsonl` sizes | A missing directory is a note: it appears with the first event. A path that is not a directory, or cannot be read, is a warning. An `events.jsonl` of twice the rotation size (20 MB) is a warning: only the running app rotates it (§7.1) |
 | Bad lines | The same parsers the board uses, each file on its own. A log that is not a regular file is not opened | Any bad or unreadable log is a warning. A torn write or a task op from a newer `kan` makes a bad line (§7.5, version skew) |
 | Hooks per agent | `hooks::status`, the same check as `kan hooks status` | Not installed, needing repair, or an unreadable config is a warning. A missing config directory is a note |
 | Last event per agent | Newest `ts_ms` per agent in the event log, with the board's agent aliases | Never a warning: a quiet log only means no agent ran. A connected agent with no events is a note, unless a log could not be read |
@@ -588,7 +599,7 @@ The UniFFI adapter maps the same core snapshot that `kan list --json` uses into 
 - 💡 **Which app.** `kan doctor` compares with the app given by `--app`, else the app it runs from, else `Kanban.app` in `/Applications` or `~/Applications`. Each must be a `.app` with `Contents/Info.plist` and `Contents/Helpers/kan`. With none found, it says so in a note.
 - 💡 **Execute bit only.** Any execute bit counts, because std cannot ask whether this process may run a file without running it. `install_tools` always writes mode 755.
 - 💡 **Whose PATH.** `kan doctor` reports the shell it runs in. The app starts from launchd, whose PATH agents never see, so Settings reads `PATH` from the login shell with the same probe it uses for `CLAUDE_CONFIG_DIR` and `CODEX_HOME`, and reports that.
-- Nothing here runs in the hook's path. The report reads the whole event log, as the board already does; rotation (M3 PR 10) bounds it. Tools are compared in 64 KiB chunks.
+- Nothing here runs in the hook's path. The report reads the whole event log, as the board already does; rotation bounds it (§7.1). Tools are compared in 64 KiB chunks.
 - `--json` fails with the usual `{ok: false, error}` when a path is not UTF-8, instead of printing a partial report.
 
 ---
@@ -707,7 +718,7 @@ The debug Rust dylib supplies metadata for Swift binding generation. The build p
 | **Privacy** | The log contains prompt fragments, paths, and agent notes | 🧪 Store only truncated text, no `tool_input`, file mode `0600`, `KANBAN_NO_TEXT=1` to disable text; nothing is uploaded |
 | **Auto-summary recursion and cost** | The summarizer itself would fire hooks | `KANBAN_INTERNAL=1`, opt-in, rate limit |
 | **Learning curve** | No Swift or UniFFI experience | JSON fallback first, have an AI draft the SwiftUI skeleton, use Pitwall’s `PitwallCore` / `Pitwall` split as a template |
-| **Logs grow without bound** | Append-only | Rotate at 10MB and keep two generations, replaying both ([M3 plan](m3-plan.md), D4). Longer retention is #39. A seven-day replay window is not planned: a partial replay starts the session fold mid-session. ⚠️ Not implemented yet |
+| **Logs grow without bound** | Append-only | Rotate at 10MB and keep two generations, replaying both ([M3 plan](m3-plan.md), D4). Longer retention is #39. A seven-day replay window is not planned: a partial replay starts the session fold mid-session. 🧪 Implemented in M3 PR 10 (§7.1) |
 | **Agents ignore the CLI convention** | The new direction relies on agents calling claim / note / block themselves | Branch binding as a fallback; unassigned list is collapsed but visible; spell it out in `CLAUDE.md` / `AGENTS.md` (§6) |
 | **CLI resolves the wrong session** | ✅ **M0:** both agents expose a session variable in the shell they run commands in, so this mainly bites when a human runs `kan` from a terminal | Order is `--session`, `KANBAN_SESSION`, `CLAUDE_CODE_SESSION_ID` / `CODEX_SESSION_ID`, then cwd only when unique, otherwise error (🧪). Nested agents (both variables set) must pass `--session` (🧪) |
 | **Desktop apps may not share the CLI hook config** | The Claude and Codex desktop apps might ignore `~/.claude/settings.json` / `~/.codex/hooks.json`, or fire different events, so their sessions would be invisible | Check both apps using the [M0 validation kit](m0/README.md#remaining-checks) and record the result. |

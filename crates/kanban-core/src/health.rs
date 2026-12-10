@@ -13,6 +13,7 @@ use std::path::{Path, PathBuf};
 use serde::Serialize;
 
 use crate::hooks::{self, Agent, HookHome, HookState, TOOL_NAMES};
+use crate::rotate::ROTATE_BYTES;
 use crate::{paths, reader, TaskStore};
 
 const REINSTALL: &str = "Reinstall the tools from Kanban › Set Up Agents…";
@@ -120,6 +121,26 @@ pub fn report(options: &HealthOptions<'_>) -> HealthReport {
                 .map(|meta| meta.len()),
         })
         .collect();
+
+    let current_events = data_dir.join(paths::EVENTS_FILE);
+    if let Some(bytes) = fs::metadata(&current_events)
+        .ok()
+        .filter(|meta| meta.is_file())
+        .map(|meta| meta.len())
+        .filter(|&bytes| bytes >= 2 * ROTATE_BYTES)
+    {
+        findings.push(warning(
+            "event_log_not_rotated",
+            format!(
+                "{} holds {} MB, and every board read replays all of it. The app rotates it \
+                 at {} MB while it runs. If Kanban is open and this stays, check that the data \
+                 directory can be written.",
+                current_events.display(),
+                bytes / 1_000_000,
+                ROTATE_BYTES / 1_000_000
+            ),
+        ));
+    }
 
     let mut events_known = data_dir_state.is_some();
     let mut last_events = BTreeMap::<&'static str, u64>::new();

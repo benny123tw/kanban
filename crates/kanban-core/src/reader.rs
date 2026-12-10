@@ -58,12 +58,29 @@ pub fn read_events_file(path: &Path) -> Result<ParseOutcome, BoardError> {
 }
 
 /// Read every event in the data dir: the rotated file first, then the main file.
+///
+/// A rotation between the two reads would pair the dropped generation with the new, empty main
+/// file and lose the generation that was just renamed, so the read is retried when either file
+/// was replaced meanwhile. Rotations are at least `rotate::KEEP_ROTATED_FOR` apart, so the
+/// second attempt already reads one consistent pair; the third is a margin.
 pub fn read_all_events(dir: &Path) -> Result<ParseOutcome, BoardError> {
-    let mut out = read_events_file(&dir.join(EVENTS_ROTATED_FILE))?;
-    let main = read_events_file(&dir.join(EVENTS_FILE))?;
-    out.events.extend(main.events);
-    out.bad_lines += main.bad_lines;
-    Ok(out)
+    read_all_events_with(dir, || {})
+}
+
+fn read_all_events_with(dir: &Path, mut between: impl FnMut()) -> Result<ParseOutcome, BoardError> {
+    const ATTEMPTS: usize = 3;
+    for attempt in 1.. {
+        let before = event_log_fingerprint(dir)?;
+        let mut out = read_events_file(&dir.join(EVENTS_ROTATED_FILE))?;
+        between();
+        let main = read_events_file(&dir.join(EVENTS_FILE))?;
+        out.events.extend(main.events);
+        out.bad_lines += main.bad_lines;
+        if attempt == ATTEMPTS || event_log_fingerprint(dir)?.same_generations(&before) {
+            return Ok(out);
+        }
+    }
+    unreachable!()
 }
 
 /// Metadata for both paths in the event log. A missing file is distinct from an empty one.
@@ -71,6 +88,18 @@ pub fn read_all_events(dir: &Path) -> Result<ParseOutcome, BoardError> {
 pub(crate) struct EventLogFingerprint {
     rotated: Option<FileFingerprint>,
     current: Option<FileFingerprint>,
+}
+
+impl EventLogFingerprint {
+    /// Whether both paths still name the same files, however much was appended to them.
+    fn same_generations(&self, other: &Self) -> bool {
+        FileFingerprint::same_file(&self.rotated, &other.rotated)
+            && FileFingerprint::same_file(&self.current, &other.current)
+    }
+
+    pub(crate) fn current_len(&self) -> u64 {
+        self.current.as_ref().map_or(0, |file| file.len)
+    }
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -84,6 +113,16 @@ struct FileFingerprint {
 }
 
 impl FileFingerprint {
+    #[cfg(unix)]
+    fn same_file(left: &Option<Self>, right: &Option<Self>) -> bool {
+        left.as_ref().map(|file| file.identity) == right.as_ref().map(|file| file.identity)
+    }
+
+    #[cfg(not(unix))]
+    fn same_file(left: &Option<Self>, right: &Option<Self>) -> bool {
+        left.is_some() == right.is_some()
+    }
+
     fn read(path: &Path) -> Result<Option<Self>, BoardError> {
         let metadata = match fs::metadata(path) {
             Ok(metadata) => metadata,
@@ -112,6 +151,13 @@ pub(crate) fn event_log_fingerprint(dir: &Path) -> Result<EventLogFingerprint, B
 pub struct LogFingerprint {
     events: EventLogFingerprint,
     tasks: Option<FileFingerprint>,
+}
+
+impl LogFingerprint {
+    /// Bytes in `events.jsonl`, the file rotation watches.
+    pub fn current_events_len(&self) -> u64 {
+        self.events.current_len()
+    }
 }
 
 pub fn log_fingerprint(dir: &Path) -> Result<LogFingerprint, BoardError> {
@@ -185,6 +231,39 @@ mod tests {
     use super::*;
     use crate::paths::{EVENTS_FILE, EVENTS_ROTATED_FILE};
     use std::error::Error;
+
+    #[test]
+    fn a_rotation_between_the_two_reads_is_read_again() {
+        let dir = tempfile::tempdir().unwrap();
+        let event = |sid: &str| {
+            format!(r#"{{"v":1,"ts_ms":1,"agent":"claude","session_id":"{sid}","event":"Stop"}}"#)
+                + "\n"
+        };
+        fs::write(dir.path().join(EVENTS_ROTATED_FILE), event("dropped")).unwrap();
+        fs::write(dir.path().join(EVENTS_FILE), event("renamed")).unwrap();
+
+        let mut rotations = 0;
+        let parsed = read_all_events_with(dir.path(), || {
+            if rotations == 0 {
+                fs::rename(
+                    dir.path().join(EVENTS_FILE),
+                    dir.path().join(EVENTS_ROTATED_FILE),
+                )
+                .unwrap();
+                fs::write(dir.path().join(EVENTS_FILE), event("newest")).unwrap();
+            }
+            rotations += 1;
+        })
+        .unwrap();
+
+        let sessions: Vec<_> = parsed
+            .events
+            .iter()
+            .map(|e| e.session_id.as_str())
+            .collect();
+        assert_eq!(sessions, ["renamed", "newest"]);
+        assert_eq!(rotations, 2);
+    }
 
     #[test]
     fn event_log_errors_expose_the_path_and_original_io_error() {

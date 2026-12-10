@@ -150,6 +150,5 @@ KAN-1 marked done
 
 ## Known limits
 
-- Log rotation is not implemented (the reader already accepts `events.1.jsonl`).
-- No `doctor` yet.
+- The app rotates `events.jsonl` at 10 MB and keeps one previous file, `events.1.jsonl`, so older sessions drop off the board. `kan` never rotates; `kan doctor` warns when the log has grown past 20 MB without the app.
 - See the [M0 findings and open checks](docs/m0/README.md#remaining-checks) for desktop agent hook compatibility and other checks still open.

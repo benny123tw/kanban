@@ -474,3 +474,102 @@ fn a_state_change_that_leaves_the_card_unchanged_still_publishes_the_detail() {
         ]
     );
 }
+
+#[test]
+fn rotation_at_the_threshold_keeps_the_board_and_posts_no_notification() {
+    let directory = tempfile::tempdir().unwrap();
+    let dir = directory.path();
+    let event = |ts: u64, sid: &str, name: &str, extra: &str| {
+        format!(
+            r#"{{"v":1,"ts_ms":{ts},"agent":"codex","session_id":"{sid}","event":"{name}","cwd":"/tmp","turn_id":"t-{sid}"{extra}}}"#
+        )
+    };
+    let now = kanban_core::now_ms();
+    append(dir, TASKS_FILE, TASK);
+    for sid in ["old", "live"] {
+        append(
+            dir,
+            TASKS_FILE,
+            &format!(r#"{{"ts_ms":2,"op":"claim","task":"KAN-1","session":"codex:{sid}"}}"#),
+        );
+    }
+    append(
+        dir,
+        EVENTS_FILE,
+        &event(now - 9_000, "old", "UserPromptSubmit", ""),
+    );
+    append(dir, EVENTS_FILE, &event(now - 8_000, "old", "Stop", ""));
+    append(
+        dir,
+        EVENTS_FILE,
+        &event(now - 7_000, "live", "UserPromptSubmit", ""),
+    );
+    let ask = r#","detail":{"tool_name":"Bash"}"#;
+    append(
+        dir,
+        EVENTS_FILE,
+        &event(now - 5_000, "live", "PermissionRequest", ask),
+    );
+    let padding = event(
+        now - 4_000,
+        "pad",
+        "Stop",
+        &format!(r#","detail":{{"last_message":"{}"}}"#, "x".repeat(900)),
+    );
+    let below = kanban_core::rotate::ROTATE_BYTES - 2 * padding.len() as u64;
+    {
+        let mut file = OpenOptions::new()
+            .append(true)
+            .open(dir.join(EVENTS_FILE))
+            .unwrap();
+        let mut written = fs::metadata(dir.join(EVENTS_FILE)).unwrap().len();
+        while written < below {
+            writeln!(file, "{padding}").unwrap();
+            written += padding.len() as u64 + 1;
+        }
+    }
+
+    let board = board(dir);
+    let receive = start(&board, false);
+    let needs_you = |s: &BoardSnapshot| {
+        s.tasks[0]
+            .sessions
+            .iter()
+            .any(|session| session.key == "codex:live" && session.state == SessionState::NeedsInput)
+    };
+    let (_, before) = updated(&receive, |s| needs_you(s) && s.tasks[0].sessions.len() == 2);
+    assert_eq!(before.notification_ids, ["needs-input:codex:live"]);
+
+    for _ in 0..3 {
+        append(dir, EVENTS_FILE, &padding);
+    }
+    append(dir, EVENTS_FILE, &event(now, "pad", "SessionEnd", ""));
+    let deadline = Instant::now() + TIMEOUT;
+    let after = loop {
+        let wait = deadline.saturating_duration_since(Instant::now());
+        match receive.recv_timeout(wait).unwrap() {
+            Message::Notification(notification) => panic!("rotation notified: {notification:?}"),
+            Message::Issue(issue) => panic!("unexpected issue: {issue:?}"),
+            Message::Change(_, snapshot)
+                if snapshot
+                    .unassigned
+                    .iter()
+                    .any(|u| u.state == SessionState::Completed) =>
+            {
+                break snapshot
+            }
+            Message::Change(..) => {}
+        }
+    };
+    assert!(dir.join(EVENTS_ROTATED_FILE).exists());
+    let retained = fs::read_to_string(dir.join(EVENTS_ROTATED_FILE)).unwrap()
+        + &fs::read_to_string(dir.join(EVENTS_FILE)).unwrap_or_default();
+    assert_eq!(retained.matches(r#""event":"SessionEnd""#).count(), 1);
+    assert_eq!(after.tasks, before.tasks);
+    assert_eq!(after.notification_ids, before.notification_ids);
+    std::thread::sleep(Duration::from_millis(300));
+    while let Ok(message) = receive.try_recv() {
+        assert!(!matches!(message, Message::Notification(_)), "{message:?}");
+    }
+    board.stop();
+}
