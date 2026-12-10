@@ -58,39 +58,77 @@ Each PR that changes FFI regenerates bindings and runs `make -C swift build test
 
 ## Replay measurements (PR 9)
 
-Measured on 2026-12-10 on an Apple M2 Pro (10 cores, 32 GB), macOS 26.5.1, with the release profile the app ships (`opt-level = "s"`, LTO).
+Measured on 2026-12-10 on an Apple M2 Pro (10 cores, 32 GB), macOS 26.5.1, in the release profile the app ships (`opt-level = "s"`, LTO). Memory figures are MiB of resident memory for the named process.
 
-**Data.** [`examples/replay.rs`](../crates/kanban-core/examples/replay.rs) writes synthetic logs shaped like a real `events.jsonl`. The real log grows about 1 MB a day: about 2,200 lines a day, 494 bytes a line on average, and about 30 sessions a day. Tool events are about 90% of its lines. The synthetic logs have about 2,370 lines and 35 sessions per MB, 3 tasks a day that claim about a third of that day's sessions, and most older tasks done. So 10 MB is about ten days of use, 30 MB a month, and 100 MB three months.
+**Data.** [`examples/replay.rs`](../crates/kanban-core/examples/replay.rs) writes synthetic logs shaped like a real `events.jsonl`. The real log grows about 1 MB a day: about 2,200 lines a day, 494 bytes a line on average, and about 30 sessions a day, with tool events about 90% of the lines. The synthetic logs have:
+
+- about 2,400 lines and 35 sessions per MB;
+- Codex turn IDs;
+- 3 tasks a day, each claiming 3 sessions after they start;
+- most tasks older than two days done;
+- a newest day that ends with two working sessions and one waiting on you;
+- no timestamp after now.
+
+So 10 MB is about ten days of use, 30 MB a month, and 100 MB three months. `--split` writes the older half to `events.1.jsonl`, as D4 A would.
 
 ```text
 cargo run --release -p kanban-core --example replay -- 10 30 100
+cargo run --release -p kanban-core --example replay -- --split 20
 ```
 
-**Core.** Each figure is the median of 5 passes with the file cache warm. Git is `NoGit`. "Read logs" is `read_board_logs`: parse, session fold, and task fold. "Refold after append" is what the live worker does after a hook writes: fingerprint, read logs, and project. `kan list` is the CLI end to end, timed with `/usr/bin/time -l`.
+**Core replay.** Each figure is the median of 5 passes with the file cache warm. Cold reads from disk were not measured. Git is `NoGit` and the transcript probe always answers false, so these figures exclude Git, transcript reads, and the FFI.
 
-| Log | Lines | Sessions | Unassigned | Parse | Read logs | Project | Refold after append | `kan list` | `kan list` peak memory |
+- **Read logs** is `read_board_logs`: parse, session fold, and task fold.
+- **Core refold** is a fingerprint, `read_board_logs`, and `project_board` after one appended line. The live worker also fingerprints again after the read, retries when a log changed meanwhile, and converts the snapshot through the FFI, so its pass costs somewhat more.
+- **`kan list`** is the CLI end to end, timed with `/usr/bin/time -l`.
+
+| Log | Lines | Sessions | Unassigned | Parse | Read logs | Project | Core refold | `kan list` | `kan list` peak |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| 10 MB | 23,669 | 350 | 242 | 20 ms | 31 ms | 1 ms | 31 ms | 0.03 s | 48 MB |
-| 30 MB | 71,031 | 1,052 | 735 | 61 ms | 92 ms | 2 ms | 99 ms | 0.10 s | 138 MB |
-| 100 MB | 236,650 | 3,477 | 2,433 | 204 ms | 311 ms | 6 ms | 328 ms | 0.35 s | 448 MB |
+| 10 MB | 24,649 | 360 | 252 | 24 ms | 32 ms | 1 ms | 33 ms | 0.03 s | 48 MiB |
+| 20 MB, split | 48,149 | 690 | 483 | 47 ms | 62 ms | 1 ms | 63 ms | — | — |
+| 30 MB | 71,485 | 1,050 | 735 | 73 ms | 94 ms | 2 ms | 96 ms | 0.10 s | 138 MiB |
+| 100 MB | 232,663 | 3,390 | 2,373 | 233 ms | 314 ms | 5 ms | 322 ms | 0.35 s | 448 MiB |
 
-Replay is linear in log size, at about 3 ms per MB. The 20-second reprojection without a read stays under 10 ms. Peak memory is about 4.5 times the log size, because the reader holds the whole file and every parsed event before the fold.
+Core replay is linear, at about 3 ms per MB. Projecting without a read takes under 10 ms on these logs, without Git or transcript reads. The CLI's peak is about 4.5 times the log size, because the reader holds the whole file and every parsed event before the fold.
 
-**App.** The board window was open on the data set. Then one `PreToolUse` line was appended each second for 30 seconds. CPU is the app's CPU time over the window, as a share of one core. The busiest stretch of the real log has 6 events in one second and 33 in one minute. The worker debounces changes by 150 ms.
+**App.** The setup:
 
-| Data | Idle CPU | CPU while appending 1 event/s | Memory idle | Peak memory while appending |
-| --- | --- | --- | --- | --- |
-| A few tasks | 27% | 26% | 102 MB | 102 MB |
-| 10 MB | 33% | 34% | 154 MB | 170 MB |
-| 100 MB | 37% | 74% | 241–370 MB | 709 MB |
+- The board window is open on a copy of each data set.
+- For these runs the Working glyph's animation was paused in a local build, which was not committed, so replay is the only work. The idle cost of that animation is described below.
+- Lines were appended for 30 seconds: one `PreToolUse` a second, or five a second for a burst. The busiest stretch of the real log has 6 events in one second and 33 in one minute.
+- CPU is the app's CPU time over the window, as a share of one core.
+- The worker debounces changes by 150 ms, so a burst refolds about once per refold time plus 150 ms.
 
-- **Replay's share.** At 10 MB a change costs the app about 1% of a core. At 100 MB it costs about 40% of a core at one event a second, and close to a whole core while an agent writes several events a second.
-- **Idle CPU is a separate problem.** About 20–30% of a core goes to SwiftUI redrawing the Working glyph's `TimelineView(.animation)`, at any log size. It keeps going with the board window closed and no working task. `sample` shows the main thread in layout and the Rust worker waiting.
+| Data | Idle CPU | 1 event/s: CPU | 1 event/s: peak | 5 events/s: CPU | 5 events/s: peak |
+| --- | --- | --- | --- | --- | --- |
+| A few tasks | 0% | 2% | 102 MiB | — | — |
+| 10 MB | 0% | 8% | 178 MiB | — | — |
+| 20 MB, split (D4 A) | 0% | 12% | 233 MiB | 39% | 469 MiB |
+| 100 MB | 0% | 46% | 743 MiB | 83% | 1,257 MiB |
+
+**Idle CPU comes from the Working glyph.**
+
+- Measured on a data set with no working task, with the board open and then closed:
+
+  | Build | Board open | Board closed |
+  | --- | --- | --- |
+  | Shipped | 18.5% | 16.7% |
+  | Glyph animation paused | 0.2% | 0.2% |
+
+- So the `TimelineView(.animation)` in `StatusGlyph` costs about a fifth of a core at any log size. It keeps running after the board window closes.
+- `sample` shows the main thread in SwiftUI layout and the Rust worker waiting.
+- This is separate from replay, and needs its own fix.
 
 **What this means for D4.**
-- **Option A works.** Rotating at 10 MB and replaying `events.1.jsonl` plus `events.jsonl` caps replay at about 20 MB: about 60 ms a refold and about 100 MB peak.
-- **Without rotation** the log reaches 100 MB in about three months, and every hook event then costs a third of a second of CPU and spikes memory to about 700 MB.
-- **No database is needed** for M3. A database or snapshot, or an incremental fold over the tail the reader can already follow, matters only for keeping more history (#39).
+
+- **Option A bounds replay.** Rotating at 10 MB and replaying `events.1.jsonl` plus `events.jsonl` keeps replay near 20 MB of events: about 63 ms per core refold. In the app that is 12% of a core and 233 MiB at one event a second, and 39% and 469 MiB during a five-a-second burst.
+- **Without rotation** the log reaches 100 MB in about three months. The app then needs nearly half a core at one event a second and over a gigabyte during bursts.
+- **`tasks.jsonl` is not rotated.** It grows by a few hundred bytes a task and does not drive these costs.
+- **No database is needed for M3.** If burst cost matters after rotation, there are two cheaper steps:
+  - fold only the appended tail, which the reader can already follow, and replay in full only after rotation;
+  - debounce longer while a burst lasts.
+
+  A database or snapshot matters only for keeping more history (#39).
 
 ## Risks
 
@@ -111,7 +149,7 @@ Recommendations come from the Claude, Grok, and Codex discussion. Where the revi
 | D1 | When a hand-edited next step meets a later agent `NEXT:` line | **A.** Latest wins: a later `Stop` with `NEXT:` replaces the edit, and a later edit wins again (Grok). **B.** Sticky: the edit holds until you clear it (Codex). | A. A sticky value goes stale silently while the agent keeps working. |
 | D2 | Who may write intent and next step | **A.** Only you, from the app or `kan --task`. **B.** Agents too. | A. Agents already have `NEXT:` and `kan note`. |
 | D3 | What a drag may do | **A.** Unassigned session onto an open task only, binding a non-default branch the way `kan claim` does. **B.** Also move assigned sessions between tasks. **C.** A without the branch binding. | A. |
-| D4 | Log retention | **A.** Rotate at 10 MB, keep current plus `events.1.jsonl`, replay both: a few weeks of history. **B.** Numbered segments kept for 30 days. **C.** No rotation until PR 9's numbers say replay is slow. | Run PR 9 first. If replay stays fast, A. B adds reader, watcher, and fingerprint work for history you may not need. PR 9: A keeps replay near 60 ms and 100 MB peak; without rotation, three months of use reaches 330 ms a refold and 700 MB ([measurements](#replay-measurements-pr-9)). |
+| D4 | Log retention | **A.** Rotate at 10 MB, keep current plus `events.1.jsonl`, replay both: a few weeks of history. **B.** Numbered segments kept for 30 days. **C.** No rotation until PR 9's numbers say replay is slow. | Run PR 9 first. If replay stays fast, A. B adds reader, watcher, and fingerprint work for history you may not need. PR 9: with A, the app spends 12% of a core and 233 MiB at one event a second; without rotation, three months of use costs 46% and 743 MiB ([measurements](#replay-measurements-pr-9)). |
 | D5 | Hiding finished tasks | **A.** Done is enough for M3. **B.** Add an append-only hide or archive op. Never delete lines. | A, with Done and Reopen in the app (PR 3). |
 | D6 | #33 if no captured `codex exec` field tells exec apart from a killed session | **A.** Keep half-done. **B.** Accept a heuristic that may mark interrupted work completed. | A. |
 | D7 | #32 (name Codex hooks with `statusMessage`) | **A.** Leave out of M3. **B.** Measure the status flash first, then decide. **C.** Do it, accepting the flash and a forced re-trust. | A. DESIGN keeps the Codex handler fixed because any change forces re-trust. |
