@@ -347,7 +347,7 @@ A full-window guide connects Kanban to the agents. It installs the command-line 
 | Step | Content | Primary | Skip |
 | --- | --- | --- | --- |
 | Welcome | App mark, “Set up Kanban”, the three steps, “Nothing outside Kanban changes until you confirm it on the step that changes it.” | Get Started | |
-| 1 Command-line tools | `~/.kanban/bin` with `kan` and `kanban-hook` and their state. “Put kan on your PATH” with the line for the login shell and Copy, and the PATH check result | Install, then Continue | Skip |
+| 1 Command-line tools | `~/.kanban/bin` with `kan` and `kanban-hook` and their state: Not installed, Installed, or Differs from the app. “Put kan on your PATH” with the line for the login shell and Copy, and the PATH check result | Install when neither tool is there; Replace Tools when a tool is not the app's copy or only one is there; then Continue | Skip |
 | 2 Agents | One card per agent: checkbox, mark, name, config path, note | Continue (disabled with nothing picked) | Skip for Now (goes to Notifications) |
 | 2 Review | One card per picked agent: state, Adds, Keeps, Backup; Show what Kanban adds | Install Hooks, then Continue | |
 | 3 Notifications | A sample banner and the current state | Turn On Notifications while not asked, else Continue | Not Now |
