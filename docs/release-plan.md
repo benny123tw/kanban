@@ -72,7 +72,7 @@ Dependencies:
 | Risk | Mitigation |
 | --- | --- |
 | An upgrade changes a hook definition and Codex silently skips that handler | Treat whole handler definitions as a public interface (see Versioning). PR 4 never rewrites hooks. PR 9 compares sources, definitions, and trust before and after, and triggers `PermissionRequest` and `Interrupt`. |
-| A development build changes the real data, tools, or hooks | PR 3 gives Dev fixed roots, refuses real destinations after resolving symlinks, and tests it with before and after hashes |
+| A development build changes the real data, tools, or hooks | PR 3 gives Dev fixed roots, refuses real destinations after resolving symlinks, and tests it with before and after hashes. Dev checks the links and overrides that exist when it starts or sets up. A path swapped between that check and the write, and a hard link to a real log, are out of scope: the guard is against mistakes, not another process racing Dev. Dev also never starts a login shell, since the user's startup files can write anywhere. |
 | A failed tool replacement leaves `kan` and `kanban-hook` from different builds | PR 4 stages both, locks, and recovers at the next launch |
 | Two copies of the app post twice or open the wrong copy | PR 3: Dev posts nothing and has its own ID; PR 9 removes old copies with the permanent ID |
 | Gatekeeper blocks a browser download | **Open Anyway** step in PR 8; PR 9 installs from browser downloads on purpose |

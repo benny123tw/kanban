@@ -18,6 +18,7 @@ final class LiveSetupService: SetupService {
 
   private let home: String?
   private let isolatedHome: Bool
+  private let sandbox: DevSandbox?
   private let sourceDir: String
   private let environment: [String: String]
   private let notifications: SystemNotifications
@@ -25,9 +26,14 @@ final class LiveSetupService: SetupService {
 
   init(
     notifications: SystemNotifications,
-    environment: [String: String] = ProcessInfo.processInfo.environment
+    environment: [String: String] = ProcessInfo.processInfo.environment,
+    sandbox: DevSandbox? = nil
   ) {
-    if let override = environment["KANBAN_SETUP_HOME"] {
+    self.sandbox = sandbox
+    if let sandbox {
+      isolatedHome = true
+      home = sandbox.setupHome.path
+    } else if let override = environment["KANBAN_SETUP_HOME"] {
       isolatedHome = true
       home = Self.absolutePath(override).map {
         URL(fileURLWithPath: $0, isDirectory: true).standardizedFileURL
@@ -44,7 +50,12 @@ final class LiveSetupService: SetupService {
 
   func toolStatus() async -> [ToolStatus] {
     guard let home else { return Self.toolNames.map { ToolStatus(name: $0, state: .notInstalled) } }
-    return await runBlocking {
+    return await runBlocking { [sandbox] in
+      do {
+        try sandbox?.checkSetupDestinations()
+      } catch {
+        return Self.toolNames.map { ToolStatus(name: $0, state: .failed(error.localizedDescription)) }
+      }
       let bin = URL(fileURLWithPath: home, isDirectory: true).appendingPathComponent(".kanban/bin")
       return Self.toolNames.map { name in
         let path = bin.appendingPathComponent(name).path
@@ -63,6 +74,7 @@ final class LiveSetupService: SetupService {
     }
     return await runBlocking { [self] in
       do {
+        try sandbox?.checkSetupDestinations()
         return try KanbanBindings.installTools(sourceDir: sourceDir, home: home).map { result in
           let name = (result.filePath as NSString).lastPathComponent
           let state: ToolState =
@@ -86,6 +98,9 @@ final class LiveSetupService: SetupService {
 
   func checkPath() async -> PathCheck {
     guard let home else { return .failed }
+    if sandbox != nil {
+      return Self.searchPath(environment["PATH"] ?? "", for: "kan") ? .found : .missing
+    }
     return await runBlocking { [self] in
       guard let status = runShell("command -v kan", home: home, output: FileHandle.nullDevice)
       else {
@@ -100,6 +115,7 @@ final class LiveSetupService: SetupService {
     return await runBlocking { [self] in
       let overrides = configOverrides(home: home)
       do {
+        try sandbox?.checkSetupDestinations()
         return try hookStatus(
           home: home, claudeConfigDir: overrides.claude, codexHome: overrides.codex
         )
@@ -118,6 +134,7 @@ final class LiveSetupService: SetupService {
     return await runBlocking { [self] in
       let overrides = configOverrides(home: home)
       do {
+        try sandbox?.checkSetupDestinations()
         return try KanbanBindings.installHooks(
           home: home, claudeConfigDir: overrides.claude, codexHome: overrides.codex, agents: agents
         ).map { Self.agentSetup($0.status, home: home, changed: $0.changed) }
@@ -133,6 +150,11 @@ final class LiveSetupService: SetupService {
   func healthReport(dataDirectory: String) async -> HealthCheck {
     guard let home else { return .failed(Self.invalidHomeMessage) }
     return await runBlocking { [self] in
+      do {
+        try sandbox?.checkSetupDestinations()
+      } catch {
+        return .failed(error.localizedDescription)
+      }
       // Settings shows Checking… meanwhile, and a login shell started right after launch can take longer than 3 s.
       let probed = probeVariables(["CLAUDE_CONFIG_DIR", "CODEX_HOME", "PATH"], home: home, timeout: .seconds(10))
       let overrides: ConfigOverrides
@@ -212,6 +234,14 @@ final class LiveSetupService: SetupService {
       return path
     }
     return report
+  }
+
+  /// Kanban Dev checks the PATH it was launched with, since it never starts a login shell.
+  static func searchPath(_ path: String, for name: String) -> Bool {
+    path.split(separator: ":").contains { directory in
+      directory.hasPrefix("/")
+        && FileManager.default.isExecutableFile(atPath: (String(directory) as NSString).appendingPathComponent(name))
+    }
   }
 
   static func loginShell(from path: String) -> LoginShell {
@@ -300,7 +330,8 @@ final class LiveSetupService: SetupService {
   private func runShell(
     _ command: String, home: String, output: FileHandle, timeout: DispatchTimeInterval = .seconds(3)
   ) -> Int32? {
-    guard let shell = Self.absolutePath(Self.shellPath) else { return nil }
+    // A login shell runs the user's real startup files whatever HOME says (ZDOTDIR, absolute paths), so Dev never starts one.
+    guard sandbox == nil, let shell = Self.absolutePath(Self.shellPath) else { return nil }
     let process = Process()
     process.executableURL = URL(fileURLWithPath: shell)
     process.arguments = Self.probeArguments(for: Self.loginShell(from: shell), command: command)

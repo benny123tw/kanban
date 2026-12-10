@@ -4,15 +4,25 @@ set -euo pipefail
 executable=$1
 app=$2
 helpers=$3
+flavor=$4
+case "$flavor" in
+    release|dev) ;;
+    *) printf 'Expected release or dev as the flavor, got %s.\n' "$flavor" >&2; exit 1 ;;
+esac
 build_dir=$(dirname "$app")
 mkdir -p "$build_dir"
 stage=$(mktemp -d "$build_dir/app.XXXXXXXX")
 trap 'rm -rf "$stage"' EXIT
 
-bundle="$stage/Kanban.app"
+bundle="$stage/$(basename "$app")"
 mkdir -p "$bundle/Contents/MacOS" "$bundle/Contents/Helpers"
 install -m 755 "$executable" "$bundle/Contents/MacOS/Kanban"
 install -m 644 Info.plist "$bundle/Contents/Info.plist"
+if [[ "$flavor" == dev ]]; then
+    # The app recognizes this identifier and keeps to its own data, tools, and hooks (DevSandbox.swift).
+    plutil -replace CFBundleIdentifier -string io.github.benny123tw.kanban.dev "$bundle/Contents/Info.plist"
+    plutil -replace CFBundleName -string "Kanban Dev" "$bundle/Contents/Info.plist"
+fi
 metadata=$(cargo metadata --no-deps --format-version 1 --manifest-path ../Cargo.toml)
 version=
 count=$(plutil -extract packages raw -o - - <<< "$metadata")

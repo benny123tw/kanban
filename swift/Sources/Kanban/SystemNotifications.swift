@@ -32,6 +32,12 @@ final class SystemNotifications: NSObject, NotificationSink, UNUserNotificationC
     self.center = center
   }
 
+  /// Posts nothing and never asks macOS for permission, so a development build stays out of Notification Center.
+  static func disabled() -> SystemNotifications {
+    SystemNotifications(
+      readStatus: { .denied }, requestPermission: {}, delivery: AuthorizedDelivery { _ in })
+  }
+
   @discardableResult
   func start(routing: NotificationRouting) -> Task<Void, Never> {
     self.routing = routing

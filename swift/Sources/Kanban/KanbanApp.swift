@@ -16,7 +16,10 @@ enum KanbanMain {
     }
 
     do {
-      let dataDirectory = try LaunchMode.snapshot.dataDirectory(from: arguments.dropFirst())
+      var dataDirectory = try LaunchMode.snapshot.dataDirectory(from: arguments.dropFirst())
+      if let sandbox = DevSandbox.forThisBuild() {
+        dataDirectory = try sandbox.dataDirectory(launchArgument: dataDirectory)
+      }
       let summary = try SnapshotSummary.read(dataDirectory: dataDirectory)
       let json = try JSONEncoder().encode(summary)
       print(String(decoding: json, as: UTF8.self))
@@ -34,9 +37,10 @@ private struct KanbanApp: App {
   @State private var settings: SettingsModel
 
   init() {
-    let notifications = SystemNotifications()
-    let model = Self.makeModel(notificationSink: notifications)
-    let service = LiveSetupService(notifications: notifications)
+    let sandbox = DevSandbox.forThisBuild()
+    let notifications = sandbox == nil ? SystemNotifications() : .disabled()
+    let model = Self.makeModel(notificationSink: notifications, sandbox: sandbox)
+    let service = LiveSetupService(notifications: notifications, sandbox: sandbox)
     let gate = SetupGate(defaults: .standard) { finish in
       SetupModel(service: service, finish: finish)
     }
@@ -101,9 +105,10 @@ private struct KanbanApp: App {
     }
   }
 
-  private static func makeModel(notificationSink: any NotificationSink) -> BoardModel {
+  private static func makeModel(notificationSink: any NotificationSink, sandbox: DevSandbox?) -> BoardModel {
     do {
-      let dataDirectory = try LaunchMode.window.dataDirectory(from: CommandLine.arguments.dropFirst())
+      var dataDirectory = try LaunchMode.window.dataDirectory(from: CommandLine.arguments.dropFirst())
+      if let sandbox { dataDirectory = try sandbox.dataDirectory(launchArgument: dataDirectory) }
       return BoardModel(dataDirectory: dataDirectory, live: true, notificationSink: notificationSink)
     } catch {
       return BoardModel(dataDirectory: nil, launchError: error.localizedDescription)

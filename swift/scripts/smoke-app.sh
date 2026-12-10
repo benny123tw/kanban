@@ -2,6 +2,12 @@
 set -euo pipefail
 
 app=$1
+flavor=$2
+case "$flavor" in
+    release) identifier=io.github.benny123tw.kanban bundle_name=Kanban ;;
+    dev) identifier=io.github.benny123tw.kanban.dev bundle_name="Kanban Dev" ;;
+    *) printf 'Expected release or dev as the flavor, got %s.\n' "$flavor" >&2; exit 1 ;;
+esac
 executable="$app/Contents/MacOS/Kanban"
 info="$app/Contents/Info.plist"
 
@@ -44,7 +50,8 @@ for key in CFBundleShortVersionString CFBundleVersion; do
         exit 1
     fi
 done
-expect_value "$info" CFBundleIdentifier io.github.benny123tw.kanban
+expect_value "$info" CFBundleIdentifier "$identifier"
+expect_value "$info" CFBundleName "$bundle_name"
 expect_value "$info" LSMinimumSystemVersion 26.0
 expect_value "$info" LSUIElement true
 
@@ -55,10 +62,26 @@ report="$temp/snapshot.json"
 cp -R Tests/KanbanBindingsTests/Fixtures "$logs"
 mkdir "$temp/empty"
 
-KANBAN_HOME="$logs" "$executable" --snapshot > "$report"
-expect_value "$report" dataDirectory "$logs"
-expect_value "$report" taskCount 1
-expect_value "$report" unassignedSessionCount 1
+if [[ "$flavor" == dev ]]; then
+    # A throwaway home keeps Dev's checks off the developer's own kanban-dev board.
+    home="$temp/home"
+    mkdir -p "$home/Library/Application Support"
+    support=$(cd "$home/Library/Application Support" && pwd -P)
+    HOME="$home" CFFIXED_USER_HOME="$home" KANBAN_HOME="$logs" "$executable" --snapshot > "$report"
+    expect_value "$report" dataDirectory "$support/kanban-dev/data"
+    expect_value "$report" taskCount 0
+    if HOME="$home" CFFIXED_USER_HOME="$home" "$executable" --snapshot --data-dir "$home/Library/Application Support/kanban" \
+        > /dev/null 2> "$temp/error"; then
+        echo "Expected Kanban Dev to refuse the real data directory." >&2
+        exit 1
+    fi
+    grep -F 'Kanban Dev does not open the real board.' "$temp/error"
+else
+    KANBAN_HOME="$logs" "$executable" --snapshot > "$report"
+    expect_value "$report" dataDirectory "$logs"
+    expect_value "$report" taskCount 1
+    expect_value "$report" unassignedSessionCount 1
+fi
 
 KANBAN_HOME="$temp/empty" "$executable" --snapshot --data-dir "$logs" > "$report"
 expect_value "$report" dataDirectory "$logs"
@@ -88,4 +111,4 @@ if KANBAN_HOME="$logs" "$executable" --snapshot --data-dir relative > "$report" 
 fi
 grep -F 'data directory must be an absolute path' "$temp/error"
 
-echo "Signed arm64 Kanban.app and helpers verified; the app read the fixture with KANBAN_HOME and --data-dir."
+echo "Signed arm64 $(basename "$app") ($flavor) and helpers verified; the app read the fixture with KANBAN_HOME and --data-dir."
