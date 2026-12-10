@@ -138,14 +138,14 @@ Checked on 2026-12-10 on macOS 26.5.1 with Xcode 26.5, Claude Code 2.1.340, and 
 - **Codex trust after a definition change: Passed.** Quoting the `kanban-hook` path in the `UserPromptSubmit` handler, which runs the same command, made Codex skip that one handler while the other three ran. Restoring the original file brought all four back without a re-trust, so trust follows each handler's definition.
 - **Documents denied, then rebuilt: Passed.** After `tccutil reset SystemPolicyDocumentsFolder`, the next launch asked for Documents access and Benny denied it. The app kept working, but its Git lookup failed for sessions under `~/Documents`. A task bound to a branch in a worktree there showed no sessions, while `kan list` in a terminal bound the same Codex session to it. A rebuilt bundle (a new ad-hoc signature) launched without asking again and still could not read the folder. A further reset and Allow restored the binding.
 - **Notifications denied: Passed.** With notifications never asked, **Turn On…** showed the system prompt and Benny denied it. Settings then said Off in System Settings, and a claimed Codex session's approval moved its task to Needs you with no banner.
-- **Codex notification click-through: Passed.** With notifications allowed in System Settings, the same approval posted "codex needs you", and clicking it opened the task.
+- **Codex notification click-through: Passed.** With notifications allowed in System Settings, the same approval posted "codex needs you (KAN-5)", and clicking it opened the task.
 - **Claude Esc: Passed.** Esc while Claude was writing logged no `Stop`. After 90 seconds, the transcript check moved the session from working to idle.
 - **Claude Ctrl-D and Ctrl-C: Passed.** Both exits logged `SessionEnd` with reason `prompt_input_exit`.
-- **Real-agent check: Passed.** The setup guide found both tools installed and both agents connected. A Claude session in default permission mode claimed a task with `kan claim`; its next approval posted "claude needs you", and clicking it opened the task. An approval in an unassigned Claude session posted nothing. A `codex exec` run in a branch worktree bound to its task by branch, and closing an interactive Codex session at an approval logged `Interrupt`, which took its task out of Needs you.
+- **Real-agent check: Passed.** The setup guide found both tools installed and both agents connected. A Claude session in default permission mode claimed a task with `kan claim`; its next approval posted "claude needs you (KAN-5)", and clicking it opened the task. An approval in an unassigned Claude session posted nothing. A `codex exec` run in a branch worktree bound to its task by branch, and closing an interactive Codex session at an approval logged `Interrupt`, which took its task out of Needs you.
 - **Found along the way:**
   - When the installed tools differ from the bundle, Health says to reinstall them from **Set Up Agents…**, but the guide only reports them as Installed. **Reinstall Tools** in Settings is what replaces them.
-  - Health still reports that everything looks right while Documents access is denied and Git lookups fail.
-  - After notifications are turned on in System Settings, Settings shows Off until **Check Again**.
+  - Health still says **Hooks, tools, and logs look right.** while Documents access is denied and Git lookups fail, because it does not check Git.
+  - After notifications were turned on in System Settings, Settings kept showing **Off in System Settings** until **Check Again**. It also rereads when the app becomes active, which did not happen here because Kanban stayed in the background.
   - Closing the terminal tab of an interactive Codex session logged `Interrupt` but no `SessionEnd`.
 
 ## Risks
