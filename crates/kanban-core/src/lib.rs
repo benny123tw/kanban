@@ -165,8 +165,10 @@ impl Kanban {
             bad_lines,
             ..task::fold_tasks(&ops)
         };
+        let mut sessions = session::fold_sessions(&parsed.events);
+        session::confirm_codex_completions(&mut sessions);
         Ok(BoardLogs {
-            sessions: session::fold_sessions(&parsed.events),
+            sessions,
             ops,
             ledger,
             bad_event_lines: parsed.bad_lines,

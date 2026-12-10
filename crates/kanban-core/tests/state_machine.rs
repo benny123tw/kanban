@@ -1917,3 +1917,132 @@ fn claude_notification_alone_triggers_needs_input() {
     );
     assert_eq!(one(&events).raw_state, SessionState::Working);
 }
+
+/// #33: `codex exec` can exit before its async `Stop` hook writes. Codex's own rollout still records
+/// whether the turn finished, matched by `turn_id`.
+mod codex_end_without_stop {
+    use super::*;
+    use std::fs;
+    use std::path::Path;
+
+    fn hook_line(
+        agent: &str,
+        event: &str,
+        at: u64,
+        turn: Option<&str>,
+        transcript: &Path,
+    ) -> String {
+        let mut line = serde_json::json!({
+            "v": 1, "ts_ms": T0 + at * 1000, "agent": agent, "session_id": "exec",
+            "event": event, "cwd": "/tmp", "transcript_path": transcript,
+            "detail": {"tool_name": "Bash"},
+        });
+        if let Some(turn) = turn {
+            line["turn_id"] = turn.into();
+        }
+        line.to_string() + "\n"
+    }
+
+    fn rollout_line(kind: &str, turn: &str) -> String {
+        serde_json::json!({"type": "event_msg", "payload": {"type": kind, "turn_id": turn}})
+            .to_string()
+            + "\n"
+    }
+
+    /// Writes an exec run that ends without `Stop`, and a rollout with the given markers.
+    fn ended_mid_turn(agent: &str, rollout: Option<&[(&str, &str)]>) -> Session {
+        let dir = tempfile::tempdir().unwrap();
+        let transcript = dir.path().join("rollout.jsonl");
+        if let Some(markers) = rollout {
+            let mut text =
+                serde_json::json!({"type": "session_meta", "payload": {"originator": "codex_exec"}})
+                    .to_string() + "\n";
+            for (kind, turn) in markers {
+                text += &rollout_line(kind, turn);
+            }
+            fs::write(&transcript, text).unwrap();
+        }
+        let turn = (agent == "codex").then_some("turn-1");
+        let events = hook_line(agent, "SessionStart", 0, None, &transcript)
+            + &hook_line(agent, "UserPromptSubmit", 1, turn, &transcript)
+            + &hook_line(agent, "PostToolUse", 2, turn, &transcript)
+            + &hook_line(agent, "SessionEnd", 3, None, &transcript);
+        let mut sessions = fold_sessions(&parse_events(&events).events);
+        kanban_core::session::confirm_codex_completions(&mut sessions);
+        assert_eq!(sessions.len(), 1);
+        sessions.remove(0)
+    }
+
+    fn state(s: &Session) -> (SessionState, bool) {
+        let state = effective_state(s, T0 + 10_000, &StateConfig::default(), &|_| false);
+        (state, kanban_core::session::half_done(s))
+    }
+
+    #[test]
+    fn a_completed_turn_in_the_rollout_ends_completed() {
+        let s = ended_mid_turn(
+            "codex",
+            Some(&[("task_started", "turn-1"), ("task_complete", "turn-1")]),
+        );
+        assert_eq!(s.open_turn_at_end.as_deref(), Some("turn-1"));
+        assert_eq!(state(&s), (SessionState::Completed, false));
+    }
+
+    #[test]
+    fn the_board_reads_the_rollout_when_it_reads_the_logs() {
+        let dir = tempfile::tempdir().unwrap();
+        let transcript = dir.path().join("rollout.jsonl");
+        fs::write(&transcript, rollout_line("task_complete", "turn-1")).unwrap();
+        let events = hook_line("codex", "UserPromptSubmit", 1, Some("turn-1"), &transcript)
+            + &hook_line("codex", "SessionEnd", 2, None, &transcript);
+        fs::write(dir.path().join("events.jsonl"), events).unwrap();
+
+        let snapshot = Kanban::open(dir.path())
+            .snapshot_with(T0 + 10_000, &NoGit, &|_| false)
+            .unwrap();
+        assert_eq!(snapshot.unassigned[0].state, SessionState::Completed);
+        assert!(!snapshot.unassigned[0].half_done);
+    }
+
+    #[test]
+    fn an_aborted_turn_stays_half_done() {
+        let s = ended_mid_turn(
+            "codex",
+            Some(&[("task_started", "turn-1"), ("turn_aborted", "turn-1")]),
+        );
+        assert_eq!(state(&s), (SessionState::Idle, true));
+    }
+
+    #[test]
+    fn a_turn_without_its_own_marker_stays_half_done() {
+        for markers in [
+            &[("task_started", "turn-1")][..],
+            &[("task_complete", "turn-0"), ("task_started", "turn-1")][..],
+            &[][..],
+        ] {
+            let s = ended_mid_turn("codex", Some(markers));
+            assert_eq!(state(&s), (SessionState::Idle, true), "{markers:?}");
+        }
+        let missing = ended_mid_turn("codex", None);
+        assert_eq!(state(&missing), (SessionState::Idle, true));
+    }
+
+    #[test]
+    fn claude_ending_while_working_stays_half_done() {
+        let s = ended_mid_turn("claude", Some(&[("task_complete", "turn-1")]));
+        assert_eq!(s.open_turn_at_end, None);
+        assert_eq!(state(&s), (SessionState::Idle, true));
+    }
+
+    #[test]
+    fn a_stop_before_the_end_needs_no_rollout() {
+        let dir = tempfile::tempdir().unwrap();
+        let transcript = dir.path().join("missing.jsonl");
+        let events = hook_line("codex", "UserPromptSubmit", 1, Some("turn-1"), &transcript)
+            + &hook_line("codex", "Stop", 2, Some("turn-1"), &transcript)
+            + &hook_line("codex", "SessionEnd", 3, None, &transcript);
+        let s = one(&parse_events(&events).events);
+        assert_eq!(s.open_turn_at_end, None);
+        assert_eq!(state(&s), (SessionState::Completed, false));
+    }
+}

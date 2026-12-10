@@ -50,6 +50,12 @@ pub struct Session {
     /// `source` of the `SessionStart` that began this session: startup / resume / clear / compact
     pub start_source: Option<String>,
     pub state_before_end: Option<SessionState>,
+    /// The Codex turn still running when the session ended. `codex exec` can exit before its async
+    /// `Stop` hook writes, so its rollout is the only record that the turn finished (#33).
+    pub open_turn_at_end: Option<String>,
+    /// The rollout recorded `task_complete` for `open_turn_at_end`. Set by
+    /// [`confirm_codex_completions`] when the logs are read, never by the fold.
+    pub open_turn_completed: bool,
     pub interrupted: bool,
     pub first_prompt: Option<String>,
     pub last_prompt: Option<String>,
@@ -71,6 +77,8 @@ pub struct Session {
     live_turns: HashSet<String>,
     /// Turn ID of the open approval, when known.
     pending_turn: Option<String>,
+    /// The most recent turn ID seen while it was live.
+    latest_turn: Option<String>,
     /// Unpaired `(tool_use_id, tool_name)` of `PreToolUse` calls without a completion (oldest first, capped).
     pub in_flight_tools: Vec<(String, Option<String>)>,
     /// The tool call the open approval waits on, when known (only while needs_input)
@@ -138,6 +146,8 @@ impl Session {
             ended_ms: None,
             start_source: None,
             state_before_end: None,
+            open_turn_at_end: None,
+            open_turn_completed: false,
             interrupted: false,
             first_prompt: None,
             last_prompt: None,
@@ -154,6 +164,7 @@ impl Session {
             ended_turns: HashSet::new(),
             live_turns: HashSet::new(),
             pending_turn: None,
+            latest_turn: None,
             in_flight_tools: Vec::new(),
             pending_tool: None,
             clear_start: None,
@@ -204,6 +215,7 @@ fn apply_event(s: &mut Session, ev: &Event, event_order: Option<usize>) {
     let revives = matches!(kind, Kind::Blocked | Kind::Prompt | Kind::SessionStart);
     if let Some(turn) = live_turn.filter(|_| !s.ended || revives) {
         s.live_turns.insert(turn.to_owned());
+        s.latest_turn = Some(turn.to_owned());
     }
     match kind {
         Kind::SessionStart => {
@@ -320,6 +332,17 @@ fn apply_event(s: &mut Session, ev: &Event, event_order: Option<usize>) {
             s.interrupted = true;
         }
         Kind::SessionEnd => {
+            if !s.ended {
+                let mid_turn = matches!(
+                    s.raw_state,
+                    SessionState::Working | SessionState::NeedsInput
+                );
+                s.open_turn_at_end = (s.agent == Agent::Codex && mid_turn)
+                    .then(|| s.latest_turn.clone())
+                    .flatten()
+                    .filter(|t| s.live_turns.contains(t));
+                s.open_turn_completed = false;
+            }
             end_turn(s, turn);
             s.ended_turns.extend(s.live_turns.drain());
             // A repeated end with no new lifecycle in between (a hook registered twice) is the same boundary
@@ -543,11 +566,55 @@ pub fn half_done(s: &Session) -> bool {
     }
     s.next_step.is_some()
         || s.last_turn_ended_with_question
-        || matches!(
+        || (matches!(
             s.state_before_end,
             Some(SessionState::Working) | Some(SessionState::NeedsInput)
-        )
+        ) && !s.open_turn_completed)
 }
+
+/// Reads the rollout of each Codex session that ended mid-turn and marks the turn completed when
+/// Codex recorded `task_complete` for it. `turn_aborted`, no marker, or an unreadable rollout keep
+/// the session half-done.
+pub fn confirm_codex_completions(sessions: &mut [Session]) {
+    for s in sessions.iter_mut().filter(|s| s.ended) {
+        let (Some(turn), Some(path)) = (&s.open_turn_at_end, &s.transcript_path) else {
+            continue;
+        };
+        s.open_turn_completed =
+            codex_rollout_completed_turn(Path::new(path), turn).unwrap_or(false);
+    }
+}
+
+/// Codex's rollout format can change. When it no longer matches, the session stays half-done.
+fn codex_rollout_completed_turn(path: &Path, turn: &str) -> std::io::Result<bool> {
+    let mut f = std::fs::File::open(path)?;
+    let len = f.metadata()?.len();
+    f.seek(SeekFrom::Start(len.saturating_sub(ROLLOUT_TAIL_BYTES)))?;
+    let mut buf = Vec::new();
+    f.read_to_end(&mut buf)?;
+    let text = String::from_utf8_lossy(&buf);
+    for line in text.lines().rev() {
+        let Ok(v) = serde_json::from_str::<serde_json::Value>(line.trim()) else {
+            continue;
+        };
+        if v.get("type").and_then(|t| t.as_str()) != Some("event_msg") {
+            continue;
+        }
+        let payload = &v["payload"];
+        if payload.get("turn_id").and_then(|t| t.as_str()) != Some(turn) {
+            continue;
+        }
+        match payload.get("type").and_then(|t| t.as_str()) {
+            Some("task_complete") => return Ok(true),
+            Some("turn_aborted") | Some("task_started") => return Ok(false),
+            _ => continue,
+        }
+    }
+    Ok(false)
+}
+
+/// The turn ends just before the session does, so its marker sits near the end of the rollout.
+const ROLLOUT_TAIL_BYTES: u64 = 1024 * 1024;
 
 /// Derived state. `interrupt_probe` is the Claude interrupt fallback (passed the transcript path).
 pub fn effective_state(
