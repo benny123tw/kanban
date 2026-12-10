@@ -4,7 +4,7 @@ import KanbanBindings
 import Observation
 
 public enum BoardSection: Hashable, Sendable {
-  case board, needsYou
+  case board, needsYou, working, waiting, done
 }
 
 public enum DetailField: Hashable, Sendable {
@@ -57,10 +57,16 @@ public final class BoardModel {
   public private(set) var issue: String?
   public let dataDirectory: String
 
-  /// Setting it is a navigation the user can go back from.
+  /// Setting it is a navigation the user can go back from. It leaves any open detail, which Back
+  /// brings again, so no hidden task decides what Board or a selection shows.
   public var section: BoardSection {
     get { shownSection }
-    set { navigate { shownSection = newValue } }
+    set {
+      navigate {
+        shownSection = newValue
+        hideDetail()
+      }
+    }
   }
   private var shownSection: BoardSection = .board
   public var selectedTaskID: String?
@@ -803,7 +809,10 @@ public final class BoardModel {
     navigation += 1
     shownSection = target.section
     selectedTaskID = target.selectedTaskID
-    scroll = target.scroll
+    // The destination returns to where it was left; every other page keeps its latest offsets.
+    let restored = target.page.scrollKeys
+    scroll = scroll.filter { !$0.key.belongsToTask && !restored.contains($0.key) }
+      .merging(target.scroll.filter { restored.contains($0.key) }) { _, saved in saved }
     guard let taskID = target.openTaskID else {
       hideDetail()
       return nil
@@ -862,7 +871,7 @@ public final class BoardModel {
     guard draft == nil, detailMatchesBoard, let openTaskID, let projection,
       let column = column(of: openTaskID)
     else { return }
-    let cards = projection.cards(in: column)
+    let cards = projection.navigableCards(in: column)
     guard let index = cards.firstIndex(where: { $0.id == openTaskID }),
       cards.indices.contains(index + offset)
     else { return }
@@ -931,10 +940,7 @@ public final class BoardModel {
   }
 
   private func column(of taskID: String) -> BoardColumn? {
-    guard let projection else { return nil }
-    return BoardColumn.allCases.first { column in
-      projection.cards(in: column).contains { $0.id == taskID }
-    }
+    projection?.column(of: taskID)
   }
 
   private func finish(_ result: Result<String, any Error>) async -> ActionOutcome {

@@ -494,7 +494,7 @@ private func makeDisagreeingModel() async throws -> (BoardModel, SnapshotGate, U
   gate.catchUpAndRelease()
   await key.value
 
-  #expect(model.openTaskID == "KAN-5")
+  #expect(model.openTaskID == nil, "leaving closed the detail, and the key opened nothing")
   #expect(model.section == .board)
 }
 
@@ -511,5 +511,7 @@ private func makeDisagreeingModel() async throws -> (BoardModel, SnapshotGate, U
   await key.value
 
   #expect(model.section == .needsYou)
-  #expect(model.openTaskID == "KAN-5")
+  #expect(model.openTaskID == nil, "the key did not reopen a detail behind Needs you")
+  await model.goBack()?.value
+  #expect(model.page == .task("KAN-5"))
 }

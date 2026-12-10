@@ -64,6 +64,7 @@ public enum Theme {
     public static let groupHeaderHeight: CGFloat = 32
     public static let attentionRowHeight: CGFloat = 40
     public static let listRowHeight: CGFloat = 44
+    public static let listBranchWidth: CGFloat = 150
     public static let columnGap: CGFloat = 12
     public static let columnMinWidth: CGFloat = 200
     public static let swipeShadowWidth: CGFloat = 16

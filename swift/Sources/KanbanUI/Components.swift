@@ -430,6 +430,75 @@ struct AttentionRow: View {
   }
 }
 
+struct TaskListRow: View {
+  let card: TaskCard
+  let status: StatusKind
+  let now: UInt64
+  let select: () -> Void
+  @State private var hovering = false
+
+  var body: some View {
+    HStack(spacing: 12) {
+      Button(action: select) {
+        HStack(spacing: 12) {
+          StatusGlyph(status)
+          Text(card.id)
+            .font(Theme.Font.meta)
+            .foregroundStyle(Theme.inkTertiary)
+            .frame(width: 50, alignment: .leading)
+          Text(card.title)
+            .font(Theme.Font.title)
+            .foregroundStyle(status == .done ? Theme.inkBody : Theme.ink)
+            .lineLimit(1)
+            .layoutPriority(1)
+          Text(card.note ?? "")
+            .font(Theme.Font.body)
+            .foregroundStyle(Theme.inkSecondary)
+            .lineLimit(1)
+            .frame(maxWidth: .infinity, alignment: .leading)
+          Text(card.branch ?? "")
+            .font(Theme.Font.monoSmall)
+            .foregroundStyle(Theme.inkTertiary)
+            .lineLimit(1)
+            .truncationMode(.middle)
+            .frame(width: Theme.Metric.listBranchWidth, alignment: .leading)
+          AgentAvatars(agents: card.agents, ring: Theme.window)
+            .frame(width: 32, alignment: .trailing)
+          Text(card.sessionsText)
+            .font(Theme.Font.meta)
+            .foregroundStyle(Theme.inkTertiary)
+            .frame(width: 72, alignment: .trailing)
+          Text(RelativeTime.short(card.finishedMs ?? card.updatedMs, now: now))
+            .font(Theme.Font.meta)
+            .monospacedDigit()
+            .foregroundStyle(Theme.inkTertiary)
+            .fixedSize()
+            .frame(minWidth: 30, alignment: .trailing)
+        }
+        .contentShape(Rectangle())
+      }
+      .buttonStyle(.plain)
+      .accessibilityLabel(accessibilityLabel)
+      if let command = card.resumeCommand {
+        CopyResumeButton(command: command, taskID: card.id)
+      }
+    }
+    .padding(.horizontal, 10)
+    .frame(height: Theme.Metric.listRowHeight)
+    .background(RoundedRectangle(cornerRadius: Theme.Metric.rowRadius).fill(hovering ? Theme.rowHover : .clear))
+    .overlay(alignment: .bottom) { Color.white.opacity(0.04).frame(height: 1) }
+    .onHover { hovering = $0 }
+    .animation(Theme.Motion.hover, value: hovering)
+  }
+
+  private var accessibilityLabel: String {
+    var label = card.accessibilityLabel(now: now, speakingFinish: true)
+    if let note = card.note { label += ", \(note)" }
+    if let branch = card.branch { label += ", branch \(branch)" }
+    return label
+  }
+}
+
 struct GroupHeader: View {
   let status: StatusKind?
   let title: String

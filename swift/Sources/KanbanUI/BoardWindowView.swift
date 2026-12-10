@@ -191,6 +191,28 @@ private struct PageView: View, @MainActor Equatable {
         selectedTaskID: revealing.map(\.selectedTaskID) ?? model.selectedTaskID, scroll: scroll)
     case .needsYou:
       NeedsYouListView(model: model, projection: projection, scroll: scroll)
+    case .working:
+      StatusListView(
+        model: model, status: .working,
+        groups: projection.cards(in: .working).isEmpty
+          ? [] : [TaskGroup(title: "Working", cards: projection.cards(in: .working))],
+        empty: "No agent is working on a task right now.",
+        footnote:
+          "Newest activity first. A session with no events for 10 minutes is stale, and a task moves to Waiting for next once none of its sessions is working.",
+        scrollKey: .working, scroll: scroll)
+    case .waiting:
+      StatusListView(
+        model: model, status: .waiting, groups: projection.waitingGroups,
+        empty: "Nothing is waiting for its next step.",
+        footnote:
+          "Idle: a session is open and waiting for its next prompt. Stale: no events for 10 minutes. Open: no session running.",
+        scrollKey: .waiting, scroll: scroll)
+    case .done:
+      StatusListView(
+        model: model, status: .done, groups: projection.doneGroups(now: model.nowMs),
+        empty: "No finished tasks yet. Use Mark done in a task, or run kan done.",
+        footnote: "A done task no longer binds its branch, so new sessions on that branch are not assigned to it.",
+        scrollKey: .done, scroll: scroll)
     case .task(let taskID):
       TaskDetailView(
         model: model, taskID: taskID, detail: revealing.map(\.detail) ?? model.detail,
@@ -241,6 +263,9 @@ private struct SidebarView: View {
         } action: {
           model.section = .needsYou
         }
+        statusRow(.working, count: projection?.cards(in: .working).count, shortcut: "3")
+        statusRow(.waiting, count: projection?.cards(in: .waiting).count, shortcut: "4")
+        statusRow(.done, count: projection?.doneCount, shortcut: "5")
       }
 
       ScrollView(.vertical) {
@@ -279,6 +304,38 @@ private struct SidebarView: View {
     .padding(.bottom, 12)
     .frame(maxHeight: .infinity, alignment: .top)
     .background(Theme.sidebar)
+  }
+}
+
+extension SidebarView {
+  private func statusRow(_ section: BoardSection, count: Int?, shortcut: KeyEquivalent) -> some View {
+    NavRow(title: section.title, count: count, selected: model.section == section, shortcut: shortcut) {
+      section.status.map { StatusGlyph($0) }
+    } action: {
+      model.section = section
+    }
+  }
+}
+
+extension BoardSection {
+  var title: String {
+    switch self {
+    case .board: "Board"
+    case .needsYou: "Needs you"
+    case .working: "Working"
+    case .waiting: "Waiting for next"
+    case .done: "Done"
+    }
+  }
+
+  var status: StatusKind? {
+    switch self {
+    case .board: nil
+    case .needsYou: .needsYou
+    case .working: .working
+    case .waiting: .waiting
+    case .done: .done
+    }
   }
 }
 
@@ -429,8 +486,11 @@ private struct HistoryButtons: View {
 
   private static func name(of page: Page) -> String {
     switch page {
-    case .board: "Board"
-    case .needsYou: "Needs you"
+    case .board: BoardSection.board.title
+    case .needsYou: BoardSection.needsYou.title
+    case .working: BoardSection.working.title
+    case .waiting: BoardSection.waiting.title
+    case .done: BoardSection.done.title
     case .task(let taskID): taskID
     }
   }
@@ -448,7 +508,7 @@ private struct ToolbarView: View {
         DetailKeyHints()
           .padding(.trailing, 6)
       } else {
-        Text(model.section == .board ? "Board" : "Needs you").font(Theme.Font.heading)
+        Text(model.section.title).font(Theme.Font.heading)
         Text(subtitle).font(Theme.Font.meta).foregroundStyle(Theme.inkTertiary)
         Spacer()
       }
@@ -481,6 +541,12 @@ private struct ToolbarView: View {
       return "\(count) open \(count == 1 ? "task" : "tasks")"
     case .needsYou:
       return "Agents waiting on you"
+    case .working:
+      return "At least one session running"
+    case .waiting:
+      return "Your move"
+    case .done:
+      return "Finished tasks, newest first"
     }
   }
 }
@@ -723,6 +789,48 @@ private struct NeedsYouListView: View {
         }
       }
     }
+  }
+}
+
+private struct StatusListView: View {
+  @Bindable var model: BoardModel
+  let status: StatusKind
+  let groups: [TaskGroup]
+  let empty: String
+  let footnote: String
+  let scrollKey: ScrollKey
+  let scroll: PageScroll
+
+  var body: some View {
+    ScrollView(.vertical) {
+      LazyVStack(alignment: .leading, spacing: 0) {
+        if groups.isEmpty {
+          Text(model.projection == nil ? " " : empty)
+            .font(Theme.Font.body)
+            .foregroundStyle(Theme.inkSecondary)
+            .padding(.horizontal, 10)
+            .padding(.vertical, 14)
+        } else {
+          ForEach(groups) { group in
+            GroupHeader(status: status, title: group.title, count: group.cards.count)
+              .padding(.top, 8)
+            ForEach(group.cards) { card in
+              TaskListRow(card: card, status: status, now: model.nowMs) {
+                Task { await model.open(card.id) }
+              }
+            }
+          }
+          Text(footnote)
+            .font(Theme.Font.meta)
+            .foregroundStyle(Theme.inkTertiary)
+            .padding(.horizontal, 10)
+            .padding(.top, 14)
+        }
+      }
+      .padding(.horizontal, 8)
+      .padding(.vertical, 8)
+    }
+    .remembersScroll(scrollKey, in: scroll)
   }
 }
 
