@@ -197,19 +197,21 @@ private struct PageView: View, @MainActor Equatable {
         groups: projection.cards(in: .working).isEmpty
           ? [] : [TaskGroup(title: "Working", cards: projection.cards(in: .working))],
         empty: "No agent is working on a task right now.",
-        footnote: "Newest activity first. A session with no events for 10 minutes moves to Waiting for next as stale.",
+        footnote:
+          "Newest activity first. A session with no events for 10 minutes is stale, and a task moves to Waiting for next once none of its sessions is working.",
         scrollKey: .working, scroll: scroll)
     case .waiting:
       StatusListView(
         model: model, status: .waiting, groups: projection.waitingGroups,
         empty: "Nothing is waiting for its next step.",
-        footnote: "Idle: the agent finished its turn. Stale: no events for 10 minutes. Open: no session running.",
+        footnote:
+          "Idle: a session is open and waiting for its next prompt. Stale: no events for 10 minutes. Open: no session running.",
         scrollKey: .waiting, scroll: scroll)
     case .done:
       StatusListView(
-        model: model, status: .done, groups: projection.doneGroups(),
+        model: model, status: .done, groups: projection.doneGroups(now: model.nowMs),
         empty: "No finished tasks yet. Use Mark done in a task, or run kan done.",
-        footnote: "A done task no longer claims its branch. A new session on that branch shows up under Unassigned.",
+        footnote: "A done task no longer binds its branch, so new sessions on that branch are not assigned to it.",
         scrollKey: .done, scroll: scroll)
     case .task(let taskID):
       TaskDetailView(
@@ -263,7 +265,7 @@ private struct SidebarView: View {
         }
         statusRow(.working, count: projection?.cards(in: .working).count, shortcut: "3")
         statusRow(.waiting, count: projection?.cards(in: .waiting).count, shortcut: "4")
-        statusRow(.done, count: projection?.doneCards.count, shortcut: "5")
+        statusRow(.done, count: projection?.doneCount, shortcut: "5")
       }
 
       ScrollView(.vertical) {

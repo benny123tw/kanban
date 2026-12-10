@@ -204,3 +204,32 @@ private func waitingColumn(_ model: BoardModel) throws -> [String] {
   await model.goForward()?.value
   #expect(model.page == .task("KAN-7"))
 }
+
+@MainActor
+@Test func backKeepsTheLatestScrollOfPagesItDoesNotReturnTo() async throws {
+  let (model, directory) = try await makeModel()
+  defer { try? FileManager.default.removeItem(at: directory) }
+
+  model.section = .done
+  model.scroll[.done] = CGPoint(x: 0, y: 300)
+  await model.goBack()?.value
+  #expect(model.page == .board)
+  model.section = .done
+  #expect(model.scroll[.done] == CGPoint(x: 0, y: 300))
+}
+
+@MainActor
+@Test func leavingADetailForAListClosesItSoBoardShowsTheBoard() async throws {
+  let (model, directory) = try await makeModel()
+  defer { try? FileManager.default.removeItem(at: directory) }
+
+  await model.open("KAN-5")
+  model.section = .waiting
+  #expect(model.openTaskID == nil)
+  model.section = .board
+  #expect(model.page == .board)
+
+  await model.goBack()?.value
+  await model.goBack()?.value
+  #expect(model.page == .task("KAN-5"), "Back still brings the detail again")
+}

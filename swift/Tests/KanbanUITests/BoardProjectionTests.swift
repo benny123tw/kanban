@@ -216,7 +216,7 @@ import Testing
         task("no-done-time", .done, updated: 20 * day + 2),
       ]))
 
-  let groups = projection.doneGroups(calendar: calendar)
+  let groups = projection.doneGroups(now: now, calendar: calendar)
   #expect(groups.map(\.title) == ["Today", "Yesterday", "Last 7 days", "Older"])
   #expect(groups.map { $0.cards.map(\.id) } == [["no-done-time", "today"], ["yesterday"], ["week"], ["older"]])
 }
@@ -244,4 +244,44 @@ import Testing
   #expect(projection.doneCards.first?.note == "Ship it", "a done task has no next step")
   #expect(projection.doneCards.first?.resumeCommand == nil)
   #expect(projection.cards(in: .working).first?.resumeCommand == "new")
+}
+
+@Test func doneGroupsUseTheLiveClockAndEachDaysOwnStartAcrossDST() throws {
+  var calendar = Calendar(identifier: .gregorian)
+  calendar.timeZone = try #require(TimeZone(identifier: "America/Santiago"))
+  func ms(_ text: String) throws -> UInt64 {
+    let formatter = ISO8601DateFormatter()
+    formatter.timeZone = calendar.timeZone
+    formatter.formatOptions = [.withFullDate, .withTime, .withColonSeparatorInTime, .withTimeZone]
+    return UInt64(try #require(formatter.date(from: text)).timeIntervalSince1970 * 1000)
+  }
+  // Clocks went from 00:00 to 01:00 on 2024-09-08 in Santiago, so that day starts at 01:00.
+  let projection = BoardProjection(
+    snapshot: snapshot(
+      now: try ms("2024-09-08T10:00:00-03:00"),
+      tasks: [task("sat", .done, done: try ms("2024-09-07T00:30:00-04:00"))]))
+
+  #expect(projection.doneGroups(now: try ms("2024-09-08T10:00:00-03:00"), calendar: calendar).map(\.title) == ["Yesterday"])
+  #expect(
+    projection.doneGroups(now: try ms("2024-09-09T08:00:00-03:00"), calendar: calendar).map(\.title)
+      == ["Last 7 days"], "a later live clock moves the task even though the snapshot did not change")
+}
+
+@Test func jAndKWalkTheWholeDoneListAndDoneRowsSpeakTheirFinishTime() {
+  let done = (1...12).map { task("D-\($0)", .done, updated: 500_000_000, done: UInt64($0)) }
+  let projection = BoardProjection(snapshot: snapshot(tasks: done))
+
+  #expect(projection.column(of: "D-1") == .done, "found past the column's ten")
+  #expect(projection.navigableCards(in: .done).map(\.id).suffix(2) == ["D-2", "D-1"])
+  let card = projection.doneCards[0]
+  #expect(card.accessibilityLabel(now: 1_000_000_000, speakingFinish: true).contains("finished"))
+  #expect(card.accessibilityLabel(now: 1_000_000_000).contains("updated"))
+}
+
+@Test func anIntentEqualToTheTitleIsHiddenAfterTheSameTrimming() {
+  let titled = TaskView(
+    id: "Z", title: "Fix login\u{200B}", status: .open, rollup: .open, blockedReason: nil, createdMs: 0, updatedMs: 0,
+    doneMs: nil, bindings: [], activity: [], sessions: [],
+    intent: Intent(text: "Fix login\u{200B}", source: .firstPrompt, sessionKey: nil, tsMs: 0))
+  #expect(BoardProjection(snapshot: snapshot(tasks: [titled])).cards(in: .waiting).first?.note == nil)
 }

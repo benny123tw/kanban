@@ -404,15 +404,15 @@ Show what Kanban adds discloses the exact JSON per agent. When some agents fail,
 
 ### 4.6 Status lists (M3)
 
-M3 adds **Working** (⌘3), **Waiting for next** (⌘4), and **Done** (⌘5) below Needs you in the sidebar, each with its count in `inkTertiary`. Each opens a list with the Needs you layout: a `groupBand` header per group, then 44 pt rows, and a footnote in `inkTertiary`.
+M3 adds **Working** (⌘3), **Waiting for next** (⌘4), and **Done** (⌘5) below Needs you in the sidebar, each with its count in `inkTertiary` when it is not zero, like Needs you. Each opens a list with the Needs you layout: a `groupBand` header per group, then 44 pt rows, and a footnote in `inkTertiary`.
 
 | View | Toolbar subtitle | Groups | Footnote |
 | --- | --- | --- | --- |
-| Working | At least one session running | One, newest activity first | Newest activity first. A session with no events for 10 minutes moves to Waiting for next as stale. |
-| Waiting for next | Your move | Idle, Stale, Open, each newest first; empty groups are hidden | Idle: the agent finished its turn. Stale: no events for 10 minutes. Open: no session running. |
-| Done | Finished tasks, newest first | Today, Yesterday, Last 7 days, Older, by the local day the task was done | A done task no longer claims its branch. A new session on that branch shows up under Unassigned. |
+| Working | At least one session running | One, newest activity first | Newest activity first. A session with no events for 10 minutes is stale, and a task moves to Waiting for next once none of its sessions is working. |
+| Waiting for next | Your move | Idle, Stale, Open, each newest first; empty groups are hidden | Idle: a session is open and waiting for its next prompt. Stale: no events for 10 minutes. Open: no session running. |
+| Done | Finished tasks, newest first | Today, Yesterday, Last 7 days, Older, by the local day the task was done, on the live clock | A done task no longer binds its branch, so new sessions on that branch are not assigned to it. |
 
-A row shows the status glyph, the id, the title, a note, the branch (SF Mono 10.5, middle-truncated, 150 pt), agent avatars, the session count, and the age. Unfinished rows have **Copy resume** when a session has a resume command. The note is the next step as “Next: …”, or “Note: …” when core fell back to the newest note, otherwise the intent when it differs from the title. A done row shows only that intent, with its title in `inkBody`. Done lists every done task, not only the column's ten. Opening a row works like Needs you: Back returns to the list. The empty states are “No agent is working on a task right now.”, “Nothing is waiting for its next step.”, and “No finished tasks yet. Use Mark done in a task, or run kan done.”
+A row shows the status glyph, the id, the title, a note, the branch (SF Mono 10.5, middle-truncated, 150 pt), agent avatars, the session count, and the age. Unfinished rows have **Copy resume** when a session has a resume command. The note is the next step as “Next: …”, or “Note: …” when core fell back to the newest note, otherwise the intent when it differs from the title. A done row shows only that intent, with its title in `inkBody`. Done lists every done task, not only the column's ten, and J and K in a done task's detail walk that whole list. VoiceOver reads a done row's age as “finished”. Opening a row works like Needs you: Back returns to the list. Choosing any sidebar item closes an open detail, so Board shows the board; Back brings the detail again. The empty states are “No agent is working on a task right now.”, “Nothing is waiting for its next step.”, and “No finished tasks yet. Use Mark done in a task, or run kan done.”
 
 ## 12. Deferred to M3
 

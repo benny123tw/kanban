@@ -7,6 +7,19 @@ public enum Page: Hashable, Sendable {
   case task(String)
 }
 
+extension Page {
+  var scrollKeys: Set<ScrollKey> {
+    switch self {
+    case .board: [.board, .columns]
+    case .needsYou: [.needsYou]
+    case .working: [.working]
+    case .waiting: [.waiting]
+    case .done: [.done]
+    case .task: [.detailMain, .detailProperties]
+    }
+  }
+}
+
 /// The scroll views whose offsets a page keeps when the user leaves it and comes back.
 public enum ScrollKey: Hashable, Sendable {
   case board, columns, needsYou, working, waiting, done, detailMain, detailProperties

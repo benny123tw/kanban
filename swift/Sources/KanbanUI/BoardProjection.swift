@@ -74,7 +74,6 @@ public struct TaskCard: Identifiable, Hashable, Sendable {
   public let sessionCount: Int
   public let branch: String?
   public let updatedMs: UInt64
-  /// What the status lists show beside the title: the next step, the newest note, or the intent.
   public let note: String?
   public let resumeCommand: String?
   public let finishedMs: UInt64?
@@ -105,7 +104,7 @@ public struct TaskCard: Identifiable, Hashable, Sendable {
   /// A done task has no next step to take, so it shows only what it was for. Core already falls
   /// back from a next step to the newest note, so the source decides the prefix.
   private static func note(_ task: TaskView) -> String? {
-    let intent = task.intent.map(\.text).flatMap(nonEmpty).flatMap { $0 == task.title ? nil : $0 }
+    let intent = task.intent.map(\.text).flatMap(nonEmpty).flatMap { $0 == nonEmpty(task.title) ? nil : $0 }
     guard task.rollup != .done else { return intent }
     if let next = task.nextStep, let text = nonEmpty(next.text) {
       return next.source == .latestNote ? "Note: \(text)" : "Next: \(text)"
@@ -114,7 +113,7 @@ public struct TaskCard: Identifiable, Hashable, Sendable {
   }
 
   private static func nonEmpty(_ text: String) -> String? {
-    let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+    let trimmed = text.trimmingCharacters(in: CharacterSet.whitespacesAndNewlines.union(.init(charactersIn: "\u{200B}\u{FEFF}")))
     return trimmed.isEmpty ? nil : trimmed
   }
 
@@ -126,14 +125,19 @@ public struct TaskCard: Identifiable, Hashable, Sendable {
     }
   }
 
-  public func accessibilityLabel(now: UInt64) -> String {
+  /// Board cards show the last update; the Done list shows when the task finished.
+  public func accessibilityLabel(now: UInt64, speakingFinish: Bool = false) -> String {
     var parts = [id, title, label ?? column.title]
     if let blockedReason { parts.append(blockedReason) }
     if !agents.isEmpty {
       parts.append(ListFormatter.localizedString(byJoining: agents.map(\.name)))
     }
     parts.append(sessionsText)
-    parts.append("updated \(RelativeTime.spoken(updatedMs, now: now))")
+    if speakingFinish, let finishedMs {
+      parts.append("finished \(RelativeTime.spoken(finishedMs, now: now))")
+    } else {
+      parts.append("updated \(RelativeTime.spoken(updatedMs, now: now))")
+    }
     return parts.joined(separator: ", ")
   }
 
@@ -143,7 +147,6 @@ public struct TaskCard: Identifiable, Hashable, Sendable {
   }
 }
 
-/// A titled run of rows in a status list.
 public struct TaskGroup: Identifiable, Hashable, Sendable {
   public let title: String
   public let cards: [TaskCard]
@@ -203,8 +206,9 @@ public struct BoardProjection: Sendable {
   public let openTaskCount: Int
   public let taskCount: Int
   public let skippedLines: UInt64
-  /// Every done task, newest first. The Done column shows only the first `doneLimit`.
-  public let doneCards: [TaskCard]
+  /// Every done task, newest first. Cards for all of them are built only when asked for, so a
+  /// long archive does not slow every live publish; the Done column keeps only `doneLimit`.
+  private let doneTasks: [TaskView]
   private let columns: [BoardColumn: [TaskCard]]
 
   public init(snapshot: BoardSnapshot) {
@@ -223,8 +227,8 @@ public struct BoardProjection: Sendable {
     let done = snapshot.tasks.filter { $0.rollup == .done }.sorted {
       ($0.doneMs ?? $0.updatedMs, $0.id) > ($1.doneMs ?? $1.updatedMs, $1.id)
     }
-    doneCards = done.map(TaskCard.init)
-    columns[.done] = Array(doneCards.prefix(Self.doneLimit))
+    doneTasks = done
+    columns[.done] = done.prefix(Self.doneLimit).map(TaskCard.init)
     doneOverflow = max(0, done.count - Self.doneLimit)
     self.columns = columns
 
@@ -262,6 +266,19 @@ public struct BoardProjection: Sendable {
     BoardColumn.allCases.filter { $0 != .done }.flatMap { cards(in: $0) }
   }
 
+  public var doneCount: Int { doneTasks.count }
+  public var doneCards: [TaskCard] { doneTasks.map(TaskCard.init) }
+
+  /// The order J and K walk: the board's column, except Done, which walks the whole Done list.
+  public func navigableCards(in column: BoardColumn) -> [TaskCard] {
+    column == .done ? doneCards : cards(in: column)
+  }
+
+  public func column(of taskID: String) -> BoardColumn? {
+    BoardColumn.allCases.first { column in cards(in: column).contains { $0.id == taskID } }
+      ?? (doneTasks.contains { $0.id == taskID } ? .done : nil)
+  }
+
   public var waitingGroups: [TaskGroup] {
     let waiting = cards(in: .waiting)
     return ["Idle", "Stale", "Open"].compactMap { label in
@@ -270,12 +287,18 @@ public struct BoardProjection: Sendable {
     }
   }
 
-  /// Done tasks by the calendar day they finished, in the given calendar's time zone.
-  public func doneGroups(calendar: Calendar = .current) -> [TaskGroup] {
+  /// Done tasks by the calendar day they finished, in the given calendar's time zone. `now` is
+  /// the live clock: the snapshot's time stops while nothing changes, even across midnight.
+  public func doneGroups(now nowMs: UInt64, calendar: Calendar = .current) -> [TaskGroup] {
     let now = Date(timeIntervalSince1970: TimeInterval(nowMs) / 1000)
-    let today = calendar.startOfDay(for: now)
-    let yesterday = calendar.date(byAdding: .day, value: -1, to: today) ?? today
-    let weekAgo = calendar.date(byAdding: .day, value: -6, to: today) ?? today
+    // Each boundary is its own day's start: a day that begins at 01:00 after a DST change must not
+    // shift the others.
+    func startOfDay(daysAgo: Int) -> Date {
+      calendar.startOfDay(for: calendar.date(byAdding: .day, value: -daysAgo, to: now) ?? now)
+    }
+    let today = startOfDay(daysAgo: 0)
+    let yesterday = startOfDay(daysAgo: 1)
+    let weekAgo = startOfDay(daysAgo: 6)
     var buckets: [(String, [TaskCard])] = [("Today", []), ("Yesterday", []), ("Last 7 days", []), ("Older", [])]
     for card in doneCards {
       let finished = Date(timeIntervalSince1970: TimeInterval(card.finishedMs ?? card.updatedMs) / 1000)

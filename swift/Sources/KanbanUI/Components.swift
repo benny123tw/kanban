@@ -430,7 +430,6 @@ struct AttentionRow: View {
   }
 }
 
-/// A task in a status list: the board card's facts on one line, with the note it would show next.
 struct TaskListRow: View {
   let card: TaskCard
   let status: StatusKind
@@ -493,7 +492,7 @@ struct TaskListRow: View {
   }
 
   private var accessibilityLabel: String {
-    var label = card.accessibilityLabel(now: now)
+    var label = card.accessibilityLabel(now: now, speakingFinish: true)
     if let note = card.note { label += ", \(note)" }
     if let branch = card.branch { label += ", branch \(branch)" }
     return label
