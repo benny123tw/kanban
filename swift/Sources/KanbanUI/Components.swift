@@ -203,12 +203,18 @@ struct AgentAvatars: View {
   var body: some View {
     HStack(spacing: -4) {
       ForEach(agents, id: \.self) { agent in
-        Text(agent.initial)
-          .font(.system(size: 9.5, weight: .semibold))
-          .foregroundStyle(Theme.avatarInk)
-          .frame(width: Theme.Metric.avatarSize, height: Theme.Metric.avatarSize)
-          .background(Circle().fill(Theme.avatar))
-          .overlay(Circle().stroke(ring, lineWidth: 2))
+        Group {
+          if let mark = agent.mark {
+            AgentMark(agent: mark, size: Theme.Metric.avatarMarkSize)
+          } else {
+            Text(agent.initial)
+              .font(.system(size: 9.5, weight: .semibold))
+              .foregroundStyle(Theme.avatarInk)
+          }
+        }
+        .frame(width: Theme.Metric.avatarSize, height: Theme.Metric.avatarSize)
+        .background(Circle().fill(Theme.avatar))
+        .overlay(Circle().stroke(ring, lineWidth: 2))
       }
     }
     .accessibilityElement(children: .ignore)

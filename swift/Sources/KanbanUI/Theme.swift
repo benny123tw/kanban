@@ -84,6 +84,7 @@ public enum Theme {
     public static let popoverPadding: CGFloat = 6
     public static let popoverRowRadius: CGFloat = 10
     public static let avatarSize: CGFloat = 18
+    public static let avatarMarkSize: CGFloat = 11
     public static let emptyTileSize: CGFloat = 36
     public static let emptyTileRadius: CGFloat = 9
     public static let emptyTextMaxWidth: CGFloat = 380
