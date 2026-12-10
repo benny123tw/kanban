@@ -206,7 +206,7 @@ From top to bottom:
 3. **Unassigned** disclosure with the session count, collapsed at launch. Expanded, it lists §3.6 rows, each with a ghost **Create task** button (M3 folds it into an **Assign** menu; see DESIGN §9.0), followed by “Unassigned sessions never notify.” It is disabled at zero. Only this list scrolls: navigation above it and the footer below it stay in the window.
 4. Footer pinned to the bottom: the resolved data directory from `Board.data_dir()` in SF Mono 10.5, `inkTertiary`, selectable. When the snapshot skipped lines, add “N log lines skipped” above it.
 
-M2 has no other sidebar items. See [§12](#12-deferred-to-m3).
+M2 has no other sidebar items. See [§12](#12-deferred-to-m3). M3 adds the status lists in §4.6.
 
 ### 4.2 Toolbar
 
@@ -402,6 +402,18 @@ Show what Kanban adds discloses the exact JSON per agent. When some agents fail,
 
 **Testing.** `SetupModel` takes a `SetupService` protocol, and tests use a fake. The live service honors `KANBAN_SETUP_HOME`, for manual checks against a scratch home. With it set, the service skips reading `CLAUDE_CONFIG_DIR` and `CODEX_HOME`, so a manual check never sees the real configs.
 
+### 4.6 Status lists (M3)
+
+M3 adds **Working** (⌘3), **Waiting for next** (⌘4), and **Done** (⌘5) below Needs you in the sidebar, each with its count in `inkTertiary`. Each opens a list with the Needs you layout: a `groupBand` header per group, then 44 pt rows, and a footnote in `inkTertiary`.
+
+| View | Toolbar subtitle | Groups | Footnote |
+| --- | --- | --- | --- |
+| Working | At least one session running | One, newest activity first | Newest activity first. A session with no events for 10 minutes moves to Waiting for next as stale. |
+| Waiting for next | Your move | Idle, Stale, Open, each newest first; empty groups are hidden | Idle: the agent finished its turn. Stale: no events for 10 minutes. Open: no session running. |
+| Done | Finished tasks, newest first | Today, Yesterday, Last 7 days, Older, by the local day the task was done | A done task no longer claims its branch. A new session on that branch shows up under Unassigned. |
+
+A row shows the status glyph, the id, the title, a note, the branch (SF Mono 10.5, middle-truncated, 150 pt), agent avatars, the session count, and the age. Unfinished rows have **Copy resume** when a session has a resume command. The note is the next step as “Next: …”, or “Note: …” when core fell back to the newest note, otherwise the intent when it differs from the title. A done row shows only that intent, with its title in `inkBody`. Done lists every done task, not only the column's ten. Opening a row works like Needs you: Back returns to the list. The empty states are “No agent is working on a task right now.”, “Nothing is waiting for its next step.”, and “No finished tasks yet. Use Mark done in a task, or run kan done.”
+
 ## 12. Deferred to M3
 
 Decided on 2026-12-06.
@@ -409,7 +421,7 @@ Decided on 2026-12-06.
 | Item | Reason |
 | --- | --- |
 | ⌘K command palette (jump to a task, run an action) | Not in the M2 plan. M2 gives frequent actions their own shortcuts instead. When it lands, it is a glass layer over the board, like the popover |
-| Sidebar views for Working, Waiting for next, and Done | The plan’s PR 4 needs only the board, the attention list, and the unassigned panel. The mockups show these views as filtered lists grouped by status |
+| Sidebar views for Working, Waiting for next, and Done | The plan’s PR 4 needs only the board, the attention list, and the unassigned panel. The mockups show these views as filtered lists grouped by status. Landed in M3 PR 8; see §4.6 |
 | Light theme | M2 ships dark only |
 
 ## 13. PR 4 checklist

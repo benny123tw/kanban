@@ -3,15 +3,15 @@ import SwiftUI
 
 /// What the board window's content area shows.
 public enum Page: Hashable, Sendable {
-  case board, needsYou
+  case board, needsYou, working, waiting, done
   case task(String)
 }
 
 /// The scroll views whose offsets a page keeps when the user leaves it and comes back.
 public enum ScrollKey: Hashable, Sendable {
-  case board, columns, needsYou, detailMain, detailProperties
+  case board, columns, needsYou, working, waiting, done, detailMain, detailProperties
 
-  /// Detail offsets belong to one task; the board and Needs you lists keep theirs across pages.
+  /// Detail offsets belong to one task; the board and the status lists keep theirs across pages.
   var belongsToTask: Bool { self == .detailMain || self == .detailProperties }
 }
 
@@ -26,8 +26,13 @@ public struct HistoryEntry {
   public let scroll: [ScrollKey: CGPoint]
 
   public var page: Page {
-    if section == .needsYou { return .needsYou }
-    return openTaskID.map(Page.task) ?? .board
+    switch section {
+    case .needsYou: return .needsYou
+    case .working: return .working
+    case .waiting: return .waiting
+    case .done: return .done
+    case .board: return openTaskID.map(Page.task) ?? .board
+    }
   }
 }
 

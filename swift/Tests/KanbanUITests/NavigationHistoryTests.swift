@@ -166,3 +166,41 @@ private func waitingColumn(_ model: BoardModel) throws -> [String] {
   }
   #expect(model.backHistory.count == 50)
 }
+
+@MainActor
+@Test func backAndForwardRestoreTheStatusLists() async throws {
+  let (model, directory) = try await makeModel()
+  defer { try? FileManager.default.removeItem(at: directory) }
+
+  model.section = .working
+  model.scroll[.working] = CGPoint(x: 0, y: 120)
+  model.section = .waiting
+  model.section = .done
+  #expect(model.page == .done)
+  #expect(model.backHistory.map(\.page) == [.board, .working, .waiting])
+
+  await model.goBack()?.value
+  await model.goBack()?.value
+  #expect(model.page == .working)
+  #expect(model.section == .working)
+  #expect(model.scroll[.working] == CGPoint(x: 0, y: 120))
+
+  await model.goForward()?.value
+  #expect(model.page == .waiting)
+  #expect(model.forwardHistory.map(\.page) == [.done])
+}
+
+@MainActor
+@Test func backFromATaskOpenedInAStatusListReturnsToThatList() async throws {
+  let (model, directory) = try await makeModel()
+  defer { try? FileManager.default.removeItem(at: directory) }
+
+  model.section = .done
+  await model.open("KAN-7")
+  #expect(model.page == .task("KAN-7"))
+
+  await model.goBack()?.value
+  #expect(model.page == .done)
+  await model.goForward()?.value
+  #expect(model.page == .task("KAN-7"))
+}

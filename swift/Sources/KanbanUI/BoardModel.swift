@@ -4,7 +4,7 @@ import KanbanBindings
 import Observation
 
 public enum BoardSection: Hashable, Sendable {
-  case board, needsYou
+  case board, needsYou, working, waiting, done
 }
 
 public enum DetailField: Hashable, Sendable {
