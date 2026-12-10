@@ -679,7 +679,7 @@ Data availability today (🧪 in `SessionView` / `TaskView`): intent, next_step,
 - Request authorization with `requestAuthorization(options: [.alert, .sound])` from the setup guide's Notifications step ([M2 app UI §11](m2-app-ui.md#11-setup-guide-pr-8b)), not at launch. At launch, read the current authorization.
 - Show the startup backlog in the menu bar, popover, and board. Post via `on_notification` for conditions that become eligible after startup (§5.6). Use `BoardNotification.id` to identify repeat deliveries.
 - Tapping a notification opens the window and selects that task (needs `UNUserNotificationCenterDelegate`).
-- **Bundle:** use the permanent ID `io.github.benny123tw.kanban` and ad-hoc signing with `codesign -s -`. Notification behavior in the signed bundle is unverified. The earlier report of a bare executable failing or crashing also remains unverified.
+- **Bundle:** use the permanent ID `io.github.benny123tw.kanban` and ad-hoc signing with `codesign -s -`. M2 PR 7 checked permission, delivery, and click-through in the signed bundle, and the [M3 closeout](m3-plan.md#closeout-results-pr-12) checked denial, delivery, and click-through. The earlier report of a bare executable failing or crashing also remains unverified.
 
 **Keep it resident:** `LSUIElement = true` stays in `Info.plist`, so the process starts as an accessory app without a Dock entry. While the board window is open the app uses the regular activation policy, so the board appears in the Dock and Cmd-Tab. Closing the window returns to the accessory policy and leaves the menu bar item and the live worker running. [M2 menu bar, window, and notifications](m2-plan.md#menu-bar-window-and-notifications)
 

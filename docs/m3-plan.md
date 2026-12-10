@@ -44,7 +44,7 @@ Moved out of M3 and tracked as issues: the ⌘K command palette ([#36](https://g
 | 9. Measure replay | Time cold load and live refold on synthetic logs of 10, 30, and 100 MB. | Numbers recorded here, feeding [D4](#decisions-for-benny). Done: see [Replay measurements](#replay-measurements-pr-9). |
 | 10. `feat(core): rotate the event log` | One core rotator guarded by an `events.lock` in the `O_EXCL` style of `tasks.lock`, called from app startup and a periodic worker tick, never from the hook. `tasks.jsonl` never rotates: it holds IDs and claims. | Follows [D4](#decisions-for-benny). With a shim appending in a loop, crossing the threshold loses no line, tears no line, and posts no notification. Two rotators cannot drop a generation. Restarting mid-rename still shows one board. Replaying the retained files matches replaying their concatenation. Done: the live worker rotates when it reads the logs, at startup and normally every 2 seconds, instead of on a separate tick, and never waits for the lock. A renamed file is kept 10 minutes before the next rotation may drop it, for a stalled hook. A full read retries when a rotation lands between its two files. A pass that dropped history notifies only for sessions with a new event. `kan doctor` warns at 20 MB. What a dropped generation removes, including a running `/clear` successor's task, is listed in [DESIGN §7.1](DESIGN.md#71-storage). |
 | 11. #33, conditional | Change how a Codex session that ends without `Stop` is classified, only if a captured `codex exec` log carries a discriminator. | Follows [D6](#decisions-for-benny). A real exec capture ends completed. Interrupt then end, an end while working without the marker, and Claude's end while working stay half-done. Done: no exec field in the hook payload, but Codex's rollout records `task_complete` or `turn_aborted` per `turn_id`, and 12 of 14 local exec runs did send `Stop`. Core reads that marker for a Codex session that ended mid-turn ([DESIGN §5.3](DESIGN.md#53-derived-rules--sessionrs)). |
-| 12. Closeout | Repeat the M2 carry-over checks on the signed bundle: Codex click-through, Codex trust after a definition or binary change, Documents denial and rebuild, notifications denied, Claude Esc and Ctrl-D / Ctrl-C. Rerun the real-agent check. | Results recorded with Passed, Failed, or Not run. |
+| 12. Closeout | Repeat the M2 carry-over checks on the signed bundle: Codex click-through, Codex trust after a definition or binary change, Documents denial and rebuild, notifications denied, Claude Esc and Ctrl-D / Ctrl-C. Rerun the real-agent check. | Results recorded with Passed, Failed, or Not run. Done: see [Closeout results](#closeout-results-pr-12). |
 
 ### PR 0 results
 
@@ -129,6 +129,24 @@ Core replay is linear, at about 3 ms per MB. Projecting without a read takes und
   - debounce longer while a burst lasts.
 
   A database or snapshot matters only for keeping more history (#39).
+
+## Closeout results (PR 12)
+
+Checked on 2026-12-10 on macOS 26.5.1 with Xcode 26.5, Claude Code 2.1.340, and codex-cli 0.175.0, using the ad-hoc-signed bundle from `make -C swift app` at `1315c95` and the real home and data directory. Claude drove the app through computer use and the agents through terminal tabs. Benny answered the system prompts, pressed the agent keys, and watched and clicked the notifications. The hook files and tools were backed up first, and `~/.codex/hooks.json` and `~/.claude/settings.json` ended byte for byte as they began.
+
+- **Codex trust after a binary change: Passed.** **Settings › Reinstall Tools** replaced `kan` and `kanban-hook` in `~/.kanban/bin` with the bundle's copies and left `hooks.json` alone. A `codex exec` run then logged `SessionStart`, `UserPromptSubmit`, `Stop`, and `SessionEnd` without a new trust prompt.
+- **Codex trust after a definition change: Passed.** Quoting the `kanban-hook` path in the `UserPromptSubmit` handler, which runs the same command, made Codex skip that one handler while the other three ran. Restoring the original file brought all four back without a re-trust, so trust follows each handler's definition.
+- **Documents denied, then rebuilt: Passed.** After `tccutil reset SystemPolicyDocumentsFolder`, the next launch asked for Documents access and Benny denied it. The app kept working, but its Git lookup failed for sessions under `~/Documents`. A task bound to a branch in a worktree there showed no sessions, while `kan list` in a terminal bound the same Codex session to it. A rebuilt bundle (a new ad-hoc signature) launched without asking again and still could not read the folder. A further reset and Allow restored the binding.
+- **Notifications denied: Passed.** With notifications never asked, **Turn On…** showed the system prompt and Benny denied it. Settings then said Off in System Settings, and a claimed Codex session's approval moved its task to Needs you with no banner.
+- **Codex notification click-through: Passed.** With notifications allowed in System Settings, the same approval posted "codex needs you (KAN-5)", and clicking it opened the task.
+- **Claude Esc: Passed.** Esc while Claude was writing logged no `Stop`. After 90 seconds, the transcript check moved the session from working to idle.
+- **Claude Ctrl-D and Ctrl-C: Passed.** Both exits logged `SessionEnd` with reason `prompt_input_exit`.
+- **Real-agent check: Passed.** The setup guide found both tools installed and both agents connected. A Claude session in default permission mode claimed a task with `kan claim`; its next approval posted "claude needs you (KAN-5)", and clicking it opened the task. An approval in an unassigned Claude session posted nothing. A `codex exec` run in a branch worktree bound to its task by branch, and closing an interactive Codex session at an approval logged `Interrupt`, which took its task out of Needs you.
+- **Found along the way:**
+  - When the installed tools differ from the bundle, Health says to reinstall them from **Set Up Agents…**, but the guide only reports them as Installed. **Reinstall Tools** in Settings is what replaces them.
+  - Health still says **Hooks, tools, and logs look right.** while Documents access is denied and Git lookups fail, because it does not check Git.
+  - After notifications were turned on in System Settings, Settings kept showing **Off in System Settings** until **Check Again**. It also rereads when the app becomes active, which did not happen here because Kanban stayed in the background.
+  - Closing the terminal tab of an interactive Codex session logged `Interrupt` but no `SessionEnd`.
 
 ## Risks
 
