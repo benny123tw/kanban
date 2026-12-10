@@ -16,7 +16,10 @@ enum KanbanMain {
     }
 
     do {
-      let dataDirectory = try LaunchMode.snapshot.dataDirectory(from: arguments.dropFirst())
+      var dataDirectory = try LaunchMode.snapshot.dataDirectory(from: arguments.dropFirst())
+      if let sandbox = DevSandbox.forThisBuild() {
+        dataDirectory = try sandbox.dataDirectory(launchArgument: dataDirectory)
+      }
       let summary = try SnapshotSummary.read(dataDirectory: dataDirectory)
       let json = try JSONEncoder().encode(summary)
       print(String(decoding: json, as: UTF8.self))
@@ -34,8 +37,7 @@ private struct KanbanApp: App {
   @State private var settings: SettingsModel
 
   init() {
-    let sandbox: DevSandbox? =
-      BuildFlavor.of(bundleIdentifier: Bundle.main.bundleIdentifier) == .dev ? .standard() : nil
+    let sandbox = DevSandbox.forThisBuild()
     let notifications = sandbox == nil ? SystemNotifications() : .disabled()
     let model = Self.makeModel(notificationSink: notifications, sandbox: sandbox)
     let service = LiveSetupService(notifications: notifications, sandbox: sandbox)

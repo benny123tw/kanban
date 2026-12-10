@@ -63,9 +63,19 @@ cp -R Tests/KanbanBindingsTests/Fixtures "$logs"
 mkdir "$temp/empty"
 
 KANBAN_HOME="$logs" "$executable" --snapshot > "$report"
-expect_value "$report" dataDirectory "$logs"
-expect_value "$report" taskCount 1
-expect_value "$report" unassignedSessionCount 1
+if [[ "$flavor" == dev ]]; then
+    support=$(cd "$HOME/Library/Application Support" && pwd -P)
+    expect_value "$report" dataDirectory "$support/kanban-dev/data"
+    if "$executable" --snapshot --data-dir "$HOME/Library/Application Support/kanban" > /dev/null 2> "$temp/error"; then
+        echo "Expected Kanban Dev to refuse the real data directory." >&2
+        exit 1
+    fi
+    grep -F 'Kanban Dev does not open the real board.' "$temp/error"
+else
+    expect_value "$report" dataDirectory "$logs"
+    expect_value "$report" taskCount 1
+    expect_value "$report" unassignedSessionCount 1
+fi
 
 KANBAN_HOME="$temp/empty" "$executable" --snapshot --data-dir "$logs" > "$report"
 expect_value "$report" dataDirectory "$logs"

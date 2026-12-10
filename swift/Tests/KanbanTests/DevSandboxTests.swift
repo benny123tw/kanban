@@ -133,3 +133,60 @@ func setupRefusesAFileThatLinksOutside(_ relative: String) throws {
 
   #expect(resolved.path == DevSandbox.resolve(target).appendingPathComponent("missing/child").path)
 }
+
+@Test func devRefusesARootThatIsALink() throws {
+  let scratch = try Scratch()
+  defer { scratch.remove() }
+  let elsewhere = scratch.base.appendingPathComponent("elsewhere", isDirectory: true)
+  try scratch.make(elsewhere)
+  try scratch.link(scratch.sandbox.root, to: elsewhere)
+
+  #expect(throws: DevSandboxError.self) { try scratch.sandbox.dataDirectory(launchArgument: nil) }
+  #expect(throws: DevSandboxError.self) { try scratch.sandbox.checkSetupDestinations() }
+  #expect(!FileManager.default.fileExists(atPath: elsewhere.appendingPathComponent("data").path))
+  #expect(!FileManager.default.fileExists(atPath: elsewhere.appendingPathComponent("home").path))
+}
+
+@Test func devRefusesItsOwnBoardWhenItLinksToTheRealOne() throws {
+  let scratch = try Scratch()
+  defer { scratch.remove() }
+  try scratch.make(scratch.realData)
+  try scratch.make(scratch.sandbox.root)
+  try scratch.link(scratch.sandbox.dataDirectory, to: scratch.realData)
+
+  #expect(throws: DevSandboxError.self) { try scratch.sandbox.dataDirectory(launchArgument: nil) }
+}
+
+@Test(arguments: ["tasks.jsonl", "events.jsonl"])
+func devRefusesABoardWhoseLogLinksToTheRealOne(_ name: String) throws {
+  let scratch = try Scratch()
+  defer { scratch.remove() }
+  try scratch.make(scratch.realData)
+  FileManager.default.createFile(atPath: scratch.realData.appendingPathComponent(name).path, contents: Data())
+  let fixture = scratch.base.appendingPathComponent("fixture", isDirectory: true)
+  try scratch.link(fixture.appendingPathComponent(name), to: scratch.realData.appendingPathComponent(name))
+
+  #expect(throws: DevSandboxError.self) { try scratch.sandbox.dataDirectory(launchArgument: fixture.path) }
+}
+
+@Test func devRefusesTheRealBoardSpelledInAnotherCase() throws {
+  let scratch = try Scratch()
+  defer { scratch.remove() }
+  let support = scratch.home.appendingPathComponent("Library/Application Support", isDirectory: true)
+  try scratch.make(support)
+
+  #expect(throws: DevSandboxError.self) {
+    try scratch.sandbox.dataDirectory(launchArgument: support.appendingPathComponent("Kanban").path)
+  }
+}
+
+@Test func devRefusesARelativeKanbanHomeFromTheWorkingDirectory() throws {
+  let scratch = try Scratch()
+  defer { scratch.remove() }
+  let board = scratch.base.appendingPathComponent("board", isDirectory: true)
+  try scratch.make(board)
+  let sandbox = DevSandbox.standard(
+    home: scratch.home, environment: ["KANBAN_HOME": "board"], workingDirectory: scratch.base.path)
+
+  #expect(throws: DevSandboxError.self) { try sandbox.dataDirectory(launchArgument: board.path) }
+}

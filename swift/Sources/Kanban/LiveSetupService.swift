@@ -107,6 +107,7 @@ final class LiveSetupService: SetupService {
     return await runBlocking { [self] in
       let overrides = configOverrides(home: home)
       do {
+        try sandbox?.checkSetupDestinations()
         return try hookStatus(
           home: home, claudeConfigDir: overrides.claude, codexHome: overrides.codex
         )
@@ -308,7 +309,8 @@ final class LiveSetupService: SetupService {
   private func runShell(
     _ command: String, home: String, output: FileHandle, timeout: DispatchTimeInterval = .seconds(3)
   ) -> Int32? {
-    guard let shell = Self.absolutePath(Self.shellPath) else { return nil }
+    // A login shell runs the user's real startup files whatever HOME says (ZDOTDIR, absolute paths), so Dev never starts one.
+    guard sandbox == nil, let shell = Self.absolutePath(Self.shellPath) else { return nil }
     let process = Process()
     process.executableURL = URL(fileURLWithPath: shell)
     process.arguments = Self.probeArguments(for: Self.loginShell(from: shell), command: command)
