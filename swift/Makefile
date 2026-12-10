@@ -1,4 +1,5 @@
 APP := $(CURDIR)/.build/Kanban.app
+DEV_APP := $(CURDIR)/.build/Kanban Dev.app
 DEBUG_SWIFT := KANBAN_RUST_PROFILE=debug swift
 RELEASE_SWIFT := KANBAN_RUST_PROFILE=release swift
 DEBUG_BUILD := --scratch-path .build/debug-swiftpm
@@ -6,7 +7,7 @@ RELEASE_BUILD := --scratch-path .build/release-swiftpm -c release
 
 export DATA_DIR
 
-.PHONY: bindings build test app run smoke release-bindings
+.PHONY: bindings build test release-bindings compile app release run smoke
 
 bindings:
 	bash scripts/prepare-bindings.sh debug
@@ -20,19 +21,28 @@ test: bindings
 release-bindings:
 	bash scripts/prepare-bindings.sh release
 
-app: release-bindings
+compile: release-bindings
 	cd "$(CURDIR)/.." && cargo build --release --locked -p kanban-cli -p kanban-hook
 	$(RELEASE_SWIFT) build $(RELEASE_BUILD)
-	helpers="$${CARGO_TARGET_DIR:-target}"; \
+
+bundle = helpers="$${CARGO_TARGET_DIR:-target}"; \
 	case "$$helpers" in /*) ;; *) helpers="$(CURDIR)/../$$helpers" ;; esac; \
-	bash scripts/bundle-app.sh "$$($(RELEASE_SWIFT) build $(RELEASE_BUILD) --show-bin-path)/Kanban" "$(APP)" "$$helpers/release"
+	bash scripts/bundle-app.sh "$$($(RELEASE_SWIFT) build $(RELEASE_BUILD) --show-bin-path)/Kanban" "$(1)" "$$helpers/release" $(2)
+
+# Kanban Dev keeps to its own data, tools, and hooks; `release` builds the app with the permanent bundle ID.
+app: compile
+	$(call bundle,$(DEV_APP),dev)
+
+release: compile
+	$(call bundle,$(APP),release)
 
 run: app
 	@if [ -n "$$DATA_DIR" ]; then \
-		open "$(APP)" --args --data-dir "$$DATA_DIR"; \
+		open "$(DEV_APP)" --args --data-dir "$$DATA_DIR"; \
 	else \
-		open "$(APP)"; \
+		open "$(DEV_APP)"; \
 	fi
 
-smoke: app
-	bash scripts/smoke-app.sh "$(APP)"
+smoke: app release
+	bash scripts/smoke-app.sh "$(APP)" release
+	bash scripts/smoke-app.sh "$(DEV_APP)" dev

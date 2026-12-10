@@ -90,7 +90,8 @@ jobs:
           fi
           while IFS= read -r -d '' path; do
             case "$path" in
-              swift/*|crates/kanban-ffi/*|crates/kanban-core/*|crates/uniffi-bindgen/*|\
+              swift/*|crates/kanban-ffi/*|crates/kanban-core/*|crates/kanban-cli/*|crates/kanban-hook/*|\
+              crates/uniffi-bindgen/*|\
               Cargo.toml|Cargo.lock|rust-toolchain.toml|.github/workflows/ci.yml)
                 echo 'mac_changed=true' >> "$GITHUB_OUTPUT"
                 exit 0

@@ -18,6 +18,7 @@ final class LiveSetupService: SetupService {
 
   private let home: String?
   private let isolatedHome: Bool
+  private let sandbox: DevSandbox?
   private let sourceDir: String
   private let environment: [String: String]
   private let notifications: SystemNotifications
@@ -25,9 +26,14 @@ final class LiveSetupService: SetupService {
 
   init(
     notifications: SystemNotifications,
-    environment: [String: String] = ProcessInfo.processInfo.environment
+    environment: [String: String] = ProcessInfo.processInfo.environment,
+    sandbox: DevSandbox? = nil
   ) {
-    if let override = environment["KANBAN_SETUP_HOME"] {
+    self.sandbox = sandbox
+    if let sandbox {
+      isolatedHome = true
+      home = sandbox.setupHome.path
+    } else if let override = environment["KANBAN_SETUP_HOME"] {
       isolatedHome = true
       home = Self.absolutePath(override).map {
         URL(fileURLWithPath: $0, isDirectory: true).standardizedFileURL
@@ -63,6 +69,7 @@ final class LiveSetupService: SetupService {
     }
     return await runBlocking { [self] in
       do {
+        try sandbox?.checkSetupDestinations()
         return try KanbanBindings.installTools(sourceDir: sourceDir, home: home).map { result in
           let name = (result.filePath as NSString).lastPathComponent
           let state: ToolState =
@@ -118,6 +125,7 @@ final class LiveSetupService: SetupService {
     return await runBlocking { [self] in
       let overrides = configOverrides(home: home)
       do {
+        try sandbox?.checkSetupDestinations()
         return try KanbanBindings.installHooks(
           home: home, claudeConfigDir: overrides.claude, codexHome: overrides.codex, agents: agents
         ).map { Self.agentSetup($0.status, home: home, changed: $0.changed) }

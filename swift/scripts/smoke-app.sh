@@ -2,6 +2,12 @@
 set -euo pipefail
 
 app=$1
+flavor=$2
+case "$flavor" in
+    release) identifier=io.github.benny123tw.kanban bundle_name=Kanban ;;
+    dev) identifier=io.github.benny123tw.kanban.dev bundle_name="Kanban Dev" ;;
+    *) printf 'Expected release or dev as the flavor, got %s.\n' "$flavor" >&2; exit 1 ;;
+esac
 executable="$app/Contents/MacOS/Kanban"
 info="$app/Contents/Info.plist"
 
@@ -44,7 +50,8 @@ for key in CFBundleShortVersionString CFBundleVersion; do
         exit 1
     fi
 done
-expect_value "$info" CFBundleIdentifier io.github.benny123tw.kanban
+expect_value "$info" CFBundleIdentifier "$identifier"
+expect_value "$info" CFBundleName "$bundle_name"
 expect_value "$info" LSMinimumSystemVersion 26.0
 expect_value "$info" LSUIElement true
 
@@ -88,4 +95,4 @@ if KANBAN_HOME="$logs" "$executable" --snapshot --data-dir relative > "$report" 
 fi
 grep -F 'data directory must be an absolute path' "$temp/error"
 
-echo "Signed arm64 Kanban.app and helpers verified; the app read the fixture with KANBAN_HOME and --data-dir."
+echo "Signed arm64 $(basename "$app") ($flavor) and helpers verified; the app read the fixture with KANBAN_HOME and --data-dir."
