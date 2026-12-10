@@ -150,3 +150,39 @@ private func setupService(home: String) -> LiveSetupService {
   #expect(shown.tools[0].path == "~/.kanban/bin/kan")
   #expect(shown.path?.kan == "/Users/me2/bin/kan")
 }
+
+private func assessment(_ state: ToolsState, record: ToolRecord? = nil) -> ToolsAssessment {
+  ToolsAssessment(state: state, files: [], record: record)
+}
+
+private let build1 = BundleVersion(version: "0.1.0", build: 1001)
+private let build2 = BundleVersion(version: "0.1.0", build: 2001)
+
+@Test func settingsSaysWhatTheLaunchUpdateChanged() {
+  let summary = LiveSetupService.summary(
+    assessment(.current, record: ToolRecord(installed: build2, updatedFrom: build1)), launch: nil)
+  #expect(summary.line == "Kanban 0.1.0 (build 2001), updated automatically from Kanban 0.1.0 (build 1001).")
+  #expect(!summary.needsReplace)
+}
+
+@Test(arguments: [ToolsState.notRecorded, .changed, .notAFile, .notNewer, .upgradable])
+func pairsKanbanLeavesAloneOfferReplaceTools(_ state: ToolsState) {
+  let summary = LiveSetupService.summary(
+    assessment(state, record: ToolRecord(installed: build1, updatedFrom: nil)), launch: nil)
+  #expect(summary.needsReplace)
+}
+
+@Test func aFailedLaunchUpdateIsReported() {
+  let summary = LiveSetupService.summary(
+    assessment(.upgradable, record: ToolRecord(installed: build1, updatedFrom: nil)),
+    launch: .failure("I/O error"))
+  #expect(summary.line.hasSuffix("At launch: I/O error"))
+}
+
+@Test func theBundleVersionNeedsAWholeBuildNumber() {
+  #expect(
+    LiveSetupService.bundleVersion(["CFBundleShortVersionString": "0.1.0", "CFBundleVersion": "2001"])
+      == build2)
+  #expect(LiveSetupService.bundleVersion(["CFBundleShortVersionString": "0.1.0", "CFBundleVersion": "2.1"]) == nil)
+  #expect(LiveSetupService.bundleVersion([:]) == nil)
+}

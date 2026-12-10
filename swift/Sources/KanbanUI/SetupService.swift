@@ -6,7 +6,20 @@ public enum SetupStep: Int, CaseIterable, Sendable {
 
 public enum ToolState: Equatable, Sendable {
   case notInstalled, installed
+  /// Present but not this app's copy; it waits for Replace Tools.
+  case differs
   case failed(String)
+}
+
+/// What Settings says about the installed pair and whether it waits for Replace Tools.
+public struct ToolsSummary: Equatable, Sendable {
+  public let line: String
+  public let needsReplace: Bool
+
+  package init(line: String, needsReplace: Bool) {
+    self.line = line
+    self.needsReplace = needsReplace
+  }
 }
 
 public struct ToolStatus: Equatable, Sendable, Identifiable {
@@ -97,6 +110,8 @@ public enum HealthCheck: Equatable, Sendable {
 
 public protocol SetupService: Sendable {
   func toolStatus() async -> [ToolStatus]
+  func toolsSummary() async -> ToolsSummary
+  /// Installs or replaces both tools with the app's copies and records the pair.
   func installTools() async -> [ToolStatus]
   func loginShell() async -> LoginShell
   func checkPath() async -> PathCheck

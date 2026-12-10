@@ -38,6 +38,9 @@ final class FakeSetupService: SetupService {
 
   func toolStatus() async -> [ToolStatus] { tools }
 
+  var summary = ToolsSummary(line: "Kanban 0.1.0 (build 1), installed by Kanban.", needsReplace: false)
+  func toolsSummary() async -> ToolsSummary { summary }
+
   func installTools() async -> [ToolStatus] {
     toolInstalls += 1
     tools = nextToolStatuses ?? tools.map { ToolStatus(name: $0.name, state: .installed) }
@@ -224,6 +227,26 @@ struct SetupModelTests {
     #expect(model.pathCheck == .found)
     #expect(service.pathChecks == 1)
     #expect(service.toolInstalls == 0)
+  }
+
+  @Test(arguments: [
+    [ToolState.differs, .installed], [.installed, .notInstalled], [.differs, .differs],
+  ])
+  func toolsThatAreNotTheAppsWaitForReplaceTools(_ states: [ToolState]) async {
+    let service = FakeSetupService()
+    service.tools = zip(["kan", "kanban-hook"], states).map { ToolStatus(name: $0, state: $1) }
+    let model = SetupModel(service: service) { _ in }
+    await model.primary()
+
+    #expect(model.toolsNeedReplace)
+    #expect(model.primaryTitle == "Replace Tools")
+    #expect(model.skipTitle == "Skip")
+    #expect(service.toolInstalls == 0)
+
+    await model.primary()
+    #expect(service.toolInstalls == 1)
+    #expect(!model.toolsNeedReplace)
+    #expect(model.primaryTitle == "Continue")
   }
 
   @Test(arguments: [AgentAvailability.notFound, .invalid, .connected])

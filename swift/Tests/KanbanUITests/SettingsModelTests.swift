@@ -57,7 +57,7 @@ struct SettingsModelTests {
 
     #expect(settings.health == .failed("data directory must be a valid absolute path"))
     #expect(settings.report == nil)
-    #expect(!settings.offersReinstall)
+    #expect(!settings.offersReplace)
   }
 
   @Test(arguments: [
@@ -75,11 +75,11 @@ struct SettingsModelTests {
 
     await settings.refresh()
 
-    #expect(settings.offersReinstall == offered)
+    #expect(settings.offersReplace == offered)
     #expect(service.toolInstalls == 0)
   }
 
-  @Test func reinstallingCopiesTheToolsAndChecksAgain() async {
+  @Test func replacingCopiesTheToolsAndChecksAgain() async {
     let service = FakeSetupService()
     service.health = .report(report(tools: [tool("kan", matches: false), tool("kanban-hook")]))
     let settings = SettingsModel(service: service, dataDirectory: "/fixture/data")
@@ -90,17 +90,17 @@ struct SettingsModelTests {
       ToolStatus(name: "kan", state: .installed),
       ToolStatus(name: "kanban-hook", state: .failed("Not in this build")),
     ]
-    await settings.reinstallTools()
+    await settings.replaceTools()
 
     #expect(service.toolInstalls == 1)
     #expect(service.healthReads.count == 2)
-    #expect(settings.reinstallErrors == ["kanban-hook: Not in this build"])
-    #expect(!settings.offersReinstall)
+    #expect(settings.replaceErrors == ["kanban-hook: Not in this build"])
+    #expect(!settings.offersReplace)
 
     service.nextToolStatuses = nil
-    await settings.reinstallTools()
-    #expect(settings.reinstallErrors.isEmpty)
-    #expect(!settings.reinstalling)
+    await settings.replaceTools()
+    #expect(settings.replaceErrors.isEmpty)
+    #expect(!settings.replacing)
   }
 
   @Test func notificationsAreRequestedOnlyWhenNeverAsked() async {

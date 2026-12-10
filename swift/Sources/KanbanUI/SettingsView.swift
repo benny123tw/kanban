@@ -45,7 +45,7 @@ public struct SettingsView: View {
         Task { await settings.refresh() }
       }
       .buttonStyle(KanbanButtonStyle(kind: .secondary))
-      .disabled(settings.checking || settings.reinstalling)
+      .disabled(settings.checking || settings.replacing)
     }
   }
 
@@ -65,8 +65,8 @@ public struct SettingsView: View {
         }
       case .ready(let report):
         summary
-        if settings.offersReinstall { reinstall }
-        if !settings.offersReinstall, !settings.reinstallErrors.isEmpty { reinstallErrors }
+        if settings.offersReplace { replace }
+        if !settings.offersReplace, !settings.replaceErrors.isEmpty { replaceErrors }
         details(report)
       }
     }
@@ -93,34 +93,34 @@ public struct SettingsView: View {
     }
   }
 
-  private var reinstall: some View {
+  private var replace: some View {
     SettingsRow {
       VStack(alignment: .leading, spacing: 4) {
         Text("Replace the installed tools with this app’s copies.")
-        Text("Copies kan and kanban-hook into ~/.kanban/bin. Nothing else changes.")
+        Text("Overwrites kan and kanban-hook in ~/.kanban/bin and records them, so later versions of Kanban can update them on their own. Nothing else changes.")
           .font(Theme.Font.meta).foregroundStyle(Theme.inkSecondary)
         errorLines
       }
     } trailing: {
-      Button(settings.reinstalling ? "Reinstalling…" : "Reinstall Tools") {
-        Task { await settings.reinstallTools() }
+      Button(settings.replacing ? "Replacing…" : "Replace Tools") {
+        Task { await settings.replaceTools() }
       }
       .buttonStyle(KanbanButtonStyle(kind: .primary))
-      .disabled(settings.reinstalling)
+      .disabled(settings.replacing)
     }
   }
 
-  private var reinstallErrors: some View {
+  private var replaceErrors: some View {
     SettingsRow {
       VStack(alignment: .leading, spacing: 4) {
-        Text("Some tools were not reinstalled.")
+        Text("Some tools were not replaced.")
         errorLines
       }
     }
   }
 
   private var errorLines: some View {
-    ForEach(settings.reinstallErrors, id: \.self) { error in
+    ForEach(settings.replaceErrors, id: \.self) { error in
       Text(error).font(Theme.Font.meta).foregroundStyle(Theme.blockedText)
     }
   }
@@ -139,6 +139,11 @@ public struct SettingsView: View {
     ForEach(report.tools, id: \.name) { tool in
       SettingsRow(label: tool.name) {
         Text(Self.toolLine(tool)).foregroundStyle(Self.toolIsHealthy(tool) ? Theme.inkBody : Theme.needsYou)
+      }
+    }
+    if let tools = settings.tools {
+      SettingsRow(label: "Version") {
+        Text(tools.line).foregroundStyle(tools.needsReplace ? Theme.needsYou : Theme.inkBody)
       }
     }
     SettingsRow(label: "PATH") {

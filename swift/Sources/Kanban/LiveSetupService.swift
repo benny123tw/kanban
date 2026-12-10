@@ -5,6 +5,11 @@ import KanbanBindings
 import KanbanUI
 import Synchronization
 
+enum ToolsLaunch: Sendable {
+  case updated(ToolsLaunchUpdate)
+  case failure(String)
+}
+
 final class LiveSetupService: SetupService {
   private static let toolNames = ["kan", "kanban-hook"]
   private static let agents: [HookAgent] = [.claude, .codex]
@@ -23,6 +28,9 @@ final class LiveSetupService: SetupService {
   private let environment: [String: String]
   private let notifications: SystemNotifications
   private let cachedOverrides = Mutex<ConfigOverrides?>(nil)
+  private let bundle: BundleVersion?
+  /// Every tool read and write waits for this, so nothing sees the pair while launch replaces it.
+  private let launchUpdate: Task<ToolsLaunch?, Never>
 
   init(
     notifications: SystemNotifications,
@@ -46,36 +54,118 @@ final class LiveSetupService: SetupService {
     sourceDir = Bundle.main.bundleURL.appendingPathComponent("Contents/Helpers").path
     self.environment = environment
     self.notifications = notifications
+    let bundle = Self.bundleVersion(Bundle.main.infoDictionary ?? [:])
+    self.bundle = bundle
+    launchUpdate = Task { [home, sourceDir, sandbox] in
+      guard let home else { return nil }
+      return await Self.runBlocking {
+        do {
+          try sandbox?.checkSetupDestinations()
+          return .updated(
+            try KanbanBindings.updateToolsAtLaunch(sourceDir: sourceDir, home: home, bundle: bundle))
+        } catch {
+          return .failure(BoardModel.message(for: error))
+        }
+      }
+    }
+  }
+
+  static func bundleVersion(_ info: [String: Any]) -> BundleVersion? {
+    guard let version = info["CFBundleShortVersionString"] as? String,
+      let build = (info["CFBundleVersion"] as? String).flatMap(UInt64.init)
+    else { return nil }
+    return BundleVersion(version: version, build: build)
   }
 
   func toolStatus() async -> [ToolStatus] {
     guard let home else { return Self.toolNames.map { ToolStatus(name: $0, state: .notInstalled) } }
-    return await runBlocking { [sandbox] in
+    _ = await launchUpdate.value
+    return await runBlocking { [self] in
       do {
         try sandbox?.checkSetupDestinations()
+        return try assessTools(sourceDir: sourceDir, home: home, bundle: bundle).files.map { file in
+          let state: ToolState = !file.present ? .notInstalled : file.matchesApp ? .installed : .differs
+          return ToolStatus(name: file.name, state: state)
+        }
       } catch {
-        return Self.toolNames.map { ToolStatus(name: $0, state: .failed(error.localizedDescription)) }
-      }
-      let bin = URL(fileURLWithPath: home, isDirectory: true).appendingPathComponent(".kanban/bin")
-      return Self.toolNames.map { name in
-        let path = bin.appendingPathComponent(name).path
-        var isDirectory: ObjCBool = false
-        let installed =
-          FileManager.default.fileExists(atPath: path, isDirectory: &isDirectory)
-          && !isDirectory.boolValue && FileManager.default.isExecutableFile(atPath: path)
-        return ToolStatus(name: name, state: installed ? .installed : .notInstalled)
+        let message = BoardModel.message(for: error)
+        return Self.toolNames.map { ToolStatus(name: $0, state: .failed(message)) }
       }
     }
+  }
+
+  func toolsSummary() async -> ToolsSummary {
+    guard let home else { return ToolsSummary(line: Self.invalidHomeMessage, needsReplace: false) }
+    let launch = await launchUpdate.value
+    return await runBlocking { [self] in
+      do {
+        try sandbox?.checkSetupDestinations()
+        let assessment = try assessTools(sourceDir: sourceDir, home: home, bundle: bundle)
+        return Self.summary(assessment, launch: launch)
+      } catch {
+        return ToolsSummary(line: BoardModel.message(for: error), needsReplace: false)
+      }
+    }
+  }
+
+  static func summary(_ assessment: ToolsAssessment, launch: ToolsLaunch?)
+    -> ToolsSummary
+  {
+    let recorded = assessment.record.map { Self.describe($0.installed) }
+    var line: String
+    switch assessment.state {
+    case .current:
+      if let record = assessment.record {
+        line = "\(Self.describe(record.installed)), installed by Kanban."
+        if let from = record.updatedFrom {
+          line = "\(Self.describe(record.installed)), updated automatically from \(Self.describe(from))."
+        }
+      } else {
+        line =
+          "Match this app, but Kanban has no record of installing them, so a newer Kanban will ask before replacing them."
+      }
+    case .missing:
+      line = "Not installed. Kanban › Set Up Agents… installs them."
+    case .upgradable:
+      line = "From \(recorded ?? "an older Kanban"). This app is newer but could not replace them."
+    case .notRecorded:
+      line = "Differ from this app, and Kanban has no record of installing them. They stay until you choose Replace Tools."
+    case .changed:
+      line = "Differ from the copies Kanban installed. They stay until you choose Replace Tools."
+    case .notAFile:
+      line = "One is a link or not a regular file. It stays until you choose Replace Tools."
+    case .notNewer:
+      line = "From \(recorded ?? "another Kanban"). This app is not newer, so they stay until you choose Replace Tools."
+    case .noSource:
+      line = "This app has no copy of kan or kanban-hook to compare with."
+    }
+    switch launch {
+    case .failure(let message): line += " At launch: \(message)"
+    case .updated(let update) where update.recovered == .abandoned:
+      line += " An interrupted replacement could not be finished."
+    default: break
+    }
+    let needsReplace =
+      switch assessment.state {
+      case .notRecorded, .changed, .notAFile, .notNewer, .upgradable: true
+      case .current, .missing, .noSource: false
+      }
+    return ToolsSummary(line: line, needsReplace: needsReplace)
+  }
+
+  static func describe(_ bundle: BundleVersion) -> String {
+    "Kanban \(bundle.version) (build \(bundle.build))"
   }
 
   func installTools() async -> [ToolStatus] {
     guard let home else {
       return Self.toolNames.map { ToolStatus(name: $0, state: .failed(Self.invalidHomeMessage)) }
     }
+    _ = await launchUpdate.value
     return await runBlocking { [self] in
       do {
         try sandbox?.checkSetupDestinations()
-        return try KanbanBindings.installTools(sourceDir: sourceDir, home: home).map { result in
+        return try KanbanBindings.installTools(sourceDir: sourceDir, home: home, bundle: bundle).map { result in
           let name = (result.filePath as NSString).lastPathComponent
           let state: ToolState =
             switch result.state {
@@ -149,6 +239,7 @@ final class LiveSetupService: SetupService {
 
   func healthReport(dataDirectory: String) async -> HealthCheck {
     guard let home else { return .failed(Self.invalidHomeMessage) }
+    _ = await launchUpdate.value
     return await runBlocking { [self] in
       do {
         try sandbox?.checkSetupDestinations()
@@ -407,6 +498,10 @@ final class LiveSetupService: SetupService {
   }
 
   private func runBlocking<T: Sendable>(_ work: @escaping @Sendable () -> T) async -> T {
+    await Self.runBlocking(work)
+  }
+
+  private static func runBlocking<T: Sendable>(_ work: @escaping @Sendable () -> T) async -> T {
     await withCheckedContinuation { continuation in
       Self.worker.async { continuation.resume(returning: work()) }
     }

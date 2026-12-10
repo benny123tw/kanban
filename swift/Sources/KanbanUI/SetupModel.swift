@@ -73,7 +73,7 @@ public final class SetupModel {
   public var primaryTitle: String {
     switch step {
     case .welcome: return "Get Started"
-    case .tools: return toolsInstalled ? "Continue" : "Install"
+    case .tools: return toolsInstalled ? "Continue" : toolsNeedReplace ? "Replace Tools" : "Install"
     case .agents: return "Continue"
     case .review:
       guard let installResults else { return "Install Hooks" }
@@ -216,6 +216,12 @@ public final class SetupModel {
 
   private var toolsInstalled: Bool { missingToolNames.isEmpty }
 
+  /// A tool is present but not the app's copy, or only one is installed: both wait for Replace Tools.
+  public var toolsNeedReplace: Bool {
+    tools.contains { $0.state == .differs }
+      || (tools.contains { $0.state == .installed } && !toolsInstalled)
+  }
+
   private var missingToolNames: [String] {
     Self.toolNames.filter { name in
       !tools.contains { $0.name == name && $0.state == .installed }
@@ -226,6 +232,9 @@ public final class SetupModel {
     let label = "Command-line tools"
     let missing = missingToolNames
     if missing.isEmpty { return SummaryRow(label: label, note: "~/.kanban/bin", mark: .ok) }
+    if tools.contains(where: { $0.state == .differs }) {
+      return SummaryRow(label: label, note: "Not replaced", mark: .todo)
+    }
     if missing.count == Self.toolNames.count {
       return SummaryRow(label: label, note: "Skipped", mark: .skipped)
     }
