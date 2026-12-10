@@ -21,13 +21,21 @@ public struct StatusGlyph: View {
     case .blocked:
       RoundedRectangle(cornerRadius: 2).fill(Theme.blocked).frame(width: 8, height: 8)
     case .working:
-      WorkingSpinner(color: NSColor(Theme.working), spins: !reduceMotion)
-        .frame(width: 10, height: 10)
+      WorkingGlyph(reduceMotion: reduceMotion)
     case .waiting:
       Circle().strokeBorder(Theme.waiting, lineWidth: 1.5).frame(width: 9, height: 9)
     case .done:
       Circle().fill(Theme.done).frame(width: 8, height: 8)
     }
+  }
+}
+
+struct WorkingGlyph: View {
+  let reduceMotion: Bool
+
+  var body: some View {
+    WorkingSpinner(color: NSColor(Theme.working), spins: !reduceMotion)
+      .frame(width: 10, height: 10)
   }
 }
 
@@ -47,6 +55,8 @@ struct WorkingSpinner: NSViewRepresentable {
     static let animationKey = "spin"
     private let arc = CAShapeLayer()
     private var spins = false
+    private var visibilityObserver: NSObjectProtocol?
+    var isWindowVisible: (NSWindow) -> Bool = { $0.occlusionState.contains(.visible) }
 
     override init(frame: NSRect) {
       super.init(frame: frame)
@@ -66,6 +76,9 @@ struct WorkingSpinner: NSViewRepresentable {
 
     override var intrinsicContentSize: NSSize { NSSize(width: 10, height: 10) }
 
+    // An AppKit view would take the click from the SwiftUI button the glyph sits in.
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
+
     override func layout() {
       super.layout()
       CATransaction.begin()
@@ -74,8 +87,17 @@ struct WorkingSpinner: NSViewRepresentable {
       CATransaction.commit()
     }
 
+    // SwiftUI keeps a closed window's views in it, so closing never moves this view out of its window.
     override func viewDidMoveToWindow() {
       super.viewDidMoveToWindow()
+      if let visibilityObserver { NotificationCenter.default.removeObserver(visibilityObserver) }
+      visibilityObserver = window.map { window in
+        NotificationCenter.default.addObserver(
+          forName: NSWindow.didChangeOcclusionStateNotification, object: window, queue: .main
+        ) { [weak self] _ in
+          MainActor.assumeIsolated { self?.applySpin() }
+        }
+      }
       applySpin()
     }
 
@@ -89,7 +111,7 @@ struct WorkingSpinner: NSViewRepresentable {
     var isSpinning: Bool { arc.animation(forKey: Self.animationKey) != nil }
 
     private func applySpin() {
-      guard spins, window != nil else {
+      guard spins, let window, isWindowVisible(window) else {
         arc.removeAnimation(forKey: Self.animationKey)
         return
       }
