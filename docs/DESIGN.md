@@ -134,7 +134,7 @@ flowchart LR
 - `KANBAN_HOME` wins if set (tests always use a temp dir and never touch real dirs).
 - macOS: `~/Library/Application Support/kanban/` (⚠️ this branch cannot be executed on Linux; it is compile-time only).
 - Linux: `$XDG_DATA_HOME/kanban/`, or `~/.local/share/kanban/` if unset.
-- In the directory: `events.jsonl` (hook), `tasks.jsonl` (CLI), `tasks.lock` (ephemeral lock file), `raw-events.jsonl` (M0 shell shim only).
+- In the directory: `events.jsonl` (hook), `events.1.jsonl` (the previous generation, after rotation, §7.1), `tasks.jsonl` (CLI), `tasks.lock` and `events.lock` (ephemeral lock files), `raw-events.jsonl` (M0 shell shim only).
 
 ---
 ## 3. Hook events as documented (verified)
@@ -461,7 +461,12 @@ Each session has three derived fields. Tasks also have notes the agent writes (�
 💡 **MVP: two append-only logs — `events.jsonl` and `tasks.jsonl` — are the source of truth; replay them each time.** 🧪 The CLI and the app's live worker replay both files in full on every change. Measured in M3 PR 9, core replay takes about 3 ms per MB: 33 ms at 10 MB and 322 ms at 100 MB. The CLI's peak memory is about 4.5 times the log size. With rotation (D4), about 20 MB of events stay to replay, and the app spends about 12% of a core at one event a second ([M3 plan](m3-plan.md#replay-measurements-pr-9)).
 
 - If replay gets slow, add SQLite later (`rusqlite`, bundled) for snapshots and the last-read offset.
-- When a log grows too large, rotate: rename to `events.1.jsonl` once it exceeds 10MB. 🧪 The reader already reads `events.1.jsonl` then `events.jsonl`. ⚠️ **Rotation itself is not implemented** (several shims renaming at once is a race; 💡 I would have the app do it at startup, not the shim).
+- 🧪 **Rotation (M3 PR 10, D4 A).** Once `events.jsonl` holds 10 MB (10,000,000 bytes), it is renamed over `events.1.jsonl`, so the reader replays at most two generations: the previous file and the current one. `tasks.jsonl` never rotates.
+  - 💡 **One atomic rename.** A crash leaves either the old pair of files or the new pair. The older `events.1.jsonl` is dropped by the same rename.
+  - 💡 **Hooks never rotate.** Each hook opens `events.jsonl` with `O_APPEND` for one write. A hook that opened the file just before the rename writes its whole line into `events.1.jsonl`, which is still read. The next hook creates a new `events.jsonl`.
+  - 💡 **Only the app rotates.** The live worker checks the size it already reads for its change fingerprint, at startup and on every pass (at most every 2 seconds). It rotates under `events.lock`, created like `tasks.lock`, and checks the size again under the lock, so a second rotator that saw the old file cannot rename the new small one and drop a generation. A failed rotation leaves the board readable and is tried on the next pass. `kan` does not rotate, and `kan doctor` warns when `events.jsonl` reaches twice the limit, which means the app has not run.
+  - 💡 **Readers retry across a rotation.** A full read compares the files' identities (device and inode) before and after. If a rotation landed between reading `events.1.jsonl` and `events.jsonl`, it reads again, up to three times.
+  - ⚠️ **What a dropped generation takes with it.** Its sessions leave the board and timelines. Explicit claims live in `tasks.jsonl` and stay, but a task whose sessions are all gone shows no sessions. A `/clear` successor inherits its task from the boundary events (§5.5), so a successor that is still running after its `/clear` start was dropped returns to Unassigned. That needs one session to stay active across at least 10 MB of log, about ten days at the measured rate. Drag it back onto the task to make the claim explicit.
 
 ### 7.2 Workspace layout (🧪 already created; repo `benny123tw/kanban`, on the box at `/workspace/agent-board/`)
 
@@ -576,7 +581,7 @@ The UniFFI adapter maps the same core snapshot that `kan list --json` uses into 
 
 | Check | How | Finding |
 |---|---|---|
-| Data directory and log sizes | `events.jsonl`, `events.1.jsonl`, `tasks.jsonl` sizes | A missing directory is a note: it appears with the first event. A path that is not a directory, or cannot be read, is a warning |
+| Data directory and log sizes | `events.jsonl`, `events.1.jsonl`, `tasks.jsonl` sizes | A missing directory is a note: it appears with the first event. A path that is not a directory, or cannot be read, is a warning. An `events.jsonl` of twice the rotation size (20 MB) is a warning: only the running app rotates it (§7.1) |
 | Bad lines | The same parsers the board uses, each file on its own. A log that is not a regular file is not opened | Any bad or unreadable log is a warning. A torn write or a task op from a newer `kan` makes a bad line (§7.5, version skew) |
 | Hooks per agent | `hooks::status`, the same check as `kan hooks status` | Not installed, needing repair, or an unreadable config is a warning. A missing config directory is a note |
 | Last event per agent | Newest `ts_ms` per agent in the event log, with the board's agent aliases | Never a warning: a quiet log only means no agent ran. A connected agent with no events is a note, unless a log could not be read |
@@ -588,7 +593,7 @@ The UniFFI adapter maps the same core snapshot that `kan list --json` uses into 
 - 💡 **Which app.** `kan doctor` compares with the app given by `--app`, else the app it runs from, else `Kanban.app` in `/Applications` or `~/Applications`. Each must be a `.app` with `Contents/Info.plist` and `Contents/Helpers/kan`. With none found, it says so in a note.
 - 💡 **Execute bit only.** Any execute bit counts, because std cannot ask whether this process may run a file without running it. `install_tools` always writes mode 755.
 - 💡 **Whose PATH.** `kan doctor` reports the shell it runs in. The app starts from launchd, whose PATH agents never see, so Settings reads `PATH` from the login shell with the same probe it uses for `CLAUDE_CONFIG_DIR` and `CODEX_HOME`, and reports that.
-- Nothing here runs in the hook's path. The report reads the whole event log, as the board already does; rotation (M3 PR 10) bounds it. Tools are compared in 64 KiB chunks.
+- Nothing here runs in the hook's path. The report reads the whole event log, as the board already does; rotation bounds it (§7.1). Tools are compared in 64 KiB chunks.
 - `--json` fails with the usual `{ok: false, error}` when a path is not UTF-8, instead of printing a partial report.
 
 ---

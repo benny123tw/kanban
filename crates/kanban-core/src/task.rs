@@ -3,9 +3,9 @@ use std::collections::{HashMap, HashSet};
 use std::fs::OpenOptions;
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
-use std::time::{Duration, Instant, SystemTime};
 
 use crate::error::BoardError;
+use crate::lock::FileLock;
 use crate::paths::{TASKS_FILE, TASKS_LOCK_FILE};
 
 pub const TASK_SCHEMA_VERSION: u32 = 1;
@@ -384,59 +384,11 @@ pub fn open_append(path: &Path) -> io::Result<std::fs::File> {
     o.open(path)
 }
 
-struct FileLock {
-    path: PathBuf,
-}
-
-impl FileLock {
-    fn acquire(path: &Path) -> Result<FileLock, BoardError> {
-        let deadline = Instant::now() + Duration::from_secs(3);
-        loop {
-            match OpenOptions::new().write(true).create_new(true).open(path) {
-                Ok(mut f) => {
-                    let _ = writeln!(f, "{}", std::process::id());
-                    return Ok(FileLock {
-                        path: path.to_path_buf(),
-                    });
-                }
-                Err(e) if e.kind() == io::ErrorKind::AlreadyExists => {
-                    if Instant::now() >= deadline {
-                        let source =
-                            io::Error::new(io::ErrorKind::TimedOut, "could not acquire lock");
-                        return Err(BoardError::io(path, source));
-                    }
-                    // Age is the only signal that a crashed writer may have left the lock behind.
-                    let stale = std::fs::metadata(path)
-                        .and_then(|m| m.modified())
-                        .ok()
-                        .and_then(|t| SystemTime::now().duration_since(t).ok())
-                        .map(|age| age > Duration::from_secs(10))
-                        .unwrap_or(false);
-                    if stale {
-                        match std::fs::remove_file(path) {
-                            Ok(()) => continue,
-                            Err(e) if e.kind() == io::ErrorKind::NotFound => continue,
-                            Err(source) => return Err(BoardError::io(path, source)),
-                        }
-                    }
-                    std::thread::sleep(Duration::from_millis(10));
-                }
-                Err(source) => return Err(BoardError::io(path, source)),
-            }
-        }
-    }
-}
-
-impl Drop for FileLock {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_file(&self.path);
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::Kanban;
+    use std::time::SystemTime;
 
     #[test]
     fn task_writes_survive_a_log_without_a_final_newline() {

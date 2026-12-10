@@ -11,6 +11,7 @@ use std::{
 use kanban_core::{
     new_notifications, now_ms,
     reader::{log_fingerprint, LogFingerprint},
+    rotate::{rotate_events, ROTATE_BYTES},
     session::{claude_transcript_shows_interrupt, SessionState},
     BoardLogs, BoardSnapshot, CommandGitResolver, Kanban,
 };
@@ -170,7 +171,14 @@ impl Worker<'_> {
         if self.explicit_directory {
             require_directory(dir)?;
         }
-        let fingerprint = log_fingerprint(dir)?;
+        let mut fingerprint = log_fingerprint(dir)?;
+        // The app is the only rotator, so a closed app lets the log grow; `kan doctor` reports that.
+        // A failed rotation keeps the board readable and is tried again on the next pass.
+        if fingerprint.current_events_len() >= ROTATE_BYTES
+            && rotate_events(dir, ROTATE_BYTES).unwrap_or(false)
+        {
+            fingerprint = log_fingerprint(dir)?;
+        }
         let previous = self.shared.latest.lock().unwrap().clone();
         let changed = self
             .replay
