@@ -398,8 +398,176 @@ fn launch_never_writes_through_a_linked_bin_folder() {
 
     let launch = setup.launch(&bundle("0.2.0", 1));
     assert!(!launch.updated);
-    assert_eq!(launch.assessment.state, ToolsState::NotAFile);
+    assert_eq!(launch.assessment.state, ToolsState::LinkedFolder);
     assert_eq!(fs::read(shared.join("kan")).unwrap(), b"kan 1");
+
+    let results = tools::install_tools(
+        &setup.app,
+        &setup.home,
+        Some(&bundle("0.2.0", 1)),
+        InstallMode::Replace,
+    );
+    assert!(results.iter().all(|result| result.error.is_some()));
+    assert_eq!(fs::read(shared.join("kan")).unwrap(), b"kan 1");
+}
+
+#[cfg(unix)]
+#[test]
+fn the_guide_never_installs_into_a_linked_folder() {
+    let setup = Setup::new();
+    let elsewhere = setup.home.join("elsewhere");
+    fs::create_dir_all(&elsewhere).unwrap();
+    std::os::unix::fs::symlink(&elsewhere, setup.home.join(".kanban")).unwrap();
+
+    assert_eq!(setup.state(&bundle("0.1.0", 1)), ToolsState::LinkedFolder);
+    let results = tools::install_tools(
+        &setup.app,
+        &setup.home,
+        Some(&bundle("0.1.0", 1)),
+        InstallMode::IfMissing,
+    );
+    assert!(results.iter().all(|result| result.error.is_some()));
+    assert_eq!(fs::read_dir(&elsewhere).unwrap().count(), 0);
+}
+
+fn journal(setup: &Setup) -> serde_json::Value {
+    serde_json::from_slice(&fs::read(setup.bin().join(RECOVERY_FILE)).unwrap()).unwrap()
+}
+
+#[cfg(unix)]
+#[test]
+fn a_staged_file_that_is_not_executable_is_restaged_before_finishing() {
+    let setup = Setup::new();
+    setup.install(&bundle("0.1.0", 1));
+    setup.ship(b"kan 2", b"hook 2");
+    let newer = bundle("0.2.0", 1);
+    let mut fail_all = |_: &Path, _: &Path| Err(io::Error::other("injected failure"));
+    let _ = tools::update_at_launch_with(&setup.app, &setup.home, Some(&newer), &mut fail_all);
+    let staged = setup.bin().join("kan.kanban-tmp");
+    fs::set_permissions(&staged, fs::Permissions::from_mode(0o600)).unwrap();
+
+    let launch = setup.launch(&newer);
+    assert_eq!(launch.recovered, Some(Recovered::Finished));
+    let mode = fs::metadata(setup.bin().join("kan"))
+        .unwrap()
+        .permissions()
+        .mode();
+    assert_eq!(mode & 0o7777, 0o755);
+    assert_eq!(launch.assessment.state, ToolsState::Current);
+}
+
+#[test]
+fn a_crash_right_after_the_journal_is_recovered_twice_over() {
+    let setup = Setup::new();
+    setup.install(&bundle("0.1.0", 1));
+    setup.ship(b"kan 2", b"hook 2");
+    let newer = bundle("0.2.0", 1);
+    let mut fail_all = |_: &Path, _: &Path| Err(io::Error::other("injected failure"));
+    let _ = tools::update_at_launch_with(&setup.app, &setup.home, Some(&newer), &mut fail_all);
+    for name in ["kan", "kanban-hook"] {
+        for suffix in [".kanban-tmp", ".kanban-previous"] {
+            fs::remove_file(setup.bin().join(format!("{name}{suffix}"))).unwrap();
+        }
+    }
+
+    // Recovery from the app's copies crashes after its first rename.
+    let mut rename = fail_second_rename();
+    assert!(
+        tools::update_at_launch_with(&setup.app, &setup.home, Some(&newer), &mut rename).is_err()
+    );
+    assert_eq!(setup.tool("kan"), b"kan 2");
+    assert!(setup.bin().join("kan.kanban-previous").exists());
+
+    // Without the staged hook, a different app cannot finish, so it rolls back from the copy recovery kept.
+    fs::remove_file(setup.bin().join("kanban-hook.kanban-tmp")).unwrap();
+    setup.ship(b"kan 3", b"hook 3");
+    let launch = setup.launch(&bundle("0.1.0", 1));
+    assert_eq!(launch.recovered, Some(Recovered::RolledBack));
+    assert_eq!(setup.tool("kan"), b"kan 1");
+    assert_eq!(setup.tool("kanban-hook"), b"hook 1");
+}
+
+#[cfg(unix)]
+#[test]
+fn a_tool_that_became_a_link_to_its_old_copy_is_left_alone() {
+    let setup = Setup::new();
+    setup.install(&bundle("0.1.0", 1));
+    setup.ship(b"kan 2", b"hook 2");
+    let newer = bundle("0.2.0", 1);
+    let mut rename = fail_second_rename();
+    let _ = tools::update_at_launch_with(&setup.app, &setup.home, Some(&newer), &mut rename);
+    let copy = setup.home.join("old-hook");
+    fs::copy(setup.bin().join("kanban-hook"), &copy).unwrap();
+    fs::remove_file(setup.bin().join("kanban-hook")).unwrap();
+    std::os::unix::fs::symlink(&copy, setup.bin().join("kanban-hook")).unwrap();
+
+    let launch = setup.launch(&newer);
+    assert_eq!(launch.recovered, Some(Recovered::Abandoned));
+    assert!(fs::symlink_metadata(setup.bin().join("kanban-hook"))
+        .unwrap()
+        .file_type()
+        .is_symlink());
+}
+
+#[cfg(unix)]
+#[test]
+fn rolling_back_restores_a_dangling_link() {
+    let setup = Setup::new();
+    setup.hand_copy(b"kan old", b"hook old");
+    fs::remove_file(setup.bin().join("kan")).unwrap();
+    std::os::unix::fs::symlink("/nowhere/kan", setup.bin().join("kan")).unwrap();
+    let mut rename = fail_second_rename();
+    let _ = tools::install_with(
+        &setup.app,
+        &setup.home,
+        Some(&bundle("0.1.0", 1)),
+        InstallMode::Replace,
+        &mut rename,
+    );
+    assert_eq!(journal(&setup)["previous"]["kan"]["kind"], "link");
+    fs::remove_file(setup.bin().join("kanban-hook.kanban-tmp")).unwrap();
+
+    setup.ship(b"kan 3", b"hook 3");
+    let launch = setup.launch(&bundle("0.1.0", 1));
+    assert_eq!(launch.recovered, Some(Recovered::RolledBack));
+    assert_eq!(
+        fs::read_link(setup.bin().join("kan")).unwrap(),
+        Path::new("/nowhere/kan")
+    );
+    assert_eq!(setup.tool("kanban-hook"), b"hook old");
+}
+
+#[test]
+fn a_failed_record_write_waits_for_replace_tools() {
+    let setup = Setup::new();
+    setup.hand_copy(b"kan old", b"hook old");
+    fs::create_dir(setup.bin().join(RECORD_FILE)).unwrap();
+    let results = tools::install_tools(
+        &setup.app,
+        &setup.home,
+        Some(&bundle("0.1.0", 1)),
+        InstallMode::Replace,
+    );
+    assert!(results.iter().all(|result| result.error.is_some()));
+    assert_eq!(setup.state(&bundle("0.1.0", 1)), ToolsState::Interrupted);
+
+    fs::remove_dir(setup.bin().join(RECORD_FILE)).unwrap();
+    setup.install(&bundle("0.1.0", 1));
+    assert_eq!(setup.state(&bundle("0.1.0", 1)), ToolsState::Current);
+    assert!(setup.bin().join(RECORD_FILE).is_file());
+}
+
+#[cfg(unix)]
+#[test]
+fn an_unreadable_record_does_not_block_replace_tools() {
+    let setup = Setup::new();
+    setup.install(&bundle("0.1.0", 1));
+    fs::write(setup.bin().join("kan"), b"edited").unwrap();
+    let record = setup.bin().join(RECORD_FILE);
+    fs::set_permissions(&record, fs::Permissions::from_mode(0o000)).unwrap();
+
+    assert_eq!(setup.state(&bundle("0.1.0", 1)), ToolsState::NotRecorded);
+    fs::set_permissions(&record, fs::Permissions::from_mode(0o644)).unwrap();
 }
 
 #[test]

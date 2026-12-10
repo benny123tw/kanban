@@ -183,6 +183,8 @@ pub enum ToolsState {
     NotAFile,
     NotNewer,
     NoSource,
+    LinkedFolder,
+    Interrupted,
 }
 
 impl From<tools::ToolsState> for ToolsState {
@@ -196,6 +198,8 @@ impl From<tools::ToolsState> for ToolsState {
             tools::ToolsState::NotAFile => Self::NotAFile,
             tools::ToolsState::NotNewer => Self::NotNewer,
             tools::ToolsState::NoSource => Self::NoSource,
+            tools::ToolsState::LinkedFolder => Self::LinkedFolder,
+            tools::ToolsState::Interrupted => Self::Interrupted,
         }
     }
 }

@@ -85,8 +85,32 @@ struct Journal {
     updated_from: Option<BundleVersion>,
     /// What each tool becomes.
     sha256: BTreeMap<String, String>,
-    /// What each replaced tool was, or `None` when it was missing. Tools already in place are not listed.
-    previous: BTreeMap<String, Option<String>>,
+    /// What each replaced tool was. Tools already in place are not listed.
+    previous: BTreeMap<String, Prior>,
+}
+
+/// What a replaced tool's path held, so recovery can tell it apart from anything that appeared later.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+enum Prior {
+    Missing,
+    File { sha256: String },
+    Link { target: PathBuf },
+}
+
+impl Prior {
+    fn of(installed: Option<&Installed>) -> Option<Prior> {
+        match installed {
+            None => Some(Prior::Missing),
+            Some(tool) => match (&tool.link_target, tool.regular, tool.hash()) {
+                (Some(target), _, _) => Some(Prior::Link {
+                    target: target.clone(),
+                }),
+                (None, true, Some(sha256)) => Some(Prior::File { sha256 }),
+                _ => None,
+            },
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -102,12 +126,16 @@ pub enum ToolsState {
     NotRecorded,
     /// A tool differs from the record: edited, from another build, or missing.
     Changed,
-    /// A tool, `~/.kanban`, or `~/.kanban/bin` is a link, or a tool is not a regular file.
+    /// A tool is a link or not a regular file.
     NotAFile,
     /// The recorded pair, and the app is not newer.
     NotNewer,
     /// The app has no copy of a tool to compare with.
     NoSource,
+    /// `~/.kanban` or `~/.kanban/bin` is a link. Kanban never installs through it.
+    LinkedFolder,
+    /// A replacement was interrupted; Replace Tools finishes or undoes it.
+    Interrupted,
 }
 
 impl ToolsState {
@@ -115,7 +143,12 @@ impl ToolsState {
     pub fn needs_replace(self) -> bool {
         matches!(
             self,
-            Self::Upgradable | Self::NotRecorded | Self::Changed | Self::NotAFile | Self::NotNewer
+            Self::Upgradable
+                | Self::NotRecorded
+                | Self::Changed
+                | Self::NotAFile
+                | Self::NotNewer
+                | Self::Interrupted
         )
     }
 }
@@ -195,7 +228,7 @@ pub fn assess(
     let mut files = Vec::new();
     let mut hashes = BTreeMap::new();
     let mut missing_source = false;
-    let mut not_a_file = linked_folder;
+    let mut not_a_file = false;
     for name in TOOL_NAMES {
         let source = read_tool(&source_dir.join(name))?;
         missing_source |= source.is_none();
@@ -217,8 +250,13 @@ pub fn assess(
     } else {
         read_json::<ToolRecord>(&bin.join(RECORD_FILE))?
     };
+    let interrupted = !linked_folder && fs::symlink_metadata(bin.join(RECOVERY_FILE)).is_ok();
     let state = if missing_source {
         ToolsState::NoSource
+    } else if linked_folder {
+        ToolsState::LinkedFolder
+    } else if interrupted {
+        ToolsState::Interrupted
     } else if files.iter().all(|file| file.matches_app) {
         ToolsState::Current
     } else if files.iter().all(|file| !file.present) {
@@ -261,6 +299,17 @@ fn linked_folder(home: &Path) -> Result<bool, BoardError> {
     Ok(false)
 }
 
+fn refuse_linked_folder(home: &Path) -> Result<(), BoardError> {
+    if linked_folder(home)? {
+        return Err(BoardError::Invalid(format!(
+            "{} or {} is a link, so Kanban does not install through it. Make it a folder, then try again.",
+            home.join(".kanban").display(),
+            bin_dir(home).display()
+        )));
+    }
+    Ok(())
+}
+
 /// Installs the app's copies and records the pair: the guide's Install and Settings' Replace Tools.
 pub fn install_tools(
     source_dir: &Path,
@@ -282,8 +331,8 @@ pub fn install_with(
     rename: &mut dyn FnMut(&Path, &Path) -> io::Result<()>,
 ) -> Vec<ToolInstallResult> {
     let bin = bin_dir(home);
-    let result = fs::create_dir_all(&bin)
-        .map_err(|error| BoardError::io(&bin, error))
+    let result = refuse_linked_folder(home)
+        .and_then(|()| fs::create_dir_all(&bin).map_err(|error| BoardError::io(&bin, error)))
         .and_then(|()| ToolsLock::acquire(&bin))
         .and_then(|_lock| {
             recover(source_dir, &bin, rename)?;
@@ -415,6 +464,17 @@ fn install_locked(
                 .is_some_and(|tool| tool.same_as(&sources[index]))
         })
         .collect();
+    let mut previous = BTreeMap::new();
+    for &index in &pending {
+        let Some(prior) = Prior::of(installed[index].as_ref()) else {
+            let error = BoardError::Invalid(format!(
+                "{} is not a file or a link, so Kanban leaves it alone",
+                results[index].file_path.display()
+            ));
+            return failed_results(bin, &error);
+        };
+        previous.insert(TOOL_NAMES[index].to_string(), prior);
+    }
     let journal = Journal {
         target: bundle.cloned(),
         updated_from,
@@ -423,15 +483,7 @@ fn install_locked(
             .zip(&sources)
             .map(|(name, source)| (name.to_string(), sha256_hex(&source.bytes)))
             .collect(),
-        previous: pending
-            .iter()
-            .map(|&index| {
-                (
-                    TOOL_NAMES[index].to_string(),
-                    installed[index].as_ref().and_then(Installed::hash),
-                )
-            })
-            .collect(),
+        previous,
     };
     let journal_path = bin.join(RECOVERY_FILE);
     let prepared = remove_leftovers(bin)
@@ -515,47 +567,57 @@ fn recover(
             return abandon(bin);
         };
         let installed = read_installed(&bin.join(name))?;
-        let hash = installed.as_ref().and_then(Installed::hash);
-        let at_target = installed
+        let phase = if installed
             .as_ref()
-            .is_some_and(|tool| tool.regular && tool.executable)
-            && hash.as_ref() == Some(target);
-        let phase = match journal.previous.get(name) {
-            _ if at_target => Phase::Target,
-            Some(previous) if *previous == hash => Phase::Previous,
-            _ => return abandon(bin),
+            .is_some_and(|tool| tool.is_target(target))
+        {
+            Phase::Target
+        } else if journal
+            .previous
+            .get(name)
+            .is_some_and(|prior| Prior::of(installed.as_ref()).as_ref() == Some(prior))
+        {
+            Phase::Previous
+        } else {
+            return abandon(bin);
         };
         phases.insert(name, phase);
     }
 
-    let mut finish_from = BTreeMap::new();
+    // Finish when every tool still to be renamed has a staged file with the right bytes and mode, or this app
+    // still ships those bytes. Everything is prepared before the first rename, so a second crash can still recover.
+    let mut sources = BTreeMap::new();
     for (name, phase) in &phases {
         if *phase == Phase::Target {
             continue;
         }
-        let destination = bin.join(name);
-        let staged = sidecar(&destination, STAGED_SUFFIX);
         let target = &journal.sha256[*name];
-        if read_tool(&staged)?.is_some_and(|tool| &sha256_hex(&tool.bytes) == target) {
-            finish_from.insert(*name, None);
+        let staged = sidecar(&bin.join(name), STAGED_SUFFIX);
+        if read_installed(&staged)?.is_some_and(|tool| tool.is_target(target)) {
+            sources.insert(*name, None);
         } else if let Some(app) =
             read_tool(&source_dir.join(name))?.filter(|tool| &sha256_hex(&tool.bytes) == target)
         {
-            finish_from.insert(*name, Some(app));
-        } else {
-            break;
+            sources.insert(*name, Some(app));
         }
     }
     let can_finish = phases
         .iter()
-        .all(|(name, phase)| *phase == Phase::Target || finish_from.contains_key(name));
+        .all(|(name, phase)| *phase == Phase::Target || sources.contains_key(name));
     if can_finish {
-        for (name, app) in finish_from {
+        for (name, app) in &sources {
             let destination = bin.join(name);
+            if !previous_copy_matches(&destination, &journal.previous[*name])? {
+                remove_if_present(&sidecar(&destination, PREVIOUS_SUFFIX))?;
+                keep_previous(&destination)?;
+            }
             if let Some(app) = app {
                 remove_if_present(&sidecar(&destination, STAGED_SUFFIX))?;
-                stage(&destination, &app)?;
+                stage(&destination, app)?;
             }
+        }
+        for name in sources.keys() {
+            let destination = bin.join(name);
             rename(&sidecar(&destination, STAGED_SUFFIX), &destination)
                 .map_err(|error| BoardError::io(&destination, error))?;
         }
@@ -563,22 +625,24 @@ fn recover(
         return Ok(Some(Recovered::Finished));
     }
 
-    // A tool the journal does not list was already in place and stays.
-    let can_roll_back = phases.iter().all(|(name, phase)| {
-        *phase == Phase::Previous
-            || !journal.previous.contains_key(*name)
-            || journal.previous.get(*name) == Some(&None)
-            || fs::symlink_metadata(sidecar(&bin.join(name), PREVIOUS_SUFFIX)).is_ok()
-    });
-    if !can_roll_back {
-        return abandon(bin);
-    }
-    for (name, phase) in phases {
-        if phase == Phase::Previous || !journal.previous.contains_key(name) {
+    // Roll back the tools already renamed, from the copies kept before each rename. A tool the journal does not
+    // list was already in place and stays.
+    let mut restore = Vec::new();
+    for (name, phase) in &phases {
+        let Some(prior) = journal.previous.get(*name) else {
+            continue;
+        };
+        if *phase == Phase::Previous {
             continue;
         }
         let destination = bin.join(name);
-        if journal.previous.get(name) == Some(&None) {
+        if *prior != Prior::Missing && !previous_copy_matches(&destination, prior)? {
+            return abandon(bin);
+        }
+        restore.push((destination, prior));
+    }
+    for (destination, prior) in restore {
+        if *prior == Prior::Missing {
             remove_if_present(&destination)?;
         } else {
             rename(&sidecar(&destination, PREVIOUS_SUFFIX), &destination)
@@ -588,6 +652,15 @@ fn recover(
     remove_leftovers(bin)?;
     remove_if_present(&journal_path)?;
     Ok(Some(Recovered::RolledBack))
+}
+
+/// The copy kept before replacing `destination` still holds what the journal says was there.
+fn previous_copy_matches(destination: &Path, prior: &Prior) -> Result<bool, BoardError> {
+    let copy = read_installed(&sidecar(destination, PREVIOUS_SUFFIX))?;
+    Ok(match prior {
+        Prior::Missing => true,
+        prior => Prior::of(copy.as_ref()).as_ref() == Some(prior),
+    })
 }
 
 /// Leaves the tools as they are for Replace Tools and clears what the interrupted replacement left behind.
@@ -609,10 +682,22 @@ impl ToolsLock {
         let mut options = OpenOptions::new();
         options.create(true).truncate(false).write(true);
         #[cfg(unix)]
-        options.custom_flags(libc::O_NOFOLLOW).mode(0o600);
+        options
+            .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
+            .mode(0o600);
         let file = options
             .open(&path)
             .map_err(|error| BoardError::io(&path, error))?;
+        if !file
+            .metadata()
+            .map_err(|error| BoardError::io(&path, error))?
+            .is_file()
+        {
+            return Err(BoardError::Invalid(format!(
+                "{} is not a regular file",
+                path.display()
+            )));
+        }
         #[cfg(unix)]
         {
             use std::os::unix::io::AsRawFd;
@@ -635,10 +720,16 @@ impl ToolsLock {
 struct Installed {
     regular: bool,
     executable: bool,
+    link_target: Option<PathBuf>,
     contents: Option<Tool>,
 }
 
 impl Installed {
+    /// A regular file with the mode Kanban installs and the bytes the journal names.
+    fn is_target(&self, sha256: &str) -> bool {
+        self.regular && self.executable && self.hash().as_deref() == Some(sha256)
+    }
+
     fn same_as(&self, app: &Tool) -> bool {
         self.regular && self.contents.as_ref().is_some_and(|tool| tool.same_as(app))
     }
@@ -655,8 +746,14 @@ fn read_installed(path: &Path) -> Result<Option<Installed>, BoardError> {
         Err(error) => return Err(BoardError::io(path, error)),
     };
     let contents = read_tool(path)?;
+    let link_target = if metadata.file_type().is_symlink() {
+        Some(fs::read_link(path).map_err(|error| BoardError::io(path, error))?)
+    } else {
+        None
+    };
     Ok(Some(Installed {
         regular: metadata.is_file(),
+        link_target,
         executable: contents.as_ref().is_some_and(|tool| tool.executable),
         contents,
     }))
@@ -743,19 +840,15 @@ fn remove_if_present(path: &Path) -> Result<(), BoardError> {
     }
 }
 
-/// `None` when the file is missing, not a regular file, or does not parse: none of those proves who installed the pair.
+/// `None` when the file is missing, not a regular file, unreadable, or does not parse: none of those proves who
+/// installed the pair.
 fn read_json<T: for<'de> Deserialize<'de>>(path: &Path) -> Result<Option<T>, BoardError> {
-    match fs::symlink_metadata(path) {
-        Ok(metadata) if metadata.is_file() => {}
-        Ok(_) => return Ok(None),
-        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
-        Err(error) => return Err(BoardError::io(path, error)),
+    if !fs::symlink_metadata(path).is_ok_and(|metadata| metadata.is_file()) {
+        return Ok(None);
     }
-    match fs::read(path) {
-        Ok(bytes) => Ok(serde_json::from_slice(&bytes).ok()),
-        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
-        Err(error) => Err(BoardError::io(path, error)),
-    }
+    Ok(fs::read(path)
+        .ok()
+        .and_then(|bytes| serde_json::from_slice(&bytes).ok()))
 }
 
 fn write_json<T: Serialize>(path: &Path, value: &T) -> Result<(), BoardError> {

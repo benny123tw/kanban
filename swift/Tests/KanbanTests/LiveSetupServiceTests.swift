@@ -165,7 +165,7 @@ private let build2 = BundleVersion(version: "0.1.0", build: 2001)
   #expect(!summary.needsReplace)
 }
 
-@Test(arguments: [ToolsState.notRecorded, .changed, .notAFile, .notNewer, .upgradable])
+@Test(arguments: [ToolsState.notRecorded, .changed, .notAFile, .notNewer, .upgradable, .interrupted])
 func pairsKanbanLeavesAloneOfferReplaceTools(_ state: ToolsState) {
   let summary = LiveSetupService.summary(
     assessment(state, record: ToolRecord(installed: build1, updatedFrom: nil)), launch: nil)
@@ -185,4 +185,9 @@ func pairsKanbanLeavesAloneOfferReplaceTools(_ state: ToolsState) {
       == build2)
   #expect(LiveSetupService.bundleVersion(["CFBundleShortVersionString": "0.1.0", "CFBundleVersion": "2.1"]) == nil)
   #expect(LiveSetupService.bundleVersion([:]) == nil)
+}
+
+@Test(arguments: [ToolsState.current, .missing, .noSource, .linkedFolder])
+func pairsWithNothingToReplaceOfferNoReplaceTools(_ state: ToolsState) {
+  #expect(!LiveSetupService.summary(assessment(state), launch: nil).needsReplace)
 }

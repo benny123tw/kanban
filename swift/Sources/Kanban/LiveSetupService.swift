@@ -86,8 +86,12 @@ final class LiveSetupService: SetupService {
         let assessment = try assessTools(sourceDir: sourceDir, home: home, bundle: bundle)
         return assessment.files.map { file in
           let state: ToolState =
-            assessment.state == .noSource ? .failed("Not in this build")
-            : !file.present ? .notInstalled : file.matchesApp ? .installed : .differs
+            switch assessment.state {
+            case .noSource: .failed("Not in this build")
+            case .linkedFolder: .failed(Self.linkedFolderMessage)
+            case .interrupted: .differs
+            default: !file.present ? .notInstalled : file.matchesApp ? .installed : .differs
+            }
           return ToolStatus(name: file.name, state: state)
         }
       } catch {
@@ -141,6 +145,10 @@ final class LiveSetupService: SetupService {
       line = "From \(recorded ?? "another Kanban"). This app is not newer, so they stay until you choose Replace Tools."
     case .noSource:
       line = "This app has no copy of kan or kanban-hook to compare with."
+    case .linkedFolder:
+      line = Self.linkedFolderMessage
+    case .interrupted:
+      line = "A replacement did not finish. Replace Tools finishes it."
     }
     switch launch {
     case .failure(let message): line += " At launch: \(message)"
@@ -150,11 +158,14 @@ final class LiveSetupService: SetupService {
     }
     let needsReplace =
       switch assessment.state {
-      case .notRecorded, .changed, .notAFile, .notNewer, .upgradable: true
-      case .current, .missing, .noSource: false
+      case .notRecorded, .changed, .notAFile, .notNewer, .upgradable, .interrupted: true
+      case .current, .missing, .noSource, .linkedFolder: false
       }
     return ToolsSummary(line: line, needsReplace: needsReplace)
   }
+
+  static let linkedFolderMessage =
+    "~/.kanban or ~/.kanban/bin is a link, so Kanban does not install or update the tools through it."
 
   static func describe(_ bundle: BundleVersion) -> String {
     "Kanban \(bundle.version) (build \(bundle.build))"
