@@ -36,9 +36,11 @@ for name in kan kanban-hook; do
 done
 kan_version=$("$app/Contents/Helpers/kan" version)
 expect_value "$info" CFBundleShortVersionString "${kan_version#kan }"
+expect_value "$info" CFBundleVersion "${KANBAN_BUILD_NUMBER:-0}"
+plutil -lint -s Info.plist
 for key in CFBundleShortVersionString CFBundleVersion; do
     if plutil -extract "$key" raw -o - Info.plist > /dev/null 2>&1; then
-        printf 'swift/Info.plist must not set %s; bundle-app.sh writes it from the workspace version.\n' "$key" >&2
+        printf 'swift/Info.plist must not set %s; bundle-app.sh writes it.\n' "$key" >&2
         exit 1
     fi
 done

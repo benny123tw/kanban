@@ -13,9 +13,18 @@ bundle="$stage/Kanban.app"
 mkdir -p "$bundle/Contents/MacOS" "$bundle/Contents/Helpers"
 install -m 755 "$executable" "$bundle/Contents/MacOS/Kanban"
 install -m 644 Info.plist "$bundle/Contents/Info.plist"
-# The workspace version is the only version; kan and kanban-hook print the same one.
-version=$(cargo metadata --no-deps --format-version 1 --manifest-path ../Cargo.toml |
-    plutil -extract packages.0.version raw -o - -)
+metadata=$(cargo metadata --no-deps --format-version 1 --manifest-path ../Cargo.toml)
+version=
+count=$(plutil -extract packages raw -o - - <<< "$metadata")
+for ((i = 0; i < count; i++)); do
+    if [[ $(plutil -extract "packages.$i.name" raw -o - - <<< "$metadata") == kanban-cli ]]; then
+        version=$(plutil -extract "packages.$i.version" raw -o - - <<< "$metadata")
+    fi
+done
+if [[ -z "$version" ]]; then
+    echo "cargo metadata lists no kanban-cli package." >&2
+    exit 1
+fi
 plutil -insert CFBundleShortVersionString -string "$version" "$bundle/Contents/Info.plist"
 plutil -insert CFBundleVersion -string "${KANBAN_BUILD_NUMBER:-0}" "$bundle/Contents/Info.plist"
 for name in kan kanban-hook; do
