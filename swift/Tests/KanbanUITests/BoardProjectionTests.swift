@@ -73,6 +73,12 @@ import Testing
   #expect(AgentBadge(agent: "gemini") == AgentBadge(agent: "gemini"))
   #expect(AgentBadge(agent: "gemini").initial == "G")
   #expect(AgentBadge(agent: "gemini").name == "Gemini")
+  #expect(AgentBadge(agent: "gemini").mark == nil)
+}
+
+@Test func knownAgentsDrawTheirMarks() {
+  #expect(AgentBadge(agent: "claude").mark == .claude)
+  #expect(AgentBadge(agent: "Codex").mark == .codex)
 }
 
 @Test func attentionListsNeedsYouBeforeBlockedWithTheirTextAndResumeCommand() {

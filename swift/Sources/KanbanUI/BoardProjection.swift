@@ -45,19 +45,24 @@ public enum BoardColumn: CaseIterable, Hashable, Identifiable, Sendable {
 public struct AgentBadge: Hashable, Sendable {
   public let name: String
   public let initial: String
+  /// The agent whose mark to draw; nil for an agent Kanban has no mark for.
+  public let mark: HookAgent?
 
   public init(agent: String) {
     switch agent.lowercased() {
     case "claude":
       name = "Claude"
       initial = "C"
+      mark = .claude
     case "codex":
       name = "Codex"
       initial = "X"
+      mark = .codex
     default:
       let first = agent.first.map { String($0).uppercased() } ?? "?"
       name = first + agent.dropFirst()
       initial = first
+      mark = nil
     }
   }
 }
