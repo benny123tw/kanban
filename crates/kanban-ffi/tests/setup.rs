@@ -137,15 +137,16 @@ fn tool_results_round_trip_and_fail_independently() {
     let source_arg = source.path().to_str().unwrap().to_owned();
     fs::write(source.path().join("kan"), b"cli").unwrap();
 
-    let tools = install_tools(source_arg.clone(), home_arg.clone()).unwrap();
+    let tools = install_tools(source_arg.clone(), home_arg.clone(), None).unwrap();
     assert_eq!(tools[0].state, Some(ToolInstallState::Installed));
     assert_eq!(tools[1].state, Some(ToolInstallState::MissingSource));
     for tool in tools {
         assert_round_trip(tool);
     }
 
-    fs::create_dir(source.path().join("kanban-hook")).unwrap();
-    let tools = install_tools(source_arg, home_arg).unwrap();
+    fs::write(source.path().join("kanban-hook"), b"shim").unwrap();
+    fs::create_dir_all(home.path().join(".kanban/bin/kanban-hook/in-the-way")).unwrap();
+    let tools = install_tools(source_arg.clone(), home_arg.clone(), None).unwrap();
     assert_eq!(tools[0].state, Some(ToolInstallState::Same));
     assert_eq!(tools[1].state, None);
     assert!(tools[1].error.as_deref().unwrap().contains("kanban-hook"));
@@ -167,7 +168,7 @@ fn only_invalid_arguments_throw() {
         Err(BoardError::Invalid { .. })
     ));
     assert!(matches!(
-        install_tools("relative".into(), home_arg.clone()),
+        install_tools("relative".into(), home_arg.clone(), None),
         Err(BoardError::Invalid { .. })
     ));
     for (claude, codex) in [(Some("relative".into()), None), (None, Some(String::new()))] {

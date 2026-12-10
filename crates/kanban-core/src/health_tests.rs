@@ -51,7 +51,7 @@ impl Fixture {
         fs::create_dir_all(&self.app_tools).unwrap();
         fs::write(self.app_tools.join("kan"), b"kan").unwrap();
         fs::write(self.app_tools.join("kanban-hook"), b"hook").unwrap();
-        hooks::install_tools(&self.app_tools, &self.home.home);
+        crate::tools::install_tools(&self.app_tools, &self.home.home, None);
         fs::write(self.app_tools.join("kanban-hook"), kanban_hook_in_app).unwrap();
     }
 
@@ -225,7 +225,7 @@ fn tools_are_compared_with_the_app_copy_byte_for_byte() {
         .iter()
         .find(|finding| finding.code == "tool_differs_from_app")
         .unwrap();
-    assert!(differs.message.contains("Set Up Agents"));
+    assert!(differs.message.contains("Replace Tools"));
 }
 
 #[test]

@@ -3,7 +3,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use kanban_core::hooks::{self, Agent, HookHome, HookState, ToolInstallState};
+use kanban_core::hooks::{self, Agent, HookHome, HookState};
 use serde_json::{json, Value};
 
 const TIME: u64 = 1_709_210_096_000;
@@ -611,45 +611,4 @@ fn conflicting_staging_file_is_left_intact_and_install_can_be_retried() {
     let retried = hooks::install(&home, Agent::Claude, TIME);
     assert_eq!(retried.error, None);
     assert_eq!(retried.state, HookState::Connected);
-}
-
-#[test]
-fn tool_install_reports_missing_and_same_and_corrects_non_executable_mode() {
-    let home = tempfile::tempdir().unwrap();
-    let source = tempfile::tempdir().unwrap();
-    fs::write(source.path().join("kan"), b"cli").unwrap();
-
-    let results = hooks::install_tools(source.path(), home.path());
-    let [cli, shim] = results.as_slice() else {
-        panic!("expected two tools")
-    };
-    assert_eq!(cli.state, Some(ToolInstallState::Installed));
-    assert_eq!(fs::read(&cli.file_path).unwrap(), b"cli");
-    assert_eq!(shim.state, Some(ToolInstallState::MissingSource));
-    assert!(!shim.file_path.exists());
-
-    fs::write(source.path().join("kanban-hook"), b"shim").unwrap();
-    let results = hooks::install_tools(source.path(), home.path());
-    assert_eq!(results[0].state, Some(ToolInstallState::Same));
-    assert_eq!(results[1].state, Some(ToolInstallState::Installed));
-    assert_eq!(fs::read(&shim.file_path).unwrap(), b"shim");
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        for tool in [cli, shim] {
-            assert_eq!(
-                fs::metadata(&tool.file_path).unwrap().permissions().mode() & 0o7777,
-                0o755
-            );
-        }
-        fs::set_permissions(&cli.file_path, fs::Permissions::from_mode(0o644)).unwrap();
-        let corrected = hooks::install_tools(source.path(), home.path());
-        assert_eq!(corrected[0].state, Some(ToolInstallState::Installed));
-        assert_eq!(corrected[1].state, Some(ToolInstallState::Same));
-    }
-
-    let results = hooks::install_tools(source.path(), home.path());
-    assert!(results
-        .iter()
-        .all(|tool| tool.state == Some(ToolInstallState::Same)));
 }

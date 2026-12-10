@@ -12,6 +12,7 @@ pub mod rotate;
 pub mod schema;
 pub mod session;
 pub mod task;
+pub mod tools;
 
 pub use board::{
     build_board, new_notifications, Assignment, BoardNotification, BoardSnapshot, NotificationKind,

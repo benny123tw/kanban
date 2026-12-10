@@ -12,11 +12,12 @@ use std::path::{Path, PathBuf};
 
 use serde::Serialize;
 
-use crate::hooks::{self, Agent, HookHome, HookState, TOOL_NAMES};
+use crate::hooks::{self, Agent, HookHome, HookState};
 use crate::rotate::ROTATE_BYTES;
+use crate::tools::TOOL_NAMES;
 use crate::{paths, reader, TaskStore};
 
-const REINSTALL: &str = "Reinstall the tools from Kanban › Set Up Agents…";
+const REINSTALL: &str = "Choose Replace Tools in Kanban’s Settings to replace them.";
 const LOG_FILES: [&str; 3] = [
     paths::EVENTS_FILE,
     paths::EVENTS_ROTATED_FILE,
