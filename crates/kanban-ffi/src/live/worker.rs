@@ -25,6 +25,8 @@ const DEBOUNCE: Duration = Duration::from_millis(150);
 const SAFETY_POLL: Duration = Duration::from_secs(2);
 const REPROJECT: Duration = Duration::from_secs(20);
 const GIT_TTL: Duration = Duration::from_secs(30);
+/// How long after a Codex session ends mid-turn a periodic pass rereads its rollout.
+const ROLLOUT_WAIT_MS: u64 = 10 * 60 * 1000;
 
 struct Replay {
     fingerprint: LogFingerprint,
@@ -183,10 +185,10 @@ impl Worker<'_> {
             }
         }
         let previous = self.shared.latest.lock().unwrap().clone();
-        let changed = self
-            .replay
-            .as_ref()
-            .is_none_or(|replay| replay.fingerprint != fingerprint);
+        let changed = self.replay.as_ref().is_none_or(|replay| {
+            replay.fingerprint != fingerprint
+                || (reproject && replay.logs.awaits_codex_rollout(now_ms(), ROLLOUT_WAIT_MS))
+        });
         let recovering = self.issue.is_some();
         if !changed && !force && !recovering && !reproject {
             return Ok(previous.map(|current| current.revision));
