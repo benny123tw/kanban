@@ -132,8 +132,9 @@ pub fn report(options: &HealthOptions<'_>) -> HealthReport {
         findings.push(warning(
             "event_log_not_rotated",
             format!(
-                "{} holds {} MB. The app rotates it at {} MB while it runs, \
-                 and until then every board read replays all of it. Open Kanban to rotate it.",
+                "{} holds {} MB, and every board read replays all of it. The app rotates it \
+                 at {} MB while it runs. If Kanban is open and this stays, check that the data \
+                 directory can be written.",
                 current_events.display(),
                 bytes / 1_000_000,
                 ROTATE_BYTES / 1_000_000

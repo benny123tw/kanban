@@ -495,23 +495,14 @@ fn rotation_at_the_threshold_keeps_the_board_and_posts_no_notification() {
     }
     append(
         dir,
-        EVENTS_ROTATED_FILE,
+        EVENTS_FILE,
         &event(now - 9_000, "old", "UserPromptSubmit", ""),
     );
+    append(dir, EVENTS_FILE, &event(now - 8_000, "old", "Stop", ""));
     append(
         dir,
-        EVENTS_ROTATED_FILE,
-        &event(now - 8_000, "old", "Stop", ""),
-    );
-    append(
-        dir,
-        EVENTS_ROTATED_FILE,
-        &event(now - 7_000, "live", "SessionStart", ""),
-    );
-    append(
-        dir,
-        EVENTS_ROTATED_FILE,
-        &event(now - 6_000, "live", "UserPromptSubmit", ""),
+        EVENTS_FILE,
+        &event(now - 7_000, "live", "UserPromptSubmit", ""),
     );
     let ask = r#","detail":{"tool_name":"Bash"}"#;
     append(
@@ -548,24 +539,35 @@ fn rotation_at_the_threshold_keeps_the_board_and_posts_no_notification() {
     };
     let (_, before) = updated(&receive, |s| needs_you(s) && s.tasks[0].sessions.len() == 2);
     assert_eq!(before.notification_ids, ["needs-input:codex:live"]);
-    assert!(dir.join(EVENTS_ROTATED_FILE).exists());
 
-    append(dir, EVENTS_FILE, &padding);
-    append(dir, EVENTS_FILE, &padding);
-    append(dir, EVENTS_FILE, &padding);
-    let (_, after) = updated(&receive, |s| s.tasks[0].sessions.len() == 1);
-    assert!(needs_you(&after));
-    assert_eq!(after.notification_ids, before.notification_ids);
-    assert!(!dir.join(EVENTS_FILE).exists());
-    let kept = fs::read_to_string(dir.join(EVENTS_ROTATED_FILE)).unwrap();
-    assert!(kept.starts_with(&event(now - 5_000, "live", "PermissionRequest", ask)));
-
+    for _ in 0..3 {
+        append(dir, EVENTS_FILE, &padding);
+    }
     append(dir, EVENTS_FILE, &event(now, "pad", "SessionEnd", ""));
-    updated(&receive, |s| {
-        s.unassigned
-            .iter()
-            .any(|u| u.state == SessionState::Completed)
-    });
+    let deadline = Instant::now() + TIMEOUT;
+    let after = loop {
+        let wait = deadline.saturating_duration_since(Instant::now());
+        match receive.recv_timeout(wait).unwrap() {
+            Message::Notification(notification) => panic!("rotation notified: {notification:?}"),
+            Message::Issue(issue) => panic!("unexpected issue: {issue:?}"),
+            Message::Change(_, snapshot)
+                if snapshot
+                    .unassigned
+                    .iter()
+                    .any(|u| u.state == SessionState::Completed) =>
+            {
+                break snapshot
+            }
+            Message::Change(..) => {}
+        }
+    };
+    assert!(dir.join(EVENTS_ROTATED_FILE).exists());
+    let retained = fs::read_to_string(dir.join(EVENTS_ROTATED_FILE)).unwrap()
+        + &fs::read_to_string(dir.join(EVENTS_FILE)).unwrap_or_default();
+    assert_eq!(retained.matches(r#""event":"SessionEnd""#).count(), 1);
+    assert_eq!(after.tasks, before.tasks);
+    assert_eq!(after.notification_ids, before.notification_ids);
+    std::thread::sleep(Duration::from_millis(300));
     while let Ok(message) = receive.try_recv() {
         assert!(!matches!(message, Message::Notification(_)), "{message:?}");
     }

@@ -11,7 +11,7 @@ use std::{
 use kanban_core::{
     new_notifications, now_ms,
     reader::{log_fingerprint, LogFingerprint},
-    rotate::{rotate_events, ROTATE_BYTES},
+    rotate::{rotate_events, Rotation, ROTATE_BYTES},
     session::{claude_transcript_shows_interrupt, SessionState},
     BoardLogs, BoardSnapshot, CommandGitResolver, Kanban,
 };
@@ -42,6 +42,8 @@ struct Worker<'a> {
     issue: Option<BoardIssue>,
     git: CommandGitResolver,
     git_deadline: Instant,
+    /// A rotation dropped a generation since the last publication, so the fold lost history.
+    dropped_history: bool,
 }
 
 pub(super) fn run(
@@ -62,6 +64,7 @@ pub(super) fn run(
         issue: None,
         git: CommandGitResolver::new(),
         git_deadline: Instant::now() + GIT_TTL,
+        dropped_history: false,
     }
     .run();
 }
@@ -172,12 +175,12 @@ impl Worker<'_> {
             require_directory(dir)?;
         }
         let mut fingerprint = log_fingerprint(dir)?;
-        // The app is the only rotator, so a closed app lets the log grow; `kan doctor` reports that.
         // A failed rotation keeps the board readable and is tried again on the next pass.
-        if fingerprint.current_events_len() >= ROTATE_BYTES
-            && rotate_events(dir, ROTATE_BYTES).unwrap_or(false)
-        {
-            fingerprint = log_fingerprint(dir)?;
+        if fingerprint.current_events_len() >= ROTATE_BYTES {
+            if let Ok(Rotation::Rotated { dropped }) = rotate_events(dir, ROTATE_BYTES) {
+                self.dropped_history |= dropped;
+                fingerprint = log_fingerprint(dir)?;
+            }
         }
         let previous = self.shared.latest.lock().unwrap().clone();
         let changed = self
@@ -222,6 +225,7 @@ impl Worker<'_> {
         } else {
             self.publish(previous.as_deref(), snapshot, logs.clone())
         };
+        self.dropped_history = false;
         self.replay = Some(Replay { fingerprint, logs });
         self.issue = None;
         Ok(Some(revision))
@@ -234,9 +238,12 @@ impl Worker<'_> {
         logs: Arc<BoardLogs>,
     ) -> u64 {
         let revision = self.revision.fetch_add(1, Ordering::Relaxed) + 1;
-        let notifications = previous
+        let mut notifications = previous
             .map(|current| new_notifications(Some(&current.snapshot), &snapshot))
             .unwrap_or_default();
+        if let (true, Some(current)) = (self.dropped_history, previous) {
+            notifications.retain(|n| has_new_evidence(n, current.snapshot.now_ms, &snapshot));
+        }
         let value = Arc::new(Publication {
             revision,
             snapshot,
@@ -274,6 +281,21 @@ impl Worker<'_> {
         }
         self.issue = Some(issue);
     }
+}
+
+/// Dropping history can change how retained events fold, such as a Codex permission request whose
+/// turn ended in the dropped file. A session needs a new event to notify on that pass.
+fn has_new_evidence(
+    notification: &kanban_core::BoardNotification,
+    since_ms: u64,
+    snapshot: &BoardSnapshot,
+) -> bool {
+    let Some(key) = &notification.session_key else {
+        return true;
+    };
+    snapshot
+        .all_sessions()
+        .any(|session| &session.key == key && session.last_event_ms > since_ms)
 }
 
 fn same_board(left: &BoardSnapshot, right: &BoardSnapshot) -> bool {
@@ -330,5 +352,48 @@ impl From<kanban_core::BoardNotification> for BoardNotification {
             title: notification.title,
             body: notification.body,
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use kanban_core::{paths, NoGit};
+
+    #[test]
+    fn after_dropped_history_only_a_session_with_a_new_event_notifies() {
+        let dir = tempfile::tempdir().unwrap();
+        let now = now_ms();
+        fs::write(
+            dir.path().join(paths::TASKS_FILE),
+            "{\"ts_ms\":1,\"op\":\"create\",\"task\":\"KAN-1\",\"text\":\"T\"}\n\
+             {\"ts_ms\":2,\"op\":\"claim\",\"task\":\"KAN-1\",\"session\":\"codex:s\"}\n\
+             {\"ts_ms\":3,\"op\":\"block\",\"task\":\"KAN-1\"}\n",
+        )
+        .unwrap();
+        let ask = |ts: u64, name: &str| {
+            format!(
+                "{{\"ts_ms\":{ts},\"agent\":\"codex\",\"session_id\":\"s\",\"event\":\"{name}\",\"turn_id\":\"t\",\"detail\":{{\"tool_name\":\"Bash\"}}}}\n"
+            )
+        };
+        let events =
+            ask(now - 60_000, "UserPromptSubmit") + &ask(now - 50_000, "PermissionRequest");
+        fs::write(dir.path().join(paths::EVENTS_FILE), events).unwrap();
+        let kanban = Kanban::open(dir.path());
+        let snapshot =
+            kanban.project_board(&kanban.read_board_logs().unwrap(), now, &NoGit, &|_| false);
+        let notifications = snapshot.notifications();
+        let needs_input = notifications
+            .iter()
+            .find(|n| n.session_key.as_deref() == Some("codex:s"))
+            .unwrap();
+        let blocked = notifications
+            .iter()
+            .find(|n| n.session_key.is_none())
+            .unwrap();
+
+        assert!(!has_new_evidence(needs_input, now - 10_000, &snapshot));
+        assert!(has_new_evidence(needs_input, now - 55_000, &snapshot));
+        assert!(has_new_evidence(blocked, now - 10_000, &snapshot));
     }
 }

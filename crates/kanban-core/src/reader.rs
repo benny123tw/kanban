@@ -61,7 +61,8 @@ pub fn read_events_file(path: &Path) -> Result<ParseOutcome, BoardError> {
 ///
 /// A rotation between the two reads would pair the dropped generation with the new, empty main
 /// file and lose the generation that was just renamed, so the read is retried when either file
-/// was replaced meanwhile.
+/// was replaced meanwhile. Rotations are at least `rotate::KEEP_ROTATED_FOR` apart, so the
+/// second attempt already reads one consistent pair; the third is a margin.
 pub fn read_all_events(dir: &Path) -> Result<ParseOutcome, BoardError> {
     read_all_events_with(dir, || {})
 }
@@ -244,7 +245,11 @@ mod tests {
         let mut rotations = 0;
         let parsed = read_all_events_with(dir.path(), || {
             if rotations == 0 {
-                crate::rotate::rotate_events(dir.path(), 1).unwrap();
+                fs::rename(
+                    dir.path().join(EVENTS_FILE),
+                    dir.path().join(EVENTS_ROTATED_FILE),
+                )
+                .unwrap();
                 fs::write(dir.path().join(EVENTS_FILE), event("newest")).unwrap();
             }
             rotations += 1;
