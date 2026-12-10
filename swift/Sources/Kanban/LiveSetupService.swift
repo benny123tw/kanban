@@ -133,7 +133,16 @@ final class LiveSetupService: SetupService {
   func healthReport(dataDirectory: String) async -> HealthCheck {
     guard let home else { return .failed(Self.invalidHomeMessage) }
     return await runBlocking { [self] in
-      let overrides = configOverrides(home: home)
+      let probed = probeVariables(["CLAUDE_CONFIG_DIR", "CODEX_HOME", "PATH"], home: home)
+      let overrides: ConfigOverrides
+      if isolatedHome {
+        overrides = ConfigOverrides()
+      } else if let probed {
+        overrides = ConfigOverrides(claude: Self.absolutePath(probed[0]), codex: Self.absolutePath(probed[1]))
+        cachedOverrides.withLock { $0 = overrides }
+      } else {
+        overrides = configOverrides(home: home)
+      }
       let shell = Self.loginShell(from: Self.shellPath ?? "")
       let shellName = if case .other(let name) = shell { name } else { "\(shell)" }
       let appTools =
@@ -143,7 +152,7 @@ final class LiveSetupService: SetupService {
         let report = try KanbanBindings.healthReport(
           home: home, claudeConfigDir: overrides.claude, codexHome: overrides.codex,
           dataDir: dataDirectory, appTools: appTools,
-          path: probeVariables(["PATH"], home: home)?.first,
+          path: probed?[2],
           pathSource: "your login shell (\(shellName))")
         return .report(Self.displayReport(report, home: home))
       } catch {
@@ -175,9 +184,16 @@ final class LiveSetupService: SetupService {
   /// Shortens the setup home to `~` in what Settings shows; the home may be an isolated test home.
   static func displayReport(_ report: HealthReport, home: String) -> HealthReport {
     let prefix = home.hasSuffix("/") ? home : home + "/"
+    // Only a path that starts at the home counts, not one that merely contains it.
+    let startOfPath = try? NSRegularExpression(
+      pattern: "(^|(?<=[\\s(]))" + NSRegularExpression.escapedPattern(for: prefix))
     var report = report
-    report.findings = report.findings.map {
-      HealthFinding(level: $0.level, code: $0.code, message: $0.message.replacingOccurrences(of: prefix, with: "~/"))
+    report.findings = report.findings.map { finding in
+      let message = finding.message
+      let shown =
+        startOfPath?.stringByReplacingMatches(
+          in: message, range: NSRange(message.startIndex..., in: message), withTemplate: "~/") ?? message
+      return HealthFinding(level: finding.level, code: finding.code, message: shown)
     }
     report.agents = report.agents.map {
       var agent = $0

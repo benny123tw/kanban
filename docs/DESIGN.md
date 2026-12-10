@@ -638,7 +638,7 @@ The desktop app is the human-readable half of the product. These five views are 
    - **Data:** the data folder, with Show in Finder.
    - **Agents:** opens the setup guide (Set Up Agents…).
 
-   Opening Settings reads the report and the permission, off the main actor, and never asks for notification permission. It reads them again on Check Again and whenever the app becomes active. It uses the board's `BoardModel` and setup service, so it starts no second live subscription. The app stays in the Dock while the board or Settings is open.
+   Opening Settings reads the report and the permission, off the main actor, and never asks for notification permission. It reads them again on Check Again and whenever the app becomes active. Each check reads `CLAUDE_CONFIG_DIR`, `CODEX_HOME`, and `PATH` from the login shell in one probe, and refreshes the overrides the setup guide uses. Settings gets the data folder from the board's model and shares the setup service, and it never opens a `Board`, so it starts no second live subscription. A permission answered while a check is in flight is kept, not overwritten by the older reading. The app stays in the Dock while the board or Settings is visible, including after the Window menu reopens one.
 
 Data availability today (🧪 in `SessionView` / `TaskView`): intent, next_step, branch, worktree, resume_command, started_ms / last_event_ms, activity, bindings are all present. The merged timeline projection (M2), session state transitions (M3), and the resolved task intent and next step with your edits (M3) are present too.
 

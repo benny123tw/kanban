@@ -96,6 +96,10 @@ struct SettingsModelTests {
     #expect(service.healthReads.count == 2)
     #expect(settings.reinstallErrors == ["kanban-hook: Not in this build"])
     #expect(!settings.offersReinstall)
+
+    service.nextToolStatuses = nil
+    await settings.reinstallTools()
+    #expect(settings.reinstallErrors.isEmpty)
     #expect(!settings.reinstalling)
   }
 
@@ -128,11 +132,35 @@ struct SettingsModelTests {
     #expect(SettingsView.agentLine(health.agents[1], now: now) == "Not set up on this Mac")
     #expect(SettingsView.toolLine(tool("kan", matches: false)) == "Differs from this app")
     #expect(SettingsView.toolLine(tool("kan", present: false)) == "Missing")
-    #expect(SettingsView.pathLine(health.path) == "kan is on PATH in your login shell (fish)")
+    let installed = health.tools[0].path
+    #expect(SettingsView.pathLine(health.path, installed: installed) == "kan is on PATH in your login shell (fish)")
     #expect(
-      SettingsView.pathLine(PathHealth(source: "your login shell (zsh)", binOnPath: false, kan: nil))
+      SettingsView.pathLine(
+        PathHealth(source: "your login shell (fish)", binOnPath: true, kan: "/opt/old/.kanban/bin/kan"),
+        installed: installed) == "/opt/old/.kanban/bin/kan runs as kan in your login shell (fish)")
+    #expect(
+      SettingsView.pathLine(PathHealth(source: "your login shell (zsh)", binOnPath: false, kan: nil), installed: installed)
         == "kan isn’t on PATH in your login shell (zsh)")
-    #expect(SettingsView.pathLine(nil) == "Couldn’t read your login shell’s PATH")
+    #expect(SettingsView.pathLine(nil, installed: installed) == "Couldn’t read your login shell’s PATH")
     #expect(SettingsView.logLine(health.logFiles) == "events.jsonl 2 KB · events.1.jsonl none")
+  }
+
+  @Test func aPermissionAnsweredDuringARefreshIsNotOverwritten() async {
+    let service = FakeSetupService()
+    service.health = .report(report())
+    let settings = SettingsModel(service: service, dataDirectory: "/fixture/data")
+    await settings.refresh()
+    #expect(settings.notifications == .notDetermined)
+
+    service.pauseHealth = true
+    let refresh = Task { await settings.refresh() }
+    await service.waitForHealth()
+    await settings.turnOnNotifications()
+    #expect(settings.notifications == .on)
+    service.resumeHealth()
+    await refresh.value
+
+    #expect(settings.notifications == .on)
+    #expect(!settings.checking)
   }
 }

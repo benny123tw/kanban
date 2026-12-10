@@ -11,20 +11,22 @@ final class BoardPresenter {
   private let setActivationPolicy: (NSApplication.ActivationPolicy) -> Void
   private let activate: () -> Void
   private let notificationCenter: NotificationCenter
+  private let isVisible: (NSWindow) -> Bool
   private var openers: [PresentedWindow: () -> Void] = [:]
   private var presentWhenConnected: Set<PresentedWindow> = []
-  private var open: Set<PresentedWindow> = []
   private var tracked: [PresentedWindow: TrackedWindow] = [:]
 
   init(
     setActivationPolicy: @escaping (NSApplication.ActivationPolicy) -> Void = { NSApp.setActivationPolicy($0) },
     // Cooperative NSApp.activate() leaves the board behind the previous app right after the switch from .accessory.
     activate: @escaping () -> Void = { NSApp.activate(ignoringOtherApps: true) },
-    notificationCenter: NotificationCenter = .default
+    notificationCenter: NotificationCenter = .default,
+    isVisible: @escaping (NSWindow) -> Bool = { $0.isVisible }
   ) {
     self.setActivationPolicy = setActivationPolicy
     self.activate = activate
     self.notificationCenter = notificationCenter
+    self.isVisible = isVisible
   }
 
   /// SwiftUI hands out the window opener only inside a view, which may appear after launch asks to present.
@@ -40,14 +42,12 @@ final class BoardPresenter {
       presentWhenConnected.insert(window)
       return
     }
-    open.insert(window)
     setActivationPolicy(.regular)
     opener()
     activate()
   }
 
   func track(_ nsWindow: NSWindow, as window: PresentedWindow = .board) {
-    open.insert(window)
     guard nsWindow !== tracked[window]?.window else { return }
     if let observer = tracked[window]?.observer { notificationCenter.removeObserver(observer) }
     let observer = notificationCenter.addObserver(
@@ -59,9 +59,12 @@ final class BoardPresenter {
   }
 
   /// SwiftUI reuses a window's NSWindow when it reopens, without moving the reader view again, so the observer stays.
+  /// The Window menu can reopen one without `present`, so what stays visible decides the policy.
   private func willClose(_ window: PresentedWindow) {
-    open.remove(window)
-    if open.isEmpty { setActivationPolicy(.accessory) }
+    let otherVisible = tracked.contains { kind, entry in
+      kind != window && entry.window.map(isVisible) == true
+    }
+    if !otherVisible { setActivationPolicy(.accessory) }
   }
 
   private struct TrackedWindow {

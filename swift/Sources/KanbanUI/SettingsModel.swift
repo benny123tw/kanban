@@ -20,6 +20,7 @@ public final class SettingsModel {
 
   private let service: any SetupService
   private var generation = 0
+  private var notificationChanges = 0
 
   public init(service: any SetupService, dataDirectory: String) {
     self.service = service
@@ -33,7 +34,6 @@ public final class SettingsModel {
   public var warnings: [HealthFinding] { findings(.warning) }
   public var notes: [HealthFinding] { findings(.info) }
 
-  /// D11: offered when an installed tool is missing, unusable, or not the app's copy, never applied on its own.
   public var offersReinstall: Bool {
     report?.tools.contains { !$0.present || !$0.executable || $0.matchesApp == false } == true
   }
@@ -42,6 +42,7 @@ public final class SettingsModel {
   public func refresh() async {
     generation += 1
     let current = generation
+    let notificationsBefore = notificationChanges
     checking = true
     async let health = service.healthReport(dataDirectory: dataDirectory)
     async let notifications = service.notificationAuthorization()
@@ -51,13 +52,15 @@ public final class SettingsModel {
     case .report(let report): self.health = .ready(report)
     case .failed(let message): self.health = .failed(message)
     }
-    self.notifications = authorization
+    // A permission answered while this read was in flight is newer than what it sampled.
+    if notificationsBefore == notificationChanges { self.notifications = authorization }
     checking = false
   }
 
   public func reinstallTools() async {
     guard !reinstalling else { return }
     reinstalling = true
+    reinstallErrors = []
     let results = await service.installTools()
     reinstallErrors = results.compactMap { tool in
       if case .failed(let message) = tool.state { "\(tool.name): \(message)" } else { nil }
@@ -69,7 +72,9 @@ public final class SettingsModel {
   public func turnOnNotifications() async {
     guard notifications == .notDetermined, !requestingNotifications else { return }
     requestingNotifications = true
-    notifications = await service.requestNotifications()
+    let answer = await service.requestNotifications()
+    notificationChanges += 1
+    notifications = answer
     requestingNotifications = false
   }
 

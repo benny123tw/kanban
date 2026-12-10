@@ -6,18 +6,25 @@ import Testing
 @MainActor
 private final class Recorder {
   var steps: [String] = []
+  var visible: Set<ObjectIdentifier> = []
   let center = NotificationCenter()
 
   func presenter() -> BoardPresenter {
     BoardPresenter(
       setActivationPolicy: { self.steps.append($0 == .regular ? "regular" : "accessory") },
       activate: { self.steps.append("activate") },
-      notificationCenter: center
+      notificationCenter: center,
+      isVisible: { self.visible.contains(ObjectIdentifier($0)) }
     )
+  }
+
+  func show(_ window: NSWindow) {
+    visible.insert(ObjectIdentifier(window))
   }
 
   func close(_ window: NSWindow) {
     center.post(name: NSWindow.willCloseNotification, object: window)
+    visible.remove(ObjectIdentifier(window))
   }
 }
 
@@ -120,23 +127,24 @@ private func makeWindow() -> NSWindow {
 }
 
 @MainActor
-@Test func theAppStaysInTheDockUntilBothBoardAndSettingsClose() {
+@Test func theAppStaysInTheDockWhileTheOtherWindowIsVisible() {
   let recorder = Recorder()
   let presenter = recorder.presenter()
   let board = makeWindow()
   let settings = makeWindow()
   presenter.track(board)
   presenter.track(settings, as: .settings)
+  recorder.show(board)
+  recorder.show(settings)
 
+  recorder.close(settings)
+  #expect(recorder.steps.isEmpty)
+
+  // The Window menu reopens the reused Settings window without the presenter or the reader.
+  recorder.show(settings)
   recorder.close(board)
   #expect(recorder.steps.isEmpty)
+
   recorder.close(settings)
   #expect(recorder.steps == ["accessory"])
-
-  presenter.connect(.board) { recorder.steps.append("open") }
-  presenter.present()
-  recorder.close(settings)
-  #expect(recorder.steps == ["accessory", "regular", "open", "activate"])
-  recorder.close(board)
-  #expect(recorder.steps.last == "accessory")
 }

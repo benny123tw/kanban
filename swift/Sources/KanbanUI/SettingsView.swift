@@ -66,6 +66,7 @@ public struct SettingsView: View {
       case .ready(let report):
         summary
         if settings.offersReinstall { reinstall }
+        if !settings.offersReinstall, !settings.reinstallErrors.isEmpty { reinstallErrors }
         details(report)
       }
     }
@@ -98,9 +99,7 @@ public struct SettingsView: View {
         Text("Replace the installed tools with this app’s copies.")
         Text("Copies kan and kanban-hook into ~/.kanban/bin. Nothing else changes.")
           .font(Theme.Font.meta).foregroundStyle(Theme.inkSecondary)
-        ForEach(settings.reinstallErrors, id: \.self) { error in
-          Text(error).font(Theme.Font.meta).foregroundStyle(Theme.blockedText)
-        }
+        errorLines
       }
     } trailing: {
       Button(settings.reinstalling ? "Reinstalling…" : "Reinstall Tools") {
@@ -108,6 +107,21 @@ public struct SettingsView: View {
       }
       .buttonStyle(KanbanButtonStyle(kind: .primary))
       .disabled(settings.reinstalling)
+    }
+  }
+
+  private var reinstallErrors: some View {
+    SettingsRow {
+      VStack(alignment: .leading, spacing: 4) {
+        Text("Some tools were not reinstalled.")
+        errorLines
+      }
+    }
+  }
+
+  private var errorLines: some View {
+    ForEach(settings.reinstallErrors, id: \.self) { error in
+      Text(error).font(Theme.Font.meta).foregroundStyle(Theme.blockedText)
     }
   }
 
@@ -128,7 +142,8 @@ public struct SettingsView: View {
       }
     }
     SettingsRow(label: "PATH") {
-      Text(Self.pathLine(report.path)).foregroundStyle(Theme.inkBody)
+      Text(Self.pathLine(report.path, installed: report.tools.first { $0.name == "kan" }?.path))
+        .foregroundStyle(Theme.inkBody)
     }
     SettingsRow(label: "Logs") {
       VStack(alignment: .leading, spacing: 2) {
@@ -217,10 +232,10 @@ public struct SettingsView: View {
     }
   }
 
-  static func pathLine(_ path: PathHealth?) -> String {
+  static func pathLine(_ path: PathHealth?, installed: String?) -> String {
     guard let path else { return "Couldn’t read your login shell’s PATH" }
     guard let kan = path.kan else { return "kan isn’t on PATH in \(path.source)" }
-    if path.binOnPath, kan.hasSuffix("/.kanban/bin/kan") { return "kan is on PATH in \(path.source)" }
+    if kan == installed { return "kan is on PATH in \(path.source)" }
     return "\(kan) runs as kan in \(path.source)"
   }
 

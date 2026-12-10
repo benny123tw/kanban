@@ -59,7 +59,6 @@ private struct KanbanApp: App {
     }
     .menuBarExtraStyle(.window)
 
-    // Shares the board's model and setup service, so opening it starts no second subscription.
     Window("Settings", id: BoardPresenter.settingsWindowID) {
       SettingsView(settings: settings, setUpBusy: gate.guide?.isBusy == true) {
         gate.open()
