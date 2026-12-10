@@ -14,12 +14,6 @@ public struct StatusGlyph: View {
       .accessibilityHidden(true)
   }
 
-  static func angle(at date: Date) -> Angle {
-    let turn = Theme.Motion.workingTurn
-    let phase = date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: turn) / turn
-    return .degrees(phase * 360)
-  }
-
   @ViewBuilder private var shape: some View {
     switch kind {
     case .needsYou:
@@ -27,18 +21,111 @@ public struct StatusGlyph: View {
     case .blocked:
       RoundedRectangle(cornerRadius: 2).fill(Theme.blocked).frame(width: 8, height: 8)
     case .working:
-      // A repeating SwiftUI animation would also animate unrelated layout changes.
-      TimelineView(.animation(paused: reduceMotion)) { context in
-        Circle()
-          .trim(from: 0, to: 0.75)
-          .stroke(Theme.working, lineWidth: 2)
-          .frame(width: 7, height: 7)
-          .rotationEffect(reduceMotion ? .zero : Self.angle(at: context.date))
-      }
+      WorkingGlyph(reduceMotion: reduceMotion)
     case .waiting:
       Circle().strokeBorder(Theme.waiting, lineWidth: 1.5).frame(width: 9, height: 9)
     case .done:
       Circle().fill(Theme.done).frame(width: 8, height: 8)
+    }
+  }
+}
+
+struct WorkingGlyph: View {
+  let reduceMotion: Bool
+
+  var body: some View {
+    WorkingSpinner(color: NSColor(Theme.working), spins: !reduceMotion)
+      .frame(width: 10, height: 10)
+  }
+}
+
+/// Turns in Core Animation's render server. SwiftUI keeps a closed window's views alive, and a per-frame SwiftUI
+/// timeline relayouts its hosting view on every frame, even while the window is closed.
+struct WorkingSpinner: NSViewRepresentable {
+  let color: NSColor
+  let spins: Bool
+
+  func makeNSView(context: Context) -> SpinnerView { SpinnerView() }
+
+  func updateNSView(_ view: SpinnerView, context: Context) {
+    view.update(color: color, spins: spins)
+  }
+
+  final class SpinnerView: NSView {
+    static let animationKey = "spin"
+    private let arc = CAShapeLayer()
+    private var spins = false
+    private var visibilityObserver: NSObjectProtocol?
+    var isWindowVisible: (NSWindow) -> Bool = { $0.occlusionState.contains(.visible) }
+
+    override init(frame: NSRect) {
+      super.init(frame: frame)
+      wantsLayer = true
+      arc.fillColor = nil
+      arc.lineWidth = 2
+      // Unflipped layer space, so clockwise here is clockwise on screen.
+      let path = CGMutablePath()
+      path.addArc(center: CGPoint(x: 3.5, y: 3.5), radius: 3.5, startAngle: 0, endAngle: -1.5 * .pi, clockwise: true)
+      arc.path = path
+      arc.bounds = CGRect(x: 0, y: 0, width: 7, height: 7)
+      layer?.addSublayer(arc)
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
+
+    override var intrinsicContentSize: NSSize { NSSize(width: 10, height: 10) }
+
+    // An AppKit view would take the click from the SwiftUI button the glyph sits in.
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
+
+    override func layout() {
+      super.layout()
+      CATransaction.begin()
+      CATransaction.setDisableActions(true)
+      arc.position = CGPoint(x: bounds.midX, y: bounds.midY)
+      CATransaction.commit()
+    }
+
+    // SwiftUI keeps a closed window's views in it, so closing never moves this view out of its window.
+    override func viewDidMoveToWindow() {
+      super.viewDidMoveToWindow()
+      if let visibilityObserver { NotificationCenter.default.removeObserver(visibilityObserver) }
+      visibilityObserver = window.map { window in
+        NotificationCenter.default.addObserver(
+          forName: NSWindow.didChangeOcclusionStateNotification, object: window, queue: .main
+        ) { [weak self] _ in
+          MainActor.assumeIsolated { self?.applySpin() }
+        }
+      }
+      applySpin()
+    }
+
+    func update(color: NSColor, spins: Bool) {
+      arc.strokeColor = color.cgColor
+      guard spins != self.spins else { return }
+      self.spins = spins
+      applySpin()
+    }
+
+    var isSpinning: Bool { arc.animation(forKey: Self.animationKey) != nil }
+
+    private func applySpin() {
+      guard spins, let window, isWindowVisible(window) else {
+        arc.removeAnimation(forKey: Self.animationKey)
+        return
+      }
+      guard !isSpinning else { return }
+      let turn = Theme.Motion.workingTurn
+      let spin = CABasicAnimation(keyPath: "transform.rotation.z")
+      spin.fromValue = 0
+      spin.toValue = -2 * Double.pi
+      spin.duration = turn
+      spin.repeatCount = .infinity
+      spin.isRemovedOnCompletion = false
+      // The same phase for every spinner, so glyphs on one screen turn together.
+      spin.timeOffset = CACurrentMediaTime().truncatingRemainder(dividingBy: turn)
+      arc.add(spin, forKey: Self.animationKey)
     }
   }
 }
