@@ -43,7 +43,7 @@ make -C swift build test
 make -C swift smoke
 ```
 
-`make -C swift app` assembles and ad-hoc signs `swift/.build/Kanban.app`. The smoke check verifies the bundle and reads test logs through its `--snapshot` command.
+`make -C swift app` assembles and ad-hoc signs `swift/.build/Kanban.app`. The app takes its version from `version` in the workspace `Cargo.toml`, the same one `kan version` prints, and its build number from `KANBAN_BUILD_NUMBER` (default `0`). The smoke check verifies the bundle, the version, and reads test logs through its `--snapshot` command.
 
 Quit any running Kanban instance before launching with the sample logs.
 

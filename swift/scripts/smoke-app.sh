@@ -34,7 +34,14 @@ for name in kan kanban-hook; do
     expect_arm64_executable "$helper"
     codesign --verify --strict "$helper"
 done
-"$app/Contents/Helpers/kan" version
+kan_version=$("$app/Contents/Helpers/kan" version)
+expect_value "$info" CFBundleShortVersionString "${kan_version#kan }"
+for key in CFBundleShortVersionString CFBundleVersion; do
+    if plutil -extract "$key" raw -o - Info.plist > /dev/null 2>&1; then
+        printf 'swift/Info.plist must not set %s; bundle-app.sh writes it from the workspace version.\n' "$key" >&2
+        exit 1
+    fi
+done
 expect_value "$info" CFBundleIdentifier io.github.benny123tw.kanban
 expect_value "$info" LSMinimumSystemVersion 26.0
 expect_value "$info" LSUIElement true
