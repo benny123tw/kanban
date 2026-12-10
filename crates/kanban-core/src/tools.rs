@@ -166,6 +166,8 @@ pub struct ToolsAssessment {
     pub state: ToolsState,
     pub files: Vec<ToolFile>,
     pub record: Option<ToolRecord>,
+    /// Both tools are the ones the record names, so the record describes them.
+    pub record_matches: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -250,6 +252,9 @@ pub fn assess(
     } else {
         read_json::<ToolRecord>(&bin.join(RECORD_FILE))?
     };
+    let record_matches = record
+        .as_ref()
+        .is_some_and(|record| matches_record(record, &hashes));
     let interrupted = !linked_folder && fs::symlink_metadata(bin.join(RECOVERY_FILE)).is_ok();
     let state = if missing_source {
         ToolsState::NoSource
@@ -277,6 +282,7 @@ pub fn assess(
         state,
         files,
         record,
+        record_matches,
     })
 }
 
@@ -335,6 +341,7 @@ pub fn install_with(
         .and_then(|()| fs::create_dir_all(&bin).map_err(|error| BoardError::io(&bin, error)))
         .and_then(|()| ToolsLock::acquire(&bin))
         .and_then(|_lock| {
+            refuse_linked_folder(home)?;
             recover(source_dir, &bin, rename)?;
             Ok(install_locked(source_dir, &bin, bundle, None, mode, rename))
         });
@@ -379,6 +386,7 @@ pub fn update_at_launch_with(
         });
     }
     let _lock = ToolsLock::acquire(&bin)?;
+    refuse_linked_folder(home)?;
     let recovered = recover(source_dir, &bin, rename)?;
     let before = assess(source_dir, home, bundle)?;
     if before.state != ToolsState::Upgradable {
@@ -475,6 +483,22 @@ fn install_locked(
         };
         previous.insert(TOOL_NAMES[index].to_string(), prior);
     }
+    // Recording the same pair again keeps how it got there.
+    let updated_from = updated_from.or_else(|| {
+        let record = read_json::<ToolRecord>(&bin.join(RECORD_FILE))
+            .ok()
+            .flatten()?;
+        let same_pair = Some(&record.bundle()) == bundle
+            && TOOL_NAMES
+                .iter()
+                .zip(&sources)
+                .all(|(name, source)| record.sha256.get(*name) == Some(&sha256_hex(&source.bytes)));
+        if same_pair {
+            record.updated_from
+        } else {
+            None
+        }
+    });
     let journal = Journal {
         target: bundle.cloned(),
         updated_from,
@@ -557,7 +581,12 @@ fn recover(
         Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
         Err(error) => return Err(BoardError::io(journal_path, error)),
     }
-    let Some(journal) = read_json::<Journal>(&journal_path)? else {
+    // A journal that cannot be read now may be readable later, so its copies stay; one that does not parse never will.
+    if !fs::symlink_metadata(&journal_path).is_ok_and(|metadata| metadata.is_file()) {
+        return abandon(bin);
+    }
+    let bytes = fs::read(&journal_path).map_err(|error| BoardError::io(&journal_path, error))?;
+    let Ok(journal) = serde_json::from_slice::<Journal>(&bytes) else {
         return abandon(bin);
     };
 
@@ -745,7 +774,12 @@ fn read_installed(path: &Path) -> Result<Option<Installed>, BoardError> {
         Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
         Err(error) => return Err(BoardError::io(path, error)),
     };
-    let contents = read_tool(path)?;
+    // A link's target may be out of reach; the link itself can still be kept and replaced.
+    let contents = if metadata.file_type().is_symlink() {
+        read_tool(path).ok().flatten()
+    } else {
+        read_tool(path)?
+    };
     let link_target = if metadata.file_type().is_symlink() {
         Some(fs::read_link(path).map_err(|error| BoardError::io(path, error))?)
     } else {

@@ -9,6 +9,8 @@ public enum ToolState: Equatable, Sendable {
   /// Present but not this app's copy; it waits for Replace Tools.
   case differs
   case failed(String)
+  /// Neither Install nor Replace Tools can work, for the reason given: the app lacks a tool, or the folder is a link.
+  case blocked(String)
 }
 
 /// What Settings says about the installed pair and whether it waits for Replace Tools.

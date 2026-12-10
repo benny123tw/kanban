@@ -35,6 +35,8 @@ public final class SetupModel {
   private var requestingNotifications = false
   private var beforeNotifications: SetupStep = .agents
   private var hookResults: [HookAgent: AgentSetup] = [:]
+  /// A failed Replace Tools stays a Replace Tools retry, whatever the rows say.
+  private var replaceFailed = false
 
   public init(service: any SetupService, finish: @escaping @MainActor (SetupOutcome) -> Void) {
     self.service = service
@@ -87,6 +89,7 @@ public final class SetupModel {
 
   public var primaryEnabled: Bool {
     !isBusy && !finished && (step != .agents || !selected.isEmpty || !hasSelectableAgent)
+      && (step != .tools || !toolsBlocked)
   }
 
   public var skipTitle: String? {
@@ -119,9 +122,11 @@ public final class SetupModel {
       } else {
         installingTools = true
         defer { installingTools = false }
-        let statuses = await service.installTools(replace: toolsNeedReplace)
+        let replace = toolsNeedReplace
+        let statuses = await service.installTools(replace: replace)
         guard !finished else { return }
         tools = statuses
+        replaceFailed = replace && statuses.contains { if case .failed = $0.state { true } else { false } }
         pathCheck = .checking
         pathCheck = await service.checkPath()
       }
@@ -216,9 +221,13 @@ public final class SetupModel {
 
   private var toolsInstalled: Bool { missingToolNames.isEmpty }
 
+  private var toolsBlocked: Bool {
+    !tools.isEmpty && tools.allSatisfy { if case .blocked = $0.state { true } else { false } }
+  }
+
   /// A tool is present but not the app's copy, or only one is installed: both wait for Replace Tools.
   public var toolsNeedReplace: Bool {
-    tools.contains { $0.state == .differs }
+    replaceFailed || tools.contains { $0.state == .differs }
       || (tools.contains { $0.state == .installed } && !toolsInstalled)
   }
 

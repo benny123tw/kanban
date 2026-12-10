@@ -152,7 +152,7 @@ private func setupService(home: String) -> LiveSetupService {
 }
 
 private func assessment(_ state: ToolsState, record: ToolRecord? = nil) -> ToolsAssessment {
-  ToolsAssessment(state: state, files: [], record: record)
+  ToolsAssessment(state: state, files: [], record: record, recordMatches: record != nil)
 }
 
 private let build1 = BundleVersion(version: "0.1.0", build: 1001)
@@ -190,4 +190,12 @@ func pairsKanbanLeavesAloneOfferReplaceTools(_ state: ToolsState) {
 @Test(arguments: [ToolsState.current, .missing, .noSource, .linkedFolder])
 func pairsWithNothingToReplaceOfferNoReplaceTools(_ state: ToolsState) {
   #expect(!LiveSetupService.summary(assessment(state), launch: nil).needsReplace)
+}
+
+@Test func aRecordThatNamesOtherFilesIsNotShownAsTheInstall() {
+  let summary = LiveSetupService.summary(
+    ToolsAssessment(
+      state: .current, files: [], record: ToolRecord(installed: build1, updatedFrom: nil), recordMatches: false),
+    launch: nil)
+  #expect(summary.line.hasPrefix("Match this app, but Kanban has no record"))
 }

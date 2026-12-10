@@ -87,8 +87,8 @@ final class LiveSetupService: SetupService {
         return assessment.files.map { file in
           let state: ToolState =
             switch assessment.state {
-            case .noSource: .failed("Not in this build")
-            case .linkedFolder: .failed(Self.linkedFolderMessage)
+            case .noSource: .blocked("Not in this build")
+            case .linkedFolder: .blocked(Self.linkedFolderMessage)
             case .interrupted: .differs
             default: !file.present ? .notInstalled : file.matchesApp ? .installed : .differs
             }
@@ -122,7 +122,7 @@ final class LiveSetupService: SetupService {
     var line: String
     switch assessment.state {
     case .current:
-      if let record = assessment.record {
+      if let record = assessment.record, assessment.recordMatches {
         line = "\(Self.describe(record.installed)), installed by Kanban."
         if let from = record.updatedFrom {
           line = "\(Self.describe(record.installed)), updated automatically from \(Self.describe(from))."
@@ -152,7 +152,7 @@ final class LiveSetupService: SetupService {
     }
     switch launch {
     case .failure(let message): line += " At launch: \(message)"
-    case .updated(let update) where update.recovered == .abandoned:
+    case .updated(let update) where update.recovered == .abandoned && assessment.state != .current:
       line += " An interrupted replacement could not be finished."
     default: break
     }

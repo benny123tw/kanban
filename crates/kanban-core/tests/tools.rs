@@ -604,3 +604,52 @@ fn concurrent_installs_leave_one_recorded_pair() {
         .collect();
     assert!(leftovers.is_empty(), "{leftovers:?}");
 }
+
+#[cfg(unix)]
+#[test]
+fn an_unreadable_journal_keeps_its_copies_for_later() {
+    let setup = Setup::new();
+    setup.install(&bundle("0.1.0", 1));
+    setup.ship(b"kan 2", b"hook 2");
+    let newer = bundle("0.2.0", 1);
+    let mut rename = fail_second_rename();
+    let _ = tools::update_at_launch_with(&setup.app, &setup.home, Some(&newer), &mut rename);
+    let journal = setup.bin().join(RECOVERY_FILE);
+    fs::set_permissions(&journal, fs::Permissions::from_mode(0o000)).unwrap();
+
+    assert!(tools::update_at_launch(&setup.app, &setup.home, Some(&newer)).is_err());
+    assert!(setup.bin().join("kan.kanban-previous").exists());
+    assert!(setup.bin().join("kanban-hook.kanban-tmp").exists());
+
+    fs::set_permissions(&journal, fs::Permissions::from_mode(0o644)).unwrap();
+    assert_eq!(setup.launch(&newer).recovered, Some(Recovered::Finished));
+    assert_eq!(setup.state(&newer), ToolsState::Current);
+}
+
+#[test]
+fn replacing_the_same_pair_keeps_how_it_got_there() {
+    let setup = Setup::new();
+    setup.install(&bundle("0.1.0", 1));
+    setup.ship(b"kan 2", b"hook 2");
+    let newer = bundle("0.2.0", 1);
+    assert!(setup.launch(&newer).updated);
+
+    setup.install(&newer);
+    let record = tools::assess(&setup.app, &setup.home, Some(&newer))
+        .unwrap()
+        .record
+        .unwrap();
+    assert_eq!(record.updated_from, Some(bundle("0.1.0", 1)));
+}
+
+#[test]
+fn a_record_for_other_files_does_not_describe_the_pair() {
+    let setup = Setup::new();
+    setup.install(&bundle("0.1.0", 1));
+    setup.ship(b"kan 2", b"hook 2");
+    setup.hand_copy(b"kan 2", b"hook 2");
+
+    let assessment = tools::assess(&setup.app, &setup.home, Some(&bundle("0.2.0", 1))).unwrap();
+    assert_eq!(assessment.state, ToolsState::Current);
+    assert!(!assessment.record_matches);
+}

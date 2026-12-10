@@ -225,6 +225,8 @@ pub struct ToolsAssessment {
     pub state: ToolsState,
     pub files: Vec<ToolFile>,
     pub record: Option<ToolRecord>,
+    /// Both tools are the ones the record names.
+    pub record_matches: bool,
 }
 
 impl From<tools::ToolsAssessment> for ToolsAssessment {
@@ -245,6 +247,7 @@ impl From<tools::ToolsAssessment> for ToolsAssessment {
                 installed: record.bundle().into(),
                 updated_from: record.updated_from.map(Into::into),
             }),
+            record_matches: assessment.record_matches,
         }
     }
 }

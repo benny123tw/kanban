@@ -108,7 +108,7 @@ struct SetupToolsStep: View {
         Text(model.installingTools ? "Replacing…" : "Differs from the app")
           .font(Theme.Font.body)
           .foregroundStyle(Theme.needsYou)
-      case .failed(let message):
+      case .failed(let message), .blocked(let message):
         Text(message)
           .font(Theme.Font.body)
           .foregroundStyle(Theme.blockedText)

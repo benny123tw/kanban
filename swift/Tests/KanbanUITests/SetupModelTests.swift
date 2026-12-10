@@ -253,6 +253,28 @@ struct SetupModelTests {
     #expect(model.primaryTitle == "Continue")
   }
 
+  @Test func toolsThatCannotBeInstalledOfferNeitherAction() async {
+    let service = FakeSetupService()
+    service.tools = ["kan", "kanban-hook"].map { ToolStatus(name: $0, state: .blocked("Not in this build")) }
+    let model = SetupModel(service: service) { _ in }
+    await model.primary()
+
+    #expect(!model.primaryEnabled)
+    #expect(model.skipTitle == "Skip")
+  }
+
+  @Test func aFailedReplaceStaysAReplace() async {
+    let service = FakeSetupService()
+    service.tools = ["kan", "kanban-hook"].map { ToolStatus(name: $0, state: .differs) }
+    service.nextToolStatuses = ["kan", "kanban-hook"].map { ToolStatus(name: $0, state: .failed("disk full")) }
+    let model = SetupModel(service: service) { _ in }
+    await model.primary()
+    await model.primary()
+
+    #expect(model.primaryTitle == "Replace Tools")
+    #expect(service.replaceRequests == [true])
+  }
+
   @Test(arguments: [AgentAvailability.notFound, .invalid, .connected])
   func unavailableAgentsAreNeverSelectedOrInstalled(_ availability: AgentAvailability) async {
     let service = FakeSetupService()
