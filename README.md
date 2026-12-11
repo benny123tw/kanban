@@ -118,7 +118,7 @@ cp target/release/kanban-hook target/release/kan ~/.kanban/bin/
    mkdir ~/kanban-backup-v0.1.0 && cp -Rp ~/.kanban/bin ~/kanban-backup-v0.1.0/bin && cp -Rp ~/Library/"Application Support"/kanban ~/kanban-backup-v0.1.0/data && echo backed up
    ```
 
-3. Install the new DMG as in [Install](#install), replacing the app in Applications, and open it.
+3. Install the new DMG as in [Install](#install), replacing the app in Applications, and open it. macOS can ask again whether Kanban may access files in your Documents folder, even if you allowed an earlier version. Allow it: Kanban reads the branch of sessions running in folders under Documents, and the board shows their branch again once you do.
 4. When the tools in `~/.kanban/bin` differ from the new app's copies:
    - If both are still the pair Kanban last installed and the new app is newer (a higher version, or the same version with a higher build number), Kanban replaces them on its own. The Version row in **Settings › Health** then says they were updated automatically, and from which version.
    - Otherwise, such as for tools copied by hand, Health shows **Replace Tools**, which overwrites both with the app's copies.
