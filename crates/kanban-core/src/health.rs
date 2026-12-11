@@ -33,6 +33,9 @@ pub struct HealthOptions<'a> {
     /// A `PATH` value and who it belongs to, such as "this shell". The app's own environment is not
     /// the login shell's, so each caller reports the one it can see.
     pub path: Option<(&'a OsStr, &'a str)>,
+    /// What macOS asks about folder access for this check: "Kanban" in the app, the terminal for `kan doctor`.
+    /// Folder access is granted per app, so each caller can only report its own.
+    pub reader: &'a str,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize)]
@@ -146,6 +149,7 @@ pub fn report(options: &HealthOptions<'_>) -> HealthReport {
 
     let mut events_known = data_dir_state.is_some();
     let mut last_events = BTreeMap::<&'static str, u64>::new();
+    let mut session_folders = BTreeMap::<String, u64>::new();
     let mut bad_event_lines = 0;
     if data_dir_exists {
         for name in [paths::EVENTS_ROTATED_FILE, paths::EVENTS_FILE] {
@@ -155,6 +159,10 @@ pub fn report(options: &HealthOptions<'_>) -> HealthReport {
                     for event in &parsed.events {
                         let last = last_events.entry(event.agent().as_str()).or_default();
                         *last = (*last).max(event.ts_ms);
+                        if !event.cwd.is_empty() {
+                            let seen = session_folders.entry(event.cwd.clone()).or_default();
+                            *seen = (*seen).max(event.ts_ms);
+                        }
                     }
                     bad_event_lines += parsed.bad_lines;
                 }
@@ -219,6 +227,14 @@ pub fn report(options: &HealthOptions<'_>) -> HealthReport {
             health
         })
         .collect();
+
+    let home = std::env::var_os("HOME").map(PathBuf::from);
+    check_folder_access(
+        session_folders,
+        options.reader,
+        home.as_deref(),
+        &mut findings,
+    );
 
     let bin = options.hook_home.home.join(".kanban/bin");
     // The guide installs into an empty folder; anything else is Replace Tools, as in kanban-core's tools module.
@@ -568,6 +584,80 @@ fn has_execute_bit(meta: &fs::Metadata) -> bool {
 #[cfg(not(unix))]
 fn has_execute_bit(_meta: &fs::Metadata) -> bool {
     true
+}
+
+/// The newest session folders the check opens. The retained logs already bound how many there are.
+const FOLDERS_TO_CHECK: usize = 100;
+
+/// Git lookups run inside the process that asks, so a folder this process cannot open is one whose
+/// sessions never reach their branch. macOS reports a denied privacy grant as a permission error.
+fn check_folder_access(
+    folders: BTreeMap<String, u64>,
+    reader: &str,
+    home: Option<&Path>,
+    findings: &mut Vec<Finding>,
+) {
+    let mut newest: Vec<(String, u64)> = folders.into_iter().collect();
+    newest.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
+    let mut denied = BTreeMap::<PathBuf, Vec<String>>::new();
+    for (folder, _) in newest.into_iter().take(FOLDERS_TO_CHECK) {
+        if let Err(error) = fs::read_dir(&folder) {
+            if error.kind() == io::ErrorKind::PermissionDenied {
+                let root = protected_root(Path::new(&folder), home)
+                    .unwrap_or_else(|| PathBuf::from(&folder));
+                denied.entry(root).or_default().push(folder);
+            }
+        }
+    }
+    for (root, folders) in denied {
+        let protected = folders.len() > 1 || Path::new(&folders[0]) != root;
+        let message = if protected {
+            format!(
+                "{reader} cannot open {}, so sessions in {} there, such as {}, are not matched to \
+                 their Git branches. Allow {reader} to open it in System Settings › Privacy & \
+                 Security › Files & Folders, then quit and reopen {reader}.",
+                root.display(),
+                plural(folders.len(), "folder"),
+                folders[0]
+            )
+        } else {
+            format!(
+                "{reader} cannot open {}, so its sessions are not matched to their Git branch. \
+                 If it is in a protected folder, allow {reader} in System Settings › Privacy & \
+                 Security › Files & Folders; otherwise check the folder's permissions.",
+                root.display()
+            )
+        };
+        findings.push(warning("folder_access_denied", message));
+    }
+}
+
+/// The folder macOS asks about: Desktop, Documents, Downloads, iCloud Drive, or a volume.
+fn protected_root(folder: &Path, home: Option<&Path>) -> Option<PathBuf> {
+    if let Some(home) = home {
+        for name in [
+            "Desktop",
+            "Documents",
+            "Downloads",
+            "Library/Mobile Documents",
+        ] {
+            let root = home.join(name);
+            if folder.starts_with(&root) {
+                return Some(root);
+            }
+        }
+    }
+    let mut parts = folder.components();
+    let volume = (parts.next()?, parts.next()?, parts.next()?);
+    (volume.1.as_os_str() == "Volumes").then(|| Path::new("/Volumes").join(volume.2.as_os_str()))
+}
+
+fn plural(count: usize, noun: &str) -> String {
+    if count == 1 {
+        format!("1 {noun}")
+    } else {
+        format!("{count} {noun}s")
+    }
 }
 
 fn info(code: &'static str, message: String) -> Finding {

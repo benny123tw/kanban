@@ -66,6 +66,7 @@ impl Fixture {
             data_dir: &self.data,
             reference_tools: reference.then_some(self.app_tools.as_path()),
             path: path.map(|value| (value.as_os_str(), "this shell")),
+            reader: "Kanban",
         })
     }
 }
@@ -410,5 +411,107 @@ fn an_event_log_twice_the_rotation_size_is_a_problem() {
         finding.message.contains("holds 20 MB"),
         "{}",
         finding.message
+    );
+}
+
+fn event_in(folder: &Path, ts_ms: u64) -> String {
+    serde_json::json!({
+        "ts_ms": ts_ms, "agent": "codex", "session_id": format!("s{ts_ms}"),
+        "event": "SessionStart", "cwd": folder,
+    })
+    .to_string()
+}
+
+#[cfg(unix)]
+#[test]
+fn a_session_folder_that_cannot_be_opened_is_a_warning() {
+    let fixture = Fixture::new();
+    let open = fixture.home.home.join("open");
+    let closed = fixture.home.home.join("closed");
+    fs::create_dir_all(&open).unwrap();
+    fs::create_dir_all(&closed).unwrap();
+    let gone = fixture.home.home.join("gone");
+    let events = [event_in(&open, 1), event_in(&closed, 2), event_in(&gone, 3)].join("\n");
+    fixture.logs(&events, "");
+    fs::set_permissions(&closed, fs::Permissions::from_mode(0o000)).unwrap();
+
+    let report = fixture.report(false, None);
+    fs::set_permissions(&closed, fs::Permissions::from_mode(0o755)).unwrap();
+
+    let denied: Vec<_> = report
+        .findings
+        .iter()
+        .filter(|finding| finding.code == "folder_access_denied")
+        .collect();
+    assert_eq!(denied.len(), 1, "{:?}", report.findings);
+    assert_eq!(denied[0].level, Level::Warning);
+    assert!(
+        denied[0]
+            .message
+            .starts_with(&format!("Kanban cannot open {},", closed.display())),
+        "{}",
+        denied[0].message
+    );
+    assert!(denied[0].message.contains("Files & Folders"));
+}
+
+#[test]
+fn a_denied_folder_is_named_by_the_folder_macos_protects() {
+    let home = Path::new("/Users/someone");
+    assert_eq!(
+        protected_root(
+            Path::new("/Users/someone/Documents/Projects/app"),
+            Some(home)
+        ),
+        Some(PathBuf::from("/Users/someone/Documents"))
+    );
+    assert_eq!(
+        protected_root(
+            Path::new("/Users/someone/Library/Mobile Documents/com~apple~CloudDocs/x"),
+            Some(home)
+        ),
+        Some(PathBuf::from("/Users/someone/Library/Mobile Documents"))
+    );
+    assert_eq!(
+        protected_root(Path::new("/Volumes/Work/repo"), Some(home)),
+        Some(PathBuf::from("/Volumes/Work"))
+    );
+    assert_eq!(
+        protected_root(Path::new("/Users/someone/code/app"), Some(home)),
+        None
+    );
+    assert_eq!(protected_root(Path::new("/Volumes"), Some(home)), None);
+}
+
+#[cfg(unix)]
+#[test]
+fn denied_folders_under_one_protected_folder_are_one_warning() {
+    let root = tempfile::tempdir().unwrap();
+    let documents = root.path().join("Documents");
+    let folders: Vec<PathBuf> = ["a", "b"].iter().map(|name| documents.join(name)).collect();
+    for folder in &folders {
+        fs::create_dir_all(folder).unwrap();
+        fs::set_permissions(folder, fs::Permissions::from_mode(0o000)).unwrap();
+    }
+    let seen = BTreeMap::from([
+        (folders[0].display().to_string(), 1),
+        (folders[1].display().to_string(), 2),
+    ]);
+    let mut findings = Vec::new();
+    check_folder_access(seen, "Kanban", Some(root.path()), &mut findings);
+    for folder in &folders {
+        fs::set_permissions(folder, fs::Permissions::from_mode(0o755)).unwrap();
+    }
+
+    assert_eq!(findings.len(), 1, "{findings:?}");
+    let message = &findings[0].message;
+    assert!(
+        message.starts_with(&format!("Kanban cannot open {},", documents.display())),
+        "{message}"
+    );
+    assert!(message.contains("2 folders there, such as"), "{message}");
+    assert!(
+        message.contains(&folders[1].display().to_string()),
+        "the newest folder is named: {message}"
     );
 }

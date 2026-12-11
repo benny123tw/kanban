@@ -157,6 +157,7 @@ fn cmd_doctor(app: Option<PathBuf>, json: bool) -> Result<ExitCode, BoardError> 
         data_dir: board.dir(),
         reference_tools: reference.as_deref(),
         path: Some((&path, "this shell")),
+        reader: "your terminal",
     });
     let ok = report.warnings() == 0;
     if json {

@@ -85,6 +85,7 @@ pub fn health_report(
         path: path
             .as_deref()
             .map(|value| (OsStr::new(value), path_source.as_str())),
+        reader: "Kanban",
     });
     Ok(report.into())
 }
