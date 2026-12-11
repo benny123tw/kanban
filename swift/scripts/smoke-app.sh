@@ -54,9 +54,19 @@ expect_value "$info" CFBundleIdentifier "$identifier"
 expect_value "$info" CFBundleName "$bundle_name"
 expect_value "$info" LSMinimumSystemVersion 26.0
 expect_value "$info" LSUIElement true
+expect_value "$info" CFBundleIconFile AppIcon
 
 temp=$(mktemp -d "${TMPDIR:-/tmp}/kanban-smoke.XXXXXXXX")
 trap 'rm -rf "$temp"' EXIT
+iconutil -c iconset "$app/Contents/Resources/AppIcon.icns" -o "$temp/AppIcon.iconset"
+for size in 16 32 128 256 512; do
+    for name in "icon_${size}x${size}.png" "icon_${size}x${size}@2x.png"; do
+        if [[ ! -f "$temp/AppIcon.iconset/$name" ]]; then
+            printf 'AppIcon.icns has no %s\n' "$name" >&2
+            exit 1
+        fi
+    done
+done
 logs="$temp/fixture logs"
 report="$temp/snapshot.json"
 cp -R Tests/KanbanBindingsTests/Fixtures "$logs"

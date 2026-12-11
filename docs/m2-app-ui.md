@@ -123,6 +123,12 @@ Use a 4 pt grid. Inner radius equals outer radius minus padding, with a 4 pt min
 
 Buttons that have a shortcut show it as a keycap after the label.
 
+### 2.6 App icon
+
+The icon is the sidebar's board mark on a graphite tile: three bars stepping down, the tallest lit in `needsYou` orange with a soft glow and the other two in white. It follows the macOS tile grid (an 824 px rounded square on a 1024 px canvas). One bold shape on a dark tile reads at Dock size and still matches the app; board layouts with many cards blurred at 32 px and below. Kanban Dev uses the same icon with the tallest bar in `working` blue, so the two copies differ in the Dock.
+
+`swift/Resources/AppIcon.svg` and `AppIcon-Dev.svg` are the sources. The PNG beside each is its 1024 px rendering, and `bundle-app.sh` builds `AppIcon.icns` from the PNG with `sips` and `iconutil`, so a build needs no SVG renderer. After changing an SVG, render it again at 1024 × 1024 with a transparent background, for example with headless Chrome: `--headless --default-background-color=00000000 --window-size=1024,1024 --screenshot=AppIcon.png AppIcon.svg`.
+
 ## 3. Data mapping
 
 All values come from one `BoardSnapshot`. Projections are pure functions of the snapshot, so they can be unit-tested without the UI. Times are relative to `snapshot.now_ms`.
