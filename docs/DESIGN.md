@@ -693,7 +693,8 @@ Build and sign the arm64 app on macOS 26.
 ```sh
 make -C swift app      # Kanban Dev
 make -C swift release  # Kanban
-make -C swift smoke    # both
+make -C swift dmg      # Kanban-<version>.dmg
+make -C swift smoke    # both, and the app inside the DMG
 ```
 
 The debug Rust dylib supplies metadata for Swift binding generation. The build pairs the generated header and Clang module map with the selected debug or release static archive. SwiftPM links that XCFramework into `KanbanBindings`. Both bundles come from the same build:

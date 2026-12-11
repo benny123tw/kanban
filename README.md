@@ -47,8 +47,9 @@ There are two app bundles, both ad-hoc signed:
 
 - `make -C swift app` builds **Kanban Dev** (`swift/.build/Kanban Dev.app`, bundle ID `io.github.benny123tw.kanban.dev`) for development. It keeps its board, tools, and hooks in `~/Library/Application Support/kanban-dev`. It ignores `KANBAN_HOME` and `KANBAN_SETUP_HOME` and refuses a `--data-dir` inside the real data directory. Setup fails rather than write through a link that leads outside that folder. It never posts notifications, so it can run next to the installed app.
 - `make -C swift release` builds **Kanban** (`swift/.build/Kanban.app`) with the permanent bundle ID. It uses the real data directory, tools, and hooks.
+- `make -C swift dmg` builds Kanban and packages it, without signing it again, as `swift/.build/Kanban-<version>.dmg` with a link to `/Applications`.
 
-The app takes its version from `version` in the workspace `Cargo.toml`, the same one `kan version` prints, and its build number from `KANBAN_BUILD_NUMBER` (default `0`). The smoke check builds both, verifies each bundle and the version, and reads test logs through the `--snapshot` command.
+The app takes its version from `version` in the workspace `Cargo.toml`, the same one `kan version` prints, and its build number from `KANBAN_BUILD_NUMBER` (default `0`). The smoke check builds both and the DMG, verifies each bundle and the version, and reads test logs through the `--snapshot` command. It also mounts the DMG and runs the same checks on the app inside it.
 
 `make -C swift run` opens Kanban Dev. Quit any running Kanban Dev before launching it with the sample logs.
 
