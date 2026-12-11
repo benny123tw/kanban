@@ -284,13 +284,15 @@ mod tests {
         fs::create_dir(&archive).unwrap();
         let done = Arc::new(AtomicBool::new(false));
         let generations = Arc::new(AtomicUsize::new(0));
+        let rotations = Arc::new(AtomicUsize::new(0));
 
         let rotator = {
-            let (root, archive, done, generations) = (
+            let (root, archive, done, generations, rotations) = (
                 root.clone(),
                 archive.clone(),
                 done.clone(),
                 generations.clone(),
+                rotations.clone(),
             );
             std::thread::spawn(move || {
                 while !done.load(Ordering::Relaxed) {
@@ -298,6 +300,9 @@ mod tests {
                     let link = archive.join(generation.to_string());
                     let linked = fs::hard_link(root.join(EVENTS_ROTATED_FILE), &link).is_ok();
                     let rotation = rotate_with(&root, 4_000, Duration::ZERO).unwrap();
+                    if matches!(rotation, Rotation::Rotated { .. }) {
+                        rotations.fetch_add(1, Ordering::Relaxed);
+                    }
                     if rotation == (Rotation::Rotated { dropped: true }) {
                         generations.store(generation + 1, Ordering::Relaxed);
                     } else if linked {
@@ -311,11 +316,12 @@ mod tests {
         // exercised however fast the machine writes or however long the rotator is descheduled.
         let writers: Vec<_> = (0..WRITERS)
             .map(|writer| {
-                let (root, generations) = (root.clone(), generations.clone());
+                let (root, generations, rotations) =
+                    (root.clone(), generations.clone(), rotations.clone());
                 std::thread::spawn(move || {
                     let mut seq = 0;
                     loop {
-                        let before = generations.load(Ordering::Relaxed);
+                        let before = rotations.load(Ordering::Relaxed);
                         for _ in 0..BATCH {
                             let mut file = open_append(&root.join(EVENTS_FILE)).unwrap();
                             file.write_all(line(writer, seq).as_bytes()).unwrap();
@@ -327,7 +333,7 @@ mod tests {
                             return seq;
                         }
                         let deadline = Instant::now() + Duration::from_secs(30);
-                        while generations.load(Ordering::Relaxed) == before {
+                        while rotations.load(Ordering::Relaxed) == before {
                             assert!(Instant::now() < deadline, "the rotator made no progress");
                             std::thread::sleep(Duration::from_millis(1));
                         }
@@ -335,9 +341,10 @@ mod tests {
                 })
             })
             .collect();
-        let written: Vec<usize> = writers.into_iter().map(|w| w.join().unwrap()).collect();
+        let results: Vec<_> = writers.into_iter().map(|w| w.join()).collect();
         done.store(true, Ordering::Relaxed);
         rotator.join().unwrap();
+        let written: Vec<usize> = results.into_iter().map(|r| r.unwrap()).collect();
         let generations = generations.load(Ordering::Relaxed);
         assert!(
             generations >= MIN_GENERATIONS,
