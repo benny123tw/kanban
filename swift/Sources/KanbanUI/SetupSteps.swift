@@ -70,6 +70,15 @@ struct SetupToolsStep: View {
           toolRow(tool)
         }
       }
+      if model.toolsNeedReplace {
+        Text(
+          "Kanban did not install these copies, or they changed since, so it leaves them alone. Replace Tools overwrites both with this app’s copies. Nothing else changes."
+        )
+        .font(Theme.Font.body)
+        .foregroundStyle(Theme.inkSecondary)
+        .lineSpacing(3)
+        .fixedSize(horizontal: false, vertical: true)
+      }
       pathSection
     }
   }
@@ -95,7 +104,11 @@ struct SetupToolsStep: View {
         Text(model.installingTools ? "Installing…" : "Not installed")
           .font(Theme.Font.body)
           .foregroundStyle(Theme.inkTertiary)
-      case .failed(let message):
+      case .differs:
+        Text(model.installingTools ? "Replacing…" : "Differs from the app")
+          .font(Theme.Font.body)
+          .foregroundStyle(Theme.needsYou)
+      case .failed(let message), .blocked(let message):
         Text(message)
           .font(Theme.Font.body)
           .foregroundStyle(Theme.blockedText)

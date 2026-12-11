@@ -81,7 +81,7 @@ func invalidSetupHomeDisablesToolAndHookOperations(_ home: String) async {
   let message = "KANBAN_SETUP_HOME must be an absolute path"
 
   #expect(await service.toolStatus().map(\.state) == [.notInstalled, .notInstalled])
-  #expect(await service.installTools().map(\.state) == [.failed(message), .failed(message)])
+  #expect(await service.installTools(replace: true).map(\.state) == [.failed(message), .failed(message)])
   #expect(await service.checkPath() == .failed)
 
   let status = await service.agentStatus()
@@ -149,4 +149,53 @@ private func setupService(home: String) -> LiveSetupService {
   #expect(shown.agents[0].configPath == "~/.claude/settings.json")
   #expect(shown.tools[0].path == "~/.kanban/bin/kan")
   #expect(shown.path?.kan == "/Users/me2/bin/kan")
+}
+
+private func assessment(_ state: ToolsState, record: ToolRecord? = nil) -> ToolsAssessment {
+  ToolsAssessment(state: state, files: [], record: record, recordMatches: record != nil)
+}
+
+private let build1 = BundleVersion(version: "0.1.0", build: 1001)
+private let build2 = BundleVersion(version: "0.1.0", build: 2001)
+
+@Test func settingsSaysWhatTheLaunchUpdateChanged() {
+  let summary = LiveSetupService.summary(
+    assessment(.current, record: ToolRecord(installed: build2, updatedFrom: build1)), launch: nil)
+  #expect(summary.line == "Kanban 0.1.0 (build 2001), updated automatically from Kanban 0.1.0 (build 1001).")
+  #expect(!summary.needsReplace)
+}
+
+@Test(arguments: [ToolsState.notRecorded, .changed, .notAFile, .notNewer, .upgradable, .interrupted])
+func pairsKanbanLeavesAloneOfferReplaceTools(_ state: ToolsState) {
+  let summary = LiveSetupService.summary(
+    assessment(state, record: ToolRecord(installed: build1, updatedFrom: nil)), launch: nil)
+  #expect(summary.needsReplace)
+}
+
+@Test func aFailedLaunchUpdateIsReported() {
+  let summary = LiveSetupService.summary(
+    assessment(.upgradable, record: ToolRecord(installed: build1, updatedFrom: nil)),
+    launch: .failure("I/O error"))
+  #expect(summary.line.hasSuffix("At launch: I/O error"))
+}
+
+@Test func theBundleVersionNeedsAWholeBuildNumber() {
+  #expect(
+    LiveSetupService.bundleVersion(["CFBundleShortVersionString": "0.1.0", "CFBundleVersion": "2001"])
+      == build2)
+  #expect(LiveSetupService.bundleVersion(["CFBundleShortVersionString": "0.1.0", "CFBundleVersion": "2.1"]) == nil)
+  #expect(LiveSetupService.bundleVersion([:]) == nil)
+}
+
+@Test(arguments: [ToolsState.current, .missing, .noSource, .linkedFolder])
+func pairsWithNothingToReplaceOfferNoReplaceTools(_ state: ToolsState) {
+  #expect(!LiveSetupService.summary(assessment(state), launch: nil).needsReplace)
+}
+
+@Test func aRecordThatNamesOtherFilesIsNotShownAsTheInstall() {
+  let summary = LiveSetupService.summary(
+    ToolsAssessment(
+      state: .current, files: [], record: ToolRecord(installed: build1, updatedFrom: nil), recordMatches: false),
+    launch: nil)
+  #expect(summary.line.hasPrefix("Match this app, but Kanban has no record"))
 }

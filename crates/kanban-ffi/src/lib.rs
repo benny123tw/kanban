@@ -21,8 +21,10 @@ pub use health::{
 };
 pub use observer::{BoardIssue, BoardNotification, BoardObserver, NotificationKind, ObserverError};
 pub use setup::{
-    hook_status, install_hooks, install_tools, AgentHookStatus, AgentInstallResult, HookAgent,
-    HookState, ToolInstallResult, ToolInstallState,
+    assess_tools, hook_status, install_hooks, install_tools, update_tools_at_launch,
+    AgentHookStatus, AgentInstallResult, BundleVersion, HookAgent, HookState, ToolFile,
+    ToolInstallResult, ToolInstallState, ToolRecord, ToolsAssessment, ToolsLaunchUpdate,
+    ToolsRecovery, ToolsState,
 };
 pub use snapshot::{
     Assignment, BoardSnapshot, SessionState, SessionView, TaskBinding, TaskNote, TaskOpKind,

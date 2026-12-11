@@ -12,9 +12,10 @@ public final class SettingsModel {
 
   public private(set) var health: Health = .checking
   public private(set) var notifications: NotificationAuthorization?
+  public private(set) var tools: ToolsSummary?
   public private(set) var checking = false
-  public private(set) var reinstalling = false
-  public private(set) var reinstallErrors: [String] = []
+  public private(set) var replacing = false
+  public private(set) var replaceErrors: [String] = []
   public private(set) var requestingNotifications = false
   public let dataDirectory: String
 
@@ -34,8 +35,8 @@ public final class SettingsModel {
   public var warnings: [HealthFinding] { findings(.warning) }
   public var notes: [HealthFinding] { findings(.info) }
 
-  public var offersReinstall: Bool {
-    report?.tools.contains { !$0.present || !$0.executable || $0.matchesApp == false } == true
+  public var offersReplace: Bool {
+    tools?.needsReplace == true
   }
 
   /// Reads the report and the notification setting; it never asks for notification permission.
@@ -46,8 +47,10 @@ public final class SettingsModel {
     checking = true
     async let health = service.healthReport(dataDirectory: dataDirectory)
     async let notifications = service.notificationAuthorization()
-    let (check, authorization) = await (health, notifications)
+    async let tools = service.toolsSummary()
+    let (check, authorization, summary) = await (health, notifications, tools)
     guard current == generation else { return }
+    self.tools = summary
     switch check {
     case .report(let report): self.health = .ready(report)
     case .failed(let message): self.health = .failed(message)
@@ -57,15 +60,15 @@ public final class SettingsModel {
     checking = false
   }
 
-  public func reinstallTools() async {
-    guard !reinstalling else { return }
-    reinstalling = true
-    reinstallErrors = []
-    let results = await service.installTools()
-    reinstallErrors = results.compactMap { tool in
+  public func replaceTools() async {
+    guard !replacing else { return }
+    replacing = true
+    replaceErrors = []
+    let results = await service.installTools(replace: true)
+    replaceErrors = results.compactMap { tool in
       if case .failed(let message) = tool.state { "\(tool.name): \(message)" } else { nil }
     }
-    reinstalling = false
+    replacing = false
     await refresh()
   }
 

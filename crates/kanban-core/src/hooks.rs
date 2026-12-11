@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 #[cfg(unix)]
-use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
+use std::os::unix::fs::OpenOptionsExt;
 
 use serde::Serialize;
 use serde_json::{json, Map, Value};
@@ -558,7 +558,7 @@ fn write_config(
     Ok(())
 }
 
-fn sidecar(path: &Path, suffix: &str) -> PathBuf {
+pub(crate) fn sidecar(path: &Path, suffix: &str) -> PathBuf {
     let mut name = OsString::from(path.file_name().unwrap());
     name.push(suffix);
     path.with_file_name(name)
@@ -665,71 +665,3 @@ impl Drop for StagedFile {
         }
     }
 }
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "snake_case")]
-pub enum ToolInstallState {
-    Installed,
-    Same,
-    MissingSource,
-}
-
-#[derive(Debug, Serialize)]
-pub struct ToolInstallResult {
-    pub file_path: PathBuf,
-    pub state: Option<ToolInstallState>,
-    pub error: Option<String>,
-}
-
-pub const TOOL_NAMES: [&str; 2] = ["kan", "kanban-hook"];
-
-pub fn install_tools(source_dir: &Path, home: &Path) -> Vec<ToolInstallResult> {
-    let bin = home.join(".kanban/bin");
-    TOOL_NAMES
-        .into_iter()
-        .map(|name| {
-            let file_path = bin.join(name);
-            let result = install_tool(&source_dir.join(name), &file_path);
-            let (state, error) = match result {
-                Ok(state) => (Some(state), None),
-                Err(error) => (None, Some(error.to_string())),
-            };
-            ToolInstallResult {
-                file_path,
-                state,
-                error,
-            }
-        })
-        .collect()
-}
-
-fn install_tool(source: &Path, destination: &Path) -> Result<ToolInstallState, BoardError> {
-    let Some(source) = read_file(source)? else {
-        return Ok(ToolInstallState::MissingSource);
-    };
-    if read_file(destination)?.is_some_and(|existing| {
-        #[cfg(unix)]
-        if existing.permissions.mode() & 0o7777 != TOOL_MODE {
-            return false;
-        }
-        existing.bytes == source.bytes
-    }) {
-        return Ok(ToolInstallState::Same);
-    }
-    let bin = destination.parent().unwrap();
-    fs::create_dir_all(bin).map_err(|error| BoardError::io(bin, error))?;
-    #[cfg(unix)]
-    let permissions = Some(Permissions::from_mode(TOOL_MODE));
-    #[cfg(not(unix))]
-    let permissions = None;
-    StagedFile::write(
-        sidecar(destination, ".kanban-tmp"),
-        &source.bytes,
-        permissions,
-    )?
-    .rename(destination)?;
-    Ok(ToolInstallState::Installed)
-}
-
-#[cfg(unix)]
-const TOOL_MODE: u32 = 0o755;

@@ -12,11 +12,13 @@ use std::path::{Path, PathBuf};
 
 use serde::Serialize;
 
-use crate::hooks::{self, Agent, HookHome, HookState, TOOL_NAMES};
+use crate::hooks::{self, Agent, HookHome, HookState};
 use crate::rotate::ROTATE_BYTES;
+use crate::tools::TOOL_NAMES;
 use crate::{paths, reader, TaskStore};
 
-const REINSTALL: &str = "Reinstall the tools from Kanban › Set Up Agents…";
+const REINSTALL: &str = "Choose Replace Tools in Kanban’s Settings to replace them.";
+const INSTALL: &str = "Install the tools from Kanban › Set Up Agents…";
 const LOG_FILES: [&str; 3] = [
     paths::EVENTS_FILE,
     paths::EVENTS_ROTATED_FILE,
@@ -219,9 +221,22 @@ pub fn report(options: &HealthOptions<'_>) -> HealthReport {
         .collect();
 
     let bin = options.hook_home.home.join(".kanban/bin");
+    // The guide installs into an empty folder; anything else is Replace Tools, as in kanban-core's tools module.
+    let empty_bin = TOOL_NAMES
+        .iter()
+        .all(|name| fs::symlink_metadata(bin.join(name)).is_err());
+    let missing_action = if empty_bin { INSTALL } else { REINSTALL };
     let tools = TOOL_NAMES
         .into_iter()
-        .map(|name| check_tool(name, &bin, options.reference_tools, &mut findings))
+        .map(|name| {
+            check_tool(
+                name,
+                &bin,
+                options.reference_tools,
+                missing_action,
+                &mut findings,
+            )
+        })
         .collect();
     if options.reference_tools.is_none() {
         findings.push(info(
@@ -360,6 +375,7 @@ fn check_tool(
     name: &'static str,
     bin: &Path,
     reference: Option<&Path>,
+    missing_action: &str,
     findings: &mut Vec<Finding>,
 ) -> ToolHealth {
     let path = bin.join(name);
@@ -376,7 +392,7 @@ fn check_tool(
         Err(error) if error.kind() == io::ErrorKind::NotFound => {
             findings.push(warning(
                 "tool_missing",
-                format!("{shown} is missing. {REINSTALL}"),
+                format!("{shown} is missing. {missing_action}"),
             ));
             return tool;
         }

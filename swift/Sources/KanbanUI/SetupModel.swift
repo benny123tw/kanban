@@ -35,6 +35,8 @@ public final class SetupModel {
   private var requestingNotifications = false
   private var beforeNotifications: SetupStep = .agents
   private var hookResults: [HookAgent: AgentSetup] = [:]
+  /// A failed Replace Tools stays a Replace Tools retry, whatever the rows say.
+  private var replaceFailed = false
 
   public init(service: any SetupService, finish: @escaping @MainActor (SetupOutcome) -> Void) {
     self.service = service
@@ -73,7 +75,7 @@ public final class SetupModel {
   public var primaryTitle: String {
     switch step {
     case .welcome: return "Get Started"
-    case .tools: return toolsInstalled ? "Continue" : "Install"
+    case .tools: return toolsInstalled ? "Continue" : toolsNeedReplace ? "Replace Tools" : "Install"
     case .agents: return "Continue"
     case .review:
       guard let installResults else { return "Install Hooks" }
@@ -87,6 +89,7 @@ public final class SetupModel {
 
   public var primaryEnabled: Bool {
     !isBusy && !finished && (step != .agents || !selected.isEmpty || !hasSelectableAgent)
+      && (step != .tools || !toolsBlocked)
   }
 
   public var skipTitle: String? {
@@ -119,9 +122,11 @@ public final class SetupModel {
       } else {
         installingTools = true
         defer { installingTools = false }
-        let statuses = await service.installTools()
+        let replace = toolsNeedReplace
+        let statuses = await service.installTools(replace: replace)
         guard !finished else { return }
         tools = statuses
+        replaceFailed = replace && statuses.contains { if case .failed = $0.state { true } else { false } }
         pathCheck = .checking
         pathCheck = await service.checkPath()
       }
@@ -216,6 +221,16 @@ public final class SetupModel {
 
   private var toolsInstalled: Bool { missingToolNames.isEmpty }
 
+  private var toolsBlocked: Bool {
+    !tools.isEmpty && tools.allSatisfy { if case .blocked = $0.state { true } else { false } }
+  }
+
+  /// A tool is present but not the app's copy, or only one is installed: both wait for Replace Tools.
+  public var toolsNeedReplace: Bool {
+    replaceFailed || tools.contains { $0.state == .differs }
+      || (tools.contains { $0.state == .installed } && !toolsInstalled)
+  }
+
   private var missingToolNames: [String] {
     Self.toolNames.filter { name in
       !tools.contains { $0.name == name && $0.state == .installed }
@@ -226,6 +241,9 @@ public final class SetupModel {
     let label = "Command-line tools"
     let missing = missingToolNames
     if missing.isEmpty { return SummaryRow(label: label, note: "~/.kanban/bin", mark: .ok) }
+    if tools.contains(where: { $0.state == .differs }) {
+      return SummaryRow(label: label, note: "Not replaced", mark: .todo)
+    }
     if missing.count == Self.toolNames.count {
       return SummaryRow(label: label, note: "Skipped", mark: .skipped)
     }
