@@ -40,8 +40,10 @@ elif ((count == 1)); then
         echo "::error::The $TAG draft holds build $held, newer than this run's $BUILD_NUMBER."
         exit 1
     fi
-    kept=$(grep -vE '^<!-- kanban-release build=' "$temp/notes.md" || true)
-    if [[ -n "${kept//[[:space:]]/}" ]]; then
+    kept=$(awk '/^<!-- kanban-release build=/ { next }
+        /^[[:space:]]*$/ { blank = blank $0 "\n"; next }
+        { printf "%s%s\n", blank, $0; blank = "" }' "$temp/notes.md")
+    if [[ -n "$kept" ]]; then
         printf '%s\n\n%s\n' "$kept" "$marker" > "$temp/notes.new"
     else
         printf '%s\n' "$marker" > "$temp/notes.new"

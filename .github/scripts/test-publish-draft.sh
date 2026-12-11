@@ -110,6 +110,15 @@ for retry in 1 2; do
         notes_after_retry=$(sed 's/\\/\\\\/g' "$temp/notes" | awk '{printf "%s\\n", $0}')
     fi
 done
+if run "blank lines with spaces before the marker" 0 abc123 'draft\t1' \
+    'Notes  \n\n  More\n \t\n\r\n<!-- kanban-release build=4001 commit=abc123 -->\n\n'; then
+    printf 'Notes  \n\n  More\n\n<!-- kanban-release build=5001 commit=abc123 -->\n' > "$temp/want"
+    if ! cmp -s "$temp/notes" "$temp/want"; then
+        echo "FAIL blank lines with spaces before the marker: notes changed shape"
+        od -c "$temp/notes" | sed 's/^/    /'
+        failures=$((failures + 1))
+    fi
+fi
 if run "newer draft" 1 abc123 'draft\t1' "$(draft 6001)"; then
     expect "newer draft" out 'holds build 6001'
     refute "newer draft" log '^release '
