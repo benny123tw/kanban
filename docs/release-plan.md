@@ -110,7 +110,8 @@ Claude ran the release check on Benny's Mac (macOS 26.5.1) on 2026-12-12, with B
 | 9. Roll back to rc.2 | Passed: Claude quit Kanban, mounted the rc.2 DMG from `gh release download`, which has no quarantine, copied the app over the installed one with `ditto` rather than Finder, and ran the README's tools restore, which printed `restored`. rc.2 opened without a Documents prompt and showed the board, Health with no problems, the branch `main`, and fresh Claude events |
 | 9. Restore the data on rollback | Not run: rc.4 adds no task operation, so the README's condition was not met |
 | 9. Upgrade again | Passed: rc.4 was installed the same way, and the Documents prompt came back. After Benny allowed it, the board showed the branch `main` |
-| Tag `v0.1.0` and install it | Not run: waits for this record and the README note to merge |
+| Tag `v0.1.0` and install it | Passed: `v0.1.0` was tagged on `ccc9fcd` and published as the latest release (build 5001). After the README backup, Claude installed its DMG from `gh release download` over rc.4 with `ditto`. The app opened with the board, Benny allowed the Documents prompt again, and the board showed the branch `main`. `kan doctor` found no problems |
+| Tools replaced by `v0.1.0` | Not run: its helpers are byte for byte the same as rc.2's and rc.4's, so the record stayed at build 2001 |
 
 Notes:
 - Each browser-downloaded build needed **Open Anyway**, as in PR 8.
