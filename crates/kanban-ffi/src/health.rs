@@ -62,7 +62,9 @@ pub struct HealthReport {
 }
 
 /// The report `kan doctor` prints. `path` is one `PATH` value and `path_source` names whose it is.
+/// `app_name` is the app macOS lists under Files & Folders.
 #[uniffi::export]
+#[allow(clippy::too_many_arguments, reason = "UniFFI exports plain arguments to Swift")]
 pub fn health_report(
     home: String,
     claude_config_dir: Option<String>,
@@ -71,6 +73,7 @@ pub fn health_report(
     app_tools: Option<String>,
     path: Option<String>,
     path_source: String,
+    app_name: String,
 ) -> Result<HealthReport, BoardError> {
     let hook_home = hook_home(&home, claude_config_dir.as_deref(), codex_home.as_deref())?;
     let data_dir = absolute_path(&data_dir, "data directory")?;
@@ -85,7 +88,7 @@ pub fn health_report(
         path: path
             .as_deref()
             .map(|value| (OsStr::new(value), path_source.as_str())),
-        reader: "Kanban",
+        reader: &app_name,
     });
     Ok(report.into())
 }

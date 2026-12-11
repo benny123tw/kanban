@@ -446,72 +446,100 @@ fn a_session_folder_that_cannot_be_opened_is_a_warning() {
     assert_eq!(denied.len(), 1, "{:?}", report.findings);
     assert_eq!(denied[0].level, Level::Warning);
     assert!(
-        denied[0]
-            .message
-            .starts_with(&format!("Kanban cannot open {},", closed.display())),
+        denied[0].message.starts_with(&format!(
+            "Kanban does not have permission to open {},",
+            closed.display()
+        )),
         "{}",
         denied[0].message
     );
-    assert!(denied[0].message.contains("Files & Folders"));
+    assert!(denied[0].message.contains("Check the permissions"));
 }
 
 #[test]
 fn a_denied_folder_is_named_by_the_folder_macos_protects() {
-    let home = Path::new("/Users/someone");
+    let root = tempfile::tempdir().unwrap();
+    let home = resolve_reachable(root.path());
     assert_eq!(
-        protected_root(
-            Path::new("/Users/someone/Documents/Projects/app"),
-            Some(home)
-        ),
-        Some(PathBuf::from("/Users/someone/Documents"))
+        protected_root(&home.join("Documents/Projects/app"), Some(&home)),
+        Some(home.join("Documents"))
     );
     assert_eq!(
         protected_root(
-            Path::new("/Users/someone/Library/Mobile Documents/com~apple~CloudDocs/x"),
-            Some(home)
+            &home.join("Library/Mobile Documents/com~apple~CloudDocs/x"),
+            Some(&home)
         ),
-        Some(PathBuf::from("/Users/someone/Library/Mobile Documents"))
+        Some(home.join("Library/Mobile Documents"))
     );
-    assert_eq!(
-        protected_root(Path::new("/Volumes/Work/repo"), Some(home)),
-        Some(PathBuf::from("/Volumes/Work"))
-    );
-    assert_eq!(
-        protected_root(Path::new("/Users/someone/code/app"), Some(home)),
-        None
-    );
-    assert_eq!(protected_root(Path::new("/Volumes"), Some(home)), None);
+    assert_eq!(protected_root(&home.join("code/app"), Some(&home)), None);
+    assert!(on_volume(Path::new("/Volumes/Work/repo")));
+    assert!(!on_volume(&home.join("code")));
 }
 
 #[cfg(unix)]
 #[test]
-fn denied_folders_under_one_protected_folder_are_one_warning() {
+fn a_link_into_a_protected_folder_is_named_by_that_folder() {
     let root = tempfile::tempdir().unwrap();
-    let documents = root.path().join("Documents");
-    let folders: Vec<PathBuf> = ["a", "b"].iter().map(|name| documents.join(name)).collect();
-    for folder in &folders {
-        fs::create_dir_all(folder).unwrap();
-        fs::set_permissions(folder, fs::Permissions::from_mode(0o000)).unwrap();
-    }
-    let seen = BTreeMap::from([
-        (folders[0].display().to_string(), 1),
-        (folders[1].display().to_string(), 2),
-    ]);
+    let home = resolve_reachable(root.path());
+    fs::create_dir_all(home.join("Documents/project")).unwrap();
+    std::os::unix::fs::symlink(home.join("Documents"), home.join("src")).unwrap();
+    assert_eq!(
+        protected_root(
+            &resolve_reachable(&home.join("src/project/missing")),
+            Some(&home)
+        ),
+        Some(home.join("Documents"))
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn a_worktree_whose_git_metadata_cannot_be_opened_is_reported() {
+    let root = tempfile::tempdir().unwrap();
+    let metadata = root.path().join("repo/.git/worktrees/wt");
+    let worktree = root.path().join("wt");
+    fs::create_dir_all(&metadata).unwrap();
+    fs::create_dir_all(worktree.join("sub")).unwrap();
+    fs::write(
+        worktree.join(".git"),
+        format!("gitdir: {}\n", metadata.display()),
+    )
+    .unwrap();
+    fs::set_permissions(&metadata, fs::Permissions::from_mode(0o000)).unwrap();
+    let found = denied(&worktree.join("sub"));
+    fs::set_permissions(&metadata, fs::Permissions::from_mode(0o755)).unwrap();
+
+    let (failed, error) = found.expect("the metadata folder is denied");
+    assert_eq!(failed, metadata);
+    assert_eq!(error.kind(), io::ErrorKind::PermissionDenied);
+}
+
+#[cfg(unix)]
+#[test]
+fn missing_unix_permissions_point_at_the_folder_not_privacy_settings() {
+    let root = tempfile::tempdir().unwrap();
+    let home = resolve_reachable(root.path());
+    let closed = home.join("Documents/closed");
+    fs::create_dir_all(&closed).unwrap();
+    fs::set_permissions(&closed, fs::Permissions::from_mode(0o000)).unwrap();
     let mut findings = Vec::new();
-    check_folder_access(seen, "Kanban", Some(root.path()), &mut findings);
-    for folder in &folders {
-        fs::set_permissions(folder, fs::Permissions::from_mode(0o755)).unwrap();
-    }
+    check_folder_access(
+        BTreeMap::from([(closed.display().to_string(), 1)]),
+        "Kanban Dev",
+        Some(&home),
+        &mut findings,
+    );
+    fs::set_permissions(&closed, fs::Permissions::from_mode(0o755)).unwrap();
 
     assert_eq!(findings.len(), 1, "{findings:?}");
     let message = &findings[0].message;
     assert!(
-        message.starts_with(&format!("Kanban cannot open {},", documents.display())),
+        message.starts_with(&format!(
+            "Kanban Dev does not have permission to open {},",
+            closed.display()
+        )),
         "{message}"
     );
-    assert!(message.contains("2 folders there, such as"), "{message}");
-    assert!(
-        message.contains(&folders[1].display().to_string()),
-        "the newest folder is named: {message}"
-    );
+    assert!(message.contains("Check the permissions"), "{message}");
+    assert!(!message.contains("Files & Folders"), "{message}");
 }

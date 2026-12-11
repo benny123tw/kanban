@@ -586,11 +586,8 @@ fn has_execute_bit(_meta: &fs::Metadata) -> bool {
     true
 }
 
-/// The newest session folders the check opens. The retained logs already bound how many there are.
-const FOLDERS_TO_CHECK: usize = 100;
-
 /// Git lookups run inside the process that asks, so a folder this process cannot open is one whose
-/// sessions never reach their branch. macOS reports a denied privacy grant as a permission error.
+/// sessions never reach their branch. Folders on volumes are not opened: a dead network mount can block.
 fn check_folder_access(
     folders: BTreeMap<String, u64>,
     reader: &str,
@@ -599,19 +596,27 @@ fn check_folder_access(
 ) {
     let mut newest: Vec<(String, u64)> = folders.into_iter().collect();
     newest.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
-    let mut denied = BTreeMap::<PathBuf, Vec<String>>::new();
-    for (folder, _) in newest.into_iter().take(FOLDERS_TO_CHECK) {
-        if let Err(error) = fs::read_dir(&folder) {
-            if error.kind() == io::ErrorKind::PermissionDenied {
-                let root = protected_root(Path::new(&folder), home)
-                    .unwrap_or_else(|| PathBuf::from(&folder));
-                denied.entry(root).or_default().push(folder);
-            }
+    let mut privacy = BTreeMap::<PathBuf, Vec<String>>::new();
+    let mut permissions = BTreeMap::<PathBuf, Vec<String>>::new();
+    for (folder, _) in newest {
+        let path = Path::new(&folder);
+        if !path.is_absolute() || on_volume(path) {
+            continue;
+        }
+        let Some((failed, error)) = denied(path) else {
+            continue;
+        };
+        if error.raw_os_error() == Some(EPERM) {
+            let resolved = resolve_reachable(&failed);
+            let root = protected_root(&resolved, home).unwrap_or(resolved);
+            privacy.entry(root).or_default().push(folder);
+        } else {
+            permissions.entry(failed).or_default().push(folder);
         }
     }
-    for (root, folders) in denied {
-        let protected = folders.len() > 1 || Path::new(&folders[0]) != root;
-        let message = if protected {
+    for (root, folders) in privacy {
+        findings.push(warning(
+            "folder_access_denied",
             format!(
                 "{reader} cannot open {}, so sessions in {} there, such as {}, are not matched to \
                  their Git branches. Allow {reader} to open it in System Settings › Privacy & \
@@ -619,37 +624,98 @@ fn check_folder_access(
                 root.display(),
                 plural(folders.len(), "folder"),
                 folders[0]
-            )
-        } else {
+            ),
+        ));
+    }
+    for (failed, folders) in permissions {
+        findings.push(warning(
+            "folder_access_denied",
             format!(
-                "{reader} cannot open {}, so its sessions are not matched to their Git branch. \
-                 If it is in a protected folder, allow {reader} in System Settings › Privacy & \
-                 Security › Files & Folders; otherwise check the folder's permissions.",
-                root.display()
-            )
-        };
-        findings.push(warning("folder_access_denied", message));
+                "{reader} does not have permission to open {}, so sessions in {}, such as {}, are \
+                 not matched to their Git branches. Check the permissions of that folder.",
+                failed.display(),
+                plural(folders.len(), "folder"),
+                folders[0]
+            ),
+        ));
     }
 }
 
-/// The folder macOS asks about: Desktop, Documents, Downloads, iCloud Drive, or a volume.
-fn protected_root(folder: &Path, home: Option<&Path>) -> Option<PathBuf> {
-    if let Some(home) = home {
-        for name in [
-            "Desktop",
-            "Documents",
-            "Downloads",
-            "Library/Mobile Documents",
-        ] {
-            let root = home.join(name);
-            if folder.starts_with(&root) {
-                return Some(root);
+/// `EPERM`: macOS reports a privacy denial this way, while missing Unix permissions are `EACCES`.
+const EPERM: i32 = 1;
+
+/// The folder, or the Git metadata its `.git` file points to, that cannot be opened for lack of permission.
+fn denied(folder: &Path) -> Option<(PathBuf, io::Error)> {
+    match fs::read_dir(folder) {
+        Err(error) if error.kind() == io::ErrorKind::PermissionDenied => {
+            return Some((folder.to_path_buf(), error))
+        }
+        Err(_) => return None,
+        Ok(_) => {}
+    }
+    let gitdir = linked_git_dir(folder)?;
+    match fs::read_dir(&gitdir) {
+        Err(error) if error.kind() == io::ErrorKind::PermissionDenied => Some((gitdir, error)),
+        _ => None,
+    }
+}
+
+/// A linked worktree's `.git` is a file naming its metadata, which may sit in a protected folder.
+fn linked_git_dir(folder: &Path) -> Option<PathBuf> {
+    for dir in folder.ancestors() {
+        let dot_git = dir.join(".git");
+        match fs::symlink_metadata(&dot_git) {
+            Ok(metadata) if metadata.is_file() => {
+                let text = fs::read_to_string(&dot_git).ok()?;
+                let target = text.lines().next()?.strip_prefix("gitdir:")?.trim();
+                return Some(dir.join(target));
             }
+            Ok(_) => return None,
+            Err(_) => {}
         }
     }
-    let mut parts = folder.components();
-    let volume = (parts.next()?, parts.next()?, parts.next()?);
-    (volume.1.as_os_str() == "Volumes").then(|| Path::new("/Volumes").join(volume.2.as_os_str()))
+    None
+}
+
+/// Resolves links in the longest part of `path` that can be resolved, so a link into a protected folder
+/// is named by that folder.
+fn resolve_reachable(path: &Path) -> PathBuf {
+    for ancestor in path.ancestors() {
+        if let Ok(resolved) = fs::canonicalize(ancestor) {
+            let rest = path.strip_prefix(ancestor).unwrap_or(Path::new(""));
+            return if rest.as_os_str().is_empty() {
+                resolved
+            } else {
+                resolved.join(rest)
+            };
+        }
+    }
+    path.to_path_buf()
+}
+
+fn on_volume(path: &Path) -> bool {
+    [
+        "/Volumes",
+        "/net",
+        "/Network",
+        "/System/Volumes/Data/Volumes",
+    ]
+    .iter()
+    .any(|root| path.starts_with(root))
+}
+
+/// The folder macOS asks about: Desktop, Documents, Downloads, or iCloud Drive.
+fn protected_root(folder: &Path, home: Option<&Path>) -> Option<PathBuf> {
+    let home = home.map(resolve_reachable)?;
+    [
+        "Desktop",
+        "Documents",
+        "Downloads",
+        "Library/Mobile Documents",
+    ]
+    .iter()
+    .map(|name| home.join(name))
+    .find(|root| folder.starts_with(root))
 }
 
 fn plural(count: usize, noun: &str) -> String {
