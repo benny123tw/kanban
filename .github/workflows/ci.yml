@@ -46,7 +46,7 @@ jobs:
 
       - name: Test the release publish script
         if: ${{ !cancelled() }}
-        run: bash .github/scripts/test-publish-draft.sh
+        run: bash .github/scripts/test-publish-release.sh
 
   mac_changes:
     name: Mac changes
