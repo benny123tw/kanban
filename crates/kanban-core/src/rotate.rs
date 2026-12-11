@@ -96,8 +96,9 @@ mod tests {
     use std::collections::BTreeMap;
     use std::io::Write;
     use std::os::unix::fs::MetadataExt;
-    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
     use std::sync::Arc;
+    use std::time::Instant;
 
     fn line(writer: usize, seq: usize) -> String {
         format!(
@@ -274,49 +275,83 @@ mod tests {
     #[test]
     fn appends_racing_rotation_tear_no_line_and_keep_order() {
         const WRITERS: usize = 4;
-        const LINES: usize = 400;
+        const MIN_LINES: usize = 400;
+        const BATCH: usize = 50;
+        const MIN_GENERATIONS: usize = 6;
         let dir = tempfile::tempdir().unwrap();
         let root = dir.path().to_path_buf();
         let archive = root.join("archive");
         fs::create_dir(&archive).unwrap();
         let done = Arc::new(AtomicBool::new(false));
+        let deadline = Instant::now() + Duration::from_secs(60);
+        let generations = Arc::new(AtomicUsize::new(0));
+        let rotations = Arc::new(AtomicUsize::new(0));
 
         let rotator = {
-            let (root, archive, done) = (root.clone(), archive.clone(), done.clone());
+            let (root, archive, done, generations, rotations) = (
+                root.clone(),
+                archive.clone(),
+                done.clone(),
+                generations.clone(),
+                rotations.clone(),
+            );
             std::thread::spawn(move || {
-                let mut generations = 0;
                 while !done.load(Ordering::Relaxed) {
-                    let link = archive.join(generations.to_string());
+                    let generation = generations.load(Ordering::Relaxed);
+                    let link = archive.join(generation.to_string());
                     let linked = fs::hard_link(root.join(EVENTS_ROTATED_FILE), &link).is_ok();
                     let rotation = rotate_with(&root, 4_000, Duration::ZERO).unwrap();
+                    if matches!(rotation, Rotation::Rotated { .. }) {
+                        rotations.fetch_add(1, Ordering::Relaxed);
+                    }
                     if rotation == (Rotation::Rotated { dropped: true }) {
-                        generations += 1;
+                        generations.store(generation + 1, Ordering::Relaxed);
                     } else if linked {
                         fs::remove_file(&link).unwrap();
                     }
                     std::thread::yield_now();
                 }
-                generations
             })
         };
+        // Writers append in batches and wait for a rotation after each one, so the race is
+        // exercised however fast the machine writes or however long the rotator is descheduled.
         let writers: Vec<_> = (0..WRITERS)
             .map(|writer| {
-                let root = root.clone();
+                let (root, generations, rotations) =
+                    (root.clone(), generations.clone(), rotations.clone());
                 std::thread::spawn(move || {
-                    for seq in 0..LINES {
-                        let mut file = open_append(&root.join(EVENTS_FILE)).unwrap();
-                        file.write_all(line(writer, seq).as_bytes()).unwrap();
+                    let mut seq = 0;
+                    loop {
+                        let before = rotations.load(Ordering::Relaxed);
+                        for _ in 0..BATCH {
+                            let mut file = open_append(&root.join(EVENTS_FILE)).unwrap();
+                            file.write_all(line(writer, seq).as_bytes()).unwrap();
+                            seq += 1;
+                        }
+                        if seq >= MIN_LINES
+                            && generations.load(Ordering::Relaxed) >= MIN_GENERATIONS
+                        {
+                            return seq;
+                        }
+                        while rotations.load(Ordering::Relaxed) == before {
+                            assert!(Instant::now() < deadline, "the rotator made no progress");
+                            std::thread::sleep(Duration::from_millis(1));
+                        }
+                        assert!(
+                            Instant::now() < deadline,
+                            "the rotator dropped too few generations in time"
+                        );
                     }
                 })
             })
             .collect();
-        for writer in writers {
-            writer.join().unwrap();
-        }
+        let results: Vec<_> = writers.into_iter().map(|w| w.join()).collect();
         done.store(true, Ordering::Relaxed);
-        let generations = rotator.join().unwrap();
+        rotator.join().unwrap();
+        let written: Vec<usize> = results.into_iter().map(|r| r.unwrap()).collect();
+        let generations = generations.load(Ordering::Relaxed);
         assert!(
-            generations > 5,
+            generations >= MIN_GENERATIONS,
             "the rotator dropped {generations} generations"
         );
 
@@ -333,9 +368,13 @@ mod tests {
             seen.entry(event.session_id).or_default().push(event.ts_ms);
         }
         assert_eq!(seen.len(), WRITERS);
-        for (writer, seqs) in seen {
-            let expected: Vec<u64> = (0..LINES as u64).collect();
-            assert_eq!(seqs, expected, "{writer} kept every line in order");
+        for (writer, count) in written.into_iter().enumerate() {
+            let expected: Vec<u64> = (0..count as u64).collect();
+            assert_eq!(
+                seen[&format!("w{writer}")],
+                expected,
+                "w{writer} kept every line in order"
+            );
         }
     }
 }
