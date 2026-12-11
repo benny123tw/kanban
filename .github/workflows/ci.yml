@@ -44,6 +44,10 @@ jobs:
         if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
         run: cargo test --workspace --locked
 
+      - name: Test the release publish script
+        if: ${{ !cancelled() }}
+        run: bash .github/scripts/test-publish-draft.sh
+
   mac_changes:
     name: Mac changes
     runs-on: ubuntu-latest
