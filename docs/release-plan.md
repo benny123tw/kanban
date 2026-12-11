@@ -101,7 +101,7 @@ Claude ran the release check on Benny's Mac (macOS 26.5.1) on 2026-12-12, with B
 | 4. Hooks unchanged | Passed: the same two sources stayed active and kept their SHA-256, and Codex `/hooks` showed the same trust as before |
 | 4. Fresh events | Passed: Claude events; `codex exec` logged `SessionStart`, `UserPromptSubmit`, `Stop`, and `SessionEnd`; an interactive Codex session logged a `PermissionRequest` approval and an `Interrupt` |
 | 5. Documents, branch display | Passed after re-granting: the upgrade brought back the Documents prompt, and once Benny allowed it the board showed the branch `main` for a session in `~/Documents`. The README's Upgrade step now says so |
-| 5. Documents, branch binding | Not run: `main` is never bound to a task, so no session was assigned through a branch binding |
+| 5. Documents, branch binding | Passed: `kan new --here` on the feature branch `docs/pr9-results` bound a test task, and the board in rc.4 assigned that branch's sessions in `~/Documents` to it |
 | 6. Notifications, warm click | Passed: with Dev running on fixture data, blocking a test task posted one notification, and clicking it opened the task in the installed app |
 | 6. Notifications, cold click | Passed: with the notification left in Notification Center and the installed app quit, clicking it launched the installed app on the task. Dev neither opened nor posted |
 | 7. Idle CPU | Passed: 0.0% in six samples 10 seconds apart |
@@ -115,7 +115,7 @@ Claude ran the release check on Benny's Mac (macOS 26.5.1) on 2026-12-12, with B
 Notes:
 - Each browser-downloaded build needed **Open Anyway**, as in PR 8.
 - Each move to a newer build brought back the Documents prompt, including rc.4 a second time after it had been allowed once. Opening rc.2 again did not.
-- The tools restore moved the pre-rollback tools directory to `~/.kanban/bin.newer`. The README's restore command stops while that folder exists, so move it away before a later rollback.
+- The tools restore moved the pre-rollback tools directory to `~/.kanban/bin.newer`. The README's restore command stops while that folder exists, so it was moved to the Trash afterwards.
 - The Documents note is in the README on `main`, which the release notes link to, not in the tested commit `ccc9fcd`. The app and DMG do not include the README.
 
 ## Versioning
