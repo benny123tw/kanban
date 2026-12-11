@@ -64,7 +64,10 @@ pub struct HealthReport {
 /// The report `kan doctor` prints. `path` is one `PATH` value and `path_source` names whose it is.
 /// `app_name` is the app macOS lists under Files & Folders.
 #[uniffi::export]
-#[allow(clippy::too_many_arguments, reason = "UniFFI exports plain arguments to Swift")]
+#[allow(
+    clippy::too_many_arguments,
+    reason = "UniFFI exports plain arguments to Swift"
+)]
 pub fn health_report(
     home: String,
     claude_config_dir: Option<String>,
@@ -89,6 +92,7 @@ pub fn health_report(
             .as_deref()
             .map(|value| (OsStr::new(value), path_source.as_str())),
         reader: &app_name,
+        git_access: &kanban_core::git::access_failures(),
     });
     Ok(report.into())
 }

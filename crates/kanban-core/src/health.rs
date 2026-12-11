@@ -36,6 +36,8 @@ pub struct HealthOptions<'a> {
     /// What macOS asks about folder access for this check: "Kanban" in the app, the terminal for `kan doctor`.
     /// Folder access is granted per app, so each caller can only report its own.
     pub reader: &'a str,
+    /// Permission failures from this process's Git lookups (`git::access_failures`).
+    pub git_access: &'a [crate::git::AccessFailure],
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize)]
@@ -149,7 +151,6 @@ pub fn report(options: &HealthOptions<'_>) -> HealthReport {
 
     let mut events_known = data_dir_state.is_some();
     let mut last_events = BTreeMap::<&'static str, u64>::new();
-    let mut session_folders = BTreeMap::<String, u64>::new();
     let mut bad_event_lines = 0;
     if data_dir_exists {
         for name in [paths::EVENTS_ROTATED_FILE, paths::EVENTS_FILE] {
@@ -159,10 +160,6 @@ pub fn report(options: &HealthOptions<'_>) -> HealthReport {
                     for event in &parsed.events {
                         let last = last_events.entry(event.agent().as_str()).or_default();
                         *last = (*last).max(event.ts_ms);
-                        if !event.cwd.is_empty() {
-                            let seen = session_folders.entry(event.cwd.clone()).or_default();
-                            *seen = (*seen).max(event.ts_ms);
-                        }
                     }
                     bad_event_lines += parsed.bad_lines;
                 }
@@ -230,7 +227,7 @@ pub fn report(options: &HealthOptions<'_>) -> HealthReport {
 
     let home = std::env::var_os("HOME").map(PathBuf::from);
     check_folder_access(
-        session_folders,
+        options.git_access,
         options.reader,
         home.as_deref(),
         &mut findings,
@@ -586,127 +583,111 @@ fn has_execute_bit(_meta: &fs::Metadata) -> bool {
     true
 }
 
-/// Git lookups run inside the process that asks, so a folder this process cannot open is one whose
-/// sessions never reach their branch. Folders on volumes are not opened: a dead network mount can block.
+/// Reports the permission failures the board's Git lookups hit, grouped by what grants access.
 fn check_folder_access(
-    folders: BTreeMap<String, u64>,
+    failures: &[crate::git::AccessFailure],
     reader: &str,
     home: Option<&Path>,
     findings: &mut Vec<Finding>,
 ) {
-    let mut newest: Vec<(String, u64)> = folders.into_iter().collect();
-    newest.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
-    let mut privacy = BTreeMap::<PathBuf, Vec<String>>::new();
-    let mut permissions = BTreeMap::<PathBuf, Vec<String>>::new();
-    for (folder, _) in newest {
-        let path = Path::new(&folder);
-        if !path.is_absolute() || on_volume(path) {
-            continue;
-        }
-        let Some((failed, error)) = denied(path) else {
-            continue;
-        };
-        if error.raw_os_error() == Some(EPERM) {
-            let resolved = resolve_reachable(&failed);
-            let root = protected_root(&resolved, home).unwrap_or(resolved);
-            privacy.entry(root).or_default().push(folder);
-        } else {
-            permissions.entry(failed).or_default().push(folder);
-        }
-    }
-    for (root, folders) in privacy {
-        findings.push(warning(
-            "folder_access_denied",
-            format!(
-                "{reader} cannot open {}, so sessions in {} there, such as {}, are not matched to \
-                 their Git branches. Allow {reader} to open it in System Settings › Privacy & \
-                 Security › Files & Folders, then quit and reopen {reader}.",
-                root.display(),
-                plural(folders.len(), "folder"),
-                folders[0]
-            ),
-        ));
-    }
-    for (failed, folders) in permissions {
-        findings.push(warning(
-            "folder_access_denied",
-            format!(
-                "{reader} does not have permission to open {}, so sessions in {}, such as {}, are \
-                 not matched to their Git branches. Check the permissions of that folder.",
-                failed.display(),
-                plural(folders.len(), "folder"),
-                folders[0]
-            ),
-        ));
-    }
-}
-
-/// `EPERM`: macOS reports a privacy denial this way, while missing Unix permissions are `EACCES`.
-const EPERM: i32 = 1;
-
-/// The folder, or the Git metadata its `.git` file points to, that cannot be opened for lack of permission.
-fn denied(folder: &Path) -> Option<(PathBuf, io::Error)> {
-    match fs::read_dir(folder) {
-        Err(error) if error.kind() == io::ErrorKind::PermissionDenied => {
-            return Some((folder.to_path_buf(), error))
-        }
-        Err(_) => return None,
-        Ok(_) => {}
-    }
-    let gitdir = linked_git_dir(folder)?;
-    match fs::read_dir(&gitdir) {
-        Err(error) if error.kind() == io::ErrorKind::PermissionDenied => Some((gitdir, error)),
-        _ => None,
-    }
-}
-
-/// A linked worktree's `.git` is a file naming its metadata, which may sit in a protected folder.
-fn linked_git_dir(folder: &Path) -> Option<PathBuf> {
-    for dir in folder.ancestors() {
-        let dot_git = dir.join(".git");
-        match fs::symlink_metadata(&dot_git) {
-            Ok(metadata) if metadata.is_file() => {
-                let text = fs::read_to_string(&dot_git).ok()?;
-                let target = text.lines().next()?.strip_prefix("gitdir:")?.trim();
-                return Some(dir.join(target));
+    let settings = "System Settings › Privacy & Security › Files & Folders";
+    let mut grouped = BTreeMap::<(Grant, PathBuf), Vec<&str>>::new();
+    for failure in failures {
+        let key = if failure.privacy {
+            let resolved = resolve_links(&failure.path);
+            match protected_root(&resolved, home) {
+                Some(root) => (Grant::Folder, root),
+                None if on_volume(&resolved) => (Grant::Volume, resolved),
+                None => (Grant::Unknown, failure.path.clone()),
             }
-            Ok(_) => return None,
-            Err(_) => {}
-        }
+        } else {
+            (Grant::Permissions, failure.path.clone())
+        };
+        grouped.entry(key).or_default().push(&failure.cwd);
     }
-    None
+    for ((grant, path), folders) in grouped {
+        let shown = path.display();
+        let lost = format!(
+            "so sessions in {}, such as {}, are not matched to their Git branches",
+            plural(folders.len(), "folder"),
+            folders[0]
+        );
+        let message = match grant {
+            Grant::Folder => format!(
+                "{reader} cannot open {shown}, {lost}. Allow {reader} to open it in {settings}, \
+                 then quit and reopen {reader}."
+            ),
+            Grant::Volume => format!(
+                "{reader} cannot open {shown}, {lost}. Allow {reader} to use Removable Volumes or \
+                 Network Volumes in {settings}, then quit and reopen {reader}."
+            ),
+            Grant::Unknown => format!(
+                "macOS does not let {reader} open {shown}, {lost}. Check System Settings › Privacy \
+                 & Security for a setting that covers it."
+            ),
+            Grant::Permissions => format!(
+                "{reader} does not have permission to open {shown}, {lost}. Check the permissions \
+                 of that path."
+            ),
+        };
+        findings.push(warning("folder_access_denied", message));
+    }
 }
 
-/// Resolves links in the longest part of `path` that can be resolved, so a link into a protected folder
-/// is named by that folder.
-fn resolve_reachable(path: &Path) -> PathBuf {
-    for ancestor in path.ancestors() {
-        if let Ok(resolved) = fs::canonicalize(ancestor) {
-            let rest = path.strip_prefix(ancestor).unwrap_or(Path::new(""));
-            return if rest.as_os_str().is_empty() {
-                resolved
-            } else {
-                resolved.join(rest)
-            };
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum Grant {
+    Folder,
+    Volume,
+    Unknown,
+    Permissions,
+}
+
+/// Replaces each link in `path` by its target using only the links themselves, so a link into a folder
+/// this process may not open is still named by that folder.
+fn resolve_links(path: &Path) -> PathBuf {
+    let mut resolved = PathBuf::new();
+    let mut pending: Vec<std::ffi::OsString> = path
+        .components()
+        .rev()
+        .map(|part| part.as_os_str().to_os_string())
+        .collect();
+    let mut links = 0;
+    while let Some(part) = pending.pop() {
+        let next = resolved.join(&part);
+        let is_link = fs::symlink_metadata(&next).is_ok_and(|meta| meta.file_type().is_symlink());
+        if is_link && links < 40 {
+            if let Ok(target) = fs::read_link(&next) {
+                links += 1;
+                if target.is_absolute() {
+                    resolved = PathBuf::new();
+                }
+                pending.extend(
+                    target
+                        .components()
+                        .rev()
+                        .map(|part| part.as_os_str().to_os_string()),
+                );
+                continue;
+            }
+        }
+        match part.to_str() {
+            Some("..") => {
+                resolved.pop();
+            }
+            Some(".") => {}
+            _ => resolved = next,
         }
     }
-    path.to_path_buf()
+    resolved
 }
 
 fn on_volume(path: &Path) -> bool {
-    [
-        "/Volumes",
-        "/net",
-        "/Network",
-        "/System/Volumes/Data/Volumes",
-    ]
-    .iter()
-    .any(|root| path.starts_with(root))
+    path.starts_with("/Volumes")
 }
 
-/// The folder macOS asks about: Desktop, Documents, Downloads, or iCloud Drive.
+/// The folder macOS asks about by name: Desktop, Documents, Downloads, or iCloud Drive.
 fn protected_root(folder: &Path, home: Option<&Path>) -> Option<PathBuf> {
-    let home = home.map(resolve_reachable)?;
+    let home = home.map(resolve_links)?;
     [
         "Desktop",
         "Documents",

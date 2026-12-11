@@ -151,6 +151,8 @@ fn cmd_doctor(app: Option<PathBuf>, json: bool) -> Result<ExitCode, BoardError> 
     let home = hook_home("doctor")?;
     let reference = app_tools(app, &home.home)?;
     let board = Kanban::open_default();
+    // Resolving the sessions runs their Git lookups, whose permission failures the report shows.
+    let _ = board.snapshot(now_ms());
     let path = std::env::var_os("PATH").unwrap_or_default();
     let report = health::report(&HealthOptions {
         hook_home: &home,
@@ -158,6 +160,7 @@ fn cmd_doctor(app: Option<PathBuf>, json: bool) -> Result<ExitCode, BoardError> 
         reference_tools: reference.as_deref(),
         path: Some((&path, "this shell")),
         reader: "your terminal",
+        git_access: &kanban_core::git::access_failures(),
     });
     let ok = report.warnings() == 0;
     if json {

@@ -67,6 +67,7 @@ impl Fixture {
             reference_tools: reference.then_some(self.app_tools.as_path()),
             path: path.map(|value| (value.as_os_str(), "this shell")),
             reader: "Kanban",
+            git_access: &[],
         })
     }
 }
@@ -414,132 +415,100 @@ fn an_event_log_twice_the_rotation_size_is_a_problem() {
     );
 }
 
-fn event_in(folder: &Path, ts_ms: u64) -> String {
-    serde_json::json!({
-        "ts_ms": ts_ms, "agent": "codex", "session_id": format!("s{ts_ms}"),
-        "event": "SessionStart", "cwd": folder,
-    })
-    .to_string()
+fn failure(cwd: &Path, path: &Path, privacy: bool) -> crate::git::AccessFailure {
+    crate::git::AccessFailure {
+        cwd: cwd.display().to_string(),
+        path: path.to_path_buf(),
+        privacy,
+    }
 }
 
-#[cfg(unix)]
-#[test]
-fn a_session_folder_that_cannot_be_opened_is_a_warning() {
-    let fixture = Fixture::new();
-    let open = fixture.home.home.join("open");
-    let closed = fixture.home.home.join("closed");
-    fs::create_dir_all(&open).unwrap();
-    fs::create_dir_all(&closed).unwrap();
-    let gone = fixture.home.home.join("gone");
-    let events = [event_in(&open, 1), event_in(&closed, 2), event_in(&gone, 3)].join("\n");
-    fixture.logs(&events, "");
-    fs::set_permissions(&closed, fs::Permissions::from_mode(0o000)).unwrap();
-
-    let report = fixture.report(false, None);
-    fs::set_permissions(&closed, fs::Permissions::from_mode(0o755)).unwrap();
-
-    let denied: Vec<_> = report
-        .findings
+fn folder_findings(failures: &[crate::git::AccessFailure], home: &Path) -> Vec<String> {
+    let mut findings = Vec::new();
+    check_folder_access(failures, "Kanban Dev", Some(home), &mut findings);
+    assert!(findings
         .iter()
-        .filter(|finding| finding.code == "folder_access_denied")
-        .collect();
-    assert_eq!(denied.len(), 1, "{:?}", report.findings);
-    assert_eq!(denied[0].level, Level::Warning);
-    assert!(
-        denied[0].message.starts_with(&format!(
-            "Kanban does not have permission to open {},",
-            closed.display()
-        )),
-        "{}",
-        denied[0].message
-    );
-    assert!(denied[0].message.contains("Check the permissions"));
+        .all(|f| f.level == Level::Warning && f.code == "folder_access_denied"));
+    findings.into_iter().map(|f| f.message).collect()
 }
 
 #[test]
-fn a_denied_folder_is_named_by_the_folder_macos_protects() {
-    let root = tempfile::tempdir().unwrap();
-    let home = resolve_reachable(root.path());
-    assert_eq!(
-        protected_root(&home.join("Documents/Projects/app"), Some(&home)),
-        Some(home.join("Documents"))
-    );
-    assert_eq!(
-        protected_root(
-            &home.join("Library/Mobile Documents/com~apple~CloudDocs/x"),
-            Some(&home)
+fn privacy_denials_under_one_protected_folder_are_one_warning() {
+    let home = Path::new("/nonexistent-home");
+    let a = home.join("Documents/a");
+    let b = home.join("Documents/b/sub");
+    let messages = folder_findings(&[failure(&a, &a, true), failure(&b, &b, true)], home);
+    assert_eq!(messages.len(), 1, "{messages:?}");
+    let message = &messages[0];
+    assert!(
+        message.starts_with(
+            "Kanban Dev cannot open /nonexistent-home/Documents, so sessions in 2 folders"
         ),
-        Some(home.join("Library/Mobile Documents"))
+        "{message}"
     );
-    assert_eq!(protected_root(&home.join("code/app"), Some(&home)), None);
-    assert!(on_volume(Path::new("/Volumes/Work/repo")));
-    assert!(!on_volume(&home.join("code")));
+    assert!(
+        message.contains(
+            "Allow Kanban Dev to open it in System Settings › Privacy & Security › Files & Folders"
+        ),
+        "{message}"
+    );
+}
+
+#[test]
+fn each_kind_of_denial_gets_its_own_advice() {
+    let home = Path::new("/nonexistent-home");
+    let src = home.join("src/app");
+    let metadata = home.join("Downloads/repo/.git/worktrees/app");
+    let volume = Path::new("/Volumes/Work/repo");
+    let mail = home.join("Library/Mail/x");
+    let closed = home.join("code/closed");
+    let messages = folder_findings(
+        &[
+            failure(&src, &metadata, true),
+            failure(volume, volume, true),
+            failure(&mail, &mail, true),
+            failure(&closed, &closed, false),
+        ],
+        home,
+    );
+    assert_eq!(messages.len(), 4, "{messages:?}");
+    assert!(messages[0].starts_with("Kanban Dev cannot open /nonexistent-home/Downloads, so sessions in 1 folder, such as /nonexistent-home/src/app"), "{}", messages[0]);
+    assert!(
+        messages[1].contains("Removable Volumes or Network Volumes"),
+        "{}",
+        messages[1]
+    );
+    assert!(
+        messages[2]
+            .starts_with("macOS does not let Kanban Dev open /nonexistent-home/Library/Mail/x"),
+        "{}",
+        messages[2]
+    );
+    assert!(
+        messages[3].starts_with(
+            "Kanban Dev does not have permission to open /nonexistent-home/code/closed"
+        ),
+        "{}",
+        messages[3]
+    );
+    assert!(!messages[3].contains("Files & Folders"), "{}", messages[3]);
 }
 
 #[cfg(unix)]
 #[test]
 fn a_link_into_a_protected_folder_is_named_by_that_folder() {
     let root = tempfile::tempdir().unwrap();
-    let home = resolve_reachable(root.path());
-    fs::create_dir_all(home.join("Documents/project")).unwrap();
-    std::os::unix::fs::symlink(home.join("Documents"), home.join("src")).unwrap();
+    let home = root.path();
+    fs::create_dir_all(home.join("Documents")).unwrap();
+    // The target need not be reachable: only the link is read.
+    std::os::unix::fs::symlink(home.join("Documents/client"), home.join("src")).unwrap();
+    let resolved = resolve_links(&home.join("src/project"));
     assert_eq!(
-        protected_root(
-            &resolve_reachable(&home.join("src/project/missing")),
-            Some(&home)
-        ),
-        Some(home.join("Documents"))
+        resolved,
+        resolve_links(home).join("Documents/client/project")
     );
-}
-
-#[cfg(unix)]
-#[test]
-fn a_worktree_whose_git_metadata_cannot_be_opened_is_reported() {
-    let root = tempfile::tempdir().unwrap();
-    let metadata = root.path().join("repo/.git/worktrees/wt");
-    let worktree = root.path().join("wt");
-    fs::create_dir_all(&metadata).unwrap();
-    fs::create_dir_all(worktree.join("sub")).unwrap();
-    fs::write(
-        worktree.join(".git"),
-        format!("gitdir: {}\n", metadata.display()),
-    )
-    .unwrap();
-    fs::set_permissions(&metadata, fs::Permissions::from_mode(0o000)).unwrap();
-    let found = denied(&worktree.join("sub"));
-    fs::set_permissions(&metadata, fs::Permissions::from_mode(0o755)).unwrap();
-
-    let (failed, error) = found.expect("the metadata folder is denied");
-    assert_eq!(failed, metadata);
-    assert_eq!(error.kind(), io::ErrorKind::PermissionDenied);
-}
-
-#[cfg(unix)]
-#[test]
-fn missing_unix_permissions_point_at_the_folder_not_privacy_settings() {
-    let root = tempfile::tempdir().unwrap();
-    let home = resolve_reachable(root.path());
-    let closed = home.join("Documents/closed");
-    fs::create_dir_all(&closed).unwrap();
-    fs::set_permissions(&closed, fs::Permissions::from_mode(0o000)).unwrap();
-    let mut findings = Vec::new();
-    check_folder_access(
-        BTreeMap::from([(closed.display().to_string(), 1)]),
-        "Kanban Dev",
-        Some(&home),
-        &mut findings,
+    assert_eq!(
+        protected_root(&resolved, Some(home)),
+        Some(resolve_links(home).join("Documents"))
     );
-    fs::set_permissions(&closed, fs::Permissions::from_mode(0o755)).unwrap();
-
-    assert_eq!(findings.len(), 1, "{findings:?}");
-    let message = &findings[0].message;
-    assert!(
-        message.starts_with(&format!(
-            "Kanban Dev does not have permission to open {},",
-            closed.display()
-        )),
-        "{message}"
-    );
-    assert!(message.contains("Check the permissions"), "{message}");
-    assert!(!message.contains("Files & Folders"), "{message}");
 }
