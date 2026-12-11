@@ -7,7 +7,7 @@ RELEASE_BUILD := --scratch-path .build/release-swiftpm -c release
 
 export DATA_DIR
 
-.PHONY: bindings build test release-bindings compile app release run smoke
+.PHONY: bindings build test release-bindings compile app release dmg run smoke
 
 bindings:
 	bash scripts/prepare-bindings.sh debug
@@ -36,6 +36,9 @@ app: compile
 release: compile
 	$(call bundle,$(APP),release)
 
+dmg: release
+	bash scripts/make-dmg.sh "$(APP)"
+
 run: app
 	@if [ -n "$$DATA_DIR" ]; then \
 		open "$(DEV_APP)" --args --data-dir "$$DATA_DIR"; \
@@ -43,6 +46,7 @@ run: app
 		open "$(DEV_APP)"; \
 	fi
 
-smoke: app release
+smoke: app dmg
 	bash scripts/smoke-app.sh "$(APP)" release
 	bash scripts/smoke-app.sh "$(DEV_APP)" dev
+	bash scripts/smoke-dmg.sh "$(APP)"
