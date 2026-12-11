@@ -98,6 +98,7 @@ mod tests {
     use std::os::unix::fs::MetadataExt;
     use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
     use std::sync::Arc;
+    use std::time::Instant;
 
     fn line(writer: usize, seq: usize) -> String {
         format!(
@@ -275,7 +276,7 @@ mod tests {
     fn appends_racing_rotation_tear_no_line_and_keep_order() {
         const WRITERS: usize = 4;
         const MIN_LINES: usize = 400;
-        const MAX_LINES: usize = 20_000;
+        const BATCH: usize = 50;
         const MIN_GENERATIONS: usize = 6;
         let dir = tempfile::tempdir().unwrap();
         let root = dir.path().to_path_buf();
@@ -306,22 +307,31 @@ mod tests {
                 }
             })
         };
-        // Writers keep going until the rotator has dropped enough generations, so a fast machine
-        // cannot finish writing before the race has been exercised.
+        // Writers append in batches and wait for a rotation after each one, so the race is
+        // exercised however fast the machine writes or however long the rotator is descheduled.
         let writers: Vec<_> = (0..WRITERS)
             .map(|writer| {
                 let (root, generations) = (root.clone(), generations.clone());
                 std::thread::spawn(move || {
                     let mut seq = 0;
-                    while seq < MIN_LINES
-                        || (generations.load(Ordering::Relaxed) < MIN_GENERATIONS
-                            && seq < MAX_LINES)
-                    {
-                        let mut file = open_append(&root.join(EVENTS_FILE)).unwrap();
-                        file.write_all(line(writer, seq).as_bytes()).unwrap();
-                        seq += 1;
+                    loop {
+                        let before = generations.load(Ordering::Relaxed);
+                        for _ in 0..BATCH {
+                            let mut file = open_append(&root.join(EVENTS_FILE)).unwrap();
+                            file.write_all(line(writer, seq).as_bytes()).unwrap();
+                            seq += 1;
+                        }
+                        if seq >= MIN_LINES
+                            && generations.load(Ordering::Relaxed) >= MIN_GENERATIONS
+                        {
+                            return seq;
+                        }
+                        let deadline = Instant::now() + Duration::from_secs(30);
+                        while generations.load(Ordering::Relaxed) == before {
+                            assert!(Instant::now() < deadline, "the rotator made no progress");
+                            std::thread::sleep(Duration::from_millis(1));
+                        }
                     }
-                    seq
                 })
             })
             .collect();
