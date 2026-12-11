@@ -1,0 +1,23 @@
+<svg viewBox="0 0 1024 1024" xmlns="http://www.w3.org/2000/svg" width="1024" height="1024">
+<defs>
+<linearGradient id="gG" x1="0" y1="0" x2="0" y2="1">
+<stop offset="0" stop-color="#2C2D33"/>
+<stop offset="1" stop-color="#121316"/>
+</linearGradient><filter id="sG" x="-10%" y="-10%" width="120%" height="125%"><feDropShadow dx="0" dy="14" stdDeviation="16" flood-color="#000" flood-opacity="0.32"/>
+</filter><linearGradient id="inkG" x1="0" y1="0" x2="0" y2="1">
+<stop offset="0" stop-color="#FFFFFF" stop-opacity="0.95"/>
+<stop offset="1" stop-color="#FFFFFF" stop-opacity="0.55"/>
+</linearGradient><linearGradient id="orG" x1="0" y1="0" x2="0" y2="1">
+<stop offset="0" stop-color="#FFBE80"/>
+<stop offset="1" stop-color="#EE8A36"/>
+</linearGradient><filter id="glowG" x="-60%" y="-30%" width="220%" height="160%"><feGaussianBlur stdDeviation="34"/>
+</filter>
+</defs>
+
+<rect x="100" y="100" width="824" height="824" rx="186" fill="url(#gG)" filter="url(#sG)"/>
+<rect x="101.5" y="101.5" width="821" height="821" rx="184.5" fill="none" stroke="rgba(255,255,255,0.12)" stroke-width="3"/>
+<rect x="231" y="290" width="146" height="474" rx="56" fill="#F2994A" opacity="0.45" filter="url(#glowG)"/>
+<rect x="231" y="260" width="146" height="504" rx="56" fill="url(#orG)"/>
+<rect x="439" y="260" width="146" height="336" rx="56" fill="url(#inkG)"/>
+<rect x="647" y="260" width="146" height="196" rx="56" fill="url(#inkG)"/>
+</svg>

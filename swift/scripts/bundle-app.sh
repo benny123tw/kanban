@@ -15,9 +15,18 @@ stage=$(mktemp -d "$build_dir/app.XXXXXXXX")
 trap 'rm -rf "$stage"' EXIT
 
 bundle="$stage/$(basename "$app")"
-mkdir -p "$bundle/Contents/MacOS" "$bundle/Contents/Helpers"
+mkdir -p "$bundle/Contents/MacOS" "$bundle/Contents/Helpers" "$bundle/Contents/Resources"
 install -m 755 "$executable" "$bundle/Contents/MacOS/Kanban"
 install -m 644 Info.plist "$bundle/Contents/Info.plist"
+icon_source=Resources/AppIcon.png
+[[ "$flavor" == dev ]] && icon_source=Resources/AppIcon-Dev.png
+iconset="$stage/AppIcon.iconset"
+mkdir "$iconset"
+for size in 16 32 128 256 512; do
+    sips -z "$size" "$size" "$icon_source" --out "$iconset/icon_${size}x${size}.png" > /dev/null
+    sips -z $((size * 2)) $((size * 2)) "$icon_source" --out "$iconset/icon_${size}x${size}@2x.png" > /dev/null
+done
+iconutil -c icns "$iconset" -o "$bundle/Contents/Resources/AppIcon.icns"
 if [[ "$flavor" == dev ]]; then
     # The app recognizes this identifier and keeps to its own data, tools, and hooks (DevSandbox.swift).
     plutil -replace CFBundleIdentifier -string io.github.benny123tw.kanban.dev "$bundle/Contents/Info.plist"

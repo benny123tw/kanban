@@ -6,6 +6,8 @@
     <string>Kanban</string>
     <key>CFBundleExecutable</key>
     <string>Kanban</string>
+    <key>CFBundleIconFile</key>
+    <string>AppIcon</string>
     <key>CFBundleIdentifier</key>
     <string>io.github.benny123tw.kanban</string>
     <key>CFBundlePackageType</key>
