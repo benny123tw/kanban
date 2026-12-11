@@ -40,7 +40,12 @@ elif ((count == 1)); then
         echo "::error::The $TAG draft holds build $held, newer than this run's $BUILD_NUMBER."
         exit 1
     fi
-    { grep -vE '^<!-- kanban-release build=' "$temp/notes.md" || true; echo "$marker"; } > "$temp/notes.new"
+    kept=$(grep -vE '^<!-- kanban-release build=' "$temp/notes.md" || true)
+    if [[ -n "${kept//[[:space:]]/}" ]]; then
+        printf '%s\n\n%s\n' "$kept" "$marker" > "$temp/notes.new"
+    else
+        printf '%s\n' "$marker" > "$temp/notes.new"
+    fi
     # Record the build before replacing assets, so an older rerun is refused even if the upload fails.
     gh release edit "$TAG" --notes-file "$temp/notes.new" --prerelease="$PRERELEASE"
     gh release upload "$TAG" "${assets[@]}" --clobber
