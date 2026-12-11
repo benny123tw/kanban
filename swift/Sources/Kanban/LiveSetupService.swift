@@ -164,6 +164,12 @@ final class LiveSetupService: SetupService {
     return ToolsSummary(line: line, needsReplace: needsReplace)
   }
 
+  /// The name macOS shows under Files & Folders, which differs for Kanban Dev.
+  static var appName: String {
+    let info = Bundle.main.infoDictionary
+    return info?["CFBundleDisplayName"] as? String ?? info?["CFBundleName"] as? String ?? "Kanban"
+  }
+
   static let linkedFolderMessage =
     "~/.kanban or ~/.kanban/bin is a link, so Kanban does not install or update the tools through it."
 
@@ -283,7 +289,8 @@ final class LiveSetupService: SetupService {
           home: home, claudeConfigDir: overrides.claude, codexHome: overrides.codex,
           dataDir: dataDirectory, appTools: appTools,
           path: probed?[2],
-          pathSource: "your login shell (\(shellName))")
+          pathSource: "your login shell (\(shellName))",
+          appName: Self.appName)
         return .report(Self.displayReport(report, home: home))
       } catch {
         return .failed(BoardModel.message(for: error))

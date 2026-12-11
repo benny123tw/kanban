@@ -1,7 +1,11 @@
 use std::cell::RefCell;
-use std::collections::HashMap;
-use std::path::Path;
+use std::collections::{BTreeMap, HashMap};
+use std::ffi::OsString;
+use std::fs;
+use std::io;
+use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
+use std::sync::Mutex;
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct GitInfo {
@@ -69,6 +73,191 @@ impl GitResolver for NoGit {
     }
 }
 
+/// A Git lookup that failed because this process may not open a path. Health reports these.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AccessFailure {
+    /// The session folder the lookup was for.
+    pub cwd: String,
+    /// The path that could not be opened, the folder itself or Git metadata, with links resolved
+    /// when it was recorded so that reporting it opens nothing.
+    pub path: PathBuf,
+    /// `EPERM`, which macOS returns for a privacy denial, rather than missing Unix permissions.
+    pub privacy: bool,
+}
+
+/// Every lookup in this process records here, because macOS grants folder access per process, and
+/// Health must report what this process's lookups hit.
+static ACCESS_FAILURES: Mutex<BTreeMap<String, AccessFailure>> = Mutex::new(BTreeMap::new());
+
+/// Permission failures from this process's Git lookups, one per session folder, as of each folder's
+/// latest lookup.
+pub fn access_failures() -> Vec<AccessFailure> {
+    lock_failures().values().cloned().collect()
+}
+
+fn lock_failures() -> std::sync::MutexGuard<'static, BTreeMap<String, AccessFailure>> {
+    ACCESS_FAILURES
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+}
+
+/// Drops every recorded failure. The board's worker calls this when it starts a fresh resolver, so
+/// folders no session uses any more stop being reported.
+pub fn forget_access_failures() {
+    lock_failures().clear();
+}
+
+fn record_access(cwd: &str, failure: Option<AccessFailure>) {
+    let mut failures = lock_failures();
+    match failure {
+        Some(failure) => failures.insert(cwd.to_string(), failure),
+        None => failures.remove(cwd),
+    };
+}
+
+const EPERM: i32 = 1;
+
+/// Git under the C locale ends a diagnostic line with `strerror` text, and quotes the path it names.
+fn access_failure_in(cwd: &str, stderr: &str) -> Option<AccessFailure> {
+    stderr.lines().find_map(|line| {
+        let privacy = line.ends_with(": Operation not permitted");
+        if !privacy && !line.ends_with(": Permission denied") {
+            return None;
+        }
+        let quoted = line.split('\'').nth(1).filter(|path| path.starts_with('/'));
+        Some(AccessFailure {
+            cwd: cwd.to_string(),
+            path: resolve_links(Path::new(quoted.unwrap_or(cwd))),
+            privacy,
+        })
+    })
+}
+
+fn denial(cwd: &str, path: &Path, error: &io::Error) -> Option<AccessFailure> {
+    (error.kind() == io::ErrorKind::PermissionDenied).then(|| AccessFailure {
+        cwd: cwd.to_string(),
+        path: resolve_links(path),
+        privacy: error.raw_os_error() == Some(EPERM),
+    })
+}
+
+/// Git often reports an unreadable `.git`, `HEAD`, or ref only as a missing repository or ref, so after
+/// a failure the metadata it needed is opened here to find the permission error.
+fn probe_metadata(cwd: &str, dirs: Option<(&Path, &Path)>) -> Option<AccessFailure> {
+    let found;
+    let (git_dir, common_dir) = match dirs {
+        Some(dirs) => dirs,
+        None => {
+            found = find_git_dir(cwd)?;
+            let found = found.as_ref().map_err(Clone::clone);
+            match found {
+                Ok(dir) => (dir.as_path(), dir.as_path()),
+                Err(failure) => return Some(failure),
+            }
+        }
+    };
+    // The folders Git opens while deciding that a directory is a repository.
+    for dir in [
+        git_dir.to_path_buf(),
+        common_dir.join("objects"),
+        common_dir.join("refs"),
+    ] {
+        if let Err(error) = fs::read_dir(&dir) {
+            return denial(cwd, &dir, &error);
+        }
+    }
+    let head = git_dir.join("HEAD");
+    let text = match read_regular(&head) {
+        Ok(text) => text?,
+        Err(error) => return denial(cwd, &head, &error),
+    };
+    let reference = text.trim().strip_prefix("ref:")?.trim();
+    let target = common_dir.join(reference);
+    match read_regular(&target) {
+        Err(error) => denial(cwd, &target, &error),
+        Ok(_) => None,
+    }
+}
+
+/// The text of a regular file, or None for anything else. Opened without blocking, because a FIFO
+/// with no writer would stall the board.
+fn read_regular(path: &Path) -> io::Result<Option<String>> {
+    let mut options = fs::OpenOptions::new();
+    options.read(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.custom_flags(libc::O_NONBLOCK);
+    }
+    let mut file = options.open(path)?;
+    if !file.metadata()?.is_file() {
+        return Ok(None);
+    }
+    let mut text = String::new();
+    io::Read::read_to_string(&mut file, &mut text)?;
+    Ok(Some(text))
+}
+
+/// The Git directory for `cwd` from the nearest `.git`, or the permission failure on the way to it.
+fn find_git_dir(cwd: &str) -> Option<Result<PathBuf, AccessFailure>> {
+    for dir in Path::new(cwd).ancestors() {
+        let dot_git = dir.join(".git");
+        match fs::symlink_metadata(&dot_git) {
+            Ok(metadata) if metadata.is_file() => {
+                let text = match read_regular(&dot_git) {
+                    Ok(text) => text?,
+                    Err(error) => return denial(cwd, &dot_git, &error).map(Err),
+                };
+                let target = text.lines().next()?.strip_prefix("gitdir:")?.trim();
+                return Some(Ok(dir.join(target)));
+            }
+            Ok(_) => return Some(Ok(dot_git)),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+            Err(error) => return denial(cwd, &dot_git, &error).map(Err),
+        }
+    }
+    None
+}
+
+/// Replaces each link in `path` by its target using only the links themselves, so a link into a folder
+/// this process may not open is still named by that folder.
+pub(crate) fn resolve_links(path: &Path) -> PathBuf {
+    let mut resolved = PathBuf::new();
+    let mut pending: Vec<OsString> = path
+        .components()
+        .rev()
+        .map(|part| part.as_os_str().to_os_string())
+        .collect();
+    let mut links = 0;
+    while let Some(part) = pending.pop() {
+        let next = resolved.join(&part);
+        let is_link = fs::symlink_metadata(&next).is_ok_and(|meta| meta.file_type().is_symlink());
+        if is_link && links < 40 {
+            if let Ok(target) = fs::read_link(&next) {
+                links += 1;
+                if target.is_absolute() {
+                    resolved = PathBuf::new();
+                }
+                pending.extend(
+                    target
+                        .components()
+                        .rev()
+                        .map(|part| part.as_os_str().to_os_string()),
+                );
+                continue;
+            }
+        }
+        match part.to_str() {
+            Some("..") => {
+                resolved.pop();
+            }
+            Some(".") => {}
+            _ => resolved = next,
+        }
+    }
+    resolved
+}
+
 /// Calls real `git` (`GIT_OPTIONAL_LOCKS=0`, no lock grabbing). Cached by cwd within the same instance.
 #[derive(Default)]
 pub struct CommandGitResolver {
@@ -82,19 +271,24 @@ impl CommandGitResolver {
 }
 
 fn git(cwd: &str, args: &[&str]) -> Option<String> {
+    run_git(cwd, args).ok()
+}
+
+/// Ok with stdout, or Err with stderr when git ran and failed.
+fn run_git(cwd: &str, args: &[&str]) -> Result<String, String> {
     let out = Command::new("git")
         .arg("-C")
         .arg(cwd)
         .args(args)
         .env("GIT_OPTIONAL_LOCKS", "0")
+        .env("LC_ALL", "C")
         .stdin(Stdio::null())
-        .stderr(Stdio::null())
         .output()
-        .ok()?;
+        .map_err(|error| error.to_string())?;
     if !out.status.success() {
-        return None;
+        return Err(String::from_utf8_lossy(&out.stderr).to_string());
     }
-    Some(String::from_utf8_lossy(&out.stdout).to_string())
+    Ok(String::from_utf8_lossy(&out.stdout).to_string())
 }
 
 pub fn worktree_root(cwd: &str) -> Option<String> {
@@ -105,43 +299,257 @@ pub fn worktree_root(cwd: &str) -> Option<String> {
         .map(|out| out.strip_suffix('\n').unwrap_or(&out).to_owned())
 }
 
+/// One lookup: the repository, worktree, and branch, and the permission failure that cost any of them.
+fn lookup(cwd: &str) -> (Option<GitInfo>, Option<AccessFailure>) {
+    if cwd.is_empty() {
+        return (None, None);
+    }
+    match fs::metadata(cwd) {
+        Ok(metadata) if metadata.is_dir() => {}
+        Ok(_) => return (None, None),
+        Err(error) => return (None, denial(cwd, Path::new(cwd), &error)),
+    }
+    let out = match run_git(
+        cwd,
+        &[
+            "rev-parse",
+            "--path-format=absolute",
+            "--git-common-dir",
+            "--show-toplevel",
+            "--git-dir",
+        ],
+    ) {
+        Ok(out) => out,
+        Err(stderr) => {
+            let failure = access_failure_in(cwd, &stderr).or_else(|| probe_metadata(cwd, None));
+            return (None, failure);
+        }
+    };
+    let mut lines = out.lines();
+    let (Some(common), Some(top)) = (lines.next(), lines.next()) else {
+        return (None, None);
+    };
+    let common = common.trim().to_string();
+    let top = top.trim().to_string();
+    let git_dir = lines
+        .next()
+        .map(|dir| PathBuf::from(dir.trim()))
+        .unwrap_or_else(|| PathBuf::from(&common));
+    // symbolic-ref works on a branch with no commits yet; fails → None when detached
+    let (branch, failure) = match run_git(cwd, &["symbolic-ref", "--short", "-q", "HEAD"]) {
+        Ok(branch) => (
+            Some(branch.trim().to_string()).filter(|b| !b.is_empty()),
+            None,
+        ),
+        Err(stderr) => {
+            let failure = access_failure_in(cwd, &stderr)
+                .or_else(|| probe_metadata(cwd, Some((&git_dir, Path::new(&common)))));
+            (None, failure)
+        }
+    };
+    let repo_id = fs::canonicalize(&common)
+        .map(|p| p.to_string_lossy().to_string())
+        .unwrap_or(common);
+    let info = GitInfo {
+        repo_id,
+        worktree: top,
+        branch,
+    };
+    (Some(info), failure)
+}
+
 impl GitResolver for CommandGitResolver {
     fn resolve(&self, cwd: &str) -> Option<GitInfo> {
         if let Some(hit) = self.cache.borrow().get(cwd) {
             return hit.clone();
         }
-        let info = (|| {
-            if cwd.is_empty() || !Path::new(cwd).is_dir() {
-                return None;
-            }
-            let out = git(
-                cwd,
-                &[
-                    "rev-parse",
-                    "--path-format=absolute",
-                    "--git-common-dir",
-                    "--show-toplevel",
-                ],
-            )?;
-            let mut lines = out.lines();
-            let common = lines.next()?.trim().to_string();
-            let top = lines.next()?.trim().to_string();
-            // symbolic-ref works on a branch with no commits yet; fails → None when detached
-            let branch = git(cwd, &["symbolic-ref", "--short", "-q", "HEAD"])
-                .map(|b| b.trim().to_string())
-                .filter(|b| !b.is_empty());
-            let repo_id = std::fs::canonicalize(&common)
-                .map(|p| p.to_string_lossy().to_string())
-                .unwrap_or(common);
-            Some(GitInfo {
-                repo_id,
-                worktree: top,
-                branch,
-            })
-        })();
+        let (info, failure) = lookup(cwd);
+        record_access(cwd, failure);
         self.cache
             .borrow_mut()
             .insert(cwd.to_string(), info.clone());
         info
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn git_errors_name_the_path_they_could_not_open() {
+        let failure = access_failure_in(
+            "/work/app",
+            "fatal: cannot change to '/Users/x/Documents/app': Operation not permitted\n",
+        )
+        .unwrap();
+        assert_eq!(failure.path, PathBuf::from("/Users/x/Documents/app"));
+        assert!(failure.privacy);
+
+        let failure = access_failure_in("/work/app", "error: Permission denied\n").unwrap();
+        assert_eq!(failure.path, PathBuf::from("/work/app"));
+        assert!(!failure.privacy);
+
+        assert!(access_failure_in("/work/app", "fatal: not a git repository\n").is_none());
+        assert!(access_failure_in(
+            "/work/app",
+            "fatal: not a git repository: '/nonexistent/Permission denied'\n"
+        )
+        .is_none());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_lookup_that_hits_a_permission_error_is_recorded_until_it_succeeds() {
+        use std::os::unix::fs::PermissionsExt;
+        let root = tempfile::tempdir().unwrap();
+        let closed = root.path().join("closed");
+        let cwd = closed.join("app");
+        std::fs::create_dir_all(&cwd).unwrap();
+        let cwd = cwd.to_str().unwrap().to_owned();
+        std::fs::set_permissions(&closed, std::fs::Permissions::from_mode(0o000)).unwrap();
+        let resolved = CommandGitResolver::new().resolve(&cwd);
+        std::fs::set_permissions(&closed, std::fs::Permissions::from_mode(0o755)).unwrap();
+
+        assert_eq!(resolved, None);
+        let recorded = access_failures()
+            .into_iter()
+            .find(|failure| failure.cwd == cwd);
+        let recorded = recorded.expect("the denied lookup is recorded");
+        assert_eq!(recorded.path, resolve_links(Path::new(&cwd)));
+        assert!(!recorded.privacy);
+
+        CommandGitResolver::new().resolve(&cwd);
+        assert!(
+            access_failures().iter().all(|failure| failure.cwd != cwd),
+            "not a repo is not a denial"
+        );
+    }
+
+    #[cfg(unix)]
+    fn git_in(dir: &Path, args: &[&str]) {
+        let status = Command::new("git")
+            .arg("-C")
+            .arg(dir)
+            .args(args)
+            .env("LC_ALL", "C")
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status()
+            .unwrap();
+        assert!(status.success(), "git {args:?}");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_branch_ref_that_cannot_be_opened_is_recorded() {
+        use std::os::unix::fs::PermissionsExt;
+        let root = tempfile::tempdir().unwrap();
+        let repo = root.path().join("repo");
+        fs::create_dir_all(&repo).unwrap();
+        git_in(&repo, &["init", "-q", "-b", "private/topic"]);
+        git_in(
+            &repo,
+            &[
+                "-c",
+                "user.name=t",
+                "-c",
+                "user.email=t@t",
+                "commit",
+                "-q",
+                "--allow-empty",
+                "-m",
+                "x",
+            ],
+        );
+        let private = repo.join(".git/refs/heads/private");
+        let cwd = repo.to_str().unwrap().to_owned();
+        fs::set_permissions(&private, fs::Permissions::from_mode(0o000)).unwrap();
+        let resolved = CommandGitResolver::new().resolve(&cwd);
+        fs::set_permissions(&private, fs::Permissions::from_mode(0o755)).unwrap();
+
+        assert_eq!(resolved.and_then(|info| info.branch), None);
+        let recorded = access_failures()
+            .into_iter()
+            .find(|failure| failure.cwd == cwd)
+            .expect("the unreadable ref is recorded");
+        assert!(
+            recorded.path.ends_with("refs/heads/private/topic"),
+            "{recorded:?}"
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_worktree_whose_metadata_cannot_be_opened_is_recorded() {
+        use std::os::unix::fs::PermissionsExt;
+        let root = tempfile::tempdir().unwrap();
+        let metadata = root.path().join("elsewhere/gitdir");
+        let worktree = root.path().join("wt");
+        fs::create_dir_all(&metadata).unwrap();
+        fs::create_dir_all(&worktree).unwrap();
+        fs::write(
+            worktree.join(".git"),
+            format!("gitdir: {}\n", metadata.display()),
+        )
+        .unwrap();
+        let cwd = worktree.to_str().unwrap().to_owned();
+        fs::set_permissions(&metadata, fs::Permissions::from_mode(0o000)).unwrap();
+        CommandGitResolver::new().resolve(&cwd);
+        fs::set_permissions(&metadata, fs::Permissions::from_mode(0o755)).unwrap();
+
+        let recorded = access_failures()
+            .into_iter()
+            .find(|failure| failure.cwd == cwd)
+            .expect("the unreadable metadata is recorded");
+        assert_eq!(recorded.path, resolve_links(&metadata));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn unreadable_objects_or_loose_refs_are_recorded() {
+        use std::os::unix::fs::PermissionsExt;
+        for (branch, closed) in [("topic", "objects"), ("topic", "refs/heads/topic")] {
+            let root = tempfile::tempdir().unwrap();
+            let repo = root.path().join("repo");
+            fs::create_dir_all(&repo).unwrap();
+            git_in(&repo, &["init", "-q", "-b", branch]);
+            git_in(
+                &repo,
+                &[
+                    "-c",
+                    "user.name=t",
+                    "-c",
+                    "user.email=t@t",
+                    "commit",
+                    "-q",
+                    "--allow-empty",
+                    "-m",
+                    "x",
+                ],
+            );
+            let closed_path = repo.join(".git").join(closed);
+            let cwd = repo.to_str().unwrap().to_owned();
+            fs::set_permissions(&closed_path, fs::Permissions::from_mode(0o000)).unwrap();
+            CommandGitResolver::new().resolve(&cwd);
+            let mode = if closed == "objects" { 0o755 } else { 0o644 };
+            fs::set_permissions(&closed_path, fs::Permissions::from_mode(mode)).unwrap();
+
+            let recorded = access_failures()
+                .into_iter()
+                .find(|failure| failure.cwd == cwd)
+                .unwrap_or_else(|| panic!("{closed} is recorded"));
+            assert!(recorded.path.ends_with(closed), "{recorded:?}");
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_fifo_in_place_of_head_does_not_block() {
+        let root = tempfile::tempdir().unwrap();
+        let fifo = root.path().join("fifo");
+        let status = Command::new("mkfifo").arg(&fifo).status().unwrap();
+        assert!(status.success());
+        assert_eq!(read_regular(&fifo).unwrap(), None);
     }
 }

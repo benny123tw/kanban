@@ -151,6 +151,7 @@ impl Worker<'_> {
     }
 
     fn reset_git(&mut self, now: Instant) {
+        kanban_core::git::forget_access_failures();
         self.git = CommandGitResolver::new();
         self.git_deadline = now + GIT_TTL;
     }

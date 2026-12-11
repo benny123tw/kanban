@@ -40,6 +40,7 @@ fn the_report_compares_tools_with_the_app_and_labels_the_path() {
         Some(text(&helpers)),
         Some(text(&home.join(".kanban/bin"))),
         "your login shell (fish)".into(),
+        "Kanban".into(),
     )
     .unwrap();
 
@@ -64,7 +65,16 @@ fn only_invalid_arguments_throw() {
         (home.clone(), Some("relative".to_owned())),
     ] {
         assert!(matches!(
-            health_report(home.clone(), None, None, data, app, None, String::new()),
+            health_report(
+                home.clone(),
+                None,
+                None,
+                data,
+                app,
+                None,
+                String::new(),
+                "Kanban".into()
+            ),
             Err(BoardError::Invalid { .. })
         ));
     }
@@ -76,6 +86,7 @@ fn only_invalid_arguments_throw() {
         None,
         None,
         String::new(),
+        "Kanban".into(),
     )
     .unwrap();
     assert!(!missing.data_dir_exists);

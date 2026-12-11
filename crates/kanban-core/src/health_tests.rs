@@ -66,6 +66,8 @@ impl Fixture {
             data_dir: &self.data,
             reference_tools: reference.then_some(self.app_tools.as_path()),
             path: path.map(|value| (value.as_os_str(), "this shell")),
+            reader: "Kanban",
+            git_access: &[],
         })
     }
 }
@@ -410,5 +412,103 @@ fn an_event_log_twice_the_rotation_size_is_a_problem() {
         finding.message.contains("holds 20 MB"),
         "{}",
         finding.message
+    );
+}
+
+fn failure(cwd: &Path, path: &Path, privacy: bool) -> crate::git::AccessFailure {
+    crate::git::AccessFailure {
+        cwd: cwd.display().to_string(),
+        path: path.to_path_buf(),
+        privacy,
+    }
+}
+
+fn folder_findings(failures: &[crate::git::AccessFailure], home: &Path) -> Vec<String> {
+    let mut findings = Vec::new();
+    check_folder_access(failures, "Kanban Dev", Some(home), &mut findings);
+    assert!(findings
+        .iter()
+        .all(|f| f.level == Level::Warning && f.code == "folder_access_denied"));
+    findings.into_iter().map(|f| f.message).collect()
+}
+
+#[test]
+fn privacy_denials_under_one_protected_folder_are_one_warning() {
+    let home = Path::new("/nonexistent-home");
+    let a = home.join("Documents/a");
+    let b = home.join("Documents/b/sub");
+    let messages = folder_findings(&[failure(&a, &a, true), failure(&b, &b, true)], home);
+    assert_eq!(messages.len(), 1, "{messages:?}");
+    let message = &messages[0];
+    assert!(
+        message.starts_with(
+            "Kanban Dev cannot open /nonexistent-home/Documents, so sessions in 2 folders"
+        ),
+        "{message}"
+    );
+    assert!(
+        message.contains(
+            "Allow Kanban Dev to open it in System Settings › Privacy & Security › Files & Folders"
+        ),
+        "{message}"
+    );
+}
+
+#[test]
+fn each_kind_of_denial_gets_its_own_advice() {
+    let home = Path::new("/nonexistent-home");
+    let src = home.join("src/app");
+    let metadata = home.join("Downloads/repo/.git/worktrees/app");
+    let volume = Path::new("/Volumes/Work/repo");
+    let mail = home.join("Library/Mail/x");
+    let closed = home.join("code/closed");
+    let messages = folder_findings(
+        &[
+            failure(&src, &metadata, true),
+            failure(volume, volume, true),
+            failure(&mail, &mail, true),
+            failure(&closed, &closed, false),
+        ],
+        home,
+    );
+    assert_eq!(messages.len(), 4, "{messages:?}");
+    assert!(messages[0].starts_with("Kanban Dev cannot open /nonexistent-home/Downloads, so sessions in 1 folder, such as /nonexistent-home/src/app"), "{}", messages[0]);
+    assert!(
+        messages[1].contains("Removable Volumes or Network Volumes"),
+        "{}",
+        messages[1]
+    );
+    assert!(
+        messages[2]
+            .starts_with("macOS does not let Kanban Dev open /nonexistent-home/Library/Mail/x"),
+        "{}",
+        messages[2]
+    );
+    assert!(
+        messages[3].starts_with(
+            "Kanban Dev does not have permission to open /nonexistent-home/code/closed"
+        ),
+        "{}",
+        messages[3]
+    );
+    assert!(!messages[3].contains("Files & Folders"), "{}", messages[3]);
+}
+
+#[cfg(unix)]
+#[test]
+fn a_link_into_a_protected_folder_is_named_by_that_folder() {
+    let root = tempfile::tempdir().unwrap();
+    let home = root.path();
+    fs::create_dir_all(home.join("Documents")).unwrap();
+    // The target need not be reachable: only the link is read.
+    std::os::unix::fs::symlink(home.join("Documents/client"), home.join("src")).unwrap();
+    let resolved = crate::git::resolve_links(&home.join("src/project"));
+    assert_eq!(
+        resolved,
+        crate::git::resolve_links(home).join("Documents/client/project")
+    );
+    assert_eq!(
+        protected_root(&resolved, Some(home)),
+        Some(crate::git::resolve_links(home).join("Documents"))
     );
 }

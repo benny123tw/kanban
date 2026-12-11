@@ -33,6 +33,11 @@ pub struct HealthOptions<'a> {
     /// A `PATH` value and who it belongs to, such as "this shell". The app's own environment is not
     /// the login shell's, so each caller reports the one it can see.
     pub path: Option<(&'a OsStr, &'a str)>,
+    /// What macOS asks about folder access for this check: "Kanban" in the app, the terminal for `kan doctor`.
+    /// Folder access is granted per app, so each caller can only report its own.
+    pub reader: &'a str,
+    /// Permission failures from this process's Git lookups (`git::access_failures`).
+    pub git_access: &'a [crate::git::AccessFailure],
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize)]
@@ -219,6 +224,14 @@ pub fn report(options: &HealthOptions<'_>) -> HealthReport {
             health
         })
         .collect();
+
+    let home = std::env::var_os("HOME").map(PathBuf::from);
+    check_folder_access(
+        options.git_access,
+        options.reader,
+        home.as_deref(),
+        &mut findings,
+    );
 
     let bin = options.hook_home.home.join(".kanban/bin");
     // The guide installs into an empty folder; anything else is Replace Tools, as in kanban-core's tools module.
@@ -568,6 +581,90 @@ fn has_execute_bit(meta: &fs::Metadata) -> bool {
 #[cfg(not(unix))]
 fn has_execute_bit(_meta: &fs::Metadata) -> bool {
     true
+}
+
+/// Reports the permission failures the board's Git lookups hit, grouped by what grants access.
+fn check_folder_access(
+    failures: &[crate::git::AccessFailure],
+    reader: &str,
+    home: Option<&Path>,
+    findings: &mut Vec<Finding>,
+) {
+    let settings = "System Settings › Privacy & Security › Files & Folders";
+    let mut grouped = BTreeMap::<(Grant, PathBuf), Vec<&str>>::new();
+    for failure in failures {
+        let key = if failure.privacy {
+            match protected_root(&failure.path, home) {
+                Some(root) => (Grant::Folder, root),
+                None if on_volume(&failure.path) => (Grant::Volume, failure.path.clone()),
+                None => (Grant::Unknown, failure.path.clone()),
+            }
+        } else {
+            (Grant::Permissions, failure.path.clone())
+        };
+        grouped.entry(key).or_default().push(&failure.cwd);
+    }
+    for ((grant, path), folders) in grouped {
+        let shown = path.display();
+        let lost = format!(
+            "so sessions in {}, such as {}, are not matched to their Git branches",
+            plural(folders.len(), "folder"),
+            folders[0]
+        );
+        let message = match grant {
+            Grant::Folder => format!(
+                "{reader} cannot open {shown}, {lost}. Allow {reader} to open it in {settings}, \
+                 then quit and reopen {reader}."
+            ),
+            Grant::Volume => format!(
+                "{reader} cannot open {shown}, {lost}. Allow {reader} to use Removable Volumes or \
+                 Network Volumes in {settings}, then quit and reopen {reader}."
+            ),
+            Grant::Unknown => format!(
+                "macOS does not let {reader} open {shown}, {lost}. Check System Settings › Privacy \
+                 & Security for a setting that covers it."
+            ),
+            Grant::Permissions => format!(
+                "{reader} does not have permission to open {shown}, {lost}. Check the permissions \
+                 of that path."
+            ),
+        };
+        findings.push(warning("folder_access_denied", message));
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum Grant {
+    Folder,
+    Volume,
+    Unknown,
+    Permissions,
+}
+
+fn on_volume(path: &Path) -> bool {
+    path.starts_with("/Volumes")
+}
+
+/// The folder macOS asks about by name: Desktop, Documents, Downloads, or iCloud Drive.
+fn protected_root(folder: &Path, home: Option<&Path>) -> Option<PathBuf> {
+    let home = home.map(crate::git::resolve_links)?;
+    [
+        "Desktop",
+        "Documents",
+        "Downloads",
+        "Library/Mobile Documents",
+    ]
+    .iter()
+    .map(|name| home.join(name))
+    .find(|root| folder.starts_with(root))
+}
+
+fn plural(count: usize, noun: &str) -> String {
+    if count == 1 {
+        format!("1 {noun}")
+    } else {
+        format!("{count} {noun}s")
+    }
 }
 
 fn info(code: &'static str, message: String) -> Finding {
