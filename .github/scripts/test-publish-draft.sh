@@ -16,7 +16,7 @@ case "$*" in
         else
             echo "$FAKE_TAGGED"
         fi ;;
-    *"/releases/1 "*) printf '%b' "$FAKE_BODY" ;;
+    *"/releases/1 "*) printf '%b\n' "$FAKE_BODY" ;;
     *"/releases "*) if [[ -n "$FAKE_RELEASES" ]]; then printf '%b\n' "$FAKE_RELEASES"; fi ;;
     "release edit"* | "release create"*)
         for arg; do
@@ -97,6 +97,27 @@ if run "older draft" 0 abc123 'draft\t1' "Changelog mentions build 9999.\n$(draf
 fi
 if run "same build retry" 0 abc123 'draft\t1' "$(draft 5001)"; then
     expect "same build retry" log '^release upload '
+fi
+for retry in 1 2; do
+    body=${notes_after_retry:-"$(draft 5001)"}
+    if run "repeated retry $retry" 0 abc123 'draft\t1' "$body"; then
+        printf 'Notes\n\n<!-- kanban-release build=5001 commit=abc123 -->\n' > "$temp/want"
+        if ! cmp -s "$temp/notes" "$temp/want"; then
+            echo "FAIL repeated retry $retry: notes changed shape"
+            sed 's/^/    /' "$temp/notes"
+            failures=$((failures + 1))
+        fi
+        notes_after_retry=$(sed 's/\\/\\\\/g' "$temp/notes" | awk '{printf "%s\\n", $0}')
+    fi
+done
+if run "blank lines with spaces before the marker" 0 abc123 'draft\t1' \
+    'Notes  \n\n  More\n \t\n\r\n<!-- kanban-release build=4001 commit=abc123 -->\n\n'; then
+    printf 'Notes  \n\n  More\n\n<!-- kanban-release build=5001 commit=abc123 -->\n' > "$temp/want"
+    if ! cmp -s "$temp/notes" "$temp/want"; then
+        echo "FAIL blank lines with spaces before the marker: notes changed shape"
+        od -c "$temp/notes" | sed 's/^/    /'
+        failures=$((failures + 1))
+    fi
 fi
 if run "newer draft" 1 abc123 'draft\t1' "$(draft 6001)"; then
     expect "newer draft" out 'holds build 6001'
