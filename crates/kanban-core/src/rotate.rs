@@ -283,6 +283,7 @@ mod tests {
         let archive = root.join("archive");
         fs::create_dir(&archive).unwrap();
         let done = Arc::new(AtomicBool::new(false));
+        let deadline = Instant::now() + Duration::from_secs(60);
         let generations = Arc::new(AtomicUsize::new(0));
         let rotations = Arc::new(AtomicUsize::new(0));
 
@@ -332,11 +333,14 @@ mod tests {
                         {
                             return seq;
                         }
-                        let deadline = Instant::now() + Duration::from_secs(30);
                         while rotations.load(Ordering::Relaxed) == before {
                             assert!(Instant::now() < deadline, "the rotator made no progress");
                             std::thread::sleep(Duration::from_millis(1));
                         }
+                        assert!(
+                            Instant::now() < deadline,
+                            "the rotator dropped too few generations in time"
+                        );
                     }
                 })
             })
