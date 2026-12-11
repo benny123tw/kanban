@@ -594,10 +594,9 @@ fn check_folder_access(
     let mut grouped = BTreeMap::<(Grant, PathBuf), Vec<&str>>::new();
     for failure in failures {
         let key = if failure.privacy {
-            let resolved = resolve_links(&failure.path);
-            match protected_root(&resolved, home) {
+            match protected_root(&failure.path, home) {
                 Some(root) => (Grant::Folder, root),
-                None if on_volume(&resolved) => (Grant::Volume, resolved),
+                None if on_volume(&failure.path) => (Grant::Volume, failure.path.clone()),
                 None => (Grant::Unknown, failure.path.clone()),
             }
         } else {
@@ -642,52 +641,13 @@ enum Grant {
     Permissions,
 }
 
-/// Replaces each link in `path` by its target using only the links themselves, so a link into a folder
-/// this process may not open is still named by that folder.
-fn resolve_links(path: &Path) -> PathBuf {
-    let mut resolved = PathBuf::new();
-    let mut pending: Vec<std::ffi::OsString> = path
-        .components()
-        .rev()
-        .map(|part| part.as_os_str().to_os_string())
-        .collect();
-    let mut links = 0;
-    while let Some(part) = pending.pop() {
-        let next = resolved.join(&part);
-        let is_link = fs::symlink_metadata(&next).is_ok_and(|meta| meta.file_type().is_symlink());
-        if is_link && links < 40 {
-            if let Ok(target) = fs::read_link(&next) {
-                links += 1;
-                if target.is_absolute() {
-                    resolved = PathBuf::new();
-                }
-                pending.extend(
-                    target
-                        .components()
-                        .rev()
-                        .map(|part| part.as_os_str().to_os_string()),
-                );
-                continue;
-            }
-        }
-        match part.to_str() {
-            Some("..") => {
-                resolved.pop();
-            }
-            Some(".") => {}
-            _ => resolved = next,
-        }
-    }
-    resolved
-}
-
 fn on_volume(path: &Path) -> bool {
     path.starts_with("/Volumes")
 }
 
 /// The folder macOS asks about by name: Desktop, Documents, Downloads, or iCloud Drive.
 fn protected_root(folder: &Path, home: Option<&Path>) -> Option<PathBuf> {
-    let home = home.map(resolve_links)?;
+    let home = home.map(crate::git::resolve_links)?;
     [
         "Desktop",
         "Documents",

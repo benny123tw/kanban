@@ -502,13 +502,13 @@ fn a_link_into_a_protected_folder_is_named_by_that_folder() {
     fs::create_dir_all(home.join("Documents")).unwrap();
     // The target need not be reachable: only the link is read.
     std::os::unix::fs::symlink(home.join("Documents/client"), home.join("src")).unwrap();
-    let resolved = resolve_links(&home.join("src/project"));
+    let resolved = crate::git::resolve_links(&home.join("src/project"));
     assert_eq!(
         resolved,
-        resolve_links(home).join("Documents/client/project")
+        crate::git::resolve_links(home).join("Documents/client/project")
     );
     assert_eq!(
         protected_root(&resolved, Some(home)),
-        Some(resolve_links(home).join("Documents"))
+        Some(crate::git::resolve_links(home).join("Documents"))
     );
 }
