@@ -82,8 +82,13 @@ Kanban 0.1 is for Apple silicon Macs on macOS 26. It is signed ad hoc, not notar
    ```
 
    A browser download works too. Download both files into a new folder and run the same `shasum` line there.
-2. Open the DMG, drag **Kanban** onto **Applications**, then eject the DMG.
-3. Open `/Applications/Kanban.app`. A browser download is quarantined, so macOS blocks the first launch: open **System Settings › Privacy & Security**, choose **Open Anyway** for Kanban, and confirm. A `gh release download` adds no quarantine, so the app opens directly.
+2. Open the DMG, drag **Kanban** onto **Applications** in Finder, then eject the DMG. Use Finder rather than copying in Terminal: a Terminal copy from a quarantined DMG can make macOS run the app from a random temporary path (App Translocation).
+3. Open `/Applications/Kanban.app`. A browser download is quarantined, so macOS blocks the app:
+   1. In the dialog that says Kanban was not opened, choose **Done**, not **Move to Trash**.
+   2. In **System Settings › Privacy & Security**, choose **Open Anyway** next to “Kanban” was blocked.
+   3. In the warning that follows, choose **Open Anyway** (or **Open**) and confirm with your password or Touch ID.
+
+   A new copy from a browser download can need this again, even of a version you approved before. A `gh release download` adds no quarantine, so the app should open directly.
 4. On the first launch, the setup guide opens in the board window. It installs `kan` and `kanban-hook` into `~/.kanban/bin`, merges Kanban's hooks into the agents you pick, and asks for notification permission. Each of those happens only when you click its button. For Codex, trust the new hooks with `/hooks`. Reopen the guide any time with **Kanban › Set Up Agents…**.
 5. Put `~/.kanban/bin` on your PATH with the line the guide shows, so agents can run `kan`. Add the [agent convention](docs/DESIGN.md#6-intent--next-step-fields-what-pitwall-does-not-have) to `CLAUDE.md` / `AGENTS.md`.
 
