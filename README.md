@@ -69,18 +69,107 @@ Omit `DATA_DIR` for a normal launch. An explicit `DATA_DIR` must point to an exi
 
 Inside: `events.jsonl` (written by the hook) and `tasks.jsonl` (written by the CLI). Both are append-only; you can `tail -f` them.
 
-## Installing the hook (after M0, and only you do this)
+## Install
+
+Kanban 0.1 is for Apple silicon Macs on macOS 26. It is signed ad hoc, not notarized. Each release on the [Releases page](https://github.com/benny123tw/kanban/releases) has a DMG and its SHA-256. The commands below work in zsh and fish.
+
+1. Download the release into a new folder and check it. Replace `v0.1.0` with the tag you are installing. A release candidate such as `v0.1.0-rc.2` carries the same file names as `v0.1.0`, so keep each release in its own folder.
+
+   ```sh
+   mkdir ~/Downloads/kanban-v0.1.0
+   cd ~/Downloads/kanban-v0.1.0
+   gh release download v0.1.0 -R benny123tw/kanban -p 'Kanban-*.dmg*' && shasum -a 256 -c Kanban-*.dmg.sha256
+   ```
+
+   A browser download works too. Download both files into a new folder and run the same `shasum` line there.
+2. Open the DMG, drag **Kanban** onto **Applications**, then eject the DMG.
+3. Open `/Applications/Kanban.app`. A browser download is quarantined, so macOS blocks the first launch: open **System Settings › Privacy & Security**, choose **Open Anyway** for Kanban, and confirm. A `gh release download` adds no quarantine, so the app opens directly.
+4. On the first launch, the setup guide opens in the board window. It installs `kan` and `kanban-hook` into `~/.kanban/bin`, merges Kanban's hooks into the agents you pick, and asks for notification permission. Each of those happens only when you click its button. For Codex, trust the new hooks with `/hooks`. Reopen the guide any time with **Kanban › Set Up Agents…**.
+5. Put `~/.kanban/bin` on your PATH with the line the guide shows, so agents can run `kan`. Add the [agent convention](docs/DESIGN.md#6-intent--next-step-fields-what-pitwall-does-not-have) to `CLAUDE.md` / `AGENTS.md`.
+
+**Settings › Data** shows the data directory, and **Settings › Health** checks hooks, tools, and logs. The steps below use the default data directory, `~/Library/Application Support/kanban`; if Settings shows another, use that path instead.
+
+### From source
+
+Build the tools and install the hooks yourself. Name only the agents you use.
 
 ```sh
+cargo build --locked --release -p kanban-cli -p kanban-hook
 mkdir -p ~/.kanban/bin
 cp target/release/kanban-hook target/release/kan ~/.kanban/bin/
-kan hooks status
-kan hooks install --agent claude --agent codex --dry-run   # show what would change
-kan hooks install --agent claude --agent codex
-kan doctor                                                 # check hooks, tools, PATH, and logs
+~/.kanban/bin/kan hooks install --agent claude --agent codex --dry-run   # show what would change
+~/.kanban/bin/kan hooks install --agent claude --agent codex
+~/.kanban/bin/kan doctor                                                 # check hooks, tools, PATH, and logs
 ```
 
-`kan hooks install` writes only the agents you name. It backs up each config first (`~/.claude/settings.json`, `~/.codex/hooks.json`), merges the [Claude Code](docs/DESIGN.md#44-claude-code-config-claudesettingsjson-for-m1) or [Codex](docs/DESIGN.md#45-codex-config-codexhooksjson-for-m1) handlers next to your existing hooks, and leaves a file it cannot parse untouched. For Codex, review and trust the hooks in `/hooks`. `kan hooks uninstall --agent <agent>` removes only Kanban's handlers. Put `~/.kanban/bin` on PATH so agents can find the CLI, and add the [agent convention](docs/DESIGN.md#6-intent--next-step-fields-what-pitwall-does-not-have) to `CLAUDE.md` / `AGENTS.md`.
+`kan hooks install` writes only the agents you name. When it changes an existing config, it first backs it up as `<file>.kanban-backup-YYYYMMDD-HHMMSS` next to `~/.claude/settings.json` or `~/.codex/hooks.json`. It merges the [Claude Code](docs/DESIGN.md#44-claude-code-config-claudesettingsjson-for-m1) or [Codex](docs/DESIGN.md#45-codex-config-codexhooksjson-for-m1) handlers next to your existing hooks, and leaves a file it cannot parse untouched. It reads `HOME`, `CLAUDE_CONFIG_DIR`, and `CODEX_HOME` from its environment. Then put `~/.kanban/bin` on your PATH and, for Codex, trust the hooks with `/hooks`. Kanban has no record of tools copied by hand, so if they differ from the app's copies, it leaves them alone until you choose **Replace Tools**.
+
+## Upgrade
+
+1. Quit Kanban from its menu bar icon. Finish or pause agent sessions, so the logs stay still while you copy them.
+2. Back up the tools and the data directory into a new folder named after the tag you are leaving. Change `v0.1.0` to that tag. Go on only if the line prints `backed up`.
+
+   ```sh
+   mkdir ~/kanban-backup-v0.1.0 && cp -Rp ~/.kanban/bin ~/kanban-backup-v0.1.0/bin && cp -Rp ~/Library/"Application Support"/kanban ~/kanban-backup-v0.1.0/data && echo backed up
+   ```
+
+3. Install the new DMG as in [Install](#install), replacing the app in Applications, and open it.
+4. When the tools in `~/.kanban/bin` differ from the new app's copies:
+   - If both are still the pair Kanban last installed and the new app is newer (a higher version, or the same version with a higher build number), Kanban replaces them on its own. The Version row in **Settings › Health** then says they were updated automatically, and from which version.
+   - Otherwise, such as for tools copied by hand, Health shows **Replace Tools**, which overwrites both with the app's copies.
+   - If neither tool is installed, use **Install** in **Kanban › Set Up Agents…**.
+5. Read the release notes. A minor version (0.1 → 0.2) can change a hook definition, which Codex stops running until you trust it again in `/hooks`.
+
+Replacing the tools leaves the agent configs and Codex's trust alone.
+
+## Roll back
+
+Kanban never replaces tools with an older build on its own, so a rollback puts the tools back by hand. The commands below stop without changing anything if the backup is missing or an earlier rollback left a `.newer` folder; move that folder away first.
+
+1. Quit Kanban and stop agent sessions.
+2. Install the previous version's DMG over the app, but do not open it yet.
+3. If the newer version's notes say it added a task operation, restore the data backup. Activity recorded after the backup is lost; the newer logs stay in `kanban.newer`.
+
+   ```sh
+   cd ~/Library/"Application Support" && test ! -e kanban.newer && cp -Rp ~/kanban-backup-v0.1.0/data kanban.restore && mv kanban kanban.newer && mv kanban.restore kanban && echo restored
+   ```
+
+4. Put back the previous tools: restore the backup, which keeps the newer tools in `~/.kanban/bin.newer`, or open the older app and choose **Replace Tools** in **Settings › Health**.
+
+   ```sh
+   cd ~/.kanban && test ! -e bin.newer && cp -Rp ~/kanban-backup-v0.1.0/bin bin.restore && test -x bin.restore/kan -a -x bin.restore/kanban-hook && mv bin bin.newer && mv bin.restore bin && echo restored
+   ```
+
+5. Open Kanban, start an agent session, and check that it appears on the board. If **Settings › Health** reports bad task lines, quit Kanban and restore the data backup as in step 3.
+
+## Uninstall
+
+1. Before quitting Kanban, note in **Settings › Health** which agents are connected or need repair, and the config path of each, and in **Settings › Data**, the data directory. Then quit Kanban.
+2. Remove the hooks from those agents. Run it from a terminal whose `HOME`, `CLAUDE_CONFIG_DIR`, and `CODEX_HOME` match those the setup guide used; the guide reads them from your login shell. Use the absolute path, since the tools are about to go.
+
+   ```sh
+   ~/.kanban/bin/kan hooks uninstall --agent claude --agent codex
+   ~/.kanban/bin/kan hooks status
+   ```
+
+   `status` should say `not_connected` for each agent, at the same config paths Settings showed. Make sure that none of those files mentions `kanban-hook` any more before going on: a hook left behind would run a deleted program. Only Kanban's handlers are removed, and a config is backed up before it changes.
+3. Move `/Applications/Kanban.app` to the Trash.
+4. Delete Kanban's tools and only those. Leave the rest of `~/.kanban` alone.
+
+   ```sh
+   cd ~/.kanban/bin && rm -f kan kanban-hook .kanban-tools.json .kanban-tools.lock .kanban-tools.recovery.json \
+       kan.kanban-tmp kanban-hook.kanban-tmp kan.kanban-previous kanban-hook.kanban-previous \
+       .kanban-tools.json.kanban-tmp .kanban-tools.recovery.json.kanban-tmp
+   ```
+
+5. Remove `~/.kanban/bin` from your PATH, and the agent convention from `CLAUDE.md` / `AGENTS.md`. In zsh or bash, delete the line from `~/.zshrc` or `~/.bash_profile`. In fish, delete the `fish_add_path` line from `config.fish`. `fish_add_path` also stores the entry in `fish_user_paths`, usually as a universal variable; `set --show fish_user_paths` says which. For a universal one, run `set -U fish_user_paths (string match -v ~/.kanban/bin $fish_user_paths)`.
+6. Kanban's preferences stay, so a reinstall skips the guide. To start fresh, run `defaults delete io.github.benny123tw.kanban`.
+
+**Delete the logs (optional).** As a separate step, after backing it up, delete the data directory. It holds `tasks.jsonl` and the two retained event logs, `events.jsonl` and `events.1.jsonl`. If you pointed Kanban at a folder that holds other files, delete only those three.
+
+```sh
+rm -rf ~/Library/"Application Support"/kanban
+```
 
 ## CLI
 
