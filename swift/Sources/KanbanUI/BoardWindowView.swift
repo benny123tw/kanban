@@ -183,7 +183,7 @@ private struct PageView: View, @MainActor Equatable {
 
   @ViewBuilder private var content: some View {
     let projection = model.projection ?? .empty(now: 0)
-    let scroll = revealing.map(PageScroll.revealed) ?? .current(model)
+    let scroll = revealing.map(PageScroll.revealed) ?? .current(model, page: page)
     switch page {
     case .board:
       BoardContentView(

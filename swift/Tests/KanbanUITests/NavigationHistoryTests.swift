@@ -126,22 +126,22 @@ private func waitingColumn(_ model: BoardModel) throws -> [String] {
   let (model, directory) = try await makeModel()
   defer { try? FileManager.default.removeItem(at: directory) }
   let waiting = try waitingColumn(model)
-  model.scroll[.board] = CGPoint(x: 0, y: 120)
+  model.scroll[.board] = ScrollSpot(offset: CGPoint(x: 0, y: 120))
 
   await model.open(waiting[0])
   #expect(model.scroll[.detailMain] == nil)
-  model.scroll[.detailMain] = CGPoint(x: 0, y: 300)
+  model.scroll[.detailMain] = ScrollSpot(offset: CGPoint(x: 0, y: 300))
 
   model.section = .needsYou
   await model.goBack()?.value
-  #expect(model.scroll[.detailMain] == CGPoint(x: 0, y: 300))
+  #expect(model.scroll[.detailMain] == ScrollSpot(offset: CGPoint(x: 0, y: 300)))
 
   await model.openNeighbor(1)
   #expect(model.scroll[.detailMain] == nil, "J starts the next task at the top")
-  #expect(model.scroll[.board] == CGPoint(x: 0, y: 120))
+  #expect(model.scroll[.board] == ScrollSpot(offset: CGPoint(x: 0, y: 120)))
 
   model.closeDetail()
-  #expect(model.scroll[.board] == CGPoint(x: 0, y: 120), "Escape keeps the board where it was")
+  #expect(model.scroll[.board] == ScrollSpot(offset: CGPoint(x: 0, y: 120)), "Escape keeps the board where it was")
 }
 
 @MainActor
@@ -173,7 +173,7 @@ private func waitingColumn(_ model: BoardModel) throws -> [String] {
   defer { try? FileManager.default.removeItem(at: directory) }
 
   model.section = .working
-  model.scroll[.working] = CGPoint(x: 0, y: 120)
+  model.scroll[.working] = ScrollSpot(offset: CGPoint(x: 0, y: 120))
   model.section = .waiting
   model.section = .done
   #expect(model.page == .done)
@@ -183,7 +183,7 @@ private func waitingColumn(_ model: BoardModel) throws -> [String] {
   await model.goBack()?.value
   #expect(model.page == .working)
   #expect(model.section == .working)
-  #expect(model.scroll[.working] == CGPoint(x: 0, y: 120))
+  #expect(model.scroll[.working] == ScrollSpot(offset: CGPoint(x: 0, y: 120)))
 
   await model.goForward()?.value
   #expect(model.page == .waiting)
@@ -211,11 +211,11 @@ private func waitingColumn(_ model: BoardModel) throws -> [String] {
   defer { try? FileManager.default.removeItem(at: directory) }
 
   model.section = .done
-  model.scroll[.done] = CGPoint(x: 0, y: 300)
+  model.scroll[.done] = ScrollSpot(offset: CGPoint(x: 0, y: 300))
   await model.goBack()?.value
   #expect(model.page == .board)
   model.section = .done
-  #expect(model.scroll[.done] == CGPoint(x: 0, y: 300))
+  #expect(model.scroll[.done] == ScrollSpot(offset: CGPoint(x: 0, y: 300)))
 }
 
 @MainActor
@@ -232,4 +232,48 @@ private func waitingColumn(_ model: BoardModel) throws -> [String] {
   await model.goBack()?.value
   await model.goBack()?.value
   #expect(model.page == .task("KAN-5"), "Back still brings the detail again")
+}
+
+@MainActor
+@Test func lazyRowsReportTheRowAtTheTopEdgeOnceItIsDrawn() {
+  let rows = LazyRowFrames()
+  let first = DetailProjection.ActivityRowID(tsMs: 9, sessionKey: nil, ordinal: 0)
+  let middle = DetailProjection.ActivityRowID(tsMs: 5, sessionKey: nil, ordinal: 0)
+  let below = DetailProjection.ActivityRowID(tsMs: 4, sessionKey: nil, ordinal: 0)
+  var reported: [ScrollSpot] = []
+  rows.report = { reported.append($0) }
+  rows.set(first, minY: 300, maxY: 350)
+
+  rows.scrolled(to: CGPoint(x: 0, y: 100))
+  #expect(reported.last == ScrollSpot(offset: CGPoint(x: 0, y: 100)), "Above the rows, only the offset is kept")
+
+  rows.scrolled(to: CGPoint(x: 0, y: 5000))
+  #expect(reported.last?.topRow == nil, "The row at the new offset is not drawn yet")
+  rows.set(middle, minY: 4980, maxY: 5040)
+  #expect(reported.last == ScrollSpot(offset: CGPoint(x: 0, y: 5000), topRow: TopRow(id: middle, depth: 20)))
+  #expect(rows.span(of: middle) == 4980..<5040)
+
+  let count = reported.count
+  rows.set(below, minY: 5040, maxY: 5100)
+  #expect(reported.count == count, "A row below the top edge changes nothing")
+
+  rows.remove(middle)
+  #expect(rows.span(of: middle) == nil)
+  #expect(reported.last?.topRow == nil, "A removed top row is not kept")
+}
+
+@MainActor
+@Test func aPageThatWasLeftNoLongerWritesItsOffsets() async throws {
+  let (model, directory) = try await makeModel()
+  defer { try? FileManager.default.removeItem(at: directory) }
+  let waiting = try waitingColumn(model)
+
+  await model.open(waiting[0])
+  let left = PageScroll.current(model, page: model.page)
+  await model.openNeighbor(1)
+  left.record?(.detailMain, ScrollSpot(offset: CGPoint(x: 0, y: 900)))
+  #expect(model.scroll[.detailMain] == nil, "J starts the next task at the top even if the last one reports late")
+
+  PageScroll.current(model, page: model.page).record?(.detailMain, ScrollSpot(offset: CGPoint(x: 0, y: 40)))
+  #expect(model.scroll[.detailMain] == ScrollSpot(offset: CGPoint(x: 0, y: 40)))
 }
