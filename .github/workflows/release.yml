@@ -124,10 +124,62 @@ jobs:
           name: dmg
           path: dist/
           if-no-files-found: error
+          overwrite: true
+
+  notes:
+    name: Write the release notes
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+
+    steps:
+      - name: Check out source with its tags
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+
+      # The release check runs on a candidate, so a release must be the commit of a candidate.
+      - name: Check that a release sits on a candidate
+        if: ${{ !contains(github.ref_name, '-rc.') }}
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          if ! git tag --points-at HEAD | grep -qxE "${TAG//./\\.}-rc\\.[1-9][0-9]*"; then
+            echo "::error::$TAG must be tagged on the commit of a $TAG-rc.N candidate that passed the release check."
+            exit 1
+          fi
+
+      - name: Install git-cliff
+        env:
+          VERSION: 2.14.2
+          SHA256: 24f397c733add5390fdceee3a2088588ab0d5f944ce00d34cb7029b888cf2db4
+        run: |
+          archive="git-cliff-$VERSION-x86_64-unknown-linux-gnu.tar.gz"
+          curl --fail --silent --show-error --location --output "$RUNNER_TEMP/$archive" \
+            "https://github.com/orhun/git-cliff/releases/download/v$VERSION/$archive"
+          echo "$SHA256  $RUNNER_TEMP/$archive" | sha256sum --check --strict
+          tar -xzf "$RUNNER_TEMP/$archive" -C "$RUNNER_TEMP"
+          echo "$RUNNER_TEMP/git-cliff-$VERSION" >> "$GITHUB_PATH"
+
+      - name: Write the notes
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          mkdir notes
+          bash .github/scripts/release-notes.sh "$TAG" notes/notes.md
+          cat notes/notes.md
+
+      - name: Upload the notes
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: notes
+          path: notes/
+          if-no-files-found: error
+          overwrite: true
 
   publish:
-    name: Publish the draft release
-    needs: [rust, build]
+    name: Publish the release
+    needs: [rust, build, notes]
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
@@ -147,13 +199,19 @@ jobs:
           name: dmg
           path: ${{ runner.temp }}/dist
 
+      - name: Download the notes
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: notes
+          path: ${{ runner.temp }}/notes
+
       - name: Check the DMG checksum
         working-directory: ${{ runner.temp }}/dist
         env:
           DMG: ${{ needs.build.outputs.dmg }}
         run: sha256sum --check --strict "$DMG.sha256"
 
-      - name: Create or update the draft release
+      - name: Publish the release
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
@@ -162,4 +220,5 @@ jobs:
           PRERELEASE: ${{ needs.build.outputs.prerelease }}
           BUILD_NUMBER: ${{ needs.build.outputs.build_number }}
           DIST: ${{ runner.temp }}/dist
-        run: bash .github/scripts/publish-draft.sh "$DIST"
+          NOTES: ${{ runner.temp }}/notes/notes.md
+        run: bash .github/scripts/publish-release.sh "$DIST" "$NOTES"
