@@ -21,8 +21,17 @@ public struct DetailProjection: Sendable {
     case session, working, needsYou, idle, note, op, blocked, done
   }
 
+  /// Stays with its event when the timeline gains earlier events, such as those of an older
+  /// session claimed later, which shift every position after them.
+  public struct ActivityRowID: Hashable, Sendable {
+    public let tsMs: UInt64
+    public let sessionKey: String?
+    /// The event's place among the events with the same time and session.
+    public let ordinal: Int
+  }
+
   public struct ActivityRow: Identifiable, Hashable, Sendable {
-    public let id: Int
+    public let id: ActivityRowID
     public let marker: Marker
     public let who: String
     public let action: String
@@ -100,9 +109,15 @@ public struct DetailProjection: Sendable {
       )
     }
 
-    activity = detail.timeline.enumerated().reversed().map { index, entry in
+    var seen: [ActivityRowID: Int] = [:]
+    let ids = detail.timeline.map { entry in
+      let first = ActivityRowID(tsMs: entry.tsMs, sessionKey: entry.sessionKey, ordinal: 0)
+      defer { seen[first, default: 0] += 1 }
+      return ActivityRowID(tsMs: entry.tsMs, sessionKey: entry.sessionKey, ordinal: seen[first, default: 0])
+    }
+    activity = zip(ids, detail.timeline).reversed().map { id, entry in
       ActivityRow(
-        id: index,
+        id: id,
         marker: Self.marker(entry.kind),
         who: Self.who(entry, agentNames: agentNames),
         action: Self.action(entry),

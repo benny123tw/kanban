@@ -112,6 +112,29 @@ private func detail(
   #expect(Set(rows.map(\.id)).count == rows.count)
 }
 
+@Test func activityRowsKeepTheirIDsWhenEarlierEventsJoinTheTimeline() {
+  let note = entry(.note, friday - 600_000, text: "Later note", by: "user")
+  let twin = entry(.note, friday - 600_000, text: "Same time", by: "user")
+  let before = DetailProjection(
+    detail: detail(task("KAN-21", .working), timeline: [entry(.created, friday - 86_400_000, by: "user"), note, twin]),
+    timeZone: utc
+  ).activity
+  let after = DetailProjection(
+    detail: detail(
+      task("KAN-21", .working),
+      timeline: [
+        entry(.created, friday - 86_400_000, by: "user"),
+        entry(.sessionStarted, friday - 3_600_000, text: "Older session", session: "codex:019a4d2b", agent: "codex"),
+        entry(.note, friday - 600_000, text: "Another session, same time", session: "codex:019a4d2b", agent: "codex"),
+        note, twin,
+      ]),
+    timeZone: utc
+  ).activity
+
+  #expect(before.prefix(2).map(\.id) == after.prefix(2).map(\.id), "Earlier events and other sessions at the same time do not shift them")
+  #expect(before[0].id != before[1].id, "Events at the same time stay apart")
+}
+
 @Test func sessionStateRowsShowTheStateAndWhatTheSessionWaitedOn() {
   let session = (key: "claude:7f3a90", agent: "claude")
   let timeline = [

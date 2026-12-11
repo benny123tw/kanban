@@ -11,6 +11,7 @@ struct TaskDetailView: View {
   /// False for a page a swipe reveals, which may never commit, so it shows no editor or actions.
   let interactive: Bool
   let retry: () -> Void
+  @State private var activityFrames = LazyRowFrames()
 
   var body: some View {
     Group {
@@ -28,14 +29,15 @@ struct TaskDetailView: View {
   private func content(_ detail: DetailProjection) -> some View {
     HStack(alignment: .top, spacing: 0) {
       ScrollView(.vertical) {
-        MainColumn(detail: detail, model: model, interactive: interactive)
+        MainColumn(detail: detail, model: model, interactive: interactive, activityFrames: activityFrames)
           .frame(maxWidth: Theme.Metric.detailMainMaxWidth, alignment: .leading)
           .padding(.horizontal, 48)
           .padding(.top, 32)
           .padding(.bottom, 24)
           .frame(maxWidth: .infinity, alignment: .leading)
+          .coordinateSpace(.named(LazyRowFrames.space))
       }
-      .remembersScroll(.detailMain, in: scroll)
+      .remembersScroll(.detailMain, in: scroll, rows: activityFrames)
       Hairline(axis: .vertical)
       ScrollView(.vertical) {
         PropertiesColumn(detail: detail)
@@ -53,6 +55,7 @@ private struct MainColumn: View {
   let detail: DetailProjection
   let model: BoardModel
   let interactive: Bool
+  let activityFrames: LazyRowFrames
 
   var body: some View {
     VStack(alignment: .leading, spacing: 0) {
@@ -118,8 +121,18 @@ private struct MainColumn: View {
 
       Hairline().padding(.top, 28)
       heading("Activity").padding(.top, 20).padding(.bottom, 8)
-      ForEach(Array(detail.activity.enumerated()), id: \.element.id) { index, row in
-        ActivityRowView(row: row, last: index == detail.activity.count - 1)
+      // A swipe moves the whole page every frame, and SwiftUI places every row of an eager stack
+      // again on each move, so the list that grows with the task stays lazy.
+      LazyVStack(alignment: .leading, spacing: 0) {
+        ForEach(Array(detail.activity.enumerated()), id: \.element.id) { index, row in
+          ActivityRowView(row: row, last: index == detail.activity.count - 1)
+            // `scrollTargetLayout()` would track the top row too, but it also makes the scroll
+            // view read a saved offset from the top of the Activity instead of the page.
+            .onGeometryChange(for: CGRect.self) { $0.frame(in: .named(LazyRowFrames.space)) } action: { frame in
+              activityFrames.set(row.id, minY: frame.minY, maxY: frame.maxY)
+            }
+            .onDisappear { activityFrames.remove(row.id) }
+        }
       }
     }
   }

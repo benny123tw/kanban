@@ -95,7 +95,7 @@ public final class BoardModel {
   public var page: Page { entry().page }
   /// Offsets of the scroll views on screen. Views write it as they scroll and read it only when
   /// they appear, so it is not observed.
-  @ObservationIgnored public var scroll: [ScrollKey: CGPoint] = [:]
+  @ObservationIgnored public var scroll: [ScrollKey: ScrollSpot] = [:]
 
   /// Rust publishes only when the board changes, so relative times need a local clock while live.
   private var clockMs: UInt64 = 0
