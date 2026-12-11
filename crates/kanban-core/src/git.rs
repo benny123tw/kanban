@@ -156,20 +156,46 @@ fn probe_metadata(cwd: &str, dirs: Option<(&Path, &Path)>) -> Option<AccessFailu
             }
         }
     };
-    if let Err(error) = fs::read_dir(git_dir) {
-        return denial(cwd, git_dir, &error);
+    // The folders Git opens while deciding that a directory is a repository.
+    for dir in [
+        git_dir.to_path_buf(),
+        common_dir.join("objects"),
+        common_dir.join("refs"),
+    ] {
+        if let Err(error) = fs::read_dir(&dir) {
+            return denial(cwd, &dir, &error);
+        }
     }
     let head = git_dir.join("HEAD");
-    let text = match fs::read_to_string(&head) {
-        Ok(text) => text,
+    let text = match read_regular(&head) {
+        Ok(text) => text?,
         Err(error) => return denial(cwd, &head, &error),
     };
     let reference = text.trim().strip_prefix("ref:")?.trim();
     let target = common_dir.join(reference);
-    match fs::symlink_metadata(&target) {
+    match read_regular(&target) {
         Err(error) => denial(cwd, &target, &error),
         Ok(_) => None,
     }
+}
+
+/// The text of a regular file, or None for anything else. Opened without blocking, because a FIFO
+/// with no writer would stall the board.
+fn read_regular(path: &Path) -> io::Result<Option<String>> {
+    let mut options = fs::OpenOptions::new();
+    options.read(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.custom_flags(libc::O_NONBLOCK);
+    }
+    let mut file = options.open(path)?;
+    if !file.metadata()?.is_file() {
+        return Ok(None);
+    }
+    let mut text = String::new();
+    io::Read::read_to_string(&mut file, &mut text)?;
+    Ok(Some(text))
 }
 
 /// The Git directory for `cwd` from the nearest `.git`, or the permission failure on the way to it.
@@ -178,8 +204,8 @@ fn find_git_dir(cwd: &str) -> Option<Result<PathBuf, AccessFailure>> {
         let dot_git = dir.join(".git");
         match fs::symlink_metadata(&dot_git) {
             Ok(metadata) if metadata.is_file() => {
-                let text = match fs::read_to_string(&dot_git) {
-                    Ok(text) => text,
+                let text = match read_regular(&dot_git) {
+                    Ok(text) => text?,
                     Err(error) => return denial(cwd, &dot_git, &error).map(Err),
                 };
                 let target = text.lines().next()?.strip_prefix("gitdir:")?.trim();
@@ -477,5 +503,53 @@ mod tests {
             .find(|failure| failure.cwd == cwd)
             .expect("the unreadable metadata is recorded");
         assert_eq!(recorded.path, resolve_links(&metadata));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn unreadable_objects_or_loose_refs_are_recorded() {
+        use std::os::unix::fs::PermissionsExt;
+        for (branch, closed) in [("topic", "objects"), ("topic", "refs/heads/topic")] {
+            let root = tempfile::tempdir().unwrap();
+            let repo = root.path().join("repo");
+            fs::create_dir_all(&repo).unwrap();
+            git_in(&repo, &["init", "-q", "-b", branch]);
+            git_in(
+                &repo,
+                &[
+                    "-c",
+                    "user.name=t",
+                    "-c",
+                    "user.email=t@t",
+                    "commit",
+                    "-q",
+                    "--allow-empty",
+                    "-m",
+                    "x",
+                ],
+            );
+            let closed_path = repo.join(".git").join(closed);
+            let cwd = repo.to_str().unwrap().to_owned();
+            fs::set_permissions(&closed_path, fs::Permissions::from_mode(0o000)).unwrap();
+            CommandGitResolver::new().resolve(&cwd);
+            let mode = if closed == "objects" { 0o755 } else { 0o644 };
+            fs::set_permissions(&closed_path, fs::Permissions::from_mode(mode)).unwrap();
+
+            let recorded = access_failures()
+                .into_iter()
+                .find(|failure| failure.cwd == cwd)
+                .unwrap_or_else(|| panic!("{closed} is recorded"));
+            assert!(recorded.path.ends_with(closed), "{recorded:?}");
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_fifo_in_place_of_head_does_not_block() {
+        let root = tempfile::tempdir().unwrap();
+        let fifo = root.path().join("fifo");
+        let status = Command::new("mkfifo").arg(&fifo).status().unwrap();
+        assert!(status.success());
+        assert_eq!(read_regular(&fifo).unwrap(), None);
     }
 }

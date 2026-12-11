@@ -152,7 +152,8 @@ fn cmd_doctor(app: Option<PathBuf>, json: bool) -> Result<ExitCode, BoardError> 
     let reference = app_tools(app, &home.home)?;
     let board = Kanban::open_default();
     // Resolving the sessions runs their Git lookups, whose permission failures the report shows. A log
-    // that is not a regular file could block the read; the report itself warns about it.
+    // or transcript that is not a regular file could block the read, so logs are checked first and
+    // transcripts are not read; the report itself warns about a bad log.
     let logs_are_files = [
         kanban_core::paths::EVENTS_FILE,
         kanban_core::paths::EVENTS_ROTATED_FILE,
@@ -160,11 +161,10 @@ fn cmd_doctor(app: Option<PathBuf>, json: bool) -> Result<ExitCode, BoardError> 
     ]
     .iter()
     .all(|name| {
-        std::fs::symlink_metadata(board.dir().join(name))
-            .map_or(true, |metadata| metadata.is_file())
+        std::fs::metadata(board.dir().join(name)).map_or(true, |metadata| metadata.is_file())
     });
     if logs_are_files {
-        let _ = board.snapshot(now_ms());
+        let _ = board.snapshot_with(now_ms(), &CommandGitResolver::new(), &|_| false);
     }
     let path = std::env::var_os("PATH").unwrap_or_default();
     let report = health::report(&HealthOptions {
