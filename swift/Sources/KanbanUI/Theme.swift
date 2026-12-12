@@ -131,8 +131,6 @@ public enum Theme {
     /// Waits shorter than this show no spinner.
     public static let loaderDelay: Duration = .milliseconds(300)
     public static let copiedFeedback: Duration = .milliseconds(1500)
-    /// How far the lower page trails a swipe, as a share of the page width.
-    public static let swipeParallax: CGFloat = 0.3
   }
 }
 
