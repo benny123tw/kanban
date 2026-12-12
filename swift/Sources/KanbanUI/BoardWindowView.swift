@@ -638,7 +638,7 @@ private struct ToolbarView: View {
       Button {
         model.newTaskRequested = true
       } label: {
-        ShortcutLabel(title: "New Task", keys: "⌘N", onLight: true)
+        ShortcutLabel(title: "New Task", keys: "⌘N", onPrimary: true)
       }
       .buttonStyle(KanbanButtonStyle(kind: .primary))
       .keyboardShortcut("n", modifiers: .command)

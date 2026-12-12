@@ -1,61 +1,72 @@
+import AppKit
 import SwiftUI
 
 public enum Theme {
 
-  public static let sidebar = Color(hex: 0x0B0C0E)
-  public static let window = Color(hex: 0x0F1012)
-  public static let card = Color(hex: 0x141518)
-  public static let cardHover = Color(hex: 0x18191D)
-  public static let rowHover = Color.white.opacity(0.05)
-  public static let rowSelected = Color.white.opacity(0.07)
-  public static let popoverRowHover = Color.white.opacity(0.08)
-  public static let groupBand = Color.white.opacity(0.025)
-  public static let hairline = Color.white.opacity(0.06)
-  public static let hairlineHighContrast = Color.white.opacity(0.12)
-  public static let cardBorder = Color.white.opacity(0.07)
-  public static let cardBorderStrong = Color.white.opacity(0.13)
-  public static let cardBorderSelected = Color.white.opacity(0.20)
-  public static let field = Color.white.opacity(0.04)
-  public static let tile = Color(hex: 0x17181B)
-  public static let markTile = Color(hex: 0x1F2024)
-  public static let tileBorder = Color.white.opacity(0.08)
-  /// The task detail's properties column.
-  public static let properties = Color(hex: 0x0D0E10)
-  /// Shades the page a swipe reveals, until it is fully uncovered.
-  public static let swipeShade = Color.black.opacity(0.28)
-  /// Shadow on the leading edge of the page a swipe moves over the other.
-  public static let swipeShadow = Color.black.opacity(0.35)
+  public static let sidebar = Color(light: 0xF5F5F7, dark: 0x0B0C0E)
+  public static let window = Color(light: 0xFBFBFC, dark: 0x0F1012)
+  public static let card = Color(light: 0xFFFFFF, dark: 0x141518)
+  public static let cardHover = Color(light: 0xF8F8FA, dark: 0x18191D)
+  public static let rowHover = Color.neutralOverlay(0.05)
+  public static let rowSelected = Color.neutralOverlay(0.07)
+  public static let popoverRowHover = Color.neutralOverlay(0.08)
+  public static let groupBand = Color.neutralOverlay(0.025)
+  public static let hairline = Color.neutralOverlay(0.06)
+  public static let hairlineHighContrast = Color.neutralOverlay(0.12)
+  public static let cardBorder = Color.neutralOverlay(0.07)
+  public static let cardBorderStrong = Color.neutralOverlay(0.13)
+  public static let cardBorderSelected = Color.neutralOverlay(0.20)
+  public static let field = Color.neutralOverlay(0.04)
+  public static let tile = Color(light: 0xEFEFF2, dark: 0x17181B)
+  public static let markTile = Color(light: 0xE7E7EC, dark: 0x1F2024)
+  public static let tileBorder = Color.neutralOverlay(0.08)
+  public static let properties = Color(light: 0xF5F5F7, dark: 0x0D0E10)
+  public static let swipeShade = Color(light: 0x000000, dark: 0x000000, lightOpacity: 0.12, darkOpacity: 0.28)
+  public static let swipeShadow = Color(light: 0x000000, dark: 0x000000, lightOpacity: 0.16, darkOpacity: 0.35)
 
-  public static let ink = Color(hex: 0xEDEDEF)
-  public static let inkBody = Color(hex: 0xD6D6DA)
-  public static let inkNav = Color(hex: 0xB4B5BB)
-  public static let inkSecondary = Color(hex: 0xA0A1A8)
-  public static let inkTertiary = Color(hex: 0x808189)
-  public static let avatar = Color(hex: 0x26272C)
-  public static let avatarInk = Color(hex: 0xC8C9CE)
+  public static let ink = Color(light: 0x191A1F, dark: 0xEDEDEF)
+  public static let inkBody = Color(light: 0x303139, dark: 0xD6D6DA)
+  public static let inkNav = Color(light: 0x494B54, dark: 0xB4B5BB)
+  public static let inkSecondary = Color(light: 0x565862, dark: 0xA0A1A8)
+  public static let inkTertiary = Color(light: 0x676972, dark: 0x808189)
+  public static let avatar = Color(light: 0xE6E7EC, dark: 0x26272C)
+  public static let avatarInk = Color(light: 0x42444D, dark: 0xC8C9CE)
 
-  public static let needsYou = Color(hex: 0xF2994A)
-  public static let blocked = Color(hex: 0xEB5757)
-  public static let blockedText = Color(hex: 0xF08C84)
-  public static let working = Color(hex: 0x4EA7FC)
-  public static let waiting = Color(hex: 0x808189)
-  public static let done = Color(hex: 0x5C5D63)
+  public static let needsYou = Color(light: 0x9B4B12, dark: 0xF2994A)
+  public static let blocked = Color(light: 0xC23D3D, dark: 0xEB5757)
+  public static let blockedText = Color(light: 0xA82E2B, dark: 0xF08C84)
+  public static let working = Color(light: 0x2169BD, dark: 0x4EA7FC)
+  public static let waiting = Color(light: 0x676972, dark: 0x808189)
+  public static let done = Color(light: 0x767781, dark: 0x5C5D63)
 
-  /// Setup guide: an agent card that is picked or hovered, and its picked outline.
-  public static let pickSelected = Color(hex: 0x17181C)
-  public static let pickBorderSelected = Color.white.opacity(0.34)
-  /// A card a dragged session would land on.
+  public static let pickSelected = Color(light: 0xEBEBF0, dark: 0x17181C)
+  public static let pickBorderSelected = Color.neutralOverlay(0.34)
   public static let dropTarget = working.opacity(0.85)
-  /// Setup progress dots for steps not reached yet.
-  public static let progressTodo = Color(hex: 0x2A2B30)
-  public static let notificationPreview = Color(red: 40 / 255, green: 41 / 255, blue: 46 / 255).opacity(0.72)
+  public static let progressTodo = Color(light: 0xD9DAE0, dark: 0x2A2B30)
+  public static let notificationPreview = Color(
+    light: 0xF0F0F4, dark: 0x28292E, lightOpacity: 0.72, darkOpacity: 0.72)
   /// Claude's brand clay, used only for its mark.
-  public static let claudeMark = Color(hex: 0xD97757)
+  public static let claudeMark = Color(light: 0xD97757, dark: 0xD97757)
 
-  static let primaryTop = Color(hex: 0xF4F4F5)
-  static let primaryBottom = Color(hex: 0xDADADD)
-  static let primaryInk = Color(hex: 0x0B0C0E)
-  static let primaryKeycapInk = Color(hex: 0x6E6F76)
+  static let rowDivider = Color.neutralOverlay(0.04)
+  static let timelineRule = Color.neutralOverlay(0.08)
+  static let cardShadow = Color(light: 0x000000, dark: 0x000000, lightOpacity: 0.08, darkOpacity: 0.30)
+  static let notificationShadow = Color(light: 0x000000, dark: 0x000000, lightOpacity: 0.18, darkOpacity: 0.70)
+
+  static let primaryTop = Color(light: 0x27282F, dark: 0xF4F4F5)
+  static let primaryHover = Color(light: 0x33343C, dark: 0xFFFFFF)
+  static let primaryBottom = Color(light: 0x15161B, dark: 0xDADADD)
+  static let primaryInk = Color(light: 0xF7F7F8, dark: 0x0B0C0E)
+  static let primaryKeycapInk = Color(light: 0xC1C2CA, dark: 0x6E6F76)
+  static let primaryBorder = Color.black.opacity(0.12)
+  static let secondaryFill = Color.neutralOverlay(0.04)
+  static let secondaryHover = Color.neutralOverlay(0.07)
+  static let secondaryPressed = Color.neutralOverlay(0.02)
+  static let secondaryBorder = Color.neutralOverlay(0.08)
+  static let ghostHover = Color.neutralOverlay(0.06)
+  static let ghostPressed = Color.neutralOverlay(0.04)
+  static let keycapFill = Color.neutralOverlay(0.04)
+  static let keycapBorder = Color.neutralOverlay(0.10)
 
   public enum Metric {
     public static let sidebarWidth: CGFloat = 232
@@ -144,13 +155,27 @@ public enum Theme {
   }
 }
 
-extension Color {
-  init(hex: UInt32) {
+private extension Color {
+  init(light: UInt32, dark: UInt32, lightOpacity: Double = 1, darkOpacity: Double = 1) {
+    let light = NSColor(sRGBHex: light, opacity: lightOpacity)
+    let dark = NSColor(sRGBHex: dark, opacity: darkOpacity)
+    self.init(nsColor: NSColor(name: nil) { appearance in
+      appearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua ? dark : light
+    })
+  }
+
+  static func neutralOverlay(_ opacity: Double) -> Color {
+    Color(light: 0x000000, dark: 0xFFFFFF, lightOpacity: opacity, darkOpacity: opacity)
+  }
+}
+
+private extension NSColor {
+  convenience init(sRGBHex hex: UInt32, opacity: Double) {
     self.init(
-      .sRGB,
-      red: Double((hex >> 16) & 0xFF) / 255,
+      srgbRed: Double((hex >> 16) & 0xFF) / 255,
       green: Double((hex >> 8) & 0xFF) / 255,
-      blue: Double(hex & 0xFF) / 255
+      blue: Double(hex & 0xFF) / 255,
+      alpha: opacity
     )
   }
 }

@@ -54,6 +54,7 @@ struct WorkingSpinner: NSViewRepresentable {
   final class SpinnerView: NSView {
     static let animationKey = "spin"
     private let arc = CAShapeLayer()
+    private var strokeColor: NSColor = .clear
     private var spins = false
     private var visibilityObserver: NSObjectProtocol?
     var isWindowVisible: (NSWindow) -> Bool = { $0.occlusionState.contains(.visible) }
@@ -102,13 +103,25 @@ struct WorkingSpinner: NSViewRepresentable {
     }
 
     func update(color: NSColor, spins: Bool) {
-      arc.strokeColor = color.cgColor
+      strokeColor = color
+      updateStrokeColor()
       guard spins != self.spins else { return }
       self.spins = spins
       applySpin()
     }
 
     var isSpinning: Bool { arc.animation(forKey: Self.animationKey) != nil }
+
+    override func viewDidChangeEffectiveAppearance() {
+      super.viewDidChangeEffectiveAppearance()
+      updateStrokeColor()
+    }
+
+    private func updateStrokeColor() {
+      effectiveAppearance.performAsCurrentDrawingAppearance {
+        arc.strokeColor = strokeColor.cgColor
+      }
+    }
 
     private func applySpin() {
       guard spins, let window, isWindowVisible(window) else {
@@ -191,21 +204,21 @@ struct BoardMarkTile: View {
 
 struct Keycap: View {
   let text: String
-  var onLight = false
+  var onPrimary = false
 
   var body: some View {
     Text(text)
       .font(Theme.Font.keycap)
-      .foregroundStyle(onLight ? Theme.primaryKeycapInk : Theme.inkSecondary)
-      .padding(.horizontal, onLight ? 0 : 4)
-      .frame(minWidth: onLight ? nil : 18, minHeight: 18)
+      .foregroundStyle(onPrimary ? Theme.primaryKeycapInk : Theme.inkSecondary)
+      .padding(.horizontal, onPrimary ? 0 : 4)
+      .frame(minWidth: onPrimary ? nil : 18, minHeight: 18)
       .background(
         RoundedRectangle(cornerRadius: Theme.Metric.keycapRadius)
-          .fill(onLight ? Color.clear : Color.white.opacity(0.04))
+          .fill(onPrimary ? Color.clear : Theme.keycapFill)
       )
       .overlay(
         RoundedRectangle(cornerRadius: Theme.Metric.keycapRadius)
-          .strokeBorder(onLight ? Color.clear : Color.white.opacity(0.10), lineWidth: 1)
+          .strokeBorder(onPrimary ? Color.clear : Theme.keycapBorder, lineWidth: 1)
       )
       .accessibilityHidden(true)
   }
@@ -250,11 +263,11 @@ private struct KanbanButtonBody: View {
   @ViewBuilder private var fill: some View {
     switch kind {
     case .primary:
-      configuration.isPressed ? Theme.primaryBottom : hovering ? Color.white : Theme.primaryTop
+      configuration.isPressed ? Theme.primaryBottom : hovering ? Theme.primaryHover : Theme.primaryTop
     case .secondary:
-      Color.white.opacity(configuration.isPressed ? 0.02 : hovering ? 0.07 : 0.04)
+      configuration.isPressed ? Theme.secondaryPressed : hovering ? Theme.secondaryHover : Theme.secondaryFill
     case .ghost:
-      Color.white.opacity(configuration.isPressed ? 0.04 : hovering ? 0.06 : 0)
+      configuration.isPressed ? Theme.ghostPressed : hovering ? Theme.ghostHover : .clear
     }
   }
 
@@ -262,9 +275,9 @@ private struct KanbanButtonBody: View {
     let shape = RoundedRectangle(cornerRadius: Theme.Metric.buttonRadius)
     switch kind {
     case .primary:
-      shape.strokeBorder(Color.black.opacity(0.12), lineWidth: 1)
+      shape.strokeBorder(Theme.primaryBorder, lineWidth: 1)
     case .secondary:
-      shape.strokeBorder(Color.white.opacity(0.08), lineWidth: 1)
+      shape.strokeBorder(Theme.secondaryBorder, lineWidth: 1)
     case .ghost:
       Color.clear
     }
@@ -274,11 +287,11 @@ private struct KanbanButtonBody: View {
 struct ShortcutLabel: View {
   let title: String
   let keys: String
-  var onLight = false
+  var onPrimary = false
 
   var body: some View {
     Text(title)
-    Keycap(text: keys, onLight: onLight)
+    Keycap(text: keys, onPrimary: onPrimary)
   }
 }
 
@@ -439,7 +452,7 @@ struct TaskCardView: View {
             : selected ? Theme.cardBorderSelected : hovering ? Theme.cardBorderStrong : Theme.cardBorder,
           lineWidth: dropTargeted ? 1.5 : 1)
       )
-      .shadow(color: .black.opacity(0.3), radius: 1, y: 1)
+      .shadow(color: Theme.cardShadow, radius: 1, y: 1)
       .contentShape(shape)
     }
     .buttonStyle(.plain)
@@ -517,7 +530,7 @@ struct AttentionRow: View {
     .padding(.horizontal, 10)
     .frame(height: height)
     .background(RoundedRectangle(cornerRadius: Theme.Metric.rowRadius).fill(hovering ? Theme.rowHover : .clear))
-    .overlay(alignment: .bottom) { Color.white.opacity(0.04).frame(height: 1) }
+    .overlay(alignment: .bottom) { Theme.rowDivider.frame(height: 1) }
     .onHover { hovering = $0 }
     .animation(Theme.Motion.hover, value: hovering)
   }
@@ -579,7 +592,7 @@ struct TaskListRow: View {
     .padding(.horizontal, 10)
     .frame(height: Theme.Metric.listRowHeight)
     .background(RoundedRectangle(cornerRadius: Theme.Metric.rowRadius).fill(hovering ? Theme.rowHover : .clear))
-    .overlay(alignment: .bottom) { Color.white.opacity(0.04).frame(height: 1) }
+    .overlay(alignment: .bottom) { Theme.rowDivider.frame(height: 1) }
     .onHover { hovering = $0 }
     .animation(Theme.Motion.hover, value: hovering)
   }

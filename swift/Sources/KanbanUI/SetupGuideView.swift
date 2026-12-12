@@ -78,7 +78,7 @@ public struct SetupGuideView: View {
         let step = model.step
         Task { await model.primary(from: step) }
       } label: {
-        ShortcutLabel(title: model.primaryTitle, keys: "⏎", onLight: true)
+        ShortcutLabel(title: model.primaryTitle, keys: "⏎", onPrimary: true)
       }
       .buttonStyle(KanbanButtonStyle(kind: .primary, height: Theme.Metric.setupButtonHeight))
       .keyboardShortcut(.defaultAction)

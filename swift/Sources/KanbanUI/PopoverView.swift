@@ -209,7 +209,7 @@ public struct PopoverView: View {
       Button {
         openBoard(selecting: nil)
       } label: {
-        ShortcutLabel(title: "Open Board", keys: "⌘O", onLight: true)
+        ShortcutLabel(title: "Open Board", keys: "⌘O", onPrimary: true)
       }
       .buttonStyle(KanbanButtonStyle(kind: .primary))
       .keyboardShortcut("o", modifiers: .command)
