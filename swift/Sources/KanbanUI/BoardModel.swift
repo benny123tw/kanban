@@ -823,7 +823,7 @@ public final class BoardModel {
   }
 
   public func open(_ taskID: String) async {
-    navigate(turn: .forward) {
+    navigate {
       selectedTaskID = taskID
       shownSection = .board
       show(taskID, cached: nil)
@@ -832,7 +832,7 @@ public final class BoardModel {
   }
 
   public func closeDetail() {
-    navigate(turn: .back) { hideDetail() }
+    navigate { hideDetail() }
   }
 
   /// Pass `animated: false` for a swipe that has already revealed the previous page.
@@ -887,11 +887,11 @@ public final class BoardModel {
 
   /// Records the page `change` leaves, when it leaves one. Every page change also invalidates a
   /// J or K press that is waiting for a board read.
-  private func navigate(turn: PageDirection? = nil, _ change: () -> Void) {
+  private func navigate(_ change: () -> Void) {
     let left = entry()
     change()
     guard left.page != page else { return }
-    advanceNavigation(turn: turn, from: left)
+    advanceNavigation(turn: nil, from: left)
     backHistory.append(left)
     if backHistory.count > Self.historyLimit { backHistory.removeFirst() }
     forwardHistory.removeAll()

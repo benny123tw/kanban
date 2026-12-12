@@ -29,6 +29,9 @@ private func waitingColumn(_ model: BoardModel) throws -> [String] {
   model.setPagePresentationActive(true)
 
   await model.open(waiting[0])
+  #expect(model.pageTurn == nil)
+  model.goBack(animated: false)
+  await model.goForward()?.value
   #expect(model.pageTurn?.arrival == .arriving(.forward))
   await model.openNeighbor(1)
   #expect(model.pageTurn == nil)
@@ -56,13 +59,15 @@ private func waitingColumn(_ model: BoardModel) throws -> [String] {
   model.setPagePresentationActive(true)
 
   await model.open("KAN-5")
-  let opening = try #require(model.pageTurn)
-  #expect(opening.arrival.acceptsInput(reduceMotion: false))
-  #expect(!opening.arrival.acceptsInput(reduceMotion: true))
+  model.goBack(animated: false)
+  await model.goForward()?.value
+  let forward = try #require(model.pageTurn)
+  #expect(forward.arrival.acceptsInput(reduceMotion: false))
+  #expect(!forward.arrival.acceptsInput(reduceMotion: true))
 
   model.stepHistory(.back, fromSwipe: true)
   #expect(model.page == .task("KAN-5"))
-  #expect(model.pageTurn?.id == opening.id)
+  #expect(model.pageTurn?.id == forward.id)
   #expect(model.backHistory.map(\.page) == [.board])
   #expect(model.forwardHistory.isEmpty)
 
@@ -72,17 +77,17 @@ private func waitingColumn(_ model: BoardModel) throws -> [String] {
   #expect(model.forwardHistory.map(\.page) == [.task("KAN-5")])
   #expect(back.arrival == .crossFade)
   #expect(!back.arrival.acceptsInput(reduceMotion: false))
-  #expect(back.covered.map(\.id) == [opening.id - 1, opening.id])
+  #expect(back.covered.map(\.id) == [forward.id - 1, forward.id])
   #expect(back.covered.map(\.page) == [.board, .task("KAN-5")])
-  #expect(back.covered.map(\.placement) == [.departing(.forward), opening.arrival])
-  model.finishPageTurn(opening.id)
+  #expect(back.covered.map(\.placement) == [.departing(.forward), forward.arrival])
+  model.finishPageTurn(forward.id)
   #expect(model.pageTurn?.id == back.id)
   model.finishPageTurn(back.id)
   #expect(model.pageTurn == nil)
 
   await model.goForward()?.value
-  let forward = try #require(model.pageTurn)
-  model.finishPageTurn(forward.id)
+  let nextForward = try #require(model.pageTurn)
+  model.finishPageTurn(nextForward.id)
   model.goBack()
   let departing = try #require(model.pageTurn)
   #expect(departing.covered.last?.placement == .departing(.back))
@@ -117,16 +122,25 @@ private func waitingColumn(_ model: BoardModel) throws -> [String] {
   let (model, directory) = try await makeModel()
   defer { try? FileManager.default.removeItem(at: directory) }
   let waiting = try waitingColumn(model)
+  model.setPagePresentationActive(true)
 
   await model.open(waiting[0])
   await model.openNeighbor(1)
   model.closeDetail()
   #expect(model.page == .board)
+  #expect(model.pageTurn == nil)
   #expect(model.selectedTaskID == waiting[1])
 
   await model.goBack()?.value
   #expect(model.page == .task(waiting[1]))
   #expect(model.detail?.task.id == waiting[1])
+  let back = try #require(model.pageTurn)
+  #expect(back.arrival == .arriving(.back))
+  model.finishPageTurn(back.id)
+
+  model.goForward()
+  #expect(model.page == .board)
+  #expect(model.pageTurn?.arrival == .arriving(.forward))
 }
 
 @MainActor
