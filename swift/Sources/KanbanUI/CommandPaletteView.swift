@@ -9,6 +9,8 @@ struct CommandPaletteView: View {
   @FocusState private var queryFocused: Bool
 
   private static let visibleRows = 8
+  /// AppKit's `NSBackTabCharacter`, which Shift-Tab types.
+  private static let backTab = KeyEquivalent("\u{19}")
 
   var body: some View {
     let results = results
@@ -26,9 +28,6 @@ struct CommandPaletteView: View {
           // The field does not take a new submit action when only the selection changes, so submit
           // reads the selection when it runs.
           .onSubmit(submit)
-          .onExitCommand { model.paletteOpen = false }
-          .onKeyPress(.downArrow) { move(1) }
-          .onKeyPress(.upArrow) { move(-1) }
           .accessibilityLabel("Search tasks and commands")
       }
       .padding(.horizontal, 16)
@@ -48,6 +47,11 @@ struct CommandPaletteView: View {
     }
     .frame(width: Theme.Metric.paletteWidth)
     .modifier(PaletteSurface(opaque: reduceTransparency))
+    .onExitCommand { model.paletteOpen = false }
+    .onKeyPress(.downArrow) { move(1) }
+    .onKeyPress(.upArrow) { move(-1) }
+    // Tab would hand the keyboard to the board behind the palette, out of reach of these keys.
+    .onKeyPress(keys: [.tab, Self.backTab]) { _ in .handled }
     .onAppear { queryFocused = true }
     .onChange(of: query) { selectedID = nil }
   }
