@@ -73,6 +73,10 @@ struct CommandPaletteView: View {
       .onChange(of: selected?.id) {
         if let id = selected?.id { proxy.scrollTo(id) }
       }
+      // A new query selects its first result, which can be the entry that was already selected.
+      .onChange(of: query) {
+        if let id = results.first?.id { proxy.scrollTo(id) }
+      }
     }
   }
 
