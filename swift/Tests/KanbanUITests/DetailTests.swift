@@ -17,14 +17,15 @@ private func entry(
 
 private func detail(
   _ task: TaskView, now: UInt64 = friday, timeline: [TimelineEntry] = [], intent: String? = nil,
-  note: LatestNote? = nil, next: NextStep? = nil, branch: String? = nil, worktree: String? = nil
+  note: LatestNote? = nil, next: NextStep? = nil, branch: String? = nil, worktree: String? = nil,
+  recap: Recap? = nil
 ) -> TaskDetail {
   TaskDetail(
     nowMs: now, task: task,
     resume: ResumeContext(
       taskId: task.id, intent: intent.map { Intent(text: $0, source: .firstPrompt, sessionKey: nil, tsMs: 0) },
       latestNote: note, nextStep: next, branch: branch, worktree: worktree,
-      sessions: task.sessions),
+      sessions: task.sessions, recap: recap),
     timeline: timeline)
 }
 
@@ -74,8 +75,30 @@ private func detail(
   #expect(projection.branch == nil)
   #expect(projection.agents == nil)
   #expect(projection.latestNote == nil)
+  #expect(projection.recap == nil)
   #expect(projection.activity.map(\.action) == ["created the task"])
   #expect(projection.created == "09:00 by you")
+}
+
+@Test func recapNamesTheAgentItCameFromAndItsAge() {
+  func recap(_ source: RecapSource, _ key: String, ts: UInt64?) -> DetailProjection.RecapLine? {
+    DetailProjection(
+      detail: detail(
+        task("KAN-8", .idle),
+        recap: Recap(text: "Fixed the redirect; tests pass.", source: source, tsMs: ts, sessionKey: key)),
+      timeZone: utc
+    ).recap
+  }
+
+  #expect(
+    recap(.claudeRecap, "claude:7f3a", ts: friday - 7_200_000)
+      == .init(text: "Fixed the redirect; tests pass.", heading: "Recap · from Claude, 2h ago"))
+  #expect(recap(.claudeRecap, "claude:7f3a", ts: friday - 2_000)?.heading == "Recap · from Claude, just now")
+  #expect(recap(.claudeRecap, "claude:7f3a", ts: nil)?.heading == "Recap · from Claude")
+  #expect(
+    recap(.codexThreadTitle, "codex:019a", ts: friday - 3 * 86_400_000)?.heading
+      == "Recap · Codex thread title, 3d ago")
+  #expect(DetailProjection(task: task("KAN-8", .idle), now: friday).recap == nil)
 }
 
 @Test func latestNoteFallbackNamesItsSource() {

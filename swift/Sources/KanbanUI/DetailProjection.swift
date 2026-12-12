@@ -8,6 +8,12 @@ public struct DetailProjection: Sendable {
     public let source: String
   }
 
+  public struct RecapLine: Hashable, Sendable {
+    public let text: String
+    /// "Recap · from Claude, 2h ago" or "Recap · Codex thread title, 3d ago"
+    public let heading: String
+  }
+
   public struct SessionRow: Identifiable, Hashable, Sendable {
     public let id: String
     public let status: StatusKind
@@ -50,6 +56,8 @@ public struct DetailProjection: Sendable {
   public let intent: String?
   /// "edited 20m ago" for your edit; nil for the first prompt.
   public let intentSource: String?
+  /// Nil in a snapshot preview: only the detail read opens the agents' files.
+  public let recap: RecapLine?
   public let isDone: Bool
   let isArchived: Bool
   var archiveButtonTitle: String? { isDone ? (isArchived ? "Unarchive" : "Archive") : nil }
@@ -120,6 +128,16 @@ public struct DetailProjection: Sendable {
     intent = resume.intent.flatMap { $0.text.trimmingCharacters(in: .whitespacesAndNewlines).nilIfEmpty }
     intentSource = resume.intent.flatMap { intent in
       intent.source == .edited ? Self.ago("edited", intent.tsMs, now: now) : nil
+    }
+    recap = resume.recap.map { recap in
+      let agent = Self.agentName(fromKey: recap.sessionKey) ?? "the agent"
+      let source =
+        switch recap.source {
+        case .claudeRecap: "from \(agent)"
+        case .codexThreadTitle: "\(agent) thread title"
+        }
+      let heading = recap.tsMs.map { Self.ago("Recap · \(source),", $0, now: now) } ?? "Recap · \(source)"
+      return RecapLine(text: recap.text, heading: heading)
     }
     isDone = task.status == .done
     isArchived = task.archivedMs != nil
