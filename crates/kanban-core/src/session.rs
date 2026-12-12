@@ -13,7 +13,7 @@ pub enum SessionState {
     NeedsInput,
     /// This turn ended; waiting for your next prompt
     Idle,
-    /// The session ended with nothing left unfinished
+    /// The session ended with nothing left unfinished, through `SessionEnd` or by aging out.
     Completed,
     /// working / needs_input with no events for too long (maybe Esc, or the process died)
     Stale,
@@ -538,6 +538,7 @@ pub fn fold_sessions(events: &[Event]) -> Vec<Session> {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct StateConfig {
     pub stale_after_ms: u64,
+    pub idle_end_after_ms: u64,
     /// If Claude stays working this long with no events, inspect the transcript tail for an interrupt marker
     pub transcript_check_after_ms: u64,
     /// Denying or dismissing a Claude permission dialog emits no hook event, so probe its transcript sooner.
@@ -548,6 +549,7 @@ impl Default for StateConfig {
     fn default() -> Self {
         StateConfig {
             stale_after_ms: 10 * 60 * 1000,
+            idle_end_after_ms: 12 * 60 * 60 * 1000,
             transcript_check_after_ms: 90 * 1000,
             needs_input_check_after_ms: 5 * 1000,
         }
@@ -653,14 +655,41 @@ pub fn effective_state(
     cfg: &StateConfig,
     interrupt_probe: &dyn Fn(&str) -> bool,
 ) -> SessionState {
-    if s.ended {
-        return if half_done(s) {
+    effective_state_and_ended(s, now_ms, cfg, interrupt_probe).0
+}
+
+pub(crate) fn effective_state_and_ended(
+    s: &Session,
+    now_ms: u64,
+    cfg: &StateConfig,
+    interrupt_probe: &dyn Fn(&str) -> bool,
+) -> (SessionState, bool) {
+    let quiet = now_ms.saturating_sub(s.last_event_ms);
+    let state = if s.ended {
+        s.raw_state
+    } else {
+        live_state(s, quiet, cfg, interrupt_probe)
+    };
+    let aged_out = state == SessionState::Idle && quiet > cfg.idle_end_after_ms;
+    let ended = s.ended || aged_out;
+    let state = if ended {
+        if half_done(s) {
             SessionState::Idle
         } else {
             SessionState::Completed
-        };
-    }
-    let quiet = now_ms.saturating_sub(s.last_event_ms);
+        }
+    } else {
+        state
+    };
+    (state, ended)
+}
+
+fn live_state(
+    s: &Session,
+    quiet: u64,
+    cfg: &StateConfig,
+    interrupt_probe: &dyn Fn(&str) -> bool,
+) -> SessionState {
     let interrupted_in_transcript = || {
         s.transcript_path
             .as_deref()

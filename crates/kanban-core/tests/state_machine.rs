@@ -261,6 +261,15 @@ fn claude_esc_interrupt_detected_from_transcript_tail() {
         effective_state(&s, s.last_event_ms + 2 * MIN, &cfg, &probe),
         SessionState::Idle
     );
+    assert_eq!(
+        effective_state(
+            &s,
+            s.last_event_ms + cfg.idle_end_after_ms + 1,
+            &cfg,
+            &probe
+        ),
+        SessionState::Completed
+    );
 
     let running = fixture_path("claude_transcript_running.jsonl");
     assert!(!claude_transcript_shows_interrupt(
@@ -1515,6 +1524,123 @@ fn blocked(agent: &str, sid: &str, cwd: &str, ts: u64) -> Event {
     let mut e = ev_at(agent, sid, cwd, "PermissionRequest", ts);
     e.detail.tool_name = Some("Bash".into());
     e
+}
+
+#[test]
+fn idle_sessions_age_out_like_session_end_and_revive_on_activity() {
+    let ledger = fold_tasks(&[
+        op(
+            TaskOpKind::Create,
+            T0,
+            Some("KAN-1"),
+            None,
+            Some("Update API"),
+        ),
+        op(
+            TaskOpKind::Claim,
+            T0,
+            Some("KAN-1"),
+            Some("codex:mine"),
+            None,
+        ),
+    ]);
+    let mut stop = ev_at("codex", "mine", "/work/api", "Stop", T0 - 1);
+    stop.detail.last_message = Some("NEXT: verify the update".into());
+    let mut events = vec![
+        stop,
+        ev_at("codex", "mine", "/work/api", "Interrupt", T0),
+        ev_at("claude", "stray", "/work/app", "SessionStart", T0),
+    ];
+    let cfg = StateConfig::default();
+    let deadline = T0 + 12 * 60 * MIN;
+    let snapshot = |events: &[Event], now| {
+        build_board(&fold_sessions(events), &ledger, &NoGit, now, &cfg, &|_| {
+            false
+        })
+    };
+    let open_unassigned =
+        |board: &kanban_core::BoardSnapshot| board.unassigned.iter().filter(|s| !s.ended).count();
+    for now in [deadline - 1, deadline] {
+        let board = snapshot(&events, now);
+        let task = board.task("KAN-1").unwrap();
+        assert_eq!(task.rollup, TaskRollup::Idle);
+        assert_eq!(task.sessions[0].state, SessionState::Idle);
+        assert!(!task.sessions[0].ended);
+        assert_eq!(open_unassigned(&board), 1);
+    }
+
+    let aged = snapshot(&events, deadline + 1);
+    let mut ended_events = events.clone();
+    ended_events.push(ev_at("codex", "mine", "/work/api", "SessionEnd", T0 + 1));
+    let ended = snapshot(&ended_events, T0 + 1);
+    for board in [&aged, &ended] {
+        let task = board.task("KAN-1").unwrap();
+        assert_eq!(task.rollup, TaskRollup::Open);
+        assert_eq!(task.sessions[0].state, SessionState::Idle);
+        assert!(task.sessions[0].ended);
+        assert!(task.sessions[0].half_done);
+        assert_eq!(task.next_step.as_ref().unwrap().text, "verify the update");
+    }
+    assert_eq!(aged.unassigned.len(), 1);
+    assert_eq!(open_unassigned(&aged), 0);
+    assert_eq!(aged.unassigned[0].state, SessionState::Completed);
+    assert!(aged.unassigned[0].ended);
+
+    events.push(ev_at(
+        "codex",
+        "mine",
+        "/work/api",
+        "PostToolUse",
+        deadline + 2,
+    ));
+    events.push(ev_at(
+        "claude",
+        "stray",
+        "/work/app",
+        "PreCompact",
+        deadline + 2,
+    ));
+    let revived = snapshot(&events, deadline + 2);
+    assert_eq!(revived.task("KAN-1").unwrap().rollup, TaskRollup::Idle);
+    assert_eq!(open_unassigned(&revived), 1);
+    for session in revived.all_sessions() {
+        assert_eq!(session.state, SessionState::Idle);
+        assert!(!session.ended);
+    }
+
+    events.push(ev_at(
+        "codex",
+        "mine",
+        "/work/api",
+        "UserPromptSubmit",
+        deadline + 3,
+    ));
+    let working = snapshot(&events, deadline + 3);
+    assert_eq!(working.task("KAN-1").unwrap().rollup, TaskRollup::Working);
+}
+
+#[test]
+fn quiet_working_and_needs_input_sessions_stay_open_and_stale() {
+    for agent in ["claude", "codex"] {
+        let events = [
+            ev_at(agent, "working", "/work/api", "UserPromptSubmit", T0),
+            blocked(agent, "waiting", "/work/api", T0),
+        ];
+        let cfg = StateConfig::default();
+        let board = build_board(
+            &fold_sessions(&events),
+            &fold_tasks(&[]),
+            &NoGit,
+            T0 + cfg.idle_end_after_ms + 1,
+            &cfg,
+            &|_| false,
+        );
+        assert_eq!(board.unassigned.len(), 2);
+        for session in &board.unassigned {
+            assert_eq!(session.state, SessionState::Stale);
+            assert!(!session.ended);
+        }
+    }
 }
 
 #[test]

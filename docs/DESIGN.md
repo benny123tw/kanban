@@ -305,7 +305,7 @@ Unknown events stay in the log and are ignored by fold, without error (🧪 `Pre
 | `working` | The agent is running | `prompt` without an open approval for its turn, `tool_done` that clears an approval, a tool event as the session's first event, or a subagent tool event (`agent_id`) while idle |
 | `needs_input` | Waiting for your permission, answer, or MCP form | `blocked` in an active session or for a live Codex `turn_id` |
 | `idle` | This turn ended, **waiting for your next prompt** | `session_start` without active turn work, `turn_end`, `turn_error`, `interrupted`, or a Claude transcript that shows an interrupt (§5.3) |
-| `completed` | The session ended with nothing left unfinished | `session_end` and `!half_done` |
+| `completed` | The session ended with nothing left unfinished | `session_end` or idle age-out, when `!half_done`. Half-done sessions show as `idle` and count as ended in either case. |
 | `stale` | working or needs_input with no events for too long; maybe interrupted or the process died | Derived, not an event |
 
 💡 Difference from the first draft: “you manually marked it done” moved to the **task** layer (`kan done`). Sessions themselves no longer have a manual-completed flag.
@@ -313,11 +313,20 @@ Unknown events stay in the log and are ignored by fold, without error (🧪 `Pre
 ### 5.3 Derived rules (🧪 `session.rs`)
 
 ```rust
-pub fn effective_state(s: &Session, now_ms: u64, cfg: &StateConfig, probe: &dyn Fn(&str) -> bool) -> SessionState {
-    if s.ended {
-        return if half_done(s) { Idle } else { Completed };
-    }
-    let quiet = now_ms - s.last_event_ms;
+fn effective_state_and_ended(s: &Session, now_ms: u64, cfg: &StateConfig, probe: &dyn Fn(&str) -> bool) -> (SessionState, bool) {
+    let quiet = now_ms.saturating_sub(s.last_event_ms);
+    let state = if s.ended { s.raw_state } else { live_state(s, quiet, cfg, probe) };
+    let aged_out = state == Idle && quiet > cfg.idle_end_after_ms; // default 12 hours
+    let ended = s.ended || aged_out;
+    let state = if ended {
+        if half_done(s) { Idle } else { Completed }
+    } else {
+        state
+    };
+    (state, ended)
+}
+
+fn live_state(s: &Session, quiet: u64, cfg: &StateConfig, probe: &dyn Fn(&str) -> bool) -> SessionState {
     match s.raw_state {
         // Claude Esc does not fire Stop: after 90s with no events, inspect the transcript tail
         Working if s.agent == Claude && quiet >= cfg.transcript_check_after_ms => {
@@ -339,6 +348,7 @@ pub fn half_done(s: &Session) -> bool { … }
 ```
 
 - 💡 **10-minute stale threshold:** Pitwall’s source uses 10 minutes (✅ `BoardRules.swift`). I kept it; it is configurable.
+- **12-hour idle threshold.** For every agent, an `idle` session counts as ended once its last activity is older than `idle_end_after_ms`. This includes Claude sessions that resolve to `idle` through the transcript check. As with `SessionEnd`, a half-done session shows as `idle` and counts as ended. A session with nothing left unfinished shows as `completed`. The board derives this at read time, keeps any next-step information, and uses the existing event rules when new activity arrives. An otherwise open task whose only sessions age out rolls up as `open`. Its card stays in **Waiting for next** and moves from the Idle group to the Open group.
 - ✅ **Claude blind spot:** pressing Esc does not fire `Stop`. Fallback (💡, from Pitwall): if working with no events for 90 seconds, read the last 64KB of `transcript_path`; if the last user / assistant message is `[Request interrupted by user…]`, go to `idle` (✅ string from Pitwall `ClaudeTranscript.swift`). This and the Codex rollout check below are the only places we parse a transcript. If either breaks, we fall back to stale or half-done. 🧪 Tested with synthetic transcripts shaped like the real ones.
 - ✅ **M0: the same check now covers `needs_input`.** If the user **denies** at a Claude permission dialog, or presses **Esc** at it, Claude emits **no further event at all** (no `PostToolUse`, no `Stop`); the next event is the next `UserPromptSubmit`. Both cases append a user entry `[Request interrupted by user for tool use]` to the transcript, so a `needs_input` Claude session whose transcript tail is that marker resolves to `idle` (checked after 5 seconds of silence; while the dialog is open the tail is the assistant's tool call, so it does not fire early). **Codex needs no transcript:** deny at the dialog, Esc at the dialog and Esc during a running tool all emit `Interrupt` (with `turn_id`) and no `Stop`, so `Interrupt` → `idle` (🧪 tested; the probe is never consulted for Codex).
 - ✅ **M3 PR 11: a Codex session can end without `Stop` after a finished turn (#33).** In the local log, 12 of 14 `codex exec` runs sent `Stop` and 2 did not, although Kanban installs Codex `Stop` as a synchronous hook (§4.5). Why it was skipped is not known. Both of those rollouts record `task_complete` for the turn.
@@ -773,6 +783,7 @@ These replace the earlier "questions that need a decision." Each says what it me
 5. **macOS 26.5.1.** The deployment target may be macOS 26 (§9.3).
 6. **Uses Claude Code + Codex, plus both desktop apps.** Hooks must work there too. ⚠️ **Not yet verified:** M0 covered the CLIs only; whether the desktop apps (Claude.app, Codex.app) read the same hook config and emit the same events is still open (§10, §11, §14).
 7. **Jira and Gitea are self-hosted, and you can create API tokens without restriction.** The read-only mapping stays a later milestone (M5), not a blocker.
+8. **Idle sessions age out after 12 hours by default.** (Benny, 2026-12-12) A closed terminal, killed process, or desktop app can leave a session that never sends `SessionEnd`. In the M3 closeout, closing an interactive Codex 0.175.0 terminal at an approval logged `Interrupt` without `SessionEnd`. Use the last activity time for every agent so the same rule works across CLIs and desktop apps (§5.3). [Issue #61](https://github.com/benny123tw/kanban/issues/61)
 
 **Choices I made that you may overrule:** the `KAN-` id prefix (§1.2), the lower-case data dir `kanban`, the entry-point type name `Kanban`, and the install dir `~/.kanban/bin`.
 

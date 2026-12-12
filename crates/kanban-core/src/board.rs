@@ -5,7 +5,9 @@ use std::path::Path;
 use crate::detail::{task_intent, task_next_step, Intent, NextStep};
 use crate::git::{GitInfo, GitResolver};
 use crate::schema::trunc_chars;
-use crate::session::{effective_state, half_done, ClearMark, Session, SessionState, StateConfig};
+use crate::session::{
+    effective_state_and_ended, half_done, ClearMark, Session, SessionState, StateConfig,
+};
 use crate::task::{Binding, Task, TaskLedger, TaskNote, TaskStatus};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -395,7 +397,7 @@ pub fn build_board(
 
     for s in sessions {
         let gi = git.resolve(&s.cwd);
-        let state = effective_state(s, now_ms, cfg, interrupt_probe);
+        let (state, ended) = effective_state_and_ended(s, now_ms, cfg, interrupt_probe);
         let (task_idx, assignment) = assignments.resolve(&s.key, gi.as_ref(), &handoffs);
         let task: Option<&Task> = task_idx.map(|i| &ledger.tasks[i]);
         let notifiable = state == SessionState::NeedsInput
@@ -410,7 +412,7 @@ pub fn build_board(
             worktree: gi.as_ref().map(|g| g.worktree.clone()),
             branch: gi.as_ref().and_then(|g| g.branch.clone()),
             state,
-            ended: s.ended,
+            ended,
             half_done: half_done(s),
             title: session_title(s),
             intent: s.first_prompt.clone(),
