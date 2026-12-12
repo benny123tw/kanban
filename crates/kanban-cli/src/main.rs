@@ -7,8 +7,8 @@ use kanban_core::hooks::{self, Agent, HookHome, HookReport};
 use kanban_core::resolve::{resolve_session, ResolvedSession, SessionEnv};
 use kanban_core::{
     now_ms, BoardError, BoardSnapshot, ClaimTarget, CommandGitResolver, GitResolver, IntentSource,
-    Kanban, NextStepSource, RecapSource, SessionState, SessionView, TaskCommand, TaskRollup,
-    TaskStatus, TaskView, TimelineEntryKind,
+    Kanban, NextStepSource, RecapPolicy, RecapSource, SessionState, SessionView, TaskCommand,
+    TaskRollup, TaskStatus, TaskView, TimelineEntryKind,
 };
 use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
@@ -85,7 +85,8 @@ fn run(cli: Cli) -> Result<ExitCode, BoardError> {
         _ => {}
     }
     let ctx = Ctx {
-        board: Kanban::open_default(),
+        board: Kanban::open_default()
+            .with_recaps(RecapPolicy::from_env(|name| std::env::var_os(name))),
         git: CommandGitResolver::new(),
         cwd: std::env::current_dir()
             .map(|p| p.to_string_lossy().to_string())
@@ -150,12 +151,8 @@ fn run(cli: Cli) -> Result<ExitCode, BoardError> {
 }
 
 fn hook_home(command: &str) -> Result<HookHome, BoardError> {
-    Ok(HookHome {
-        home: absolute_env_path("HOME").ok_or_else(|| {
-            BoardError::Invalid(format!("HOME must be an absolute path for kan {command}"))
-        })?,
-        claude_config_dir: absolute_env_path("CLAUDE_CONFIG_DIR"),
-        codex_home: absolute_env_path("CODEX_HOME"),
+    HookHome::from_env(|name| std::env::var_os(name)).ok_or_else(|| {
+        BoardError::Invalid(format!("HOME must be an absolute path for kan {command}"))
     })
 }
 
@@ -434,12 +431,6 @@ fn cmd_hooks(command: HooksCommand, json: bool) -> Result<ExitCode, BoardError> 
     } else {
         ExitCode::from(1)
     })
-}
-
-fn absolute_env_path(name: &str) -> Option<PathBuf> {
-    std::env::var_os(name)
-        .map(PathBuf::from)
-        .filter(|path| path.is_absolute())
 }
 
 fn required_text(words: &[String], what: &str) -> Result<String, BoardError> {
