@@ -42,6 +42,7 @@ public struct DetailProjection: Sendable {
   public let id: String
   public let title: String
   public let status: StatusKind
+  /// Archived for archived tasks; Idle, Stale, or Open for waiting tasks; otherwise the column name.
   public let statusLabel: String
   public let blockedReason: String?
   public let nextStep: NextStepLine?

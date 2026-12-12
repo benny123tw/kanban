@@ -94,6 +94,7 @@ public final class BoardModel {
   public private(set) var detail: TaskDetail?
   public private(set) var detailError: String?
   public var draft: DetailDraft?
+  /// Why the last edit, Done, Reopen, Archive, or Unarchive in the detail failed.
   public private(set) var detailActionError: String?
   public private(set) var isSavingDetail = false
 
