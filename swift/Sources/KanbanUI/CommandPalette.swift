@@ -41,16 +41,16 @@ enum PaletteSearch {
   }
 
   static func results(for query: String, in entries: [PaletteEntry]) -> [PaletteEntry] {
-    let query = query.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+    let query = folded(query.trimmingCharacters(in: .whitespacesAndNewlines))
     guard !query.isEmpty else { return entries }
     let matched = entries.compactMap { entry in match(entry, query).map { (entry, $0) } }
     return Match.allCases.flatMap { tier in matched.filter { $0.1 == tier }.map(\.0) }
   }
 
   private static func match(_ entry: PaletteEntry, _ query: String) -> Match? {
-    let detail = entry.detail?.lowercased()
+    let detail = entry.detail.map(folded)
     if let detail, detail == query || detail.split(separator: "-").last == Substring(query) { return .id }
-    let title = entry.title.lowercased()
+    let title = folded(entry.title)
     let starts = title.ranges(of: query).map(\.lowerBound)
     if starts.first == title.startIndex { return .prefix }
     if starts.contains(where: { !title[title.index(before: $0)].isLetterOrNumber }) { return .wordStart }
@@ -59,6 +59,12 @@ enum PaletteSearch {
       return .subsequence
     }
     return nil
+  }
+
+  /// Case folding, unlike lowercasing, also matches letters with several lowercase forms, such as
+  /// the Greek final sigma.
+  private static func folded(_ text: String) -> String {
+    text.folding(options: .caseInsensitive, locale: nil)
   }
 
   private static func isSubsequence(_ query: String, of text: String) -> Bool {

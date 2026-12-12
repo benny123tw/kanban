@@ -73,6 +73,11 @@ private let mixedBoard = [
   #expect(PaletteSearch.results(for: "zzz", in: entries).isEmpty)
 }
 
+@Test func matchingFoldsCaseBeyondLowercasing() {
+  let entries = [taskEntry("KAN-7", "Νέος χρήστης"), taskEntry("KAN-8", "Add login")]
+  #expect(PaletteSearch.results(for: "ΧΡΉΣΤΗΣ", in: entries).map(\.detail) == ["KAN-7"])
+}
+
 @Test func anEmptyQueryReturnsTheTableUnchanged() {
   let entries = [commandEntry("New Task"), taskEntry("KAN-2", "Draft docs"), taskEntry("KAN-1", "Add login")]
   #expect(PaletteSearch.results(for: "", in: entries) == entries)
