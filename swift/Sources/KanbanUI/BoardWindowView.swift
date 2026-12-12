@@ -31,7 +31,6 @@ public struct BoardWindowView: View {
     .ignoresSafeArea(.container, edges: .top)
     .foregroundStyle(Theme.ink)
     .frame(minWidth: Theme.Metric.windowMinimum.width, minHeight: Theme.Metric.windowMinimum.height)
-    .preferredColorScheme(.dark)
     // The root retains keyboard focus as Esc, J, or K replaces the detail.
     .focusable()
     .focusEffectDisabled()
@@ -1030,7 +1029,6 @@ private struct NewTaskSheet: View {
     .padding(20)
     .frame(width: 420)
     .background(Theme.card)
-    .preferredColorScheme(.dark)
     .onAppear { focused = true }
   }
 

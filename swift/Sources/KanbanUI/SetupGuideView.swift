@@ -29,7 +29,6 @@ public struct SetupGuideView: View {
     .ignoresSafeArea(.container, edges: .top)
     .foregroundStyle(Theme.ink)
     .frame(minWidth: Theme.Metric.windowMinimum.width, minHeight: Theme.Metric.windowMinimum.height)
-    .preferredColorScheme(.dark)
     .task { await model.load() }
   }
 

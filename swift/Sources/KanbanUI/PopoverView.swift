@@ -44,7 +44,6 @@ public struct PopoverView: View {
     }
     .frame(width: Theme.Metric.popoverWidth)
     .foregroundStyle(Theme.ink)
-    .preferredColorScheme(.dark)
   }
 
   /// Room for the menu bar, header, footer, update reminder, and a margin below the popover.

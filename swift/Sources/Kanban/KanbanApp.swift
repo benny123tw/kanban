@@ -9,8 +9,6 @@ enum KanbanMain {
   static func main() {
     let arguments = CommandLine.arguments.dropFirst()
     guard arguments.first == "--snapshot" else {
-      // The menu bar popover’s system glass follows the app appearance.
-      NSApplication.shared.appearance = NSAppearance(named: .darkAqua)
       KanbanApp.main()
       return
     }
@@ -46,7 +44,9 @@ private struct KanbanApp: App {
     }
     _model = State(initialValue: model)
     _gate = State(initialValue: gate)
-    _settings = State(initialValue: SettingsModel(service: service, dataDirectory: model.dataDirectory))
+    _settings = State(initialValue: SettingsModel(service: service, dataDirectory: model.dataDirectory) { appearance in
+      NSApplication.shared.appearance = appearance.appearanceName.flatMap(NSAppearance.init(named:))
+    })
     appDelegate.configure(model: model, notifications: notifications, gate: gate, updater: AppUpdater(sandbox: sandbox))
   }
 
