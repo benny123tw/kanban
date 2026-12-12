@@ -584,3 +584,20 @@ private func makeDisagreeingModel() async throws -> (BoardModel, SnapshotGate, U
   await model.goBack()?.value
   #expect(model.page == .task("KAN-5"))
 }
+
+@MainActor
+@Test func aWaitingKeyDoesNotReplaceTheDetailUnderThePalette() async throws {
+  let (model, gate, directory) = try await makeDisagreeingModel()
+  defer { try? FileManager.default.removeItem(at: directory) }
+
+  gate.holdNextRead()
+  let key = Task { await model.openNeighbor(1) }
+  try #require(await runBlocking { gate.waitForHeldRead() }, "the board read never started")
+  model.paletteOpen = true
+  let navigation = model.navigation
+  gate.catchUpAndRelease()
+  await key.value
+
+  #expect(model.openTaskID == "KAN-5")
+  #expect(model.navigation == navigation, "a page change would close the palette")
+}

@@ -912,8 +912,9 @@ public final class BoardModel {
       guard navigation == pressedOn else { return }
       if !live { break }
     }
-    // An edit opened while this press waited must not be dropped by the move.
-    guard draft == nil, detailMatchesBoard, let openTaskID, let projection,
+    // An edit opened while this press waited must not be dropped by the move, and a palette opened
+    // meanwhile must not be closed by it.
+    guard draft == nil, !paletteOpen, detailMatchesBoard, let openTaskID, let projection,
       let column = column(of: openTaskID)
     else { return }
     let cards = projection.navigableCards(in: column)
