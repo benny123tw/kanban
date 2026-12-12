@@ -87,6 +87,7 @@ pub struct TaskView {
     pub created_ms: u64,
     pub updated_ms: u64,
     pub done_ms: Option<u64>,
+    pub archived_ms: Option<u64>,
     pub bindings: Vec<Binding>,
     pub activity: Vec<TaskNote>,
     pub sessions: Vec<SessionView>,
@@ -118,6 +119,8 @@ pub struct BoardNotification {
 pub struct BoardSnapshot {
     pub now_ms: u64,
     pub tasks: Vec<TaskView>,
+    #[serde(default)]
+    pub archived_tasks: Vec<TaskView>,
     pub unassigned: Vec<SessionView>,
     pub bad_event_lines: u64,
     pub bad_task_lines: u64,
@@ -127,12 +130,16 @@ impl BoardSnapshot {
     pub fn all_sessions(&self) -> impl Iterator<Item = &SessionView> {
         self.tasks
             .iter()
+            .chain(&self.archived_tasks)
             .flat_map(|t| t.sessions.iter())
             .chain(self.unassigned.iter())
     }
 
     pub fn task(&self, id: &str) -> Option<&TaskView> {
-        self.tasks.iter().find(|t| t.id.eq_ignore_ascii_case(id))
+        self.tasks
+            .iter()
+            .chain(&self.archived_tasks)
+            .find(|t| t.id.eq_ignore_ascii_case(id))
     }
 
     /// Notifications that should be showing now. Unassigned sessions are never included.
@@ -438,7 +445,7 @@ pub fn build_board(
         }
     }
 
-    let mut tasks: Vec<TaskView> = ledger
+    let (mut tasks, mut archived_tasks): (Vec<_>, Vec<_>) = ledger
         .tasks
         .iter()
         .zip(per_task)
@@ -458,6 +465,7 @@ pub fn build_board(
                 created_ms: t.created_ms,
                 updated_ms,
                 done_ms: t.done_ms,
+                archived_ms: t.archived_ms,
                 bindings: t.bindings.clone(),
                 activity: t.activity.clone(),
                 intent: task_intent(t, &sessions),
@@ -465,17 +473,19 @@ pub fn build_board(
                 sessions,
             }
         })
-        .collect();
+        .partition(|task| task.archived_ms.is_none());
     tasks.sort_by(|a, b| {
         a.rollup
             .cmp(&b.rollup)
             .then(b.updated_ms.cmp(&a.updated_ms))
     });
+    archived_tasks.sort_by(|a, b| b.archived_ms.cmp(&a.archived_ms).then(a.id.cmp(&b.id)));
     unassigned.sort_by_key(|session| std::cmp::Reverse(session.last_event_ms));
 
     BoardSnapshot {
         now_ms,
         tasks,
+        archived_tasks,
         unassigned,
         bad_event_lines: 0,
         bad_task_lines: ledger.bad_lines,

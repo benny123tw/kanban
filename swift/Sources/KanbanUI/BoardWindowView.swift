@@ -301,7 +301,9 @@ private struct PageView: View, @MainActor Equatable {
     case .done:
       StatusListView(
         model: model, status: .done, groups: projection.doneGroups(now: model.nowMs),
-        empty: "No finished tasks yet. Use Mark done in a task, or run kan done.",
+        empty: projection.archivedCount == 0
+          ? "No finished tasks yet. Use Mark done in a task, or run kan done."
+          : "No done tasks on the board.",
         footnote: "A done task no longer binds its branch, so new sessions on that branch are not assigned to it.",
         scrollKey: .done, scroll: scroll)
     case .task(let taskID):
@@ -603,6 +605,7 @@ private struct HistoryButtons: View {
 
 private struct ToolbarView: View {
   @Bindable var model: BoardModel
+  @State private var archiveConfirmation: ArchiveDoneConfirmation?
 
   var body: some View {
     HStack(spacing: 10) {
@@ -616,6 +619,11 @@ private struct ToolbarView: View {
         Text(model.section.title).font(Theme.Font.heading)
         Text(subtitle).font(Theme.Font.meta).foregroundStyle(Theme.inkTertiary)
         Spacer()
+        if model.section == .done {
+          Button("Archive All Done…") { archiveConfirmation = model.archiveDoneConfirmation }
+            .buttonStyle(KanbanButtonStyle(kind: .secondary))
+            .disabled(model.archiveDoneConfirmation == nil)
+        }
       }
       Button {
         Task { await model.refresh() }
@@ -637,6 +645,18 @@ private struct ToolbarView: View {
     }
     .padding(.horizontal, 16)
     .frame(height: Theme.Metric.toolbarHeight)
+    .alert(
+      archiveConfirmation?.title ?? "",
+      isPresented: Binding(
+        get: { archiveConfirmation != nil },
+        set: { if !$0 { archiveConfirmation = nil } }),
+      presenting: archiveConfirmation
+    ) { confirmation in
+      Button("Cancel", role: .cancel) {}
+      Button("Archive") { Task { await model.archiveAllDone(confirmed: confirmation) } }
+    } message: { _ in
+      Text("You can unarchive them later.")
+    }
   }
 
   private var subtitle: String {
@@ -931,11 +951,43 @@ private struct StatusListView: View {
             .padding(.horizontal, 10)
             .padding(.top, 14)
         }
+        if status == .done {
+          archivedSection
+        }
       }
       .padding(.horizontal, 8)
       .padding(.vertical, 8)
     }
     .remembersScroll(scrollKey, in: scroll)
+  }
+
+  @ViewBuilder private var archivedSection: some View {
+    if let error = model.archiveDoneError {
+      Text(error)
+        .font(Theme.Font.meta)
+        .foregroundStyle(Theme.blockedText)
+        .padding(.horizontal, 10)
+        .padding(.top, 14)
+    }
+    if let label = model.archivedTasksLabel {
+      HStack(spacing: 8) {
+        Text(label)
+          .font(Theme.Font.meta)
+          .foregroundStyle(Theme.inkTertiary)
+        Button(model.showsArchivedTasks ? "Hide" : "Show") { model.showsArchivedTasks.toggle() }
+          .buttonStyle(KanbanButtonStyle(kind: .ghost))
+          .accessibilityLabel(model.showsArchivedTasks ? "Hide archived tasks" : "Show archived tasks")
+      }
+      .padding(.horizontal, 10)
+      .padding(.top, 8)
+
+      ForEach(model.visibleArchivedCards) { card in
+        TaskListRow(card: card, status: .done, now: model.nowMs) {
+          Task { await model.open(card.id) }
+        }
+        .opacity(0.75)
+      }
+    }
   }
 }
 

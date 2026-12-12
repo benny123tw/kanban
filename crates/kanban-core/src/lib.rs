@@ -107,6 +107,8 @@ pub enum TaskCommand<'a> {
     Unblock,
     Done,
     Reopen,
+    Archive,
+    Unarchive,
     Intent(&'a str),
     NextStep(&'a str),
 }
@@ -120,6 +122,8 @@ impl TaskCommand<'_> {
             Self::Unblock => TaskOpKind::Unblock,
             Self::Done => TaskOpKind::Done,
             Self::Reopen => TaskOpKind::Reopen,
+            Self::Archive => TaskOpKind::Archive,
+            Self::Unarchive => TaskOpKind::Unarchive,
             Self::Intent(_) => TaskOpKind::Intent,
             Self::NextStep(_) => TaskOpKind::NextStep,
         }
@@ -447,12 +451,31 @@ impl Kanban {
                 }
                 Some(text.trim()).filter(|text| !text.is_empty())
             }
-            TaskCommand::Unblock | TaskCommand::Done | TaskCommand::Reopen => None,
+            TaskCommand::Unblock
+            | TaskCommand::Done
+            | TaskCommand::Reopen
+            | TaskCommand::Archive
+            | TaskCommand::Unarchive => None,
         };
         self.store().transact(|ledger| {
             let t = ledger
                 .get(task_id)
                 .ok_or_else(|| BoardError::NotFound(format!("task {task_id}")))?;
+            match command {
+                TaskCommand::Archive if t.status != TaskStatus::Done => {
+                    return Err(BoardError::Invalid(format!(
+                        "{} is not done. Mark it done first.",
+                        t.id
+                    )));
+                }
+                TaskCommand::Archive if t.archived_ms.is_some() => {
+                    return Ok((Vec::new(), t.id.clone()));
+                }
+                TaskCommand::Unarchive if t.archived_ms.is_none() => {
+                    return Ok((Vec::new(), t.id.clone()));
+                }
+                _ => {}
+            }
             // Replay keeps the last edit in file order, but resolution compares edit times with NEXT: lines, so
             // an edit that waited for the lock must not carry a time older than the edit it follows.
             let previous_edit = match command {
@@ -473,6 +496,36 @@ impl Kanban {
             op.session = session_key.map(str::to_string);
             op.by = Some(by.to_string());
             Ok((vec![op], t.id.clone()))
+        })
+    }
+
+    /// Archive every eligible task under one ledger lock. A caller that showed a confirmation
+    /// can require the same count before any operations are appended.
+    pub fn archive_all_done(
+        &self,
+        now_ms: u64,
+        expected_count: Option<u64>,
+    ) -> Result<u64, BoardError> {
+        self.store().transact(|ledger| {
+            let ops: Vec<_> = ledger
+                .tasks
+                .iter()
+                .filter(|task| task.can_archive())
+                .map(|task| {
+                    let mut op = TaskOp::new(TaskOpKind::Archive, now_ms);
+                    op.task = Some(task.id.clone());
+                    op.by = Some("user".into());
+                    op
+                })
+                .collect();
+            let count = ops.len() as u64;
+            if expected_count.is_some_and(|expected| expected != count) {
+                return Err(BoardError::Invalid(
+                    "The number of done tasks changed. Review the updated list and try again."
+                        .into(),
+                ));
+            }
+            Ok((ops, count))
         })
     }
 }

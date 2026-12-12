@@ -88,10 +88,11 @@ public struct TaskCard: Identifiable, Hashable, Sendable {
     title = task.title
     column = BoardColumn(rollup: task.rollup)
     label =
-      switch task.rollup {
-      case .idle: "Idle"
-      case .stale: "Stale"
-      case .open: "Open"
+      switch (task.rollup, task.archivedMs) {
+      case (_, .some): "Archived"
+      case (.idle, _): "Idle"
+      case (.stale, _): "Stale"
+      case (.open, _): "Open"
       default: nil
       }
     blockedReason = column == .blocked ? task.blockedReason : nil
@@ -214,15 +215,19 @@ public struct BoardProjection: Sendable {
   /// Every done task, newest first. Cards for all of them are built only when asked for, so a
   /// long archive does not slow every live publish; the Done column keeps only `doneLimit`.
   private let doneTasks: [TaskView]
+  private let archivedTasks: [TaskView]
   private let tasksByID: [[UInt8]: TaskView]
   private let columns: [BoardColumn: [TaskCard]]
 
   public init(snapshot: BoardSnapshot) {
     nowMs = snapshot.nowMs
     taskCount = snapshot.tasks.count
+    archivedTasks = snapshot.archivedTasks
     skippedLines = snapshot.badEventLines + snapshot.badTaskLines
     tasksByID = Dictionary(
-      snapshot.tasks.map { (Self.taskKey($0.id), $0) }, uniquingKeysWith: { first, _ in first })
+      snapshot.tasks.map { (Self.taskKey($0.id), $0) }
+        + snapshot.archivedTasks.map { (Self.taskKey($0.id), $0) },
+      uniquingKeysWith: { first, _ in first })
 
     let byUpdate = snapshot.tasks.sorted {
       ($0.updatedMs, $0.id) > ($1.updatedMs, $1.id)
@@ -284,6 +289,8 @@ public struct BoardProjection: Sendable {
 
   public var doneCount: Int { doneTasks.count }
   public var doneCards: [TaskCard] { doneTasks.map(TaskCard.init) }
+  var archivedCount: Int { archivedTasks.count }
+  var archivedCards: [TaskCard] { archivedTasks.map(TaskCard.init) }
 
   /// The order J and K walk: the board's column, except Done, which walks the whole Done list.
   public func navigableCards(in column: BoardColumn) -> [TaskCard] {

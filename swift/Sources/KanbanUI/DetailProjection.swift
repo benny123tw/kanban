@@ -42,7 +42,7 @@ public struct DetailProjection: Sendable {
   public let id: String
   public let title: String
   public let status: StatusKind
-  /// Idle, Stale, or Open for waiting tasks; otherwise the column name.
+  /// Archived for archived tasks; Idle, Stale, or Open for waiting tasks; otherwise the column name.
   public let statusLabel: String
   public let blockedReason: String?
   public let nextStep: NextStepLine?
@@ -51,6 +51,8 @@ public struct DetailProjection: Sendable {
   /// "edited 20m ago" for your edit; nil for the first prompt.
   public let intentSource: String?
   public let isDone: Bool
+  let isArchived: Bool
+  var archiveButtonTitle: String? { isDone ? (isArchived ? "Unarchive" : "Archive") : nil }
   public let sessions: [SessionRow]
   /// Newest first.
   public let activity: [ActivityRow]
@@ -120,6 +122,7 @@ public struct DetailProjection: Sendable {
       intent.source == .edited ? Self.ago("edited", intent.tsMs, now: now) : nil
     }
     isDone = task.status == .done
+    isArchived = task.archivedMs != nil
 
     sessions = resume.sessions.map { session in
       SessionRow(
@@ -185,7 +188,8 @@ public struct DetailProjection: Sendable {
     case .note: .note
     case .blocked: .blocked
     case .done: .done
-    case .created, .claimed, .released, .unblocked, .reopened, .intentEdited, .nextStepEdited: .op
+    case .created, .claimed, .released, .unblocked, .reopened, .archived, .unarchived, .intentEdited,
+      .nextStepEdited: .op
     }
   }
 
@@ -200,6 +204,8 @@ public struct DetailProjection: Sendable {
     case .unblocked: "unblocked"
     case .done: "marked it done"
     case .reopened: "reopened"
+    case .archived: "archived"
+    case .unarchived: "unarchived"
     case .intentEdited: cleared ? "cleared the intent" : "set the intent"
     case .nextStepEdited: cleared ? "cleared the next step" : "set the next step"
     case .sessionStarted: "started"
@@ -230,7 +236,7 @@ public struct DetailProjection: Sendable {
   static func text(_ entry: TimelineEntry) -> String? {
     switch entry.kind {
     case .sessionEnded, .lastActivity, .sessionWorking, .sessionIdle, .created, .claimed, .released, .unblocked,
-      .done, .reopened:
+      .done, .reopened, .archived, .unarchived:
       return nil
     case .sessionStarted, .sessionNeedsInput, .note, .blocked, .intentEdited, .nextStepEdited:
       return entry.text.flatMap { $0.trimmingCharacters(in: .whitespacesAndNewlines).nilIfEmpty }

@@ -124,6 +124,84 @@ fn ab_json(env: &Env, cwd: &Path, args: &[&str]) -> Value {
     v
 }
 
+#[test]
+fn archive_and_unarchive_keep_a_task_available_in_show_and_its_history() {
+    let env = setup();
+    std::fs::create_dir_all(&env.home).unwrap();
+    mixed_board::write(&env.home);
+    let cwd = &env.scratch;
+    let rejected = ab_json(&env, cwd, &["archive", "KAN-1"]);
+    assert!(rejected["error"]
+        .as_str()
+        .unwrap()
+        .contains("Mark it done first"));
+
+    assert_eq!(ab_json(&env, cwd, &["archive", "kan-2"])["task"], "KAN-2");
+    let (_, default, _) = ab(&env, cwd, &["list"], &[]);
+    assert!(!default.contains("KAN-2"));
+    assert!(!default.contains("done:"));
+    let visible = ab_json(&env, cwd, &["list", "--all"]);
+    assert_eq!(visible["tasks"].as_array().unwrap().len(), 1);
+    assert_eq!(visible["tasks"][0]["id"], "KAN-1");
+
+    let archived = ab_json(&env, cwd, &["list", "--archived"]);
+    assert_eq!(archived["tasks"].as_array().unwrap().len(), 1);
+    assert_eq!(archived["tasks"][0]["id"], "KAN-2");
+    assert!(archived["tasks"][0]["archived_ms"].is_number());
+    assert_eq!(archived["unassigned"], json!([]));
+    assert_eq!(archived["notifications"], json!([]));
+    let (_, listed, _) = ab(&env, cwd, &["list", "--archived"], &[]);
+    assert!(listed.contains("KAN-2   ▫ archived"));
+    assert!(!listed.contains("KAN-1"));
+    let (_, shown, _) = ab(&env, cwd, &["show", "KAN-2"], &[]);
+    assert!(shown.contains("[▫ archived]"));
+    assert!(shown.contains("  archived"));
+
+    assert_eq!(ab_json(&env, cwd, &["unarchive", "KAN-2"])["task"], "KAN-2");
+    let visible = ab_json(&env, cwd, &["list", "--all"]);
+    assert!(visible["tasks"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|task| task["id"] == "KAN-2"));
+    assert_eq!(
+        ab_json(&env, cwd, &["list", "--archived"])["tasks"],
+        json!([])
+    );
+    let shown = ab_json(&env, cwd, &["show", "KAN-2"]);
+    assert_eq!(shown["task"]["status"], "done");
+    let timeline = shown["timeline"].as_array().unwrap();
+    assert_eq!(timeline[timeline.len() - 2]["kind"], "archived");
+    assert_eq!(timeline.last().unwrap()["kind"], "unarchived");
+}
+
+#[test]
+fn archive_all_done_prints_the_number_of_newly_archived_tasks() {
+    let env = setup();
+    std::fs::create_dir_all(&env.home).unwrap();
+    mixed_board::write(&env.home);
+    let cwd = &env.scratch;
+    let (_, text, stderr) = ab(&env, cwd, &["archive", "--all-done"], &[]);
+    assert_eq!(text.trim(), "Archived 1 done task.", "{stderr}");
+    assert_eq!(
+        ab_json(&env, cwd, &["archive", "--all-done"])["archived"],
+        0
+    );
+    ab_json(&env, cwd, &["done", "--task", "KAN-1"]);
+    assert_eq!(
+        ab_json(&env, cwd, &["archive", "--all-done"])["archived"],
+        1
+    );
+    assert_eq!(ab_json(&env, cwd, &["list", "--all"])["tasks"], json!([]));
+    assert_eq!(
+        ab_json(&env, cwd, &["list", "--archived"])["tasks"]
+            .as_array()
+            .unwrap()
+            .len(),
+        2
+    );
+}
+
 // The worktree has a working claude:s1 and idle codex:s2. claude:s3 is in scratch.
 fn seed(env: &Env) {
     let t = now() - 60_000;
@@ -462,6 +540,7 @@ fn list_json_matches_the_core_board_projection() {
         .snapshot(actual["now_ms"].as_u64().unwrap())
         .unwrap();
     let mut expected = serde_json::to_value(&snapshot).unwrap();
+    expected.as_object_mut().unwrap().remove("archived_tasks");
     expected["ok"] = json!(true);
     expected["notifications"] = json!(snapshot.notifications());
     assert_eq!(actual, expected);

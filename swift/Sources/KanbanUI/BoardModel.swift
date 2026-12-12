@@ -35,6 +35,12 @@ public enum ActionOutcome: Equatable, Sendable {
   case failed(String)
 }
 
+struct ArchiveDoneConfirmation {
+  let count: Int
+
+  var title: String { "Archive \(count) done \(count == 1 ? "task" : "tasks")?" }
+}
+
 /// The single model shared by the menu bar popover and the board window.
 ///
 /// In pull mode every refresh reads the logs. In live mode the Rust worker publishes revisioned
@@ -74,6 +80,9 @@ public final class BoardModel {
   public var newTaskRequested = false
   public var paletteOpen = false
   public var unassignedNotice: String?
+  var showsArchivedTasks = false
+  private var isArchivingDone = false
+  private(set) var archiveDoneError: String?
   /// Sessions with a create or assign write in flight. Rows, menus, and drops share it, so one
   /// session never has two claims racing.
   public private(set) var claimingSessions: Set<String> = []
@@ -85,7 +94,7 @@ public final class BoardModel {
   public private(set) var detail: TaskDetail?
   public private(set) var detailError: String?
   public var draft: DetailDraft?
-  /// Why the last edit, Done, or Reopen in the detail failed.
+  /// Why the last edit, Done, Reopen, Archive, or Unarchive in the detail failed.
   public private(set) var detailActionError: String?
   public private(set) var isSavingDetail = false
 
@@ -711,6 +720,52 @@ public final class BoardModel {
     await updateTask(taskID) { board, taskID in try board.reopen(taskId: taskID) }
   }
 
+  func archive(on clicked: String? = nil) async {
+    guard let taskID = actionTarget(clicked), let task = detail?.task,
+      task.status == .done, task.archivedMs == nil
+    else { return }
+    await updateTask(taskID) { board, taskID in try board.archive(taskId: taskID) }
+  }
+
+  func unarchive(on clicked: String? = nil) async {
+    guard let taskID = actionTarget(clicked), detail?.task.archivedMs != nil else { return }
+    await updateTask(taskID) { board, taskID in try board.unarchive(taskId: taskID) }
+  }
+
+  var archivedTasksLabel: String? {
+    guard let count = projection?.archivedCount, count > 0 else { return nil }
+    return "\(count) archived"
+  }
+
+  var visibleArchivedCards: [TaskCard] {
+    showsArchivedTasks ? projection?.archivedCards ?? [] : []
+  }
+
+  var archiveDoneConfirmation: ArchiveDoneConfirmation? {
+    guard section == .done, phase == .ready, !isArchivingDone, !isSavingDetail, draft == nil,
+      let count = projection?.doneCount, count > 0
+    else { return nil }
+    return ArchiveDoneConfirmation(count: count)
+  }
+
+  func archiveAllDone(confirmed: ArchiveDoneConfirmation) async {
+    guard let board, archiveDoneConfirmation != nil else { return }
+    isArchivingDone = true
+    defer { isArchivingDone = false }
+    archiveDoneError = nil
+    let directory = explicitDirectory
+    let result = await runBlocking {
+      Result {
+        try DirectoryUnavailable.check(directory)
+        return try board.archiveAllDone(expectedCount: UInt64(confirmed.count))
+      }
+    }
+    if case .failure(let error) = result {
+      archiveDoneError = (error as? DirectoryUnavailable)?.message ?? Self.message(for: error)
+    }
+    await refresh()
+  }
+
   private func actionTarget(_ clicked: String?) -> String? {
     guard draft == nil, canActOnDetail, let openTaskID, clicked == nil || clicked == openTaskID
     else { return nil }
@@ -966,8 +1021,7 @@ public final class BoardModel {
       detail = loaded
       detailError = nil
       detailReadFor = taskID
-      guard let shown = column(of: taskID) else { return false }
-      return shown != TaskCard(task: loaded.task).column
+      return projection?.task(taskID) != nil && !detailMatchesBoard
     case .failure(let error):
       detail = nil
       detailReadFor = nil
@@ -984,7 +1038,8 @@ public final class BoardModel {
       return loadedDetail == DetailKey(taskID: openTaskID, revision: appliedRevision)
     }
     guard let detail, detail.task.id == openTaskID else { return true }
-    return column(of: openTaskID) == TaskCard(task: detail.task).column
+    let detailColumn = detail.task.archivedMs == nil ? BoardColumn(rollup: detail.task.rollup) : nil
+    return column(of: openTaskID) == detailColumn
   }
 
   private func column(of taskID: String) -> BoardColumn? {

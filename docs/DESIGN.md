@@ -379,8 +379,9 @@ A **task** is the unit of the board. A task may have many sessions (Claude and C
 | `id` | `KAN-1`, `KAN-2`, … (allocated under the lock; 🧪 8 parallel creates do not collide). 💡 When we map to Jira / Gitea later, store an external key separately; do not change this id |
 | `title` | Task title |
 | `status` | `open` → `blocked` ⇄ `open` → `done` (`reopen` returns to `open`) |
+| `archived_ms` | Time a done task was archived, cleared by `unarchive` or `reopen` |
 | `bindings[]` | Bound `(repo, branch)` pairs; see §5.5 |
-| `activity[]` | Timeline of claim / note / block / unblock / done / reopen / intent / next_step, including which session wrote each entry |
+| `activity[]` | Timeline of claim / note / block / unblock / done / reopen / archive / unarchive / intent / next_step, including which session wrote each entry |
 | `intent`, `next_step` | What the task set out to do and what comes next, resolved from your edits and the sessions (§6) |
 
 **Storage: append-only `tasks.jsonl`.** One operation per line:
@@ -390,7 +391,18 @@ A **task** is the unit of the board. A task may have many sessions (Claude and C
  "repo_id":"/Users/benny/src/app/.git","worktree":"/Users/benny/src/app-login","branch":"feature/login"}
 ```
 
-`op` values: `create` `claim` `release` `note` `block` `unblock` `done` `reopen` `intent` `next_step`. Replaying the log yields tasks and the claim map — the same idea as `events.jsonl`.
+Replaying these `v: 1` operations yields tasks and the claim map.
+
+| `op` | Effect |
+| --- | --- |
+| `create` | Create an open task |
+| `claim` / `release` | Set or clear a session's explicit claim |
+| `note` | Add a note |
+| `block` / `unblock` | Set or clear a block |
+| `done` / `reopen` | Finish a task or return it to Open. Reopening also clears `archived_ms`. |
+| `archive` | Set `archived_ms` on a done task. An open or blocked task must be marked done first. |
+| `unarchive` | Clear `archived_ms`, returning the task to Done. |
+| `intent` / `next_step` | Set or clear your edit to the task's intent or next step |
 
 - 💡 **Why not a JSON file or SQLite:** append-only never overwrites old data; several agents writing at once only need a short file lock; easy to debug (`tail -f`); tests can construct logs directly. Add a SQLite snapshot later if volume requires it (§7.1).
 - Every write is taken under `tasks.lock` (`O_EXCL` create as a lock, standard library only; a lock older than 10 seconds is treated as leftover and removed).
@@ -545,11 +557,12 @@ kanban/                            # on the box: /workspace/agent-board/
 
 ### 7.6 CLI contract (🧪 `kanban-cli`, binary `kan`)
 
-`kan` is the **write interface** for agents (and a terminal convenience for you). Commands should be **short, predictable, and `--json`-able**. The full list is `kan whoami / claim / note / block / unblock / done / reopen / intent / next / new / list / show / release`, plus `kan hooks` and `kan doctor` for setup.
+`kan` is the **write interface** for agents (and a terminal convenience for you). Commands should be **short, predictable, and `--json`-able**. The full list is `kan whoami / claim / note / block / unblock / done / reopen / archive / unarchive / intent / next / new / list / show / release`, plus `kan hooks` and `kan doctor` for setup.
 
 | Command | Who | What it does |
 |---|---|---|
-| `kan list [--all]` | human / agent | Tasks and their sessions; unassigned is collapsed; `--all` includes completed tasks and unassigned details |
+| `kan list [--all]` | human / agent | Tasks and their sessions. `--all` includes unarchived Done tasks and unassigned details. |
+| `kan list --archived` | human / agent | Archived tasks and their sessions |
 | `kan show <task>` | human / agent | Task details, session resume commands, activity |
 | `kan new <title> [--here]` | human | Open a task; `--here` binds the current git branch (default branches are not bound) |
 | `kan claim <task>` | agent | Current session claims a task; missing ids error (**never created silently**) |
@@ -560,6 +573,9 @@ kanban/                            # on the box: /workspace/agent-board/
 | `kan unblock` | agent / human | Clear blocked |
 | `kan done` | agent / human | Complete the task |
 | `kan reopen <task>` | human | Reopen |
+| `kan archive <task>` | human | Archive a done task |
+| `kan archive --all-done` | human | Archive every unarchived done task and print the count |
+| `kan unarchive <task>` | human | Return an archived task to Done |
 | `kan intent --task <task> <text>` / `--clear` | human | Replace the task's intent, or clear the edit (§6) |
 | `kan next --task <task> <text>` / `--clear` | human | Replace the task's next step until a later `NEXT:` line, or clear the edit (§6) |
 | `kan whoami` | agent | Show the resolved session, how it was resolved, and the current task |
@@ -583,18 +599,19 @@ For task and session commands, `--json` writes a result to stdout. Success inclu
 
 | Command | JSON on success |
 |---|---|
-| `kan list --json [--all]` | `{ok, now_ms, tasks: [TaskView], unassigned: [SessionView], notifications: [BoardNotification], bad_event_lines, bad_task_lines}`. Include completed tasks with `--all`. |
+| `kan list --json [--all]` or `kan list --archived --json` | `{ok, now_ms, tasks: [TaskView], unassigned: [SessionView], notifications: [BoardNotification], bad_event_lines, bad_task_lines}`. `--all` includes unarchived Done tasks. `--archived` returns archived tasks and empty `unassigned` and `notifications` arrays. |
 | `kan show <task> --json` | `{ok, task: TaskView, resume: ResumeContext, timeline: [TimelineEntry]}` |
 | `kan whoami --json` | `{ok, session, via, task, in_log, assignment}`. The `session` is a session key, `via` is `--session`, `KANBAN_SESSION`, `CLAUDE_CODE_SESSION_ID`, `CODEX_SESSION_ID`, or `cwd`, and `in_log` is a boolean. The `task` ID and `assignment` can be `null`. |
 | `kan new <title> --json` | `{ok, task, title}` |
 | `kan claim <task> --json` or `kan claim --new <title> --json` | `{ok, task, session, branch}`. The `branch` can be `null`. |
 | `kan release --json` | `{ok, session}` |
 | `kan note / block / unblock / done --json` | `{ok, op, task, session}`. The `session` can be `null` when targeting a task directly with `--task`. |
-| `kan reopen <task> --json` | `{ok, task}` |
+| `kan reopen / archive / unarchive <task> --json` | `{ok, task}` |
+| `kan archive --all-done --json` | `{ok, archived}`, with the count of tasks just archived |
 | `kan intent / next --task <task> --json` | `{ok, task, op, cleared}`. The `op` is `intent` or `next_step`. |
 | `kan doctor --json` | `{ok, data_dir, data_dir_exists, log_files[{name, bytes}], bad_event_lines, bad_task_lines, agents[{agent, config_path, hook_state, events_to_add, events_to_fix, error, last_event_ms}], tools[{name, path, present, executable, matches_app}], reference_tools, path{source, bin_on_path, kan}, findings[{level, code, message}]}`. `ok` is false when any finding is a `warning`, and the exit code is then 1. |
 
-`TaskView` fields: `id`, `title`, `status`, `rollup`, `blocked_reason`, `created_ms`, `updated_ms`, `done_ms`, `bindings[{repo_id, branch, bound_ms}]`, `activity[{op, session, text, ts_ms}]`, `sessions[SessionView]`, `intent{text, source, session_key, ts_ms}`, `next_step{text, source, session_key, agent, ts_ms}`. The intent `source` is `first_prompt` or `edited`; the next-step `source` is `session_turn`, `latest_note`, or `edited`.
+`TaskView` fields: `id`, `title`, `status`, `rollup`, `blocked_reason`, `created_ms`, `updated_ms`, `done_ms`, `archived_ms`, `bindings[{repo_id, branch, bound_ms}]`, `activity[{op, session, text, ts_ms}]`, `sessions[SessionView]`, `intent{text, source, session_key, ts_ms}`, `next_step{text, source, session_key, agent, ts_ms}`. The intent `source` is `first_prompt` or `edited`. The next-step `source` is `session_turn`, `latest_note`, or `edited`.
 `SessionView` fields: `key`, `agent`, `session_id`, `cwd`, `repo`, `repo_id`, `worktree`, `branch`, `state`, `ended`, `half_done`, `title`, `intent`, `next_step`, `blocked_reason`, `last_error`, `started_ms`, `last_event_ms`, `resume_command`, `task_id`, `assignment`, `notifiable`.
 
 The UniFFI adapter maps the same core snapshot that `kan list --json` uses into owned records.
@@ -784,6 +801,7 @@ These replace the earlier "questions that need a decision." Each says what it me
 6. **Uses Claude Code + Codex, plus both desktop apps.** Hooks must work there too. ⚠️ **Not yet verified:** M0 covered the CLIs only; whether the desktop apps (Claude.app, Codex.app) read the same hook config and emit the same events is still open (§10, §11, §14).
 7. **Jira and Gitea are self-hosted, and you can create API tokens without restriction.** The read-only mapping stays a later milestone (M5), not a blocker.
 8. **Idle sessions age out after 12 hours by default.** (Benny, 2026-12-12) A closed terminal, killed process, or desktop app can leave a session that never sends `SessionEnd`. In the M3 closeout, closing an interactive Codex 0.175.0 terminal at an approval logged `Interrupt` without `SessionEnd`. Use the last activity time for every agent so the same rule works across CLIs and desktop apps (§5.3). [Issue #61](https://github.com/benny123tw/kanban/issues/61)
+9. **Archive finished tasks with an append-only op.** (Benny, 2026-12-12) Archiving clears finished tasks off the board while preserving their detail and history. Archived tasks keep Done status, including its session assignment and notification rules. They are accessible through `kan show`, `kan list --archived`, and the Done section's archived list. Single and bulk archiving append `v: 1` operations. Older CLI and app versions skip `archive` and `unarchive` as bad lines, which Health reports. A rollback to those versions after writing archive operations requires restoring the pre-upgrade data backup. [Issue #38](https://github.com/benny123tw/kanban/issues/38), [Log compatibility and rollback](release-plan.md#facts-that-shape-the-plan)
 
 **Choices I made that you may overrule:** the `KAN-` id prefix (§1.2), the lower-case data dir `kanban`, the entry-point type name `Kanban`, and the install dir `~/.kanban/bin`.
 

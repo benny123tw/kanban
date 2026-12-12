@@ -303,6 +303,7 @@ The board window keeps keyboard focus at its root so replacing or closing the de
 - **Back and forward**: see §9.1.
 - **Main column** (max 980 pt including 32 × 48 padding):
   - Title (22 semibold).
+  - **Mark done** for unfinished tasks. A done task has **Reopen** and **Archive**. An archived task has **Reopen** and **Unarchive**, and its Status reads “Archived”. Reopen clears the archive and returns the task to Open. Unarchive returns it to the Done list. These actions require the current detail to be loaded and the editor to be closed. The activity timeline records “archived” and “unarchived”.
   - **Next step** panel on `card`: “Next step · from Claude’s last turn, 12s ago” or “Next step · from the latest note, 5m ago”, then the step at 15 medium. The age is from the turn or note that wrote the step, never from later session activity such as a `SessionEnd`. Without one: “No next step recorded yet.” in `inkTertiary`.
   - **Intent**, omitted when there is none.
   - **Sessions · N**: rows of status glyph, agent, state, last active, the resume command in SF Mono (truncated in the middle), and **Copy**, which copies exactly the Rust `resume_command`. A session without a command shows “No resume command” and no button. “No sessions yet.” when empty.
@@ -436,7 +437,11 @@ M3 adds **Working** (⌘3), **Waiting for next** (⌘4), and **Done** (⌘5) bel
 | Waiting for next | Your move | Idle, Stale, Open, each newest first; empty groups are hidden | Idle: a session is open and waiting for its next prompt. Stale: no events for 10 minutes. Open: no session running. |
 | Done | Finished tasks, newest first | Today, Yesterday, Last 7 days, Older, by the local day the task was done, on the live clock | A done task no longer binds its branch, so new sessions on that branch are not assigned to it. |
 
-A row shows the status glyph, the id, the title, a note, the branch (SF Mono 10.5, middle-truncated, 150 pt), agent avatars, the session count, and the age. Unfinished rows have **Copy resume** when a session has a resume command. The note is the next step as “Next: …”, or “Note: …” when core fell back to the newest note, otherwise the intent when it differs from the title. A done row shows only that intent, with its title in `inkBody`. Done lists every done task, not only the column's ten, and J and K in a done task's detail walk that whole list. VoiceOver reads a done row's age as “finished”. Opening a row works like Needs you: Back returns to the list. Choosing any sidebar item closes an open detail, so Board shows the board; Back brings the detail again. The empty states are “No agent is working on a task right now.”, “Nothing is waiting for its next step.”, and “No finished tasks yet. Use Mark done in a task, or run kan done.”
+A row shows the status glyph, the id, the title, a note, the branch (SF Mono 10.5, middle-truncated, 150 pt), agent avatars, the session count, and the age. Unfinished rows have **Copy resume** when a session has a resume command. The note is the next step as “Next: …”, or “Note: …” when core fell back to the newest note, otherwise the intent when it differs from the title. A done row shows only that intent, with its title in `inkBody`. Done lists all unarchived done tasks, including the column's overflow, and J and K in a done task's detail walk that list. VoiceOver reads a done row's age as “finished”. Opening a row works like Needs you: Back returns to the list. Choosing any sidebar item closes an open detail, so Board shows the board; Back brings the detail again. The empty states are “No agent is working on a task right now.”, “Nothing is waiting for its next step.”, and “No finished tasks yet. Use Mark done in a task, or run kan done.”
+
+When any tasks are archived, Done ends with a quiet “N archived” line. **Show** reveals dimmed rows below the done groups, newest archive first. **Hide** collapses them. Each row opens the archived task's detail and Back returns to Done. When only archived tasks remain, the section reads “No done tasks on the board.” Archived tasks stay out of board columns, counts and overflow, the popover, the menu bar badge, and notifications.
+
+**Archive All Done…** in the Done header asks “Archive 14 done tasks? You can unarchive them later.” using the number of unarchived Done tasks. If that count changes before the write, the app refreshes the list so you can confirm the new count.
 
 ### 4.7 Command palette (0.2)
 
@@ -448,11 +453,11 @@ The search field reads “Search tasks and commands”. Below a hairline, up to 
 
 | Entries, in this order | When |
 | --- | --- |
-| **Mark done** or **Reopen** for the open task | Only while its detail can act (§9) and no edit is open |
+| **Mark done** for an unfinished task, **Reopen** and **Archive** for a done task, or **Reopen** and **Unarchive** for an archived task | Only while the open detail can act (§9) and no edit is open |
 | **New Task** (⌘N), **Refresh** (⌘R) | Always |
 | **Back** (⌘[), **Forward** (⌘]) | When there is a page to go to |
 | **Go to** each sidebar section (⌘1 to ⌘5) | Every section except the current one |
-| Every task in board order (§3.1), then every done task, newest first | Always. Done tasks are not limited to the Done column's ten |
+| Every unfinished task in board order (§3.1), then every unarchived done task, newest first | Always, including the Done column's overflow |
 
 Matching ignores case and surrounding whitespace, and looks at the title and the task ID. The tiers, best first, are an exact ID (`kan-12` or `12` finds KAN-12), a title prefix, a word in the title that starts with the query, a substring of the title or the ID, and the query's characters in order. Within a tier, entries keep the order above. Entries that match nothing are dropped, and an empty query shows every entry.
 
