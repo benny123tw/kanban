@@ -428,7 +428,7 @@ public final class BoardModel {
         issue = nil
         timeoutShown = false
       }
-      await ensureLiveDetail()
+      await ensureLiveDetail(reread: true)
       return isCurrent(session)
     case .failure(let error):
       switch error as? BoardError {
@@ -505,13 +505,17 @@ public final class BoardModel {
   }
 
   /// Loads the open task's detail from the revision on screen, or joins a load already doing so.
-  private func ensureLiveDetail() async {
+  /// `reread` starts a new read even then: a recap comes from an agent's files, which can change
+  /// without a new revision, and a refresh promises to show them.
+  private func ensureLiveDetail(reread: Bool = false) async {
     guard case .live(let session) = mode, let taskID = openTaskID, appliedRevision > 0 else { return }
     let key = DetailKey(taskID: taskID, revision: appliedRevision)
-    if loadedDetail == key { return }
-    if let load = liveDetailLoad, load.key == key, load.generation == detailGeneration {
-      await load.task.value
-      return
+    if !reread {
+      if loadedDetail == key { return }
+      if let load = liveDetailLoad, load.key == key, load.generation == detailGeneration {
+        await load.task.value
+        return
+      }
     }
     detailGeneration += 1
     let generation = detailGeneration
