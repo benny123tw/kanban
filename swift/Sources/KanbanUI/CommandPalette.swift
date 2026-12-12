@@ -5,6 +5,7 @@ public enum PaletteAction: Hashable, Sendable {
   case showSection(BoardSection)
   case newTask, refresh, goBack, goForward
   case markDone(String), reopen(String)
+  case archive(String), unarchive(String)
 }
 
 public struct PaletteEntry: Identifiable, Hashable, Sendable {
@@ -89,10 +90,16 @@ extension Character {
 extension BoardModel {
   public var paletteEntries: [PaletteEntry] {
     var entries: [PaletteEntry] = []
-    if draft == nil, canActOnDetail, let taskID = openTaskID {
-      entries.append(
-        detail?.task.status == .done
-          ? .command("reopen", "Reopen", .reopen(taskID)) : .command("markDone", "Mark done", .markDone(taskID)))
+    if draft == nil, canActOnDetail, let task = detail?.task {
+      if task.status == .done {
+        entries.append(.command("reopen", "Reopen", .reopen(task.id)))
+        entries.append(
+          task.archivedMs == nil
+            ? .command("archive", "Archive", .archive(task.id))
+            : .command("unarchive", "Unarchive", .unarchive(task.id)))
+      } else {
+        entries.append(.command("markDone", "Mark done", .markDone(task.id)))
+      }
     }
     entries.append(.command("newTask", "New Task", shortcut: "⌘N", .newTask))
     entries.append(.command("refresh", "Refresh", shortcut: "⌘R", .refresh))
@@ -116,6 +123,8 @@ extension BoardModel {
     case .goForward: await goForward()?.value
     case .markDone(let taskID): await markDone(on: taskID)
     case .reopen(let taskID): await reopen(on: taskID)
+    case .archive(let taskID): await archive(on: taskID)
+    case .unarchive(let taskID): await unarchive(on: taskID)
     }
   }
 }

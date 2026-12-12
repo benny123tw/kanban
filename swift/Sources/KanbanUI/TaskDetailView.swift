@@ -77,9 +77,17 @@ private struct MainColumn: View {
           .fixedSize(horizontal: false, vertical: true)
           .textSelection(.enabled)
           .frame(maxWidth: .infinity, alignment: .leading)
-        Button(detail.isDone ? "Reopen" : "Mark done") {
-          let taskID = detail.id
-          Task { detail.isDone ? await model.reopen(on: taskID) : await model.markDone(on: taskID) }
+        HStack(spacing: 8) {
+          Button(detail.isDone ? "Reopen" : "Mark done") {
+            let taskID = detail.id
+            Task { detail.isDone ? await model.reopen(on: taskID) : await model.markDone(on: taskID) }
+          }
+          if let title = detail.archiveButtonTitle {
+            Button(title) {
+              let taskID = detail.id
+              Task { detail.isArchived ? await model.unarchive(on: taskID) : await model.archive(on: taskID) }
+            }
+          }
         }
         .buttonStyle(KanbanButtonStyle(kind: .secondary))
         .disabled(!interactive || !model.canActOnDetail || model.draft != nil)

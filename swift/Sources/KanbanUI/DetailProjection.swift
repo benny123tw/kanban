@@ -42,7 +42,6 @@ public struct DetailProjection: Sendable {
   public let id: String
   public let title: String
   public let status: StatusKind
-  /// Idle, Stale, or Open for waiting tasks; otherwise the column name.
   public let statusLabel: String
   public let blockedReason: String?
   public let nextStep: NextStepLine?
@@ -51,6 +50,8 @@ public struct DetailProjection: Sendable {
   /// "edited 20m ago" for your edit; nil for the first prompt.
   public let intentSource: String?
   public let isDone: Bool
+  let isArchived: Bool
+  var archiveButtonTitle: String? { isDone ? (isArchived ? "Unarchive" : "Archive") : nil }
   public let sessions: [SessionRow]
   /// Newest first.
   public let activity: [ActivityRow]
@@ -120,6 +121,7 @@ public struct DetailProjection: Sendable {
       intent.source == .edited ? Self.ago("edited", intent.tsMs, now: now) : nil
     }
     isDone = task.status == .done
+    isArchived = task.archivedMs != nil
 
     sessions = resume.sessions.map { session in
       SessionRow(
