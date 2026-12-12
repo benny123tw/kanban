@@ -317,7 +317,7 @@ The board window keeps a history of the pages it showed: the board, Needs you, a
 | --- | --- |
 | ⌘[ / ⌘] | **Go › Back** and **Go › Forward** in the menu bar, as in Finder. Disabled with nothing to go to and while the New Task sheet is open |
 | Toolbar ‹ › | Square ghost icon buttons at the leading edge of the toolbar, disabled with nothing to go to. Their help reads “Back (⌘[)” and “Forward (⌘])”, and VoiceOver names the destination, for example “Back to Needs you”. The shortcuts stay on the Go menu only |
-| Mouse side buttons | The back and forward side buttons (AppKit `buttonNumber` 3 and 4, counting the left button as 0) anywhere in the board window, as in Finder. Ignored while the New Task sheet is open, like swipes |
+| Mouse side buttons | The back and forward side buttons (AppKit `buttonNumber` 3 and 4, counting the left button as 0) anywhere in the board window, as in Finder. Ignored while the New Task sheet or the command palette is open, like swipes |
 | Swipe between pages | Follows System Settings: scrolling sideways with one finger on a Magic Mouse or two on a trackpad, or swiping with two fingers on a Magic Mouse or three on a trackpad. The app reads the setting from AppKit and never counts fingers itself |
 
 Opening a task or going Forward slides the incoming page in from the right over the still previous page. Back, the Board breadcrumb, and Escape slide the outgoing page off to the right, revealing the stationary destination. The 200 ms transition follows the swipe direction so the detail feels like a layer over the board. With Reduce Motion, these navigations use a 120 ms cross-fade. J / K replace the task immediately so key repeat can move through the column without queuing animations.
@@ -438,13 +438,37 @@ M3 adds **Working** (⌘3), **Waiting for next** (⌘4), and **Done** (⌘5) bel
 
 A row shows the status glyph, the id, the title, a note, the branch (SF Mono 10.5, middle-truncated, 150 pt), agent avatars, the session count, and the age. Unfinished rows have **Copy resume** when a session has a resume command. The note is the next step as “Next: …”, or “Note: …” when core fell back to the newest note, otherwise the intent when it differs from the title. A done row shows only that intent, with its title in `inkBody`. Done lists every done task, not only the column's ten, and J and K in a done task's detail walk that whole list. VoiceOver reads a done row's age as “finished”. Opening a row works like Needs you: Back returns to the list. Choosing any sidebar item closes an open detail, so Board shows the board; Back brings the detail again. The empty states are “No agent is working on a task right now.”, “Nothing is waiting for its next step.”, and “No finished tasks yet. Use Mark done in a task, or run kan done.”
 
+### 4.7 Command palette (0.2)
+
+**Go › Command Palette…** (⌘K) opens a palette 80 pt below the top of the board window, 560 pt wide and centered. ⌘K again closes it. The item is disabled while the setup guide, the New Task sheet, or a detail edit is open. From Settings or the popover, ⌘K first brings the board window forward ([#36](https://github.com/benny123tw/kanban/issues/36)).
+
+The palette is the board window's only glass layer (§1, principle 5): `glassEffect(.regular)` with a 12 pt corner. Under Reduce Transparency it is an opaque `card` with a `cardBorderStrong` hairline. A transparent layer covers the rest of the window, so a click outside closes the palette. The board is not dimmed. The palette fades in and grows from 97% scale over 120 ms. With Reduce Motion it only fades.
+
+The search field reads “Search tasks and commands”. Below a hairline, up to 8 rows of 32 pt are visible, and the rest scroll. A task row shows the status glyph, the title, and the ID in `inkTertiary`. A command row shows its shortcut as a keycap on the right. The selected row uses `rowSelected`, and a hovered row uses `rowHover`. With no results, one line reads “No matches”.
+
+| Entries, in this order | When |
+| --- | --- |
+| **Mark done** or **Reopen** for the open task | Only while its detail can act (§9) and no edit is open |
+| **New Task** (⌘N), **Refresh** (⌘R) | Always |
+| **Back** (⌘[), **Forward** (⌘]) | When there is a page to go to |
+| **Go to** each sidebar section (⌘1 to ⌘5) | Every section except the current one |
+| Every task in board order (§3.1), then every done task, newest first | Always. Done tasks are not limited to the Done column's ten |
+
+Matching ignores case and surrounding whitespace, and looks at the title and the task ID. The tiers, best first, are an exact ID (`kan-12` or `12` finds KAN-12), a title prefix, a word in the title that starts with the query, a substring of the title or the ID, and the query's characters in order. Within a tier, entries keep the order above. Entries that match nothing are dropped, and an empty query shows every entry.
+
+The search field keeps the keyboard, so J and K type into the query. Up and Down move the selection and stop at the ends, and each new query selects the first result. Return runs the selected entry, and a click runs the clicked one. The palette closes before the action runs. Esc closes only the palette and leaves an open detail in place. While the palette is open, the board's Esc, J, and K, swipes, and the mouse side buttons do nothing. Another shortcut that changes the page (⌘1 to ⌘5, ⌘[, ⌘]) or opens the New Task sheet also closes the palette. Keyboard focus then returns to the board root, as it does after the New Task sheet.
+
+Opening a task from the palette works like clicking its card: the Board shows the task's detail, and Back returns to the page the palette was opened on.
+
+All palette behavior lives in one table, one ranking function, and one action switch: `BoardModel.paletteEntries`, `PaletteSearch`, and `BoardModel.perform(_:)`. A new command is one entry and one case, and Swift tests cover the table and the ranking without a window.
+
 ## 12. Deferred to M3
 
 Decided on 2026-12-06.
 
 | Item | Reason |
 | --- | --- |
-| ⌘K command palette (jump to a task, run an action) | Not in the M2 plan. M2 gives frequent actions their own shortcuts instead. When it lands, it is a glass layer over the board, like the popover |
+| ⌘K command palette (jump to a task, run an action) | Not in the M2 plan. M2 gives frequent actions their own shortcuts instead. Landed for 0.2; see §4.7 |
 | Sidebar views for Working, Waiting for next, and Done | The plan’s PR 4 needs only the board, the attention list, and the unassigned panel. The mockups show these views as filtered lists grouped by status. Landed in M3 PR 8; see §4.6 |
 | Light theme | M2 ships dark only |
 
