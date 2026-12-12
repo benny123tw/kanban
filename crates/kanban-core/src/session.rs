@@ -47,8 +47,6 @@ pub struct Session {
     pub end_reason: Option<String>,
     /// When the last `SessionEnd` arrived (`None` while the session is live)
     pub ended_ms: Option<u64>,
-    /// `source` of the `SessionStart` that began this session: startup / resume / clear / compact
-    pub start_source: Option<String>,
     pub state_before_end: Option<SessionState>,
     /// Codex turns still live when the session ended mid-turn, sorted. A `codex exec` run can end
     /// without its `Stop` hook, so its rollout is the only record that these turns finished (#33).
@@ -56,7 +54,6 @@ pub struct Session {
     /// The rollout recorded an error-free `task_complete` for every turn in `open_turns_at_end`.
     /// Set by [`confirm_codex_completions`] when the logs are read, never by the fold.
     pub open_turns_completed: bool,
-    pub interrupted: bool,
     pub first_prompt: Option<String>,
     pub last_prompt: Option<String>,
     pub session_title: Option<String>,
@@ -142,11 +139,9 @@ impl Session {
             ended: false,
             end_reason: None,
             ended_ms: None,
-            start_source: None,
             state_before_end: None,
             open_turns_at_end: Vec::new(),
             open_turns_completed: false,
-            interrupted: false,
             first_prompt: None,
             last_prompt: None,
             session_title: None,
@@ -178,10 +173,6 @@ impl Session {
             Agent::Unknown => None,
         }
     }
-}
-
-pub fn apply(s: &mut Session, ev: &Event) {
-    apply_event(s, ev, None);
 }
 
 fn apply_event(s: &mut Session, ev: &Event, event_order: Option<usize>) {
@@ -224,9 +215,6 @@ fn apply_event(s: &mut Session, ev: &Event, event_order: Option<usize>) {
             s.ended = false;
             s.end_reason = None;
             s.ended_ms = None;
-            if s.start_source.is_none() {
-                s.start_source = ev.detail.source.clone();
-            }
             if s.clear_start.is_none() && ev.detail.source.as_deref() == Some("clear") {
                 s.clear_start = Some(ClearMark::of(s, ev, event_order));
             }
@@ -244,7 +232,6 @@ fn apply_event(s: &mut Session, ev: &Event, event_order: Option<usize>) {
                 s.blocked_reason = None;
                 s.in_flight_tools.clear();
             }
-            s.interrupted = false;
             s.last_error = None;
             if let Some(p) = ev
                 .detail
@@ -263,7 +250,6 @@ fn apply_event(s: &mut Session, ev: &Event, event_order: Option<usize>) {
             s.ended = false;
             s.end_reason = None;
             s.ended_ms = None;
-            s.interrupted = false;
             let pending = pending_tool_of(s, ev);
             if let Some(id) = &pending {
                 s.in_flight_tools.retain(|(tool, _)| tool != id);
@@ -325,7 +311,6 @@ fn apply_event(s: &mut Session, ev: &Event, event_order: Option<usize>) {
             end_turn(s, turn);
             s.raw_state = SessionState::Idle;
             s.blocked_reason = None;
-            s.interrupted = true;
         }
         Kind::SessionEnd => {
             if !s.ended {

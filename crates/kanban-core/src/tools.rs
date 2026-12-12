@@ -138,21 +138,6 @@ pub enum ToolsState {
     Interrupted,
 }
 
-impl ToolsState {
-    /// Waits for the user to choose Replace Tools.
-    pub fn needs_replace(self) -> bool {
-        matches!(
-            self,
-            Self::Upgradable
-                | Self::NotRecorded
-                | Self::Changed
-                | Self::NotAFile
-                | Self::NotNewer
-                | Self::Interrupted
-        )
-    }
-}
-
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct ToolFile {
     pub name: &'static str,

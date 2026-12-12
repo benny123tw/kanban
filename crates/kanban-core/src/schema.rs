@@ -80,8 +80,6 @@ pub struct Detail {
 pub struct EnvInfo {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub tmux_pane: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub term_program: Option<String>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -370,8 +368,7 @@ mod tests {
         );
         assert_eq!(
             mk("Notification", Some("idle_prompt")).kind(),
-            Kind::Ignored,
-            "not relied on (M0)"
+            Kind::Ignored
         );
         assert_eq!(
             mk("Notification", Some("auth_success")).kind(),

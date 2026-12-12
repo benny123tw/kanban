@@ -10,7 +10,6 @@ pub const EVENTS_ROTATED_FILE: &str = "events.1.jsonl";
 pub const TASKS_FILE: &str = "tasks.jsonl";
 pub const TASKS_LOCK_FILE: &str = "tasks.lock";
 pub const EVENTS_LOCK_FILE: &str = "events.lock";
-pub const RAW_EVENTS_FILE: &str = "raw-events.jsonl";
 
 pub fn env_flag(value: Option<OsString>) -> bool {
     value.is_some_and(|value| !value.is_empty() && value != "0")

@@ -325,4 +325,23 @@ mod tests {
         assert_eq!(events[0].session_id, "second");
         assert_eq!(tailer.bad_lines(), 0);
     }
+
+    #[test]
+    fn old_lines_with_removed_keys_still_load() {
+        let event = r#"{"v":1,"ts_ms":1,"agent":"claude","event":"SessionStart","session_id":"s","cwd":"/w","detail":{"source":"startup"},"env":{"tmux_pane":"%1","term_program":"Apple_Terminal"},"start_source":"startup"}"#;
+        let Line::Event(ev) = parse_line(event) else {
+            panic!("old event line did not load");
+        };
+        assert_eq!(ev.session_id, "s");
+        assert_eq!(ev.env.tmux_pane.as_deref(), Some("%1"));
+        assert_eq!(ev.detail.source.as_deref(), Some("startup"));
+
+        let tasks = r#"{"v":1,"ts_ms":1,"op":"create","task":"KAN-1","text":"kept","by":"user","created_by":"user"}"#;
+        let (ops, bad) = crate::task::parse_task_ops(tasks);
+        assert_eq!(bad, 0);
+        assert_eq!(ops.len(), 1);
+        assert_eq!(ops[0].task.as_deref(), Some("KAN-1"));
+        assert_eq!(ops[0].by.as_deref(), Some("user"));
+        assert_eq!(ops[0].text.as_deref(), Some("kept"));
+    }
 }
