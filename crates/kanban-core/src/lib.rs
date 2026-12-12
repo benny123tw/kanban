@@ -7,6 +7,7 @@ pub mod hooks;
 mod lock;
 pub mod paths;
 pub mod reader;
+pub mod recap;
 pub mod resolve;
 pub mod rotate;
 pub mod schema;
@@ -24,6 +25,7 @@ pub use detail::{
 };
 pub use error::BoardError;
 pub use git::{CommandGitResolver, GitInfo, GitResolver, NoGit, StaticGitResolver};
+pub use recap::{Recap, RecapSource};
 pub use schema::{Agent, Event, Kind};
 pub use session::{SessionState, StateConfig};
 pub use task::{Task, TaskEdit, TaskOp, TaskOpKind, TaskStatus, TaskStore};
@@ -85,7 +87,10 @@ impl BoardLogs {
             .ok_or_else(|| BoardError::NotFound(format!("task {task_id}")))?;
         Ok(TaskDetail {
             now_ms: snapshot.now_ms,
-            resume: detail::resume_context(&task),
+            resume: ResumeContext {
+                recap: recap::session_recap(&task.sessions, &self.sessions),
+                ..detail::resume_context(&task)
+            },
             timeline: detail::task_timeline(&task.id, &self.ops, &self.sessions, snapshot),
             task,
         })
