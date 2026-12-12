@@ -21,6 +21,17 @@ pub struct HookHome {
     pub codex_home: Option<PathBuf>,
 }
 
+impl HookHome {
+    pub fn from_env(var: impl Fn(&str) -> Option<OsString>) -> Option<Self> {
+        let absolute = |name: &str| var(name).map(PathBuf::from).filter(|p| p.is_absolute());
+        Some(Self {
+            home: absolute("HOME")?,
+            claude_config_dir: absolute("CLAUDE_CONFIG_DIR"),
+            codex_home: absolute("CODEX_HOME"),
+        })
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Agent {
@@ -38,15 +49,22 @@ impl Agent {
         }
     }
 
-    pub fn config_path(self, home: &HookHome) -> PathBuf {
-        let (override_dir, default_dir, file) = match self {
-            Self::Claude => (&home.claude_config_dir, ".claude", "settings.json"),
-            Self::Codex => (&home.codex_home, ".codex", "hooks.json"),
+    pub fn config_dir(self, home: &HookHome) -> PathBuf {
+        let (override_dir, default_dir) = match self {
+            Self::Claude => (&home.claude_config_dir, ".claude"),
+            Self::Codex => (&home.codex_home, ".codex"),
         };
         match override_dir.as_deref().filter(|dir| dir.is_absolute()) {
-            Some(dir) => dir.join(file),
-            None => home.home.join(default_dir).join(file),
+            Some(dir) => dir.to_path_buf(),
+            None => home.home.join(default_dir),
         }
+    }
+
+    pub fn config_path(self, home: &HookHome) -> PathBuf {
+        self.config_dir(home).join(match self {
+            Self::Claude => "settings.json",
+            Self::Codex => "hooks.json",
+        })
     }
 
     fn command(self) -> &'static str {

@@ -13,7 +13,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use kanban_core::BoardLogs;
+use kanban_core::{BoardLogs, RecapPolicy};
 
 use crate::{BoardError, BoardIssue, BoardObserver, TaskDetail};
 
@@ -113,8 +113,15 @@ pub(super) struct Publication {
 }
 
 impl Publication {
-    pub(super) fn task_detail(&self, task_id: &str) -> Result<TaskDetail, BoardError> {
-        Ok(self.logs.task_detail(&self.snapshot, task_id)?.into())
+    pub(super) fn task_detail(
+        &self,
+        task_id: &str,
+        recaps: &RecapPolicy,
+    ) -> Result<TaskDetail, BoardError> {
+        Ok(self
+            .logs
+            .task_detail(&self.snapshot, task_id, recaps)?
+            .into())
     }
 }
 

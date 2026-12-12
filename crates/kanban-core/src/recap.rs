@@ -3,10 +3,13 @@
 //! yields no recap and never an error. Nothing here writes to those files.
 
 use serde::{Deserialize, Serialize};
+use std::ffi::OsString;
 use std::io::{Read, Seek, SeekFrom};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use crate::board::SessionView;
+use crate::hooks::{self, HookHome};
+use crate::paths;
 use crate::schema::Agent;
 use crate::session::Session;
 
@@ -28,6 +31,32 @@ pub struct Recap {
     pub session_key: String,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum RecapPolicy {
+    Off,
+    /// `codex_home` serves a Codex session whose hooks passed no rollout path.
+    Read {
+        codex_home: Option<PathBuf>,
+    },
+}
+
+impl Default for RecapPolicy {
+    fn default() -> Self {
+        Self::Read { codex_home: None }
+    }
+}
+
+impl RecapPolicy {
+    pub fn from_env(var: impl Fn(&str) -> Option<OsString>) -> Self {
+        if paths::env_flag(var(paths::NO_TEXT_ENV)) {
+            return Self::Off;
+        }
+        Self::Read {
+            codex_home: HookHome::from_env(var).map(|home| hooks::Agent::Codex.config_dir(&home)),
+        }
+    }
+}
+
 /// Claude writes a recap each time you come back, so the current one sits near the end of the
 /// transcript. One further back than this is out of date and ignored.
 const CLAUDE_TAIL_BYTES: u64 = 1024 * 1024;
@@ -36,16 +65,27 @@ const CODEX_INDEX_TAIL_BYTES: u64 = 4 * 1024 * 1024;
 
 /// The recap of the first session in `views` order that has one. `sessions` supplies each
 /// session's transcript path, which `SessionView` does not carry.
-pub(crate) fn session_recap(views: &[SessionView], sessions: &[Session]) -> Option<Recap> {
+pub(crate) fn session_recap(
+    views: &[SessionView],
+    sessions: &[Session],
+    policy: &RecapPolicy,
+) -> Option<Recap> {
+    let RecapPolicy::Read { codex_home } = policy else {
+        return None;
+    };
     views.iter().find_map(|view| {
         let session = sessions.iter().find(|s| s.key == view.key)?;
-        let path = Path::new(session.transcript_path.as_deref()?);
+        let path = session.transcript_path.as_deref().map(Path::new);
         let (source, (text, ts_ms)) = match session.agent {
-            Agent::Claude => (RecapSource::ClaudeRecap, claude_recap(path)?),
-            Agent::Codex => (
-                RecapSource::CodexThreadTitle,
-                codex_thread_title(path, &session.session_id)?,
-            ),
+            Agent::Claude => (RecapSource::ClaudeRecap, claude_recap(path?)?),
+            Agent::Codex => {
+                let home = match path {
+                    Some(rollout) => codex_home_of(rollout)?,
+                    None => codex_home.as_deref()?,
+                };
+                let title = codex_thread_title(home, &session.session_id)?;
+                (RecapSource::CodexThreadTitle, title)
+            }
             Agent::Unknown => return None,
         };
         Some(Recap {
@@ -75,14 +115,16 @@ fn claude_recap(transcript: &Path) -> Option<(String, Option<u64>)> {
         })
 }
 
-/// Codex keeps each rollout at `<codex home>/sessions/YYYY/MM/DD/rollout-….jsonl` and its thread
-/// names in `<codex home>/session_index.jsonl`.
-fn codex_thread_title(rollout: &Path, thread_id: &str) -> Option<(String, Option<u64>)> {
-    let home = rollout
+/// Codex keeps each rollout at `<codex home>/sessions/YYYY/MM/DD/rollout-….jsonl`.
+fn codex_home_of(rollout: &Path) -> Option<&Path> {
+    rollout
         .ancestors()
         .skip(1)
         .find(|dir| dir.file_name().is_some_and(|name| name == "sessions"))?
-        .parent()?;
+        .parent()
+}
+
+fn codex_thread_title(home: &Path, thread_id: &str) -> Option<(String, Option<u64>)> {
     let tail = read_tail(&home.join("session_index.jsonl"), CODEX_INDEX_TAIL_BYTES)?;
     tail.lines()
         .rev()
@@ -215,7 +257,14 @@ mod tests {
     const MIB: usize = 1024 * 1024;
 
     /// The recap of KAN-1, which claims each `(agent, session id, last event, transcript)` session.
-    fn task_recap(sessions: &[(&str, &str, u64, &Path)]) -> Option<Recap> {
+    fn task_recap(sessions: &[(&str, &str, u64, Option<&Path>)]) -> Option<Recap> {
+        task_recap_with(&RecapPolicy::default(), sessions)
+    }
+
+    fn task_recap_with(
+        recaps: &RecapPolicy,
+        sessions: &[(&str, &str, u64, Option<&Path>)],
+    ) -> Option<Recap> {
         let dir = tempfile::tempdir().unwrap();
         let mut events = String::new();
         let mut ops = json!({"ts_ms": 1, "op": "create", "task": "KAN-1"}).to_string() + "\n";
@@ -230,6 +279,7 @@ mod tests {
         std::fs::write(dir.path().join(paths::EVENTS_FILE), events).unwrap();
         std::fs::write(dir.path().join(paths::TASKS_FILE), ops).unwrap();
         Kanban::open(dir.path())
+            .with_recaps(recaps.clone())
             .task_detail_with("KAN-1", 10_000, &NoGit, &|_| false)
             .unwrap()
             .resume
@@ -274,7 +324,7 @@ mod tests {
         ];
         let transcript = write(&tmp.path().join("t.jsonl"), &(lines.join("\n") + "\n"));
         assert_eq!(
-            task_recap(&[("claude", "s", 100, &transcript)]),
+            task_recap(&[("claude", "s", 100, Some(&transcript))]),
             claude_recap(
                 "Fixed the login redirect; tests pass.",
                 Some(1_797_062_462_345),
@@ -295,14 +345,14 @@ mod tests {
         for lines in cases {
             let transcript = write(&tmp.path().join("t.jsonl"), &(lines.join("\n") + "\n"));
             assert_eq!(
-                task_recap(&[("claude", "s", 100, &transcript)]),
+                task_recap(&[("claude", "s", 100, Some(&transcript))]),
                 None,
                 "{lines:?}"
             );
         }
         let missing = tmp.path().join("missing.jsonl");
-        assert_eq!(task_recap(&[("claude", "s", 100, &missing)]), None);
-        assert_eq!(task_recap(&[("claude", "s", 100, tmp.path())]), None);
+        assert_eq!(task_recap(&[("claude", "s", 100, Some(&missing))]), None);
+        assert_eq!(task_recap(&[("claude", "s", 100, Some(tmp.path()))]), None);
     }
 
     #[test]
@@ -316,7 +366,7 @@ mod tests {
         ];
         let transcript = write(&tmp.path().join("t.jsonl"), &lines.join("\n"));
         assert_eq!(
-            task_recap(&[("claude", "s", 100, &transcript)]),
+            task_recap(&[("claude", "s", 100, Some(&transcript))]),
             claude_recap("Usable recap.", None, "claude:s")
         );
     }
@@ -334,14 +384,14 @@ mod tests {
 
         let beyond = away("Out of date.", "2026-12-01T00:00:00Z") + "\n" + &filler(MIB);
         let transcript = write(&tmp.path().join("beyond.jsonl"), &beyond);
-        assert_eq!(task_recap(&[("claude", "s", 100, &transcript)]), None);
+        assert_eq!(task_recap(&[("claude", "s", 100, Some(&transcript))]), None);
 
         // The window starts at the `{` of a malformed line, where the rest of the line parses.
         let cut = away("From a cut line.", "2026-12-01T00:00:00Z");
         let partial = format!("garbage {cut}\n{}", filler(MIB - cut.len() - 1));
         let transcript = write(&tmp.path().join("partial.jsonl"), &partial);
         assert_eq!(partial.len() - MIB, "garbage ".len());
-        assert_eq!(task_recap(&[("claude", "s", 100, &transcript)]), None);
+        assert_eq!(task_recap(&[("claude", "s", 100, Some(&transcript))]), None);
 
         // The byte before the window ends a line, so the window's first line is whole.
         let first = away("First in the window.", "2026-12-12T08:00:00Z");
@@ -349,14 +399,14 @@ mod tests {
         let transcript = write(&tmp.path().join("whole.jsonl"), &whole);
         assert_eq!(whole.len() - MIB, 100);
         assert_eq!(
-            task_recap(&[("claude", "s", 100, &transcript)]).map(|r| r.text),
+            task_recap(&[("claude", "s", 100, Some(&transcript))]).map(|r| r.text),
             Some("First in the window.".into())
         );
 
         let inside = filler(MIB) + &away("Recent.", "2026-12-12T08:00:00Z") + "\n";
         let transcript = write(&tmp.path().join("inside.jsonl"), &inside);
         assert_eq!(
-            task_recap(&[("claude", "s", 100, &transcript)]).map(|r| r.text),
+            task_recap(&[("claude", "s", 100, Some(&transcript))]).map(|r| r.text),
             Some("Recent.".into())
         );
     }
@@ -379,7 +429,7 @@ mod tests {
         );
 
         assert_eq!(
-            task_recap(&[("codex", "thr_1", 100, &rollout)]),
+            task_recap(&[("codex", "thr_1", 100, Some(&rollout))]),
             Some(Recap {
                 text: "Add per-minute rate limits".into(),
                 source: RecapSource::CodexThreadTitle,
@@ -387,14 +437,109 @@ mod tests {
                 session_key: "codex:thr_1".into(),
             })
         );
-        assert_eq!(task_recap(&[("codex", "thr_3", 100, &rollout)]), None);
+        assert_eq!(task_recap(&[("codex", "thr_3", 100, Some(&rollout))]), None);
 
         let elsewhere = tmp
             .path()
             .join("other/sessions/2026/12/12/rollout-thr_1.jsonl");
-        assert_eq!(task_recap(&[("codex", "thr_1", 100, &elsewhere)]), None);
+        assert_eq!(
+            task_recap(&[("codex", "thr_1", 100, Some(&elsewhere))]),
+            None
+        );
         let outside = tmp.path().join("codex/rollout-thr_1.jsonl");
-        assert_eq!(task_recap(&[("codex", "thr_1", 100, &outside)]), None);
+        assert_eq!(task_recap(&[("codex", "thr_1", 100, Some(&outside))]), None);
+    }
+
+    #[test]
+    fn a_codex_session_without_a_rollout_path_uses_the_given_codex_home() {
+        let tmp = tempfile::tempdir().unwrap();
+        let home = tmp.path().join("codex");
+        let title = json!({"id": "thr_1", "thread_name": "Add rate limits",
+            "updated_at": "2026-12-12T08:01:02.345Z"});
+        write(
+            &home.join("session_index.jsonl"),
+            &(title.to_string() + "\n"),
+        );
+        let with_home = RecapPolicy::Read {
+            codex_home: Some(home),
+        };
+
+        assert_eq!(
+            task_recap_with(&with_home, &[("codex", "thr_1", 100, None)]),
+            Some(Recap {
+                text: "Add rate limits".into(),
+                source: RecapSource::CodexThreadTitle,
+                ts_ms: Some(1_797_062_462_345),
+                session_key: "codex:thr_1".into(),
+            })
+        );
+        assert_eq!(task_recap(&[("codex", "thr_1", 100, None)]), None);
+        assert_eq!(
+            task_recap_with(&with_home, &[("claude", "thr_1", 100, None)]),
+            None
+        );
+        let elsewhere = tmp
+            .path()
+            .join("other/sessions/2026/12/12/rollout-thr_1.jsonl");
+        assert_eq!(
+            task_recap_with(&with_home, &[("codex", "thr_1", 100, Some(&elsewhere))]),
+            None
+        );
+    }
+
+    #[test]
+    fn no_recap_is_read_when_text_is_kept_out() {
+        let tmp = tempfile::tempdir().unwrap();
+        let transcript = write(
+            &tmp.path().join("t.jsonl"),
+            &(away("Fixed the redirect.", "2026-12-12T08:00:00Z") + "\n"),
+        );
+        let home = tmp.path().join("codex");
+        let rollout = home.join("sessions/2026/12/12/rollout-thr_1.jsonl");
+        let title = json!({"id": "thr_1", "thread_name": "Add rate limits"});
+        write(
+            &home.join("session_index.jsonl"),
+            &(title.to_string() + "\n"),
+        );
+        let claude = [("claude", "s", 100, Some(transcript.as_path()))];
+        let codex = [("codex", "thr_1", 100, Some(rollout.as_path()))];
+        assert!(task_recap(&claude).is_some() && task_recap(&codex).is_some());
+
+        assert_eq!(task_recap_with(&RecapPolicy::Off, &claude), None);
+        assert_eq!(task_recap_with(&RecapPolicy::Off, &codex), None);
+    }
+
+    #[test]
+    fn the_policy_follows_the_text_opt_out_and_the_codex_home() {
+        let policy = |vars: &[(&str, &str)]| {
+            RecapPolicy::from_env(|name| {
+                vars.iter()
+                    .find(|(key, _)| *key == name)
+                    .map(|(_, value)| OsString::from(value))
+            })
+        };
+        let read = |home: Option<&str>| RecapPolicy::Read {
+            codex_home: home.map(PathBuf::from),
+        };
+
+        for flag in ["1", "true"] {
+            let vars = [("KANBAN_NO_TEXT", flag), ("HOME", "/u")];
+            assert_eq!(policy(&vars), RecapPolicy::Off);
+        }
+        for flag in ["0", ""] {
+            let vars = [("KANBAN_NO_TEXT", flag), ("HOME", "/u")];
+            assert_eq!(policy(&vars), read(Some("/u/.codex")));
+        }
+        assert_eq!(
+            policy(&[("HOME", "/u"), ("CODEX_HOME", "/c")]),
+            read(Some("/c"))
+        );
+        assert_eq!(
+            policy(&[("HOME", "/u"), ("CODEX_HOME", "c")]),
+            read(Some("/u/.codex"))
+        );
+        assert_eq!(policy(&[("HOME", "u")]), read(None));
+        assert_eq!(policy(&[]), read(None));
     }
 
     #[test]
@@ -412,9 +557,9 @@ mod tests {
         let older_ms = parse_utc_ms("2026-12-11T08:00:00Z");
         assert_eq!(
             task_recap(&[
-                ("claude", "oldest", 100, &oldest),
-                ("claude", "newest", 300, &newest),
-                ("claude", "older", 200, &older),
+                ("claude", "oldest", 100, Some(&oldest)),
+                ("claude", "newest", 300, Some(&newest)),
+                ("claude", "older", 200, Some(&older)),
             ]),
             claude_recap("Older recap.", older_ms, "claude:older")
         );
@@ -422,8 +567,8 @@ mod tests {
         write(&newest, &(away("Newest recap.", "bad") + "\n"));
         assert_eq!(
             task_recap(&[
-                ("claude", "older", 200, &older),
-                ("claude", "newest", 300, &newest),
+                ("claude", "older", 200, Some(&older)),
+                ("claude", "newest", 300, Some(&newest)),
             ]),
             claude_recap("Newest recap.", None, "claude:newest")
         );

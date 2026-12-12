@@ -81,7 +81,7 @@ impl Board {
     /// Call off the UI thread.
     pub fn task_detail(&self, task_id: String) -> Result<TaskDetail, BoardError> {
         if let Some(current) = self.live.publication()? {
-            return current.task_detail(&task_id);
+            return current.task_detail(&task_id, self.kanban.recaps());
         }
         Ok(self.kanban.task_detail(&task_id, now_ms())?.into())
     }
@@ -108,7 +108,7 @@ impl Board {
                 current: current.revision,
             });
         }
-        current.task_detail(&task_id)
+        current.task_detail(&task_id, self.kanban.recaps())
     }
 
     /// Create an unassigned task for the user and return its ID. Call off the UI thread.

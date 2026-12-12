@@ -25,7 +25,7 @@ pub use detail::{
 };
 pub use error::BoardError;
 pub use git::{CommandGitResolver, GitInfo, GitResolver, NoGit, StaticGitResolver};
-pub use recap::{Recap, RecapSource};
+pub use recap::{Recap, RecapPolicy, RecapSource};
 pub use schema::{Agent, Event, Kind};
 pub use session::{SessionState, StateConfig};
 pub use task::{Task, TaskEdit, TaskOp, TaskOpKind, TaskStatus, TaskStore};
@@ -49,6 +49,7 @@ pub fn now_ms() -> u64 {
 pub struct Kanban {
     dir: PathBuf,
     cfg: StateConfig,
+    recaps: RecapPolicy,
 }
 
 pub struct BoardLogs {
@@ -80,6 +81,7 @@ impl BoardLogs {
         &self,
         snapshot: &BoardSnapshot,
         task_id: &str,
+        recaps: &RecapPolicy,
     ) -> Result<TaskDetail, BoardError> {
         let task = snapshot
             .task(task_id)
@@ -88,7 +90,7 @@ impl BoardLogs {
         Ok(TaskDetail {
             now_ms: snapshot.now_ms,
             resume: ResumeContext {
-                recap: recap::session_recap(&task.sessions, &self.sessions),
+                recap: recap::session_recap(&task.sessions, &self.sessions, recaps),
                 ..detail::resume_context(&task)
             },
             timeline: detail::task_timeline(&task.id, &self.ops, &self.sessions, snapshot),
@@ -140,6 +142,7 @@ impl Kanban {
         Kanban {
             dir: dir.into(),
             cfg: StateConfig::default(),
+            recaps: RecapPolicy::default(),
         }
     }
 
@@ -151,6 +154,15 @@ impl Kanban {
     pub fn with_config(mut self, cfg: StateConfig) -> Self {
         self.cfg = cfg;
         self
+    }
+
+    pub fn with_recaps(mut self, recaps: RecapPolicy) -> Self {
+        self.recaps = recaps;
+        self
+    }
+
+    pub fn recaps(&self) -> &RecapPolicy {
+        &self.recaps
     }
 
     pub fn dir(&self) -> &Path {
@@ -236,7 +248,7 @@ impl Kanban {
     ) -> Result<TaskDetail, BoardError> {
         let logs = self.read_board_logs()?;
         let snapshot = self.project_board(&logs, now_ms, git, interrupt_probe);
-        logs.task_detail(&snapshot, task_id)
+        logs.task_detail(&snapshot, task_id, &self.recaps)
     }
 
     /// Create a task (human). Returns the new id.

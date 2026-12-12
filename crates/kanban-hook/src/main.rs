@@ -41,17 +41,11 @@ fn arg_agent() -> String {
     String::new()
 }
 
-fn env_flag(name: &str) -> bool {
-    std::env::var_os(name)
-        .map(|v| !v.is_empty() && v != "0")
-        .unwrap_or(false)
-}
-
 fn run() {
     let mut buf = Vec::new();
     let _ = std::io::stdin().take(MAX_STDIN).read_to_end(&mut buf);
     // A summarizer's own agent calls would otherwise generate more events to summarize.
-    if env_flag("KANBAN_INTERNAL") {
+    if paths::env_flag(std::env::var_os("KANBAN_INTERNAL")) {
         return;
     }
     let Ok(payload) = serde_json::from_slice::<Value>(&buf) else {
@@ -63,7 +57,7 @@ fn run() {
         term_program: std::env::var("TERM_PROGRAM").ok(),
     };
     let opts = NormalizeOptions {
-        store_text: !env_flag("KANBAN_NO_TEXT"),
+        store_text: !paths::env_flag(std::env::var_os(paths::NO_TEXT_ENV)),
     };
     let Some(mut ev) = normalize(&agent, &payload, now_ms(), env, &opts) else {
         return;
