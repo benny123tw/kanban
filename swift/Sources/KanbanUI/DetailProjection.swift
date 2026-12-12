@@ -54,6 +54,7 @@ public struct DetailProjection: Sendable {
   public let sessions: [SessionRow]
   /// Newest first.
   public let activity: [ActivityRow]
+  public let isLoadingActivity: Bool
   public let branch: String?
   public let worktree: String?
   public let agents: String?
@@ -65,9 +66,31 @@ public struct DetailProjection: Sendable {
 
   /// `now` advances relative times past the detail's own read time.
   public init(detail: TaskDetail, now: UInt64? = nil, timeZone: TimeZone = .current) {
-    let task = detail.task
-    let resume = detail.resume
-    let now = max(now ?? 0, detail.nowMs)
+    self.init(
+      task: detail.task, resume: detail.resume, timeline: detail.timeline,
+      now: max(now ?? 0, detail.nowMs), timeZone: timeZone)
+  }
+
+  init(task: TaskView, now: UInt64, timeZone: TimeZone = .current) {
+    let note = task.activity.reversed().lazy.compactMap { note -> LatestNote? in
+      guard note.op == .note, let text = note.text,
+        !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+      else { return nil }
+      return LatestNote(tsMs: note.tsMs, text: text, sessionKey: note.session)
+    }.max { $0.tsMs < $1.tsMs }
+    let resume = ResumeContext(
+      taskId: task.id, intent: task.intent, latestNote: note, nextStep: task.nextStep,
+      branch: task.sessions.lazy.compactMap(\.branch).first { !$0.isEmpty }
+        ?? task.bindings.reversed().max { $0.boundMs < $1.boundMs }?.branch,
+      worktree: task.sessions.lazy.compactMap(\.worktree).first { !$0.isEmpty },
+      sessions: task.sessions)
+    self.init(task: task, resume: resume, timeline: nil, now: now, timeZone: timeZone)
+  }
+
+  private init(
+    task: TaskView, resume: ResumeContext, timeline: [TimelineEntry]?,
+    now: UInt64, timeZone: TimeZone
+  ) {
     let card = TaskCard(task: task)
     let agentNames = Dictionary(
       task.sessions.map { ($0.key, AgentBadge(agent: $0.agent).name) }, uniquingKeysWith: { first, _ in first })
@@ -109,20 +132,23 @@ public struct DetailProjection: Sendable {
       )
     }
 
+    let dates = AbsoluteTime.Formatter(now: now, timeZone: timeZone)
+    isLoadingActivity = timeline == nil
+    let timeline = timeline ?? []
     var seen: [ActivityRowID: Int] = [:]
-    let ids = detail.timeline.map { entry in
+    let ids = timeline.map { entry in
       let first = ActivityRowID(tsMs: entry.tsMs, sessionKey: entry.sessionKey, ordinal: 0)
       defer { seen[first, default: 0] += 1 }
       return ActivityRowID(tsMs: entry.tsMs, sessionKey: entry.sessionKey, ordinal: seen[first, default: 0])
     }
-    activity = zip(ids, detail.timeline).reversed().map { id, entry in
+    activity = zip(ids, timeline).reversed().map { id, entry in
       ActivityRow(
         id: id,
         marker: Self.marker(entry.kind),
         who: Self.who(entry, agentNames: agentNames),
         action: Self.action(entry),
         text: Self.text(entry),
-        time: AbsoluteTime.short(entry.tsMs, now: now, timeZone: timeZone)
+        time: dates.short(entry.tsMs)
       )
     }
 
@@ -135,10 +161,10 @@ public struct DetailProjection: Sendable {
       return "\(who) · \(RelativeTime.short(note.tsMs, now: now))"
     }
     updated = RelativeTime.spoken(task.updatedMs, now: now)
-    let creator = detail.timeline.first { $0.kind == .created }.map { Self.who($0, agentNames: agentNames) }
+    let creator = timeline.first { $0.kind == .created }
+      .map { Self.who($0, agentNames: agentNames) }
     created =
-      AbsoluteTime.withTime(task.createdMs, now: now, timeZone: timeZone)
-      + (creator.map { " by \($0 == "You" ? "you" : $0)" } ?? "")
+      dates.withTime(task.createdMs) + (creator.map { " by \($0 == "You" ? "you" : $0)" } ?? "")
   }
 
   static func status(_ state: SessionState) -> StatusKind {
@@ -227,35 +253,61 @@ public struct DetailProjection: Sendable {
 
 public enum AbsoluteTime {
   public static func short(_ ms: UInt64, now: UInt64, timeZone: TimeZone = .current) -> String {
-    let date = Date(timeIntervalSince1970: Double(ms) / 1_000)
-    let calendar = calendar(timeZone)
-    let nowDate = Date(timeIntervalSince1970: Double(now) / 1_000)
-    if calendar.isDate(date, inSameDayAs: nowDate) { return format(date, "HH:mm", timeZone) }
-    if let days = calendar.dateComponents([.day], from: date, to: nowDate).day, days < 7, days >= 0 {
-      return format(date, "EEE", timeZone)
-    }
-    return format(date, "MMM d", timeZone)
+    Formatter(now: now, timeZone: timeZone).short(ms)
   }
 
   /// "Thu 14:20" this week, "Dec 3 14:20" older, "14:20" today.
   public static func withTime(_ ms: UInt64, now: UInt64, timeZone: TimeZone = .current) -> String {
-    let day = short(ms, now: now, timeZone: timeZone)
-    let time = format(Date(timeIntervalSince1970: Double(ms) / 1_000), "HH:mm", timeZone)
-    return day == time ? time : "\(day) \(time)"
+    Formatter(now: now, timeZone: timeZone).withTime(ms)
   }
 
-  private static func calendar(_ timeZone: TimeZone) -> Calendar {
-    var calendar = Calendar(identifier: .gregorian)
-    calendar.timeZone = timeZone
-    return calendar
-  }
+  fileprivate struct Formatter {
+    private let calendar: Calendar
+    private let now: Date
+    private let clock: DateFormatter
+    private let weekday: DateFormatter
+    private let monthDay: DateFormatter
 
-  private static func format(_ date: Date, _ pattern: String, _ timeZone: TimeZone) -> String {
-    let formatter = DateFormatter()
-    formatter.locale = Locale(identifier: "en_US_POSIX")
-    formatter.timeZone = timeZone
-    formatter.dateFormat = pattern
-    return formatter.string(from: date)
+    init(now: UInt64, timeZone: TimeZone) {
+      var calendar = Calendar(identifier: .gregorian)
+      calendar.timeZone = timeZone
+      self.calendar = calendar
+      self.now = Self.date(now)
+      clock = Self.formatter("HH:mm", timeZone: timeZone)
+      weekday = Self.formatter("EEE", timeZone: timeZone)
+      monthDay = Self.formatter("MMM d", timeZone: timeZone)
+    }
+
+    func short(_ ms: UInt64) -> String {
+      let date = Self.date(ms)
+      if calendar.isDate(date, inSameDayAs: now) { return clock.string(from: date) }
+      return dayLabel(date)
+    }
+
+    func withTime(_ ms: UInt64) -> String {
+      let date = Self.date(ms)
+      let time = clock.string(from: date)
+      return calendar.isDate(date, inSameDayAs: now) ? time : "\(dayLabel(date)) \(time)"
+    }
+
+    private func dayLabel(_ date: Date) -> String {
+      if let days = calendar.dateComponents([.day], from: date, to: now).day, days < 7, days >= 0 {
+        return weekday.string(from: date)
+      }
+      return monthDay.string(from: date)
+    }
+
+    private static func date(_ ms: UInt64) -> Date {
+      Date(timeIntervalSince1970: Double(ms) / 1_000)
+    }
+
+    private static func formatter(_ pattern: String, timeZone: TimeZone) -> DateFormatter {
+      let formatter = DateFormatter()
+      formatter.locale = Locale(identifier: "en_US_POSIX")
+      formatter.timeZone = timeZone
+      formatter.dateFormat = pattern
+      return formatter
+    }
   }
 }
 

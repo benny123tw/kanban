@@ -93,7 +93,8 @@ private func detail(
 
 @Test func activityIsNewestFirstWithWhoActionTextAndClockTime() {
   let timeline = [
-    entry(.created, friday - 2 * 86_400_000, text: "Timeline", by: "user"),
+    entry(.created, friday - 10 * 86_400_000, text: "Timeline", by: "user"),
+    entry(.nextStepEdited, friday - 2 * 86_400_000, text: "Timeline", by: "user"),
     entry(.claimed, friday - 3_600_000, session: "codex:019a4d2b", agent: "codex", by: "agent"),
     entry(.sessionStarted, friday - 3_000_000, text: "Timeline review", session: "codex:019a4d2b", agent: "codex"),
     entry(.note, friday - 600_000, text: "Use last_event_ms", session: "codex:019a4d2b", agent: "codex", by: "agent"),
@@ -102,13 +103,18 @@ private func detail(
   ]
   let rows = DetailProjection(detail: detail(task("KAN-19", .working), timeline: timeline), timeZone: utc).activity
 
-  #expect(rows.map(\.action) == [
-    "was last active", "blocked", "added a note", "started", "claimed the task", "created the task",
-  ])
-  #expect(rows.map(\.who) == ["Codex 019a", "You", "Codex", "Codex 019a", "Codex", "You"])
-  #expect(rows.map(\.marker) == [.session, .blocked, .note, .session, .op, .op])
-  #expect(rows.map(\.text) == [nil, "Need a label", "Use last_event_ms", "Timeline review", nil, nil])
-  #expect(rows.map(\.time) == ["09:59", "09:51", "09:50", "09:10", "09:00", "Wed"])
+  #expect(
+    rows.map(\.action) == [
+      "was last active", "blocked", "added a note", "started", "claimed the task",
+      "set the next step", "created the task",
+    ])
+  #expect(rows.map(\.who) == ["Codex 019a", "You", "Codex", "Codex 019a", "Codex", "You", "You"])
+  #expect(rows.map(\.marker) == [.session, .blocked, .note, .session, .op, .op, .op])
+  #expect(
+    rows.map(\.text) == [
+      nil, "Need a label", "Use last_event_ms", "Timeline review", nil, "Timeline", nil,
+    ])
+  #expect(rows.map(\.time) == ["09:59", "09:51", "09:50", "09:10", "09:00", "Wed", "Nov 24"])
   #expect(Set(rows.map(\.id)).count == rows.count)
 }
 
@@ -296,6 +302,45 @@ private func makeModel(_ reader: DetailReader) async throws -> (BoardModel, URL)
 }
 
 @MainActor
+@Test func historyWithoutCachedDetailPreviewsAndRestoresTheSnapshot() async throws {
+  let reader = DetailReader()
+  let (model, directory) = try await makeModel(reader)
+  defer { try? FileManager.default.removeItem(at: directory) }
+  defer { reader.release() }
+  model.setPagePresentationActive(true)
+
+  reader.hold("KAN-5")
+  let opening = Task { await model.open("KAN-5") }
+  try #require(await runBlocking { reader.waitForHeldRead() }, "the detail read never started")
+  let task = try #require(model.projection?.task("KAN-5"))
+  #expect(model.detailPage(for: "KAN-5") == .partial(task))
+  #expect(model.pageTurn?.covered.last?.page == .board)
+
+  model.goBack(animated: false)
+  #expect(model.pageTurn == nil)
+  let target = try #require(model.forwardHistory.last)
+  #expect(target.detail == nil)
+  #expect(model.detailPage(for: "KAN-5", revealing: target) == .partial(task))
+  reader.release()
+  await opening.value
+
+  let load = model.goForward()
+  #expect(model.detailPage(for: "KAN-5") == .partial(task))
+  #expect(!model.canActOnDetail)
+  let forward = try #require(model.pageTurn)
+  #expect(forward.arrival == .arriving(.forward))
+  await load?.value
+  let detail = try #require(model.detail)
+  #expect(model.detailPage(for: "KAN-5") == .loaded(detail))
+
+  model.finishPageTurn(forward.id)
+  model.goBack()
+  #expect(model.pageTurn?.arrival == .arriving(.back))
+  let cached = try #require(model.forwardHistory.last)
+  #expect(model.detailPage(for: "KAN-5", revealing: cached) == .loaded(detail))
+}
+
+@MainActor
 @Test func anUnknownTaskShowsTheError() async throws {
   let reader = DetailReader()
   let (model, directory) = try await makeModel(reader)
@@ -304,6 +349,7 @@ private func makeModel(_ reader: DetailReader) async throws -> (BoardModel, URL)
   await model.open("KAN-99")
   #expect(model.detail == nil)
   #expect(model.detailError == "task KAN-99")
+  #expect(model.detailPage(for: "KAN-99") == .failed("task KAN-99"))
 }
 
 @Test func taskDetailThroughRustMatchesTheBoardAndCopiesTheRustResumeCommand() throws {

@@ -2,6 +2,7 @@ import SwiftUI
 
 public struct BoardWindowView: View {
   @Bindable var model: BoardModel
+  @Environment(\.accessibilityReduceMotion) private var reduceMotion
   @FocusState private var keysFocused: Bool
   /// The running swipe's amount: positive reveals the previous page, negative the next.
   @State private var swipe: CGFloat?
@@ -37,7 +38,7 @@ public struct BoardWindowView: View {
     .focused($keysFocused)
     .onAppear { keysFocused = true }
     .onChange(of: model.openTaskID) { keysFocused = true }
-    .onChange(of: model.page) {
+    .onChange(of: model.navigation) {
       // Another input changed the page during a swipe, which must not then commit on top of it.
       guard swipeStart != nil else { return }
       swipe = nil
@@ -86,15 +87,19 @@ public struct BoardWindowView: View {
     }
   }
 
-  /// The current page, and while a swipe runs, the page it reveals. The lower page stays still
-  /// under a shade: going back slides the current page off to the right, and going forward slides
-  /// the next page in from the right over it.
+  /// The lower page stays still while the upper page slides. An interrupted turn keeps its
+  /// moving layers behind the new destination until the cross-fade covers them.
   private var pages: some View {
-    let amount = swipe ?? 0
+    let pendingTurn = model.pageTurn
+    let turn = pageWidth > 0 ? pendingTurn : nil
+    let amount = pendingTurn == nil && swipeStart?.navigation == model.navigation ? swipe ?? 0 : 0
     let revealed = amount > 0 ? swipeStart?.back : amount < 0 ? swipeStart?.forward : nil
     let progress = min(abs(amount), 1)
     let currentOffset = amount < 0 && revealed != nil ? 0 : amount * pageWidth
     let revealedOffset = amount > 0 ? 0 : pageWidth * (1 - progress)
+    let current = PageTurn.Layer(
+      id: model.navigation, page: model.page, history: nil, placement: turn?.arrival ?? .resting)
+    let layers = (turn?.covered ?? []) + [current]
     return ZStack(alignment: .topLeading) {
       if let revealed {
         PageView(model: model, page: revealed.page, revealing: revealed)
@@ -108,60 +113,108 @@ public struct BoardWindowView: View {
           .accessibilityHidden(true)
           .zIndex(amount > 0 ? 0 : 2)
       }
-      PageView(model: model, page: model.page, revealing: nil)
-        .equatable()
-        .id(model.page)
-        .overlay { if amount < 0, revealed != nil { Theme.swipeShade.opacity(progress) } }
-        .overlay(alignment: .leading) {
-          if amount > 0 { SwipeEdgeShadow(edge: currentOffset, pageWidth: pageWidth) }
-        }
-        .offset(x: currentOffset)
-        .allowsHitTesting(swipe == nil)
-        .zIndex(1)
+      ForEach(layers) { layer in
+        pageLayer(
+          layer, swipeOffset: currentOffset, swipeAmount: amount,
+          swipeShade: revealed == nil ? 0 : progress)
+      }
     }
+    .transaction(value: pendingTurn?.id) { transaction in
+      guard let pendingTurn else { return }
+      if transaction.disablesAnimations || turn == nil {
+        transaction.animation = nil
+      } else {
+        let fading = reduceMotion || pendingTurn.arrival == .crossFade
+        transaction.animation = fading ? Theme.Motion.hover : Theme.Motion.disclosure
+      }
+      transaction.addAnimationCompletion { model.finishPageTurn(pendingTurn.id) }
+    }
+    .onAppear { model.setPagePresentationActive(true) }
+    .onDisappear { model.setPagePresentationActive(false) }
     .clipped()
-    .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { pageWidth = $0 }
+    .onGeometryChange(for: CGFloat.self) {
+      $0.size.width
+    } action: {
+      pageWidth = $0
+    }
     .background(
       PageNavigationReader(
-        swipesEnabled: !sheetOpen && (model.page != .board || !BoardContentView.columnsOverflow(in: pageWidth)),
+        swipesEnabled: pendingTurn == nil && !sheetOpen
+          && (model.page != .board || !BoardContentView.columnsOverflow(in: pageWidth)),
         canGoBack: model.canGoBack && !sheetOpen, canGoForward: model.canGoForward && !sheetOpen,
         cancellation: swipeCancellations, update: swiped))
+  }
+
+  private func pageLayer(
+    _ layer: PageTurn.Layer, swipeOffset: CGFloat, swipeAmount: CGFloat, swipeShade: CGFloat
+  ) -> some View {
+    let current = layer.history == nil
+    let acceptsInput = current && layer.placement.acceptsInput(reduceMotion: reduceMotion)
+    let offset = layer.placement == .departing(.back) && !reduceMotion ? pageWidth : 0
+    let insertion: AnyTransition
+    let depth: Double
+    switch layer.placement {
+    case .resting:
+      (insertion, depth) = (.identity, 1)
+    case .departing:
+      (insertion, depth) = (.identity, offset > 0 ? 2 : 0)
+    case .arriving(let direction):
+      if reduceMotion {
+        insertion = .opacity
+      } else {
+        insertion = direction == .forward ? .offset(x: pageWidth, y: 0) : .identity
+      }
+      depth = 1
+    case .crossFade:
+      (insertion, depth) = (.opacity, Double(layer.id) + 3)
+    }
+    return PageView(model: model, page: layer.page, revealing: layer.history)
+      .equatable()
+      .overlay {
+        if current, swipeAmount < 0 { Theme.swipeShade.opacity(swipeShade) }
+      }
+      .overlay(alignment: .leading) {
+        if current, swipeAmount > 0 { SwipeEdgeShadow(edge: swipeOffset, pageWidth: pageWidth) }
+      }
+      .offset(x: current ? swipeOffset : offset)
+      .allowsHitTesting(acceptsInput && swipe == nil)
+      .accessibilityHidden(!acceptsInput)
+      .transition(.asymmetric(insertion: insertion, removal: .identity))
+      .zIndex(depth)
   }
 
   /// A finished swipe swaps the pages without animation: the revealed page is already in place.
   private func swiped(_ update: PageNavigationUpdate) {
     switch update {
     case .progress(let amount):
+      guard model.pageTurn == nil else { return }
       if swipeStart == nil {
         swipeStart = SwipeStart(
-          page: model.page, back: model.backHistory.last, forward: model.forwardHistory.last)
+          navigation: model.navigation, back: model.backHistory.last,
+          forward: model.forwardHistory.last)
       }
       swipe = amount
     case .finished(let committed):
-      let startedOn = swipeStart?.page
+      let startedOn = swipeStart?.navigation
       var transaction = Transaction()
       transaction.disablesAnimations = true
       withTransaction(transaction) {
         swipe = nil
         swipeStart = nil
-        if startedOn == model.page { go(committed) }
+        if let committed, startedOn == model.navigation {
+          model.stepHistory(committed, fromSwipe: true)
+        }
       }
-    case .step(let direction):
-      go(direction)
-    }
-  }
-
-  private func go(_ direction: PageDirection?) {
-    switch direction {
-    case .back: model.goBack()
-    case .forward: model.goForward()
-    case nil: break
+    case .swipeStep(let direction):
+      model.stepHistory(direction, fromSwipe: true)
+    case .mouseButton(let direction):
+      model.stepHistory(direction, fromSwipe: false)
     }
   }
 }
 
 private struct SwipeStart {
-  let page: Page
+  let navigation: Int
   let back: HistoryEntry?
   let forward: HistoryEntry?
 }
@@ -171,7 +224,7 @@ private struct SwipeStart {
 private struct PageView: View, @MainActor Equatable {
   let model: BoardModel
   let page: Page
-  /// The history entry the page is drawn from while a swipe reveals it.
+  /// A history layer keeps its own detail and scroll offsets while the current page changes.
   let revealing: HistoryEntry?
 
   static func == (lhs: PageView, rhs: PageView) -> Bool {
@@ -219,9 +272,8 @@ private struct PageView: View, @MainActor Equatable {
         scrollKey: .done, scroll: scroll)
     case .task(let taskID):
       TaskDetailView(
-        model: model, taskID: taskID, detail: revealing.map(\.detail) ?? model.detail,
-        error: revealing == nil ? model.detailError : nil, now: model.nowMs, scroll: scroll,
-        interactive: revealing == nil
+        model: model, taskID: taskID, page: model.detailPage(for: taskID, revealing: revealing),
+        now: model.nowMs, scroll: scroll, interactive: revealing == nil
       ) { Task { await model.refresh() } }
     }
   }

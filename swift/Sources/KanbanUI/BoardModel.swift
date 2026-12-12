@@ -90,6 +90,7 @@ public final class BoardModel {
 
   public private(set) var backHistory: [HistoryEntry] = []
   public private(set) var forwardHistory: [HistoryEntry] = []
+  private(set) var pageTurn: PageTurn?
   public var canGoBack: Bool { !backHistory.isEmpty }
   public var canGoForward: Bool { !forwardHistory.isEmpty }
   public var page: Page { entry().page }
@@ -113,7 +114,8 @@ public final class BoardModel {
   /// Reads asked for, and the newest request the last applied snapshot started after.
   @ObservationIgnored private var requestedReads = 0
   /// Refreshes leave this unchanged so they can serve a pending J or K press.
-  @ObservationIgnored private var navigation = 0
+  private(set) var navigation = 0
+  @ObservationIgnored private var presentsPages = false
   @ObservationIgnored private var completedReads = 0
   @ObservationIgnored private var reader: Task<Void, Never>?
 
@@ -530,6 +532,7 @@ public final class BoardModel {
         return
       default:
         detail = nil
+        detailReadFor = nil
         detailError = Self.message(for: error)
         loadedDetail = key
       }
@@ -663,7 +666,8 @@ public final class BoardModel {
   /// writes nothing, so opening and saving an agent's next step does not turn it into your edit.
   /// Pass the draft read at the click, so a save queued behind navigation does not save another.
   public func saveDraft(_ clicked: DetailDraft? = nil) async {
-    guard let draft, clicked == nil || clicked == draft, !isSavingDetail else { return }
+    guard let draft, draft.taskID == openTaskID, clicked == nil || clicked == draft, canActOnDetail
+    else { return }
     let text = draft.text.trimmingCharacters(in: .whitespacesAndNewlines)
     let task = detail?.task.id == draft.taskID ? detail?.task : nil
     let shown = (draft.field == .intent ? task?.intent?.text : task?.nextStep?.text) ?? ""
@@ -758,7 +762,7 @@ public final class BoardModel {
   }
 
   public func open(_ taskID: String) async {
-    navigate {
+    navigate(turn: .forward) {
       selectedTaskID = taskID
       shownSection = .board
       show(taskID, cached: nil)
@@ -767,23 +771,51 @@ public final class BoardModel {
   }
 
   public func closeDetail() {
-    navigate { hideDetail() }
+    navigate(turn: .back) { hideDetail() }
   }
 
-  /// Shows the previous page at once, as a swipe that just finished expects, and returns the
-  /// load of its detail.
+  /// Pass `animated: false` for a swipe that has already revealed the previous page.
   @discardableResult
-  public func goBack() -> Task<Void, Never>? {
+  public func goBack(animated: Bool = true) -> Task<Void, Never>? {
     guard let target = backHistory.popLast() else { return nil }
-    forwardHistory.append(entry())
-    return restore(target)
+    let left = entry()
+    forwardHistory.append(left)
+    return restore(target, turn: animated ? .back : nil, from: left)
   }
 
   @discardableResult
-  public func goForward() -> Task<Void, Never>? {
+  public func goForward(animated: Bool = true) -> Task<Void, Never>? {
     guard let target = forwardHistory.popLast() else { return nil }
-    backHistory.append(entry())
-    return restore(target)
+    let left = entry()
+    backHistory.append(left)
+    return restore(target, turn: animated ? .forward : nil, from: left)
+  }
+
+  func stepHistory(_ direction: PageDirection, fromSwipe: Bool) {
+    guard !fromSwipe || pageTurn == nil else { return }
+    switch direction {
+    case .back: goBack(animated: !fromSwipe)
+    case .forward: goForward(animated: !fromSwipe)
+    }
+  }
+
+  func finishPageTurn(_ id: Int) {
+    if pageTurn?.id == id { pageTurn = nil }
+  }
+
+  func setPagePresentationActive(_ active: Bool) {
+    presentsPages = active
+    if !active { pageTurn = nil }
+  }
+
+  func detailPage(for taskID: String, revealing: HistoryEntry? = nil) -> DetailPage {
+    if let revealing {
+      if let cached = revealing.detail { return .loaded(cached) }
+    } else if openTaskID == taskID {
+      if let detail { return .loaded(detail) }
+      if let detailError { return .failed(detailError) }
+    }
+    return projection?.task(taskID).map(DetailPage.partial) ?? .loading
   }
 
   private func entry() -> HistoryEntry {
@@ -794,19 +826,21 @@ public final class BoardModel {
 
   /// Records the page `change` leaves, when it leaves one. Every page change also invalidates a
   /// J or K press that is waiting for a board read.
-  private func navigate(_ change: () -> Void) {
+  private func navigate(turn: PageDirection? = nil, _ change: () -> Void) {
     let left = entry()
     change()
     guard left.page != page else { return }
-    navigation += 1
+    advanceNavigation(turn: turn, from: left)
     backHistory.append(left)
     if backHistory.count > Self.historyLimit { backHistory.removeFirst() }
     forwardHistory.removeAll()
     scroll = scroll.filter { !$0.key.belongsToTask }
   }
 
-  private func restore(_ target: HistoryEntry) -> Task<Void, Never>? {
-    navigation += 1
+  private func restore(
+    _ target: HistoryEntry, turn: PageDirection?, from left: HistoryEntry
+  ) -> Task<Void, Never>? {
+    advanceNavigation(turn: target.page == left.page ? nil : turn, from: left)
     shownSection = target.section
     selectedTaskID = target.selectedTaskID
     // The destination returns to where it was left; every other page keeps its latest offsets.
@@ -819,6 +853,15 @@ public final class BoardModel {
     }
     show(taskID, cached: target.detail)
     return Task { await loadOpenDetail() }
+  }
+
+  private func advanceNavigation(turn: PageDirection?, from left: HistoryEntry) {
+    navigation += 1
+    if presentsPages, let turn {
+      pageTurn = PageTurn(id: navigation, direction: turn, from: left, replacing: pageTurn)
+    } else {
+      pageTurn = nil
+    }
   }
 
   private func show(_ taskID: String, cached: TaskDetail?) {
@@ -844,9 +887,10 @@ public final class BoardModel {
 
   private func loadOpenDetail() async {
     if isLive {
-      // The board and the detail come from the same revision, so they cannot disagree.
+      let visit = navigation
       await ensureLiveDetail()
-      return
+      guard !isLive, navigation == visit, !shuttingDown, detailReadFor == nil, detailError == nil
+      else { return }
     }
     if await loadDetail() { await refresh() }
   }
@@ -882,6 +926,7 @@ public final class BoardModel {
   /// a page, and leave the forward pages alone.
   private func moveDetail(to taskID: String) async {
     navigation += 1
+    pageTurn = nil
     selectedTaskID = taskID
     show(taskID, cached: nil)
     scroll = scroll.filter { !$0.key.belongsToTask }
@@ -923,6 +968,7 @@ public final class BoardModel {
       return shown != TaskCard(task: loaded.task).column
     case .failure(let error):
       detail = nil
+      detailReadFor = nil
       detailError = Self.message(for: error)
       return false
     }
@@ -946,7 +992,7 @@ public final class BoardModel {
   private func finish(_ result: Result<String, any Error>) async -> ActionOutcome {
     switch result {
     case .success(let taskID):
-      closeDetail()
+      navigate { hideDetail() }
       await refresh()
       select(taskID)
       return .created(taskID: taskID)
