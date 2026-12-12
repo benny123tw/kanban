@@ -8,6 +8,9 @@ let generated = ".generated/\(profile)"
 let package = Package(
   name: "Kanban",
   platforms: [.macOS(.v26)],
+  dependencies: [
+    .package(url: "https://github.com/sparkle-project/Sparkle", exact: "2.10.1"),
+  ],
   targets: [
     .binaryTarget(
       name: "KanbanBindingsFFI",
@@ -19,7 +22,10 @@ let package = Package(
       path: "\(generated)/Sources"
     ),
     .target(name: "KanbanUI", dependencies: ["KanbanBindings"]),
-    .executableTarget(name: "Kanban", dependencies: ["KanbanBindings", "KanbanUI"]),
+    .executableTarget(
+      name: "Kanban",
+      dependencies: ["KanbanBindings", "KanbanUI", .product(name: "Sparkle", package: "Sparkle")]
+    ),
     .testTarget(name: "KanbanTests", dependencies: ["Kanban"]),
     .testTarget(name: "KanbanUITests", dependencies: ["KanbanUI", "KanbanBindings"]),
     .testTarget(

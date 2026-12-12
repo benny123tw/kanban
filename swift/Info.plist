@@ -18,5 +18,15 @@
     <true/>
     <key>NSDocumentsFolderUsageDescription</key>
     <string>Kanban reads Git branch information for agent sessions in your Documents folder.</string>
+    <key>SUAllowsAutomaticUpdates</key>
+    <false/>
+    <key>SUEnableAutomaticChecks</key>
+    <true/>
+    <key>SUFeedURL</key>
+    <string>https://github.com/benny123tw/kanban/releases/latest/download/appcast.xml</string>
+    <key>SUPublicEDKey</key>
+    <string>k1tCZwFQBiOx357pf/4pntY78h381SO1pJN7Bbi9vYY=</string>
+    <key>SUScheduledCheckInterval</key>
+    <integer>86400</integer>
 </dict>
 </plist>

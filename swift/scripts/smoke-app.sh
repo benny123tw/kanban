@@ -20,7 +20,18 @@ expect_value() {
     fi
 }
 
-codesign --verify --strict "$app"
+if [[ "$flavor" == release ]]; then
+    if [[ ! -d "$app/Contents/Frameworks/Sparkle.framework" ]]; then
+        echo "The release bundle has no Sparkle.framework." >&2
+        exit 1
+    fi
+    public_key=$(plutil -extract SUPublicEDKey raw -expect string -o - "$info")
+    if [[ -z "$public_key" || "$public_key" == REPLACE_WITH_SPARKLE_PUBLIC_KEY ]]; then
+        echo "Set SUPublicEDKey to the release signing public key in swift/Info.plist." >&2
+        exit 1
+    fi
+fi
+codesign --verify --strict --deep "$app"
 expect_arm64_executable() {
     local path=$1 archs
     if [[ ! -f "$path" || ! -x "$path" ]]; then

@@ -36,6 +36,13 @@ private struct Scratch {
   #expect(BuildFlavor.of(bundleIdentifier: nil) == .release)
 }
 
+@MainActor
+@Test func onlyTheReleaseBuildCreatesAnUpdater() {
+  let sandbox = DevSandbox.standard()
+  #expect(AppUpdater(sandbox: sandbox) == nil)
+  #expect(AppUpdater(sandbox: nil) != nil)
+}
+
 @Test func devOpensItsOwnBoardByDefault() throws {
   let scratch = try Scratch()
   defer { scratch.remove() }

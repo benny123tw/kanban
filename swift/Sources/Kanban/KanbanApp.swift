@@ -47,15 +47,17 @@ private struct KanbanApp: App {
     _model = State(initialValue: model)
     _gate = State(initialValue: gate)
     _settings = State(initialValue: SettingsModel(service: service, dataDirectory: model.dataDirectory))
-    appDelegate.configure(model: model, notifications: notifications, gate: gate)
+    appDelegate.configure(model: model, notifications: notifications, gate: gate, updater: AppUpdater(sandbox: sandbox))
   }
 
   var body: some Scene {
     let presenter = appDelegate.presenter
+    let updateStatus = appDelegate.updater?.status
     MenuBarExtra {
       PopoverView(
         model: model, presentBoard: { presenter.present() },
-        presentSettings: { presenter.present(.settings) })
+        presentSettings: { presenter.present(.settings) },
+        updateStatus: updateStatus)
     } label: {
       ConnectingMenuBarLabel(presenter: presenter) {
         MenuBarLabel(count: model.projection?.counts.attention ?? 0)
@@ -64,7 +66,11 @@ private struct KanbanApp: App {
     .menuBarExtraStyle(.window)
 
     Window("Settings", id: BoardPresenter.settingsWindowID) {
-      SettingsView(settings: settings, setUpBusy: gate.guide?.isBusy == true) {
+      SettingsView(
+        settings: settings,
+        setUpBusy: gate.guide?.isBusy == true,
+        updateStatus: updateStatus
+      ) {
         gate.open()
         presenter.present()
       }
@@ -87,12 +93,9 @@ private struct KanbanApp: App {
         Button("Settings…") { presenter.present(.settings) }
           .keyboardShortcut(",", modifiers: .command)
       }
-      CommandGroup(after: .appInfo) {
-        Button("Set Up Agents…") {
-          gate.open()
-          presenter.present()
-        }
-        .disabled(gate.guide?.isBusy == true)
+      AppInfoCommands(updateStatus: updateStatus, gate: gate) {
+        gate.open()
+        presenter.present()
       }
       CommandMenu("Go") {
         Button("Back") { model.goBack() }
@@ -116,6 +119,23 @@ private struct KanbanApp: App {
   }
 }
 
+private struct AppInfoCommands: Commands {
+  let updateStatus: UpdateStatus?
+  let gate: SetupGate
+  let setUpAgents: @MainActor () -> Void
+
+  var body: some Commands {
+    CommandGroup(after: .appInfo) {
+      if let updateStatus {
+        Button("Check for Updates…", action: updateStatus.check)
+          .disabled(!updateStatus.canCheck)
+      }
+      Button("Set Up Agents…", action: setUpAgents)
+        .disabled(gate.guide?.isBusy == true)
+    }
+  }
+}
+
 @MainActor
 private final class AppDelegate: NSObject, NSApplicationDelegate {
   let presenter = BoardPresenter()
@@ -123,12 +143,14 @@ private final class AppDelegate: NSObject, NSApplicationDelegate {
   private weak var model: BoardModel?
   private var notifications: SystemNotifications?
   private var gate: SetupGate?
+  private(set) var updater: AppUpdater?
   private var terminating = false
 
-  func configure(model: BoardModel, notifications: SystemNotifications, gate: SetupGate) {
+  func configure(model: BoardModel, notifications: SystemNotifications, gate: SetupGate, updater: AppUpdater?) {
     self.model = model
     self.notifications = notifications
     self.gate = gate
+    self.updater = updater
     Task {
       await routing.register { [weak model] in await model?.open($0) }
     }
@@ -141,6 +163,7 @@ private final class AppDelegate: NSObject, NSApplicationDelegate {
   func applicationDidFinishLaunching(_ notification: Notification) {
     gate?.launch()
     presenter.present()
+    updater?.start()
   }
 
   func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {

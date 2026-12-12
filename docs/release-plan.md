@@ -16,7 +16,7 @@ Benny installs Kanban from a DMG by dragging it into Applications, and upgrades 
 | A GitHub Release with the DMG and notes from the commits since the previous tag, published when a version tag is pushed. The release check runs on a candidate, and the release is tagged on the same commit once it passes | Benny, 2026-12-10; published on push since 2026-12-12 ([D5](#decisions-for-benny)) |
 | README install, upgrade, rollback, and uninstall steps | Missing today |
 
-Not in this release: a Developer ID, notarization, automatic updates (Sparkle), a Homebrew cask, and an Intel build. They become worth doing when someone other than Benny installs Kanban. The other open issues ([#49](https://github.com/benny123tw/kanban/issues/49), [#59](https://github.com/benny123tw/kanban/issues/59)–[#61](https://github.com/benny123tw/kanban/issues/61)) can land before or after 0.1.0 and do not block it.
+A Developer ID, notarization, a Homebrew cask, and an Intel build remain deferred. The other open issues ([#49](https://github.com/benny123tw/kanban/issues/49), [#59](https://github.com/benny123tw/kanban/issues/59)–[#61](https://github.com/benny123tw/kanban/issues/61)) can land before or after 0.1.0 and do not block it. [Automatic updates](#automatic-updates-in-02) are the first change for 0.2.
 
 ## Facts that shape the plan
 
@@ -31,6 +31,18 @@ Not in this release: a Developer ID, notarization, automatic updates (Sparkle), 
 - **Gatekeeper.** A browser download gets the quarantine attribute, and Gatekeeper then blocks an app that is not notarized. The user has to try to open it, then choose **Open Anyway** in System Settings › Privacy & Security. [PR 8 results](#pr-8-results): `gh release download` adds no quarantine, and each new copy from a browser download needed **Open Anyway** again.
 - **Privacy grants across signatures.** In the closeout, a Documents **denial** survived a rebuild with a new ad-hoc signature. [PR 9 results](#pr-9-results): an Allow did not survive the upgrade from rc.2 to rc.4; macOS asked again, and allowing it brought the branch back.
 - **Platform.** Benny's Mac is Apple silicon and the app requires macOS 26. UniFFI already builds with `--target aarch64-apple-darwin`; the helpers build for the host.
+
+## Automatic updates in 0.2
+
+Release bundles use Sparkle 2.10.1 to check once a day. Sparkle shows the git-cliff release notes and installs the update when the user clicks **Install Update**. Users can check from the Kanban menu or Settings. A scheduled update alert can open behind other windows, so the menu bar popover and Settings show a reminder with an **Install…** button that brings Sparkle’s alert forward. The reminder clears when the alert receives attention or the update session ends. Kanban Dev leaves the updater disabled.
+
+The updater publishes reminder and check availability through a shared `UpdateStatus` model. Settings, the popover, and the app menu observe it directly so Sparkle callbacks can refresh those controls while they are open.
+
+The feed is `https://github.com/benny123tw/kanban/releases/latest/download/appcast.xml`. GitHub's latest release excludes prereleases. Only stable releases publish an appcast and sign the DMG with the private key from `SPARKLE_PRIVATE_KEY`. The matching public key belongs in `swift/Info.plist` before the release candidate is built. The release workflow checks the signing tool version against `swift/Package.resolved` on both candidate and stable tags. When upgrading Sparkle, update the signing tool version and its SHA-256 together. The appcast compares builds using `CFBundleVersion` and shows the workspace version to users.
+
+On macOS 26.5.1, Sparkle's headless CLI updated ad-hoc signed release-flavor bundles with the isolated identifier `io.github.benny123tw.kanban.sparkle-proto`. Both copies reported version 0.1.1, with build numbers 1 and 2. The CLI fetched the appcast and release-format DMG over loopback HTTP. With the wrong Ed25519 key, Sparkle returned signing error 4005 and the installed build stayed at 1. With the key embedded in both bundles, the CLI installed build 2 at build 1's path. `codesign --verify --strict --deep` validated the app, helpers, and embedded framework. `xattr` found no `com.apple.quarantine` on the updated bundle or its contents.
+
+For these ad-hoc builds, the archive's EdDSA signature against the installed copy's public key establishes trust. Sparkle also checks that the replacement's code signature is valid and preserves the requirement for a signed bundle. The prototype exercised the install without launching either app. Gatekeeper behavior on the first launch after an update from Applications still needs the release-candidate walkthrough. [Sparkle update validator](https://github.com/sparkle-project/Sparkle/blob/2.10.1/Sparkle/SUUpdateValidator.m)
 
 ## PR sequence
 

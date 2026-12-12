@@ -16,6 +16,16 @@ if ! body=$(cat "$notes") || ! grep -q '^- ' <<< "$body"; then
     echo "::error::The release notes in $notes are missing or list no changes."
     exit 1
 fi
+assets=("$dist/$DMG" "$dist/$DMG.sha256")
+asset_names=(-e "$DMG" -e "$DMG.sha256")
+if [[ "$PRERELEASE" == false ]]; then
+    if [[ ! -s "$dist/appcast.xml" ]]; then
+        echo "::error::The stable release appcast is missing or empty."
+        exit 1
+    fi
+    assets+=("$dist/appcast.xml")
+    asset_names+=(-e appcast.xml)
+fi
 
 check_tag() {
     local tagged
@@ -29,7 +39,6 @@ check_tag
 
 temp=$(mktemp -d)
 trap 'rm -rf "$temp"' EXIT
-assets=("$dist/$DMG" "$dist/$DMG.sha256")
 marker="<!-- kanban-release build=$BUILD_NUMBER commit=$GITHUB_SHA -->"
 printf '%s\n\n%s\n' "$body" "$marker" > "$temp/notes.new"
 releases=$(gh api --paginate "repos/$GH_REPO/releases" \
@@ -46,7 +55,7 @@ elif ((count == 1)); then
     held=$(gh api "repos/$GH_REPO/releases/$id" --jq .body |
         sed -nE 's/^<!-- kanban-release build=([0-9]+) commit=[0-9a-f]+ -->$/\1/p' | tail -n 1)
     names=$(gh api "repos/$GH_REPO/releases/$id" --jq '.assets[].name')
-    others=$(grep -vxF -e "$DMG" -e "$DMG.sha256" <<< "$names" || true)
+    others=$(grep -vxF "${asset_names[@]}" <<< "$names" || true)
     if [[ -z "$held" ]]; then
         echo "::error::The $TAG draft has no kanban-release line, so its build is unknown. Delete the draft first."
         exit 1
