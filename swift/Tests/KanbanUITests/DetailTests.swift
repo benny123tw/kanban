@@ -341,7 +341,7 @@ private func makeModel(_ reader: DetailReader) async throws -> (BoardModel, URL)
   try #require(await runBlocking { reader.waitForHeldRead() }, "the detail read never started")
   let task = try #require(model.projection?.task("KAN-5"))
   #expect(model.detailPage(for: "KAN-5") == .partial(task))
-  #expect(model.pageTurn?.covered.last?.page == .board)
+  #expect(model.pageTurn == nil)
 
   model.goBack(animated: false)
   #expect(model.pageTurn == nil)
