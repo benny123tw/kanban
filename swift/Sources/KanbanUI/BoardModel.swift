@@ -823,6 +823,8 @@ public final class BoardModel {
   }
 
   public func open(_ taskID: String) async {
+    // Before `navigate` records the board, so Back returns to it with the opened card selected.
+    if page == .board { selectedTaskID = taskID }
     navigate {
       selectedTaskID = taskID
       shownSection = .board
@@ -833,6 +835,17 @@ public final class BoardModel {
 
   public func closeDetail() {
     navigate { hideDetail() }
+  }
+
+  /// Sets the selection directly: `select` navigates, and a cursor move adds no history page.
+  func moveCursor(_ move: CursorMove) {
+    guard let target = projection?.cursorTarget(move, from: selectedTaskID) else { return }
+    selectedTaskID = target
+  }
+
+  func openCursor() async {
+    guard let selectedTaskID, projection?.drawsCard(selectedTaskID) == true else { return }
+    await open(selectedTaskID)
   }
 
   /// Pass `animated: false` for a swipe that has already revealed the previous page.

@@ -267,7 +267,7 @@ On the leading edge, **Back** and **Forward** as ghost icon buttons (‹ ›, se
 1. **Needs you** section: a 32 pt group header with the needs-you glyph, “Needs you”, and the attention count, on a `groupBand` fill. Then one 40 pt row per attention task: glyph, ID, title, attention text (fills the remaining width and truncates), agent avatar, relative time, and **Copy resume**. Clicking the row opens that task’s detail (§9). When the set is empty but the board has tasks, show one row: “Nothing needs you.” When there are no tasks at all, hide the section: it would only repeat the empty Needs you column (§7, No tasks).
 2. **Columns**: five columns in §3.1 order. Each header has the glyph, column name, and count. Cards stack below. An empty column shows “No tasks” in `inkTertiary`.
 
-Clicking a card selects it and opens its detail (§9). Closing the detail returns to the board with the card still selected.
+Clicking a card selects it and opens its detail (§9). Closing the detail or going Back returns to the board with that card selected. The keyboard moves the same selection (§4.9).
 
 ### 4.4 Needs you view
 
@@ -321,7 +321,7 @@ All Rust calls run off the main actor. Errors surface as text near the control t
 
 - Cards and rows are buttons. Their label reads ID, title, status, agents, session count, and age, for example “KAN-19, Task timeline projection in core, Working, Claude and Codex, 3 sessions, updated 12 seconds ago”.
 - Icon-only and repeated buttons carry a specific label, for example “Copy resume command for KAN-18”.
-- Everything is reachable with the keyboard. Focus rings use the system style.
+- Everything is reachable with the keyboard. Focus rings use the system style. The board's cards also have a keyboard cursor (§4.9).
 - The five ink tiers, `blockedText`, and `needsYou` meet 4.5:1 on `window` and `card` in both appearances. Status glyphs target 3:1 on `card`. The original dark `done` glyph measures 2.78:1. The contrast test tracks that existing shortfall against the original colors.
 - Respect Reduce Motion (§2.4), Reduce Transparency (see §5 and §4.7), and Increase Contrast (use `hairlineHighContrast`).
 
@@ -331,7 +331,7 @@ PR 5 adds this view when a card or an attention row is opened. It replaces the b
 
 On a fresh open, a J / K move, or a return to a history page without a cached detail, the page immediately shows the snapshot’s title, status, next step, intent, sessions, and available properties. Activity has a quiet “Loading activity…” line below its usual heading. The read fills in Activity, and the recap when there is one, in the same scroll view, so the sections above the recap stay in place. A restored page uses the detail saved in history when available. Both the snapshot and cached views keep detail actions disabled until the current visit has read the task. This keeps a slow read from showing an empty page or letting an action use stale information.
 
-The board window keeps keyboard focus at its root so replacing or closing the detail preserves keyboard navigation.
+The board window keeps keyboard focus at its root so replacing or closing the detail preserves keyboard navigation. While the sidebar's Unassigned title field is open, the root leaves the keyboard to that field (§4.9).
 
 - **Header**: the toolbar keeps **Refresh** and **New Task**, and its title becomes the breadcrumb “Board › KAN-n”; clicking “Board” goes back. Key hints on the trailing side: `esc` board, `J` / `K` next task. Escape and the breadcrumb return straight to the board, however many tasks J / K went through, and J / K open the next and previous task in the same board column, stopping at the ends. The board and the detail are separate reads; when the detail puts the task in a different column, the board is read again so the column J / K follow matches the status shown. J / K move only when the two agree: otherwise they wait for a board read, then move only if the user is still on the same detail (no page change, other task, or close in between, even returning to the same task) and the two now agree; otherwise the key is dropped. Refreshes alone do not cancel a waiting key. If a refresh can no longer read the open task, the old detail is replaced by a failure view with Try again. Creating a task with ⌘N closes the detail so the new card shows selected on the board.
 - **Back and forward**: see §9.1.
@@ -347,7 +347,7 @@ The board window keeps keyboard focus at its root so replacing or closing the de
 
 ### 9.1 Back and forward
 
-The board window keeps a history of the pages it showed, including the board, the sidebar lists, and each task detail. Opening a task, switching sections, and closing the detail with Escape or the Board breadcrumb each add a page. Reopening the page on screen adds nothing. J / K add no page: they change the task within one visit to the detail, the way arrow keys change the selection in Finder while ⌘[ returns to the previous folder. So one Back from a detail returns to where it was opened from, however many tasks J / K went through, and Forward returns to the task the visit ended on. J / K also keep the forward pages, and each task they open starts at the top. Going back or forward restores the page as it was left: its section, selected card, and the offsets of its scroll views (the board and its columns, the Needs you list, and both detail columns). The board and Needs you keep their offsets across pages, while a task opened anew starts at the top. The history holds the newest 50 pages, and a new page drops the forward ones.
+The board window keeps a history of the pages it showed, including the board, the sidebar lists, and each task detail. Opening a task, switching sections, and closing the detail with Escape or the Board breadcrumb each add a page. Reopening the page on screen adds nothing. J / K add no page: they change the task within one visit to the detail, the way arrow keys change the selection in Finder while ⌘[ returns to the previous folder. So one Back from a detail returns to where it was opened from, however many tasks J / K went through, and Forward returns to the task the visit ended on. J / K also keep the forward pages, and each task they open starts at the top. The board's cursor keys add no page either (§4.9). Opening a task from the board selects its card before the board is recorded, so Back returns to the board with that card selected. Going back or forward restores the page as it was left: its section, selected card, and the offsets of its scroll views (the board and its columns, the Needs you list, and both detail columns). The board and Needs you keep their offsets across pages, while a task opened anew starts at the top. The history holds the newest 50 pages, and a new page drops the forward ones.
 
 | Input | Behavior |
 | --- | --- |
@@ -505,6 +505,36 @@ All palette behavior lives in one table, one ranking function, and one action sw
 ### 4.8 Settings
 
 The **Appearance** picker applies to the entire app immediately, including windows, sheets, menus, alerts, and glass. **System** (default) follows macOS by clearing the application appearance override. **Light** sets Aqua and **Dark** sets Dark Aqua. The app stores the choice in its own defaults domain, so Kanban and Kanban Dev each remember their selection.
+
+### 4.9 Keyboard cursor on the board
+
+The board's selected card is also its keyboard cursor. The keys below work on the board page while no detail is open.
+
+| Key | Behavior |
+| --- | --- |
+| J or Down | Selects the next card in the column. Stops at the last card |
+| K or Up | Selects the previous card in the column. Stops at the first card |
+| L or Right | Selects the card in the same row of the next column to the right that has cards, or that column's last card when it is shorter. Stops at the last such column |
+| H or Left | The same as L, to the left |
+| Return | Opens the selected card, as a click does |
+
+The keys move only among the cards the board draws. The Done column's overflow is out of reach, unlike J and K in the detail (§9), which walk the whole Done list. When the selection is not a drawn card, or nothing is selected, the first movement key selects the first card of the first column that has cards. Until then, Return does nothing. Held keys repeat.
+
+Each move scrolls the card into view without animation. The board scrolls vertically, and the columns scroll sideways when they are wider than the window. The board also scrolls to a card that becomes selected in other ways while the board is on screen, such as the card a New Task creates. `ScrollViewProxy.scrollTo` moves only the innermost scroll view that holds its target, and the cards sit in the columns' horizontal scroll view inside the board's vertical one. The cards therefore get scroll IDs apart from their attention rows, and the board places an invisible marker level with the selected card for its vertical scroll view to scroll to.
+
+The cursor is `BoardModel.selectedTaskID`, the selection that a click sets, that the board draws, and that history saves and restores (§9.1). A separate cursor would have to stay in step with all three. A move sets the selection directly and adds no history page, as J and K do in the detail, so Back returns to the previous page rather than to the previous card.
+
+The keys act only while all of these hold, and otherwise go to whatever has the keyboard:
+
+- The board window's root holds keyboard focus. The root's key handlers also see keys typed into a field inside the window, so focus on the root itself is required.
+- No swipe is running.
+- No detail edit is open.
+- The command palette and the New Task sheet are closed.
+- The Unassigned title field in the sidebar (§6, Create task from session) is closed.
+
+The root takes the keyboard back after many events, such as a task opened from a notification or the popover. While the Unassigned title field is open, the root skips these hand-backs, and Esc, J, and K in the detail also leave their keys to the field. Once the field closes, the root takes the keyboard back. The root skips the hand-back entirely rather than giving up focus, because setting its focus state to false also takes the keyboard from the field.
+
+Later phases of [issue #100](https://github.com/benny123tw/kanban/issues/100) add `gg` and `G`, `o`, `/`, a `?` cheat sheet with a hint row, ⌃D and ⌃U, and ⌃J, ⌃K, ⌃N, and ⌃P in the palette.
 
 ## 12. Deferred to M3
 

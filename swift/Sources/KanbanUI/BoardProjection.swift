@@ -42,6 +42,10 @@ public enum BoardColumn: CaseIterable, Hashable, Identifiable, Sendable {
   }
 }
 
+enum CursorMove {
+  case down, up, left, right
+}
+
 public struct AgentBadge: Hashable, Sendable {
   public let name: String
   public let initial: String
@@ -300,6 +304,29 @@ public struct BoardProjection: Sendable {
   public func column(of taskID: String) -> BoardColumn? {
     BoardColumn.allCases.first { column in cards(in: column).contains { $0.id == taskID } }
       ?? (doneTasks.contains { $0.id == taskID } ? .done : nil)
+  }
+
+  /// Only drawn cards: unlike J and K in the detail, the cursor never reaches the Done overflow.
+  func cursorTarget(_ move: CursorMove, from taskID: String?) -> String? {
+    let columns = BoardColumn.allCases.map(cards(in:)).filter { !$0.isEmpty }
+    guard let column = columns.firstIndex(where: { $0.contains { $0.id == taskID } }),
+      let row = columns[column].firstIndex(where: { $0.id == taskID })
+    else { return columns.first?.first?.id }
+    switch move {
+    case .down, .up:
+      let cards = columns[column]
+      let next = row + (move == .down ? 1 : -1)
+      return cards.indices.contains(next) ? cards[next].id : taskID
+    case .left, .right:
+      let next = column + (move == .right ? 1 : -1)
+      guard columns.indices.contains(next) else { return taskID }
+      let cards = columns[next]
+      return cards[min(row, cards.count - 1)].id
+    }
+  }
+
+  func drawsCard(_ taskID: String) -> Bool {
+    BoardColumn.allCases.contains { cards(in: $0).contains { $0.id == taskID } }
   }
 
   public var waitingGroups: [TaskGroup] {

@@ -682,6 +682,7 @@ struct UnassignedRow: View {
     .contentShape(Rectangle())
     .onHover { hovering = $0 }
     .modifier(SessionDrag(item: item, model: model, enabled: !compact && !editing && !claiming))
+    .preference(key: UnassignedTitleEditing.self, value: editing)
   }
 
   private var assignMenu: some View {
@@ -723,6 +724,15 @@ struct UnassignedRow: View {
     Task {
       if case .created = await model.createTask(fromSession: item.id, title: title) { editing = false }
     }
+  }
+}
+
+/// The board window's root keeps its keys away while an Unassigned row's title field is open.
+struct UnassignedTitleEditing: PreferenceKey {
+  static let defaultValue = false
+
+  static func reduce(value: inout Bool, nextValue: () -> Bool) {
+    value = value || nextValue()
   }
 }
 

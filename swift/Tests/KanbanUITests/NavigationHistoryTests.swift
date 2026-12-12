@@ -43,7 +43,7 @@ private func waitingColumn(_ model: BoardModel) throws -> [String] {
 
   await model.goBack()?.value
   #expect(model.page == .board)
-  #expect(model.selectedTaskID == nil)
+  #expect(model.selectedTaskID == waiting[0], "the board keeps the card it opened selected")
 
   let load = model.goForward()
   #expect(model.page == .task(waiting[1]), "forward returns to the task the visit ended on")

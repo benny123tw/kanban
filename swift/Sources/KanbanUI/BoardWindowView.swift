@@ -10,6 +10,7 @@ public struct BoardWindowView: View {
   @State private var swipeStart: SwipeStart?
   @State private var swipeCancellations = 0
   @State private var pageWidth: CGFloat = 0
+  @State private var unassignedTitleOpen = false
 
   public init(model: BoardModel) { self.model = model }
 
@@ -36,7 +37,7 @@ public struct BoardWindowView: View {
     .focusEffectDisabled()
     .focused($keysFocused)
     .onAppear { keysFocused = true }
-    .onChange(of: model.openTaskID) { keysFocused = true }
+    .onChange(of: model.openTaskID) { reclaimKeys() }
     .onChange(of: model.navigation) { dropSwipe() }
     // Covering the pages stops the reader's running swipe without a `.finished` report.
     .onChange(of: pagesCovered) { if pagesCovered { dropSwipe() } }
@@ -44,20 +45,25 @@ public struct BoardWindowView: View {
       if model.newTaskRequested {
         model.paletteOpen = false
       } else {
-        keysFocused = model.draft == nil
+        reclaimKeys()
       }
     }
     .onChange(of: model.paletteOpen) {
-      if !model.paletteOpen { keysFocused = model.draft == nil }
+      if !model.paletteOpen { reclaimKeys() }
     }
     // A shortcut that changes the page while the palette is open, such as ⌘2 or ⌘[, also closes it.
     .onChange(of: model.navigation) { model.paletteOpen = false }
     .onDisappear { model.paletteOpen = false }
     // The root lets go while an edit is open, so the editor's field can take the keyboard.
-    .onChange(of: model.draft == nil) { keysFocused = model.draft == nil }
+    .onChange(of: model.draft == nil) { reclaimKeys() }
+    .onPreferenceChange(UnassignedTitleEditing.self) { unassignedTitleOpen = $0 }
+    // A refresh can close the Unassigned field while the palette or an edit holds the keyboard.
+    .onChange(of: unassignedTitleOpen) {
+      if !unassignedTitleOpen, model.draft == nil, !model.paletteOpen { keysFocused = true }
+    }
     // Key repeat is left out: a held Esc would cancel the edit and then close the detail.
     .onKeyPress(.escape, phases: .down) { _ in
-      guard detailOpen, swipe == nil, !model.paletteOpen else { return .ignored }
+      guard detailOpen, !keysTaken else { return .ignored }
       // An open edit takes Esc even when its field has lost focus, so the draft is not dropped
       // together with the detail.
       if model.draft != nil {
@@ -68,8 +74,22 @@ public struct BoardWindowView: View {
       return .handled
     }
     .onKeyPress(characters: ["j", "k"]) { press in
-      guard detailOpen, swipe == nil, model.draft == nil, !model.paletteOpen else { return .ignored }
+      guard detailOpen, !keysTaken, model.draft == nil else { return .ignored }
       Task { await model.openNeighbor(press.characters == "j" ? 1 : -1) }
+      return .handled
+    }
+    // Key presses in a descendant field reach these handlers too, so the board keys also need the
+    // root itself to hold the keyboard.
+    .onKeyPress { press in
+      guard model.page == .board, keysFocused, !keysTaken, model.draft == nil,
+        press.modifiers.isDisjoint(with: [.command, .control, .option])
+      else { return .ignored }
+      if let move = CursorMove(press) {
+        model.moveCursor(move)
+        return .handled
+      }
+      guard press.key == .return, press.phase == .down else { return .ignored }
+      Task { await model.openCursor() }
       return .handled
     }
     // Outside the root's key handlers, so the palette's field keeps Esc, J, and K to itself.
@@ -84,6 +104,17 @@ public struct BoardWindowView: View {
   private var pagesCovered: Bool { model.newTaskRequested || model.paletteOpen }
 
   private var detailOpen: Bool { model.section == .board && model.openTaskID != nil }
+
+  private var keysTaken: Bool {
+    swipe != nil || model.paletteOpen || model.newTaskRequested || unassignedTitleOpen
+  }
+
+  /// Any write to `keysFocused`, `false` included, takes the keyboard from the field that holds
+  /// it, so nothing is written while the Unassigned title field is open.
+  private func reclaimKeys() {
+    guard !unassignedTitleOpen else { return }
+    keysFocused = model.draft == nil
+  }
 
   private var paletteLayer: some View {
     ZStack(alignment: .top) {
@@ -250,6 +281,18 @@ private struct SwipeStart {
   let navigation: Int
   let back: HistoryEntry?
   let forward: HistoryEntry?
+}
+
+extension CursorMove {
+  fileprivate init?(_ press: KeyPress) {
+    switch (press.key, press.characters) {
+    case (.downArrow, _), (_, "j"): self = .down
+    case (.upArrow, _), (_, "k"): self = .up
+    case (.leftArrow, _), (_, "h"): self = .left
+    case (.rightArrow, _), (_, "l"): self = .right
+    default: return nil
+    }
+  }
 }
 
 /// One page of the content area. It reads the model itself and compares equal while it shows the
@@ -675,6 +718,24 @@ private struct ToolbarView: View {
   }
 }
 
+/// Cards are named apart from their attention rows, which scroll by the bare task ID.
+private struct CardScrollID: Hashable {
+  let taskID: String
+}
+
+/// `scrollTo` moves only the innermost scroll view that holds its target, which for a card is the
+/// columns' horizontal one. This marker spans the cursor card's rows in the page's vertical scroll
+/// content, so the page can scroll to it too.
+private struct CursorRowID: Hashable {}
+
+private struct CursorCardBounds: PreferenceKey {
+  static var defaultValue: Anchor<CGRect>? { nil }
+
+  static func reduce(value: inout Anchor<CGRect>?, nextValue: () -> Anchor<CGRect>?) {
+    value = value ?? nextValue()
+  }
+}
+
 private struct BoardContentView: View {
   @Bindable var model: BoardModel
   let projection: BoardProjection
@@ -694,16 +755,34 @@ private struct BoardContentView: View {
       if isEmpty {
         emptyBoard
       } else {
-        ScrollView(.vertical) {
-          VStack(alignment: .leading, spacing: 0) {
-            attention
-              .padding(.horizontal, 8)
-              .padding(.top, 8)
-              .padding(.bottom, 4)
-            columnScroller
+        ScrollViewReader { proxy in
+          ScrollView(.vertical) {
+            VStack(alignment: .leading, spacing: 0) {
+              attention
+                .padding(.horizontal, 8)
+                .padding(.top, 8)
+                .padding(.bottom, 4)
+              columnScroller
+            }
+            .backgroundPreferenceValue(CursorCardBounds.self, alignment: .topLeading) { bounds in
+              GeometryReader { geometry in
+                if let bounds {
+                  let rect = geometry[bounds]
+                  VStack(spacing: 0) {
+                    Color.clear.frame(height: rect.minY)
+                    Color.clear.frame(width: 1, height: rect.height).id(CursorRowID())
+                  }
+                }
+              }
+            }
+          }
+          .remembersScroll(.board, in: scroll)
+          .onChange(of: selectedTaskID) {
+            guard let selectedTaskID else { return }
+            proxy.scrollTo(CardScrollID(taskID: selectedTaskID))
+            proxy.scrollTo(CursorRowID())
           }
         }
-        .remembersScroll(.board, in: scroll)
       }
     }
     .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
@@ -858,6 +937,8 @@ private struct ColumnView: View {
           card: card, now: now, selected: card.id == selectedTaskID,
           dropSession: dropSession.map { drop in { key in drop(key, card.id) } }
         ) { select(card.id) }
+        .id(CardScrollID(taskID: card.id))
+        .anchorPreference(key: CursorCardBounds.self, value: .bounds) { card.id == selectedTaskID ? $0 : nil }
       }
       if overflow > 0 {
         Text("\(overflow) more")
