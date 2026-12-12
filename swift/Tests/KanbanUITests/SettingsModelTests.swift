@@ -160,6 +160,28 @@ struct SettingsModelTests {
     #expect(!settings.checking)
   }
 
+  @Test func aRefreshDoesNotUndoANewerReread() async {
+    let service = FakeSetupService()
+    service.health = .report(report())
+    service.authorization = .off
+    let settings = SettingsModel(service: service, dataDirectory: "/fixture/data")
+    await settings.refresh()
+
+    service.pauseHealth = true
+    let reads = service.notificationReads
+    let refresh = Task { await settings.refresh() }
+    await service.waitForHealth()
+    while service.notificationReads == reads { await Task.yield() }
+    service.authorization = .on
+    await settings.rereadNotifications()
+    #expect(settings.notifications == .on)
+    service.resumeHealth()
+    await refresh.value
+
+    #expect(settings.notifications == .on)
+    #expect(!settings.checking)
+  }
+
   @Test func aPermissionAnsweredDuringARefreshIsNotOverwritten() async {
     let service = FakeSetupService()
     service.health = .report(report())

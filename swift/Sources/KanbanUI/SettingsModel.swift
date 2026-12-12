@@ -55,7 +55,7 @@ public final class SettingsModel {
     case .report(let report): self.health = .ready(report)
     case .failed(let message): self.health = .failed(message)
     }
-    // A permission answered while this read was in flight is newer than what it sampled.
+    // A permission answered or reread while this read was in flight is newer than what it sampled.
     if notificationsBefore == notificationChanges { self.notifications = authorization }
     checking = false
   }
@@ -64,7 +64,9 @@ public final class SettingsModel {
   public func rereadNotifications() async {
     let notificationsBefore = notificationChanges
     let authorization = await service.notificationAuthorization()
-    if notificationsBefore == notificationChanges { notifications = authorization }
+    guard notificationsBefore == notificationChanges else { return }
+    notificationChanges += 1
+    notifications = authorization
   }
 
   public func replaceTools() async {
