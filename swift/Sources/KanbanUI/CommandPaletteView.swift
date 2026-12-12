@@ -50,8 +50,12 @@ struct CommandPaletteView: View {
     .onExitCommand { model.paletteOpen = false }
     .onKeyPress(.downArrow) { move(1) }
     .onKeyPress(.upArrow) { move(-1) }
-    // Tab would hand the keyboard to the board behind the palette, out of reach of these keys.
-    .onKeyPress(keys: [.tab, Self.backTab]) { _ in .handled }
+    // Tab must stay handled even with no results: an ignored Tab hands the keyboard to the board behind
+    // the palette, out of reach of these keys.
+    .onKeyPress(keys: [.tab, Self.backTab]) { press in
+      _ = move(press.key == .tab && !press.modifiers.contains(.shift) ? 1 : -1)
+      return .handled
+    }
     .onAppear { queryFocused = true }
     .onChange(of: query) { selectedID = nil }
   }
