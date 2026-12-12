@@ -6,9 +6,9 @@ mod observer;
 mod setup;
 mod snapshot;
 
-use std::{path::Path, sync::Arc};
+use std::{collections::HashMap, ffi::OsString, path::Path, sync::Arc};
 
-use kanban_core::{now_ms, Kanban, TaskCommand};
+use kanban_core::{now_ms, Kanban, RecapPolicy, TaskCommand};
 
 pub use detail::{
     Intent, IntentSource, LatestNote, NextStep, NextStepSource, Recap, RecapSource, ResumeContext,
@@ -44,8 +44,13 @@ pub struct Board {
 #[uniffi::export]
 impl Board {
     /// Open an absolute directory. An omitted or empty path uses the core default.
-    #[uniffi::constructor]
-    pub fn new(data_dir: Option<String>) -> Result<Arc<Self>, BoardError> {
+    /// `environment` is the app's: a task's detail then follows its `KANBAN_NO_TEXT` and
+    /// `CODEX_HOME` as `kan` does. Without it, the detail reads recaps with no Codex home.
+    #[uniffi::constructor(default(environment))]
+    pub fn new(
+        data_dir: Option<String>,
+        environment: HashMap<String, String>,
+    ) -> Result<Arc<Self>, BoardError> {
         let data_dir = data_dir.filter(|dir| !dir.is_empty());
         let explicit_directory = data_dir.is_some();
         let kanban = match data_dir {
@@ -56,7 +61,10 @@ impl Board {
             }
             Some(dir) => Kanban::open(dir),
             None => Kanban::open_default(),
-        };
+        }
+        .with_recaps(RecapPolicy::from_env(|name| {
+            environment.get(name).map(OsString::from)
+        }));
         Ok(Arc::new(Self {
             kanban,
             explicit_directory,

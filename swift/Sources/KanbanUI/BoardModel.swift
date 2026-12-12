@@ -161,21 +161,22 @@ public final class BoardModel {
   /// Opens the logs in `dataDirectory`, or the core default when it is nil.
   /// A `launchError` (malformed arguments) is shown instead of reading anything.
   /// `live` subscribes to the Rust worker instead of reading once.
+  /// `environment` is the app's, which decides the recaps a detail reads (`Board`).
   public convenience init(
     dataDirectory: String?, launchError: String? = nil, loadNow: Bool = true, live: Bool = false,
-    notificationSink: (any NotificationSink)? = nil
+    environment: [String: String] = [:], notificationSink: (any NotificationSink)? = nil
   ) {
     self.init(
       dataDirectory: dataDirectory, launchError: launchError, loadNow: loadNow && !live,
-      readSnapshot: { try $0.snapshot() }, readDetail: { try $0.taskDetail(taskId: $1) },
-      notificationSink: notificationSink)
+      environment: environment, readSnapshot: { try $0.snapshot() },
+      readDetail: { try $0.taskDetail(taskId: $1) }, notificationSink: notificationSink)
     if live && loadNow && board != nil {
       Task { await self.startLive() }
     }
   }
 
   init(
-    dataDirectory: String?, launchError: String?, loadNow: Bool,
+    dataDirectory: String?, launchError: String?, loadNow: Bool, environment: [String: String] = [:],
     readSnapshot: @escaping @Sendable (Board) throws -> BoardSnapshot,
     readDetail: @escaping @Sendable (Board, String) throws -> TaskDetail = { try $0.taskDetail(taskId: $1) },
     readLiveDetail: @escaping @Sendable (Board, String, UInt64) throws -> TaskDetail = {
@@ -199,7 +200,7 @@ public final class BoardModel {
       return
     }
     do {
-      let board = try Board(dataDir: dataDirectory)
+      let board = try Board(dataDir: dataDirectory, environment: environment)
       self.board = board
       self.dataDirectory = board.dataDir()
     } catch {

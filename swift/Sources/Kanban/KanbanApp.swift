@@ -120,7 +120,9 @@ private struct KanbanApp: App {
     do {
       var dataDirectory = try LaunchMode.window.dataDirectory(from: CommandLine.arguments.dropFirst())
       if let sandbox { dataDirectory = try sandbox.dataDirectory(launchArgument: dataDirectory) }
-      return BoardModel(dataDirectory: dataDirectory, live: true, notificationSink: notificationSink)
+      return BoardModel(
+        dataDirectory: dataDirectory, live: true, environment: ProcessInfo.processInfo.environment,
+        notificationSink: notificationSink)
     } catch {
       return BoardModel(dataDirectory: nil, launchError: error.localizedDescription)
     }

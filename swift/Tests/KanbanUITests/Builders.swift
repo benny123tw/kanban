@@ -101,3 +101,28 @@ enum LiveFixture {
     return directory
   }
 }
+
+/// A board whose KAN-1 has one Claude session. Its transcript sits outside the data directory, as
+/// an agent's does, so rewriting it changes no Kanban log.
+struct RecapFixture {
+  let root: URL
+  var data: URL { root.appendingPathComponent("data") }
+  var transcript: URL { root.appendingPathComponent("s1.jsonl") }
+
+  init(recap: String) throws {
+    root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    try FileManager.default.createDirectory(at: data, withIntermediateDirectories: true)
+    try writeRecap(recap)
+    try #"{"ts_ms":10,"agent":"claude","session_id":"s1","event":"SessionStart","transcript_path":"\#(transcript.path)"}"#
+      .write(to: data.appendingPathComponent("events.jsonl"), atomically: true, encoding: .utf8)
+    try """
+      {"ts_ms":1,"op":"create","task":"KAN-1","text":"Fix login"}
+      {"ts_ms":2,"op":"claim","task":"KAN-1","session":"claude:s1"}
+      """.write(to: data.appendingPathComponent("tasks.jsonl"), atomically: true, encoding: .utf8)
+  }
+
+  func writeRecap(_ text: String) throws {
+    try #"{"type":"system","subtype":"away_summary","content":"\#(text)","timestamp":"2026-12-04T08:00:00Z"}"#
+      .write(to: transcript, atomically: true, encoding: .utf8)
+  }
+}
