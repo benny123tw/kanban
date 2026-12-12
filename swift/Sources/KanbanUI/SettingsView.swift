@@ -3,7 +3,7 @@ import KanbanBindings
 import SwiftUI
 
 public struct SettingsView: View {
-  let settings: SettingsModel
+  @Bindable var settings: SettingsModel
   let setUpAgents: @MainActor () -> Void
   let setUpBusy: Bool
   let updateStatus: UpdateStatus?
@@ -25,6 +25,7 @@ public struct SettingsView: View {
     ScrollView(.vertical) {
       VStack(alignment: .leading, spacing: 28) {
         header
+        appearanceSection
         healthSection
         notificationsSection
         dataSection
@@ -38,7 +39,6 @@ public struct SettingsView: View {
     .frame(minHeight: 480)
     .background(Theme.window)
     .foregroundStyle(Theme.ink)
-    .preferredColorScheme(.dark)
     .task { await settings.refresh() }
     .background(WindowVisibilityReader { onScreen = $0 })
     .task(id: onScreen) {
@@ -62,6 +62,21 @@ public struct SettingsView: View {
       }
       .buttonStyle(KanbanButtonStyle(kind: .secondary))
       .disabled(settings.checking || settings.replacing)
+    }
+  }
+
+  private var appearanceSection: some View {
+    SettingsSection(title: "Appearance") {
+      SettingsRow {
+        Picker("Appearance", selection: $settings.appearance) {
+          ForEach(AppAppearance.allCases, id: \.self) { appearance in
+            Text(appearance.rawValue.capitalized).tag(appearance)
+          }
+        }
+        .pickerStyle(.segmented)
+        .labelsHidden()
+        .fixedSize()
+      }
     }
   }
 

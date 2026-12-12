@@ -48,6 +48,21 @@ private func makeWindow() -> NSWindow {
 }
 
 @MainActor
+@Test func spinnerUpdatesItsLayerColorWhenTheWindowAppearanceChanges() throws {
+  let window = makeWindow()
+  window.appearance = NSAppearance(named: .aqua)
+  let spinner = WorkingSpinner.SpinnerView()
+  window.contentView?.addSubview(spinner)
+  spinner.update(color: NSColor(Theme.working), spins: false)
+  let arc = try #require(spinner.layer?.sublayers?.first as? CAShapeLayer)
+  let light = try #require(arc.strokeColor)
+  #expect(light == NSColor(srgbRed: 33 / 255, green: 105 / 255, blue: 189 / 255, alpha: 1).cgColor)
+
+  window.appearance = NSAppearance(named: .darkAqua)
+  #expect(arc.strokeColor == NSColor(srgbRed: 78 / 255, green: 167 / 255, blue: 252 / 255, alpha: 1).cgColor)
+}
+
+@MainActor
 @Test func reduceMotionStopsTheWorkingGlyph() throws {
   func spinner(reduceMotion: Bool) throws -> WorkingSpinner.SpinnerView {
     let host = NSHostingView(rootView: WorkingGlyph(reduceMotion: reduceMotion))

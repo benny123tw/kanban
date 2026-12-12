@@ -15,11 +15,11 @@ The mockups live in a private Claude canvas (page “v3 Linear + Glass”, appro
 
 ## 1. Principles
 
-1. **Dark, dense, quiet.** A dark-first surface with hairline separators. Most of the screen is gray text on near-black. The app follows the dense, keyboard-first style of tools like Linear without copying any product's branding, colors, or layout.
+1. **Dense and quiet.** Both appearances use neutral surfaces, gray text, and hairline separators. The app follows the dense, keyboard-first style of tools like Linear without copying any product's branding, colors, or layout.
 2. **Color only means status.** Color appears in 8 pt status glyphs, the blocked reason text, and the needs-you count. Nothing else is tinted. There are no colored chips, tinted cards, or colored section headers.
 3. **Shape and word, never color alone.** Each status has its own glyph shape, and its name always appears next to it or in its column header.
 4. **Keyboard first.** Frequent actions have shortcuts, and buttons show them.
-5. **Glass only on floating layers.** The menu bar popover uses the system Liquid Glass material. The board, cards, and detail stay solid. Content never sits on glass.
+5. **Glass only on floating layers.** The menu bar popover uses system Liquid Glass (§5) and the ⌘K palette uses regular glass (§4.7). The board, cards, and detail use solid surfaces.
 6. **Avoid generated-UI habits.** No uppercase letter-spaced labels, no pill badges for counts, no left-border accent cards, no gradient washes, no emoji, and no filler subtitles.
 
 ## 2. Tokens
@@ -28,36 +28,70 @@ Put every value in one `Theme` file. Views refer to tokens by name and never use
 
 ### 2.1 Color
 
-The app sets a dark appearance at launch, including for the system material behind the menu bar popover (§5). A light theme is out of scope.
+The app resolves colors from the application-wide appearance (§4.8). Light uses a near-white content surface, a cooler gray sidebar and properties column, and dark primary buttons. Dark retains the original palette.
 
-| Token | Value | Use |
-| --- | --- | --- |
-| `sidebar` | `#0B0C0E` | Sidebar background |
-| `window` | `#0F1012` | Main content background |
-| `card` | `#141518` | Cards |
-| `cardHover` | `#18191D` | Card under the pointer |
-| `rowHover` | white 5% | List rows and sidebar items under the pointer |
-| `rowSelected` | white 7% | Current sidebar item |
-| `hairline` | white 6% | Separators, toolbar and sidebar edges |
-| `cardBorder` | white 7% | Card border, 1 pt |
-| `cardBorderStrong` | white 13% | Hovered card border; selected card uses white 20% |
-| `ink` | `#EDEDEF` | Titles and primary text |
-| `inkBody` | `#D6D6DA` | Body text and secondary buttons |
-| `inkNav` | `#B4B5BB` | Inactive sidebar items |
-| `inkSecondary` | `#A0A1A8` | Permission text and supporting copy |
-| `inkTertiary` | `#808189` | IDs, times, counts, metadata. 4.9:1 on `window` |
-| `avatar` | `#26272C` | Agent avatar fill; letter uses `#C8C9CE` |
+| Token | Dark | Light | Use |
+| --- | --- | --- | --- |
+| `sidebar` | `#0B0C0E` | `#F5F5F7` | Sidebar background |
+| `window` | `#0F1012` | `#FBFBFC` | Main content background |
+| `card` | `#141518` | `#FFFFFF` | Cards |
+| `cardHover` | `#18191D` | `#F8F8FA` | Card under the pointer |
+| `rowHover` | white 5% | black 5% | List rows and sidebar items under the pointer |
+| `rowSelected` | white 7% | black 7% | Current sidebar item and selected palette row |
+| `popoverRowHover` | white 8% | black 8% | Popover row under the pointer |
+| `groupBand` | white 2.5% | black 2.5% | Group header fill |
+| `hairline` | white 6% | black 6% | Separators, toolbar and sidebar edges |
+| `hairlineHighContrast` | white 12% | black 12% | Hairlines under Increase Contrast |
+| `cardBorder` | white 7% | black 7% | Card border, 1 pt |
+| `cardBorderStrong` | white 13% | black 13% | Hovered card and opaque palette borders |
+| `cardBorderSelected` | white 20% | black 20% | Selected card border |
+| `field` | white 4% | black 4% | Input field fill |
+| `tile` | `#17181B` | `#EFEFF2` | Empty state tile |
+| `markTile` | `#1F2024` | `#E7E7EC` | Board mark tile |
+| `tileBorder` | white 8% | black 8% | Tile border |
+| `properties` | `#0D0E10` | `#F5F5F7` | Task detail properties column |
+| `swipeShade` | black 28% | black 12% | Shade over the page being revealed |
+| `swipeShadow` | black 35% | black 16% | Shadow on the leading edge of a swiped page |
+| `ink` | `#EDEDEF` | `#191A1F` | Titles and primary text |
+| `inkBody` | `#D6D6DA` | `#303139` | Body text and secondary buttons |
+| `inkNav` | `#B4B5BB` | `#494B54` | Inactive sidebar items |
+| `inkSecondary` | `#A0A1A8` | `#565862` | Permission text and supporting copy |
+| `inkTertiary` | `#808189` | `#676972` | IDs, times, counts, metadata, and muted body copy |
+| `avatar` | `#26272C` | `#E6E7EC` | Agent avatar fill |
+| `avatarInk` | `#C8C9CE` | `#42444D` | Agent avatar letter |
+| `pickSelected` | `#17181C` | `#EBEBF0` | Setup agent card under the pointer or picked |
+| `pickBorderSelected` | white 34% | black 34% | Picked setup agent card outline |
+| `dropTarget` | `working` at 85% | `working` at 85% | Session drop target outline |
+| `progressTodo` | `#2A2B30` | `#D9DAE0` | Setup progress dots for upcoming steps |
+| `notificationPreview` | `#28292E` at 72% | `#F0F0F4` at 72% | Setup notification preview fill |
+| `claudeMark` | `#D97757` | `#D97757` | Claude brand mark |
+| `rowDivider` | white 4% | black 4% | Attention and status list dividers |
+| `timelineRule` | white 8% | black 8% | Task activity timeline connector |
+| `cardShadow` | black 30% | black 8% | Task card shadow |
+| `notificationShadow` | black 70% | black 18% | Setup notification preview shadow |
+| `primaryTop` | `#F4F4F5` | `#27282F` | Primary button fill |
+| `primaryHover` | `#FFFFFF` | `#33343C` | Hovered primary button fill |
+| `primaryBottom` | `#DADADD` | `#15161B` | Pressed primary button fill |
+| `primaryInk` | `#0B0C0E` | `#F7F7F8` | Primary button label |
+| `primaryKeycapInk` | `#6E6F76` | `#C1C2CA` | Primary button shortcut text |
+| `primaryBorder` | black 12% | black 12% | Primary button border |
+| `secondaryFill` | white 4% | black 4% | Secondary button fill |
+| `secondaryHover` | white 7% | black 7% | Hovered secondary button fill |
+| `secondaryPressed` | white 2% | black 2% | Pressed secondary button fill |
+| `secondaryBorder` | white 8% | black 8% | Secondary button border |
+| `ghostHover` | white 6% | black 6% | Hovered ghost button fill |
+| `ghostPressed` | white 4% | black 4% | Pressed ghost button fill |
+| `keycapFill` | white 4% | black 4% | Keycap fill outside primary buttons |
+| `keycapBorder` | white 10% | black 10% | Keycap border outside primary buttons |
 
-Status colors appear only in glyphs and in the two text uses noted.
-
-| Token | Value | Use |
-| --- | --- | --- |
-| `needsYou` | `#F2994A` | Needs-you glyph and the needs-you count |
-| `blocked` | `#EB5757` | Blocked glyph |
-| `blockedText` | `#F08C84` | Blocked reason text |
-| `working` | `#4EA7FC` | Working glyph |
-| `waiting` | `#808189` | Waiting-for-next glyph |
-| `done` | `#5C5D63` | Done glyph |
+| Status token | Dark | Light | Use |
+| --- | --- | --- | --- |
+| `needsYou` | `#F2994A` | `#9B4B12` | Needs-you glyph, count, and warning text |
+| `blocked` | `#EB5757` | `#C23D3D` | Blocked glyph |
+| `blockedText` | `#F08C84` | `#A82E2B` | Blocked reason and error text |
+| `working` | `#4EA7FC` | `#2169BD` | Working glyph |
+| `waiting` | `#808189` | `#676972` | Waiting-for-next glyph |
+| `done` | `#5C5D63` | `#767781` | Done glyph |
 
 ### 2.2 Status glyphs
 
@@ -102,7 +136,7 @@ Use a 4 pt grid. Inner radius equals outer radius minus padding, with a 4 pt min
 | Column minimum width | 200 pt; the board scrolls horizontally below that |
 | Card | padding 10 × 12, internal gap 8, corner 8, stack gap 6 |
 | Buttons | height 28 (24 in rows), corner 6 |
-| Shortcut keycap | height 18, corner 4, 1 pt white 10% border, white 4% fill; on a primary button, text only in `#6E6F76` |
+| Shortcut keycap | height 18, corner 4, 1 pt `keycapBorder`, `keycapFill`. On a primary button, use text only in `primaryKeycapInk` |
 | Popover row | corner 10 inside 6 pt popover padding |
 
 | Motion | Value |
@@ -117,9 +151,9 @@ Use a 4 pt grid. Inner radius equals outer radius minus padding, with a 4 pt min
 
 | Kind | Look | Where |
 | --- | --- | --- |
-| Primary | Flat `#F4F4F5` fill (white on hover, `#DADADD` pressed), 1 pt black 12% border, label `#0B0C0E` | One per surface: New Task in the toolbar, Open Board in the popover |
-| Secondary | White 4% fill, white 8% border, label `inkBody` | Refresh, Copy resume, Cancel |
-| Ghost | No fill until hover | Create task in lists, Quit |
+| Primary | `primaryTop` fill (`primaryHover` on hover, `primaryBottom` pressed), 1 pt `primaryBorder`, label `primaryInk` | One per surface: New Task in the toolbar, Open Board in the popover |
+| Secondary | `secondaryFill` (`secondaryHover` on hover, `secondaryPressed` pressed), 1 pt `secondaryBorder`, label `inkBody` | Refresh, Copy resume, Cancel |
+| Ghost | Transparent at rest, `ghostHover` on hover, `ghostPressed` pressed | Create task in lists, Quit |
 
 Buttons that have a shortcut show it as a keycap after the label.
 
@@ -230,7 +264,7 @@ On the leading edge, **Back** and **Forward** as ghost icon buttons (‹ ›, se
 
 ### 4.3 Board view
 
-1. **Needs you** section: a 32 pt group header with the needs-you glyph, “Needs you”, and the attention count, on a white 2.5% band. Then one 40 pt row per attention task: glyph, ID, title, attention text (fills the remaining width and truncates), agent avatar, relative time, and **Copy resume**. Clicking the row opens that task’s detail (§9). When the set is empty but the board has tasks, show one row: “Nothing needs you.” When there are no tasks at all, hide the section: it would only repeat the empty Needs you column (§7, No tasks).
+1. **Needs you** section: a 32 pt group header with the needs-you glyph, “Needs you”, and the attention count, on a `groupBand` fill. Then one 40 pt row per attention task: glyph, ID, title, attention text (fills the remaining width and truncates), agent avatar, relative time, and **Copy resume**. Clicking the row opens that task’s detail (§9). When the set is empty but the board has tasks, show one row: “Nothing needs you.” When there are no tasks at all, hide the section: it would only repeat the empty Needs you column (§7, No tasks).
 2. **Columns**: five columns in §3.1 order. Each header has the glyph, column name, and count. Cards stack below. An empty column shows “No tasks” in `inkTertiary`.
 
 Clicking a card selects it and opens its detail (§9). Closing the detail returns to the board with the card still selected.
@@ -243,7 +277,7 @@ The attention set as a full-height list in two groups, **Needs input** and **Blo
 
 `MenuBarExtra` with `.menuBarExtraStyle(.window)`. The label is a template image of three bars plus the attention count from §3.4.
 
-Leave the popover background to the system so macOS 26 draws its Liquid Glass material and handles Reduce Transparency. Do not paint an opaque background or a custom blur. The app sets a dark appearance at launch so this glass is dark even when the Mac uses light mode; a view-level color scheme does not reach the system background. Rows inside use white 8% on hover, never a gray wash.
+Leave the popover background to the system so macOS 26 draws its Liquid Glass material and handles Reduce Transparency. Do not paint an opaque background or a custom blur. The glass follows the application-wide appearance (§4.8). Rows inside use `popoverRowHover` on hover.
 
 Width 376 pt. Sections, top to bottom, separated by hairlines:
 
@@ -280,7 +314,7 @@ All Rust calls run off the main actor. Errors surface as text near the control t
 | First read | Read the snapshot at launch. If it takes longer than 300 ms, show the layout with empty columns and no spinner |
 | Read failure | Board: replace the content with “Couldn’t read Kanban logs”, the error message, and **Try again**. Popover: the same as one row |
 | Skipped log lines | Sidebar footer note from §4.1. The board still renders |
-| No tasks | Hide the Needs you section. Keep the five column headers dimmed: glyphs at 50% opacity, names in `inkTertiary`, and counts (0) in `inkTertiary` as usual. Use colors rather than opacity for the text, so it stays at or above `inkTertiary` (§8). Below them, fill the remaining height and center one block, about 48 pt padding above and 96 pt below, with about 14 pt between groups: a 36 pt rounded tile (9 pt radius, `#17181B`, white 8% inner hairline) holding the board mark as an `inkTertiary` outline drawn inside each bar so the bars stay apart, hidden from VoiceOver; the header “No tasks yet” (14 pt semibold, `ink`); “Create a task for the work you hand to an agent. Its sessions, branch, and questions show up here.” (13 pt, `inkSecondary`, at most 380 pt wide); one row with a secondary **New Task** button (⌘N hint, same action as the toolbar’s), “or run” in `inkTertiary`, and the selectable chip `kan new "Fix the login redirect"` (SF Mono 12, card fill, hairline); and “Agent sessions that start without a task appear under Unassigned in the sidebar.” (12 pt, `inkTertiary`, at most 380 pt wide). The block does not scroll vertically; the 960 × 600 minimum leaves room for it. While the first read loads, show neither the block nor the Needs you text |
+| No tasks | Hide the Needs you section. Keep the five column headers dimmed: glyphs at 50% opacity, names in `inkTertiary`, and counts (0) in `inkTertiary` as usual. Use colors rather than opacity for the text, so it stays at or above `inkTertiary` (§8). Below them, fill the remaining height and center one block, about 48 pt padding above and 96 pt below, with about 14 pt between groups: a 36 pt rounded tile (9 pt radius, `tile` fill, `tileBorder` inner hairline) holding the board mark as an `inkTertiary` outline drawn inside each bar so the bars stay apart, hidden from VoiceOver; the header “No tasks yet” (14 pt semibold, `ink`); “Create a task for the work you hand to an agent. Its sessions, branch, and questions show up here.” (13 pt, `inkSecondary`, at most 380 pt wide); one row with a secondary **New Task** button (⌘N hint, same action as the toolbar’s), “or run” in `inkTertiary`, and the selectable chip `kan new "Fix the login redirect"` (SF Mono 12, card fill, hairline); and “Agent sessions that start without a task appear under Unassigned in the sidebar.” (12 pt, `inkTertiary`, at most 380 pt wide). The block does not scroll vertically; the 960 × 600 minimum leaves room for it. While the first read loads, show neither the block nor the Needs you text |
 | Pending action | Disable the control. Show a spinner only after 300 ms |
 
 ## 8. Accessibility
@@ -288,8 +322,8 @@ All Rust calls run off the main actor. Errors surface as text near the control t
 - Cards and rows are buttons. Their label reads ID, title, status, agents, session count, and age, for example “KAN-19, Task timeline projection in core, Working, Claude and Codex, 3 sessions, updated 12 seconds ago”.
 - Icon-only and repeated buttons carry a specific label, for example “Copy resume command for KAN-18”.
 - Everything is reachable with the keyboard. Focus rings use the system style.
-- Text colors meet 4.5:1 on their background. Do not add a text color below `inkTertiary`.
-- Respect Reduce Motion (§2.4), Reduce Transparency (system material in §5), and Increase Contrast (raise hairlines to white 12%).
+- The five ink tiers, `blockedText`, and `needsYou` meet 4.5:1 on `window` and `card` in both appearances. Status glyphs target 3:1 on `card`. The original dark `done` glyph measures 2.78:1. The contrast test tracks that existing shortfall against the original colors.
+- Respect Reduce Motion (§2.4), Reduce Transparency (see §5 and §4.7), and Increase Contrast (use `hairlineHighContrast`).
 
 ## 9. Task detail (PR 5)
 
@@ -309,7 +343,7 @@ The board window keeps keyboard focus at its root so replacing or closing the de
   - **Recap**, omitted when there is none: “Recap · from Claude, 2h ago” or “Recap · Codex thread title, 3d ago”, then the text in the Intent style (13.5, `inkBody`, at most 560 pt wide, selectable). Without a time, the heading has no age. The recap is read-only, and only the detail read has it ([DESIGN §6](DESIGN.md#6-intent--next-step-fields-what-pitwall-does-not-have)).
   - **Sessions · N**: rows of status glyph, agent, state, last active, the resume command in SF Mono (truncated in the middle), and **Copy**, which copies exactly the Rust `resume_command`. A session without a command shows “No resume command” and no button. “No sessions yet.” when empty.
   - **Activity**: the timeline newest first, with a 1 pt rule, a marker per entry (session: hollow circle; note: filled light dot; block: red square; done: gray dot; other ops: small gray square), “Who did what”, optional text, and the time on the trailing edge (today `14:02`, this week `Fri`, older `Dec 3`). Who: “You” for `by = "user"` or an op without a session, the agent for agent ops, and “Claude 7f3a” (agent and the first four characters of the session ID) for session rows. Text: notes, block reasons, and the session title on a session’s start row. An ended session always has an end row at its `SessionEnd` time (a late hook does not move it), after its start row even when both share a timestamp. Rows with the same timestamp read newest first like the rest of the list, so “ended” sits above “started”.
-- **Properties column** (300 pt, `#0D0E10`): Status, Blocked (when blocked), Branch, Worktree (home as `~`), Agents, Latest note with “Agent · 6m”, Updated, and Created (“Thu 14:20 by you”). Rows without a value are omitted.
+- **Properties column** (300 pt, `properties`): Status, Blocked (when blocked), Branch, Worktree (home as `~`), Agents, Latest note with “Agent · 6m”, Updated, and Created (“Thu 14:20 by you”). Rows without a value are omitted.
 
 ### 9.1 Back and forward
 
@@ -468,6 +502,10 @@ Opening a task from the palette works like clicking its card: the Board shows th
 
 All palette behavior lives in one table, one ranking function, and one action switch: `BoardModel.paletteEntries`, `PaletteSearch`, and `BoardModel.perform(_:)`. A new command is one entry and one case, and Swift tests cover the table and the ranking without a window.
 
+### 4.8 Settings
+
+The **Appearance** picker applies to the entire app immediately, including windows, sheets, menus, alerts, and glass. **System** (default) follows macOS by clearing the application appearance override. **Light** sets Aqua and **Dark** sets Dark Aqua. The app stores the choice in its own defaults domain, so Kanban and Kanban Dev each remember their selection.
+
 ## 12. Deferred to M3
 
 Decided on 2026-12-06.
@@ -476,7 +514,6 @@ Decided on 2026-12-06.
 | --- | --- |
 | ⌘K command palette (jump to a task, run an action) | Not in the M2 plan. M2 gives frequent actions their own shortcuts instead. Landed for 0.2; see §4.7 |
 | Sidebar views for Working, Waiting for next, and Done | The plan’s PR 4 needs only the board, the attention list, and the unassigned panel. The mockups show these views as filtered lists grouped by status. Landed in M3 PR 8; see §4.6 |
-| Light theme | M2 ships dark only |
 
 ## 13. PR 4 checklist
 

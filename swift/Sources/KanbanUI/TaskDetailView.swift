@@ -293,7 +293,7 @@ private struct DraftEditor: View {
         Button("Cancel") { model.cancelEditing() }
           .buttonStyle(KanbanButtonStyle(kind: .ghost, height: 22))
           .disabled(model.isSavingDetail)
-        Button(action: save) { ShortcutLabel(title: "Save", keys: "↩", onLight: true) }
+        Button(action: save) { ShortcutLabel(title: "Save", keys: "↩", onPrimary: true) }
           .buttonStyle(KanbanButtonStyle(kind: .primary, height: 22))
           .disabled(model.isSavingDetail)
       }
@@ -356,7 +356,7 @@ private struct ActivityRowView: View {
       VStack(spacing: 4) {
         TimelineMarker(marker: row.marker).padding(.top, 5)
         if !last {
-          Rectangle().fill(Color.white.opacity(0.08)).frame(width: 1).frame(maxHeight: .infinity)
+          Theme.timelineRule.frame(width: 1).frame(maxHeight: .infinity)
         }
       }
       .frame(width: 14)

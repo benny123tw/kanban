@@ -44,7 +44,6 @@ public struct PopoverView: View {
     }
     .frame(width: Theme.Metric.popoverWidth)
     .foregroundStyle(Theme.ink)
-    .preferredColorScheme(.dark)
   }
 
   /// Room for the menu bar, header, footer, update reminder, and a margin below the popover.
@@ -209,7 +208,7 @@ public struct PopoverView: View {
       Button {
         openBoard(selecting: nil)
       } label: {
-        ShortcutLabel(title: "Open Board", keys: "⌘O", onLight: true)
+        ShortcutLabel(title: "Open Board", keys: "⌘O", onPrimary: true)
       }
       .buttonStyle(KanbanButtonStyle(kind: .primary))
       .keyboardShortcut("o", modifiers: .command)

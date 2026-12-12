@@ -171,7 +171,7 @@ Recommendations come from the Claude, Grok, and Codex discussion. Where the revi
 | D5 | Hiding finished tasks | **A.** Done is enough for M3. **B.** Add an append-only hide or archive op. Never delete lines. | A, with Done and Reopen in the app (PR 3). |
 | D6 | #33 if no captured `codex exec` field tells exec apart from a killed session | **A.** Keep half-done. **B.** Accept a heuristic that may mark interrupted work completed. | A. |
 | D7 | #32 (name Codex hooks with `statusMessage`) | **A.** Leave out of M3. **B.** Measure the status flash first, then decide. **C.** Do it, accepting the flash and a forced re-trust. | A. DESIGN keeps the Codex handler fixed because any change forces re-trust. |
-| D8 | Cut from M3 | ⌘K palette, light theme, #29 | Cut all three. Revisit the palette after PRs 3–7, if the board still needs it. |
+| D8 | Cut from M3 | ⌘K palette, light theme, #29 | Cut all three. Revisit the palette after PRs 3–7, if the board still needs it. The light theme shipped in 0.2 ([#37](https://github.com/benny123tw/kanban/issues/37)). |
 | D9 | Do the M2 carry-over checks gate M3? | **A.** Desktop apps at kickoff (Codex: DESIGN requires both apps), the rest at closeout, gating only on your call. **B.** Notes only, never gating (Grok). | A. Knowing early whether the desktop apps emit events can change PR 6. |
 | D10 | Show "went stale" in the timeline | **A.** No: stale has no event time. **B.** Yes, at the computed time. | A. |
 | D11 | When the installed `kan` is older than the app's | **A.** Health report warns and offers a one-click reinstall. **B.** The app replaces it silently at launch. | A. The guide promises nothing outside Kanban changes without confirmation. |

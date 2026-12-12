@@ -1,6 +1,19 @@
+import AppKit
 import Foundation
 import KanbanBindings
 import Observation
+
+public enum AppAppearance: String, CaseIterable {
+  case system, light, dark
+
+  public var appearanceName: NSAppearance.Name? {
+    switch self {
+    case .system: nil
+    case .light: .aqua
+    case .dark: .darkAqua
+    }
+  }
+}
 
 @MainActor @Observable
 public final class SettingsModel {
@@ -18,16 +31,32 @@ public final class SettingsModel {
   public private(set) var replaceErrors: [String] = []
   public private(set) var requestingNotifications = false
   public let dataDirectory: String
+  public var appearance: AppAppearance {
+    didSet {
+      defaults.set(appearance.rawValue, forKey: Self.appearanceKey)
+      applyAppearance(appearance)
+    }
+  }
 
+  static let appearanceKey = "appearance"
   private let service: any SetupService
+  private let defaults: UserDefaults
+  private let applyAppearance: @MainActor (AppAppearance) -> Void
   private var generation = 0
   // System Settings can change between two reads, so the read that started last decides what is shown.
   private var notificationReadsStarted = 0
   private var notificationsShownFrom = 0
 
-  public init(service: any SetupService, dataDirectory: String) {
+  public init(
+    service: any SetupService, dataDirectory: String, defaults: UserDefaults = .standard,
+    applyAppearance: @escaping @MainActor (AppAppearance) -> Void = { _ in }
+  ) {
     self.service = service
     self.dataDirectory = dataDirectory
+    self.defaults = defaults
+    self.applyAppearance = applyAppearance
+    appearance = defaults.string(forKey: Self.appearanceKey).flatMap(AppAppearance.init(rawValue:)) ?? .system
+    applyAppearance(appearance)
   }
 
   public var report: HealthReport? {

@@ -550,7 +550,7 @@ private struct SetupNotificationPreview: View {
     .frame(width: 360)
     .background(Theme.notificationPreview, in: shape)
     .overlay(shape.strokeBorder(Theme.tileBorder.opacity(1.25)))
-    .shadow(color: .black.opacity(0.7), radius: 16, y: 12)
+    .shadow(color: Theme.notificationShadow, radius: 16, y: 12)
     .accessibilityHidden(true)
   }
 }
