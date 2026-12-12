@@ -36,6 +36,14 @@ if [[ "$entries" != Applications,Kanban.app ]]; then
     printf 'Expected only Applications and Kanban.app in the DMG, found %s\n' "$entries" >&2
     exit 1
 fi
+for layout in .DS_Store .background.tiff .VolumeIcon.icns; do
+    if [[ ! -s "$mount/$layout" ]]; then
+        printf 'Expected the install window layout file %s in the DMG.\n' "$layout" >&2
+        exit 1
+    fi
+done
+# make-dmg.sh leaves the dmgbuild environment beside the app, with the ds_store and mac_alias readers.
+"$(dirname "$app")/dmgbuild-venv/bin/python" scripts/check-dmg-layout.py "$mount" "$app" scripts/dmg-settings.py
 if [[ ! -L "$mount/Applications" || $(readlink "$mount/Applications") != /Applications ]]; then
     echo "Expected Applications in the DMG to link to /Applications." >&2
     exit 1

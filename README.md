@@ -49,7 +49,7 @@ There are two app bundles, both ad-hoc signed:
 - `make -C swift release` builds **Kanban** (`swift/.build/Kanban.app`) with the permanent bundle ID. It uses the real data directory, tools, and hooks.
 - `make -C swift dmg` builds Kanban and packages it, without signing it again, as `swift/.build/Kanban-<version>.dmg` with a link to `/Applications`.
 
-The app takes its version from `version` in the workspace `Cargo.toml`, the same one `kan version` prints, and its build number from `KANBAN_BUILD_NUMBER` (default `0`). The smoke check builds both and the DMG, verifies each bundle and the version, and reads test logs through the `--snapshot` command. It also mounts the DMG and runs the same checks on the app inside it.
+The app takes its version from `version` in the workspace `Cargo.toml`, the same one `kan version` prints, and its build number from `KANBAN_BUILD_NUMBER` (default `0`). The smoke check builds both and the DMG, verifies each bundle and the version, and reads test logs through the `--snapshot` command. It also mounts the DMG, checks that it carries the install window layout, and runs the same checks on the app inside it. Building the DMG installs dmgbuild into `swift/.build` the first time, which needs Python 3.11 or later and network access.
 
 `make -C swift run` opens Kanban Dev. Quit any running Kanban Dev before launching it with the sample logs.
 

@@ -129,6 +129,16 @@ The icon is the sidebar's board mark on a graphite tile: three bars stepping dow
 
 `swift/Resources/AppIcon.svg` and `AppIcon-Dev.svg` are the sources. The PNG beside each is its 1024 px rendering, and `bundle-app.sh` builds `AppIcon.icns` from the PNG with `sips` and `iconutil`, so a build needs no SVG renderer. After changing an SVG, render it again at 1024 × 1024 with a transparent background, for example with headless Chrome: `--headless --default-background-color=00000000 --window-size=1024,1024 --screenshot=AppIcon.png AppIcon.svg`.
 
+### 2.7 DMG install window
+
+The release DMG opens as a 660 × 400 window with no toolbar, sidebar, or status bar. Kanban sits on the left and the Applications link on the right, both at 128 px with 13 px labels, under the line “Drag Kanban to Applications”. A dashed orange arrow curves from the app to the folder, a faint orange glow sits behind the app, and a footnote says to choose **Open Anyway** in Privacy & Security if macOS blocks the first launch. The volume icon is the app icon, so Finder shows the disk with Kanban's icon, including in the window's title bar where macOS shows one.
+
+The background is light, `#F3F1EC`, because Finder draws the icon labels itself and keeps them black whenever the window has a background picture, in light and dark mode alike. A test with a dark background left both labels nearly invisible in both appearances, and Finder has no setting for the label color. The arrow uses a darker orange, `#D9762A`, so it holds up on the light ground.
+
+`swift/Resources/DMGBackground.svg` is the source; the PNGs beside it are its 1x and 2x renderings, which dmgbuild combines into one HiDPI TIFF, so a build needs no SVG renderer. Render them again after changing the SVG, for example with headless Chrome at `--window-size=660,400` and `--force-device-scale-factor` 1 and 2. `swift/scripts/dmg-settings.py` holds the window layout, and the icon positions there must stay on the arrow's ends. `make smoke` reads the built `.DS_Store` back and checks the background picture, window bounds, icon size and positions, both background resolutions, and the volume icon against those settings.
+
+`make-dmg.sh` builds the DMG with dmgbuild, which writes the layout into the volume's `.DS_Store` directly. Tools that script Finder through AppleScript, such as create-dmg, need a logged-in GUI session and an Automation grant, which the hosted release runner does not have. dmgbuild and its two dependencies are pinned by hash in `swift/scripts/dmgbuild-requirements.txt` and installed into a virtual environment under `swift/.build` on first use, which needs Python 3.11 or later and network access.
+
 ## 3. Data mapping
 
 All values come from one `BoardSnapshot`. Projections are pure functions of the snapshot, so they can be unit-tested without the UI. Times are relative to `snapshot.now_ms`.
