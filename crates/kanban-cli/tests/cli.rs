@@ -739,6 +739,57 @@ fn show_prints_the_agent_recap_after_the_intent() {
 }
 
 #[test]
+fn show_escapes_control_characters_in_the_recap_line() {
+    let dir = tempfile::tempdir().unwrap();
+    let transcript = dir.path().join("s1.jsonl");
+    let content = "Fixed \u{1b}[31mred\u{1b}[0m text,\tthen\u{7} \u{9b}2J\r\ndone.";
+    std::fs::write(
+        &transcript,
+        json!({"type": "system", "subtype": "away_summary", "content": content}).to_string(),
+    )
+    .unwrap();
+    std::fs::write(
+        dir.path().join(kanban_core::paths::EVENTS_FILE),
+        json!({"ts_ms": 10, "agent": "claude", "session_id": "s1", "event": "SessionStart",
+            "transcript_path": transcript})
+        .to_string(),
+    )
+    .unwrap();
+    std::fs::write(
+        dir.path().join(kanban_core::paths::TASKS_FILE),
+        r#"{"ts_ms":1,"op":"create","task":"KAN-1","text":"Fix login"}
+{"ts_ms":2,"op":"claim","task":"KAN-1","session":"claude:s1"}"#,
+    )
+    .unwrap();
+    let show = |flags: &[&str]| {
+        let output = Command::new(BIN)
+            .args(["show", "KAN-1"])
+            .args(flags)
+            .env("KANBAN_HOME", dir.path())
+            .env("CODEX_HOME", dir.path().join("codex"))
+            .env_remove("KANBAN_NO_TEXT")
+            .output()
+            .unwrap();
+        assert!(output.status.success());
+        String::from_utf8(output.stdout).unwrap()
+    };
+
+    let plain = show(&[]);
+    assert!(
+        plain.contains(
+            r"  recap: Fixed \u{1b}[31mred\u{1b}[0m text,\tthen\u{7} \u{9b}2J  done.  (Claude recap)"
+        ),
+        "{plain}"
+    );
+    assert!(
+        !plain.contains(['\u{1b}', '\u{7}', '\u{9b}', '\t']),
+        "{plain:?}"
+    );
+    let json: Value = serde_json::from_str(&show(&["--json"])).unwrap();
+    assert_eq!(json["resume"]["recap"]["text"], content);
+}
+
+#[test]
 fn plain_list_collapses_unassigned() {
     let env = setup();
     seed(&env);

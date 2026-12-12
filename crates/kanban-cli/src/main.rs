@@ -645,10 +645,7 @@ fn cmd_show(ctx: &Ctx, id: &str) -> Result<(), BoardError> {
             .ts_ms
             .map(|ts_ms| format!(", {}", ago(now, ts_ms)))
             .unwrap_or_default();
-        println!(
-            "  recap: {}  ({source}{age})",
-            recap.text.replace(['\r', '\n'], " ")
-        );
+        println!("  recap: {}  ({source}{age})", terminal_line(&recap.text));
     }
     if let Some(branch) = &resume.branch {
         println!("  branch: {branch}");
@@ -707,6 +704,20 @@ fn cmd_show(ctx: &Ctx, id: &str) -> Result<(), BoardError> {
         println!("    {}  {kind}{text}{actor}", ago(now, entry.ts_ms));
     }
     Ok(())
+}
+
+/// Text from an agent's files on one line, with any other control character escaped so it cannot
+/// drive the terminal.
+fn terminal_line(text: &str) -> String {
+    let mut line = String::with_capacity(text.len());
+    for c in text.chars() {
+        match c {
+            '\r' | '\n' => line.push(' '),
+            c if c.is_control() => line.extend(c.escape_default()),
+            c => line.push(c),
+        }
+    }
+    line
 }
 
 fn cmd_new(ctx: &Ctx, title: &str, here: bool) -> Result<(), BoardError> {
