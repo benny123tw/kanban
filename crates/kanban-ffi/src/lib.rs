@@ -11,8 +11,8 @@ use std::{path::Path, sync::Arc};
 use kanban_core::{now_ms, Kanban, TaskCommand};
 
 pub use detail::{
-    Intent, IntentSource, LatestNote, NextStep, NextStepSource, ResumeContext, TaskDetail,
-    TimelineEntry, TimelineEntryKind,
+    Intent, IntentSource, LatestNote, NextStep, NextStepSource, Recap, RecapSource, ResumeContext,
+    TaskDetail, TimelineEntry, TimelineEntryKind,
 };
 pub use error::BoardError;
 pub use health::{
