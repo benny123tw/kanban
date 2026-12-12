@@ -143,6 +143,23 @@ struct SettingsModelTests {
     #expect(SettingsView.logLine(health.logFiles) == "events.jsonl 2 KB · events.1.jsonl none")
   }
 
+  @Test func rereadingNotificationsFollowsSystemSettingsWithoutACheck() async {
+    let service = FakeSetupService()
+    service.health = .report(report())
+    service.authorization = .off
+    let settings = SettingsModel(service: service, dataDirectory: "/fixture/data")
+    await settings.refresh()
+    #expect(settings.notifications == .off)
+    let healthReads = service.healthReads.count
+
+    service.authorization = .on
+    await settings.rereadNotifications()
+
+    #expect(settings.notifications == .on)
+    #expect(service.healthReads.count == healthReads)
+    #expect(!settings.checking)
+  }
+
   @Test func aPermissionAnsweredDuringARefreshIsNotOverwritten() async {
     let service = FakeSetupService()
     service.health = .report(report())

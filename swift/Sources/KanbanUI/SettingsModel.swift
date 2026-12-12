@@ -60,6 +60,13 @@ public final class SettingsModel {
     checking = false
   }
 
+  /// Reads only the notification setting, which System Settings changes without telling Kanban.
+  public func rereadNotifications() async {
+    let notificationsBefore = notificationChanges
+    let authorization = await service.notificationAuthorization()
+    if notificationsBefore == notificationChanges { notifications = authorization }
+  }
+
   public func replaceTools() async {
     guard !replacing else { return }
     replacing = true
