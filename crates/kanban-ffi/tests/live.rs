@@ -65,7 +65,7 @@ fn start(board: &Board, fail_first_change: bool) -> mpsc::Receiver<Message> {
 }
 
 fn board(directory: &Path) -> Arc<Board> {
-    Board::new(Some(directory.to_str().unwrap().into())).unwrap()
+    Board::new(Some(directory.to_str().unwrap().into()), Default::default()).unwrap()
 }
 
 fn next(receive: &mpsc::Receiver<Message>) -> Message {
@@ -421,6 +421,79 @@ fn concurrent_task_and_event_writes_converge_in_one_revision() {
         "KAN-1"
     );
     board.stop();
+}
+
+#[test]
+fn the_app_environment_decides_which_recaps_a_detail_reads() {
+    let directory = tempfile::tempdir().unwrap();
+    let dir = directory.path();
+    let home = dir.join("home");
+    let codex_home = dir.join("codex");
+    fs::create_dir_all(&codex_home).unwrap();
+    fs::write(
+        codex_home.join("session_index.jsonl"),
+        r#"{"id":"thr_1","thread_name":"Add rate limits"}"#,
+    )
+    .unwrap();
+    let transcript = dir.join("s1.jsonl");
+    fs::write(
+        &transcript,
+        r#"{"type":"system","subtype":"away_summary","content":"Fixed the redirect."}"#,
+    )
+    .unwrap();
+    append(dir, TASKS_FILE, TASK);
+    for line in [
+        r#"{"ts_ms":1,"op":"create","task":"KAN-2","text":"Second"}"#,
+        r#"{"ts_ms":2,"op":"claim","task":"KAN-1","session":"claude:s1"}"#,
+        r#"{"ts_ms":2,"op":"claim","task":"KAN-2","session":"codex:thr_1"}"#,
+    ] {
+        append(dir, TASKS_FILE, line);
+    }
+    let claude = format!(
+        r#"{{"ts_ms":3,"agent":"claude","session_id":"s1","event":"SessionStart","transcript_path":"{}"}}"#,
+        transcript.display()
+    );
+    append(dir, EVENTS_FILE, &claude);
+    append(
+        dir,
+        EVENTS_FILE,
+        r#"{"ts_ms":3,"agent":"codex","session_id":"thr_1","event":"SessionStart"}"#,
+    );
+
+    let recaps = |environment: &[(&str, &Path)]| {
+        let environment = environment
+            .iter()
+            .map(|(name, value)| (name.to_string(), value.to_str().unwrap().to_owned()))
+            .collect();
+        let board = Board::new(Some(dir.to_str().unwrap().into()), environment).unwrap();
+        let read = |detail: Result<kanban_ffi::TaskDetail, BoardError>| {
+            detail.unwrap().resume.recap.map(|recap| recap.text)
+        };
+        let pulled = ["KAN-1", "KAN-2"].map(|id| read(board.task_detail(id.into())));
+        let receive = start(&board, false);
+        let (revision, _) = updated(&receive, |_| true);
+        let live = ["KAN-1", "KAN-2"].map(|id| read(board.task_detail_at(id.into(), revision)));
+        board.stop();
+        assert_eq!(pulled, live);
+        pulled
+    };
+
+    let claude = Some("Fixed the redirect.".to_owned());
+    let codex = Some("Add rate limits".to_owned());
+    assert_eq!(
+        recaps(&[("HOME", &home), ("CODEX_HOME", &codex_home)]),
+        [claude.clone(), codex]
+    );
+    assert_eq!(recaps(&[("HOME", &home)]), [claude.clone(), None]);
+    assert_eq!(recaps(&[]), [claude, None]);
+    assert_eq!(
+        recaps(&[
+            ("HOME", &home),
+            ("CODEX_HOME", &codex_home),
+            ("KANBAN_NO_TEXT", Path::new("1")),
+        ]),
+        [None, None]
+    );
 }
 
 #[test]

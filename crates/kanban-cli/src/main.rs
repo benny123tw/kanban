@@ -7,8 +7,8 @@ use kanban_core::hooks::{self, Agent, HookHome, HookReport};
 use kanban_core::resolve::{resolve_session, ResolvedSession, SessionEnv};
 use kanban_core::{
     now_ms, BoardError, BoardSnapshot, ClaimTarget, CommandGitResolver, GitResolver, IntentSource,
-    Kanban, NextStepSource, SessionState, SessionView, TaskCommand, TaskRollup, TaskStatus,
-    TaskView, TimelineEntryKind,
+    Kanban, NextStepSource, RecapPolicy, RecapSource, SessionState, SessionView, TaskCommand,
+    TaskRollup, TaskStatus, TaskView, TimelineEntryKind,
 };
 use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
@@ -85,7 +85,8 @@ fn run(cli: Cli) -> Result<ExitCode, BoardError> {
         _ => {}
     }
     let ctx = Ctx {
-        board: Kanban::open_default(),
+        board: Kanban::open_default()
+            .with_recaps(RecapPolicy::from_env(|name| std::env::var_os(name))),
         git: CommandGitResolver::new(),
         cwd: std::env::current_dir()
             .map(|p| p.to_string_lossy().to_string())
@@ -150,12 +151,8 @@ fn run(cli: Cli) -> Result<ExitCode, BoardError> {
 }
 
 fn hook_home(command: &str) -> Result<HookHome, BoardError> {
-    Ok(HookHome {
-        home: absolute_env_path("HOME").ok_or_else(|| {
-            BoardError::Invalid(format!("HOME must be an absolute path for kan {command}"))
-        })?,
-        claude_config_dir: absolute_env_path("CLAUDE_CONFIG_DIR"),
-        codex_home: absolute_env_path("CODEX_HOME"),
+    HookHome::from_env(|name| std::env::var_os(name)).ok_or_else(|| {
+        BoardError::Invalid(format!("HOME must be an absolute path for kan {command}"))
     })
 }
 
@@ -436,12 +433,6 @@ fn cmd_hooks(command: HooksCommand, json: bool) -> Result<ExitCode, BoardError> 
     })
 }
 
-fn absolute_env_path(name: &str) -> Option<PathBuf> {
-    std::env::var_os(name)
-        .map(PathBuf::from)
-        .filter(|path| path.is_absolute())
-}
-
 fn required_text(words: &[String], what: &str) -> Result<String, BoardError> {
     let text = words.join(" ");
     if text.trim().is_empty() {
@@ -645,6 +636,17 @@ fn cmd_show(ctx: &Ctx, id: &str) -> Result<(), BoardError> {
             ),
         }
     }
+    if let Some(recap) = &resume.recap {
+        let source = match recap.source {
+            RecapSource::ClaudeRecap => "Claude recap",
+            RecapSource::CodexThreadTitle => "Codex thread title",
+        };
+        let age = recap
+            .ts_ms
+            .map(|ts_ms| format!(", {}", ago(now, ts_ms)))
+            .unwrap_or_default();
+        println!("  recap: {}  ({source}{age})", terminal_line(&recap.text));
+    }
     if let Some(branch) = &resume.branch {
         println!("  branch: {branch}");
     }
@@ -702,6 +704,20 @@ fn cmd_show(ctx: &Ctx, id: &str) -> Result<(), BoardError> {
         println!("    {}  {kind}{text}{actor}", ago(now, entry.ts_ms));
     }
     Ok(())
+}
+
+/// Text from an agent's files on one line, with any other control character escaped so it cannot
+/// drive the terminal.
+fn terminal_line(text: &str) -> String {
+    let mut line = String::with_capacity(text.len());
+    for c in text.chars() {
+        match c {
+            '\r' | '\n' => line.push(' '),
+            c if c.is_control() => line.extend(c.escape_default()),
+            c => line.push(c),
+        }
+    }
+    line
 }
 
 fn cmd_new(ctx: &Ctx, title: &str, here: bool) -> Result<(), BoardError> {

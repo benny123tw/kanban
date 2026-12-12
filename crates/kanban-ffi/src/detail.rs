@@ -1,4 +1,5 @@
 use kanban_core::detail as core;
+use kanban_core::recap;
 
 use crate::snapshot::{SessionView, TaskView};
 
@@ -188,6 +189,46 @@ impl From<core::LatestNote> for LatestNote {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+pub enum RecapSource {
+    ClaudeRecap,
+    CodexThreadTitle,
+}
+
+impl From<recap::RecapSource> for RecapSource {
+    fn from(source: recap::RecapSource) -> Self {
+        match source {
+            recap::RecapSource::ClaudeRecap => Self::ClaudeRecap,
+            recap::RecapSource::CodexThreadTitle => Self::CodexThreadTitle,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct Recap {
+    pub text: String,
+    pub source: RecapSource,
+    pub ts_ms: Option<u64>,
+    pub session_key: String,
+}
+
+impl From<recap::Recap> for Recap {
+    fn from(recap: recap::Recap) -> Self {
+        let recap::Recap {
+            text,
+            source,
+            ts_ms,
+            session_key,
+        } = recap;
+        Self {
+            text,
+            source: source.into(),
+            ts_ms,
+            session_key,
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
 pub struct ResumeContext {
     pub task_id: String,
@@ -197,6 +238,8 @@ pub struct ResumeContext {
     pub branch: Option<String>,
     pub worktree: Option<String>,
     pub sessions: Vec<SessionView>,
+    #[uniffi(default)]
+    pub recap: Option<Recap>,
 }
 
 impl From<core::ResumeContext> for ResumeContext {
@@ -209,6 +252,7 @@ impl From<core::ResumeContext> for ResumeContext {
             branch,
             worktree,
             sessions,
+            recap,
         } = context;
         Self {
             task_id,
@@ -218,6 +262,7 @@ impl From<core::ResumeContext> for ResumeContext {
             branch,
             worktree,
             sessions: sessions.into_iter().map(SessionView::from).collect(),
+            recap: recap.map(Recap::from),
         }
     }
 }

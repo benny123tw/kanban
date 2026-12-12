@@ -4,6 +4,7 @@ use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
 
 use crate::board::{BoardSnapshot, SessionView, TaskView};
+use crate::recap::Recap;
 use crate::session::{Session, SessionState};
 use crate::task::{Task, TaskNote, TaskOp, TaskOpKind};
 
@@ -117,6 +118,9 @@ pub struct ResumeContext {
     pub worktree: Option<String>,
     /// The task's current sessions, newest activity first (same order as `TaskView.sessions`)
     pub sessions: Vec<SessionView>,
+    /// From the agents' own files, so only a detail read fills it
+    #[serde(default)]
+    pub recap: Option<Recap>,
 }
 
 /// Everything the detail view shows, from one read of the logs.
@@ -269,6 +273,7 @@ pub fn resume_context(task: &TaskView) -> ResumeContext {
         branch,
         worktree,
         sessions: task.sessions.clone(),
+        recap: None,
     }
 }
 

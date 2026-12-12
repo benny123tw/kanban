@@ -184,7 +184,7 @@ Task and session commands accept `--json`. Help and version print plain text.
 
 ```
 kan list [--all]            tasks and their sessions (unassigned collapsed; --all expands)
-kan show <task>             details, resume command, activity
+kan show <task>             details, agent recap, resume command, activity
 kan new <title> [--here]    open a task (--here binds the current git branch)
 kan claim <task>            current session claims a task
 kan claim --new <title>     open a new task and claim it

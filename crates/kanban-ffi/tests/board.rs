@@ -20,7 +20,7 @@ fn board_can_be_shared_between_threads() {
 fn omitted_or_empty_directory_uses_the_core_default() {
     for input in [None, Some(String::new())] {
         assert_eq!(
-            Board::new(input).unwrap().data_dir(),
+            Board::new(input, Default::default()).unwrap().data_dir(),
             paths::data_dir().to_string_lossy()
         );
     }
@@ -29,7 +29,7 @@ fn omitted_or_empty_directory_uses_the_core_default() {
 #[test]
 fn explicit_directory_must_be_absolute() {
     for path in ["fixtures", "./fixtures", "~/kanban-fixture"] {
-        let Err(error) = Board::new(Some(path.into())) else {
+        let Err(error) = Board::new(Some(path.into()), Default::default()) else {
             panic!("expected {path:?} to be rejected");
         };
         assert_eq!(
@@ -45,7 +45,7 @@ fn explicit_directory_must_be_absolute() {
 fn missing_directory_has_an_empty_snapshot_and_is_not_created() {
     let tmp = tempfile::tempdir().unwrap();
     let dir = tmp.path().join("missing");
-    let board = Board::new(Some(dir.to_str().unwrap().into())).unwrap();
+    let board = Board::new(Some(dir.to_str().unwrap().into()), Default::default()).unwrap();
 
     let snapshot = board.snapshot().unwrap();
     assert!(snapshot.tasks.is_empty());
@@ -71,7 +71,11 @@ fn task_detail_matches_the_snapshot_and_returns_not_found_for_unknown_tasks() {
 {"ts_ms":40,"agent":"codex","session_id":"work","event":"Stop","detail":{"last_message":"NEXT: Write docs"}}"#,
     )
     .unwrap();
-    let board = Board::new(Some(tmp.path().to_str().unwrap().into())).unwrap();
+    let board = Board::new(
+        Some(tmp.path().to_str().unwrap().into()),
+        Default::default(),
+    )
+    .unwrap();
     let snapshot = board.snapshot().unwrap();
     let detail = board.task_detail("kan-1".into()).unwrap();
     assert_eq!(detail.task, snapshot.tasks[0]);
@@ -88,7 +92,7 @@ fn task_detail_matches_the_snapshot_and_returns_not_found_for_unknown_tasks() {
 fn snapshot_preserves_the_core_board_projection() {
     let tmp = tempfile::tempdir().unwrap();
     let dir = tmp.path().to_str().unwrap();
-    let board = Board::new(Some(dir.into())).unwrap();
+    let board = Board::new(Some(dir.into()), Default::default()).unwrap();
     assert_eq!(board.data_dir(), dir);
 
     assert!(board.snapshot().unwrap().tasks.is_empty());
@@ -148,7 +152,11 @@ fn snapshot_io_error_preserves_the_failed_path_and_message() {
     let tmp = tempfile::tempdir().unwrap();
     let events = tmp.path().join(paths::EVENTS_FILE);
     fs::create_dir(&events).unwrap();
-    let board = Board::new(Some(tmp.path().to_str().unwrap().into())).unwrap();
+    let board = Board::new(
+        Some(tmp.path().to_str().unwrap().into()),
+        Default::default(),
+    )
+    .unwrap();
 
     let error = board.snapshot().unwrap_err();
     let BoardError::Io { path, message } = error else {
@@ -180,7 +188,11 @@ fn ambiguous_error_preserves_the_candidate_list() {
 fn create_task_writes_a_user_task_and_rejects_empty_titles() {
     let tmp = tempfile::tempdir().unwrap();
     mixed_board::write(tmp.path());
-    let board = Board::new(Some(tmp.path().to_str().unwrap().into())).unwrap();
+    let board = Board::new(
+        Some(tmp.path().to_str().unwrap().into()),
+        Default::default(),
+    )
+    .unwrap();
 
     let id = board.create_task("  Plan the popover  ".into()).unwrap();
     assert_eq!(id, "KAN-3");
@@ -209,7 +221,11 @@ fn create_task_writes_a_user_task_and_rejects_empty_titles() {
 fn create_task_from_session_updates_the_board_and_returns_typed_conflicts() {
     let tmp = tempfile::tempdir().unwrap();
     mixed_board::write(tmp.path());
-    let board = Board::new(Some(tmp.path().to_str().unwrap().into())).unwrap();
+    let board = Board::new(
+        Some(tmp.path().to_str().unwrap().into()),
+        Default::default(),
+    )
+    .unwrap();
 
     let id = board
         .create_task_from_session("codex:scratch".into(), "Turn scratch into a task".into())
@@ -236,7 +252,11 @@ fn create_task_from_session_updates_the_board_and_returns_typed_conflicts() {
 fn assign_session_moves_an_unassigned_session_onto_a_task_and_returns_typed_errors() {
     let tmp = tempfile::tempdir().unwrap();
     mixed_board::write(tmp.path());
-    let board = Board::new(Some(tmp.path().to_str().unwrap().into())).unwrap();
+    let board = Board::new(
+        Some(tmp.path().to_str().unwrap().into()),
+        Default::default(),
+    )
+    .unwrap();
     let id = board.create_task("Scratch work".into()).unwrap();
 
     assert_eq!(
@@ -265,7 +285,11 @@ fn assign_session_moves_an_unassigned_session_onto_a_task_and_returns_typed_erro
 #[test]
 fn edits_done_and_reopen_write_user_ops_and_show_on_the_task() {
     let tmp = tempfile::tempdir().unwrap();
-    let board = Board::new(Some(tmp.path().to_str().unwrap().into())).unwrap();
+    let board = Board::new(
+        Some(tmp.path().to_str().unwrap().into()),
+        Default::default(),
+    )
+    .unwrap();
     let id = board.create_task("Fix login".into()).unwrap();
 
     assert_eq!(

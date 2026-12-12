@@ -127,6 +127,18 @@ private struct MainColumn: View {
           .textSelection(.enabled)
       }
 
+      if let recap = detail.recap {
+        heading(recap.heading)
+          .padding(.top, 22)
+        Text(recap.text)
+          .font(.system(size: 13.5))
+          .lineSpacing(4)
+          .foregroundStyle(Theme.inkBody)
+          .frame(maxWidth: 560, alignment: .leading)
+          .fixedSize(horizontal: false, vertical: true)
+          .textSelection(.enabled)
+      }
+
       heading(detail.sessions.isEmpty ? "Sessions" : "Sessions · \(detail.sessions.count)")
         .padding(.top, 28)
       if detail.sessions.isEmpty {

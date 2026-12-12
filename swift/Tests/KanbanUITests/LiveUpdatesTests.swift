@@ -217,6 +217,24 @@ func theOpenDetailFollowsTheBoardRevisionAndKeepsTheSelection() async throws {
 
 @MainActor
 @Test(.timeLimit(.minutes(1)))
+func refreshRereadsTheOpenDetailWhenOnlyAnAgentsFileChanged() async throws {
+  let fixture = try RecapFixture(recap: "Fixed the redirect.")
+  defer { try? FileManager.default.removeItem(at: fixture.root) }
+  let model = BoardModel(dataDirectory: fixture.data.path, loadNow: false)
+  await model.startLive()
+  try #require(await eventually { model.phase == .ready }, "the first live snapshot never arrived")
+  await model.open("KAN-1")
+  #expect(model.detail?.resume.recap?.text == "Fixed the redirect.")
+
+  try fixture.writeRecap("Tests pass now.")
+  await model.refresh()
+  #expect(model.detail?.resume.recap?.text == "Tests pass now.")
+
+  await model.stopLive()
+}
+
+@MainActor
+@Test(.timeLimit(.minutes(1)))
 func stoppedAndObsoleteSubscriptionsCannotChangeTheBoard() async throws {
   let (model, directory) = try await startLiveModel()
   defer { try? FileManager.default.removeItem(at: directory) }

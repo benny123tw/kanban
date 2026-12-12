@@ -6,13 +6,13 @@ mod observer;
 mod setup;
 mod snapshot;
 
-use std::{path::Path, sync::Arc};
+use std::{collections::HashMap, ffi::OsString, path::Path, sync::Arc};
 
-use kanban_core::{now_ms, Kanban, TaskCommand};
+use kanban_core::{now_ms, Kanban, RecapPolicy, TaskCommand};
 
 pub use detail::{
-    Intent, IntentSource, LatestNote, NextStep, NextStepSource, ResumeContext, TaskDetail,
-    TimelineEntry, TimelineEntryKind,
+    Intent, IntentSource, LatestNote, NextStep, NextStepSource, Recap, RecapSource, ResumeContext,
+    TaskDetail, TimelineEntry, TimelineEntryKind,
 };
 pub use error::BoardError;
 pub use health::{
@@ -44,8 +44,13 @@ pub struct Board {
 #[uniffi::export]
 impl Board {
     /// Open an absolute directory. An omitted or empty path uses the core default.
-    #[uniffi::constructor]
-    pub fn new(data_dir: Option<String>) -> Result<Arc<Self>, BoardError> {
+    /// `environment` is the app's: a task's detail then follows its `KANBAN_NO_TEXT` and
+    /// `CODEX_HOME` as `kan` does. Without it, the detail reads recaps with no Codex home.
+    #[uniffi::constructor(default(environment))]
+    pub fn new(
+        data_dir: Option<String>,
+        environment: HashMap<String, String>,
+    ) -> Result<Arc<Self>, BoardError> {
         let data_dir = data_dir.filter(|dir| !dir.is_empty());
         let explicit_directory = data_dir.is_some();
         let kanban = match data_dir {
@@ -56,7 +61,10 @@ impl Board {
             }
             Some(dir) => Kanban::open(dir),
             None => Kanban::open_default(),
-        };
+        }
+        .with_recaps(RecapPolicy::from_env(|name| {
+            environment.get(name).map(OsString::from)
+        }));
         Ok(Arc::new(Self {
             kanban,
             explicit_directory,
@@ -81,7 +89,7 @@ impl Board {
     /// Call off the UI thread.
     pub fn task_detail(&self, task_id: String) -> Result<TaskDetail, BoardError> {
         if let Some(current) = self.live.publication()? {
-            return current.task_detail(&task_id);
+            return current.task_detail(&task_id, self.kanban.recaps());
         }
         Ok(self.kanban.task_detail(&task_id, now_ms())?.into())
     }
@@ -108,7 +116,7 @@ impl Board {
                 current: current.revision,
             });
         }
-        current.task_detail(&task_id)
+        current.task_detail(&task_id, self.kanban.recaps())
     }
 
     /// Create an unassigned task for the user and return its ID. Call off the UI thread.

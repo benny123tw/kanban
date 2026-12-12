@@ -17,14 +17,15 @@ private func entry(
 
 private func detail(
   _ task: TaskView, now: UInt64 = friday, timeline: [TimelineEntry] = [], intent: String? = nil,
-  note: LatestNote? = nil, next: NextStep? = nil, branch: String? = nil, worktree: String? = nil
+  note: LatestNote? = nil, next: NextStep? = nil, branch: String? = nil, worktree: String? = nil,
+  recap: Recap? = nil
 ) -> TaskDetail {
   TaskDetail(
     nowMs: now, task: task,
     resume: ResumeContext(
       taskId: task.id, intent: intent.map { Intent(text: $0, source: .firstPrompt, sessionKey: nil, tsMs: 0) },
       latestNote: note, nextStep: next, branch: branch, worktree: worktree,
-      sessions: task.sessions),
+      sessions: task.sessions, recap: recap),
     timeline: timeline)
 }
 
@@ -74,8 +75,34 @@ private func detail(
   #expect(projection.branch == nil)
   #expect(projection.agents == nil)
   #expect(projection.latestNote == nil)
+  #expect(projection.recap == nil)
   #expect(projection.activity.map(\.action) == ["created the task"])
   #expect(projection.created == "09:00 by you")
+}
+
+@Test func recapNamesTheAgentItCameFromAndItsAge() {
+  func recap(_ source: RecapSource, _ key: String, ts: UInt64?) -> DetailProjection.RecapLine? {
+    DetailProjection(
+      detail: detail(
+        task("KAN-8", .idle),
+        recap: Recap(text: "Fixed the redirect; tests pass.", source: source, tsMs: ts, sessionKey: key)),
+      timeZone: utc
+    ).recap
+  }
+
+  #expect(
+    recap(.claudeRecap, "claude:7f3a", ts: friday - 7_200_000)
+      == .init(text: "Fixed the redirect; tests pass.", heading: "Recap · from Claude, 2h ago"))
+  #expect(recap(.claudeRecap, "claude:7f3a", ts: friday - 2_000)?.heading == "Recap · from Claude, just now")
+  #expect(recap(.claudeRecap, "claude:7f3a", ts: nil)?.heading == "Recap · from Claude")
+  let tenDaysAgo = friday - 10 * 86_400_000
+  #expect(
+    recap(.claudeRecap, "claude:7f3a", ts: tenDaysAgo)?.heading
+      == "Recap · from Claude, \(RelativeTime.short(tenDaysAgo, now: friday))")
+  #expect(
+    recap(.codexThreadTitle, "codex:019a", ts: friday - 3 * 86_400_000)?.heading
+      == "Recap · Codex thread title, 3d ago")
+  #expect(DetailProjection(task: task("KAN-8", .idle), now: friday).recap == nil)
 }
 
 @Test func latestNoteFallbackNamesItsSource() {
@@ -350,6 +377,32 @@ private func makeModel(_ reader: DetailReader) async throws -> (BoardModel, URL)
   #expect(model.detail == nil)
   #expect(model.detailError == "task KAN-99")
   #expect(model.detailPage(for: "KAN-99") == .failed("task KAN-99"))
+}
+
+@Test func taskDetailThroughRustCarriesTheClaudeRecap() throws {
+  let fixture = try RecapFixture(recap: "Fixed the redirect.")
+  defer { try? FileManager.default.removeItem(at: fixture.root) }
+
+  let detail = try Board(dataDir: fixture.data.path).taskDetail(taskId: "KAN-1")
+
+  #expect(
+    detail.resume.recap
+      == Recap(text: "Fixed the redirect.", source: .claudeRecap, tsMs: friday - 7_200_000, sessionKey: "claude:s1"))
+  #expect(DetailProjection(detail: detail).recap?.text == "Fixed the redirect.")
+}
+
+@MainActor
+@Test func theAppEnvironmentCanKeepRecapsOutOfTheDetail() async throws {
+  let fixture = try RecapFixture(recap: "Fixed the redirect.")
+  defer { try? FileManager.default.removeItem(at: fixture.root) }
+
+  for (environment, recap) in [([:], "Fixed the redirect."), (["KANBAN_NO_TEXT": "1"], nil)] as [([String: String], String?)] {
+    let model = BoardModel(dataDirectory: fixture.data.path, loadNow: false, environment: environment)
+    await model.refresh()
+    await model.open("KAN-1")
+    #expect(model.detail?.task.id == "KAN-1")
+    #expect(model.detail?.resume.recap?.text == recap, "\(environment)")
+  }
 }
 
 @Test func taskDetailThroughRustMatchesTheBoardAndCopiesTheRustResumeCommand() throws {
