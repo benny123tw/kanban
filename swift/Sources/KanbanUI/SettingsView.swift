@@ -6,11 +6,18 @@ public struct SettingsView: View {
   let settings: SettingsModel
   let setUpAgents: @MainActor () -> Void
   let setUpBusy: Bool
+  let updateStatus: UpdateStatus?
   @State private var onScreen = false
 
-  public init(settings: SettingsModel, setUpBusy: Bool, setUpAgents: @escaping @MainActor () -> Void) {
+  public init(
+    settings: SettingsModel,
+    setUpBusy: Bool,
+    updateStatus: UpdateStatus? = nil,
+    setUpAgents: @escaping @MainActor () -> Void
+  ) {
     self.settings = settings
     self.setUpBusy = setUpBusy
+    self.updateStatus = updateStatus
     self.setUpAgents = setUpAgents
   }
 
@@ -77,6 +84,9 @@ public struct SettingsView: View {
         if settings.offersReplace { replace }
         if !settings.offersReplace, !settings.replaceErrors.isEmpty { replaceErrors }
         details(report)
+      }
+      if settings.tools != nil || updateStatus != nil {
+        SettingsVersionRow(tools: settings.tools, updateStatus: updateStatus)
       }
     }
   }
@@ -148,11 +158,6 @@ public struct SettingsView: View {
     ForEach(report.tools, id: \.name) { tool in
       SettingsRow(label: tool.name) {
         Text(Self.toolLine(tool)).foregroundStyle(Self.toolIsHealthy(tool) ? Theme.inkBody : Theme.needsYou)
-      }
-    }
-    if let tools = settings.tools {
-      SettingsRow(label: "Version") {
-        Text(tools.line).foregroundStyle(tools.needsReplace ? Theme.needsYou : Theme.inkBody)
       }
     }
     SettingsRow(label: "PATH") {
@@ -286,6 +291,31 @@ private struct FindingRow: View {
     }
     .accessibilityElement(children: .combine)
     .accessibilityLabel("\(finding.level == .warning ? "Problem" : "Note"): \(finding.message)")
+  }
+}
+
+private struct SettingsVersionRow: View {
+  let tools: ToolsSummary?
+  let updateStatus: UpdateStatus?
+
+  var body: some View {
+    let availableVersion = updateStatus?.availableVersion
+    SettingsRow(label: "Version") {
+      VStack(alignment: .leading, spacing: 4) {
+        if let availableVersion {
+          Text("Kanban \(availableVersion) is available").foregroundStyle(Theme.ink)
+        }
+        if let tools {
+          Text(tools.line).foregroundStyle(tools.needsReplace ? Theme.needsYou : Theme.inkBody)
+        }
+      }
+    } trailing: {
+      if let updateStatus {
+        Button(availableVersion == nil ? "Check for Updates…" : "Install…", action: updateStatus.check)
+          .buttonStyle(KanbanButtonStyle(kind: .secondary))
+          .disabled(!updateStatus.canCheck)
+      }
+    }
   }
 }
 

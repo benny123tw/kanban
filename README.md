@@ -71,14 +71,14 @@ Inside: `events.jsonl` (written by the hook) and `tasks.jsonl` (written by the C
 
 ## Install
 
-Kanban 0.1 is for Apple silicon Macs on macOS 26. It is signed ad hoc, not notarized. Each release on the [Releases page](https://github.com/benny123tw/kanban/releases) has a DMG and its SHA-256. The commands below work in zsh and fish.
+Kanban runs on Apple silicon Macs with macOS 26. It is ad-hoc signed and requires the one-time Gatekeeper approval below if you download it in a browser. Use the DMG steps to install 0.2. Starting with 0.2, Kanban checks for updates daily and offers to install them in the app. Each release has a DMG and its SHA-256. [GitHub Releases](https://github.com/benny123tw/kanban/releases)
 
-1. Download the release into a new folder and check it. Replace `v0.1.0` with the tag you are installing. A release candidate such as `v0.1.0-rc.2` carries the same file names as `v0.1.0`, so keep each release in its own folder.
+1. Download the release into a new folder and check it. Replace `v0.2.0` with the tag you are installing. A release candidate carries the same file names as its stable release, so keep each release in its own folder. The commands work in zsh and fish.
 
    ```sh
-   mkdir ~/Downloads/kanban-v0.1.0
-   cd ~/Downloads/kanban-v0.1.0
-   gh release download v0.1.0 -R benny123tw/kanban -p 'Kanban-*.dmg*' && shasum -a 256 -c Kanban-*.dmg.sha256
+   mkdir ~/Downloads/kanban-v0.2.0
+   cd ~/Downloads/kanban-v0.2.0
+   gh release download v0.2.0 -R benny123tw/kanban -p 'Kanban-*.dmg*' && shasum -a 256 -c Kanban-*.dmg.sha256
    ```
 
    A browser download works too. Download both files into a new folder and run the same `shasum` line there.
@@ -118,12 +118,12 @@ cp target/release/kanban-hook target/release/kan ~/.kanban/bin/
    mkdir ~/kanban-backup-v0.1.0 && cp -Rp ~/.kanban/bin ~/kanban-backup-v0.1.0/bin && cp -Rp ~/Library/"Application Support"/kanban ~/kanban-backup-v0.1.0/data && echo backed up
    ```
 
-3. Install the new DMG as in [Install](#install), replacing the app in Applications, and open it. macOS can ask again whether Kanban may access files in your Documents folder, even if you allowed an earlier version. Allow it: Kanban reads the branch of sessions running in folders under Documents, and the board shows their branch again once you do.
+3. To upgrade from 0.1 to 0.2, install the new DMG as in [Install](#install) and replace the app in Applications. From 0.2 onward, reopen Kanban after the backup and choose **Kanban › Check for Updates…** or use **Check for Updates…** next to **Version** in Settings. Read the release notes and click **Install Update**. Kanban installs the update and relaunches. If macOS asks for Documents access again, allow it so Kanban can read the Git branch for sessions in that folder.
 4. When the tools in `~/.kanban/bin` differ from the new app's copies:
    - If both are still the pair Kanban last installed and the new app is newer (a higher version, or the same version with a higher build number), Kanban replaces them on its own. The Version row in **Settings › Health** then says they were updated automatically, and from which version.
    - Otherwise, such as for tools copied by hand, Health shows **Replace Tools**, which overwrites both with the app's copies.
    - If neither tool is installed, use **Install** in **Kanban › Set Up Agents…**.
-5. Read the release notes. A minor version (0.1 → 0.2) can change a hook definition, which Codex stops running until you trust it again in `/hooks`.
+5. If the release notes say a hook definition changed, trust the updated hook in Codex with `/hooks`.
 
 Replacing the tools leaves the agent configs and Codex's trust alone.
 
@@ -132,7 +132,7 @@ Replacing the tools leaves the agent configs and Codex's trust alone.
 Kanban never replaces tools with an older build on its own, so a rollback puts the tools back by hand. The commands below stop without changing anything if the backup is missing or an earlier rollback left a `.newer` folder; move that folder away first.
 
 1. Quit Kanban and stop agent sessions.
-2. Install the previous version's DMG over the app, but do not open it yet.
+2. Download and verify the previous version's DMG as in [Install](#install). Replace the app in Applications and leave it closed while you restore the backup.
 3. If the newer version's notes say it added a task operation, restore the data backup. Activity recorded after the backup is lost; the newer logs stay in `kanban.newer`.
 
    ```sh

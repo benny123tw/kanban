@@ -5,21 +5,39 @@ public struct PopoverView: View {
   @Bindable var model: BoardModel
   let presentBoard: @MainActor () -> Void
   let presentSettings: @MainActor () -> Void
+  let updateStatus: UpdateStatus?
   @State private var contentHeight: CGFloat = 0
 
   public init(
     model: BoardModel, presentBoard: @escaping @MainActor () -> Void,
-    presentSettings: @escaping @MainActor () -> Void
+    presentSettings: @escaping @MainActor () -> Void,
+    updateStatus: UpdateStatus? = nil
   ) {
     self.model = model
     self.presentBoard = presentBoard
     self.presentSettings = presentSettings
+    self.updateStatus = updateStatus
   }
 
   public var body: some View {
     VStack(spacing: 0) {
       header
       Hairline()
+      if let updateStatus, let availableVersion = updateStatus.availableVersion {
+        HStack(spacing: 10) {
+          Text("Kanban \(availableVersion) is available")
+            .font(Theme.Font.small)
+            .foregroundStyle(Theme.inkSecondary)
+            .lineLimit(1)
+          Spacer()
+          Button("Install…", action: updateStatus.check)
+            .buttonStyle(KanbanButtonStyle(kind: .secondary, height: 26))
+            .disabled(!updateStatus.canCheck)
+        }
+        .padding(.horizontal, 16)
+        .padding(.vertical, 8)
+        Hairline()
+      }
       body(for: model.phase)
       Hairline()
       footer
@@ -29,9 +47,10 @@ public struct PopoverView: View {
     .preferredColorScheme(.dark)
   }
 
-  /// Room for the menu bar, header, footer, and a margin below the popover.
-  private static var maxContentHeight: CGFloat {
-    max(200, (NSScreen.main?.visibleFrame.height ?? 800) - 160)
+  /// Room for the menu bar, header, footer, update reminder, and a margin below the popover.
+  private var maxContentHeight: CGFloat {
+    let reservedHeight: CGFloat = updateStatus?.availableVersion == nil ? 160 : 204
+    return max(200, (NSScreen.main?.visibleFrame.height ?? 800) - reservedHeight)
   }
 
   private var header: some View {
@@ -73,7 +92,7 @@ public struct PopoverView: View {
         .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { contentHeight = $0 }
       }
       .scrollBounceBehavior(.basedOnSize)
-      .frame(height: min(contentHeight, Self.maxContentHeight))
+      .frame(height: min(contentHeight, maxContentHeight))
       if let notice = model.unassignedNotice {
         UnassignedNotice(text: notice) { model.unassignedNotice = nil }
           .padding(.horizontal, 16)

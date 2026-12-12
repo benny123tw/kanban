@@ -32,12 +32,15 @@ chmod +x "$temp/bin/gh"
 failures=0
 # run NAME EXPECTED_STATUS TAGGED RELEASES BODY [BUILD_NUMBER] [DMG]
 run() {
-    local name=$1 expected=$2 status=0
+    local name=$1 expected=$2 status=0 prerelease=${TEST_PRERELEASE:-true} tag=v0.1.0
+    if [[ "$prerelease" == true ]]; then
+        tag+=-rc.1
+    fi
     : > "$temp/log"
     rm -f "$temp/notes"
     PATH="$temp/bin:$PATH" FAKE_LOG="$temp/log" FAKE_NOTES="$temp/notes" \
         FAKE_TAGGED=$3 FAKE_RELEASES=$4 FAKE_BODY=$5 \
-        GH_REPO=owner/repo TAG=v0.1.0-rc.1 GITHUB_SHA=abc123 PRERELEASE=true \
+        GH_REPO=owner/repo TAG=$tag GITHUB_SHA=abc123 PRERELEASE=$prerelease \
         BUILD_NUMBER=${6:-5001} DMG=${7:-Kanban-0.1.0.dmg} \
         bash "$script" "$temp/dist" "${FAKE_NOTES_IN:-$temp/generated.md}" > "$temp/out" 2>&1 || status=$?
     if [[ "$status" != "$expected" ]]; then
@@ -155,6 +158,25 @@ if run "malformed build number" 1 abc123 "" "" '1+$(id)'; then
 fi
 if run "malformed DMG name" 1 abc123 "" "" 5001 'x;id'; then
     expect "malformed DMG name" out 'malformed'
+fi
+
+mkdir "$dist"
+if TEST_PRERELEASE=false run "stable release without appcast" 1 abc123 "" ""; then
+    expect "stable release without appcast" out 'appcast is missing or empty'
+    refute "stable release without appcast" log .
+fi
+printf '<rss/>\n' > "$dist/appcast.xml"
+if TEST_PRERELEASE=false run "new stable release" 0 abc123 "" ""; then
+    expect "new stable release" log "^release create v0\\.1\\.0 $assets $dist/appcast\\.xml --draft --verify-tag "
+    refute "new stable release" log --prerelease
+    expect "new stable release" log '^release edit v0\.1\.0 --draft=false$'
+fi
+if TEST_PRERELEASE=false FAKE_ASSETS='Kanban-0.1.0.dmg\nKanban-0.1.0.dmg.sha256\nappcast.xml' \
+        run "stable draft with appcast" 0 abc123 'draft\t1' "$(draft 4001)"; then
+    expect "stable draft with appcast" log "^release upload v0\\.1\\.0 $assets $dist/appcast\\.xml --clobber$"
+fi
+if run "prerelease ignores appcast" 0 abc123 "" ""; then
+    refute "prerelease ignores appcast" log 'appcast\.xml'
 fi
 
 if ((failures > 0)); then
