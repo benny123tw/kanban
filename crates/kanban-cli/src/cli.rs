@@ -26,7 +26,7 @@ pub(crate) struct Cli {
     )]
     pub session: Option<String>,
 
-    /// Target a task directly for show, note, block, unblock, done, or reopen. Required for intent and next.
+    /// Target a task directly. Required for intent and next.
     #[arg(long, global = true, value_name = "TASK", overrides_with = "task")]
     pub task: Option<String>,
 
@@ -47,6 +47,9 @@ pub(crate) enum Command {
         /// Include completed tasks and unassigned session details
         #[arg(short, long)]
         all: bool,
+        /// List only archived tasks
+        #[arg(long)]
+        archived: bool,
     },
     /// Show task details and activity
     Show {
@@ -93,6 +96,19 @@ pub(crate) enum Command {
     Done,
     /// Reopen a task
     Reopen {
+        #[arg(value_name = "TASK")]
+        task_id: Option<String>,
+    },
+    /// Archive a finished task, or archive every finished task
+    Archive {
+        #[arg(value_name = "TASK", conflicts_with = "all_done")]
+        task_id: Option<String>,
+        /// Archive all done tasks that are still on the board
+        #[arg(long, conflicts_with = "task")]
+        all_done: bool,
+    },
+    /// Return an archived task to Done
+    Unarchive {
         #[arg(value_name = "TASK")]
         task_id: Option<String>,
     },

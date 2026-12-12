@@ -75,7 +75,10 @@ impl Ctx {
 }
 
 fn run(cli: Cli) -> Result<ExitCode, BoardError> {
-    let command = cli.command.unwrap_or(Command::List { all: false });
+    let command = cli.command.unwrap_or(Command::List {
+        all: false,
+        archived: false,
+    });
     match command {
         Command::Hooks { command } => return cmd_hooks(command, cli.json),
         Command::Doctor { app } => return cmd_doctor(app, cli.json),
@@ -97,7 +100,7 @@ fn run(cli: Cli) -> Result<ExitCode, BoardError> {
             print!("{}", Cli::command().render_version());
             Ok(())
         }
-        Command::List { all } => cmd_list(&ctx, cli.all || all),
+        Command::List { all, archived } => cmd_list(&ctx, cli.all || all, archived),
         Command::Show { task_id } => cmd_show(&ctx, ctx.task_id(task_id.as_deref())?),
         Command::New { title, here } => cmd_new(&ctx, &required_text(&title, "task title")?, here),
         Command::Claim { task_id, new } => {
@@ -117,7 +120,16 @@ fn run(cli: Cli) -> Result<ExitCode, BoardError> {
         ),
         Command::Unblock => cmd_task_op(&ctx, TaskCommand::Unblock),
         Command::Done => cmd_task_op(&ctx, TaskCommand::Done),
-        Command::Reopen { task_id } => cmd_reopen(&ctx, ctx.task_id(task_id.as_deref())?),
+        Command::Reopen { task_id } => {
+            cmd_user_task_op(&ctx, TaskCommand::Reopen, task_id.as_deref())
+        }
+        Command::Archive { all_done: true, .. } => cmd_archive_all_done(&ctx),
+        Command::Archive { task_id, .. } => {
+            cmd_user_task_op(&ctx, TaskCommand::Archive, task_id.as_deref())
+        }
+        Command::Unarchive { task_id } => {
+            cmd_user_task_op(&ctx, TaskCommand::Unarchive, task_id.as_deref())
+        }
         Command::Intent { text, clear } => {
             let text = edit_text(&text, clear, "intent text")?;
             cmd_edit(&ctx, "intent", TaskCommand::Intent(&text), text.is_empty())
@@ -498,38 +510,43 @@ fn session_line(now: u64, s: &SessionView) -> String {
     line
 }
 
-fn cmd_list(ctx: &Ctx, all: bool) -> Result<(), BoardError> {
+fn task_status_label(task: &TaskView) -> &'static str {
+    if task.archived_ms.is_some() {
+        "Archived"
+    } else {
+        rollup_label(task.rollup)
+    }
+}
+
+fn cmd_list(ctx: &Ctx, all: bool, archived: bool) -> Result<(), BoardError> {
     let snap = ctx.snapshot()?;
+    let task_list = if archived {
+        &snap.archived_tasks
+    } else {
+        &snap.tasks
+    };
     if ctx.json {
-        let tasks: Vec<&TaskView> = snap
-            .tasks
+        let tasks: Vec<&TaskView> = task_list
             .iter()
-            .filter(|t| all || t.status != TaskStatus::Done)
+            .filter(|t| archived || all || t.status != TaskStatus::Done)
             .collect();
         let v = json!({
             "ok": true,
             "now_ms": snap.now_ms,
             "tasks": tasks,
-            "unassigned": snap.unassigned,
-            "notifications": snap.notifications(),
+            "unassigned": if archived { &[][..] } else { &snap.unassigned },
+            "notifications": if archived { Vec::new() } else { snap.notifications() },
             "bad_event_lines": snap.bad_event_lines,
             "bad_task_lines": snap.bad_task_lines,
         });
         println!("{}", serde_json::to_string_pretty(&v).unwrap_or_default());
         return Ok(());
     }
-    let (done, open): (Vec<_>, Vec<_>) = snap
-        .tasks
-        .iter()
-        .partition(|t| t.status == TaskStatus::Done);
-    if open.is_empty() {
-        println!("(no open tasks; create one with kan new \"title\")");
-    }
     let print_task = |t: &TaskView| {
         println!(
             "{:<7} {:<12} {}  · {}",
             t.id,
-            rollup_label(t.rollup),
+            task_status_label(t),
             t.title,
             ago(snap.now_ms, t.updated_ms)
         );
@@ -540,17 +557,31 @@ fn cmd_list(ctx: &Ctx, all: bool) -> Result<(), BoardError> {
             println!("        └ {}", session_line(snap.now_ms, s));
         }
     };
-    for t in &open {
-        print_task(t);
-    }
-    if all {
-        for t in &done {
+    if archived {
+        if task_list.is_empty() {
+            println!("(no archived tasks)");
+        }
+        for t in task_list {
             print_task(t);
         }
-    } else if !done.is_empty() {
-        println!("done: {} task(s) (--all to show)", done.len());
+    } else {
+        let (done, open): (Vec<_>, Vec<_>) =
+            task_list.iter().partition(|t| t.status == TaskStatus::Done);
+        if open.is_empty() {
+            println!("(no open tasks; create one with kan new \"title\")");
+        }
+        for t in open {
+            print_task(t);
+        }
+        if all {
+            for t in done {
+                print_task(t);
+            }
+        } else if !done.is_empty() {
+            println!("done: {} task(s) (--all to show)", done.len());
+        }
     }
-    if !snap.unassigned.is_empty() {
+    if !archived && !snap.unassigned.is_empty() {
         if all {
             println!("unassigned ({}, no notifications):", snap.unassigned.len());
             for s in &snap.unassigned {
@@ -587,7 +618,7 @@ fn cmd_show(ctx: &Ctx, id: &str) -> Result<(), BoardError> {
         println!("{}", serde_json::to_string_pretty(&v).unwrap_or_default());
         return Ok(());
     }
-    println!("{}  {}  [{}]", t.id, t.title, rollup_label(t.rollup));
+    println!("{}  {}  [{}]", t.id, t.title, task_status_label(t));
     let now = detail.now_ms;
     let resume = &detail.resume;
     if let Some(next) = &resume.next_step {
@@ -762,7 +793,19 @@ fn cmd_task_op(ctx: &Ctx, command: TaskCommand<'_>) -> Result<(), BoardError> {
     let id = ctx
         .board
         .task_op(command, &task_id, session_key.as_deref(), by, ctx.now)?;
-    let verb = match command {
+    if ctx.json {
+        println!(
+            "{}",
+            json!({"ok": true, "task": id, "op": command.kind(), "session": session_key})
+        );
+    } else {
+        println!("{id} {}", task_op_verb(command));
+    }
+    Ok(())
+}
+
+fn task_op_verb(command: TaskCommand<'_>) -> &'static str {
+    match command {
         TaskCommand::Note(_) => "noted",
         TaskCommand::Block(_) => "marked blocked",
         TaskCommand::Unblock => "unblocked",
@@ -772,16 +815,7 @@ fn cmd_task_op(ctx: &Ctx, command: TaskCommand<'_>) -> Result<(), BoardError> {
         TaskCommand::Unarchive => "unarchived",
         TaskCommand::Intent(_) => "intent edited",
         TaskCommand::NextStep(_) => "next step edited",
-    };
-    if ctx.json {
-        println!(
-            "{}",
-            json!({"ok": true, "task": id, "op": command.kind(), "session": session_key})
-        );
-    } else {
-        println!("{id} {verb}");
     }
-    Ok(())
 }
 
 /// Intent and next step are yours to edit (M3 D2), so an agent shell is refused and the op names no session.
@@ -816,14 +850,29 @@ fn cmd_edit(
     Ok(())
 }
 
-fn cmd_reopen(ctx: &Ctx, task_id: &str) -> Result<(), BoardError> {
+fn cmd_user_task_op(
+    ctx: &Ctx,
+    command: TaskCommand<'_>,
+    task_id: Option<&str>,
+) -> Result<(), BoardError> {
     let id = ctx
         .board
-        .task_op(TaskCommand::Reopen, task_id, None, "user", ctx.now)?;
+        .task_op(command, ctx.task_id(task_id)?, None, "user", ctx.now)?;
     if ctx.json {
         println!("{}", json!({"ok": true, "task": id}));
     } else {
-        println!("{id} reopened");
+        println!("{id} {}", task_op_verb(command));
+    }
+    Ok(())
+}
+
+fn cmd_archive_all_done(ctx: &Ctx) -> Result<(), BoardError> {
+    let count = ctx.board.archive_all_done(ctx.now, None)?;
+    if ctx.json {
+        println!("{}", json!({"ok": true, "archived": count}));
+    } else {
+        let unit = if count == 1 { "task" } else { "tasks" };
+        println!("Archived {count} done {unit}.");
     }
     Ok(())
 }
