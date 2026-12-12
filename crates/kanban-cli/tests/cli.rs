@@ -533,11 +533,12 @@ fn show_renders_resume_context_and_timeline_and_adds_them_to_json() {
 
     let actual: Value = serde_json::from_str(&show("kan-1", &["--json"])).unwrap();
     let board = Kanban::open(dir.path());
+    let now = now();
     let snap = board
-        .snapshot_with(100, &kanban_core::NoGit, &|_| false)
+        .snapshot_with(now, &kanban_core::NoGit, &|_| false)
         .unwrap();
     let detail = board
-        .task_detail_with("KAN-1", 100, &kanban_core::NoGit, &|_| false)
+        .task_detail_with("KAN-1", now, &kanban_core::NoGit, &|_| false)
         .unwrap();
     assert_eq!(
         actual,
