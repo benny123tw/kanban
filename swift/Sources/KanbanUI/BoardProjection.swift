@@ -422,6 +422,15 @@ public enum RelativeTime {
     }
   }
 
+  /// For labels such as “edited 3m ago”. Past a week it is the date alone.
+  public static func ago(_ ms: UInt64, now: UInt64) -> String {
+    switch age(ms, now: now) {
+    case ..<10: return "just now"
+    case ..<(7 * 86_400): return "\(short(ms, now: now)) ago"
+    default: return shortDate(ms)
+    }
+  }
+
   public static func spoken(_ ms: UInt64, now: UInt64) -> String {
     let seconds = age(ms, now: now)
     func unit(_ value: UInt64, _ name: String) -> String {

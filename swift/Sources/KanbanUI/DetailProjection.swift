@@ -112,17 +112,17 @@ public struct DetailProjection: Sendable {
     blockedReason = task.blockedReason
 
     nextStep = resume.nextStep.map { step in
-      let age = RelativeTime.short(step.tsMs, now: now)
+      let age = RelativeTime.ago(step.tsMs, now: now)
       let source =
         switch step.source {
         case .sessionTurn:
-          "from \(step.agent.map { AgentBadge(agent: $0).name } ?? "the agent")’s last turn, \(age) ago"
+          "from \(step.agent.map { AgentBadge(agent: $0).name } ?? "the agent")’s last turn, \(age)"
         case .latestNote:
-          "from the latest note, \(age) ago"
+          "from the latest note, \(age)"
         case .edited:
-          "edited \(age) ago"
+          "edited \(age)"
         }
-      return NextStepLine(text: step.text, source: source.replacingOccurrences(of: "now ago", with: "just now"))
+      return NextStepLine(text: step.text, source: source)
     }
     nextStepEdited = resume.nextStep?.source == .edited
     intent = resume.intent.flatMap { $0.text.trimmingCharacters(in: .whitespacesAndNewlines).nilIfEmpty }
@@ -262,7 +262,7 @@ public struct DetailProjection: Sendable {
   }
 
   static func ago(_ prefix: String, _ ms: UInt64, now: UInt64) -> String {
-    "\(prefix) \(RelativeTime.short(ms, now: now)) ago".replacingOccurrences(of: "now ago", with: "just now")
+    "\(prefix) \(RelativeTime.ago(ms, now: now))"
   }
 
   static func agentName(fromKey key: String) -> String? {

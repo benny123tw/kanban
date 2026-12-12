@@ -160,6 +160,10 @@ import Testing
   #expect(RelativeTime.short(now + 5_000, now: now) == "now")
   #expect(RelativeTime.spoken(ago(12), now: now) == "12 seconds ago")
   #expect(RelativeTime.spoken(ago(60), now: now) == "1 minute ago")
+  #expect(RelativeTime.ago(ago(3), now: now) == "just now")
+  #expect(RelativeTime.ago(ago(180), now: now) == "3m ago")
+  #expect(RelativeTime.ago(ago(8 * 86_400), now: now) == RelativeTime.short(ago(8 * 86_400), now: now))
+  #expect(!RelativeTime.ago(ago(8 * 86_400), now: now).hasSuffix("ago"))
 }
 
 @Test func cardAccessibilityLabelReadsLikeTheSpec() {

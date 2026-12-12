@@ -95,6 +95,10 @@ private func detail(
       == .init(text: "Fixed the redirect; tests pass.", heading: "Recap · from Claude, 2h ago"))
   #expect(recap(.claudeRecap, "claude:7f3a", ts: friday - 2_000)?.heading == "Recap · from Claude, just now")
   #expect(recap(.claudeRecap, "claude:7f3a", ts: nil)?.heading == "Recap · from Claude")
+  let tenDaysAgo = friday - 10 * 86_400_000
+  #expect(
+    recap(.claudeRecap, "claude:7f3a", ts: tenDaysAgo)?.heading
+      == "Recap · from Claude, \(RelativeTime.short(tenDaysAgo, now: friday))")
   #expect(
     recap(.codexThreadTitle, "codex:019a", ts: friday - 3 * 86_400_000)?.heading
       == "Recap · Codex thread title, 3d ago")
