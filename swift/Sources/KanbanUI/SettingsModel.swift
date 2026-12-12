@@ -21,7 +21,9 @@ public final class SettingsModel {
 
   private let service: any SetupService
   private var generation = 0
-  private var notificationChanges = 0
+  // System Settings can change between two reads, so the read that started last decides what is shown.
+  private var notificationReadsStarted = 0
+  private var notificationsShownFrom = 0
 
   public init(service: any SetupService, dataDirectory: String) {
     self.service = service
@@ -43,7 +45,7 @@ public final class SettingsModel {
   public func refresh() async {
     generation += 1
     let current = generation
-    let notificationsBefore = notificationChanges
+    let notificationRead = startNotificationRead()
     checking = true
     async let health = service.healthReport(dataDirectory: dataDirectory)
     async let notifications = service.notificationAuthorization()
@@ -55,18 +57,14 @@ public final class SettingsModel {
     case .report(let report): self.health = .ready(report)
     case .failed(let message): self.health = .failed(message)
     }
-    // A permission answered or reread while this read was in flight is newer than what it sampled.
-    if notificationsBefore == notificationChanges { self.notifications = authorization }
+    show(authorization, from: notificationRead)
     checking = false
   }
 
   /// Reads only the notification setting, which System Settings changes without telling Kanban.
   public func rereadNotifications() async {
-    let notificationsBefore = notificationChanges
-    let authorization = await service.notificationAuthorization()
-    guard notificationsBefore == notificationChanges else { return }
-    notificationChanges += 1
-    notifications = authorization
+    let read = startNotificationRead()
+    show(await service.notificationAuthorization(), from: read)
   }
 
   public func replaceTools() async {
@@ -85,8 +83,7 @@ public final class SettingsModel {
     guard notifications == .notDetermined, !requestingNotifications else { return }
     requestingNotifications = true
     let answer = await service.requestNotifications()
-    notificationChanges += 1
-    notifications = answer
+    show(answer, from: startNotificationRead())
     requestingNotifications = false
   }
 
@@ -96,6 +93,17 @@ public final class SettingsModel {
 
   public func revealDataDirectory() {
     service.reveal(dataDirectory)
+  }
+
+  private func startNotificationRead() -> Int {
+    notificationReadsStarted += 1
+    return notificationReadsStarted
+  }
+
+  private func show(_ authorization: NotificationAuthorization, from read: Int) {
+    guard read > notificationsShownFrom else { return }
+    notificationsShownFrom = read
+    notifications = authorization
   }
 
   private func findings(_ level: HealthLevel) -> [HealthFinding] {

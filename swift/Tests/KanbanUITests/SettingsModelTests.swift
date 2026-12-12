@@ -182,6 +182,26 @@ struct SettingsModelTests {
     #expect(!settings.checking)
   }
 
+  @Test func anOlderRereadDoesNotUndoANewerRefresh() async {
+    let service = FakeSetupService()
+    service.health = .report(report())
+    service.authorization = .off
+    let settings = SettingsModel(service: service, dataDirectory: "/fixture/data")
+    await settings.refresh()
+
+    service.pauseNotificationRead = true
+    let reread = Task { await settings.rereadNotifications() }
+    await service.waitForNotificationRead()
+    service.pauseNotificationRead = false
+    service.authorization = .on
+    await settings.refresh()
+    #expect(settings.notifications == .on)
+    service.resumeNotificationRead()
+    await reread.value
+
+    #expect(settings.notifications == .on)
+  }
+
   @Test func aPermissionAnsweredDuringARefreshIsNotOverwritten() async {
     let service = FakeSetupService()
     service.health = .report(report())
