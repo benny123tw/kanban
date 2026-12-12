@@ -22,6 +22,8 @@ pub enum TaskOpKind {
     Unblock,
     Done,
     Reopen,
+    Archive,
+    Unarchive,
     /// Replaces the derived intent; no text restores it
     Intent,
     /// Replaces the derived next step until a later `NEXT:` line; no text restores it
@@ -114,6 +116,7 @@ pub struct Task {
     pub created_by: String,
     pub blocked_reason: Option<String>,
     pub done_ms: Option<u64>,
+    pub archived_ms: Option<u64>,
     pub bindings: Vec<Binding>,
     pub activity: Vec<TaskNote>,
     pub intent_edit: Option<TaskEdit>,
@@ -149,6 +152,12 @@ impl TaskLedger {
             .max()
             .unwrap_or(0);
         format!("{TASK_ID_PREFIX}{}", max + 1)
+    }
+}
+
+impl Task {
+    pub(crate) fn can_archive(&self) -> bool {
+        self.status == TaskStatus::Done && self.archived_ms.is_none()
     }
 }
 
@@ -190,6 +199,7 @@ pub fn fold_tasks(ops: &[TaskOp]) -> TaskLedger {
                 created_by: op.by.clone().unwrap_or_else(|| "user".into()),
                 blocked_reason: None,
                 done_ms: None,
+                archived_ms: None,
                 bindings: Vec::new(),
                 activity: Vec::new(),
                 intent_edit: None,
@@ -216,6 +226,9 @@ pub fn fold_tasks(ops: &[TaskOp]) -> TaskLedger {
             continue;
         };
         let task = &mut ledger.tasks[i];
+        if op.op == TaskOpKind::Archive && !task.can_archive() {
+            continue;
+        }
         task.updated_ms = task.updated_ms.max(op.ts_ms);
         match op.op {
             TaskOpKind::Claim => {
@@ -251,7 +264,10 @@ pub fn fold_tasks(ops: &[TaskOp]) -> TaskLedger {
             TaskOpKind::Reopen => {
                 task.status = TaskStatus::Open;
                 task.done_ms = None;
+                task.archived_ms = None;
             }
+            TaskOpKind::Archive => task.archived_ms = Some(op.ts_ms),
+            TaskOpKind::Unarchive => task.archived_ms = None,
             TaskOpKind::Intent => task.intent_edit = task_edit(op),
             TaskOpKind::NextStep => task.next_step_edit = task_edit(op),
             TaskOpKind::Create | TaskOpKind::Release => unreachable!(),

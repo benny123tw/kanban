@@ -11,6 +11,8 @@ pub struct BoardSnapshot {
     pub bad_task_lines: u64,
     #[uniffi(default)]
     pub notification_ids: Vec<String>,
+    #[uniffi(default)]
+    pub archived_tasks: Vec<TaskView>,
 }
 
 impl From<core::BoardSnapshot> for BoardSnapshot {
@@ -19,6 +21,7 @@ impl From<core::BoardSnapshot> for BoardSnapshot {
         let core::BoardSnapshot {
             now_ms,
             tasks,
+            archived_tasks,
             unassigned,
             bad_event_lines,
             bad_task_lines,
@@ -26,6 +29,7 @@ impl From<core::BoardSnapshot> for BoardSnapshot {
         Self {
             now_ms,
             tasks: tasks.into_iter().map(TaskView::from).collect(),
+            archived_tasks: archived_tasks.into_iter().map(TaskView::from).collect(),
             unassigned: unassigned.into_iter().map(SessionView::from).collect(),
             bad_event_lines,
             bad_task_lines,
@@ -51,6 +55,8 @@ pub struct TaskView {
     pub intent: Option<Intent>,
     #[uniffi(default)]
     pub next_step: Option<NextStep>,
+    #[uniffi(default)]
+    pub archived_ms: Option<u64>,
 }
 
 impl From<core::TaskView> for TaskView {
@@ -64,6 +70,7 @@ impl From<core::TaskView> for TaskView {
             created_ms,
             updated_ms,
             done_ms,
+            archived_ms,
             bindings,
             activity,
             sessions,
@@ -79,6 +86,7 @@ impl From<core::TaskView> for TaskView {
             created_ms,
             updated_ms,
             done_ms,
+            archived_ms,
             bindings: bindings.into_iter().map(TaskBinding::from).collect(),
             activity: activity.into_iter().map(TaskNote::from).collect(),
             sessions: sessions.into_iter().map(SessionView::from).collect(),
@@ -308,6 +316,8 @@ pub enum TaskOpKind {
     Unblock,
     Done,
     Reopen,
+    Archive,
+    Unarchive,
     Intent,
     NextStep,
 }
@@ -323,6 +333,8 @@ impl From<task::TaskOpKind> for TaskOpKind {
             task::TaskOpKind::Unblock => Self::Unblock,
             task::TaskOpKind::Done => Self::Done,
             task::TaskOpKind::Reopen => Self::Reopen,
+            task::TaskOpKind::Archive => Self::Archive,
+            task::TaskOpKind::Unarchive => Self::Unarchive,
             task::TaskOpKind::Intent => Self::Intent,
             task::TaskOpKind::NextStep => Self::NextStep,
         }

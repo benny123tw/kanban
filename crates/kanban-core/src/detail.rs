@@ -21,6 +21,8 @@ pub enum TimelineEntryKind {
     Unblocked,
     Done,
     Reopened,
+    Archived,
+    Unarchived,
     /// `intent` op; `text` is None when the edit was cleared
     IntentEdited,
     /// `next_step` op; `text` is None when the edit was cleared
@@ -311,6 +313,8 @@ pub fn task_timeline(
             TaskOpKind::Unblock => TimelineEntryKind::Unblocked,
             TaskOpKind::Done => TimelineEntryKind::Done,
             TaskOpKind::Reopen => TimelineEntryKind::Reopened,
+            TaskOpKind::Archive => TimelineEntryKind::Archived,
+            TaskOpKind::Unarchive => TimelineEntryKind::Unarchived,
             TaskOpKind::Intent => TimelineEntryKind::IntentEdited,
             TaskOpKind::NextStep => TimelineEntryKind::NextStepEdited,
         };

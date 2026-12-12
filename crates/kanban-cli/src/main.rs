@@ -644,6 +644,8 @@ fn cmd_show(ctx: &Ctx, id: &str) -> Result<(), BoardError> {
             TimelineEntryKind::Unblocked => "unblocked",
             TimelineEntryKind::Done => "done",
             TimelineEntryKind::Reopened => "reopened",
+            TimelineEntryKind::Archived => "archived",
+            TimelineEntryKind::Unarchived => "unarchived",
             TimelineEntryKind::IntentEdited if entry.text.is_some() => "intent set",
             TimelineEntryKind::IntentEdited => "intent cleared",
             TimelineEntryKind::NextStepEdited if entry.text.is_some() => "next step set",
@@ -766,6 +768,8 @@ fn cmd_task_op(ctx: &Ctx, command: TaskCommand<'_>) -> Result<(), BoardError> {
         TaskCommand::Unblock => "unblocked",
         TaskCommand::Done => "marked done",
         TaskCommand::Reopen => "reopened",
+        TaskCommand::Archive => "archived",
+        TaskCommand::Unarchive => "unarchived",
         TaskCommand::Intent(_) => "intent edited",
         TaskCommand::NextStep(_) => "next step edited",
     };

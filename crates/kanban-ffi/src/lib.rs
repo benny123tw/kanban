@@ -137,6 +137,20 @@ impl Board {
         self.user_op(TaskCommand::Reopen, &task_id)
     }
 
+    pub fn archive(&self, task_id: String) -> Result<String, BoardError> {
+        self.user_op(TaskCommand::Archive, &task_id)
+    }
+
+    pub fn unarchive(&self, task_id: String) -> Result<String, BoardError> {
+        self.user_op(TaskCommand::Unarchive, &task_id)
+    }
+
+    pub fn archive_all_done(&self, expected_count: u64) -> Result<u64, BoardError> {
+        Ok(self
+            .kanban
+            .archive_all_done(now_ms(), Some(expected_count))?)
+    }
+
     /// Create and claim a task for a session that is still unassigned. Call off the UI thread.
     pub fn create_task_from_session(
         &self,

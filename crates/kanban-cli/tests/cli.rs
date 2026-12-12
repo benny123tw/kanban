@@ -462,6 +462,7 @@ fn list_json_matches_the_core_board_projection() {
         .snapshot(actual["now_ms"].as_u64().unwrap())
         .unwrap();
     let mut expected = serde_json::to_value(&snapshot).unwrap();
+    expected.as_object_mut().unwrap().remove("archived_tasks");
     expected["ok"] = json!(true);
     expected["notifications"] = json!(snapshot.notifications());
     assert_eq!(actual, expected);
