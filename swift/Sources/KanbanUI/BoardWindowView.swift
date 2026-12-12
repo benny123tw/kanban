@@ -86,21 +86,23 @@ public struct BoardWindowView: View {
     }
   }
 
-  /// The current page, and while a swipe runs, the page it reveals. Going back slides the current
-  /// page off to the right over the previous one; going forward slides the next page in over it.
+  /// The current page, and while a swipe runs, the page it reveals. The lower page stays still
+  /// under a shade: going back slides the current page off to the right, and going forward slides
+  /// the next page in from the right over it.
   private var pages: some View {
     let amount = swipe ?? 0
     let revealed = amount > 0 ? swipeStart?.back : amount < 0 ? swipeStart?.forward : nil
     let progress = min(abs(amount), 1)
-    let parallax = Theme.Motion.swipeParallax * pageWidth
-    let currentOffset = amount < 0 && revealed != nil ? -parallax * progress : amount * pageWidth
-    let revealedOffset = amount > 0 ? -parallax * (1 - progress) : pageWidth * (1 - progress)
+    let currentOffset = amount < 0 && revealed != nil ? 0 : amount * pageWidth
+    let revealedOffset = amount > 0 ? 0 : pageWidth * (1 - progress)
     return ZStack(alignment: .topLeading) {
       if let revealed {
         PageView(model: model, page: revealed.page, revealing: revealed)
           .equatable()
           .overlay { if amount > 0 { Theme.swipeShade.opacity(1 - progress) } }
-          .overlay(alignment: .leading) { if amount < 0 { SwipeEdgeShadow() } }
+          .overlay(alignment: .leading) {
+            if amount < 0 { SwipeEdgeShadow(edge: revealedOffset, pageWidth: pageWidth) }
+          }
           .offset(x: revealedOffset)
           .allowsHitTesting(false)
           .accessibilityHidden(true)
@@ -110,7 +112,9 @@ public struct BoardWindowView: View {
         .equatable()
         .id(model.page)
         .overlay { if amount < 0, revealed != nil { Theme.swipeShade.opacity(progress) } }
-        .overlay(alignment: .leading) { if amount > 0 { SwipeEdgeShadow() } }
+        .overlay(alignment: .leading) {
+          if amount > 0 { SwipeEdgeShadow(edge: currentOffset, pageWidth: pageWidth) }
+        }
         .offset(x: currentOffset)
         .allowsHitTesting(swipe == nil)
         .zIndex(1)
@@ -224,12 +228,18 @@ private struct PageView: View, @MainActor Equatable {
 }
 
 /// A gradient just outside the leading edge of the page a swipe moves, cheaper than a shadow of
-/// the whole page.
+/// the whole page. It sits outside the page, so it fades over its own width as that edge nears the
+/// right side, or it would stay on screen after the page has left and vanish at once.
 private struct SwipeEdgeShadow: View {
+  let edge: CGFloat
+  let pageWidth: CGFloat
+
   var body: some View {
+    let width = Theme.Metric.swipeShadowWidth
     LinearGradient(colors: [.clear, Theme.swipeShadow], startPoint: .leading, endPoint: .trailing)
-      .frame(width: Theme.Metric.swipeShadowWidth)
-      .offset(x: -Theme.Metric.swipeShadowWidth)
+      .frame(width: width)
+      .offset(x: -width)
+      .opacity(min(max((pageWidth - edge) / width, 0), 1))
       .allowsHitTesting(false)
   }
 }
