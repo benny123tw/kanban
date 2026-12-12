@@ -761,3 +761,44 @@ struct UnassignedNotice: View {
     .accessibilityElement(children: .combine)
   }
 }
+
+/// Reports whether its window is on screen. SwiftUI keeps a closed window's views alive, so a `.task` in one
+/// would keep running after the window closes.
+struct WindowVisibilityReader: NSViewRepresentable {
+  let onChange: @MainActor (Bool) -> Void
+
+  func makeNSView(context: Context) -> ReportingView {
+    let view = ReportingView()
+    view.onChange = onChange
+    return view
+  }
+
+  func updateNSView(_ view: ReportingView, context: Context) {
+    view.onChange = onChange
+  }
+
+  final class ReportingView: NSView {
+    var onChange: (@MainActor (Bool) -> Void)?
+    private var visibilityObserver: NSObjectProtocol?
+
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
+
+    override func viewDidMoveToWindow() {
+      super.viewDidMoveToWindow()
+      if let visibilityObserver { NotificationCenter.default.removeObserver(visibilityObserver) }
+      visibilityObserver = window.map { window in
+        NotificationCenter.default.addObserver(
+          forName: NSWindow.didChangeOcclusionStateNotification, object: window, queue: .main
+        ) { [weak self] _ in
+          MainActor.assumeIsolated { self?.report() }
+        }
+      }
+      // SwiftUI moves the view into its window during an update, when state must not change.
+      DispatchQueue.main.async { [weak self] in self?.report() }
+    }
+
+    private func report() {
+      onChange?(window?.occlusionState.contains(.visible) == true)
+    }
+  }
+}

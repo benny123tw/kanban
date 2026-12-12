@@ -6,6 +6,7 @@ public struct SettingsView: View {
   let settings: SettingsModel
   let setUpAgents: @MainActor () -> Void
   let setUpBusy: Bool
+  @State private var onScreen = false
 
   public init(settings: SettingsModel, setUpBusy: Bool, setUpAgents: @escaping @MainActor () -> Void) {
     self.settings = settings
@@ -32,6 +33,14 @@ public struct SettingsView: View {
     .foregroundStyle(Theme.ink)
     .preferredColorScheme(.dark)
     .task { await settings.refresh() }
+    .background(WindowVisibilityReader { onScreen = $0 })
+    .task(id: onScreen) {
+      guard onScreen else { return }
+      while !Task.isCancelled {
+        await settings.rereadNotifications()
+        try? await Task.sleep(for: .seconds(2))
+      }
+    }
     .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
       Task { await settings.refresh() }
     }

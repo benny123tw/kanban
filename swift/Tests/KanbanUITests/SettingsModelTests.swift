@@ -143,6 +143,65 @@ struct SettingsModelTests {
     #expect(SettingsView.logLine(health.logFiles) == "events.jsonl 2 KB · events.1.jsonl none")
   }
 
+  @Test func rereadingNotificationsFollowsSystemSettingsWithoutACheck() async {
+    let service = FakeSetupService()
+    service.health = .report(report())
+    service.authorization = .off
+    let settings = SettingsModel(service: service, dataDirectory: "/fixture/data")
+    await settings.refresh()
+    #expect(settings.notifications == .off)
+    let healthReads = service.healthReads.count
+
+    service.authorization = .on
+    await settings.rereadNotifications()
+
+    #expect(settings.notifications == .on)
+    #expect(service.healthReads.count == healthReads)
+    #expect(!settings.checking)
+  }
+
+  @Test func aRefreshDoesNotUndoANewerReread() async {
+    let service = FakeSetupService()
+    service.health = .report(report())
+    service.authorization = .off
+    let settings = SettingsModel(service: service, dataDirectory: "/fixture/data")
+    await settings.refresh()
+
+    service.pauseHealth = true
+    let reads = service.notificationReads
+    let refresh = Task { await settings.refresh() }
+    await service.waitForHealth()
+    while service.notificationReads == reads { await Task.yield() }
+    service.authorization = .on
+    await settings.rereadNotifications()
+    #expect(settings.notifications == .on)
+    service.resumeHealth()
+    await refresh.value
+
+    #expect(settings.notifications == .on)
+    #expect(!settings.checking)
+  }
+
+  @Test func anOlderRereadDoesNotUndoANewerRefresh() async {
+    let service = FakeSetupService()
+    service.health = .report(report())
+    service.authorization = .off
+    let settings = SettingsModel(service: service, dataDirectory: "/fixture/data")
+    await settings.refresh()
+
+    service.pauseNotificationRead = true
+    let reread = Task { await settings.rereadNotifications() }
+    await service.waitForNotificationRead()
+    service.pauseNotificationRead = false
+    service.authorization = .on
+    await settings.refresh()
+    #expect(settings.notifications == .on)
+    service.resumeNotificationRead()
+    await reread.value
+
+    #expect(settings.notifications == .on)
+  }
+
   @Test func aPermissionAnsweredDuringARefreshIsNotOverwritten() async {
     let service = FakeSetupService()
     service.health = .report(report())

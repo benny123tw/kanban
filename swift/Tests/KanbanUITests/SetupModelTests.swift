@@ -79,9 +79,31 @@ final class FakeSetupService: SetupService {
     return agents.map { nextHookResults[$0] ?? Self.agent($0, .connected, changed: true) }
   }
 
+  var pauseNotificationRead = false
+  private var pendingNotificationRead: CheckedContinuation<Void, Never>?
+  private var notificationReadStarted: CheckedContinuation<Void, Never>?
+
   func notificationAuthorization() async -> NotificationAuthorization {
     notificationReads += 1
-    return authorization
+    let sampled = authorization
+    if pauseNotificationRead {
+      await withCheckedContinuation { continuation in
+        pendingNotificationRead = continuation
+        notificationReadStarted?.resume()
+        notificationReadStarted = nil
+      }
+    }
+    return sampled
+  }
+
+  func waitForNotificationRead() async {
+    guard pendingNotificationRead == nil else { return }
+    await withCheckedContinuation { notificationReadStarted = $0 }
+  }
+
+  func resumeNotificationRead() {
+    pendingNotificationRead?.resume()
+    pendingNotificationRead = nil
   }
 
   func requestNotifications() async -> NotificationAuthorization {
