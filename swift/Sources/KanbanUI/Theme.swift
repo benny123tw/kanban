@@ -20,8 +20,11 @@ public enum Theme {
   public static let tile = Color(light: 0xEFEFF2, dark: 0x17181B)
   public static let markTile = Color(light: 0xE7E7EC, dark: 0x1F2024)
   public static let tileBorder = Color.neutralOverlay(0.08)
+  /// The task detail's properties column.
   public static let properties = Color(light: 0xF5F5F7, dark: 0x0D0E10)
+  /// Shades the page a swipe reveals, until it is fully uncovered.
   public static let swipeShade = Color(light: 0x000000, dark: 0x000000, lightOpacity: 0.12, darkOpacity: 0.28)
+  /// Shadow on the leading edge of the page a swipe moves over the other.
   public static let swipeShadow = Color(light: 0x000000, dark: 0x000000, lightOpacity: 0.16, darkOpacity: 0.35)
 
   public static let ink = Color(light: 0x191A1F, dark: 0xEDEDEF)
@@ -39,9 +42,12 @@ public enum Theme {
   public static let waiting = Color(light: 0x676972, dark: 0x808189)
   public static let done = Color(light: 0x767781, dark: 0x5C5D63)
 
+  /// Setup guide: an agent card that is picked or hovered, and its picked outline.
   public static let pickSelected = Color(light: 0xEBEBF0, dark: 0x17181C)
   public static let pickBorderSelected = Color.neutralOverlay(0.34)
+  /// A card a dragged session would land on.
   public static let dropTarget = working.opacity(0.85)
+  /// Setup progress dots for steps not reached yet.
   public static let progressTodo = Color(light: 0xD9DAE0, dark: 0x2A2B30)
   public static let notificationPreview = Color(
     light: 0xF0F0F4, dark: 0x28292E, lightOpacity: 0.72, darkOpacity: 0.72)
