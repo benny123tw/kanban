@@ -17,6 +17,11 @@ public struct PaletteEntry: Identifiable, Hashable, Sendable {
   public let shortcut: String?
   public let action: PaletteAction
 
+  /// The status glyph is hidden from VoiceOver, so the label names the status.
+  public var accessibilityLabel: String {
+    [title, detail, status?.name].compactMap(\.self).joined(separator: ", ")
+  }
+
   static func task(_ card: TaskCard) -> Self {
     Self(
       id: "task:\(card.id)", title: card.title, detail: card.id, status: card.column.status, shortcut: nil,

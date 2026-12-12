@@ -118,6 +118,18 @@ private let mixedBoard = [
 }
 
 @MainActor
+@Test func voiceOverHearsATaskRowsStatus() async throws {
+  let (model, directory) = try await makeModel(mixedBoard)
+  defer { try? FileManager.default.removeItem(at: directory) }
+  let labels = Dictionary(uniqueKeysWithValues: model.paletteEntries.map { ($0.id, $0.accessibilityLabel) })
+
+  #expect(labels["task:KAN-1"] == "Task KAN-1, KAN-1, Needs you")
+  #expect(labels["task:KAN-2"] == "Task KAN-2, KAN-2, Waiting for next")
+  #expect(labels["task:KAN-4"] == "Task KAN-4, KAN-4, Done")
+  #expect(labels["command:newTask"] == "New Task")
+}
+
+@MainActor
 @Test func markDoneAndReopenAppearOnlyForAnOpenDetailThatCanAct() async throws {
   let (model, directory) = try await makeModel(mixedBoard)
   defer { try? FileManager.default.removeItem(at: directory) }

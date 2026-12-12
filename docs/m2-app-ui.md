@@ -444,7 +444,7 @@ A row shows the status glyph, the id, the title, a note, the branch (SF Mono 10.
 
 The palette is the board window's only glass layer (§1, principle 5): `glassEffect(.regular)` with a 12 pt corner. Under Reduce Transparency it is an opaque `card` with a `cardBorderStrong` hairline. A transparent layer covers the rest of the window, so a click outside closes the palette. The board is not dimmed. The palette fades in and grows from 97% scale over 120 ms. With Reduce Motion it only fades.
 
-The search field reads “Search tasks and commands”. Below a hairline, up to 8 rows of 32 pt are visible, and the rest scroll. A task row shows the status glyph, the title, and the ID in `inkTertiary`. A command row shows its shortcut as a keycap on the right. The selected row uses `rowSelected`, and a hovered row uses `rowHover`. With no results, one line reads “No matches”.
+The search field reads “Search tasks and commands”. Below a hairline, up to 8 rows of 32 pt are visible, and the rest scroll. A task row shows the status glyph, the title, and the ID in `inkTertiary`. VoiceOver reads it as the title, the ID, and the status (§2.2). A command row shows its shortcut as a keycap on the right. The selected row uses `rowSelected`, and a hovered row uses `rowHover`. With no results, one line reads “No matches”.
 
 | Entries, in this order | When |
 | --- | --- |

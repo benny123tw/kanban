@@ -135,7 +135,7 @@ private struct PaletteRow: View {
     }
     .buttonStyle(.plain)
     .onHover { hovering = $0 }
-    .accessibilityLabel(entry.detail.map { "\(entry.title), \($0)" } ?? entry.title)
+    .accessibilityLabel(entry.accessibilityLabel)
     .accessibilityAddTraits(selected ? .isSelected : [])
   }
 }
