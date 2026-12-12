@@ -222,7 +222,7 @@ The toolbar and popover header count tasks by rollup: `needs_you`, `blocked`, an
 
 ### 3.5 Half-done (popover)
 
-Unfinished tasks outside the attention set whose rollup is `idle`, `stale`, or `open`, and that have a `half_done` session or a note in `activity`. The next-step line is the newest session `next_step` that is not `done`; otherwise the newest note’s text. Newest first, at most 3.
+Unfinished tasks whose rollup is `idle`, `stale`, or `open`, with a half-done session or a resolved next step ([DESIGN §6](DESIGN.md#6-intent--next-step-fields-what-pitwall-does-not-have)). The line is that next step. Newest first, at most 3.
 
 ### 3.6 Unassigned sessions
 
@@ -286,7 +286,7 @@ Width 376 pt. Sections, top to bottom, separated by hairlines:
 3. **Half-done**: §3.5 rows with a hollow glyph, title, “Next: …”, and ID · label · time.
 4. **Working**: at most 5 single-line rows with the working glyph, title, and time.
 5. **Unassigned**: collapsed disclosure with the count. Expanded rows show the title, agent, and a ghost **Create task**.
-6. **Footer**: **Open Board** (primary, ⌘O), **New Task** (secondary, ⌘N), and **Quit** (ghost) on the trailing edge.
+6. **Footer**: **Open Board** (primary, ⌘O), **New Task** (secondary, ⌘N), then **Settings** (gear, ⌘,) and **Quit** (ghost).
 
 Sections with no rows are omitted, except Needs you, which shows “Nothing needs you.” The popover sizes to its sections, and they scroll only when the popover would exceed the screen height.
 
@@ -514,16 +514,3 @@ Decided on 2026-12-06.
 | --- | --- |
 | ⌘K command palette (jump to a task, run an action) | Not in the M2 plan. M2 gives frequent actions their own shortcuts instead. Landed for 0.2; see §4.7 |
 | Sidebar views for Working, Waiting for next, and Done | The plan’s PR 4 needs only the board, the attention list, and the unassigned panel. The mockups show these views as filtered lists grouped by status. Landed in M3 PR 8; see §4.6 |
-
-## 13. PR 4 checklist
-
-In addition to the plan’s acceptance criteria for PR 4:
-
-- [ ] `Theme` holds every token in §2, and views use no literal colors or sizes.
-- [ ] Column, attention, half-done, and count projections are pure and covered by Swift tests on synthetic snapshots for every rollup.
-- [ ] A fixture test writes events with timestamps relative to the current time, so working and needs-input sessions stay live, and checks that every column and attention row is populated.
-- [ ] The sidebar shows only Board, Needs you, and Unassigned, and Unassigned starts collapsed.
-- [ ] The resolved data directory is visible in the sidebar footer.
-- [ ] Creating a task from a session and New Task both write through Rust, and the result is visible in `kan list` against the same data directory.
-- [ ] ⌘R, ⌘N, ⌘O, ⌘1, and ⌘2 work and appear on their buttons or in menus.
-- [ ] The popover draws the system material, and Reduce Motion stops the working glyph.

@@ -187,7 +187,7 @@ Scope is Claude Code and Codex only. Cursor and Grok Build findings are in Appen
 
 ### 4.2 The shim program
 
-Implemented in `/workspace/agent-board/crates/kanban-hook/src/main.rs` (~100 lines). Normalization lives in the core as `schema::normalize()`, shared by the shim and the tests. Usage:
+Implemented in `crates/kanban-hook/src/main.rs`. Normalization lives in the core as `schema::normalize()`, shared by the shim and the tests. Usage:
 
 ```
 kanban-hook --agent claude    # or --agent codex
@@ -218,7 +218,7 @@ strip = true
 ### 4.3 Dedup and noise
 
 - After cutting scope to Claude + Codex, the earlier worry that “Grok might also read Claude hooks and duplicate events” no longer applies.
-- ⚠️ Duplicates are still possible: the same command registered at both the user layer and the project layer (✅ Codex docs say it will run twice). 💡 Do not dedup yet; watch for this in M0. If it happens, dedup on `(agent, session_id, event, turn_id, 1-second ts bucket)`.
+- ⚠️ Duplicates are still possible: the same command registered at both the user layer and the project layer (✅ Codex docs say it will run twice). 💡 Do not dedup yet. If it happens, dedup on `(agent, session_id, event, turn_id, 1-second ts bucket)`.
 - `env.tmux_pane`: ⚠️ unverified that hook child processes inherit the terminal environment (the M0 checklist looks at this).
 - `PostToolUse` is frequent. It is only used to clear `needs_input` and bump the last-activity time. `PreToolUse` (optional, §4.4) only records the in-flight tool call, so an approval can be paired with its call (§5.3).
 
@@ -269,7 +269,7 @@ Format ✅ from the official docs. `Stop` must be synchronous (it requires JSON 
 }
 ```
 
-- ✅ The first time, review and trust the hooks in the Codex CLI `/hooks` UI. After that, **do not change the hook definition string** (a change requires re-trust). The shim binary can be updated, because trust is a hash of the hook definition, not of the binary. ✅ **M0:** Codex hooks fire only after they are trusted in `/hooks`. ⚠️ Whether a changed definition needs re-trust, and whether changing only the binary does not, was not exercised.
+- ✅ The first time, review and trust the hooks in the Codex CLI `/hooks` UI. After that, **do not change the hook definition string** (a change requires re-trust). The shim binary can be updated, because trust is a hash of the hook definition, not of the binary. ✅ **M0:** Codex hooks fire only after they are trusted in `/hooks`. Definition and shim-only updates: [M3 closeout](m3-plan.md#closeout-results-pr-12).
 - ✅ Codex enables hooks by default (`[features].hooks`).
 - ✅ Async hooks may finish out of order. 🧪 The core sorts by `ts_ms` before folding, and a `PostToolUse` that arrives while idle does not pull the state back to working (§5.3).
 - 🧪 The shim stamps `ts_ms` when the hook runs. An async `PermissionRequest` can arrive after its own turn's sync `Interrupt`, or before the async `UserPromptSubmit` and `SessionStart` of a resumed turn. The fold uses `turn_id` to drop requests from finished turns and to open `needs_input` for the resumed turn (§5.3).
@@ -515,34 +515,9 @@ A recap never replaces the intent or the next step, and you cannot edit it. Kanb
     - A task's timeline shows the first retained event of a session as its start.
     - An assignment that passes its checks just as its session's generation is dropped still writes its claim. The session is not on the board to show it.
 
-### 7.2 Workspace layout (🧪 already created; repo `benny123tw/kanban`, on the box at `/workspace/agent-board/`)
+### 7.2 Workspace layout
 
-```
-kanban/                            # on the box: /workspace/agent-board/
-├── Cargo.toml                     # workspace; size-oriented release profile
-├── README.md                      # build, test, CLI examples
-├── docs/                          # design, M2 plan, and M0 results and rerun kit
-├── swift/                         # SwiftPM package and signed app build
-└── crates/
-    ├── kanban-core/           # core library (no UI; depends only on serde, serde_json)
-    │   ├── src/
-    │   │   ├── schema.rs          # Event v1, Kind, normalize(), truncation
-    │   │   ├── reader.rs          # full-file read, Tailer (offset, partial line, shrink, bad-line count)
-    │   │   ├── session.rs         # Session fold, effective_state, half_done, NEXT:, transcript interrupt probe
-    │   │   ├── task.rs            # TaskOp, fold_tasks, TaskStore (lock + append)
-    │   │   ├── board.rs           # build_board: assignment, unassigned, notifications
-    │   │   ├── resolve.rs         # "which session am I" for the CLI
-    │   │   ├── git.rs             # GitResolver (real git / a test table)
-    │   │   ├── paths.rs           # KANBAN_HOME, macOS / XDG defaults
-    │   │   ├── error.rs           # BoardError and I/O error context
-    │   │   └── lib.rs             # Kanban entry point used by the CLI and adapter
-    │   └── tests/                 # state_machine.rs + fixtures/*.jsonl (synthetic)
-    ├── kanban-hook/           # shim (bin: kanban-hook) + black-box tests
-    ├── kanban-cli/            # CLI (bin: kan) + end-to-end tests (real git worktree)
-    ├── kanban-ffi/            # UniFFI adapter with typed snapshots
-    └── uniffi-bindgen/        # workspace Swift binding generator
-```
-
+- Crates: `kanban-core`, `kanban-hook`, `kanban-cli`, `kanban-ffi`, `uniffi-bindgen`.
 - `kanban-ffi` builds an `rlib` for Rust tests, a `staticlib` for the app, and a `cdylib` for binding generation. The binding generator and [Swift build](../swift/Makefile) use the same locked UniFFI version.
 - 💡 Git resolution lives in the core (the CLI and the app both use it), not in the shim (the shim must stay fast).
 
@@ -705,16 +680,7 @@ Data availability today (🧪 in `SessionView` / `TaskView`): intent, next_step,
 
 ### 9.1 Interface
 
-**Menu-bar popover** (`MenuBarExtra` + `.menuBarExtraStyle(.window)`):
-
-1. Title bar: "⏳ 2 waiting · ⛔ 1 blocked · ▶ 3 working" (only sessions that belong to a task).
-2. **Needs you** (view 3 above): tasks whose rollup is `needs_you` or `blocked`, with "copy resume command" and "open window."
-3. **Half-done:** unfinished tasks that have a `half_done` session or an agent note, showing the latest note and `next_step`.
-4. **Working:** a short list.
-5. **Unassigned (collapsed)** (view 4).
-6. Footer with Open Board, New Task, and Quit. Settings is planned for M3.
-
-**Main window:** the task board (view 1) with a side column for the collapsed unassigned list. Selecting a card opens the timeline (view 2) with the resume-context panel (view 5) on top.
+Menu bar popover: [M2 app UI §5](m2-app-ui.md#5-menu-bar-popover).
 
 **Notifications:** `UNUserNotificationCenter`. The app behavior is specified in [M2 app UI §10](m2-app-ui.md#10-notifications-pr-7).
 
@@ -753,7 +719,7 @@ Releases come from [release.yml](../.github/workflows/release.yml). Pushing a ta
 
 | Milestone | Scope | Status |
 |---|---|---|
-| **M0 hook validation on macOS** | Capture real Claude Code and Codex hook events with the [M0 kit](m0/README.md). | CLI sessions validated on 2026-12-03. [Desktop app compatibility and other checks are open.](m0/README.md#remaining-checks) |
+| **M0 hook validation on macOS** | Capture real Claude Code and Codex hook events with the [M0 kit](m0/README.md). | CLI sessions validated on 2026-12-03. [Remaining checks](m0/README.md#remaining-checks). |
 | **M1 core + CLI** | Rust shim, event schema and session fold, task layer, assignment, notification rules, `kan` CLI, and synthetic fixtures | Core and CLI implemented, including the M0 findings. Passed a live macOS smoke test with real agents on 2026-12-09. |
 | **M2 UniFFI + desktop app** | UniFFI bindings, `notify` / FSEvents, the five app views (§9.0), system notifications, signed app bundle, and a user-invoked hook installer for selected agents | All PRs in the [M2 sequence](m2-plan.md#pr-sequence) are merged, and the [real-agent check](m2-plan.md#hook-installation) passed on 2026-12-09. The CLI carry-over checks passed in the [M3 closeout](m3-plan.md#closeout-results-pr-12). Desktop apps ([M3 PR 0](m3-plan.md#pr-0-results)): Claude desktop Code sessions logged their events, its `SessionStart` and `SessionEnd` were not run, and the Codex desktop app did not run hooks on the build tested. |
 | **M3 polish** | Session state transitions in the timeline, manual intent / next-step edits (as ops in `tasks.jsonl`), Done and Reopen in the app, drag-to-assign, a health report behind `kan doctor` and a settings page, sidebar views for Working, Waiting for next, and Done, and rotation of `events.jsonl`. See the [M3 plan](m3-plan.md). The ⌘K palette and light theme moved out (#36, #37). | All PRs merged, and the [closeout](m3-plan.md#closeout-results-pr-12) passed on 2026-12-10. |
@@ -768,7 +734,7 @@ Releases come from [release.yml](../.github/workflows/release.yml). Pushing a ta
 | Risk | Notes | Mitigation |
 |---|---|---|
 | **Hooks block the agent** | A stuck synchronous hook slows the agent. ✅ Claude does not enforce a timeout on async hooks | Shim has an 800ms watchdog, always exits 0, prefer `async:true`, set `SessionEnd` `timeout:2` |
-| **Bad hook output is treated as a block** | ✅ Codex `Stop` / `Interrupt` require JSON on stdout | 🧪 The shim prints `{}` on startup; confirm in M0 |
+| **Bad hook output is treated as a block** | ✅ Codex `Stop` / `Interrupt` require JSON on stdout | 🧪 The shim prints `{}` on startup |
 | **Hook format or fields change** | Every vendor marks fields as evolving; ✅ Codex says the transcript format “is not a stable interface” | All fields Option, a `v` version, skip bad lines, `doctor`; the core does not depend on the transcript (interrupt detection is the one exception) |
 | **Codex trust** | ✅ Non-managed hooks must be reviewed; a changed definition must be re-trusted | Keep the hook definition string fixed; only update the binary; README spells out the steps |
 | **Claude interrupt has no event** | ✅ Esc does not fire `Stop` | Stale rule + transcript-tail fallback |
@@ -779,7 +745,7 @@ Releases come from [release.yml](../.github/workflows/release.yml). Pushing a ta
 | **Logs grow without bound** | Append-only | Rotate at 10MB and keep two generations, replaying both ([M3 plan](m3-plan.md), D4). Longer retention is #39. A seven-day replay window is not planned: a partial replay starts the session fold mid-session. 🧪 Implemented in M3 PR 10 (§7.1) |
 | **Agents ignore the CLI convention** | The new direction relies on agents calling claim / note / block themselves | Branch binding as a fallback; unassigned list is collapsed but visible; spell it out in `CLAUDE.md` / `AGENTS.md` (§6) |
 | **CLI resolves the wrong session** | ✅ **M0:** both agents expose a session variable in the shell they run commands in, so this mainly bites when a human runs `kan` from a terminal | Order is `--session`, `KANBAN_SESSION`, `CLAUDE_CODE_SESSION_ID` / `CODEX_SESSION_ID`, then cwd only when unique, otherwise error (🧪). Nested agents (both variables set) must pass `--session` (🧪) |
-| **Desktop apps may not share the CLI hook config** | The Claude and Codex desktop apps might ignore `~/.claude/settings.json` / `~/.codex/hooks.json`, or fire different events, so their sessions would be invisible | Check both apps using the [M0 validation kit](m0/README.md#remaining-checks) and record the result. |
+| **Desktop apps may not share the CLI hook config** | The Claude and Codex desktop apps might ignore `~/.claude/settings.json` / `~/.codex/hooks.json`, or fire different events, so their sessions would be invisible | [M3 PR 0](m3-plan.md#pr-0-results) ([#41](https://github.com/benny123tw/kanban/issues/41)). |
 | **Wrong branch assignment** | A session switches branch mid-flight; several tasks bind the same branch | Default branches are not bound, claim wins, most recent binding wins (🧪); the UI can reassign by hand |
 
 ---
@@ -795,10 +761,6 @@ Releases come from [release.yml](../.github/workflows/release.yml). Pushing a ta
 - Rust core + Swift shell examples: [TokenBar post](https://hackmd.io/@Nyanako0129/tokenbar-rust-swift-ffi-en), [vergissmeinnicht](https://github.com/hnsstrk/vergissmeinnicht), [UniFFISwiftFramework](https://github.com/apardee/UniFFISwiftFramework)
 - Shrinking the binary / `target/`: [Tauri App Size](https://v2.tauri.app/concept/size/), [Samet Demir](https://sametdemir.com/programming/taming-rust-target-directory/)
 
-Captured copies of the docs are in `research/` (`claude-hooks.md`, `codex-hooks.txt`, `cursor-hooks.md`) for comparison. (In the design folder: `/workspace/agent-board-design/research/`.)
-
-On 2026-12-03 I also re-read `research/codex-hooks.txt` (async, trust, subagent session id, Interrupt) and `research/claude-hooks.md` (`CLAUDE_ENV_FILE`, SessionEnd budget), plus Pitwall’s `ClaudeTranscript.swift` (interrupt string).
-
 ---
 
 ## 13. Decisions (resolved by Benny, 2026-12-03)
@@ -810,7 +772,7 @@ These replace the earlier "questions that need a decision." Each says what it me
 3. **`--session` is fine for several Codex sessions in one worktree.** No "one agent per worktree" rule. M0 then found `CODEX_SESSION_ID` in the Codex shell, so an agent calling `kan` is identified without `--session`; the CLI errors and lists candidates only when it falls back to cwd and the cwd is ambiguous (§7.6).
 4. **Only `main` is the default branch.** `master`, `develop`, `dev` and `trunk` are treated like any other branch and can bind a task (§5.5). 🧪 This is what the code does today (`is_default_branch`).
 5. **macOS 26.5.1.** The deployment target may be macOS 26 (§9.3).
-6. **Uses Claude Code + Codex, plus both desktop apps.** Hooks must work there too. ⚠️ **Not yet verified:** M0 covered the CLIs only; whether the desktop apps (Claude.app, Codex.app) read the same hook config and emit the same events is still open (§10, §11, §14).
+6. **Uses Claude Code + Codex, plus both desktop apps.** Hooks must work there too. [M3 PR 0](m3-plan.md#pr-0-results) ([#41](https://github.com/benny123tw/kanban/issues/41)).
 7. **Jira and Gitea are self-hosted, and you can create API tokens without restriction.** The read-only mapping stays a later milestone (M5), not a blocker.
 8. **Idle sessions age out after 12 hours by default.** (Benny, 2026-12-12) A closed terminal, killed process, or desktop app can leave a session that never sends `SessionEnd`. In the M3 closeout, closing an interactive Codex 0.175.0 terminal at an approval logged `Interrupt` without `SessionEnd`. Use the last activity time for every agent so the same rule works across CLIs and desktop apps (§5.3). [Issue #61](https://github.com/benny123tw/kanban/issues/61)
 9. **Archive finished tasks with an append-only op.** (Benny, 2026-12-12) Archiving clears finished tasks off the board while preserving their detail and history. Archived tasks keep Done status, including its session assignment and notification rules. They are accessible through `kan show`, `kan list --archived`, and the Done section's archived list. Single and bulk archiving append `v: 1` operations. Older CLI and app versions skip `archive` and `unarchive` as bad lines, which Health reports. A rollback to those versions after writing archive operations requires restoring the pre-upgrade data backup. [Issue #38](https://github.com/benny123tw/kanban/issues/38), [Log compatibility and rollback](release-plan.md#facts-that-shape-the-plan)
