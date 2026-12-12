@@ -98,6 +98,14 @@ private struct KanbanApp: App {
         presenter.present()
       }
       CommandMenu("Go") {
+        Button("Command Palette…") {
+          // From Settings or the popover, ⌘K brings the board forward so the palette's field gets the keys.
+          if !model.paletteOpen { presenter.present() }
+          model.paletteOpen.toggle()
+        }
+        .keyboardShortcut("k", modifiers: .command)
+        .disabled(gate.isShowing || model.newTaskRequested || model.draft != nil)
+        Divider()
         Button("Back") { model.goBack() }
           .keyboardShortcut("[", modifiers: .command)
           .disabled(gate.isShowing || !model.canGoBack || model.newTaskRequested)
