@@ -38,13 +38,9 @@ public struct BoardWindowView: View {
     .focused($keysFocused)
     .onAppear { keysFocused = true }
     .onChange(of: model.openTaskID) { keysFocused = true }
-    .onChange(of: model.navigation) {
-      // Another input changed the page during a swipe, which must not then commit on top of it.
-      guard swipeStart != nil else { return }
-      swipe = nil
-      swipeStart = nil
-      swipeCancellations += 1
-    }
+    .onChange(of: model.navigation) { dropSwipe() }
+    // Covering the pages stops the reader's running swipe without a `.finished` report.
+    .onChange(of: pagesCovered) { if pagesCovered { dropSwipe() } }
     .onChange(of: model.newTaskRequested) {
       if model.newTaskRequested {
         model.paletteOpen = false
@@ -210,6 +206,15 @@ public struct BoardWindowView: View {
       .accessibilityHidden(!acceptsInput)
       .transition(.asymmetric(insertion: insertion, removal: .identity))
       .zIndex(depth)
+  }
+
+  /// Another input changed or covered the page during a swipe, which must not then commit on top
+  /// of it.
+  private func dropSwipe() {
+    guard swipeStart != nil else { return }
+    swipe = nil
+    swipeStart = nil
+    swipeCancellations += 1
   }
 
   /// A finished swipe swaps the pages without animation: the revealed page is already in place.
