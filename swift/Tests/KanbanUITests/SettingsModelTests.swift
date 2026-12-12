@@ -1,3 +1,4 @@
+import AppKit
 import KanbanBindings
 import Testing
 
@@ -31,6 +32,41 @@ private let note = HealthFinding(level: .info, code: "codex_trust_unknown", mess
 @MainActor
 @Suite(.timeLimit(.minutes(1)))
 struct SettingsModelTests {
+  @Test func appearanceDefaultsToSystemAndAppliesSavedSelectionsImmediately() throws {
+    let suite = "kanban-settings-tests.\(UUID().uuidString)"
+    let defaults = try #require(UserDefaults(suiteName: suite))
+    defer { defaults.removePersistentDomain(forName: suite) }
+
+    let service = FakeSetupService()
+    var applied: [AppAppearance] = []
+    let settings = SettingsModel(service: service, dataDirectory: "/fixture/data", defaults: defaults) {
+      applied.append($0)
+    }
+    #expect(settings.appearance == .system)
+    #expect(applied == [.system])
+
+    for appearance in [AppAppearance.light, .dark, .system] {
+      settings.appearance = appearance
+      #expect(applied.last == appearance)
+      #expect(defaults.string(forKey: SettingsModel.appearanceKey) == appearance.rawValue)
+
+      let reopenedDefaults = try #require(UserDefaults(suiteName: suite))
+      let reopened = SettingsModel(service: service, dataDirectory: "/fixture/data", defaults: reopenedDefaults)
+      #expect(reopened.appearance == appearance)
+    }
+    #expect(applied == [.system, .light, .dark, .system])
+
+    defaults.set("unknown", forKey: SettingsModel.appearanceKey)
+    let reopened = SettingsModel(service: service, dataDirectory: "/fixture/data", defaults: defaults)
+    #expect(reopened.appearance == .system)
+  }
+
+  @Test func appearanceMapsToAppKit() {
+    #expect(AppAppearance.system.appearanceName == nil)
+    #expect(AppAppearance.light.appearanceName == .aqua)
+    #expect(AppAppearance.dark.appearanceName == .darkAqua)
+  }
+
   @Test func refreshReadsTheReportAndNotificationsWithoutAskingForPermission() async {
     let service = FakeSetupService()
     service.health = .report(report(findings: [differs, note]))
