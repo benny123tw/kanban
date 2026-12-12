@@ -68,6 +68,48 @@ public struct HistoryEntry {
   }
 }
 
+struct PageTurn {
+  enum Placement: Equatable {
+    case resting
+    case departing(PageDirection)
+    case arriving(PageDirection)
+    case crossFade
+
+    func acceptsInput(reduceMotion: Bool) -> Bool {
+      self == .resting || (self == .arriving(.forward) && !reduceMotion)
+    }
+  }
+
+  struct Layer: Identifiable {
+    let id: Int
+    let page: Page
+    let history: HistoryEntry?
+    let placement: Placement
+  }
+
+  let id: Int
+  let covered: [Layer]
+  let arrival: Placement
+
+  init(id: Int, direction: PageDirection, from: HistoryEntry, replacing previous: PageTurn?) {
+    self.id = id
+    // Keep each covered layer's identity and placement so its in-flight animation can finish
+    // underneath the new destination.
+    let departure = Layer(
+      id: id - 1, page: from.page, history: from,
+      placement: previous?.arrival ?? .departing(direction))
+    covered = (previous?.covered ?? []) + [departure]
+    arrival = previous == nil ? .arriving(direction) : .crossFade
+  }
+}
+
+enum DetailPage: Equatable {
+  case loaded(TaskDetail)
+  case partial(TaskView)
+  case failed(String)
+  case loading
+}
+
 /// Where a page's scroll views start, and where they report their offsets while the page is the
 /// current one. A page drawn under a swipe starts at its saved offsets and reports nothing.
 @MainActor
@@ -95,7 +137,7 @@ struct PageScroll {
 @MainActor
 final class LazyRowFrames {
   typealias ID = DetailProjection.ActivityRowID
-  static let space = "lazyRowContent"
+  nonisolated static let space = "lazyRowContent"
   private var spans: [ID: Range<CGFloat>] = [:]
   private var offset: CGPoint = .zero
   private var reported: TopRow?

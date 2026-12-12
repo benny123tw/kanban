@@ -13,8 +13,8 @@ enum PageNavigationUpdate {
   /// The pages finished moving. `committed` is the direction the user swiped through, or nil
   /// when the swipe fell short and the page slid back.
   case finished(committed: PageDirection?)
-  /// A discrete swipe or a mouse side button, which report no progress.
-  case step(PageDirection)
+  case swipeStep(PageDirection)
+  case mouseButton(PageDirection)
 }
 
 /// Turns the system's “Swipe between pages” gestures and the mouse's back and forward buttons
@@ -27,7 +27,7 @@ enum PageNavigationUpdate {
 /// Swipes start only over the backing view; the mouse buttons work anywhere in the window, as in
 /// Finder.
 struct PageNavigationReader: NSViewRepresentable {
-  /// False while the page under the pointer scrolls horizontally, so its scrolls stay scrolls.
+  /// Horizontal scrolling and page turns take precedence over starting a swipe.
   let swipesEnabled: Bool
   let canGoBack: Bool
   let canGoForward: Bool
@@ -42,7 +42,7 @@ struct PageNavigationReader: NSViewRepresentable {
   }
 
   func updateNSView(_ view: ReaderView, context: Context) {
-    if let previous = view.configuration, previous.cancellation != cancellation {
+    if !swipesEnabled || view.configuration?.cancellation != cancellation {
       view.cancelSwipe()
     }
     view.configuration = self
@@ -115,7 +115,7 @@ struct PageNavigationReader: NSViewRepresentable {
       } else {
         return event
       }
-      configuration.update(.step(direction))
+      configuration.update(.swipeStep(direction))
       return nil
     }
 
@@ -128,9 +128,9 @@ struct PageNavigationReader: NSViewRepresentable {
       guard let configuration else { return event }
       switch event.buttonNumber {
       case 3 where configuration.canGoBack:
-        configuration.update(.step(.back))
+        configuration.update(.mouseButton(.back))
       case 4 where configuration.canGoForward:
-        configuration.update(.step(.forward))
+        configuration.update(.mouseButton(.forward))
       case 3, 4:
         break
       default:

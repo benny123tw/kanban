@@ -214,12 +214,15 @@ public struct BoardProjection: Sendable {
   /// Every done task, newest first. Cards for all of them are built only when asked for, so a
   /// long archive does not slow every live publish; the Done column keeps only `doneLimit`.
   private let doneTasks: [TaskView]
+  private let tasksByID: [[UInt8]: TaskView]
   private let columns: [BoardColumn: [TaskCard]]
 
   public init(snapshot: BoardSnapshot) {
     nowMs = snapshot.nowMs
     taskCount = snapshot.tasks.count
     skippedLines = snapshot.badEventLines + snapshot.badTaskLines
+    tasksByID = Dictionary(
+      snapshot.tasks.map { (Self.taskKey($0.id), $0) }, uniquingKeysWith: { first, _ in first })
 
     let byUpdate = snapshot.tasks.sorted {
       ($0.updatedMs, $0.id) > ($1.updatedMs, $1.id)
@@ -264,6 +267,14 @@ public struct BoardProjection: Sendable {
 
   public func cards(in column: BoardColumn) -> [TaskCard] {
     columns[column] ?? []
+  }
+
+  func task(_ id: String) -> TaskView? {
+    tasksByID[Self.taskKey(id)]
+  }
+
+  private static func taskKey(_ id: String) -> [UInt8] {
+    id.utf8.map { (97...122).contains($0) ? $0 - 32 : $0 }
   }
 
   /// The tasks a session can be assigned to: every open task, in board order.

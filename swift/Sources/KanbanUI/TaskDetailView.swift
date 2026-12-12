@@ -1,29 +1,41 @@
-import KanbanBindings
 import SwiftUI
 
 struct TaskDetailView: View {
   let model: BoardModel
   let taskID: String
-  let detail: TaskDetail?
-  let error: String?
+  let page: DetailPage
   let now: UInt64
   let scroll: PageScroll
-  /// False for a page a swipe reveals, which may never commit, so it shows no editor or actions.
+  /// False for history layers. A swipe preview may never commit, and an outgoing detail has
+  /// already lost its visit, so neither can show an editor or offer actions.
   let interactive: Bool
   let retry: () -> Void
   @State private var activityFrames = LazyRowFrames()
 
   var body: some View {
     Group {
-      if let detail {
-        content(DetailProjection(detail: detail, now: now))
-      } else if let error {
-        FailureView(title: "Couldn’t open \(taskID)", message: error, retry: retry)
+      if let projection {
+        content(projection)
       } else {
-        Color.clear
+        switch page {
+        case .failed(let message):
+          FailureView(title: "Couldn’t open \(taskID)", message: message, retry: retry)
+        default:
+          Text("Opening \(taskID)…")
+            .font(Theme.Font.meta)
+            .foregroundStyle(Theme.inkTertiary)
+        }
       }
     }
     .frame(maxWidth: .infinity, maxHeight: .infinity)
+  }
+
+  private var projection: DetailProjection? {
+    switch page {
+    case .loaded(let detail): DetailProjection(detail: detail, now: now)
+    case .partial(let task): DetailProjection(task: task, now: now)
+    case .failed, .loading: nil
+    }
   }
 
   private func content(_ detail: DetailProjection) -> some View {
@@ -116,7 +128,8 @@ private struct MainColumn: View {
           .padding(.vertical, 8)
       }
       ForEach(detail.sessions) { session in
-        SessionRowView(row: session, taskID: detail.id)
+        SessionRowView(
+          row: session, taskID: detail.id, canCopy: interactive && model.canActOnDetail)
       }
 
       Hairline().padding(.top, 28)
@@ -124,6 +137,12 @@ private struct MainColumn: View {
       // A swipe moves the whole page every frame, and SwiftUI places every row of an eager stack
       // again on each move, so the list that grows with the task stays lazy.
       LazyVStack(alignment: .leading, spacing: 0) {
+        if detail.isLoadingActivity {
+          Text("Loading activity…")
+            .font(Theme.Font.meta)
+            .foregroundStyle(Theme.inkTertiary)
+            .padding(.vertical, 8)
+        }
         ForEach(Array(detail.activity.enumerated()), id: \.element.id) { index, row in
           ActivityRowView(row: row, last: index == detail.activity.count - 1)
             // `scrollTargetLayout()` would track the top row too, but it also makes the scroll
@@ -277,6 +296,7 @@ private struct DraftEditor: View {
 private struct SessionRowView: View {
   let row: DetailProjection.SessionRow
   let taskID: String
+  let canCopy: Bool
   @State private var hovering = false
 
   var body: some View {
@@ -296,6 +316,7 @@ private struct SessionRowView: View {
         .help(row.resumeCommand ?? "")
       if let command = row.resumeCommand {
         CopyResumeButton(command: command, taskID: taskID, title: "Copy")
+          .disabled(!canCopy)
       }
     }
     .padding(.horizontal, 10)

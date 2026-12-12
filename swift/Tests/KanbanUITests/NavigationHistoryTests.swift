@@ -26,9 +26,12 @@ private func waitingColumn(_ model: BoardModel) throws -> [String] {
   let (model, directory) = try await makeModel()
   defer { try? FileManager.default.removeItem(at: directory) }
   let waiting = try waitingColumn(model)
+  model.setPagePresentationActive(true)
 
   await model.open(waiting[0])
+  #expect(model.pageTurn?.arrival == .arriving(.forward))
   await model.openNeighbor(1)
+  #expect(model.pageTurn == nil)
   await model.openNeighbor(1)
   await model.openNeighbor(-1)
   #expect(model.page == .task(waiting[1]))
@@ -44,6 +47,54 @@ private func waitingColumn(_ model: BoardModel) throws -> [String] {
   #expect(model.detail?.task.id == waiting[1], "the detail left behind shows before it loads again")
   await load?.value
   #expect(model.detail?.task.id == waiting[1])
+}
+
+@MainActor
+@Test func replacingATurnKeepsTheMovingLayersUntilTheCrossFadeCompletes() async throws {
+  let (model, directory) = try await makeModel()
+  defer { try? FileManager.default.removeItem(at: directory) }
+  model.setPagePresentationActive(true)
+
+  await model.open("KAN-5")
+  let opening = try #require(model.pageTurn)
+  #expect(opening.arrival.acceptsInput(reduceMotion: false))
+  #expect(!opening.arrival.acceptsInput(reduceMotion: true))
+
+  model.stepHistory(.back, fromSwipe: true)
+  #expect(model.page == .task("KAN-5"))
+  #expect(model.pageTurn?.id == opening.id)
+  #expect(model.backHistory.map(\.page) == [.board])
+  #expect(model.forwardHistory.isEmpty)
+
+  model.stepHistory(.back, fromSwipe: false)
+  let back = try #require(model.pageTurn)
+  #expect(model.page == .board)
+  #expect(model.forwardHistory.map(\.page) == [.task("KAN-5")])
+  #expect(back.arrival == .crossFade)
+  #expect(!back.arrival.acceptsInput(reduceMotion: false))
+  #expect(back.covered.map(\.id) == [opening.id - 1, opening.id])
+  #expect(back.covered.map(\.page) == [.board, .task("KAN-5")])
+  #expect(back.covered.map(\.placement) == [.departing(.forward), opening.arrival])
+  model.finishPageTurn(opening.id)
+  #expect(model.pageTurn?.id == back.id)
+  model.finishPageTurn(back.id)
+  #expect(model.pageTurn == nil)
+
+  await model.goForward()?.value
+  let forward = try #require(model.pageTurn)
+  model.finishPageTurn(forward.id)
+  model.goBack()
+  let departing = try #require(model.pageTurn)
+  #expect(departing.covered.last?.placement == .departing(.back))
+  #expect(!departing.arrival.acceptsInput(reduceMotion: false))
+  model.setPagePresentationActive(false)
+  #expect(model.pageTurn == nil)
+  await model.goForward()?.value
+  #expect(model.page == .task("KAN-5"))
+  #expect(model.pageTurn == nil)
+  model.stepHistory(.back, fromSwipe: true)
+  #expect(model.page == .board)
+  #expect(model.pageTurn == nil)
 }
 
 @MainActor

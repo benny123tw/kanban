@@ -335,6 +335,56 @@ func aPullReadThatFinishesAfterLiveStartsIsDiscarded() async throws {
 
 @MainActor
 @Test(.timeLimit(.minutes(1)))
+func openingShowsSnapshotFieldsBeforeTheLiveDetailCanBeUsed() async throws {
+  let held = HeldLiveDetail()
+  let (model, directory) = try await startLiveModel(liveDetail: held)
+  defer { try? FileManager.default.removeItem(at: directory) }
+  defer { held.release() }
+  let tasks = directory.appendingPathComponent("tasks.jsonl")
+  let before = try Data(contentsOf: tasks)
+
+  held.hold("KAN-5")
+  let opening = Task { await model.open("KAN-5") }
+  try #require(await runBlocking { held.waitForHeldRead() }, "the detail read never started")
+
+  #expect(model.page == .task("KAN-5"))
+  #expect(model.detail == nil)
+  guard case .partial(let task) = model.detailPage(for: "KAN-5") else {
+    Issue.record("Expected a snapshot-backed detail while the read was held")
+    return
+  }
+  let partial = DetailProjection(task: task, now: model.nowMs)
+  #expect(partial.title == "Idle task")
+  #expect(partial.statusLabel == "Idle")
+  #expect(partial.nextStep?.text == "write docs")
+  #expect(partial.intent == "Draft docs")
+  #expect(partial.sessions.map(\.id) == ["codex:idle"])
+  #expect(partial.sessions.first?.resumeCommand != nil)
+  #expect(partial.isLoadingActivity)
+  #expect(partial.activity.isEmpty)
+  #expect(!model.canActOnDetail)
+  model.beginEditing(.nextStep)
+  #expect(model.draft == nil)
+  await model.markDone()
+  #expect(try Data(contentsOf: tasks) == before)
+
+  held.release()
+  await opening.value
+
+  let detail = try #require(model.detail)
+  #expect(model.detailPage(for: "KAN-5") == .loaded(detail))
+  let loaded = DetailProjection(detail: detail, now: model.nowMs)
+  #expect(!loaded.isLoadingActivity)
+  #expect(loaded.activity.contains { $0.action == "created the task" })
+  #expect(partial.nextStep?.text == loaded.nextStep?.text)
+  #expect(model.canActOnDetail)
+  model.beginEditing(.nextStep)
+  #expect(model.draft?.text == "write docs")
+  await model.stopLive()
+}
+
+@MainActor
+@Test(.timeLimit(.minutes(1)))
 func aLiveDetailReadForAnOlderRevisionIsDiscarded() async throws {
   let held = HeldLiveDetail()
   let (model, directory) = try await startLiveModel(liveDetail: held)
@@ -355,21 +405,70 @@ func aLiveDetailReadForAnOlderRevisionIsDiscarded() async throws {
 
 @MainActor
 @Test(.timeLimit(.minutes(1)))
-func aLiveDetailReadThatFinishesAfterStopIsDiscarded() async throws {
+func aLiveDetailReadThatFinishesAfterStopFallsBackToPull() async throws {
   let held = HeldLiveDetail()
   let (model, directory) = try await startLiveModel(liveDetail: held)
   defer { try? FileManager.default.removeItem(at: directory) }
+  defer { held.release() }
 
   held.hold("KAN-5")
   let opening = Task { await model.open("KAN-5") }
   try #require(await runBlocking { held.waitForHeldRead() }, "the detail read never started")
   await model.stopLive()
+  #expect(!model.canActOnDetail)
+  try append(
+    #"{"ts_ms":\#(wallMs()),"op":"note","task":"KAN-5","text":"Written after live stopped"}"#,
+    to: directory.appendingPathComponent("tasks.jsonl"))
   held.release()
   await opening.value
 
   #expect(model.openTaskID == "KAN-5")
-  #expect(model.detail == nil)
+  let detail = try #require(model.detail)
+  #expect(detail.resume.latestNote?.text == "Written after live stopped")
+  #expect(model.detailPage(for: "KAN-5") == .loaded(detail))
   #expect(model.detailError == nil)
+  #expect(model.canActOnDetail)
+}
+
+@MainActor
+@Test(.timeLimit(.minutes(1)))
+func aLiveDetailReadFromAnEarlierVisitDoesNotStartAPullRead() async throws {
+  let directory = try LiveFixture.makeDirectory()
+  defer { try? FileManager.default.removeItem(at: directory) }
+  let live = HeldLiveDetail()
+  let stop = HeldStop()
+  defer { live.release() }
+  defer { stop.release() }
+  let model = BoardModel(
+    dataDirectory: directory.path, launchError: nil, loadNow: false,
+    readSnapshot: { try $0.snapshot() }, readDetail: stop.readDetail,
+    readLiveDetail: live.read, stopBoard: stop.stop)
+  await model.startLive()
+  try #require(await eventually { model.phase == .ready }, "the first live snapshot never arrived")
+
+  live.hold("KAN-5")
+  var firstVisitFinished = false
+  let firstVisit = Task {
+    await model.open("KAN-5")
+    firstVisitFinished = true
+  }
+  try #require(await runBlocking { live.waitForHeldRead() }, "the detail read never started")
+  let stopping = Task { await model.stopLive() }
+  try #require(await eventually { stop.hasStarted }, "the worker stop never started")
+  model.closeDetail()
+  let secondVisit = Task { await model.open("KAN-5") }
+  try #require(await eventually { model.openTaskID == "KAN-5" })
+
+  live.release()
+  #expect(await eventually { firstVisitFinished })
+  stop.release()
+  await stopping.value
+  await firstVisit.value
+  await secondVisit.value
+
+  #expect(stop.detailReads.map(\.taskID) == ["KAN-5"])
+  #expect(model.detail?.task.id == "KAN-5")
+  #expect(model.canActOnDetail)
 }
 
 @MainActor
