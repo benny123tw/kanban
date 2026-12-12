@@ -3,7 +3,7 @@ import Foundation
 import KanbanBindings
 import Observation
 
-public enum BoardSection: Hashable, Sendable {
+public enum BoardSection: CaseIterable, Hashable, Sendable {
   case board, needsYou, working, waiting, done
 }
 
@@ -72,6 +72,7 @@ public final class BoardModel {
   public var selectedTaskID: String?
   public var unassignedExpanded = false
   public var newTaskRequested = false
+  public var paletteOpen = false
   public var unassignedNotice: String?
   /// Sessions with a create or assign write in flight. Rows, menus, and drops share it, so one
   /// session never has two claims racing.
@@ -911,8 +912,9 @@ public final class BoardModel {
       guard navigation == pressedOn else { return }
       if !live { break }
     }
-    // An edit opened while this press waited must not be dropped by the move.
-    guard draft == nil, detailMatchesBoard, let openTaskID, let projection,
+    // An edit opened while this press waited must not be dropped by the move, and a palette opened
+    // meanwhile must not be closed by it.
+    guard draft == nil, !paletteOpen, detailMatchesBoard, let openTaskID, let projection,
       let column = column(of: openTaskID)
     else { return }
     let cards = projection.navigableCards(in: column)

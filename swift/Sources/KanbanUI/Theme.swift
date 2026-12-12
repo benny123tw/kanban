@@ -98,6 +98,13 @@ public enum Theme {
     public static let setupFieldHeight: CGFloat = 36
     public static let setupFooterHeight: CGFloat = 64
     public static let settingsWidth: CGFloat = 640
+    public static let paletteWidth: CGFloat = 560
+    public static let paletteTopInset: CGFloat = 80
+    public static let paletteRadius: CGFloat = 12
+    /// Rows keep `rowRadius`, which is `paletteRadius` minus this padding.
+    public static let palettePadding: CGFloat = 6
+    public static let paletteFieldHeight: CGFloat = 44
+    public static let paletteRowHeight: CGFloat = 32
   }
 
   public enum Font {
@@ -119,11 +126,14 @@ public enum Theme {
     public static let setupName = SwiftUI.Font.system(size: 14, weight: .medium)
     public static let setupRow = SwiftUI.Font.system(size: 13.5)
     public static let setupBody = SwiftUI.Font.system(size: 13)
+    public static let paletteQuery = SwiftUI.Font.system(size: 15)
   }
 
   public enum Motion {
     public static let hover = Animation.easeOut(duration: 0.12)
     public static let disclosure = Animation.easeInOut(duration: 0.2)
+    /// The palette grows from this scale as it fades in.
+    public static let paletteScale: CGFloat = 0.97
     /// One working-glyph turn.
     public static let workingTurn: Double = 1.2
     /// One refresh-icon turn, and the shortest a shown spin lasts.
