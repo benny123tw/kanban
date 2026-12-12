@@ -375,6 +375,28 @@ private func makeModel(_ reader: DetailReader) async throws -> (BoardModel, URL)
   #expect(model.detailPage(for: "KAN-99") == .failed("task KAN-99"))
 }
 
+@Test func taskDetailThroughRustCarriesTheClaudeRecap() throws {
+  let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+  try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+  defer { try? FileManager.default.removeItem(at: directory) }
+  let transcript = directory.appendingPathComponent("s1.jsonl")
+  try #"{"type":"system","subtype":"away_summary","content":"Fixed the redirect.","timestamp":"2026-12-04T08:00:00Z"}"#
+    .write(to: transcript, atomically: true, encoding: .utf8)
+  try #"{"ts_ms":10,"agent":"claude","session_id":"s1","event":"SessionStart","transcript_path":"\#(transcript.path)"}"#
+    .write(to: directory.appendingPathComponent("events.jsonl"), atomically: true, encoding: .utf8)
+  try """
+    {"ts_ms":1,"op":"create","task":"KAN-1","text":"Fix login"}
+    {"ts_ms":2,"op":"claim","task":"KAN-1","session":"claude:s1"}
+    """.write(to: directory.appendingPathComponent("tasks.jsonl"), atomically: true, encoding: .utf8)
+
+  let detail = try Board(dataDir: directory.path).taskDetail(taskId: "KAN-1")
+
+  #expect(
+    detail.resume.recap
+      == Recap(text: "Fixed the redirect.", source: .claudeRecap, tsMs: friday - 7_200_000, sessionKey: "claude:s1"))
+  #expect(DetailProjection(detail: detail).recap?.text == "Fixed the redirect.")
+}
+
 @Test func taskDetailThroughRustMatchesTheBoardAndCopiesTheRustResumeCommand() throws {
   let directory = try LiveFixture.makeDirectory()
   defer { try? FileManager.default.removeItem(at: directory) }
