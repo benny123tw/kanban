@@ -312,22 +312,22 @@ private struct SidebarView: View {
       .padding(.horizontal, 6)
 
       VStack(spacing: 1) {
-        NavRow(title: "Board", count: nil, selected: model.section == .board, shortcut: "1") {
+        NavRow(section: .board, count: nil, selected: model.section == .board) {
           BoardGlyph()
         } action: {
           model.section = .board
         }
         NavRow(
-          title: "Needs you", count: projection?.counts.attention, countColor: Theme.needsYou,
-          selected: model.section == .needsYou, shortcut: "2"
+          section: .needsYou, count: projection?.counts.attention, countColor: Theme.needsYou,
+          selected: model.section == .needsYou
         ) {
           StatusGlyph(.needsYou)
         } action: {
           model.section = .needsYou
         }
-        statusRow(.working, count: projection?.cards(in: .working).count, shortcut: "3")
-        statusRow(.waiting, count: projection?.cards(in: .waiting).count, shortcut: "4")
-        statusRow(.done, count: projection?.doneCount, shortcut: "5")
+        statusRow(.working, count: projection?.cards(in: .working).count)
+        statusRow(.waiting, count: projection?.cards(in: .waiting).count)
+        statusRow(.done, count: projection?.doneCount)
       }
 
       ScrollView(.vertical) {
@@ -370,8 +370,8 @@ private struct SidebarView: View {
 }
 
 extension SidebarView {
-  private func statusRow(_ section: BoardSection, count: Int?, shortcut: KeyEquivalent) -> some View {
-    NavRow(title: section.title, count: count, selected: model.section == section, shortcut: shortcut) {
+  private func statusRow(_ section: BoardSection, count: Int?) -> some View {
+    NavRow(section: section, count: count, selected: model.section == section) {
       section.status.map { StatusGlyph($0) }
     } action: {
       model.section = section
@@ -399,14 +399,23 @@ extension BoardSection {
     case .done: .done
     }
   }
+
+  var shortcutKey: Character {
+    switch self {
+    case .board: "1"
+    case .needsYou: "2"
+    case .working: "3"
+    case .waiting: "4"
+    case .done: "5"
+    }
+  }
 }
 
 private struct NavRow<Glyph: View>: View {
-  let title: String
+  let section: BoardSection
   let count: Int?
   var countColor = Theme.inkTertiary
   let selected: Bool
-  let shortcut: KeyEquivalent
   @ViewBuilder let glyph: Glyph
   let action: () -> Void
   @State private var hovering = false
@@ -415,7 +424,7 @@ private struct NavRow<Glyph: View>: View {
     Button(action: action) {
       HStack(spacing: 10) {
         glyph
-        Text(title).font(Theme.Font.title)
+        Text(section.title).font(Theme.Font.title)
         Spacer()
         if let count, count > 0 {
           Text("\(count)").font(Theme.Font.meta).monospacedDigit().foregroundStyle(countColor)
@@ -431,10 +440,10 @@ private struct NavRow<Glyph: View>: View {
       .contentShape(Rectangle())
     }
     .buttonStyle(.plain)
-    .keyboardShortcut(shortcut, modifiers: .command)
+    .keyboardShortcut(KeyEquivalent(section.shortcutKey), modifiers: .command)
     .onHover { hovering = $0 }
     .accessibilityAddTraits(selected ? .isSelected : [])
-    .help("\(title) (⌘\(String(shortcut.character)))")
+    .help("\(section.title) (⌘\(String(section.shortcutKey)))")
   }
 }
 

@@ -1,0 +1,110 @@
+import Foundation
+
+public enum PaletteAction: Hashable, Sendable {
+  case openTask(String)
+  case showSection(BoardSection)
+  case newTask, refresh, goBack, goForward
+  case markDone(String), reopen(String)
+}
+
+public struct PaletteEntry: Identifiable, Hashable, Sendable {
+  /// Stable across board updates, so the selection survives a live refresh.
+  public let id: String
+  public let title: String
+  /// The task ID; nil for commands.
+  public let detail: String?
+  public let status: StatusKind?
+  public let shortcut: String?
+  public let action: PaletteAction
+
+  static func task(_ card: TaskCard) -> Self {
+    Self(
+      id: "task:\(card.id)", title: card.title, detail: card.id, status: card.column.status, shortcut: nil,
+      action: .openTask(card.id))
+  }
+
+  static func command(_ id: String, _ title: String, shortcut: String? = nil, _ action: PaletteAction) -> Self {
+    Self(id: "command:\(id)", title: title, detail: nil, status: nil, shortcut: shortcut, action: action)
+  }
+
+  static func section(_ section: BoardSection) -> Self {
+    Self(
+      id: "section:\(section)", title: "Go to \(section.title)", detail: nil, status: nil,
+      shortcut: "⌘\(section.shortcutKey)", action: .showSection(section))
+  }
+}
+
+enum PaletteSearch {
+  /// How well an entry matches, best first.
+  private enum Match: CaseIterable {
+    case id, prefix, wordStart, substring, subsequence
+  }
+
+  static func results(for query: String, in entries: [PaletteEntry]) -> [PaletteEntry] {
+    let query = query.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+    guard !query.isEmpty else { return entries }
+    let matched = entries.compactMap { entry in match(entry, query).map { (entry, $0) } }
+    return Match.allCases.flatMap { tier in matched.filter { $0.1 == tier }.map(\.0) }
+  }
+
+  private static func match(_ entry: PaletteEntry, _ query: String) -> Match? {
+    let detail = entry.detail?.lowercased()
+    if let detail, detail == query || detail.split(separator: "-").last == Substring(query) { return .id }
+    let title = entry.title.lowercased()
+    let starts = title.ranges(of: query).map(\.lowerBound)
+    if starts.first == title.startIndex { return .prefix }
+    if starts.contains(where: { !title[title.index(before: $0)].isLetterOrNumber }) { return .wordStart }
+    if !starts.isEmpty || detail?.contains(query) == true { return .substring }
+    if isSubsequence(query, of: title) || detail.map({ isSubsequence(query, of: $0) }) == true {
+      return .subsequence
+    }
+    return nil
+  }
+
+  private static func isSubsequence(_ query: String, of text: String) -> Bool {
+    var remaining = text[...]
+    for character in query {
+      guard let found = remaining.firstIndex(of: character) else { return false }
+      remaining = remaining[remaining.index(after: found)...]
+    }
+    return true
+  }
+}
+
+extension Character {
+  fileprivate var isLetterOrNumber: Bool { isLetter || isNumber }
+}
+
+extension BoardModel {
+  public var paletteEntries: [PaletteEntry] {
+    var entries: [PaletteEntry] = []
+    if draft == nil, canActOnDetail, let taskID = openTaskID {
+      entries.append(
+        detail?.task.status == .done
+          ? .command("reopen", "Reopen", .reopen(taskID)) : .command("markDone", "Mark done", .markDone(taskID)))
+    }
+    entries.append(.command("newTask", "New Task", shortcut: "⌘N", .newTask))
+    entries.append(.command("refresh", "Refresh", shortcut: "⌘R", .refresh))
+    if canGoBack { entries.append(.command("goBack", "Back", shortcut: "⌘[", .goBack)) }
+    if canGoForward { entries.append(.command("goForward", "Forward", shortcut: "⌘]", .goForward)) }
+    entries += BoardSection.allCases.filter { $0 != section }.map(PaletteEntry.section)
+    if let projection {
+      entries += (projection.assignableTasks + projection.doneCards).map(PaletteEntry.task)
+    }
+    return entries
+  }
+
+  public func perform(_ action: PaletteAction) async {
+    paletteOpen = false
+    switch action {
+    case .openTask(let taskID): await open(taskID)
+    case .showSection(let section): self.section = section
+    case .newTask: newTaskRequested = true
+    case .refresh: await refresh()
+    case .goBack: await goBack()?.value
+    case .goForward: await goForward()?.value
+    case .markDone(let taskID): await markDone(on: taskID)
+    case .reopen(let taskID): await reopen(on: taskID)
+    }
+  }
+}

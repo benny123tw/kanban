@@ -3,7 +3,7 @@ import Foundation
 import KanbanBindings
 import Observation
 
-public enum BoardSection: Hashable, Sendable {
+public enum BoardSection: CaseIterable, Hashable, Sendable {
   case board, needsYou, working, waiting, done
 }
 
@@ -72,6 +72,7 @@ public final class BoardModel {
   public var selectedTaskID: String?
   public var unassignedExpanded = false
   public var newTaskRequested = false
+  public var paletteOpen = false
   public var unassignedNotice: String?
   /// Sessions with a create or assign write in flight. Rows, menus, and drops share it, so one
   /// session never has two claims racing.
