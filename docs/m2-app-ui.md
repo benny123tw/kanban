@@ -293,7 +293,7 @@ All Rust calls run off the main actor. Errors surface as text near the control t
 
 ## 9. Task detail (PR 5)
 
-PR 5 adds this view when a card or an attention row is opened. It replaces the board columns and leaves the sidebar in place. The detail read returns the task view, resume context, and timeline together. Live mode reads the board revision on screen, and pull mode reads the logs. A refresh reloads the open detail. A load for an earlier selection that finishes late is discarded.
+PR 5 adds this view when a card or an attention row is opened. It replaces the board columns and leaves the sidebar in place. The detail read returns the task view, resume context, and timeline together. Live mode reads the board revision on screen, and pull mode reads the logs. A refresh reloads the open detail. In live mode it does so even when the revision has not changed, because the recap comes from the agents' own files. A load for an earlier selection that finishes late is discarded.
 
 On a fresh open, a J / K move, or a return to a history page without a cached detail, the page immediately shows the snapshot’s title, status, next step, intent, sessions, and available properties. Activity has a quiet “Loading activity…” line below its usual heading. The read fills in Activity, and the recap when there is one, in the same scroll view, so the sections above the recap stay in place. A restored page uses the detail saved in history when available. Both the snapshot and cached views keep detail actions disabled until the current visit has read the task. This keeps a slow read from showing an empty page or letting an action use stale information.
 
