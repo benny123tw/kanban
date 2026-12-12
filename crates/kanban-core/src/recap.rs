@@ -109,15 +109,18 @@ fn read_tail(path: &Path, window: u64) -> Option<String> {
     let mut f = std::fs::File::open(path).ok()?;
     let len = f.metadata().ok()?.len();
     let start = len.saturating_sub(window);
-    f.seek(SeekFrom::Start(start)).ok()?;
+    // From the byte before the window, the window's lines start after the first newline read,
+    // whether that byte ends the previous line or the window starts inside one.
+    let from = start.saturating_sub(1);
+    f.seek(SeekFrom::Start(from)).ok()?;
     let mut buf = Vec::new();
-    f.take(window).read_to_end(&mut buf).ok()?;
+    f.take(len - from).read_to_end(&mut buf).ok()?;
     if start > 0 {
-        let partial = buf
+        let first_line = buf
             .iter()
             .position(|&b| b == b'\n')
             .map_or(buf.len(), |i| i + 1);
-        buf.drain(..partial);
+        buf.drain(..first_line);
     }
     Some(String::from_utf8_lossy(&buf).into_owned())
 }
@@ -339,6 +342,16 @@ mod tests {
         let transcript = write(&tmp.path().join("partial.jsonl"), &partial);
         assert_eq!(partial.len() - MIB, "garbage ".len());
         assert_eq!(task_recap(&[("claude", "s", 100, &transcript)]), None);
+
+        // The byte before the window ends a line, so the window's first line is whole.
+        let first = away("First in the window.", "2026-12-12T08:00:00Z");
+        let whole = filler(100) + &first + "\n" + &filler(MIB - first.len() - 1);
+        let transcript = write(&tmp.path().join("whole.jsonl"), &whole);
+        assert_eq!(whole.len() - MIB, 100);
+        assert_eq!(
+            task_recap(&[("claude", "s", 100, &transcript)]).map(|r| r.text),
+            Some("First in the window.".into())
+        );
 
         let inside = filler(MIB) + &away("Recent.", "2026-12-12T08:00:00Z") + "\n";
         let transcript = write(&tmp.path().join("inside.jsonl"), &inside);
