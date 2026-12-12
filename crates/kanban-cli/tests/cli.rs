@@ -631,6 +631,87 @@ fn show_renders_resume_context_and_timeline_and_adds_them_to_json() {
 }
 
 #[test]
+fn show_prints_the_agent_recap_after_the_intent() {
+    let dir = tempfile::tempdir().unwrap();
+    let transcript = dir.path().join("claude/s1.jsonl");
+    let rollout = dir
+        .path()
+        .join("codex/sessions/2026/12/12/rollout-thr_1.jsonl");
+    std::fs::create_dir_all(transcript.parent().unwrap()).unwrap();
+    std::fs::create_dir_all(rollout.parent().unwrap()).unwrap();
+    std::fs::write(
+        &transcript,
+        json!({"type": "system", "subtype": "away_summary",
+            "content": "Fixed the redirect.\nTests pass.", "timestamp": "2026-01-01T00:00:00Z"})
+        .to_string(),
+    )
+    .unwrap();
+    std::fs::write(
+        dir.path().join("codex/session_index.jsonl"),
+        json!({"id": "thr_1", "thread_name": "Add rate limits"}).to_string(),
+    )
+    .unwrap();
+    let start = |agent: &str, id: &str, path: &Path| {
+        json!({"ts_ms": 10, "agent": agent, "session_id": id, "event": "SessionStart",
+            "transcript_path": path})
+        .to_string()
+    };
+    std::fs::write(
+        dir.path().join(kanban_core::paths::EVENTS_FILE),
+        [
+            start("claude", "s1", &transcript),
+            start("codex", "thr_1", &rollout),
+        ]
+        .join("\n"),
+    )
+    .unwrap();
+    std::fs::write(
+        dir.path().join(kanban_core::paths::TASKS_FILE),
+        r#"{"ts_ms":1,"op":"create","task":"KAN-1","text":"Fix login"}
+{"ts_ms":2,"op":"claim","task":"KAN-1","session":"claude:s1"}
+{"ts_ms":3,"op":"intent","task":"KAN-1","text":"Fix the login redirect","by":"user"}
+{"ts_ms":4,"op":"create","task":"KAN-2","text":"Rate limits"}
+{"ts_ms":5,"op":"claim","task":"KAN-2","session":"codex:thr_1"}"#,
+    )
+    .unwrap();
+    let show = |id: &str, flags: &[&str]| {
+        let output = Command::new(BIN)
+            .args(["show", id])
+            .args(flags)
+            .env("KANBAN_HOME", dir.path())
+            .output()
+            .unwrap();
+        assert!(output.status.success());
+        String::from_utf8(output.stdout).unwrap()
+    };
+
+    let claude = show("KAN-1", &[]);
+    let mut lines = claude.lines().skip(1);
+    assert!(lines
+        .next()
+        .unwrap()
+        .starts_with("  intent: Fix the login redirect"));
+    let recap = lines.next().unwrap();
+    assert!(
+        recap.starts_with("  recap: Fixed the redirect. Tests pass.  (Claude recap, ")
+            && recap.ends_with("d ago)"),
+        "{claude}"
+    );
+    let codex = show("KAN-2", &[]);
+    assert!(
+        codex.contains("\n  recap: Add rate limits  (Codex thread title)\n"),
+        "{codex}"
+    );
+
+    let json: Value = serde_json::from_str(&show("KAN-1", &["--json"])).unwrap();
+    assert_eq!(
+        json["resume"]["recap"],
+        json!({"text": "Fixed the redirect.\nTests pass.", "source": "claude_recap",
+            "ts_ms": 1_767_225_600_000_u64, "session_key": "claude:s1"})
+    );
+}
+
+#[test]
 fn plain_list_collapses_unassigned() {
     let env = setup();
     seed(&env);

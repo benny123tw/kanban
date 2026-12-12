@@ -7,8 +7,8 @@ use kanban_core::hooks::{self, Agent, HookHome, HookReport};
 use kanban_core::resolve::{resolve_session, ResolvedSession, SessionEnv};
 use kanban_core::{
     now_ms, BoardError, BoardSnapshot, ClaimTarget, CommandGitResolver, GitResolver, IntentSource,
-    Kanban, NextStepSource, SessionState, SessionView, TaskCommand, TaskRollup, TaskStatus,
-    TaskView, TimelineEntryKind,
+    Kanban, NextStepSource, RecapSource, SessionState, SessionView, TaskCommand, TaskRollup,
+    TaskStatus, TaskView, TimelineEntryKind,
 };
 use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
@@ -644,6 +644,20 @@ fn cmd_show(ctx: &Ctx, id: &str) -> Result<(), BoardError> {
                 ago(now, intent.ts_ms)
             ),
         }
+    }
+    if let Some(recap) = &resume.recap {
+        let source = match recap.source {
+            RecapSource::ClaudeRecap => "Claude recap",
+            RecapSource::CodexThreadTitle => "Codex thread title",
+        };
+        let age = recap
+            .ts_ms
+            .map(|ts_ms| format!(", {}", ago(now, ts_ms)))
+            .unwrap_or_default();
+        println!(
+            "  recap: {}  ({source}{age})",
+            recap.text.replace(['\r', '\n'], " ")
+        );
     }
     if let Some(branch) = &resume.branch {
         println!("  branch: {branch}");
