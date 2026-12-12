@@ -9,6 +9,10 @@ updates:
     open-pull-requests-limit: 5
     commit-message:
       prefix: "chore(deps)"
+    # kanban-core supports Rust 1.85 (workspace rust-version), and Dependabot does not check it.
+    ignore:
+      - dependency-name: sha2
+        versions: [">=0.11"]
     groups:
       cargo-minor-and-patch:
         patterns:
