@@ -512,7 +512,7 @@ fn session_line(now: u64, s: &SessionView) -> String {
 
 fn task_status_label(task: &TaskView) -> &'static str {
     if task.archived_ms.is_some() {
-        "Archived"
+        "▫ archived"
     } else {
         rollup_label(task.rollup)
     }

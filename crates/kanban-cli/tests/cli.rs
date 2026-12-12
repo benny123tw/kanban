@@ -151,10 +151,10 @@ fn archive_and_unarchive_keep_a_task_available_in_show_and_its_history() {
     assert_eq!(archived["unassigned"], json!([]));
     assert_eq!(archived["notifications"], json!([]));
     let (_, listed, _) = ab(&env, cwd, &["list", "--archived"], &[]);
-    assert!(listed.contains("KAN-2   Archived"));
+    assert!(listed.contains("KAN-2   ▫ archived"));
     assert!(!listed.contains("KAN-1"));
     let (_, shown, _) = ab(&env, cwd, &["show", "KAN-2"], &[]);
-    assert!(shown.contains("[Archived]"));
+    assert!(shown.contains("[▫ archived]"));
     assert!(shown.contains("  archived"));
 
     assert_eq!(ab_json(&env, cwd, &["unarchive", "KAN-2"])["task"], "KAN-2");
