@@ -516,7 +516,7 @@ All palette behavior lives in one table, one ranking function, and one action sw
 
 The **Appearance** picker applies to the entire app immediately, including windows, sheets, menus, alerts, and glass. **System** (default) follows macOS by clearing the application appearance override. **Light** sets Aqua and **Dark** sets Dark Aqua. The app stores the choice in its own defaults domain, so Kanban and Kanban Dev each remember their selection.
 
-**Keyboard Shortcuts** comes after Appearance and before Health. It lists every action in the keymap under five headings, each editable action with a recorder, then **Reset All**. Settings and Open Board are fixed and show their keys read-only (§4.11).
+**Keyboard Shortcuts** comes after Appearance and before Health. It lists every action in the keymap under six headings, each editable action with a recorder, then **Reset All**. Settings and Open Board are fixed and show their keys read-only (§4.11).
 
 ### 4.9 Keyboard cursor on the board
 
@@ -565,7 +565,7 @@ The trailing toolbar shows `j` `k` move, `↩` open, and `?` keys on the board, 
 
 The root takes the keyboard back after many events, such as a task opened from a notification or the popover. While the Unassigned title field is open, the root skips these hand-backs, and Esc, J, and K in the detail also leave their keys to the field. Once the field closes, the root takes the keyboard back. When an overlay was opened over the title field, the field takes the keyboard back after the last overlay closes, with its text selected as on any focus. Setting the root's focus state to false would also take the keyboard from the field, so the root skips the hand-back entirely.
 
-**Keyboard Shortcuts** opens with `?` on the board or in detail, or with the always-available palette command. It uses the palette's width and placement, centered horizontally 80 pt below the top of the window. The panel fades over 120 ms, also under Reduce Motion. An opaque `card` fill, a `cardBorderStrong` hairline, and 12 pt corners keep the palette the window's only glass layer (§1). The sheet uses the palette's keycaps and groups the available bindings into Board, Task detail, Command palette, and Anywhere in the window. Each group reads the effective bindings from the keymap (§4.11) and leaves out cleared actions. Related actions share a row while their keys are the defaults. When any binding in that row changes, each bound action gets its own row. Fixed aliases remain visible.
+**Keyboard Shortcuts** opens with `?` on the board or in detail, or with the always-available palette command. It uses the palette's width and placement, centered horizontally 80 pt below the top of the window. The panel fades over 120 ms, also under Reduce Motion. An opaque `card` fill, a `cardBorderStrong` hairline, and 12 pt corners keep the palette the window's only glass layer (§1). The sheet uses the palette's keycaps and groups the available bindings into Board, Task detail, Command palette, Anywhere in the window, and Anywhere on your Mac. The last group lists the bound global hotkeys (§4.11), and the sheet leaves it out when neither is bound. Each group reads the effective bindings from the keymap (§4.11) and leaves out cleared actions. Related actions share a row while their keys are the defaults. When any binding in that row changes, each bound action gets its own row. Fixed aliases remain visible.
 
 The sheet takes keyboard focus while open. Esc or the effective Toggle keyboard shortcuts binding, `?` by default, dismisses only the sheet, leaving the detail underneath in place. A click outside, a change of page (including ⌘1–⌘5 and ⌘[ / ⌘]), or opening the palette with ⌘K or the New Task sheet with ⌘N also dismisses it. Board and detail keys, swipes, and mouse side buttons are inactive while it covers the page. When the last overlay closes, focus returns as it does after dismissing the palette.
 
@@ -596,22 +596,26 @@ People can change, clear, or reset a shortcut that collides with another app or 
 - the popover's buttons
 - help text and the held-⌘ badges (§4.10)
 - the palette's command keycaps (§4.7)
-- the board and detail toolbar hints and all four groups in Keyboard Shortcuts (§4.9)
+- the board and detail toolbar hints and every group in Keyboard Shortcuts (§4.9)
+- the global hotkeys that Kanban registers with macOS
 
 A cleared action has no key equivalent and shows no keycap or badge. Views get the keymap from the SwiftUI environment, and the menus read it from the app.
 
 | Scope | Where it acts | Rule |
 | --- | --- | --- |
+| `global` | Every app, through a system-wide hotkey | Needs ⌘, ⌥, or ⌃ |
 | `app` | Menu commands and window controls | Needs ⌘ |
 | `board`, `detail` | Behind the focus gate in §4.9 | May use bare keys, never ⌘ |
 | `palette` | The palette's search field | ⌃, optionally with ⇧, never ⌥ |
 
 Board and task detail keys leave ⌘ to the menus. AppKit offers a ⌘ key to the menu bar before the board sees it, and matches a menu item by the character the key types with Shift as well as by the chord. A board key such as ⇧⌘1 would therefore be lost to New Task bound to ⌘! on a layout where `!` is unshifted. Every `app` action and every menu item in `KeyChord.usedByMenu` needs ⌘. The Window menu items without ⌘ need Fn, and the board drops keys pressed with Fn. A board or detail key without ⌘ can't reach a menu, so the recorder needs no check against the menus' effective keys. None of the defaults uses ⌘.
 
-Bindings in overlapping scopes can't share a chord. For conflicts, `app` overlaps every scope. The other scopes overlap only themselves. A shared action has one ID and both `board` and `detail` in its scope set, so its binding must be available on both pages. An action exclusive to the board can use the same binding as one exclusive to the detail.
+Bindings in overlapping scopes can't share a chord. For conflicts, `global` and `app` overlap every scope. The other scopes overlap only themselves. A shared action has one ID and both `board` and `detail` in its scope set, so its binding must be available on both pages. An action exclusive to the board can use the same binding as one exclusive to the detail.
 
 | Action ID | Scopes | Default |
 | --- | --- | --- |
+| `global.showBoard` | global | ⌃⌥⌘K |
+| `global.commandPalette` | global | None |
 | `board.cursorDown` | board | `j` |
 | `board.cursorUp` | board | `k` |
 | `board.cursorLeft` | board | `h` |
@@ -646,7 +650,7 @@ Only keys that type a visible character can be recorded. Arrows, Return, Space, 
 2. A menu item outside the keymap uses it: Undo ⌘Z, Redo ⇧⌘Z, Cut ⌘X, Copy ⌘C, Paste ⌘V, Select All ⌘A, Emoji & Symbols ⌃⌘Space, Close All ⌥⌘W, Minimize All ⌥⌘M, the hidden Toggle Sidebar ⌥⌘S, and Help ⌘?.
 3. It breaks its scope's rule.
 4. Its key can't be recorded.
-5. A fixed key uses it in that scope. The palette keeps ⌃N and ⌃P and the standard Cocoa control editing chords. The `palette.up` default is the exception for ⌃K. Clearing or moving that binding gives ⌃K back to Cocoa. On the board and in task detail, the fixed keys are arrows, Return, Esc, and Tab. None of them can be recorded, so this step never applies there.
+5. A fixed key uses it in a scope that the action's scope overlaps. The palette keeps ⌃N and ⌃P and the standard Cocoa control editing chords, so a global binding can't take them either. The `palette.up` default is the exception for ⌃K. Clearing or moving that binding gives ⌃K back to Cocoa. On the board and in task detail, the fixed keys are arrows, Return, Esc, and Tab. None of them can be recorded, so this step never applies there.
 6. Another action in an overlapping scope uses it. The message names each owner. **Replace** moves the chord and clears the other action in one write when there is one editable owner. A double tap counts by its trigger. While `board.first` is `gg`, a bare `g` for another board action would break the sequence, so the message names First card. **Replace** then clears First card. Task detail actions don't overlap the board, so they may use a bare `g`.
 
 The menu list comes from a scratch SwiftUI app with Kanban's scenes, on macOS 26.5.1: a `.window` `MenuBarExtra`, the Settings `Window`, the board `Window` with a hidden title bar, and the same `.commands`. With both windows open and the board window key, the app opened each menu and submenu with `popUp`, and printed every key equivalent, hidden and alternate items included. AppKit adds the Window menu's Close, Close All, Minimize All, Fill, Center, and Move & Resize items only when that menu opens, so a walk of the closed menus misses them. Fill (fn⌃F), Center (fn⌃C), Return to Previous Size (fn⌃R), and View › Enter Full Screen (fn F) have no ⌘, so they can't collide with an `app` chord. A new menu item with a key equivalent needs an entry in `KeyChord.usedByMenu`.
@@ -678,10 +682,11 @@ keyBindings = {
 - A value that can't be read, or a newer version, reads as the defaults. The next change writes a version 1 value.
 - An override that breaks a rule, or that shares a chord with another action, falls back to its default with no message. All conflicting overrides fall back together and the check repeats, so the result doesn't depend on the order of the stored entries.
 
-**Settings.** The section groups the actions under five headings, each in table order:
+**Settings.** The section groups the actions under six headings, each in table order:
 
 | Heading | Actions |
 | --- | --- |
+| Global | The `global` actions |
 | Commands | The `app` actions |
 | Board | Actions only on the board |
 | Board and task detail | `board.palette`, `board.shortcuts`, `board.halfPageDown`, and `board.halfPageUp` |
@@ -690,7 +695,7 @@ keyBindings = {
 
 The Board, Task detail, and Command palette headings match the shortcuts sheet (§4.9). The sheet shows the shared actions in both page groups. Settings lists each action once, because one binding serves both pages, and the shared heading says so.
 
-An editable row shows its binding in a recorder field, a **Clear** button, and a **Reset** button when the binding differs from the default. Board and task detail keys show as the sheet shows them: `j`, `gg`, `G`, and `?`. A key that types nothing visible shows its name, so a refusal reads “Space can’t be used as a shortcut.” A fixed row shows its keycap. **Reset All** restores every default. A change applies immediately in the menu bar, the board window, and the popover.
+An editable row shows its binding in a recorder field, a **Clear** button, and a **Reset** button when the binding differs from the default. Open command palette has no default, so **Clear** does what **Reset** would and the row has no **Reset**. Board and task detail keys show as the sheet shows them: `j`, `gg`, `G`, and `?`. A key that types nothing visible shows its name, so a refusal reads “Space can’t be used as a shortcut.” A fixed row shows its keycap. **Reset All** restores every default. A change applies immediately in the menu bar, the board window, and the popover.
 
 - Click the field to record, and click it again to cancel. Only one row records at a time.
 - The next chord is bound, or the row says why it can't be. A row that refused a chord keeps recording, so the next chord can try again.
@@ -706,7 +711,53 @@ An editable row shows its binding in a recorder field, a **Clear** button, and a
 
 **Live menus.** SwiftUI writes a command's key equivalent only when that menu updates, for example when it opens. Key equivalent dispatch doesn't update the menu. In the scratch app, after a rebinding from ⌘K to ⇧⌘T, ⌘K still ran the command, ⇧⌘T didn't, and the menu item kept ⌘K. After each change, `KanbanApp` therefore calls `menuNeedsUpdate(_:)` on the delegate of every main-menu submenu, on the next turn of the main queue, and SwiftUI writes the new key equivalents itself. A call in the same turn as the change still read the old binding. The app never sets `NSMenuItem.keyEquivalent` directly. Button shortcuts in the board window and the popover need no help. A Swift test hosts `PopoverView` and checks that ⌘N stops working and ⇧⌘T starts after a rebinding, and that neither works after **Clear**.
 
-A global hotkey is not part of #104.
+#### Global hotkeys
+
+#104 left global hotkeys out. [#122](https://github.com/benny123tw/kanban/issues/122) adds two, which work while another app is active, while the board window is closed, and while Kanban runs from the menu bar only.
+
+- **Show board** (`global.showBoard`, ⌃⌥⌘K) brings Kanban forward and opens or raises the board window. It calls `BoardPresenter.present()`, the same path as the popover's **Open Board**, including the switch from `.accessory`.
+- **Open command palette** (`global.commandPalette`, no default) does the same, then opens the palette over the board. When **Go › Command Palette…** is disabled (§4.7), it only brings the board forward. A second press leaves an open palette open, unlike ⌘K, which toggles it.
+
+The defaults were decided on 2026-12-14. ⌃⌥⌘K is the palette's ⌘K with Control and Option added. Clearing it stores `none` in `keyBindings`, as for any other action.
+
+**Registration.** Kanban registers each bound global action with Carbon's `RegisterEventHotKey` and handles `kEventHotKeyPressed` on the event dispatcher target. Carbon hotkeys need no Accessibility or Input Monitoring permission and no new dependency. A `CGEventTap` would need one of those permissions, and an `NSEvent` global monitor can't stop the key from reaching the frontmost app. The registration follows the keymap live. A changed binding unregisters the old chord and registers the new one, and a cleared binding unregisters it. Kanban doesn't unregister on quit, because macOS releases a process's hotkeys when it exits.
+
+Carbon registers a key code, but the keymap stores a character. A global row reads a key from the layout's Command table, as an `app` row does. Registration looks for the key that types the stored character with ⌘ on the current layout, through `UCKeyTranslate`. The recorder refuses keypad keys, because the stored character would register the main key instead. The row then reads “⌃⌥⌘1 on the keypad can’t be used as a shortcut.” A keyboard layout change can move the character to another key, so Kanban registers every binding again when the selected input source changes.
+
+**Scope rules.** A global chord needs ⌘, ⌥, or ⌃. Shift alone is refused with “Global shortcuts need Command, Option, or Control.” The reserved and menu refusals apply as for `app` actions. On macOS 26.5.1, an unsandboxed test process registered ⌥K and ⌥⇧K without an error, so Option alone is allowed. Whether such a hotkey fires was not checked.
+
+macOS takes a registered chord before any app sees it, Kanban included. A global binding therefore overlaps every scope:
+
+- With `app`, Kanban's own menu command would never run. ⌘K for Show board reads “⌘K is used by Command Palette.” with **Replace**.
+- With `board` and `detail`, bare keys can't collide, because a global chord needs a modifier. Page chords with ⌃ or ⌥ can, such as ⌃U for half a page up.
+- With `palette`, ⌃ chords can collide, such as ⌃J. The palette's fixed keys refuse a global binding too, so ⌃N, ⌃P, and Cocoa editing chords such as ⌃A and ⌃D stay with text fields in Kanban and in every other app.
+
+**When macOS refuses a chord.** The binding stays saved, and the row shows why below its title until the binding changes or registration succeeds. VoiceOver hears the same reason after the capture announcement.
+
+| Result | Row |
+| --- | --- |
+| `eventHotKeyExistsErr` | “⌃⌥⌘K is used by another app.” |
+| No key on the current layout types the character | “⌃⌥⌘Ö isn’t on the current keyboard layout.” |
+| Any other error | “macOS refused ⌃⌥⌘K (error -50).” with the status |
+
+Kanban registers with `kEventHotKeyExclusive`. In a test on macOS 26.5.1, a second exclusive registration of a chord failed with `eventHotKeyExistsErr`, from another process or the same one. An exclusive registration succeeded after another process had registered the chord without that option. CarbonEvents.h says that the earlier registrant then stops getting the chord while Kanban holds it. Kanban therefore detects only apps that register exclusively. macOS shortcuts set in System Settings aren't detected either, and `KeyChord.reservedBySystem` lists only some of them.
+
+Kanban tries a refused chord again at these times:
+
+- when any binding changes, including **Replace**, **Clear**, and **Reset All**
+- when Kanban becomes active
+- when the Keyboard Shortcuts section appears in Settings, so the rows show the current result
+- when the keyboard layout changes, which registers every binding again
+
+Nothing polls. If the other app releases the chord while Kanban stays in the background, the hotkey starts working the next time Kanban becomes active.
+
+**Recording.** While a row records, Kanban unregisters its own hotkeys and registers them again when the recording ends. Otherwise ⌃⌥⌘K would bring the board forward and end the recording, instead of reading “⌃⌥⌘K is used by Show board.” Hotkeys of other apps still take their chords before Settings sees them.
+
+**Kanban and Kanban Dev.** Separate defaults domains keep their bindings apart, but both default to ⌃⌥⌘K. The second build to register it gets “used by another app”. After the first build quits, the second takes the chord the next time it becomes active. In a live check, a scratch process held ⌃⌥⌘K exclusively while Kanban Dev launched. Kanban Dev didn't get the chord, and it took the chord after the process quit and Kanban Dev became active again.
+
+**Shortcuts sheet.** The sheet lists the app's window commands, so it also lists the bound global actions, under Anywhere on your Mac (§4.9). It shows the effective binding even when macOS refused it. Settings shows the reason.
+
+**Tests.** `GlobalHotKeys` keeps the registration state and talks to macOS through `HotKeyRegistrar`, so Swift tests drive refusals and retries with a fake. One test uses the Carbon registrar. It registers ⌃⌥⇧⌘J, checks that a second exclusive registration fails, and sends itself a `kEventHotKeyPressed` event. No test presses a real key, because posting key events needs Accessibility permission.
 
 ## 12. Deferred to M3
 
