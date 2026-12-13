@@ -6,11 +6,11 @@ import Testing
 @testable import KanbanUI
 
 private func taskEntry(_ id: String, _ title: String) -> PaletteEntry {
-  PaletteEntry(id: "task:\(id)", title: title, detail: id, status: .waiting, shortcut: nil, action: .openTask(id))
+  PaletteEntry(id: "task:\(id)", title: title, detail: id, status: .waiting, keyAction: nil, action: .openTask(id))
 }
 
 private func commandEntry(_ title: String) -> PaletteEntry {
-  PaletteEntry(id: "command:\(title)", title: title, detail: nil, status: nil, shortcut: nil, action: .refresh)
+  PaletteEntry(id: "command:\(title)", title: title, detail: nil, status: nil, keyAction: nil, action: .refresh)
 }
 
 private func detail(_ task: TaskView) -> TaskDetail {
@@ -117,8 +117,15 @@ func controlChordsMoveThePaletteSelection(key: String, movement: PaletteSelectio
         "command:newTask", "command:refresh", "command:keyboardShortcuts", "section:needsYou", "section:working",
         "section:waiting", "section:done",
       ] + tasks)
+  let keymap = try TemporaryKeymap()
+  defer { keymap.remove() }
   #expect(
-    model.paletteEntries.map(\.shortcut) == ["⌘N", "⌘R", nil, "⌘2", "⌘3", "⌘4", "⌘5", nil, nil, nil, nil])
+    model.paletteEntries.map { $0.keyAction.flatMap(keymap.keymap.display) }
+      == ["⌘N", "⌘R", nil, "⌘2", "⌘3", "⌘4", "⌘5", nil, nil, nil, nil])
+  keymap.keymap.clear(.refresh)
+  #expect(keymap.keymap.bind(KeyChord("t", [.shift, .command]), to: .newTask) == nil)
+  #expect(
+    model.paletteEntries.prefix(3).map { $0.keyAction.flatMap(keymap.keymap.display) } == ["⇧⌘T", nil, nil])
   #expect(model.paletteEntries.suffix(4).map(\.status) == [.needsYou, .working, .waiting, .done])
 
   model.section = .needsYou

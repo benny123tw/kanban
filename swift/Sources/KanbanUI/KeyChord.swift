@@ -1,0 +1,92 @@
+import AppKit
+import SwiftUI
+
+public struct KeyModifiers: OptionSet, Hashable, Sendable {
+  public let rawValue: Int
+  public init(rawValue: Int) { self.rawValue = rawValue }
+
+  public static let control = Self(rawValue: 1 << 0)
+  public static let option = Self(rawValue: 1 << 1)
+  public static let shift = Self(rawValue: 1 << 2)
+  public static let command = Self(rawValue: 1 << 3)
+
+  /// In the order macOS draws them. The names are the stored form, so renaming one loses stored
+  /// bindings.
+  static let ordered: [(modifier: KeyModifiers, symbol: String, name: String)] = [
+    (.control, "⌃", "control"), (.option, "⌥", "option"), (.shift, "⇧", "shift"), (.command, "⌘", "command"),
+  ]
+
+  init(_ flags: NSEvent.ModifierFlags) {
+    self = []
+    if flags.contains(.control) { insert(.control) }
+    if flags.contains(.option) { insert(.option) }
+    if flags.contains(.shift) { insert(.shift) }
+    if flags.contains(.command) { insert(.command) }
+  }
+
+  var eventModifiers: EventModifiers {
+    var modifiers: EventModifiers = []
+    if contains(.control) { modifiers.insert(.control) }
+    if contains(.option) { modifiers.insert(.option) }
+    if contains(.shift) { modifiers.insert(.shift) }
+    if contains(.command) { modifiers.insert(.command) }
+    return modifiers
+  }
+}
+
+/// The key is what it types without Shift, so Shift is always explicit. `G` is `g` with Shift.
+public struct KeyChord: Hashable, Sendable {
+  public let key: Character
+  public let modifiers: KeyModifiers
+
+  public init(_ key: Character, _ modifiers: KeyModifiers = .command) {
+    if key.isUppercase, let lower = key.lowercased().first, lower != key {
+      self.key = lower
+      self.modifiers = modifiers.union(.shift)
+    } else {
+      self.key = key
+      self.modifiers = modifiers
+    }
+  }
+
+  /// Caps Lock makes AppKit report an uppercase letter without Shift, and it never adds Shift.
+  init?(characters: String, flags: NSEvent.ModifierFlags) {
+    guard characters.count == 1, var key = characters.first else { return nil }
+    if flags.contains(.capsLock), !flags.contains(.shift) { key = key.lowercased().first ?? key }
+    self.init(key, KeyModifiers(flags))
+  }
+
+  /// The layout's Command table gives the key without Shift or Caps Lock, and gives the Latin
+  /// letters that ⌘ shortcuts use on layouts such as Russian.
+  init?(event: NSEvent) {
+    guard let characters = event.characters(byApplyingModifiers: .command) ?? event.charactersIgnoringModifiers
+    else { return nil }
+    self.init(characters: characters, flags: event.modifierFlags)
+  }
+
+  var isRecordable: Bool {
+    let functionKeys: ClosedRange<UInt32> = 0xF700...0xF8FF
+    return !key.isWhitespace
+      && !key.unicodeScalars.contains { $0.properties.generalCategory == .control || functionKeys.contains($0.value) }
+  }
+
+  public var display: String {
+    KeyModifiers.ordered.filter { modifiers.contains($0.modifier) }.map(\.symbol).joined() + keyName
+  }
+
+  /// VoiceOver reads ⌘ and ⇧ as symbol names, so announcements spell the modifiers out.
+  public var spoken: String {
+    (KeyModifiers.ordered.filter { modifiers.contains($0.modifier) }.map { $0.name.capitalized } + [keyName])
+      .joined(separator: " ")
+  }
+
+  private var keyName: String {
+    switch key {
+    case " ": "Space"
+    case "\t": "Tab"
+    case "\r": "Return"
+    case "\u{1B}": "Esc"
+    default: String(key).uppercased()
+    }
+  }
+}

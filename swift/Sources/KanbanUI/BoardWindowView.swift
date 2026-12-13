@@ -593,6 +593,7 @@ private struct NavRow<Glyph: View>: View {
   let selected: Bool
   @ViewBuilder let glyph: Glyph
   let action: () -> Void
+  @Environment(Keymap.self) private var keymap
   @State private var hovering = false
 
   var body: some View {
@@ -602,7 +603,7 @@ private struct NavRow<Glyph: View>: View {
         Text(section.title).font(Theme.Font.title)
         Spacer()
           .overlay(alignment: .trailing) {
-            ShortcutBadge(section.shortcut)
+            ShortcutBadge(section.keyAction)
           }
         if let count, count > 0 {
           Text("\(count)").font(Theme.Font.meta).monospacedDigit().foregroundStyle(countColor)
@@ -618,10 +619,10 @@ private struct NavRow<Glyph: View>: View {
       .contentShape(Rectangle())
     }
     .buttonStyle(.plain)
-    .keyboardShortcut(section.shortcut.keyboardShortcut)
+    .keyboardShortcut(keymap.keyboardShortcut(for: section.keyAction))
     .onHover { hovering = $0 }
     .accessibilityAddTraits(selected ? .isSelected : [])
-    .help(section.shortcut.help(section.title))
+    .help(keymap.help(section.title, for: section.keyAction))
   }
 }
 
@@ -717,33 +718,35 @@ private struct PageKeyHints: View {
 
 private struct HistoryButtons: View {
   let model: BoardModel
+  @Environment(Keymap.self) private var keymap
 
   var body: some View {
     HStack(spacing: 2) {
-      button("Back", systemImage: "chevron.left", shortcut: .back, target: model.backHistory.last) {
+      button("Back", systemImage: "chevron.left", action: .back, target: model.backHistory.last) {
         model.goBack()
       }
-      button("Forward", systemImage: "chevron.right", shortcut: .forward, target: model.forwardHistory.last) {
+      button("Forward", systemImage: "chevron.right", action: .forward, target: model.forwardHistory.last) {
         model.goForward()
       }
     }
   }
 
   private func button(
-    _ title: String, systemImage: String, shortcut: AppShortcut, target: HistoryEntry?, action: @escaping () -> Void
+    _ title: String, systemImage: String, action keyAction: KeyAction, target: HistoryEntry?,
+    perform: @escaping () -> Void
   ) -> some View {
-    Button(action: action) {
+    Button(action: perform) {
       Image(systemName: systemImage)
         .font(Theme.Font.historyIcon)
         .frame(width: Theme.Metric.historyIconWidth)
         .overlay {
-          ShortcutBadge(shortcut)
+          ShortcutBadge(keyAction)
             .offset(y: 15)
         }
     }
     .buttonStyle(KanbanButtonStyle(kind: .ghost))
     .disabled(target == nil)
-    .help(shortcut.help(title))
+    .help(keymap.help(title, for: keyAction))
     .accessibilityLabel(target.map { "\(title) to \(Self.name(of: $0.page))" } ?? title)
   }
 
@@ -762,6 +765,7 @@ private struct HistoryButtons: View {
 private struct ToolbarView: View {
   @Bindable var model: BoardModel
   let showsKeyHints: Bool
+  @Environment(Keymap.self) private var keymap
   @State private var archiveConfirmation: ArchiveDoneConfirmation?
 
   var body: some View {
@@ -788,21 +792,21 @@ private struct ToolbarView: View {
         Task { await model.refresh() }
       } label: {
         RefreshIcon(model: model)
-        ShortcutLabel(title: "Refresh", keys: AppShortcut.refresh.display)
+        ShortcutLabel(title: "Refresh", keys: keymap.display(.refresh))
       }
       .buttonStyle(KanbanButtonStyle(kind: .secondary))
-      .keyboardShortcut(AppShortcut.refresh.keyboardShortcut)
-      .help(AppShortcut.refresh.help("Refresh"))
+      .keyboardShortcut(keymap.keyboardShortcut(for: .refresh))
+      .help(keymap.help("Refresh", for: .refresh))
       .disabled(model.isRefreshing)
 
       Button {
         model.newTaskRequested = true
       } label: {
-        ShortcutLabel(title: "New Task", keys: AppShortcut.newTask.display, onPrimary: true)
+        ShortcutLabel(title: "New Task", keys: keymap.display(.newTask), onPrimary: true)
       }
       .buttonStyle(KanbanButtonStyle(kind: .primary))
-      .keyboardShortcut(AppShortcut.newTask.keyboardShortcut)
-      .help(AppShortcut.newTask.help("New Task"))
+      .keyboardShortcut(keymap.keyboardShortcut(for: .newTask))
+      .help(keymap.help("New Task", for: .newTask))
     }
     .padding(.horizontal, 16)
     .frame(height: Theme.Metric.toolbarHeight)
@@ -968,6 +972,7 @@ private struct BoardContentView: View {
 
 private struct EmptyBoardBlock: View {
   let newTask: () -> Void
+  @Environment(Keymap.self) private var keymap
 
   var body: some View {
     VStack(spacing: 14) {
@@ -987,7 +992,7 @@ private struct EmptyBoardBlock: View {
       .frame(maxWidth: Theme.Metric.emptyTextMaxWidth)
       HStack(spacing: 10) {
         Button(action: newTask) {
-          ShortcutLabel(title: "New Task", keys: AppShortcut.newTask.display)
+          ShortcutLabel(title: "New Task", keys: keymap.display(.newTask))
         }
         .buttonStyle(KanbanButtonStyle(kind: .secondary))
         Text("or run")

@@ -33,6 +33,7 @@ private struct KanbanApp: App {
   @State private var model: BoardModel
   @State private var gate: SetupGate
   @State private var settings: SettingsModel
+  @State private var keymap = Keymap(didChange: refreshMenuKeyEquivalents)
 
   init() {
     let sandbox = DevSandbox.forThisBuild()
@@ -58,6 +59,7 @@ private struct KanbanApp: App {
         model: model, presentBoard: { presenter.present() },
         presentSettings: { presenter.present(.settings) },
         updateStatus: updateStatus)
+      .environment(keymap)
     } label: {
       ConnectingMenuBarLabel(presenter: presenter) {
         MenuBarLabel(count: model.projection?.counts.attention ?? 0)
@@ -75,6 +77,7 @@ private struct KanbanApp: App {
         presenter.present()
       }
       .background(WindowReader { presenter.track($0, as: .settings) })
+      .environment(keymap)
     }
     .defaultLaunchBehavior(.suppressed)
     .defaultSize(width: Theme.Metric.settingsWidth, height: 760)
@@ -84,6 +87,7 @@ private struct KanbanApp: App {
     Window("Kanban", id: BoardPresenter.windowID) {
       SetupRoot(model: model, setup: gate)
         .background(WindowReader { presenter.track($0) })
+        .environment(keymap)
     }
     .defaultLaunchBehavior(.suppressed)
     .defaultSize(Theme.Metric.windowDefault)
@@ -91,7 +95,7 @@ private struct KanbanApp: App {
     .commands {
       CommandGroup(replacing: .appSettings) {
         Button("Settings…") { presenter.present(.settings) }
-          .keyboardShortcut(AppShortcut.settings.keyboardShortcut)
+          .keyboardShortcut(keymap.keyboardShortcut(for: .settings))
       }
       AppInfoCommands(updateStatus: updateStatus, gate: gate) {
         gate.open()
@@ -103,15 +107,26 @@ private struct KanbanApp: App {
           if !model.paletteOpen { presenter.present() }
           model.paletteOpen.toggle()
         }
-        .keyboardShortcut(AppShortcut.commandPalette.keyboardShortcut)
+        .keyboardShortcut(keymap.keyboardShortcut(for: .commandPalette))
         .disabled(gate.isShowing || model.newTaskRequested || model.draft != nil)
         Divider()
         Button("Back") { model.goBack() }
-          .keyboardShortcut(AppShortcut.back.keyboardShortcut)
+          .keyboardShortcut(keymap.keyboardShortcut(for: .back))
           .disabled(gate.isShowing || !model.canGoBack || model.newTaskRequested)
         Button("Forward") { model.goForward() }
-          .keyboardShortcut(AppShortcut.forward.keyboardShortcut)
+          .keyboardShortcut(keymap.keyboardShortcut(for: .forward))
           .disabled(gate.isShowing || !model.canGoForward || model.newTaskRequested)
+      }
+    }
+  }
+
+  /// SwiftUI writes a command's key equivalent only when its menu updates, and key equivalent
+  /// dispatch doesn't update it, so a rebound command would keep its old chord until the menu
+  /// next opened. The update waits a turn of the main queue, after SwiftUI re-reads the keymap.
+  @MainActor private static func refreshMenuKeyEquivalents() {
+    DispatchQueue.main.async {
+      for case let menu? in NSApp.mainMenu?.items.map(\.submenu) ?? [] {
+        menu.delegate?.menuNeedsUpdate?(menu)
       }
     }
   }

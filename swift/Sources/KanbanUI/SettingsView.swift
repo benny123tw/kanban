@@ -26,6 +26,7 @@ public struct SettingsView: View {
       VStack(alignment: .leading, spacing: 28) {
         header
         appearanceSection
+        ShortcutSettingsSection()
         healthSection
         notificationsSection
         dataSection
@@ -334,7 +335,7 @@ private struct SettingsVersionRow: View {
   }
 }
 
-private struct SettingsSection<Content: View>: View {
+struct SettingsSection<Content: View>: View {
   let title: String
   @ViewBuilder let content: Content
 
@@ -355,7 +356,7 @@ private struct SettingsSection<Content: View>: View {
   }
 }
 
-private struct SettingsRow<Content: View, Trailing: View>: View {
+struct SettingsRow<Content: View, Trailing: View>: View {
   var label: String?
   @ViewBuilder let content: Content
   @ViewBuilder let trailing: Trailing

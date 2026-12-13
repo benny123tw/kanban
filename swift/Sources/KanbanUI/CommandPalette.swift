@@ -15,7 +15,7 @@ public struct PaletteEntry: Identifiable, Hashable, Sendable {
   /// The task ID; nil for commands.
   public let detail: String?
   public let status: StatusKind?
-  public let shortcut: String?
+  public let keyAction: KeyAction?
   public let action: PaletteAction
 
   /// The status glyph is hidden from VoiceOver, so the label names the status.
@@ -25,18 +25,18 @@ public struct PaletteEntry: Identifiable, Hashable, Sendable {
 
   static func task(_ card: TaskCard) -> Self {
     Self(
-      id: "task:\(card.id)", title: card.title, detail: card.id, status: card.column.status, shortcut: nil,
+      id: "task:\(card.id)", title: card.title, detail: card.id, status: card.column.status, keyAction: nil,
       action: .openTask(card.id))
   }
 
-  static func command(_ id: String, _ title: String, shortcut: AppShortcut? = nil, _ action: PaletteAction) -> Self {
-    Self(id: "command:\(id)", title: title, detail: nil, status: nil, shortcut: shortcut?.display, action: action)
+  static func command(_ id: String, _ title: String, keyAction: KeyAction? = nil, _ action: PaletteAction) -> Self {
+    Self(id: "command:\(id)", title: title, detail: nil, status: nil, keyAction: keyAction, action: action)
   }
 
   static func section(_ section: BoardSection) -> Self {
     Self(
       id: "section:\(section)", title: "Go to \(section.title)", detail: nil, status: nil,
-      shortcut: section.shortcut.display, action: .showSection(section))
+      keyAction: section.keyAction, action: .showSection(section))
   }
 }
 
@@ -101,11 +101,11 @@ extension BoardModel {
         entries.append(.command("markDone", "Mark done", .markDone(task.id)))
       }
     }
-    entries.append(.command("newTask", "New Task", shortcut: .newTask, .newTask))
-    entries.append(.command("refresh", "Refresh", shortcut: .refresh, .refresh))
+    entries.append(.command("newTask", "New Task", keyAction: .newTask, .newTask))
+    entries.append(.command("refresh", "Refresh", keyAction: .refresh, .refresh))
     entries.append(.command("keyboardShortcuts", "Keyboard Shortcuts", .keyboardShortcuts))
-    if canGoBack { entries.append(.command("goBack", "Back", shortcut: .back, .goBack)) }
-    if canGoForward { entries.append(.command("goForward", "Forward", shortcut: .forward, .goForward)) }
+    if canGoBack { entries.append(.command("goBack", "Back", keyAction: .back, .goBack)) }
+    if canGoForward { entries.append(.command("goForward", "Forward", keyAction: .forward, .goForward)) }
     entries += BoardSection.allCases.filter { $0 != section }.map(PaletteEntry.section)
     if let projection {
       entries += (projection.assignableTasks + projection.doneCards).map(PaletteEntry.task)
