@@ -685,13 +685,16 @@ struct PageKeyHints: View {
 
   static func rows(detail: Bool, keymap: Keymap) -> [KeyboardShortcutsView.Row] {
     func group(_ title: String, _ actions: [KeyAction]) -> [KeyboardShortcutsView.Row] {
-      KeyboardShortcutsView.rows(title, actions, keymap: keymap) { keymap.pageDisplay($0, uppercase: detail) }
+      KeyboardShortcutsView.rows(title, actions, keymap: keymap) {
+        keymap.display($0).map { detail ? $0.uppercased() : $0 }
+      }
+      .map { (title: $0.title.lowercased(), keys: $0.keys) }
     }
     var rows: [KeyboardShortcutsView.Row]
     if detail {
       rows = [("board", ["esc"])] + group("next task", [.detailNext, .detailPrevious])
     } else {
-      let open = keymap.isDefault(.boardOpen) ? nil : keymap.pageDisplay(.boardOpen)
+      let open = keymap.isDefault(.boardOpen) ? nil : keymap.display(.boardOpen)
       rows = group("move", [.boardCursorDown, .boardCursorUp]) + [("open", ["↩"] + (open.map { [$0] } ?? []))]
     }
     rows += group("keys", [.boardShortcuts])

@@ -6,14 +6,14 @@ struct ShortcutRecorder: Equatable {
     case idle
     case recording(KeyAction)
     /// Why the last chord was refused. It outlasts the recording, so Tab can still reach Replace.
-    case refused(KeyAction, KeyChord, ChordRefusal, recording: Bool)
+    case refused(KeyAction, KeyBinding, ChordRefusal, recording: Bool)
   }
 
   enum Event {
     case arm(KeyAction)
     /// `refusal` is the keymap's verdict on the chord for the recording action.
     case press(KeyChord, refusal: ChordRefusal?)
-    /// `refusal` is the keymap's verdict on the action's default chord.
+    /// `refusal` is the keymap's verdict on the action's default binding.
     case reset(KeyAction, refusal: ChordRefusal?)
     case replace
     case clear(KeyAction)
@@ -23,22 +23,31 @@ struct ShortcutRecorder: Equatable {
 
   enum Outcome: Equatable {
     case armed(KeyAction)
-    case captured(KeyAction, KeyChord)
-    case replaced(KeyAction, KeyChord, cleared: KeyAction)
+    case captured(KeyAction, KeyBinding)
+    case replaced(KeyAction, KeyBinding, cleared: KeyAction)
     case cleared(KeyAction)
     case cancelled(KeyAction)
-    case refused(KeyAction, KeyChord, ChordRefusal)
+    case refused(KeyAction, KeyBinding, ChordRefusal)
 
     var announcement: String {
       switch self {
       case .armed(let action): "Recording a shortcut for \(action.title). Press it now, or Escape to cancel."
-      case .captured(let action, let chord): "\(action.title) set to \(chord.spoken)."
-      case .replaced(let action, let chord, let other):
-        "\(action.title) set to \(chord.spoken). \(other.title) cleared."
+      case .captured(let action, let binding): "\(action.title) set to \(action.spoken(binding))."
+      case .replaced(let action, let binding, let other):
+        "\(action.title) set to \(action.spoken(binding)). \(other.title) cleared."
       case .cleared(let action): "\(action.title) shortcut cleared."
       case .cancelled: "Recording cancelled."
-      case .refused(_, let chord, let refusal):
-        refusal.message(chord.spoken) + (refusal.replaceable == nil ? "" : " Replace is available.")
+      case .refused(let action, let binding, let refusal):
+        refusal.message(action.spoken(binding)) + (refusal.replaceable == nil ? "" : " Replace is available.")
+      }
+    }
+
+    @MainActor func apply(to keymap: Keymap) {
+      switch self {
+      case .captured(let action, let binding): keymap.bind(binding, to: action)
+      case .replaced(let action, let binding, _): keymap.bind(binding, to: action, replacing: true)
+      case .cleared(let action): keymap.clear(action)
+      case .armed, .cancelled, .refused: break
       }
     }
   }
@@ -59,15 +68,15 @@ struct ShortcutRecorder: Equatable {
       return .armed(action)
     case .press(let chord, let refusal):
       guard let action = recording else { return nil }
-      return settle(action, chord, refusal, recording: true)
+      return settle(action, .chord(chord), refusal, recording: true)
     case .reset(let action, let refusal):
-      return settle(action, action.defaultChord, refusal, recording: false)
+      return settle(action, action.defaultBinding, refusal, recording: false)
     case .replace:
-      guard case .refused(let action, let chord, let refusal, _) = state, let other = refusal.replaceable else {
+      guard case .refused(let action, let binding, let refusal, _) = state, let other = refusal.replaceable else {
         return nil
       }
       state = .idle
-      return .replaced(action, chord, cleared: other)
+      return .replaced(action, binding, cleared: other)
     case .clear(let action):
       state = .idle
       return .cleared(action)
@@ -78,8 +87,8 @@ struct ShortcutRecorder: Equatable {
     case .disarm:
       switch state {
       case .recording: state = .idle
-      case .refused(let action, let chord, let refusal, recording: true):
-        state = .refused(action, chord, refusal, recording: false)
+      case .refused(let action, let binding, let refusal, recording: true):
+        state = .refused(action, binding, refusal, recording: false)
       case .idle, .refused: break
       }
       return nil
@@ -87,14 +96,14 @@ struct ShortcutRecorder: Equatable {
   }
 
   private mutating func settle(
-    _ action: KeyAction, _ chord: KeyChord, _ refusal: ChordRefusal?, recording: Bool
+    _ action: KeyAction, _ binding: KeyBinding, _ refusal: ChordRefusal?, recording: Bool
   ) -> Outcome {
     if let refusal {
-      state = .refused(action, chord, refusal, recording: recording)
-      return .refused(action, chord, refusal)
+      state = .refused(action, binding, refusal, recording: recording)
+      return .refused(action, binding, refusal)
     }
     state = .idle
-    return .captured(action, chord)
+    return .captured(action, binding)
   }
 }
 
@@ -108,23 +117,45 @@ enum RecorderKey: Equatable {
   case leave
   case ignore
 
-  init(_ event: NSEvent) {
+  init(_ event: NSEvent, for action: KeyAction) {
     let shortcutModifiers = !event.modifierFlags.isDisjoint(with: [.command, .control, .option])
     switch Int(event.keyCode) {
     case _ where event.isARepeat: self = .ignore
     case kVK_Escape: self = .cancel
     case kVK_Tab: self = .leave
-    case kVK_Delete, kVK_ForwardDelete: self = shortcutModifiers ? Self(chord: event) : .clear
-    default: self = Self(chord: event)
+    case kVK_Delete, kVK_ForwardDelete: self = shortcutModifiers ? Self(chord: event, for: action) : .clear
+    default: self = Self(chord: event, for: action)
     }
   }
 
-  private init(chord event: NSEvent) {
-    guard let chord = KeyChord(event: event) else {
+  private init(chord event: NSEvent, for action: KeyAction) {
+    guard let chord = Self.chord(event, for: action) else {
       self = .ignore
       return
     }
     let typed = event.charactersIgnoringModifiers.flatMap { $0.count == 1 ? $0.first : nil }
     self = .chord(chord, typing: typed)
+  }
+
+  /// Menus match a key by the layout's Command table. The board, task detail, and palette match
+  /// the character it types, so a recording reads the key the way its handler will.
+  private static func chord(_ event: NSEvent, for action: KeyAction) -> KeyChord? {
+    if action.scopes.contains(.app) { return KeyChord(event: event) }
+    let scope: KeyScope = action.isPageAction ? .board : .palette
+    return ShortcutPress(event)?.chord(in: scope) ?? KeyChord(event: event)
+  }
+}
+
+extension RecorderKey {
+  /// What the key does to a recording of `action`, with the keymap's verdict on a chord.
+  @MainActor func event(recording action: KeyAction, keymap: Keymap) -> ShortcutRecorder.Event? {
+    switch self {
+    case .chord(let chord, let typed):
+      .press(chord, refusal: keymap.refusal(for: chord, typing: typed, binding: action))
+    case .cancel: .cancel
+    case .clear: .clear(action)
+    case .leave: .disarm
+    case .ignore: nil
+    }
   }
 }

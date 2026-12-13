@@ -97,6 +97,22 @@ public enum KeyAction: String, CaseIterable, Sendable {
     default: true
     }
   }
+
+  var isPageAction: Bool { scopes.contains(.board) || scopes.contains(.detail) }
+
+  func display(_ binding: KeyBinding) -> String {
+    guard isPageAction, case .chord(let chord) = binding else { return binding.display }
+    if chord == .questionMark { return "?" }
+    if self == .boardLast, binding == defaultBinding { return "G" }
+    return chord.modifiers.isEmpty ? String(chord.key) : chord.display
+  }
+
+  func spoken(_ binding: KeyBinding) -> String {
+    switch binding {
+    case .chord(let chord): isPageAction && chord == .questionMark ? "Question mark" : chord.spoken
+    case .doubleTap(let chord): "\(chord.spoken) \(chord.spoken)"
+    }
+  }
 }
 
 public enum KeyBinding: Equatable, Sendable {
@@ -229,17 +245,7 @@ public final class Keymap {
     return chord
   }
 
-  public func display(_ action: KeyAction) -> String? { bindings[action]?.display }
-
-  func pageDisplay(_ action: KeyAction, uppercase: Bool = false) -> String? {
-    guard let binding = bindings[action] else { return nil }
-    if case .chord(let chord) = binding, action.scopes.contains(.board) || action.scopes.contains(.detail) {
-      if chord == KeyChord("/", .shift) { return "?" }
-      if action == .boardLast, binding == action.defaultBinding { return "G" }
-      if chord.modifiers.isEmpty, !uppercase { return String(chord.key) }
-    }
-    return binding.display
-  }
+  public func display(_ action: KeyAction) -> String? { bindings[action].map(action.display) }
 
   func action(for press: ShortcutPress, in scope: KeyScope) -> KeyAction? {
     guard press.phase == .down || press.phase == .repeat else { return nil }
@@ -294,18 +300,24 @@ public final class Keymap {
     return owners.first.map(ChordRefusal.usedBy)
   }
 
+  @discardableResult
+  public func bind(_ chord: KeyChord, to action: KeyAction, replacing: Bool = false) -> ChordRefusal? {
+    bind(.chord(chord), to: action, replacing: replacing)
+  }
+
   /// With `replacing`, a chord that an editable action holds moves in the same write that
   /// clears that action.
   @discardableResult
-  public func bind(_ chord: KeyChord, to action: KeyAction, replacing: Bool = false) -> ChordRefusal? {
+  func bind(_ binding: KeyBinding, to action: KeyAction, replacing: Bool = false) -> ChordRefusal? {
     precondition(!action.isFixed, "\(action) is fixed")
-    let chord = Self.normalized(chord, for: action)
+    var binding = binding
+    if case .chord(let chord) = binding { binding = .chord(Self.normalized(chord, for: action)) }
     var updated = bindings
-    if let refusal = refusal(for: chord, binding: action) {
+    if let refusal = refusal(for: binding.trigger, binding: action) {
       guard replacing, let other = refusal.replaceable else { return refusal }
       updated[other] = nil
     }
-    updated[action] = .chord(chord)
+    updated[action] = binding
     commit(updated)
     return nil
   }
@@ -333,12 +345,7 @@ public final class Keymap {
   static let defaultBindings = Dictionary(uniqueKeysWithValues: KeyAction.allCases.map { ($0, $0.defaultBinding) })
 
   nonisolated static func normalized(_ chord: KeyChord, for action: KeyAction) -> KeyChord {
-    if action.scopes.contains(.board) || action.scopes.contains(.detail),
-      chord.key == "?", chord.modifiers.isSubset(of: .shift)
-    {
-      return KeyChord("/", .shift)
-    }
-    return chord
+    action.isPageAction && chord.key == "?" && chord.modifiers.isSubset(of: .shift) ? .questionMark : chord
   }
 
   static func ruleRefusal(_ chord: KeyChord, typing typed: Character? = nil, for action: KeyAction) -> ChordRefusal? {

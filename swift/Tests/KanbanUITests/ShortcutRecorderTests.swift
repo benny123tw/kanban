@@ -13,7 +13,7 @@ private let commandR = KeyChord("r")
     var recorder = ShortcutRecorder()
     #expect(recorder.send(.arm(.newTask)) == .armed(.newTask))
     #expect(recorder.recording == .newTask)
-    #expect(recorder.send(.press(shiftCommandT, refusal: nil)) == .captured(.newTask, shiftCommandT))
+    #expect(recorder.send(.press(shiftCommandT, refusal: nil)) == .captured(.newTask, .chord(shiftCommandT)))
     #expect(recorder.state == .idle)
   }
 
@@ -22,7 +22,7 @@ private let commandR = KeyChord("r")
     _ = recorder.send(.arm(.newTask))
     #expect(recorder.send(.arm(.refresh)) == .armed(.refresh))
     #expect(recorder.recording == .refresh)
-    #expect(recorder.send(.press(shiftCommandT, refusal: nil)) == .captured(.refresh, shiftCommandT))
+    #expect(recorder.send(.press(shiftCommandT, refusal: nil)) == .captured(.refresh, .chord(shiftCommandT)))
   }
 
   @Test func escapeCancelsAndDeleteClears() {
@@ -40,13 +40,13 @@ private let commandR = KeyChord("r")
     var recorder = ShortcutRecorder()
     _ = recorder.send(.arm(.newTask))
     #expect(
-      recorder.send(.press(commandR, refusal: .usedBy(.refresh))) == .refused(.newTask, commandR, .usedBy(.refresh)))
+      recorder.send(.press(commandR, refusal: .usedBy(.refresh))) == .refused(.newTask, .chord(commandR), .usedBy(.refresh)))
     #expect(recorder.recording == .newTask)
-    #expect(recorder.send(.press(shiftCommandT, refusal: nil)) == .captured(.newTask, shiftCommandT))
+    #expect(recorder.send(.press(shiftCommandT, refusal: nil)) == .captured(.newTask, .chord(shiftCommandT)))
 
     _ = recorder.send(.arm(.newTask))
     _ = recorder.send(.press(commandR, refusal: .usedBy(.refresh)))
-    #expect(recorder.send(.replace) == .replaced(.newTask, commandR, cleared: .refresh))
+    #expect(recorder.send(.replace) == .replaced(.newTask, .chord(commandR), cleared: .refresh))
     #expect(recorder.state == .idle)
   }
 
@@ -56,9 +56,9 @@ private let commandR = KeyChord("r")
     _ = recorder.send(.press(commandR, refusal: .usedBy(.refresh)))
     #expect(recorder.send(.disarm) == nil)
     #expect(recorder.recording == nil)
-    #expect(recorder.state == .refused(.newTask, commandR, .usedBy(.refresh), recording: false))
+    #expect(recorder.state == .refused(.newTask, .chord(commandR), .usedBy(.refresh), recording: false))
     #expect(recorder.send(.press(shiftCommandT, refusal: nil)) == nil)
-    #expect(recorder.send(.replace) == .replaced(.newTask, commandR, cleared: .refresh))
+    #expect(recorder.send(.replace) == .replaced(.newTask, .chord(commandR), cleared: .refresh))
   }
 
   @Test func replaceNeverTakesAFixedChord() {
@@ -82,23 +82,24 @@ private let commandR = KeyChord("r")
 
   @Test func resetBindsTheDefaultOrShowsWhoHoldsIt() {
     var recorder = ShortcutRecorder()
-    #expect(recorder.send(.reset(.refresh, refusal: nil)) == .captured(.refresh, commandR))
+    #expect(recorder.send(.reset(.refresh, refusal: nil)) == .captured(.refresh, .chord(commandR)))
     #expect(
-      recorder.send(.reset(.refresh, refusal: .usedBy(.newTask))) == .refused(.refresh, commandR, .usedBy(.newTask)))
+      recorder.send(.reset(.refresh, refusal: .usedBy(.newTask))) == .refused(.refresh, .chord(commandR), .usedBy(.newTask)))
     #expect(recorder.recording == nil)
-    #expect(recorder.send(.replace) == .replaced(.refresh, commandR, cleared: .newTask))
+    #expect(recorder.send(.replace) == .replaced(.refresh, .chord(commandR), cleared: .newTask))
   }
 
   @Test func announcementsNameTheActionAndSpellTheChordOut() {
     typealias Outcome = ShortcutRecorder.Outcome
-    #expect(Outcome.captured(.newTask, shiftCommandT).announcement == "New Task set to Shift Command T.")
+    #expect(Outcome.captured(.newTask, .chord(shiftCommandT)).announcement == "New Task set to Shift Command T.")
     #expect(
-      Outcome.refused(.newTask, commandR, .usedBy(.refresh)).announcement
+      Outcome.refused(.newTask, .chord(commandR), .usedBy(.refresh)).announcement
         == "Command R is used by Refresh. Replace is available.")
     #expect(
-      Outcome.refused(.newTask, KeyChord("q"), .reservedBySystem).announcement == "Command Q is reserved by macOS.")
+      Outcome.refused(.newTask, .chord(KeyChord("q")), .reservedBySystem).announcement
+        == "Command Q is reserved by macOS.")
     #expect(
-      Outcome.replaced(.newTask, commandR, cleared: .refresh).announcement
+      Outcome.replaced(.newTask, .chord(commandR), cleared: .refresh).announcement
         == "New Task set to Command R. Refresh cleared.")
     #expect(Outcome.cleared(.refresh).announcement == "Refresh shortcut cleared.")
   }
@@ -108,7 +109,7 @@ private let commandR = KeyChord("r")
     func key(_ code: Int, _ characters: String, _ flags: NSEvent.ModifierFlags, repeat: Bool = false) throws
       -> RecorderKey
     {
-      RecorderKey(try keyEvent(code, characters, flags, repeat: `repeat`))
+      RecorderKey(try keyEvent(code, characters, flags, repeat: `repeat`), for: .newTask)
     }
     #expect(try key(kVK_Escape, "\u{1B}", []) == .cancel)
     #expect(try key(kVK_Escape, "\u{1B}", .command) == .cancel)

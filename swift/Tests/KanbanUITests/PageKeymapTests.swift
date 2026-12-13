@@ -239,8 +239,8 @@ import Testing
     keymap.clear(.detailNext)
     keymap.clear(.boardShortcuts)
     keymap.clear(.paletteUp)
-    #expect(hints(detail: false) == ["Move down n", "Move up k", "open ↩ i"])
-    #expect(hints(detail: true) == ["board esc", "Previous task K"])
+    #expect(hints(detail: false) == ["move down n", "move up k", "open ↩ i"])
+    #expect(hints(detail: true) == ["board esc", "previous task K"])
     #expect(sheet(.board) == [
       "Move down n", "Move up k", "Move between cards ↓ ↑", "Move between columns h l ← →",
       "First card ⌃A", "Last card G", "Scroll half a page down ⌃F", "Scroll half a page up ⌃U",

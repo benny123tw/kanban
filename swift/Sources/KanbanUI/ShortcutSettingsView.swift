@@ -6,10 +6,21 @@ struct ShortcutSettingsSection: View {
   @State private var recorder = ShortcutRecorder()
   @FocusState private var focusedRecorder: KeyAction?
 
+  static let groups: [(title: String, actions: [KeyAction])] = {
+    let scopes: [(String, Set<KeyScope>)] = [
+      ("Commands", [.app]), ("Board", [.board]), ("Board and task detail", [.board, .detail]),
+      ("Task detail", [.detail]), ("Command palette", [.palette]),
+    ]
+    return scopes.map { title, scopes in (title, KeyAction.allCases.filter { $0.scopes == scopes }) }
+  }()
+
   var body: some View {
     SettingsSection(title: "Keyboard Shortcuts") {
-      ForEach(KeyAction.allCases.filter { $0.scopes.contains(.app) }, id: \.self) { action in
-        if action.isFixed { fixedRow(action) } else { row(action) }
+      ForEach(Self.groups, id: \.title) { group in
+        groupHeading(group.title)
+        ForEach(group.actions, id: \.self) { action in
+          if action.isFixed { fixedRow(action) } else { row(action) }
+        }
       }
       SettingsRow {
         Text("Changes apply right away, in the menu bar and in every window.")
@@ -30,12 +41,23 @@ struct ShortcutSettingsSection: View {
     .onDisappear { send(.disarm) }
   }
 
+  private func groupHeading(_ title: String) -> some View {
+    Text(title)
+      .font(Theme.Font.meta.weight(.semibold))
+      .foregroundStyle(Theme.inkSecondary)
+      .frame(maxWidth: .infinity, alignment: .leading)
+      .padding(.horizontal, 14)
+      .padding(.top, 14)
+      .padding(.bottom, 6)
+      .accessibilityAddTraits(.isHeader)
+  }
+
   private func row(_ action: KeyAction) -> some View {
     SettingsRow {
       VStack(alignment: .leading, spacing: 6) {
         Text(action.title)
-        if case .refused(action, let chord, let refusal, _) = recorder.state {
-          refusalLine(action, chord, refusal)
+        if case .refused(action, let binding, let refusal, _) = recorder.state {
+          refusalLine(action, binding, refusal)
         }
       }
     } trailing: {
@@ -45,11 +67,11 @@ struct ShortcutSettingsSection: View {
             send(.reset(action, refusal: keymap.refusal(for: action.defaultChord, binding: action)))
           }
           .buttonStyle(KanbanButtonStyle(kind: .ghost, height: Theme.Metric.rowButtonHeight))
-          .accessibilityLabel("Reset \(action.title) to \(action.defaultChord.spoken)")
+          .accessibilityLabel("Reset \(action.title) to \(action.spoken(action.defaultBinding))")
         }
         Button("Clear") { send(.clear(action)) }
           .buttonStyle(KanbanButtonStyle(kind: .ghost, height: Theme.Metric.rowButtonHeight))
-          .disabled(keymap.chord(for: action) == nil)
+          .disabled(keymap.binding(for: action) == nil)
           .accessibilityLabel("Clear \(action.title) shortcut")
         recorderField(action)
       }
@@ -58,12 +80,12 @@ struct ShortcutSettingsSection: View {
 
   private func recorderField(_ action: KeyAction) -> some View {
     let recording = recorder.recording == action
-    let chord = keymap.chord(for: action)
+    let binding = keymap.binding(for: action)
     return Button {
       send(recording ? .cancel : .arm(action))
     } label: {
-      Text(recording ? "Type shortcut" : chord?.display ?? "None")
-        .foregroundStyle(recording || chord == nil ? Theme.inkTertiary : Theme.ink)
+      Text(recording ? "Type shortcut" : keymap.display(action) ?? "None")
+        .foregroundStyle(recording || binding == nil ? Theme.inkTertiary : Theme.ink)
         .frame(width: Theme.Metric.shortcutFieldWidth)
     }
     .buttonStyle(KanbanButtonStyle(kind: .secondary, height: Theme.Metric.rowButtonHeight))
@@ -75,24 +97,24 @@ struct ShortcutSettingsSection: View {
       }
     }
     .focused($focusedRecorder, equals: action)
-    .background(ShortcutKeyMonitor(armed: recording, key: handle) { send(.disarm) })
+    .background(ShortcutKeyMonitor(armed: recording, action: action, key: handle) { send(.disarm) })
     .accessibilityLabel("\(action.title) shortcut")
-    .accessibilityValue(recording ? "Recording" : chord?.spoken ?? "None")
+    .accessibilityValue(recording ? "Recording" : binding.map(action.spoken) ?? "None")
     .accessibilityHint(
       recording ? "Press the new shortcut. Escape cancels, Delete clears." : "Records a new shortcut.")
   }
 
-  private func refusalLine(_ action: KeyAction, _ chord: KeyChord, _ refusal: ChordRefusal) -> some View {
+  private func refusalLine(_ action: KeyAction, _ binding: KeyBinding, _ refusal: ChordRefusal) -> some View {
     HStack(alignment: .firstTextBaseline, spacing: 8) {
-      Text(refusal.message(chord.display))
+      Text(refusal.message(action.display(binding)))
         .font(Theme.Font.meta)
         .foregroundStyle(Theme.blockedText)
         .fixedSize(horizontal: false, vertical: true)
-        .accessibilityLabel(refusal.message(chord.spoken))
+        .accessibilityLabel(refusal.message(action.spoken(binding)))
       if let other = refusal.replaceable {
         Button("Replace") { send(.replace) }
           .buttonStyle(KanbanButtonStyle(kind: .secondary, height: Theme.Metric.rowButtonHeight))
-          .accessibilityLabel("Replace: use \(chord.spoken) for \(action.title) and clear \(other.title)")
+          .accessibilityLabel("Replace: use \(action.spoken(binding)) for \(action.title) and clear \(other.title)")
       }
     }
   }
@@ -110,25 +132,13 @@ struct ShortcutSettingsSection: View {
   }
 
   private func handle(_ key: RecorderKey) {
-    guard let action = recorder.recording else { return }
-    switch key {
-    case .chord(let chord, let typed):
-      send(.press(chord, refusal: keymap.refusal(for: chord, typing: typed, binding: action)))
-    case .cancel: send(.cancel)
-    case .clear: send(.clear(action))
-    case .leave: send(.disarm)
-    case .ignore: break
-    }
+    guard let action = recorder.recording, let event = key.event(recording: action, keymap: keymap) else { return }
+    send(event)
   }
 
   private func send(_ event: ShortcutRecorder.Event) {
     guard let outcome = recorder.send(event) else { return }
-    switch outcome {
-    case .captured(let action, let chord): keymap.bind(chord, to: action)
-    case .replaced(let action, let chord, _): keymap.bind(chord, to: action, replacing: true)
-    case .cleared(let action): keymap.clear(action)
-    case .armed, .cancelled, .refused: break
-    }
+    outcome.apply(to: keymap)
     AccessibilityNotification.Announcement(outcome.announcement).post()
   }
 }
@@ -139,6 +149,7 @@ struct ShortcutSettingsSection: View {
 /// click moves on to another control. A click outside the field disarms it instead.
 struct ShortcutKeyMonitor: NSViewRepresentable {
   let armed: Bool
+  let action: KeyAction
   let key: (RecorderKey) -> Void
   let disarm: () -> Void
 
@@ -189,7 +200,7 @@ struct ShortcutKeyMonitor: NSViewRepresentable {
         guard let self, let window = self.window, window.isKeyWindow, event.window === window,
           let configuration = self.configuration
         else { return event }
-        let key = RecorderKey(event)
+        let key = RecorderKey(event, for: configuration.action)
         configuration.key(key)
         return key == .leave ? event : nil
       }
