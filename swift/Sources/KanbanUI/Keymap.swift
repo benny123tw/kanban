@@ -149,6 +149,8 @@ public enum ChordRefusal: Equatable, Sendable {
   case needsCommand
   case needsControl
   case unsupportedKey
+  case keypadKey
+  case fnKey
   case reservedBySystem
   case usedByMenu(String)
   case usedBy(KeyAction)
@@ -164,6 +166,8 @@ public enum ChordRefusal: Equatable, Sendable {
     case .needsCommand: "Shortcuts that work anywhere need the Command key."
     case .needsControl: "Palette shortcuts need Control, and may add Shift."
     case .unsupportedKey: "\(chord) can’t be used as a shortcut."
+    case .keypadKey: "\(chord) on the keypad can’t be used as a shortcut."
+    case .fnKey: "\(chord) with Fn can’t be used as a shortcut."
     case .reservedBySystem: "\(chord) is reserved by macOS."
     case .usedByMenu(let item): "\(chord) is used by \(item) in the menu bar."
     case .usedBy(let action): "\(chord) is used by \(action.title)."

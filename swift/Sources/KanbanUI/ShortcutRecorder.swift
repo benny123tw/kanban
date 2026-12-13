@@ -111,6 +111,8 @@ enum RecorderKey: Equatable {
   /// `typing` is the character the key types with Shift and no other modifier, which AppKit
   /// matches menu items against.
   case chord(KeyChord, typing: Character?)
+  /// A key that the action's handler never matches.
+  case refused(KeyChord, ChordRefusal)
   case cancel
   case clear
   /// Tab and Shift-Tab end the recording and still move focus.
@@ -128,21 +130,27 @@ enum RecorderKey: Equatable {
     }
   }
 
+  /// Menus match a key by the layout's Command table. The board, task detail, and palette match it
+  /// with `ShortcutPress.chord(in:)`, so a recording for them uses that conversion too, and a key
+  /// that the conversion drops is refused.
   private init(chord event: NSEvent, for action: KeyAction) {
-    guard let chord = Self.chord(event, for: action) else {
-      self = .ignore
-      return
-    }
     let typed = event.charactersIgnoringModifiers.flatMap { $0.count == 1 ? $0.first : nil }
-    self = .chord(chord, typing: typed)
+    let named = KeyChord(event: event)
+    if action.scopes.contains(.app) {
+      self = named.map { .chord($0, typing: typed) } ?? .ignore
+    } else if let chord = ShortcutPress(event)?.chord(in: action.isPageAction ? .board : .palette) {
+      self = .chord(chord, typing: typed)
+    } else if let named {
+      self = .refused(named, Self.unmatched(named, flags: event.modifierFlags))
+    } else {
+      self = .ignore
+    }
   }
 
-  /// Menus match a key by the layout's Command table. The board, task detail, and palette match
-  /// the character it types, so a recording reads the key the way its handler will.
-  private static func chord(_ event: NSEvent, for action: KeyAction) -> KeyChord? {
-    if action.scopes.contains(.app) { return KeyChord(event: event) }
-    let scope: KeyScope = action.isPageAction ? .board : .palette
-    return ShortcutPress(event)?.chord(in: scope) ?? KeyChord(event: event)
+  private static func unmatched(_ chord: KeyChord, flags: NSEvent.ModifierFlags) -> ChordRefusal {
+    guard chord.isRecordable else { return .unsupportedKey }
+    if flags.contains(.numericPad) { return .keypadKey }
+    return flags.contains(.function) ? .fnKey : .unsupportedKey
   }
 }
 
@@ -152,6 +160,7 @@ extension RecorderKey {
     switch self {
     case .chord(let chord, let typed):
       .press(chord, refusal: keymap.refusal(for: chord, typing: typed, binding: action))
+    case .refused(let chord, let refusal): .press(chord, refusal: refusal)
     case .cancel: .cancel
     case .clear: .clear(action)
     case .leave: .disarm

@@ -87,6 +87,38 @@ private final class Recording {
     #expect(try key(kVK_Escape, "\u{1B}", for: .boardOpen) == .cancel)
     #expect(try key(kVK_Tab, "\t", for: .boardOpen) == .leave)
     #expect(try key(kVK_Delete, "\u{7F}", for: .boardOpen) == .clear)
+    #expect(try key(kVK_ANSI_Keypad1, "1", .numericPad, for: .boardOpen) == .refused(KeyChord("1", []), .keypadKey))
+    #expect(try key(kVK_ANSI_B, "b", .function, for: .boardOpen) == .refused(KeyChord("b", []), .fnKey))
+    #expect(
+      try key(kVK_DownArrow, "\u{F701}", [.function, .numericPad], for: .boardOpen)
+        == .refused(KeyChord("\u{F701}", []), .unsupportedKey))
+  }
+
+  @Test func keysThePageHandlerDropsAreRefusedAndKeepTheBinding() throws {
+    let temporary = try TemporaryKeymap()
+    defer { temporary.remove() }
+    let keymap = temporary.keymap
+    let recording = Recording(keymap)
+    let dropped: [(NSEvent, KeyAction, String)] = [
+      (try keyEvent(kVK_ANSI_Keypad1, "1", .numericPad), .boardOpen, "1 on the keypad can’t be used as a shortcut."),
+      (try keyEvent(kVK_ANSI_B, "b", .function), .detailNext, "B with Fn can’t be used as a shortcut."),
+      (
+        try keyEvent(kVK_ANSI_Keypad1, "1", [.control, .numericPad]), .paletteUp,
+        "Control 1 on the keypad can’t be used as a shortcut."
+      ),
+    ]
+    for (event, action, announcement) in dropped {
+      let press = try #require(ShortcutPress(event))
+      for scope in action.scopes { #expect(keymap.action(for: press, in: scope) == nil, "\(action)") }
+      let outcome = recording.press(event, for: action)
+      #expect(outcome?.announcement == announcement)
+      #expect(keymap.isDefault(action))
+    }
+    #expect(temporary.stored == nil)
+
+    let mainRow = try keyEvent(kVK_ANSI_1, "1", [])
+    #expect(recording.press(mainRow, for: .boardOpen) == .captured(.boardOpen, .chord(KeyChord("1", []))))
+    #expect(try keymap.action(for: #require(ShortcutPress(mainRow)), in: .board) == .boardOpen)
   }
 
   @Test func aRecordedBareKeyIsWhatTheBoardAndDetailMatch() throws {

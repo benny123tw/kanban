@@ -59,13 +59,16 @@ struct ShortcutPress {
     self.init(key: press.key, characters: press.characters, modifiers: press.modifiers, phase: press.phase)
   }
 
+  /// Keeps the keypad and Fn flags, as `KeyPress` does, so `chord(in:)` drops the same keys for a
+  /// recording as for the board.
   init?(_ event: NSEvent) {
-    guard !event.modifierFlags.contains(.function), !event.modifierFlags.contains(.numericPad),
-      let characters = event.characters, let base = event.charactersIgnoringModifiers?.first
-    else { return nil }
+    guard let characters = event.characters, let base = event.charactersIgnoringModifiers?.first else { return nil }
+    let flags = event.modifierFlags
+    var modifiers = KeyModifiers(flags).eventModifiers
+    if flags.contains(.numericPad) { modifiers.insert(.numericPad) }
+    if flags.contains(.function) { modifiers.insert(.function) }
     self.init(
-      key: KeyEquivalent(base), characters: characters, modifiers: KeyModifiers(event.modifierFlags).eventModifiers,
-      phase: event.isARepeat ? .repeat : .down)
+      key: KeyEquivalent(base), characters: characters, modifiers: modifiers, phase: event.isARepeat ? .repeat : .down)
   }
 
   var hasShortcutModifiers: Bool { !modifiers.isDisjoint(with: [.command, .control, .option]) }
