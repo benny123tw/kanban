@@ -4,15 +4,21 @@ import SwiftUI
 
 /// Bindings in overlapping scopes can't share a chord.
 public enum KeyScope: Hashable, Sendable {
+  /// A system-wide hot key, which macOS takes before any app sees the key, Kanban included.
+  case global
   case app
   case board, detail
   /// The command palette's search field, which types bare keys.
   case palette
 
-  func overlaps(_ other: KeyScope) -> Bool { self == other || self == .app || other == .app }
+  /// A hot key or a menu command takes its chord before a page or the palette's field sees it.
+  private var takesChordFirst: Bool { self == .global || self == .app }
+
+  func overlaps(_ other: KeyScope) -> Bool { self == other || takesChordFirst || other.takesChordFirst }
 
   func refusal(for chord: KeyChord) -> ChordRefusal? {
     switch self {
+    case .global: chord.modifiers.isDisjoint(with: [.command, .option, .control]) ? .needsShortcutModifier : nil
     case .app: chord.modifiers.contains(.command) ? nil : .needsCommand
     case .board, .detail: chord.modifiers.contains(.command) ? .noCommand : nil
     case .palette: chord.modifiers == .control || chord.modifiers == [.control, .shift] ? nil : .needsControl
@@ -23,6 +29,9 @@ public enum KeyScope: Hashable, Sendable {
 /// The keymap's table. Every view and menu that shows or handles one of these keys reads it
 /// through `Keymap`.
 public enum KeyAction: String, CaseIterable, Sendable {
+  case globalShowBoard = "global.showBoard"
+  case globalCommandPalette = "global.commandPalette"
+
   case commandPalette = "app.commandPalette"
   case newTask = "app.newTask"
   case refresh = "app.refresh"
@@ -52,8 +61,10 @@ public enum KeyAction: String, CaseIterable, Sendable {
   case paletteDown = "palette.down"
   case paletteUp = "palette.up"
 
-  private var entry: (title: String, scopes: Set<KeyScope>, binding: KeyBinding, fixed: Bool) {
+  private var entry: (title: String, scopes: Set<KeyScope>, binding: KeyBinding?, fixed: Bool) {
     switch self {
+    case .globalShowBoard: ("Show board", [.global], .chord(KeyChord("k", [.control, .option, .command])), false)
+    case .globalCommandPalette: ("Open command palette", [.global], nil, false)
     case .commandPalette: ("Command Palette", [.app], .chord(KeyChord("k")), false)
     case .newTask: ("New Task", [.app], .chord(KeyChord("n")), false)
     case .refresh: ("Refresh", [.app], .chord(KeyChord("r")), false)
@@ -86,8 +97,8 @@ public enum KeyAction: String, CaseIterable, Sendable {
 
   public var title: String { entry.title }
   public var scopes: Set<KeyScope> { entry.scopes }
-  public var defaultBinding: KeyBinding { entry.binding }
-  public var defaultChord: KeyChord { defaultBinding.trigger }
+  public var defaultBinding: KeyBinding? { entry.binding }
+  public var defaultChord: KeyChord? { defaultBinding?.trigger }
   /// A fixed action keeps its default, and still blocks its chord for the others.
   public var isFixed: Bool { entry.fixed }
 
@@ -146,6 +157,7 @@ extension BoardSection {
 }
 
 public enum ChordRefusal: Equatable, Sendable {
+  case needsShortcutModifier
   case needsCommand
   case needsControl
   case noCommand
@@ -164,6 +176,7 @@ public enum ChordRefusal: Equatable, Sendable {
 
   func message(_ chord: String) -> String {
     switch self {
+    case .needsShortcutModifier: "Global shortcuts need Command, Option, or Control."
     case .needsCommand: "Shortcuts that work anywhere need the Command key."
     case .needsControl: "Palette shortcuts need Control, and may add Shift."
     case .noCommand: "Board and task detail shortcuts can’t use the Command key."
@@ -348,7 +361,8 @@ public final class Keymap {
     didChange()
   }
 
-  static let defaultBindings = Dictionary(uniqueKeysWithValues: KeyAction.allCases.map { ($0, $0.defaultBinding) })
+  static let defaultBindings = Dictionary(
+    uniqueKeysWithValues: KeyAction.allCases.compactMap { action in action.defaultBinding.map { (action, $0) } })
 
   nonisolated static func normalized(_ chord: KeyChord, for action: KeyAction) -> KeyChord {
     action.isPageAction && chord.key == "?" && chord.modifiers.isSubset(of: .shift) ? .questionMark : chord
@@ -359,7 +373,7 @@ public final class Keymap {
     if let item = chord.menuItem(typing: typed) { return .usedByMenu(item) }
     if let refusal = action.scopes.compactMap({ $0.refusal(for: chord) }).first { return refusal }
     guard chord.isRecordable else { return .unsupportedKey }
-    if action.scopes.contains(.palette),
+    if action.scopes.contains(where: { $0.overlaps(.palette) }),
       chord.paletteSelectionAlias != nil || chord.isPaletteEditingKey && action.defaultChord != chord
     {
       return .usedByFixedKey

@@ -28,7 +28,7 @@ private final class Recording {
 
   @discardableResult
   func reset(_ action: KeyAction) -> ShortcutRecorder.Outcome? {
-    send(.reset(action, refusal: keymap.refusal(for: action.defaultChord, binding: action)))
+    send(.reset(action, refusal: action.defaultChord.flatMap { keymap.refusal(for: $0, binding: action) }))
   }
 }
 
@@ -36,9 +36,11 @@ private final class Recording {
 @Suite struct ShortcutSettingsTests {
   @Test func settingsListsEveryActionOnceUnderTheSheetsHeadings() {
     let groups = ShortcutSettingsSection.groups
-    #expect(groups.map(\.title) == ["Commands", "Board", "Board and task detail", "Task detail", "Command palette"])
+    #expect(
+      groups.map(\.title) == ["Global", "Commands", "Board", "Board and task detail", "Task detail", "Command palette"])
     #expect(
       groups.map(\.actions) == [
+        [.globalShowBoard, .globalCommandPalette],
         [
           .commandPalette, .newTask, .refresh, .showBoard, .showNeedsYou, .showWorking, .showWaiting, .showDone, .back,
           .forward, .settings, .openBoard,
@@ -56,7 +58,7 @@ private final class Recording {
     let temporary = try TemporaryKeymap()
     defer { temporary.remove() }
     let keymap = temporary.keymap
-    let actions = ShortcutSettingsSection.groups.dropFirst().flatMap(\.actions)
+    let actions = ShortcutSettingsSection.groups.dropFirst(2).flatMap(\.actions)
     #expect(
       actions.map { keymap.display($0) }
         == ["j", "k", "h", "l", "gg", "G", "o", "/", "?", "⌃D", "⌃U", "j", "k", "⌃J", "⌃K"])

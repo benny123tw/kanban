@@ -42,6 +42,16 @@ struct ShortcutRecorder: Equatable {
       }
     }
 
+    /// Read after `apply(to:)`, so it also says when macOS refused the new global binding.
+    @MainActor func announcement(hotKeys: GlobalHotKeys?) -> String {
+      switch self {
+      case .captured(let action, let binding), .replaced(let action, let binding, _):
+        if let failure = hotKeys?.failures[action] { return "\(announcement) \(failure.message(action.spoken(binding)))" }
+      case .armed, .cleared, .cancelled, .refused: break
+      }
+      return announcement
+    }
+
     @MainActor func apply(to keymap: Keymap) {
       switch self {
       case .captured(let action, let binding): keymap.bind(binding, to: action)
@@ -70,7 +80,8 @@ struct ShortcutRecorder: Equatable {
       guard let action = recording else { return nil }
       return settle(action, .chord(chord), refusal, recording: true)
     case .reset(let action, let refusal):
-      return settle(action, action.defaultBinding, refusal, recording: false)
+      guard let binding = action.defaultBinding else { return send(.clear(action)) }
+      return settle(action, binding, refusal, recording: false)
     case .replace:
       guard case .refused(let action, let binding, let refusal, _) = state, let other = refusal.replaceable else {
         return nil
@@ -130,13 +141,17 @@ enum RecorderKey: Equatable {
     }
   }
 
-  /// Menus match a key by the layout's Command table. The board, task detail, and palette match it
-  /// with `ShortcutPress.chord(in:)`, so a recording for them uses that conversion too, and a key
-  /// that the conversion drops is refused.
+  /// Menus match a key by the layout's Command table, and a global hot key registers the key that
+  /// the table maps to the stored character. The board, task detail, and palette match a key with
+  /// `ShortcutPress.chord(in:)`, so a recording for them uses that conversion too, and a key that
+  /// the conversion drops is refused.
   private init(chord event: NSEvent, for action: KeyAction) {
     let typed = event.charactersIgnoringModifiers.flatMap { $0.count == 1 ? $0.first : nil }
     let named = KeyChord(event: event)
-    if action.scopes.contains(.app) {
+    if action.scopes.contains(.global), let named, named.isRecordable, event.modifierFlags.contains(.numericPad) {
+      // The stored character maps back to the main key that types it, never to the keypad.
+      self = .refused(named, .keypadKey)
+    } else if !action.scopes.isDisjoint(with: [.global, .app]) {
       self = named.map { .chord($0, typing: typed) } ?? .ignore
     } else if let chord = ShortcutPress(event)?.chord(in: action.isPageAction ? .board : .palette) {
       self = .chord(chord, typing: typed)

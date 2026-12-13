@@ -3,12 +3,13 @@ import SwiftUI
 
 struct ShortcutSettingsSection: View {
   @Environment(Keymap.self) private var keymap
+  @Environment(GlobalHotKeys.self) private var hotKeys: GlobalHotKeys?
   @State private var recorder = ShortcutRecorder()
   @FocusState private var focusedRecorder: KeyAction?
 
   static let groups: [(title: String, actions: [KeyAction])] = {
     let scopes: [(String, Set<KeyScope>)] = [
-      ("Commands", [.app]), ("Board", [.board]), ("Board and task detail", [.board, .detail]),
+      ("Global", [.global]), ("Commands", [.app]), ("Board", [.board]), ("Board and task detail", [.board, .detail]),
       ("Task detail", [.detail]), ("Command palette", [.palette]),
     ]
     return scopes.map { title, scopes in (title, KeyAction.allCases.filter { $0.scopes == scopes }) }
@@ -38,7 +39,15 @@ struct ShortcutSettingsSection: View {
     .onChange(of: focusedRecorder) { previous, current in
       if let recording = recorder.recording, previous == recording, current != recording { send(.disarm) }
     }
-    .onDisappear { send(.disarm) }
+    .onChange(of: recorder.recording == nil) { _, idle in
+      if idle { hotKeys?.update(from: keymap) } else { hotKeys?.pause() }
+    }
+    // Another app may have released a chord since the last try, and these rows show the result.
+    .onAppear { hotKeys?.update(from: keymap) }
+    .onDisappear {
+      send(.disarm)
+      hotKeys?.update(from: keymap)
+    }
   }
 
   private func groupHeading(_ title: String) -> some View {
@@ -58,16 +67,18 @@ struct ShortcutSettingsSection: View {
         Text(action.title)
         if case .refused(action, let binding, let refusal, _) = recorder.state {
           refusalLine(action, binding, refusal)
+        } else if let failure = hotKeys?.failures[action], let binding = keymap.binding(for: action) {
+          problem(failure.message(action.display(binding)), spoken: failure.message(action.spoken(binding)))
         }
       }
     } trailing: {
       HStack(spacing: 4) {
-        if !keymap.isDefault(action) {
+        if let defaultBinding = action.defaultBinding, !keymap.isDefault(action) {
           Button("Reset") {
-            send(.reset(action, refusal: keymap.refusal(for: action.defaultChord, binding: action)))
+            send(.reset(action, refusal: keymap.refusal(for: defaultBinding.trigger, binding: action)))
           }
           .buttonStyle(KanbanButtonStyle(kind: .ghost, height: Theme.Metric.rowButtonHeight))
-          .accessibilityLabel("Reset \(action.title) to \(action.spoken(action.defaultBinding))")
+          .accessibilityLabel("Reset \(action.title) to \(action.spoken(defaultBinding))")
         }
         Button("Clear") { send(.clear(action)) }
           .buttonStyle(KanbanButtonStyle(kind: .ghost, height: Theme.Metric.rowButtonHeight))
@@ -106,11 +117,7 @@ struct ShortcutSettingsSection: View {
 
   private func refusalLine(_ action: KeyAction, _ binding: KeyBinding, _ refusal: ChordRefusal) -> some View {
     HStack(alignment: .firstTextBaseline, spacing: 8) {
-      Text(refusal.message(action.display(binding)))
-        .font(Theme.Font.meta)
-        .foregroundStyle(Theme.blockedText)
-        .fixedSize(horizontal: false, vertical: true)
-        .accessibilityLabel(refusal.message(action.spoken(binding)))
+      problem(refusal.message(action.display(binding)), spoken: refusal.message(action.spoken(binding)))
       if let other = refusal.replaceable {
         Button("Replace") { send(.replace) }
           .buttonStyle(KanbanButtonStyle(kind: .secondary, height: Theme.Metric.rowButtonHeight))
@@ -119,16 +126,25 @@ struct ShortcutSettingsSection: View {
     }
   }
 
+  private func problem(_ message: String, spoken: String) -> some View {
+    Text(message)
+      .font(Theme.Font.meta)
+      .foregroundStyle(Theme.blockedText)
+      .fixedSize(horizontal: false, vertical: true)
+      .accessibilityLabel(spoken)
+  }
+
   private func fixedRow(_ action: KeyAction) -> some View {
-    SettingsRow {
+    let chord = action.defaultChord
+    return SettingsRow {
       Text(action.title)
     } trailing: {
-      Keycap(text: action.defaultChord.display)
+      Keycap(text: chord?.display ?? "")
         .frame(width: Theme.Metric.shortcutFieldWidth, height: Theme.Metric.rowButtonHeight)
         .help("This shortcut can’t be changed.")
     }
     .accessibilityElement(children: .ignore)
-    .accessibilityLabel("\(action.title), \(action.defaultChord.spoken), can’t be changed")
+    .accessibilityLabel("\(action.title), \(chord?.spoken ?? "None"), can’t be changed")
   }
 
   private func handle(_ key: RecorderKey) {
@@ -139,7 +155,7 @@ struct ShortcutSettingsSection: View {
   private func send(_ event: ShortcutRecorder.Event) {
     guard let outcome = recorder.send(event) else { return }
     outcome.apply(to: keymap)
-    AccessibilityNotification.Announcement(outcome.announcement).post()
+    AccessibilityNotification.Announcement(outcome.announcement(hotKeys: hotKeys)).post()
   }
 }
 

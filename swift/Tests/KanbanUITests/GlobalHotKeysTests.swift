@@ -1,0 +1,307 @@
+import AppKit
+import Carbon.HIToolbox
+import Testing
+
+@testable import KanbanUI
+
+private let controlOptionCommand: KeyModifiers = [.control, .option, .command]
+private let showBoardDefault = KeyChord("k", controlOptionCommand)
+
+/// Stands in for macOS: holds the registered chords and refuses the ones a test names.
+@MainActor
+private final class FakeRegistrar: HotKeyRegistrar {
+  var refusals: [KeyChord: HotKeyFailure] = [:]
+  private(set) var registered: [KeyAction: KeyChord] = [:]
+  private(set) var calls = 0
+
+  func register(_ chord: KeyChord, for action: KeyAction) -> HotKeyFailure? {
+    calls += 1
+    if let failure = refusals[chord] { return failure }
+    registered[action] = chord
+    return nil
+  }
+
+  func unregister(_ action: KeyAction) {
+    calls += 1
+    registered[action] = nil
+  }
+}
+
+@MainActor
+@Suite struct GlobalHotKeysTests {
+  @Test func globalChordsNeedCommandOptionOrControl() throws {
+    #expect(KeyScope.global.refusal(for: KeyChord("k", [])) == .needsShortcutModifier)
+    #expect(KeyScope.global.refusal(for: KeyChord("k", .shift)) == .needsShortcutModifier)
+    for modifiers: KeyModifiers in [.command, .option, .control, [.option, .shift], controlOptionCommand] {
+      #expect(KeyScope.global.refusal(for: KeyChord("k", modifiers)) == nil, "\(modifiers)")
+    }
+
+    let temporary = try TemporaryKeymap()
+    defer { temporary.remove() }
+    let keymap = temporary.keymap
+    let refusal = { (chord: KeyChord) in keymap.refusal(for: chord, binding: .globalShowBoard) }
+    #expect(refusal(KeyChord("k", .shift)) == .needsShortcutModifier)
+    #expect(
+      ChordRefusal.needsShortcutModifier.message("⇧K") == "Global shortcuts need Command, Option, or Control.")
+    #expect(refusal(KeyChord("q")) == .reservedBySystem)
+    #expect(refusal(KeyChord("h", [.option, .command])) == .reservedBySystem)
+    #expect(refusal(KeyChord("c")) == .usedByMenu("Copy"))
+    #expect(refusal(KeyChord("w", [.option, .command])) == .usedByMenu("Close All"))
+    #expect(refusal(KeyChord("/", [.shift, .command])) == nil)
+    #expect(keymap.refusal(for: KeyChord("/", [.shift, .command]), typing: "?", binding: .globalShowBoard)
+      == .usedByMenu("Help"))
+    #expect(refusal(KeyChord("\u{F700}", controlOptionCommand)) == .unsupportedKey)
+    #expect(refusal(KeyChord("b", controlOptionCommand)) == nil)
+  }
+
+  /// A hot key takes its chord in every app, Kanban's own menus and the palette's field included.
+  @Test func aGlobalChordConflictsWithEveryScope() throws {
+    let temporary = try TemporaryKeymap()
+    defer { temporary.remove() }
+    let keymap = temporary.keymap
+
+    #expect(keymap.refusal(for: KeyChord("k"), binding: .globalShowBoard) == .usedBy(.commandPalette))
+    #expect(keymap.refusal(for: KeyChord("u", .control), binding: .globalShowBoard) == .usedBy(.boardHalfPageUp))
+    #expect(keymap.refusal(for: KeyChord("j", .control), binding: .globalShowBoard) == .usedBy(.paletteDown))
+    #expect(keymap.refusal(for: showBoardDefault, binding: .globalCommandPalette) == .usedBy(.globalShowBoard))
+    #expect(keymap.refusal(for: showBoardDefault, binding: .newTask) == .usedBy(.globalShowBoard))
+    #expect(keymap.refusal(for: KeyChord("o"), binding: .globalShowBoard) == .usedBy(.openBoard))
+
+    // The palette's fixed Control keys and Cocoa's Control editing keys stay with the field.
+    #expect(keymap.refusal(for: KeyChord("n", .control), binding: .globalShowBoard) == .usedByFixedKey)
+    #expect(keymap.refusal(for: KeyChord("a", .control), binding: .globalShowBoard) == .usedByFixedKey)
+    #expect(keymap.refusal(for: KeyChord("d", .control), binding: .globalShowBoard) == .usedByFixedKey)
+    #expect(keymap.refusal(for: KeyChord("k", .control), binding: .globalShowBoard) == .usedByFixedKey)
+
+    #expect(keymap.bind(KeyChord("k"), to: .globalCommandPalette, replacing: true) == nil)
+    #expect(keymap.chord(for: .globalCommandPalette) == KeyChord("k"))
+    #expect(keymap.chord(for: .commandPalette) == nil)
+
+    #expect(keymap.bind(KeyChord("u", .option), to: .globalShowBoard) == nil)
+    #expect(keymap.refusal(for: KeyChord("u", .option), binding: .boardOpen) == .usedBy(.globalShowBoard))
+    #expect(keymap.refusal(for: KeyChord("u", .option), binding: .detailNext) == .usedBy(.globalShowBoard))
+  }
+
+  @Test func showBoardDefaultsToControlOptionCommandKAndStoresOnlyOverrides() throws {
+    let temporary = try TemporaryKeymap()
+    defer { temporary.remove() }
+    let keymap = temporary.keymap
+    #expect(keymap.binding(for: .globalShowBoard) == .chord(showBoardDefault))
+    #expect(keymap.display(.globalShowBoard) == "⌃⌥⌘K")
+    #expect(keymap.binding(for: .globalCommandPalette) == nil)
+    #expect(keymap.isDefault(.globalCommandPalette))
+    #expect(temporary.stored == nil)
+
+    keymap.clear(.globalShowBoard)
+    keymap.bind(KeyChord("p", controlOptionCommand), to: .globalCommandPalette)
+    #expect(
+      temporary.stored == [
+        "version": 1,
+        "bindings": [
+          "global.showBoard": "none",
+          "global.commandPalette": ["key": "p", "modifiers": ["control", "option", "command"]],
+        ],
+      ])
+    let reopened = temporary.reopened()
+    #expect(reopened.binding(for: .globalShowBoard) == nil)
+    #expect(reopened.chord(for: .globalCommandPalette) == KeyChord("p", controlOptionCommand))
+
+    keymap.resetAll()
+    #expect(temporary.stored == nil)
+    #expect(keymap.binding(for: .globalCommandPalette) == nil)
+  }
+
+  @Test func storedGlobalOverridesThatBreakARuleOrConflictFallBack() throws {
+    func load(_ entry: Any) throws -> String? {
+      let temporary = try TemporaryKeymap(
+        stored: ["version": 1, "bindings": ["global.showBoard": entry]] as [String: Any])
+      defer { temporary.remove() }
+      return temporary.keymap.display(.globalShowBoard)
+    }
+    #expect(try load(["key": "k", "modifiers": ["shift"]]) == "⌃⌥⌘K")
+    #expect(try load(["key": "k", "modifiers": ["command"]]) == "⌃⌥⌘K")
+    #expect(try load(["key": "n", "modifiers": ["control"]]) == "⌃⌥⌘K")
+    #expect(try load(["key": "b", "modifiers": ["option"]]) == "⌥B")
+  }
+
+  @Test func theRowWithoutADefaultResetsByClearing() throws {
+    let temporary = try TemporaryKeymap()
+    defer { temporary.remove() }
+    let keymap = temporary.keymap
+    keymap.bind(KeyChord("p", controlOptionCommand), to: .globalCommandPalette)
+
+    var recorder = ShortcutRecorder()
+    let reset = recorder.send(.reset(.globalCommandPalette, refusal: nil))
+    #expect(reset == .cleared(.globalCommandPalette))
+    reset?.apply(to: keymap)
+    #expect(keymap.binding(for: .globalCommandPalette) == nil)
+    #expect(temporary.stored == nil)
+  }
+
+  /// Carbon registers a key code, and the registrar finds it from the stored character, so a
+  /// global row reads a key as a menu does and refuses the keypad.
+  @Test func globalRowsReadKeysAsCommandRowsDo() throws {
+    let event = try keyEvent(kVK_ANSI_K, "˚", [.control, .option, .command], ignoringModifiers: "k")
+    let read = RecorderKey(event, for: .globalShowBoard)
+    #expect(read == RecorderKey(event, for: .newTask))
+    guard case .chord(let chord, _) = read else {
+      Issue.record("\(read)")
+      return
+    }
+    #expect(chord.modifiers == controlOptionCommand)
+
+    let temporary = try TemporaryKeymap()
+    defer { temporary.remove() }
+    func announcement(_ event: NSEvent) -> String? {
+      var recorder = ShortcutRecorder()
+      _ = recorder.send(.arm(.globalShowBoard))
+      return RecorderKey(event, for: .globalShowBoard).event(recording: .globalShowBoard, keymap: temporary.keymap)
+        .flatMap { recorder.send($0) }?.announcement
+    }
+    #expect(
+      try announcement(keyEvent(kVK_ANSI_Keypad1, "1", [.control, .option, .command, .numericPad]))
+        == "Control Option Command 1 on the keypad can’t be used as a shortcut.")
+    #expect(
+      try announcement(keyEvent(kVK_ANSI_K, "K", .shift)) == "Global shortcuts need Command, Option, or Control.")
+    #expect(temporary.keymap.isDefault(.globalShowBoard))
+  }
+
+  @Test func registrationFollowsBindingChanges() throws {
+    let temporary = try TemporaryKeymap()
+    defer { temporary.remove() }
+    let keymap = temporary.keymap
+    let registrar = FakeRegistrar()
+    let hotKeys = GlobalHotKeys(registrar: registrar)
+
+    hotKeys.update(from: keymap)
+    #expect(registrar.registered == [.globalShowBoard: showBoardDefault])
+    #expect(hotKeys.failures.isEmpty)
+
+    let calls = registrar.calls
+    hotKeys.update(from: keymap)
+    #expect(registrar.calls == calls)
+
+    let controlOptionCommandB = KeyChord("b", controlOptionCommand)
+    keymap.bind(controlOptionCommandB, to: .globalShowBoard)
+    keymap.bind(KeyChord("p", controlOptionCommand), to: .globalCommandPalette)
+    hotKeys.update(from: keymap)
+    #expect(
+      registrar.registered == [
+        .globalShowBoard: controlOptionCommandB, .globalCommandPalette: KeyChord("p", controlOptionCommand),
+      ])
+
+    hotKeys.pause()
+    #expect(registrar.registered.isEmpty)
+    hotKeys.update(from: keymap)
+    #expect(registrar.registered.count == 2)
+
+    keymap.clear(.globalShowBoard)
+    keymap.clear(.globalCommandPalette)
+    hotKeys.update(from: keymap)
+    #expect(registrar.registered.isEmpty)
+  }
+
+  @Test func aRefusedChordStaysSavedAndShowsWhyUntilItRegisters() throws {
+    let temporary = try TemporaryKeymap()
+    defer { temporary.remove() }
+    let keymap = temporary.keymap
+    let registrar = FakeRegistrar()
+    registrar.refusals[showBoardDefault] = .usedByAnotherApp
+    let hotKeys = GlobalHotKeys(registrar: registrar)
+
+    hotKeys.update(from: keymap)
+    #expect(registrar.registered.isEmpty)
+    #expect(hotKeys.failures == [.globalShowBoard: .usedByAnotherApp])
+    #expect(keymap.chord(for: .globalShowBoard) == showBoardDefault)
+    #expect(HotKeyFailure.usedByAnotherApp.message("⌃⌥⌘K") == "⌃⌥⌘K is used by another app.")
+
+    let controlOptionCommandB = KeyChord("b", controlOptionCommand)
+    keymap.bind(controlOptionCommandB, to: .globalShowBoard)
+    hotKeys.update(from: keymap)
+    #expect(hotKeys.failures.isEmpty)
+    #expect(registrar.registered == [.globalShowBoard: controlOptionCommandB])
+
+    keymap.resetAll()
+    hotKeys.update(from: keymap)
+    #expect(hotKeys.failures == [.globalShowBoard: .usedByAnotherApp])
+    #expect(registrar.registered.isEmpty)
+
+    registrar.refusals = [:]
+    hotKeys.update(from: keymap)
+    #expect(hotKeys.failures.isEmpty)
+    #expect(registrar.registered == [.globalShowBoard: showBoardDefault])
+
+    registrar.refusals[showBoardDefault] = .notOnLayout
+    hotKeys.reregister(from: keymap)
+    #expect(hotKeys.failures == [.globalShowBoard: .notOnLayout])
+    #expect(registrar.registered.isEmpty)
+
+    keymap.clear(.globalShowBoard)
+    hotKeys.update(from: keymap)
+    #expect(hotKeys.failures.isEmpty)
+  }
+
+  @Test func capturingARefusedChordAnnouncesWhy() throws {
+    let temporary = try TemporaryKeymap()
+    defer { temporary.remove() }
+    let keymap = temporary.keymap
+    let registrar = FakeRegistrar()
+    let controlOptionCommandP = KeyChord("p", controlOptionCommand)
+    registrar.refusals[controlOptionCommandP] = .usedByAnotherApp
+    let hotKeys = GlobalHotKeys(registrar: registrar)
+
+    let outcome = ShortcutRecorder.Outcome.captured(.globalCommandPalette, .chord(controlOptionCommandP))
+    outcome.apply(to: keymap)
+    hotKeys.update(from: keymap)
+    #expect(
+      outcome.announcement(hotKeys: hotKeys)
+        == "Open command palette set to Control Option Command P. Control Option Command P is used by another app.")
+    #expect(outcome.announcement(hotKeys: nil) == "Open command palette set to Control Option Command P.")
+  }
+
+  @Test func theShortcutsSheetListsBoundGlobalKeys() throws {
+    let temporary = try TemporaryKeymap()
+    defer { temporary.remove() }
+    let keymap = temporary.keymap
+    func rows() -> [String] {
+      KeyboardShortcutsView.globalRows(keymap: keymap).map { ([$0.title] + $0.keys).joined(separator: " ") }
+    }
+    #expect(rows() == ["Show board ⌃⌥⌘K"])
+    keymap.bind(KeyChord("p", controlOptionCommand), to: .globalCommandPalette)
+    #expect(rows() == ["Show board ⌃⌥⌘K", "Open command palette ⌃⌥⌘P"])
+    keymap.clear(.globalShowBoard)
+    keymap.clear(.globalCommandPalette)
+    #expect(rows().isEmpty)
+  }
+
+  /// Registers a chord that nothing else on a Mac is likely to hold.
+  @Test func carbonRegistersUnregistersAndDeliversAPress() throws {
+    final class Presses { var actions: [KeyAction] = [] }
+    let presses = Presses()
+    let registrar = CarbonHotKeyRegistrar { presses.actions.append($0) }
+    let unlikely = KeyChord("j", [.control, .option, .shift, .command])
+
+    #expect(registrar.register(unlikely, for: .globalShowBoard) == nil)
+    // macOS refuses a second exclusive registration of a chord, here from the same process.
+    #expect(registrar.register(unlikely, for: .globalCommandPalette) == .usedByAnotherApp)
+    registrar.unregister(.globalShowBoard)
+    #expect(registrar.register(unlikely, for: .globalCommandPalette) == nil)
+    #expect(registrar.register(KeyChord("☃", controlOptionCommand), for: .globalShowBoard) == .notOnLayout)
+
+    var event: EventRef?
+    try #require(
+      CreateEvent(
+        nil, OSType(kEventClassKeyboard), UInt32(kEventHotKeyPressed), GetCurrentEventTime(),
+        EventAttributes(kEventAttributeNone), &event) == noErr)
+    defer { ReleaseEvent(event) }
+    var hotKeyID = CarbonHotKeyRegistrar.hotKeyID(for: .globalCommandPalette)
+    try #require(
+      SetEventParameter(
+        event, EventParamName(kEventParamDirectObject), EventParamType(typeEventHotKeyID),
+        MemoryLayout<EventHotKeyID>.size, &hotKeyID) == noErr)
+    #expect(SendEventToEventTarget(event, GetEventDispatcherTarget()) == noErr)
+    #expect(presses.actions == [.globalCommandPalette])
+
+    registrar.unregister(.globalCommandPalette)
+  }
+}

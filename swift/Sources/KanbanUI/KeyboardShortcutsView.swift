@@ -35,6 +35,12 @@ struct KeyboardShortcutsView: View {
             shortcuts("Back / forward", [.back, .forward])
           }
         }
+        let global = Self.globalRows(keymap: keymap)
+        if !global.isEmpty {
+          GridRow {
+            group("Anywhere on your Mac") { shortcuts(global) }
+          }
+        }
       }
     }
     .padding(20)
@@ -99,7 +105,7 @@ struct KeyboardShortcutsView: View {
         ("Run selected entry", ["↩"]),
         ("Close command palette", ["esc"]),
       ]
-    case .app:
+    case .global, .app:
       return []
     }
     result += group("Scroll half a page down / up", [.boardHalfPageDown, .boardHalfPageUp])
@@ -111,6 +117,12 @@ struct KeyboardShortcutsView: View {
     result += group("Open command palette", [.boardPalette])
     result += group("Toggle keyboard shortcuts", [.boardShortcuts])
     return result
+  }
+
+  static func globalRows(keymap: Keymap) -> [Row] {
+    KeyAction.allCases.filter { $0.scopes.contains(.global) }.compactMap { action in
+      keymap.display(action).map { (action.title, [$0]) }
+    }
   }
 
   static func rows(
