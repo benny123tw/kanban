@@ -1,0 +1,12 @@
+{
+  "description": "kanban event logger",
+  "hooks": {
+    "SessionStart":      [{ "hooks": [{ "type": "command", "async": true, "command": "$HOME/.kanban/bin/kanban-hook --agent codex" }] }],
+    "UserPromptSubmit":  [{ "hooks": [{ "type": "command", "async": true, "command": "$HOME/.kanban/bin/kanban-hook --agent codex" }] }],
+    "PermissionRequest": [{ "hooks": [{ "type": "command", "async": true, "command": "$HOME/.kanban/bin/kanban-hook --agent codex" }] }],
+    "PostToolUse":       [{ "hooks": [{ "type": "command", "async": true, "command": "$HOME/.kanban/bin/kanban-hook --agent codex" }] }],
+    "Stop":              [{ "hooks": [{ "type": "command", "timeout": 2, "command": "$HOME/.kanban/bin/kanban-hook --agent codex" }] }],
+    "Interrupt":         [{ "hooks": [{ "type": "command", "timeout": 2, "command": "$HOME/.kanban/bin/kanban-hook --agent codex" }] }],
+    "SessionEnd":        [{ "hooks": [{ "type": "command", "timeout": 2, "command": "$HOME/.kanban/bin/kanban-hook --agent codex" }] }]
+  }
+}

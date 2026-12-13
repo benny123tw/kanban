@@ -72,6 +72,8 @@ fn fresh_files_match_the_documented_definitions() {
         ),
     ];
     for (agent, path, events, sync_events, command) in cases {
+        let preview = hooks::plan_install(&home, agent, TIME);
+        assert!(!path.exists());
         let result = hooks::install(&home, agent, TIME);
         assert_eq!(result.error, None);
         assert!(result.changed);
@@ -80,17 +82,21 @@ fn fresh_files_match_the_documented_definitions() {
 
         let doc = read_json(path);
         assert_eq!(result.json_fragment, Some(doc.clone()));
+        assert_eq!(preview.json_fragment, result.json_fragment);
         let groups = doc["hooks"].as_object().unwrap();
         assert_eq!(
             groups.keys().map(String::as_str).collect::<Vec<_>>(),
             events
         );
         for event in events {
-            let handler = if sync_events.contains(event) {
+            let mut handler = if sync_events.contains(event) {
                 json!({"type": "command", "timeout": 2, "command": command})
             } else {
                 json!({"type": "command", "async": true, "command": command})
             };
+            if agent == Agent::Codex {
+                handler["statusMessage"] = json!("Kanban");
+            }
             assert_eq!(groups[*event], json!([{"hooks": [handler]}]));
         }
         match agent {
@@ -98,6 +104,33 @@ fn fresh_files_match_the_documented_definitions() {
             Agent::Codex => assert_eq!(doc["description"], "kanban event logger"),
         }
     }
+}
+
+#[test]
+fn unnamed_codex_install_stays_connected_without_a_write_or_backup() {
+    let (_dir, home) = temp_home();
+    let path = config_path(&home, Agent::Codex);
+    let original = include_bytes!("fixtures/codex_hooks_unnamed.json");
+    fs::write(&path, original).unwrap();
+
+    for report in [
+        hooks::status(&home, Agent::Codex),
+        hooks::plan_install(&home, Agent::Codex, TIME),
+        hooks::install(&home, Agent::Codex, TIME),
+    ] {
+        assert_eq!(report.state, HookState::Connected);
+        assert_eq!(report.error, None);
+        assert!(!report.changed);
+        assert_eq!(report.backup_path, None);
+        assert_eq!(report.json_fragment, None);
+    }
+    assert_eq!(fs::read(&path).unwrap(), original);
+    assert_eq!(fs::read_dir(path.parent().unwrap()).unwrap().count(), 1);
+
+    let removed = hooks::uninstall(&home, Agent::Codex, TIME);
+    assert!(removed.changed);
+    assert_eq!(removed.state, HookState::NotConnected);
+    assert_eq!(read_json(&path)["hooks"], json!({}));
 }
 
 #[test]
@@ -159,7 +192,7 @@ fn preview_and_install_keep_key_order_user_hooks_and_original_backup() {
 }
 
 #[test]
-fn partial_install_respects_alternate_paths_and_existing_codex_description() {
+fn partial_install_preserves_codex_description_and_custom_handler() {
     let (_dir, home) = temp_home();
     let path = config_path(&home, Agent::Codex);
     for command in [
@@ -169,7 +202,8 @@ fn partial_install_respects_alternate_paths_and_existing_codex_description() {
         "exec kanban-hook --agent codex",
     ] {
         let handler = json!({
-            "type": "command", "command": command, "timeout": 7, "async": false
+            "type": "command", "command": command, "timeout": 7, "async": false,
+            "statusMessage": "My event logger"
         });
         let original =
             json!({"description": "My hooks", "hooks": {"Stop": [{"hooks": [handler]}]}});
@@ -351,7 +385,12 @@ fn mistimed_codex_stop_is_replaced_in_place_and_install_is_idempotent() {
         {"matcher": "first", "hooks": [user_before, handler, user_after]},
         other_group
     ]);
-    assert_eq!(read_json(&path), mistimed);
+    let document = read_json(&path);
+    assert_eq!(document, mistimed);
+    assert_eq!(
+        document["hooks"]["Stop"][0]["hooks"][1]["statusMessage"],
+        "Kanban"
+    );
 
     let repeat = hooks::install(&home, Agent::Codex, TIME);
     assert_eq!(repeat.error, None);
@@ -429,7 +468,8 @@ fn async_timing_requires_true_and_install_keeps_the_first_correct_handler() {
     assert_eq!(
         document["hooks"]["PermissionRequest"],
         json!([{"hooks": [{
-            "type": "command", "command": "$HOME/.kanban/bin/kanban-hook --agent codex", "async": true
+            "type": "command", "command": "$HOME/.kanban/bin/kanban-hook --agent codex", "async": true,
+            "statusMessage": "Kanban"
         }]}])
     );
 }

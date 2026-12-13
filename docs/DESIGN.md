@@ -258,24 +258,26 @@ Format ✅ from the official docs. `Stop` must be synchronous (it requires JSON 
 {
   "description": "kanban event logger",
   "hooks": {
-    "SessionStart":     [{ "hooks": [{ "type": "command", "async": true, "command": "$HOME/.kanban/bin/kanban-hook --agent codex" }] }],
-    "UserPromptSubmit": [{ "hooks": [{ "type": "command", "async": true, "command": "$HOME/.kanban/bin/kanban-hook --agent codex" }] }],
-    "PermissionRequest":[{ "hooks": [{ "type": "command", "async": true, "command": "$HOME/.kanban/bin/kanban-hook --agent codex" }] }],
-    "PostToolUse":      [{ "hooks": [{ "type": "command", "async": true, "command": "$HOME/.kanban/bin/kanban-hook --agent codex" }] }],
-    "Stop":             [{ "hooks": [{ "type": "command", "timeout": 2, "command": "$HOME/.kanban/bin/kanban-hook --agent codex" }] }],
-    "Interrupt":        [{ "hooks": [{ "type": "command", "timeout": 2, "command": "$HOME/.kanban/bin/kanban-hook --agent codex" }] }],
-    "SessionEnd":       [{ "hooks": [{ "type": "command", "timeout": 2, "command": "$HOME/.kanban/bin/kanban-hook --agent codex" }] }]
+    "SessionStart":      [{ "hooks": [{ "type": "command", "async": true, "command": "$HOME/.kanban/bin/kanban-hook --agent codex", "statusMessage": "Kanban" }] }],
+    "UserPromptSubmit":  [{ "hooks": [{ "type": "command", "async": true, "command": "$HOME/.kanban/bin/kanban-hook --agent codex", "statusMessage": "Kanban" }] }],
+    "PermissionRequest": [{ "hooks": [{ "type": "command", "async": true, "command": "$HOME/.kanban/bin/kanban-hook --agent codex", "statusMessage": "Kanban" }] }],
+    "PostToolUse":       [{ "hooks": [{ "type": "command", "async": true, "command": "$HOME/.kanban/bin/kanban-hook --agent codex", "statusMessage": "Kanban" }] }],
+    "Stop":              [{ "hooks": [{ "type": "command", "timeout": 2, "command": "$HOME/.kanban/bin/kanban-hook --agent codex", "statusMessage": "Kanban" }] }],
+    "Interrupt":         [{ "hooks": [{ "type": "command", "timeout": 2, "command": "$HOME/.kanban/bin/kanban-hook --agent codex", "statusMessage": "Kanban" }] }],
+    "SessionEnd":        [{ "hooks": [{ "type": "command", "timeout": 2, "command": "$HOME/.kanban/bin/kanban-hook --agent codex", "statusMessage": "Kanban" }] }]
   }
 }
 ```
 
-- ✅ The first time, review and trust the hooks in the Codex CLI `/hooks` UI. After that, **do not change the hook definition string** (a change requires re-trust). The shim binary can be updated, because trust is a hash of the hook definition, not of the binary. ✅ **M0:** Codex hooks fire only after they are trusted in `/hooks`. Definition and shim-only updates: [M3 closeout](m3-plan.md#closeout-results-pr-12).
+The Codex CLI `/hooks` browser uses the trimmed `statusMessage` as the handler title, with “Unnamed hook” as the fallback. This field is the only title source. The running status line shows the message only after 300 ms, so Kanban's typical millisecond-long runs finish before it appears. Codex hashes the whole normalized handler, so adding a name to a trusted handler marks it modified and Kanban silently stops receiving its events until the user trusts it again in `/hooks`. The installer therefore sets the name only when it creates a handler, including timing repairs, and preserves existing correctly timed handlers. [Hook browser](https://github.com/openai/codex/blob/cc9222fb046b046abc02e57ef1d53540bee9c5fa/codex-rs/tui/src/bottom_pane/hooks_browser_view.rs#L420-L425), [reveal delay](https://github.com/openai/codex/blob/cc9222fb046b046abc02e57ef1d53540bee9c5fa/codex-rs/tui/src/history_cell/hook_cell.rs#L30-L35), [running status](https://github.com/openai/codex/blob/cc9222fb046b046abc02e57ef1d53540bee9c5fa/codex-rs/tui/src/history_cell/hook_cell.rs#L135-L147), [trust hash](https://github.com/openai/codex/blob/cc9222fb046b046abc02e57ef1d53540bee9c5fa/codex-rs/hooks/src/engine/discovery.rs#L1070-L1105), [trust check before execution](https://github.com/openai/codex/blob/cc9222fb046b046abc02e57ef1d53540bee9c5fa/codex-rs/hooks/src/engine/discovery.rs#L958-L967)
+
+- ✅ Review and trust the hooks in the Codex CLI `/hooks` UI after installation. Updating the shim binary preserves trust because the hash covers the hook definition. See the [M3 closeout](m3-plan.md#closeout-results-pr-12).
 - ✅ Codex enables hooks by default (`[features].hooks`).
 - ✅ Async hooks may finish out of order. 🧪 The core sorts by `ts_ms` before folding, and a `PostToolUse` that arrives while idle does not pull the state back to working (§5.3).
 - 🧪 The shim stamps `ts_ms` when the hook runs. An async `PermissionRequest` can arrive after its own turn's sync `Interrupt`, or before the async `UserPromptSubmit` and `SessionStart` of a resumed turn. The fold uses `turn_id` to drop requests from finished turns and to open `needs_input` for the resumed turn (§5.3).
 - ⚠️ Codex also has a legacy top-level `notify` (an external command at end of turn). This design does not use it, to avoid two overlapping mechanisms.
 
-`kan hooks install --agent codex` merges exactly these groups into `~/.codex/hooks.json` ([M2 hook installation](m2-plan.md#hook-installation)).
+`kan hooks install --agent codex` merges missing groups into `~/.codex/hooks.json` and uses the same definitions when repairing timing. See [M2 hook installation](m2-plan.md#hook-installation).
 
 ---
 ## 5. Unified events, session state machine, and the task layer

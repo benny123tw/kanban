@@ -148,6 +148,16 @@ fn dry_run_reports_each_selected_agent_and_writes_nothing() {
         reports[1]["json_fragment"]["description"],
         "kanban event logger"
     );
+    let codex_name = Value::from("Kanban");
+    for (report, expected) in reports.iter().zip([None, Some(&codex_name)]) {
+        for groups in report["json_fragment"]["hooks"]
+            .as_object()
+            .unwrap()
+            .values()
+        {
+            assert_eq!(groups[0]["hooks"][0].get("statusMessage"), expected);
+        }
+    }
     assert_eq!(fs::read(settings).unwrap(), fixture);
     assert_eq!(fs::read_dir(claude).unwrap().count(), 1);
     assert_eq!(fs::read_dir(codex).unwrap().count(), 0);
@@ -207,6 +217,30 @@ fn status_reports_all_states_and_uninstall_removes_the_hooks() {
 }
 
 #[test]
+fn unnamed_codex_hooks_are_connected_and_unchanged_by_install() {
+    let home = tempfile::tempdir().unwrap();
+    let codex = home.path().join(".codex");
+    fs::create_dir(&codex).unwrap();
+    let path = codex.join("hooks.json");
+    let original = include_bytes!("../../kanban-core/tests/fixtures/codex_hooks_unnamed.json");
+    fs::write(&path, original).unwrap();
+
+    let status = kan(home.path(), &["status", "--json"]);
+    assert!(status.status.success());
+    assert_eq!(json_output(&status)["agents"][1]["state"], "connected");
+
+    let install = kan(home.path(), &["install", "--agent", "codex", "--json"]);
+    assert!(install.status.success());
+    let installed = json_output(&install);
+    let report = &installed["agents"][0];
+    assert_eq!(report["state"], "connected");
+    assert_eq!(report["changed"], false);
+    assert!(report["backup_path"].is_null());
+    assert_eq!(fs::read(&path).unwrap(), original);
+    assert_eq!(fs::read_dir(codex).unwrap().count(), 1);
+}
+
+#[test]
 fn hook_commands_respect_absolute_environment_overrides() {
     let home = tempfile::tempdir().unwrap();
     let overrides = tempfile::tempdir().unwrap();
@@ -237,12 +271,19 @@ fn hook_commands_respect_absolute_environment_overrides() {
         assert_eq!(report["state"], "not_connected");
     }
     let agents = ["--agent", "claude", "--agent", "codex", "--json"];
-    run(&[&["install", "--dry-run"][..], &agents].concat());
+    let preview = run(&[&["install", "--dry-run"][..], &agents].concat());
     assert!(!claude.exists());
     assert!(!codex.exists());
     run(&[&["install"][..], &agents].concat());
-    assert!(claude.is_file());
-    assert!(codex.is_file());
+    for (report, path) in preview["agents"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .zip([&claude, &codex])
+    {
+        let document: Value = serde_json::from_slice(&fs::read(path).unwrap()).unwrap();
+        assert_eq!(document, report["json_fragment"]);
+    }
     let removed = run(&[&["uninstall"][..], &agents].concat());
     for report in removed["agents"].as_array().unwrap() {
         assert_eq!(report["state"], "not_connected");
