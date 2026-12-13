@@ -24,14 +24,27 @@ private func detail(_ task: TaskView) -> TaskDetail {
     timeline: [])
 }
 
+/// Serves `board` until told to fail every later read.
+private final class BoardReads: @unchecked Sendable {
+  private let lock = NSLock()
+  private var failing = false
+
+  func failFromNow() { lock.withLock { failing = true } }
+
+  func read() throws -> BoardSnapshot {
+    if lock.withLock({ failing }) { throw BoardError.Io(path: "tasks.jsonl", message: "Permission denied") }
+    return snapshot(tasks: board)
+  }
+}
+
 /// A pull model over `board`. The directory only has to exist; nothing is written to it.
 @MainActor
-private func makeModel() async throws -> (BoardModel, URL) {
+private func makeModel(_ reads: BoardReads = BoardReads()) async throws -> (BoardModel, URL) {
   let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
   try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
   let snapshot = snapshot(tasks: board)
   let model = BoardModel(
-    dataDirectory: directory.path, launchError: nil, loadNow: false, readSnapshot: { _ in snapshot },
+    dataDirectory: directory.path, launchError: nil, loadNow: false, readSnapshot: { _ in try reads.read() },
     readDetail: { _, taskID in
       guard let task = snapshot.tasks.first(where: { $0.id == taskID }) else {
         throw BoardError.NotFound(message: "task \(taskID)")
@@ -148,4 +161,26 @@ private func makeModel() async throws -> (BoardModel, URL) {
   #expect(model.page == .task("W-1"))
   model.closeDetail()
   #expect(model.selectedTaskID == "W-1", "a task opened over a detail leaves that detail's selection alone")
+}
+
+@MainActor
+@Test func cursorKeysDoNothingWhileAFailedReadReplacesTheBoard() async throws {
+  let reads = BoardReads()
+  let (model, directory) = try await makeModel(reads)
+  defer { try? FileManager.default.removeItem(at: directory) }
+  model.moveCursor(.down)
+
+  reads.failFromNow()
+  await model.refresh()
+  guard case .failed = model.phase else {
+    Issue.record("expected the failure view, got \(model.phase)")
+    return
+  }
+  #expect(model.projection?.drawsCard("N-1") == true, "the last board is kept behind Try again")
+
+  model.moveCursor(.right)
+  await model.openCursor()
+  #expect(model.selectedTaskID == "N-1")
+  #expect(model.page == .board)
+  #expect(model.backHistory.isEmpty)
 }

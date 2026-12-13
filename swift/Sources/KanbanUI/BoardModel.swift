@@ -839,14 +839,17 @@ public final class BoardModel {
 
   /// Sets the selection directly: `select` navigates, and a cursor move adds no history page.
   func moveCursor(_ move: CursorMove) {
-    guard let target = projection?.cursorTarget(move, from: selectedTaskID) else { return }
+    guard let target = shownBoard?.cursorTarget(move, from: selectedTaskID) else { return }
     selectedTaskID = target
   }
 
   func openCursor() async {
-    guard let selectedTaskID, projection?.drawsCard(selectedTaskID) == true else { return }
+    guard let selectedTaskID, shownBoard?.drawsCard(selectedTaskID) == true else { return }
     await open(selectedTaskID)
   }
+
+  /// A failed read replaces the board page with Try again but keeps the last projection.
+  private var shownBoard: BoardProjection? { phase == .ready ? projection : nil }
 
   /// Pass `animated: false` for a swipe that has already revealed the previous page.
   @discardableResult

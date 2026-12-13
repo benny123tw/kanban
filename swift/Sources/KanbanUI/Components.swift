@@ -683,6 +683,11 @@ struct UnassignedRow: View {
     .onHover { hovering = $0 }
     .modifier(SessionDrag(item: item, model: model, enabled: !compact && !editing && !claiming))
     .preference(key: UnassignedTitleEditing.self, value: editing)
+    // The board window's root leaves the keyboard alone while this field is open, so the field
+    // takes it back itself once the palette or the New Task sheet closes.
+    .onChange(of: model.paletteOpen || model.newTaskRequested) { _, covered in
+      if editing, !compact, !covered { focused = true }
+    }
   }
 
   private var assignMenu: some View {

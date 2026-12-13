@@ -496,7 +496,7 @@ The search field reads “Search tasks and commands”. Below a hairline, up to 
 
 Matching ignores case and surrounding whitespace, and looks at the title and the task ID. The tiers, best first, are an exact ID (`kan-12` or `12` finds KAN-12), a title prefix, a word in the title that starts with the query, a substring of the title or the ID, and the query's characters in order. Within a tier, entries keep the order above. Entries that match nothing are dropped, and an empty query shows every entry.
 
-The search field keeps the keyboard, so J and K type into the query. Up and Down move the selection and stop at the ends, and Tab and Shift-Tab do the same as Down and Up instead of moving focus to the board behind. Each new query selects the first result. Return runs the selected entry, and a click runs the clicked one. The palette closes before the action runs. Esc closes only the palette and leaves an open detail in place. While the palette is open, the board's Esc, J, and K, swipes, and the mouse side buttons do nothing. Another shortcut that changes the page (⌘1 to ⌘5, ⌘[, ⌘]) or opens the New Task sheet also closes the palette. Keyboard focus then returns to the board root, as it does after the New Task sheet.
+The search field keeps the keyboard, so J and K type into the query. Up and Down move the selection and stop at the ends, and Tab and Shift-Tab do the same as Down and Up instead of moving focus to the board behind. Each new query selects the first result. Return runs the selected entry, and a click runs the clicked one. The palette closes before the action runs. Esc closes only the palette and leaves an open detail in place. While the palette is open, the board's Esc, J, and K, swipes, and the mouse side buttons do nothing. Another shortcut that changes the page (⌘1 to ⌘5, ⌘[, ⌘]) or opens the New Task sheet also closes the palette. Keyboard focus then returns to the board root, as it does after the New Task sheet. When the sidebar's Unassigned title field is open, focus returns to that field instead (§4.9).
 
 Opening a task from the palette works like clicking its card: the Board shows the task's detail, and Back returns to the page the palette was opened on.
 
@@ -527,12 +527,13 @@ The cursor is `BoardModel.selectedTaskID`, the selection that a click sets, that
 The keys act only while all of these hold, and otherwise go to whatever has the keyboard:
 
 - The board window's root holds keyboard focus. The root's key handlers also see keys typed into a field inside the window, so focus on the root itself is required.
+- The board is on screen. A failed read replaces it with Try again (§7) while the last board stays loaded, and the keys do nothing then.
 - No swipe is running.
 - No detail edit is open.
 - The command palette and the New Task sheet are closed.
 - The Unassigned title field in the sidebar (§6, Create task from session) is closed.
 
-The root takes the keyboard back after many events, such as a task opened from a notification or the popover. While the Unassigned title field is open, the root skips these hand-backs, and Esc, J, and K in the detail also leave their keys to the field. Once the field closes, the root takes the keyboard back. The root skips the hand-back entirely rather than giving up focus, because setting its focus state to false also takes the keyboard from the field.
+The root takes the keyboard back after many events, such as a task opened from a notification or the popover. While the Unassigned title field is open, the root skips these hand-backs, and Esc, J, and K in the detail also leave their keys to the field. Once the field closes, the root takes the keyboard back. The palette and the New Task sheet can still open over the field. When either closes, the field takes the keyboard back itself, with its text selected as on any focus. The root skips the hand-back entirely rather than giving up focus, because setting its focus state to false also takes the keyboard from the field.
 
 Later phases of [issue #100](https://github.com/benny123tw/kanban/issues/100) add `gg` and `G`, `o`, `/`, a `?` cheat sheet with a hint row, ⌃D and ⌃U, and ⌃J, ⌃K, ⌃N, and ⌃P in the palette.
 
