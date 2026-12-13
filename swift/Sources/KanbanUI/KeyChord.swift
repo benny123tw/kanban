@@ -59,13 +59,16 @@ struct ShortcutPress {
     self.init(key: press.key, characters: press.characters, modifiers: press.modifiers, phase: press.phase)
   }
 
+  /// Keeps the keypad and Fn flags, as `KeyPress` does, so `chord(in:)` drops the same keys for a
+  /// recording as for the board.
   init?(_ event: NSEvent) {
-    guard !event.modifierFlags.contains(.function), !event.modifierFlags.contains(.numericPad),
-      let characters = event.characters, let base = event.charactersIgnoringModifiers?.first
-    else { return nil }
+    guard let characters = event.characters, let base = event.charactersIgnoringModifiers?.first else { return nil }
+    let flags = event.modifierFlags
+    var modifiers = KeyModifiers(flags).eventModifiers
+    if flags.contains(.numericPad) { modifiers.insert(.numericPad) }
+    if flags.contains(.function) { modifiers.insert(.function) }
     self.init(
-      key: KeyEquivalent(base), characters: characters, modifiers: KeyModifiers(event.modifierFlags).eventModifiers,
-      phase: event.isARepeat ? .repeat : .down)
+      key: KeyEquivalent(base), characters: characters, modifiers: modifiers, phase: event.isARepeat ? .repeat : .down)
   }
 
   var hasShortcutModifiers: Bool { !modifiers.isDisjoint(with: [.command, .control, .option]) }
@@ -75,14 +78,14 @@ struct ShortcutPress {
     let modifiers = KeyModifiers(modifiers)
     if scope == .board || scope == .detail, !hasShortcutModifiers {
       switch characters {
-      case "?": return KeyChord("/", .shift)
+      case "?": return .questionMark
       case "/": return KeyChord("/", [])
       default: break
       }
     }
     let base = key.character
     let chord = KeyChord(base.lowercased().first ?? base, modifiers)
-    if (scope == .board || scope == .detail), chord == KeyChord("/", .shift) {
+    if (scope == .board || scope == .detail), chord == .questionMark {
       // On layouts where this chord types another symbol, it must not open the shortcuts sheet.
       return nil
     }
@@ -94,6 +97,10 @@ struct ShortcutPress {
 public struct KeyChord: Hashable, Sendable {
   public let key: Character
   public let modifiers: KeyModifiers
+
+  /// The board and task detail match `?` by the character it types, and store it as ⇧/ whatever
+  /// the layout.
+  static let questionMark = KeyChord("/", .shift)
 
   public init(_ key: Character, _ modifiers: KeyModifiers = .command) {
     if key.isUppercase, let lower = key.lowercased().first, lower != key {
@@ -113,9 +120,13 @@ public struct KeyChord: Hashable, Sendable {
   }
 
   /// The layout's Command table gives the key without Shift or Caps Lock, and gives the Latin
-  /// letters that ⌘ shortcuts use on layouts such as Russian.
+  /// letters that ⌘ shortcuts use on layouts such as Russian. It turns arrows and other function
+  /// keys into control characters, so those keep the character AppKit gives them.
   init?(event: NSEvent) {
-    guard let characters = event.characters(byApplyingModifiers: .command) ?? event.charactersIgnoringModifiers
+    let functionKey = event.modifierFlags.contains(.function) ? event.charactersIgnoringModifiers : nil
+    guard
+      let characters = functionKey ?? event.characters(byApplyingModifiers: .command)
+        ?? event.charactersIgnoringModifiers
     else { return nil }
     self.init(characters: characters, flags: event.modifierFlags)
   }
@@ -132,7 +143,8 @@ public struct KeyChord: Hashable, Sendable {
 
   /// VoiceOver reads ⌘ and ⇧ as symbol names, so announcements spell the modifiers out.
   public var spoken: String {
-    (KeyModifiers.ordered.filter { modifiers.contains($0.modifier) }.map { $0.name.capitalized } + [keyName])
+    let name = key == "/" ? "Slash" : keyName
+    return (KeyModifiers.ordered.filter { modifiers.contains($0.modifier) }.map { $0.name.capitalized } + [name])
       .joined(separator: " ")
   }
 
@@ -142,7 +154,23 @@ public struct KeyChord: Hashable, Sendable {
     case "\t": "Tab"
     case "\r": "Return"
     case "\u{1B}": "Esc"
-    default: String(key).uppercased()
+    case "\u{3}": "Enter"
+    case "\u{7F}": "Delete"
+    case "\u{F700}": "↑"
+    case "\u{F701}": "↓"
+    case "\u{F702}": "←"
+    case "\u{F703}": "→"
+    case "\u{F728}": "Forward Delete"
+    case "\u{F729}": "Home"
+    case "\u{F72B}": "End"
+    case "\u{F72C}": "Page Up"
+    case "\u{F72D}": "Page Down"
+    default:
+      if let scalar = key.unicodeScalars.first?.value, (0xF704...0xF726).contains(scalar) {
+        "F\(scalar - 0xF703)"
+      } else {
+        String(key).uppercased()
+      }
     }
   }
 }

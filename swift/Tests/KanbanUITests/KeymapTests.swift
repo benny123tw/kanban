@@ -82,6 +82,9 @@ private let shiftCommandT = KeyChord("t", [.shift, .command])
     for scope in [KeyScope.board, .detail] {
       #expect(scope.refusal(for: KeyChord("j", [])) == nil)
       #expect(scope.refusal(for: KeyChord("d", .control)) == nil)
+      #expect(scope.refusal(for: KeyChord("j", [.option, .shift])) == nil)
+      #expect(scope.refusal(for: KeyChord("j", .command)) == .noCommand)
+      #expect(scope.refusal(for: KeyChord("!", [.shift, .command])) == .noCommand)
     }
     #expect(KeyScope.palette.refusal(for: KeyChord("j", .control)) == nil)
     #expect(KeyScope.palette.refusal(for: KeyChord("j", [.control, .shift])) == nil)
@@ -296,12 +299,15 @@ private let shiftCommandT = KeyChord("t", [.shift, .command])
   }
 }
 
+/// `ignoringModifiers` is what the key types with Shift alone, such as `d` for ⌃D.
 @MainActor
-func keyEvent(_ keyCode: Int, _ characters: String, _ flags: NSEvent.ModifierFlags, repeat: Bool = false) throws
-  -> NSEvent
-{
+func keyEvent(
+  _ keyCode: Int, _ characters: String, _ flags: NSEvent.ModifierFlags, ignoringModifiers: String? = nil,
+  repeat: Bool = false
+) throws -> NSEvent {
   try #require(
     NSEvent.keyEvent(
       with: .keyDown, location: .zero, modifierFlags: flags, timestamp: 0, windowNumber: 0, context: nil,
-      characters: characters, charactersIgnoringModifiers: characters, isARepeat: `repeat`, keyCode: UInt16(keyCode)))
+      characters: characters, charactersIgnoringModifiers: ignoringModifiers ?? characters, isARepeat: `repeat`,
+      keyCode: UInt16(keyCode)))
 }

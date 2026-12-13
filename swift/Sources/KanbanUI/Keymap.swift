@@ -14,7 +14,7 @@ public enum KeyScope: Hashable, Sendable {
   func refusal(for chord: KeyChord) -> ChordRefusal? {
     switch self {
     case .app: chord.modifiers.contains(.command) ? nil : .needsCommand
-    case .board, .detail: nil
+    case .board, .detail: chord.modifiers.contains(.command) ? .noCommand : nil
     case .palette: chord.modifiers == .control || chord.modifiers == [.control, .shift] ? nil : .needsControl
     }
   }
@@ -97,6 +97,22 @@ public enum KeyAction: String, CaseIterable, Sendable {
     default: true
     }
   }
+
+  var isPageAction: Bool { scopes.contains(.board) || scopes.contains(.detail) }
+
+  func display(_ binding: KeyBinding) -> String {
+    guard isPageAction, case .chord(let chord) = binding else { return binding.display }
+    if chord == .questionMark { return "?" }
+    if self == .boardLast, binding == defaultBinding { return "G" }
+    return chord.modifiers.isEmpty && chord.isRecordable ? String(chord.key) : chord.display
+  }
+
+  func spoken(_ binding: KeyBinding) -> String {
+    switch binding {
+    case .chord(let chord): isPageAction && chord == .questionMark ? "Question mark" : chord.spoken
+    case .doubleTap(let chord): "\(chord.spoken) \(chord.spoken)"
+    }
+  }
 }
 
 public enum KeyBinding: Equatable, Sendable {
@@ -132,7 +148,10 @@ extension BoardSection {
 public enum ChordRefusal: Equatable, Sendable {
   case needsCommand
   case needsControl
+  case noCommand
   case unsupportedKey
+  case keypadKey
+  case fnKey
   case reservedBySystem
   case usedByMenu(String)
   case usedBy(KeyAction)
@@ -147,7 +166,10 @@ public enum ChordRefusal: Equatable, Sendable {
     switch self {
     case .needsCommand: "Shortcuts that work anywhere need the Command key."
     case .needsControl: "Palette shortcuts need Control, and may add Shift."
+    case .noCommand: "Board and task detail shortcuts can’t use the Command key."
     case .unsupportedKey: "\(chord) can’t be used as a shortcut."
+    case .keypadKey: "\(chord) on the keypad can’t be used as a shortcut."
+    case .fnKey: "\(chord) with Fn can’t be used as a shortcut."
     case .reservedBySystem: "\(chord) is reserved by macOS."
     case .usedByMenu(let item): "\(chord) is used by \(item) in the menu bar."
     case .usedBy(let action): "\(chord) is used by \(action.title)."
@@ -229,17 +251,7 @@ public final class Keymap {
     return chord
   }
 
-  public func display(_ action: KeyAction) -> String? { bindings[action]?.display }
-
-  func pageDisplay(_ action: KeyAction, uppercase: Bool = false) -> String? {
-    guard let binding = bindings[action] else { return nil }
-    if case .chord(let chord) = binding, action.scopes.contains(.board) || action.scopes.contains(.detail) {
-      if chord == KeyChord("/", .shift) { return "?" }
-      if action == .boardLast, binding == action.defaultBinding { return "G" }
-      if chord.modifiers.isEmpty, !uppercase { return String(chord.key) }
-    }
-    return binding.display
-  }
+  public func display(_ action: KeyAction) -> String? { bindings[action].map(action.display) }
 
   func action(for press: ShortcutPress, in scope: KeyScope) -> KeyAction? {
     guard press.phase == .down || press.phase == .repeat else { return nil }
@@ -294,18 +306,24 @@ public final class Keymap {
     return owners.first.map(ChordRefusal.usedBy)
   }
 
+  @discardableResult
+  public func bind(_ chord: KeyChord, to action: KeyAction, replacing: Bool = false) -> ChordRefusal? {
+    bind(.chord(chord), to: action, replacing: replacing)
+  }
+
   /// With `replacing`, a chord that an editable action holds moves in the same write that
   /// clears that action.
   @discardableResult
-  public func bind(_ chord: KeyChord, to action: KeyAction, replacing: Bool = false) -> ChordRefusal? {
+  func bind(_ binding: KeyBinding, to action: KeyAction, replacing: Bool = false) -> ChordRefusal? {
     precondition(!action.isFixed, "\(action) is fixed")
-    let chord = Self.normalized(chord, for: action)
+    var binding = binding
+    if case .chord(let chord) = binding { binding = .chord(Self.normalized(chord, for: action)) }
     var updated = bindings
-    if let refusal = refusal(for: chord, binding: action) {
+    if let refusal = refusal(for: binding.trigger, binding: action) {
       guard replacing, let other = refusal.replaceable else { return refusal }
       updated[other] = nil
     }
-    updated[action] = .chord(chord)
+    updated[action] = binding
     commit(updated)
     return nil
   }
@@ -333,12 +351,7 @@ public final class Keymap {
   static let defaultBindings = Dictionary(uniqueKeysWithValues: KeyAction.allCases.map { ($0, $0.defaultBinding) })
 
   nonisolated static func normalized(_ chord: KeyChord, for action: KeyAction) -> KeyChord {
-    if action.scopes.contains(.board) || action.scopes.contains(.detail),
-      chord.key == "?", chord.modifiers.isSubset(of: .shift)
-    {
-      return KeyChord("/", .shift)
-    }
-    return chord
+    action.isPageAction && chord.key == "?" && chord.modifiers.isSubset(of: .shift) ? .questionMark : chord
   }
 
   static func ruleRefusal(_ chord: KeyChord, typing typed: Character? = nil, for action: KeyAction) -> ChordRefusal? {

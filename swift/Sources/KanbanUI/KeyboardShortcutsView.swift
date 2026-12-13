@@ -82,8 +82,7 @@ struct KeyboardShortcutsView: View {
 
   static func pageRows(in scope: KeyScope, keymap: Keymap) -> [Row] {
     func group(_ title: String, _ actions: [KeyAction], before: [String] = [], after: [String] = []) -> [Row] {
-      rows(title, actions, keymap: keymap, before: before, after: after) { keymap.pageDisplay($0) }
-        .filter { !$0.keys.isEmpty }
+      rows(title, actions, keymap: keymap, before: before, after: after).filter { !$0.keys.isEmpty }
     }
 
     var result: [Row]
