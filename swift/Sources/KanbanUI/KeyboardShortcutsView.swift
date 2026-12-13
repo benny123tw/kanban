@@ -32,8 +32,8 @@ struct KeyboardShortcutsView: View {
         }
         GridRow {
           group("Command palette") {
-            shortcut("Move selection", ["↑", "↓"])
-            shortcut("Next / previous result", ["Tab", "⇧Tab"])
+            shortcut("Move selection", ["↑", "↓", "⌃J", "⌃K"])
+            shortcut("Next / previous", ["⌃N", "⌃P", "Tab", "⇧Tab"])
             shortcut("Run selected entry", ["↩"])
             shortcut("Close command palette", ["esc"])
           }

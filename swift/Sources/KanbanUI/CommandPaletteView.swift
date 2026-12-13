@@ -1,5 +1,19 @@
 import SwiftUI
 
+enum PaletteSelectionMove: Int {
+  case down = 1
+  case up = -1
+
+  init?(key: KeyEquivalent, modifiers: EventModifiers) {
+    guard modifiers.subtracting(.capsLock) == .control else { return nil }
+    switch key.character.lowercased() {
+    case "j", "n": self = .down
+    case "k", "p": self = .up
+    default: return nil
+    }
+  }
+}
+
 /// Created each time the palette opens, so the query and selection start fresh.
 struct CommandPaletteView: View {
   let model: BoardModel
@@ -25,6 +39,13 @@ struct CommandPaletteView: View {
           .font(Theme.Font.paletteQuery)
           .foregroundStyle(Theme.ink)
           .focused($queryFocused)
+          .onKeyPress { press in
+            guard model.paletteOpen, queryFocused,
+              let movement = PaletteSelectionMove(key: press.key, modifiers: press.modifiers)
+            else { return .ignored }
+            _ = move(movement.rawValue)
+            return .handled
+          }
           // The field does not take a new submit action when only the selection changes, so submit
           // reads the selection when it runs.
           .onSubmit(submit)
