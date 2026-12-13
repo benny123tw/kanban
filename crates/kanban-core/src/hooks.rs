@@ -147,11 +147,16 @@ enum Timing {
 }
 
 impl Timing {
-    fn handler(self, command: &str) -> Value {
-        match self {
+    fn handler(self, agent: Agent) -> Value {
+        let command = agent.command();
+        let mut handler = match self {
             Self::Async => json!({"type": "command", "async": true, "command": command}),
             Self::Sync => json!({"type": "command", "timeout": 2, "command": command}),
+        };
+        if agent == Agent::Codex {
+            handler["statusMessage"] = json!("Kanban");
         }
+        handler
     }
 
     fn matches(self, handler: &Value) -> bool {
@@ -334,7 +339,7 @@ fn process_config(report: &mut HookReport, action: Action) -> Result<(), BoardEr
                 if first_owned.is_some() {
                     timing_fixes.push(event.to_owned());
                 }
-                (timing.handler(agent.command()), first_owned)
+                (timing.handler(agent), first_owned)
             }
         };
         changes.push((event, handler, position));
