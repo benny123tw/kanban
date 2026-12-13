@@ -1,4 +1,5 @@
 import AppKit
+import Carbon.HIToolbox
 import Foundation
 import KanbanUI
 import SwiftUI
@@ -33,7 +34,7 @@ private struct KanbanApp: App {
   @State private var model: BoardModel
   @State private var gate: SetupGate
   @State private var settings: SettingsModel
-  @State private var keymap = Keymap(didChange: refreshMenuKeyEquivalents)
+  private var keymap: Keymap { appDelegate.keymap }
 
   init() {
     let sandbox = DevSandbox.forThisBuild()
@@ -78,6 +79,7 @@ private struct KanbanApp: App {
       }
       .background(WindowReader { presenter.track($0, as: .settings) })
       .environment(keymap)
+      .environment(appDelegate.hotKeys)
     }
     .defaultLaunchBehavior(.suppressed)
     .defaultSize(width: Theme.Metric.settingsWidth, height: 760)
@@ -108,7 +110,7 @@ private struct KanbanApp: App {
           model.paletteOpen.toggle()
         }
         .keyboardShortcut(keymap.keyboardShortcut(for: .commandPalette))
-        .disabled(gate.isShowing || model.newTaskRequested || model.draft != nil)
+        .disabled(!paletteAvailable(model: model, gate: gate))
         Divider()
         Button("Back") { model.goBack() }
           .keyboardShortcut(keymap.keyboardShortcut(for: .back))
@@ -123,7 +125,7 @@ private struct KanbanApp: App {
   /// SwiftUI writes a command's key equivalent only when its menu updates, and key equivalent
   /// dispatch doesn't update it, so a rebound command would keep its old chord until the menu
   /// next opened. The update waits a turn of the main queue, after SwiftUI re-reads the keymap.
-  @MainActor private static func refreshMenuKeyEquivalents() {
+  @MainActor fileprivate static func refreshMenuKeyEquivalents() {
     DispatchQueue.main.async {
       for case let menu? in NSApp.mainMenu?.items.map(\.submenu) ?? [] {
         menu.delegate?.menuNeedsUpdate?(menu)
@@ -142,6 +144,10 @@ private struct KanbanApp: App {
       return BoardModel(dataDirectory: nil, launchError: error.localizedDescription)
     }
   }
+}
+
+@MainActor private func paletteAvailable(model: BoardModel, gate: SetupGate) -> Bool {
+  !gate.isShowing && !model.newTaskRequested && model.draft == nil
 }
 
 private struct AppInfoCommands: Commands {
@@ -164,6 +170,12 @@ private struct AppInfoCommands: Commands {
 @MainActor
 private final class AppDelegate: NSObject, NSApplicationDelegate {
   let presenter = BoardPresenter()
+  private(set) lazy var hotKeys: GlobalHotKeys = GlobalHotKeys { [weak self] in self?.hotKeyPressed($0) }
+  private(set) lazy var keymap: Keymap = Keymap { [weak self] in
+    KanbanApp.refreshMenuKeyEquivalents()
+    guard let self else { return }
+    hotKeys.update(from: keymap)
+  }
   private lazy var routing = NotificationRouting(present: { [presenter] in presenter.present() })
   private weak var model: BoardModel?
   private var notifications: SystemNotifications?
@@ -189,7 +201,29 @@ private final class AppDelegate: NSObject, NSApplicationDelegate {
     gate?.launch()
     presenter.present()
     updater?.start()
+    hotKeys.update(from: keymap)
+    _ = DistributedNotificationCenter.default().addObserver(
+      forName: Notification.Name(kTISNotifySelectedKeyboardInputSourceChanged as String), object: nil, queue: .main
+    ) { [weak self] _ in
+      MainActor.assumeIsolated {
+        guard let self else { return }
+        self.hotKeys.reregister(from: self.keymap)
+      }
+    }
   }
+
+  /// Another app may have released a chord that macOS refused, so activation tries again.
+  func applicationDidBecomeActive(_ notification: Notification) {
+    hotKeys.update(from: keymap)
+  }
+
+  private func hotKeyPressed(_ action: KeyAction) {
+    presenter.present()
+    if action == .globalCommandPalette, let model, let gate, paletteAvailable(model: model, gate: gate) {
+      model.paletteOpen = true
+    }
+  }
+
 
   func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
     presenter.present()

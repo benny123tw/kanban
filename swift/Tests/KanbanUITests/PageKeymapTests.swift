@@ -183,7 +183,8 @@ import Testing
     #expect(keymap.refusal(for: KeyChord("j", [.control, .option]), binding: .paletteUp) == .needsControl)
   }
 
-  @Test func storedConflictsFallBackTogetherAndRecheckRestoredDefaults() throws {
+  /// First card's restored `gg` yields to Move down's stored `g`, as any default yields to an override.
+  @Test func storedConflictsFallBackTogetherAndRestoredDefaultsYieldToOverrides() throws {
     let temporary = try configured([
       "board.cursorDown": entry("g"),
       "board.open": entry("n"),
@@ -196,11 +197,14 @@ import Testing
     ])
     defer { temporary.remove() }
     let keymap = temporary.keymap
-    for action in [
-      KeyAction.boardCursorDown, .boardOpen, .boardFirst, .boardPalette, .boardHalfPageDown, .boardShortcuts, .paletteUp,
-    ] {
+    for action in [KeyAction.boardOpen, .boardShortcuts, .paletteUp] {
       #expect(keymap.isDefault(action), "\(action)")
     }
+    #expect(keymap.binding(for: .boardFirst) == nil)
+    #expect(keymap.chord(for: .boardCursorDown) == KeyChord("g", []))
+    #expect(keymap.chord(for: .boardPalette) == KeyChord("j", []))
+    #expect(keymap.chord(for: .boardHalfPageDown) == KeyChord("u", [.control]))
+    #expect(keymap.binding(for: .boardHalfPageUp) == nil)
     #expect(keymap.chord(for: .detailPrevious) == KeyChord("h", []))
 
     let swapped = try configured(["board.cursorDown": entry("k"), "board.cursorUp": entry("j")])
