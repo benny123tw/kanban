@@ -229,19 +229,22 @@ extension EnvironmentValues {
 }
 
 struct ShortcutBadge: View {
-  let shortcut: AppShortcut
+  let action: KeyAction
+  @Environment(Keymap.self) private var keymap
   @Environment(\.showsShortcutBadges) private var visible
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
-  init(_ shortcut: AppShortcut) { self.shortcut = shortcut }
+  init(_ action: KeyAction) { self.action = action }
 
   var body: some View {
-    Keycap(text: shortcut.display)
-      .fixedSize()
-      .opacity(visible ? 1 : 0)
-      .animation(reduceMotion ? nil : Theme.Motion.hover, value: visible)
-      .allowsHitTesting(false)
-      .accessibilityHidden(true)
+    if let keys = keymap.display(action) {
+      Keycap(text: keys)
+        .fixedSize()
+        .opacity(visible ? 1 : 0)
+        .animation(reduceMotion ? nil : Theme.Motion.hover, value: visible)
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
+    }
   }
 }
 
@@ -307,12 +310,12 @@ private struct KanbanButtonBody: View {
 
 struct ShortcutLabel: View {
   let title: String
-  let keys: String
+  let keys: String?
   var onPrimary = false
 
   var body: some View {
     Text(title)
-    Keycap(text: keys, onPrimary: onPrimary)
+    if let keys { Keycap(text: keys, onPrimary: onPrimary) }
   }
 }
 

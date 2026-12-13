@@ -6,6 +6,7 @@ public struct PopoverView: View {
   let presentBoard: @MainActor () -> Void
   let presentSettings: @MainActor () -> Void
   let updateStatus: UpdateStatus?
+  @Environment(Keymap.self) private var keymap
   @State private var contentHeight: CGFloat = 0
 
   public init(
@@ -208,19 +209,19 @@ public struct PopoverView: View {
       Button {
         openBoard(selecting: nil)
       } label: {
-        ShortcutLabel(title: "Open Board", keys: AppShortcut.openBoard.display, onPrimary: true)
+        ShortcutLabel(title: "Open Board", keys: keymap.display(.openBoard), onPrimary: true)
       }
       .buttonStyle(KanbanButtonStyle(kind: .primary))
-      .keyboardShortcut(AppShortcut.openBoard.keyboardShortcut)
+      .keyboardShortcut(keymap.keyboardShortcut(for: .openBoard))
 
       Button {
         openBoard(selecting: nil)
         model.newTaskRequested = true
       } label: {
-        ShortcutLabel(title: "New Task", keys: AppShortcut.newTask.display)
+        ShortcutLabel(title: "New Task", keys: keymap.display(.newTask))
       }
       .buttonStyle(KanbanButtonStyle(kind: .secondary))
-      .keyboardShortcut(AppShortcut.newTask.keyboardShortcut)
+      .keyboardShortcut(keymap.keyboardShortcut(for: .newTask))
 
       Spacer()
       Button {
@@ -229,7 +230,7 @@ public struct PopoverView: View {
         Image(systemName: "gearshape").frame(width: Theme.Metric.historyIconWidth + 8)
       }
       .buttonStyle(KanbanButtonStyle(kind: .ghost))
-      .help(AppShortcut.settings.help("Settings"))
+      .help(keymap.help("Settings", for: .settings))
       .accessibilityLabel("Settings")
       Button("Quit") { NSApp.terminate(nil) }
         .buttonStyle(KanbanButtonStyle(kind: .ghost))

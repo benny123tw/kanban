@@ -133,6 +133,7 @@ private struct PaletteRow: View {
   let entry: PaletteEntry
   let selected: Bool
   let action: () -> Void
+  @Environment(Keymap.self) private var keymap
   @State private var hovering = false
 
   var body: some View {
@@ -154,8 +155,8 @@ private struct PaletteRow: View {
             .fixedSize()
         }
         Spacer(minLength: 12)
-        if let shortcut = entry.shortcut {
-          Keycap(text: shortcut)
+        if let keys = entry.keyAction.flatMap(keymap.display) {
+          Keycap(text: keys)
         }
       }
       .padding(.horizontal, 10)

@@ -124,6 +124,7 @@ public enum Theme {
     public static let setupFieldHeight: CGFloat = 36
     public static let setupFooterHeight: CGFloat = 64
     public static let settingsWidth: CGFloat = 640
+    static let shortcutFieldWidth: CGFloat = 96
     public static let paletteWidth: CGFloat = 560
     public static let paletteTopInset: CGFloat = 80
     public static let paletteRadius: CGFloat = 12

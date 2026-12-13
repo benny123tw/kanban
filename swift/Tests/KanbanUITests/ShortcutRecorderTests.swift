@@ -1,0 +1,161 @@
+import AppKit
+import Carbon.HIToolbox
+import SwiftUI
+import Testing
+
+@testable import KanbanUI
+
+private let shiftCommandT = KeyChord("t", [.shift, .command])
+private let commandR = KeyChord("r")
+
+@Suite struct ShortcutRecorderTests {
+  @Test func armingThenAFreeChordCapturesIt() {
+    var recorder = ShortcutRecorder()
+    #expect(recorder.send(.arm(.newTask)) == .armed(.newTask))
+    #expect(recorder.recording == .newTask)
+    #expect(recorder.send(.press(shiftCommandT, refusal: nil)) == .captured(.newTask, shiftCommandT))
+    #expect(recorder.state == .idle)
+  }
+
+  @Test func onlyOneActionRecordsAtATime() {
+    var recorder = ShortcutRecorder()
+    _ = recorder.send(.arm(.newTask))
+    #expect(recorder.send(.arm(.refresh)) == .armed(.refresh))
+    #expect(recorder.recording == .refresh)
+    #expect(recorder.send(.press(shiftCommandT, refusal: nil)) == .captured(.refresh, shiftCommandT))
+  }
+
+  @Test func escapeCancelsAndDeleteClears() {
+    var recorder = ShortcutRecorder()
+    _ = recorder.send(.arm(.newTask))
+    #expect(recorder.send(.cancel) == .cancelled(.newTask))
+    #expect(recorder.state == .idle)
+
+    _ = recorder.send(.arm(.newTask))
+    #expect(recorder.send(.clear(.newTask)) == .cleared(.newTask))
+    #expect(recorder.state == .idle)
+  }
+
+  @Test func aConflictKeepsRecordingUntilReplaceOrAnotherChord() {
+    var recorder = ShortcutRecorder()
+    _ = recorder.send(.arm(.newTask))
+    #expect(
+      recorder.send(.press(commandR, refusal: .usedBy(.refresh))) == .refused(.newTask, commandR, .usedBy(.refresh)))
+    #expect(recorder.recording == .newTask)
+    #expect(recorder.send(.press(shiftCommandT, refusal: nil)) == .captured(.newTask, shiftCommandT))
+
+    _ = recorder.send(.arm(.newTask))
+    _ = recorder.send(.press(commandR, refusal: .usedBy(.refresh)))
+    #expect(recorder.send(.replace) == .replaced(.newTask, commandR, cleared: .refresh))
+    #expect(recorder.state == .idle)
+  }
+
+  @Test func replaceStaysReachableAfterFocusLeavesTheRecorder() {
+    var recorder = ShortcutRecorder()
+    _ = recorder.send(.arm(.newTask))
+    _ = recorder.send(.press(commandR, refusal: .usedBy(.refresh)))
+    #expect(recorder.send(.disarm) == nil)
+    #expect(recorder.recording == nil)
+    #expect(recorder.state == .refused(.newTask, commandR, .usedBy(.refresh), recording: false))
+    #expect(recorder.send(.press(shiftCommandT, refusal: nil)) == nil)
+    #expect(recorder.send(.replace) == .replaced(.newTask, commandR, cleared: .refresh))
+  }
+
+  @Test func replaceNeverTakesAFixedChord() {
+    var recorder = ShortcutRecorder()
+    _ = recorder.send(.arm(.newTask))
+    _ = recorder.send(.press(KeyChord(","), refusal: .usedBy(.settings)))
+    #expect(recorder.send(.replace) == nil)
+    #expect(recorder.recording == .newTask)
+  }
+
+  @Test func eventsOutsideARecordingDoNothing() {
+    var recorder = ShortcutRecorder()
+    #expect(recorder.send(.press(shiftCommandT, refusal: nil)) == nil)
+    #expect(recorder.send(.cancel) == nil)
+    #expect(recorder.send(.replace) == nil)
+    #expect(recorder.send(.disarm) == nil)
+    _ = recorder.send(.arm(.newTask))
+    #expect(recorder.send(.disarm) == nil)
+    #expect(recorder.state == .idle)
+  }
+
+  @Test func resetBindsTheDefaultOrShowsWhoHoldsIt() {
+    var recorder = ShortcutRecorder()
+    #expect(recorder.send(.reset(.refresh, refusal: nil)) == .captured(.refresh, commandR))
+    #expect(
+      recorder.send(.reset(.refresh, refusal: .usedBy(.newTask))) == .refused(.refresh, commandR, .usedBy(.newTask)))
+    #expect(recorder.recording == nil)
+    #expect(recorder.send(.replace) == .replaced(.refresh, commandR, cleared: .newTask))
+  }
+
+  @Test func announcementsNameTheActionAndSpellTheChordOut() {
+    typealias Outcome = ShortcutRecorder.Outcome
+    #expect(Outcome.captured(.newTask, shiftCommandT).announcement == "New Task set to Shift Command T.")
+    #expect(
+      Outcome.refused(.newTask, commandR, .usedBy(.refresh)).announcement
+        == "Command R is used by Refresh. Replace is available.")
+    #expect(
+      Outcome.refused(.newTask, KeyChord("q"), .reservedBySystem).announcement == "Command Q is reserved by macOS.")
+    #expect(
+      Outcome.replaced(.newTask, commandR, cleared: .refresh).announcement
+        == "New Task set to Command R. Refresh cleared.")
+    #expect(Outcome.cleared(.refresh).announcement == "Refresh shortcut cleared.")
+  }
+
+  @MainActor
+  @Test func recorderKeysCancelClearLeaveOrRecord() throws {
+    func key(_ code: Int, _ characters: String, _ flags: NSEvent.ModifierFlags, repeat: Bool = false) throws
+      -> RecorderKey
+    {
+      RecorderKey(try keyEvent(code, characters, flags, repeat: `repeat`))
+    }
+    #expect(try key(kVK_Escape, "\u{1B}", []) == .cancel)
+    #expect(try key(kVK_Escape, "\u{1B}", .command) == .cancel)
+    #expect(try key(kVK_Delete, "\u{7F}", []) == .clear)
+    #expect(try key(kVK_ForwardDelete, "\u{F728}", .function) == .clear)
+    #expect(try key(kVK_Tab, "\t", []) == .leave)
+    #expect(try key(kVK_Tab, "\u{19}", .shift) == .leave)
+    #expect(try key(kVK_ANSI_K, "k", .command, repeat: true) == .ignore)
+    guard case .chord(let chord) = try key(kVK_ANSI_K, "k", [.command, .capsLock]) else {
+      Issue.record("⌘K should record a chord")
+      return
+    }
+    #expect(chord.modifiers == .command)
+    #expect(try key(kVK_Delete, "\u{7F}", .command) != .clear)
+  }
+}
+
+/// The board window and the popover bind their buttons through the keymap, so a rebinding must
+/// reach SwiftUI's key equivalents without a relaunch.
+@MainActor
+@Test func popoverButtonsFollowARebindingWithoutRelaunch() throws {
+  let keymap = try TemporaryKeymap()
+  defer { keymap.remove() }
+  let model = BoardModel(dataDirectory: nil, launchError: "fixture")
+  var boardPresented = 0
+  let window = NSWindow(
+    contentRect: NSRect(x: 0, y: 0, width: 400, height: 300), styleMask: [.titled], backing: .buffered, defer: false)
+  window.contentView = NSHostingView(
+    rootView: PopoverView(model: model, presentBoard: { boardPresented += 1 }, presentSettings: {})
+      .environment(keymap.keymap))
+
+  func press(_ keyCode: Int, _ characters: String, _ flags: NSEvent.ModifierFlags) throws -> Bool {
+    RunLoop.main.run(until: Date().addingTimeInterval(0.05))
+    model.newTaskRequested = false
+    let event = try keyEvent(keyCode, characters, flags)
+    _ = window.contentView?.performKeyEquivalent(with: event)
+    return model.newTaskRequested
+  }
+
+  #expect(try press(kVK_ANSI_N, "n", .command))
+  keymap.keymap.bind(shiftCommandT, to: .newTask)
+  #expect(try !press(kVK_ANSI_N, "n", .command))
+  #expect(try press(kVK_ANSI_T, "t", [.shift, .command]))
+  keymap.keymap.clear(.newTask)
+  #expect(try !press(kVK_ANSI_N, "n", .command))
+  #expect(try !press(kVK_ANSI_T, "t", [.shift, .command]))
+  keymap.keymap.resetAll()
+  #expect(try press(kVK_ANSI_N, "n", .command))
+  #expect(boardPresented == 3)
+}

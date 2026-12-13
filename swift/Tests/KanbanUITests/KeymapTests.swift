@@ -1,0 +1,269 @@
+import AppKit
+import Carbon.HIToolbox
+import Foundation
+import SwiftUI
+import Testing
+
+@testable import KanbanUI
+
+/// A keymap over its own defaults suite, so no test touches the app's domain.
+@MainActor
+final class TemporaryKeymap {
+  private final class Counter { var count = 0 }
+
+  let suite = "kanban-keymap-tests.\(UUID().uuidString)"
+  let defaults: UserDefaults
+  let keymap: Keymap
+  private let changes = Counter()
+  var writes: Int { changes.count }
+
+  init(stored: Any? = nil) throws {
+    defaults = try #require(UserDefaults(suiteName: suite))
+    if let stored { defaults.set(stored, forKey: Keymap.defaultsKey) }
+    keymap = Keymap(defaults: defaults) { [changes] in changes.count += 1 }
+  }
+
+  var stored: NSDictionary? { defaults.dictionary(forKey: Keymap.defaultsKey).map(NSDictionary.init) }
+
+  func reopened() -> Keymap { Keymap(defaults: defaults) }
+
+  func remove() { defaults.removePersistentDomain(forName: suite) }
+}
+
+private let shiftCommandT = KeyChord("t", [.shift, .command])
+
+@MainActor
+@Suite struct KeymapTests {
+  @Test func theDefaultsAreTodaysKeysAndPassTheirOwnRules() throws {
+    let keymap = try TemporaryKeymap()
+    defer { keymap.remove() }
+    #expect(
+      KeyAction.allCases.map(keymap.keymap.display)
+        == ["⌘K", "⌘N", "⌘R", "⌘1", "⌘2", "⌘3", "⌘4", "⌘5", "⌘[", "⌘]", "⌘,", "⌘O"])
+    #expect(KeyAction.allCases.filter(\.isFixed) == [.settings, .openBoard])
+    for action in KeyAction.allCases {
+      #expect(keymap.keymap.refusal(for: action.defaultChord, binding: action) == nil, "\(action)")
+    }
+    #expect(keymap.stored == nil)
+  }
+
+  @Test func shiftedAndUppercaseLettersStoreTheBaseLetterWithShift() {
+    let shiftG = KeyChord("g", [.shift])
+    #expect(KeyChord("G", []) == shiftG)
+    #expect(KeyChord(characters: "G", flags: []) == shiftG)
+    #expect(KeyChord(characters: "G", flags: .shift) == shiftG)
+    #expect(KeyChord(characters: "g", flags: .shift) == shiftG)
+    #expect(KeyChord("Z") == KeyChord("z", [.shift, .command]))
+    #expect(KeyChord(characters: "", flags: .command) == nil)
+    #expect(KeyChord(characters: "gg", flags: .command) == nil)
+    #expect(shiftG.display == "⇧G")
+    #expect(KeyChord("t", [.command, .shift, .option, .control]).display == "⌃⌥⇧⌘T")
+    #expect(shiftCommandT.spoken == "Shift Command T")
+  }
+
+  @Test func capsLockNeverTakesPartInAChord() throws {
+    #expect(KeyChord(characters: "G", flags: .capsLock) == KeyChord("g", []))
+    #expect(KeyChord(characters: "K", flags: [.capsLock, .command]) == KeyChord("k"))
+    #expect(KeyChord(characters: "G", flags: [.capsLock, .shift, .command]) == KeyChord("g", [.shift, .command]))
+    #expect(KeyChord(characters: "k", flags: [.command, .function, .numericPad]) == KeyChord("k"))
+
+    let plain = try #require(KeyChord(event: try keyEvent(kVK_ANSI_G, "g", .command)))
+    #expect(plain.modifiers == .command)
+    #expect(try KeyChord(event: keyEvent(kVK_ANSI_G, "G", [.command, .capsLock])) == plain)
+    #expect(
+      try KeyChord(event: keyEvent(kVK_ANSI_G, "G", [.command, .shift])) == KeyChord(plain.key, [.shift, .command]))
+  }
+
+  @Test func eachScopeHasItsOwnModifierRule() {
+    #expect(KeyScope.app.refusal(for: KeyChord("k", [])) == .needsCommand)
+    #expect(KeyScope.app.refusal(for: KeyChord("k", .control)) == .needsCommand)
+    #expect(KeyScope.app.refusal(for: KeyChord("k", [.option, .command])) == nil)
+    for scope in [KeyScope.board, .detail] {
+      #expect(scope.refusal(for: KeyChord("j", [])) == nil)
+      #expect(scope.refusal(for: KeyChord("d", .control)) == nil)
+    }
+    #expect(KeyScope.palette.refusal(for: KeyChord("j", .control)) == nil)
+    #expect(KeyScope.palette.refusal(for: KeyChord("j", [.control, .shift])) == nil)
+    #expect(KeyScope.palette.refusal(for: KeyChord("j", [.control, .option])) == .needsControl)
+    #expect(KeyScope.palette.refusal(for: KeyChord("j", .command)) == .needsControl)
+    #expect(KeyScope.palette.refusal(for: KeyChord("j", [])) == .needsControl)
+  }
+
+  @Test func appCommandsRefuseSystemMenuAndUnrecordableChords() throws {
+    let keymap = try TemporaryKeymap()
+    defer { keymap.remove() }
+    let refusal = { (chord: KeyChord) in keymap.keymap.refusal(for: chord, binding: .newTask) }
+    #expect(refusal(KeyChord("t", [])) == .needsCommand)
+    #expect(refusal(KeyChord("q")) == .reservedBySystem)
+    #expect(refusal(KeyChord("h", [.option, .command])) == .reservedBySystem)
+    #expect(refusal(KeyChord("4", [.shift, .command])) == .reservedBySystem)
+    #expect(refusal(KeyChord(" ")) == .reservedBySystem)
+    #expect(refusal(KeyChord("c")) == .usedByMenu("Copy"))
+    #expect(refusal(KeyChord("Z")) == .usedByMenu("Redo"))
+    #expect(refusal(KeyChord("/", [.shift, .command])) == .usedByMenu("Help"))
+    #expect(refusal(KeyChord("\r")) == .unsupportedKey)
+    #expect(refusal(KeyChord("\u{F700}")) == .unsupportedKey)
+    #expect(refusal(shiftCommandT) == nil)
+  }
+
+  @Test func aChordInUseIsRefusedUntilReplaceMovesItInOneWrite() throws {
+    let keymap = try TemporaryKeymap()
+    defer { keymap.remove() }
+    let commandR = KeyChord("r")
+
+    #expect(keymap.keymap.bind(commandR, to: .newTask) == .usedBy(.refresh))
+    #expect(keymap.keymap.chord(for: .newTask) == KeyChord("n"))
+    #expect(keymap.keymap.chord(for: .refresh) == commandR)
+    #expect(keymap.writes == 0)
+
+    #expect(keymap.keymap.bind(commandR, to: .newTask, replacing: true) == nil)
+    #expect(keymap.writes == 1)
+    #expect(keymap.keymap.chord(for: .newTask) == commandR)
+    #expect(keymap.keymap.chord(for: .refresh) == nil)
+    let reopened = keymap.reopened()
+    #expect(reopened.chord(for: .newTask) == commandR)
+    #expect(reopened.chord(for: .refresh) == nil)
+
+    #expect(keymap.keymap.refusal(for: commandR, binding: .refresh) == .usedBy(.newTask))
+    #expect(keymap.keymap.refusal(for: commandR, binding: .newTask) == nil)
+  }
+
+  @Test func replaceNeverTakesAFixedOrRuleBreakingChord() throws {
+    let keymap = try TemporaryKeymap()
+    defer { keymap.remove() }
+    #expect(keymap.keymap.bind(KeyChord(","), to: .newTask, replacing: true) == .usedBy(.settings))
+    #expect(keymap.keymap.bind(KeyChord("o"), to: .refresh, replacing: true) == .usedBy(.openBoard))
+    #expect(keymap.keymap.bind(KeyChord("c"), to: .refresh, replacing: true) == .usedByMenu("Copy"))
+    #expect(ChordRefusal.usedBy(.settings).replaceable == nil)
+    #expect(ChordRefusal.usedBy(.refresh).replaceable == .refresh)
+    #expect(keymap.writes == 0)
+    #expect(KeyAction.allCases.allSatisfy(keymap.keymap.isDefault))
+  }
+
+  @Test func overridesRoundTripAsAVersionedValueThatHoldsOnlyChanges() throws {
+    let keymap = try TemporaryKeymap()
+    defer { keymap.remove() }
+    keymap.keymap.bind(shiftCommandT, to: .newTask)
+    keymap.keymap.clear(.refresh)
+    #expect(
+      keymap.stored
+        == [
+          "version": 1,
+          "bindings": ["app.newTask": ["key": "t", "modifiers": ["shift", "command"]], "app.refresh": "none"],
+        ])
+
+    let reopened = keymap.reopened()
+    #expect(reopened.chord(for: .newTask) == shiftCommandT)
+    #expect(reopened.chord(for: .refresh) == nil)
+    #expect(reopened.isDefault(.back))
+    #expect(reopened.isCustomized)
+
+    reopened.bind(KeyChord("n"), to: .newTask)
+    reopened.bind(KeyChord("r"), to: .refresh)
+    #expect(keymap.stored == nil)
+    #expect(!reopened.isCustomized)
+  }
+
+  @Test func resetAllRestoresEveryDefault() throws {
+    let keymap = try TemporaryKeymap()
+    defer { keymap.remove() }
+    keymap.keymap.bind(KeyChord("r"), to: .newTask, replacing: true)
+    keymap.keymap.clear(.back)
+    keymap.keymap.resetAll()
+    #expect(KeyAction.allCases.allSatisfy(keymap.keymap.isDefault))
+    #expect(keymap.stored == nil)
+  }
+
+  @Test func entriesThisVersionDoesNotEditSurviveEveryWrite() throws {
+    let unknown: [String: Any] = [
+      "board.cursorDown": ["key": "j", "modifiers": ["control"]],
+      "palette.next": "none",
+      "app.settings": ["key": "p", "modifiers": ["command"]],
+    ]
+    let keymap = try TemporaryKeymap(stored: ["version": 1, "bindings": unknown] as [String: Any])
+    defer { keymap.remove() }
+    #expect(keymap.keymap.chord(for: .settings) == KeyChord(","))
+
+    keymap.keymap.clear(.refresh)
+    var expected = unknown
+    expected["app.refresh"] = "none"
+    #expect(keymap.stored == ["version": 1, "bindings": expected])
+
+    keymap.keymap.resetAll()
+    #expect(keymap.stored == ["version": 1, "bindings": unknown])
+  }
+
+  @Test func corruptOrNewerValuesReadAsDefaults() throws {
+    let values: [Any] = [
+      "garbage", 42, ["version": "1"], ["version": 1], ["version": 1, "bindings": "none"] as [String: Any],
+      ["version": 2, "bindings": ["app.newTask": ["key": "t", "modifiers": ["command"]]]] as [String: Any],
+      [
+        "version": 1,
+        "bindings": [
+          "app.newTask": ["key": "", "modifiers": ["command"]],
+          "app.refresh": ["key": "t", "modifiers": ["hyper"]],
+          "app.back": ["key": "tt", "modifiers": ["command"]],
+          "app.forward": 7,
+        ] as [String: Any],
+      ] as [String: Any],
+    ]
+    for value in values {
+      let keymap = try TemporaryKeymap(stored: value)
+      defer { keymap.remove() }
+      #expect(KeyAction.allCases.allSatisfy(keymap.keymap.isDefault), "\(value)")
+    }
+
+    let newer = try TemporaryKeymap(stored: ["version": 2, "bindings": ["app.newTask": "none"]] as [String: Any])
+    defer { newer.remove() }
+    newer.keymap.clear(.refresh)
+    #expect(newer.stored == ["version": 1, "bindings": ["app.refresh": "none"]])
+  }
+
+  @Test func conflictingOrRuleBreakingOverridesFallBackToTheirDefaults() throws {
+    let defaults = ["⌘N", "⌘R", "⌘K", "⌘[", "⌘,"]
+    func load(_ bindings: [String: Any]) throws -> [String?] {
+      let keymap = try TemporaryKeymap(stored: ["version": 1, "bindings": bindings] as [String: Any])
+      defer { keymap.remove() }
+      return [KeyAction.newTask, .refresh, .commandPalette, .back, .settings].map(keymap.keymap.display)
+    }
+    func entry(_ key: String, _ modifiers: [String] = ["command"]) -> [String: Any] {
+      ["key": key, "modifiers": modifiers]
+    }
+
+    let shiftT = entry("t", ["shift", "command"])
+    #expect(try load(["app.newTask": entry("r")]) == defaults)
+    #expect(try load(["app.newTask": shiftT, "app.refresh": shiftT]) == defaults)
+    #expect(try load(["app.newTask": entry("r"), "app.refresh": entry("n")]) == ["⌘R", "⌘N", "⌘K", "⌘[", "⌘,"])
+    #expect(try load(["app.refresh": entry("c"), "app.newTask": entry("r")]) == defaults)
+    #expect(try load(["app.commandPalette": "none", "app.back": entry("k")]) == ["⌘N", "⌘R", nil, "⌘K", "⌘,"])
+    #expect(try load(["app.newTask": entry("t", [])]) == defaults)
+    #expect(try load(["app.settings": entry("p")]) == defaults)
+  }
+
+  @Test func helpAndShortcutsFollowTheEffectiveBinding() throws {
+    let keymap = try TemporaryKeymap()
+    defer { keymap.remove() }
+    #expect(keymap.keymap.help("Refresh", for: .refresh) == "Refresh (⌘R)")
+    #expect(keymap.keymap.keyboardShortcut(for: .refresh) == KeyboardShortcut("r"))
+
+    keymap.keymap.bind(shiftCommandT, to: .refresh)
+    #expect(keymap.keymap.help("Refresh", for: .refresh) == "Refresh (⇧⌘T)")
+    #expect(
+      keymap.keymap.keyboardShortcut(for: .refresh)
+        == KeyboardShortcut("t", modifiers: [.shift, .command], localization: .custom))
+
+    keymap.keymap.clear(.refresh)
+    #expect(keymap.keymap.help("Refresh", for: .refresh) == "Refresh")
+    #expect(keymap.keymap.keyboardShortcut(for: .refresh) == nil)
+  }
+}
+
+@MainActor
+func keyEvent(_ keyCode: Int, _ characters: String, _ flags: NSEvent.ModifierFlags, repeat: Bool = false) throws
+  -> NSEvent
+{
+  try #require(
+    NSEvent.keyEvent(
+      with: .keyDown, location: .zero, modifierFlags: flags, timestamp: 0, windowNumber: 0, context: nil,
+      characters: characters, charactersIgnoringModifiers: characters, isARepeat: `repeat`, keyCode: UInt16(keyCode)))
+}

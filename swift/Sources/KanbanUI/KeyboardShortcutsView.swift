@@ -2,6 +2,7 @@ import SwiftUI
 
 struct KeyboardShortcutsView: View {
   let close: () -> Void
+  @Environment(Keymap.self) private var keymap
   @FocusState private var focused: Bool
 
   var body: some View {
@@ -38,11 +39,11 @@ struct KeyboardShortcutsView: View {
             shortcut("Close command palette", ["esc"])
           }
           group("Anywhere in the window") {
-            shortcut("Toggle command palette", [AppShortcut.commandPalette.display])
-            shortcut("New task", [AppShortcut.newTask.display])
-            shortcut("Refresh", [AppShortcut.refresh.display])
-            shortcut("Go to section", BoardSection.allCases.map(\.shortcut.display))
-            shortcut("Back / forward", [AppShortcut.back.display, AppShortcut.forward.display])
+            shortcut("Toggle command palette", keys([.commandPalette]))
+            shortcut("New task", keys([.newTask]))
+            shortcut("Refresh", keys([.refresh]))
+            shortcut("Go to section", keys(BoardSection.allCases.map(\.keyAction)))
+            shortcut("Back / forward", keys([.back, .forward]))
           }
         }
       }
@@ -74,16 +75,20 @@ struct KeyboardShortcutsView: View {
     .frame(maxWidth: .infinity, alignment: .leading)
   }
 
-  private func shortcut(_ action: String, _ keys: [String]) -> some View {
-    HStack(spacing: 4) {
-      Text(action)
-        .font(Theme.Font.meta)
-        .foregroundStyle(Theme.inkSecondary)
-      Spacer(minLength: 4)
-      ForEach(keys, id: \.self) { Keycap(text: $0) }
+  private func keys(_ actions: [KeyAction]) -> [String] { actions.compactMap(keymap.display) }
+
+  @ViewBuilder private func shortcut(_ action: String, _ keys: [String]) -> some View {
+    if !keys.isEmpty {
+      HStack(spacing: 4) {
+        Text(action)
+          .font(Theme.Font.meta)
+          .foregroundStyle(Theme.inkSecondary)
+        Spacer(minLength: 4)
+        ForEach(keys, id: \.self) { Keycap(text: $0) }
+      }
+      .accessibilityElement(children: .ignore)
+      .accessibilityLabel(([action] + keys).joined(separator: ", "))
     }
-    .accessibilityElement(children: .ignore)
-    .accessibilityLabel(([action] + keys).joined(separator: ", "))
   }
 }
 
