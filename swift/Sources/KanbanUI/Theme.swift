@@ -15,7 +15,7 @@ public enum Theme {
   public static let hairlineHighContrast = Color.neutralOverlay(0.12)
   public static let cardBorder = Color.neutralOverlay(0.07)
   public static let cardBorderStrong = Color.neutralOverlay(0.13)
-  public static let cardBorderSelected = Color.neutralOverlay(0.20)
+  public static let cardSelectionRing = Color(nsColor: .controlAccentColor)
   public static let field = Color.neutralOverlay(0.04)
   public static let tile = Color(light: 0xEFEFF2, dark: 0x17181B)
   public static let markTile = Color(light: 0xE7E7EC, dark: 0x1F2024)

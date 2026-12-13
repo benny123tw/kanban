@@ -24,6 +24,14 @@ func themeMeetsContrastTargets(scheme: ColorScheme) {
     #expect(cardRatio >= 4.5, "\(scheme) \(name) on card: \(cardRatio):1")
   }
 
+  // `cardSelectionRing` is the system accent, which a test process cannot set. This checks the default
+  // accent instead, `controlAccentColor` under Multicolor or Blue in both appearances.
+  let defaultAccent = Color(red: 0, green: 122 / 255, blue: 1).resolve(in: environment)
+  for (name, background) in [("window", window), ("card", card)] {
+    let ratio = contrast(defaultAccent, background)
+    #expect(ratio >= 3, "\(scheme) default accent ring on \(name): \(ratio):1")
+  }
+
   let glyphs: [(String, Color)] = [
     ("needsYou", Theme.needsYou), ("blocked", Theme.blocked), ("working", Theme.working),
     ("waiting", Theme.waiting), ("done", Theme.done),

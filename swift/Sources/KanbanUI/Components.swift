@@ -447,9 +447,7 @@ struct TaskCardView: View {
       .background(shape.fill(hovering || dropTargeted ? Theme.cardHover : Theme.card))
       .overlay(
         shape.strokeBorder(
-          dropTargeted
-            ? Theme.dropTarget
-            : selected ? Theme.cardBorderSelected : hovering ? Theme.cardBorderStrong : Theme.cardBorder,
+          dropTargeted ? Theme.dropTarget : hovering ? Theme.cardBorderStrong : Theme.cardBorder,
           lineWidth: dropTargeted ? 1.5 : 1)
       )
       .shadow(color: Theme.cardShadow, radius: 1, y: 1)
@@ -463,6 +461,12 @@ struct TaskCardView: View {
     .opacity(card.column == .done ? 0.55 : 1)
     .accessibilityLabel(card.accessibilityLabel(now: now))
     .accessibilityAddTraits(selected ? .isSelected : [])
+    // After the opacity, so a Done card's ring stays at full strength.
+    .overlay {
+      if selected && !dropTargeted {
+        shape.strokeBorder(Theme.cardSelectionRing, lineWidth: 2).allowsHitTesting(false)
+      }
+    }
   }
 }
 
