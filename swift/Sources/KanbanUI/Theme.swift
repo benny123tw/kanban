@@ -149,6 +149,7 @@ public enum Theme {
   public enum Motion {
     public static let hover = Animation.easeOut(duration: 0.12)
     public static let disclosure = Animation.easeInOut(duration: 0.2)
+    public static let halfPageScroll = Animation.easeOut(duration: 0.15)
     /// The palette grows from this scale as it fades in.
     public static let paletteScale: CGFloat = 0.97
     /// One working-glyph turn.

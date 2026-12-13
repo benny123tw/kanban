@@ -97,7 +97,12 @@ public struct BoardWindowView: View {
   private var boardKeysEnabled: Bool { pageKeysEnabled && !detailOpen }
 
   private func handlePageKey(_ press: KeyPress) -> KeyPress.Result {
-    guard pageKeysEnabled, !press.hasShortcutModifiers else { return .ignored }
+    guard pageKeysEnabled else { return .ignored }
+    if let halfPage = HalfPage(key: press.key, modifiers: press.modifiers) {
+      model.scrollHalfPage(halfPage)
+      return .handled
+    }
+    guard !press.hasShortcutModifiers else { return .ignored }
     if press.phase == .down {
       switch press.characters {
       case "/":

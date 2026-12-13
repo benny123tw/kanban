@@ -17,12 +17,14 @@ struct KeyboardShortcutsView: View {
             shortcut("Move between cards", ["j", "k", "↓", "↑"])
             shortcut("Move between columns", ["h", "l", "←", "→"])
             shortcut("First / last card", ["gg", "G"])
+            shortcut("Scroll half a page down / up", ["⌃D", "⌃U"])
             shortcut("Open selected card", ["↩", "o"])
             shortcut("Open command palette", ["/"])
             shortcut("Toggle keyboard shortcuts", ["?"])
           }
           group("Task detail") {
             shortcut("Next / previous task", ["j", "k"])
+            shortcut("Scroll half a page down / up", ["⌃D", "⌃U"])
             shortcut("Return to board", ["esc"])
             shortcut("Open command palette", ["/"])
             shortcut("Toggle keyboard shortcuts", ["?"])

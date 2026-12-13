@@ -143,6 +143,7 @@ Use a 4 pt grid. Inner radius equals outer radius minus padding, with a 4 pt min
 | --- | --- |
 | Hover fill or border | 120 ms ease-out |
 | Disclosure chevron | 200 ms ease-in-out |
+| Half-page scroll (⌃D, ⌃U) | 150 ms ease-out |
 | Button press | moves 1 pt down |
 | Refresh | the button’s own icon spins; label and width stay fixed. No spin for waits under 300 ms; once shown, at least one full turn |
 | Reduce Motion | no rotation or movement; keep opacity changes |
@@ -333,7 +334,7 @@ On a fresh open, a J / K move, or a return to a history page without a cached de
 
 The board window keeps keyboard focus at its root so replacing or closing the detail preserves keyboard navigation. While the sidebar's Unassigned title field is open, the root leaves the keyboard to that field (§4.9).
 
-- **Header**: the toolbar keeps **Refresh** and **New Task**, and its title becomes the breadcrumb “Board › KAN-n”; clicking “Board” goes back. With the focus gate open (§4.9), the trailing hints show `esc` board, `J` `K` next task, and `?` keys. Pressing `/` opens the command palette and `?` opens Keyboard Shortcuts. Escape and the breadcrumb return straight to the board, however many tasks J / K went through, and J / K open the next and previous task in the same board column, stopping at the ends. The board and the detail are separate reads; when the detail puts the task in a different column, the board is read again so the column J / K follow matches the status shown. J / K move only when the two agree: otherwise they wait for a board read, then move only if the user is still on the same detail (no page change, other task, or close in between, even returning to the same task) and the two now agree; otherwise the key is dropped. Refreshes alone do not cancel a waiting key. If a refresh can no longer read the open task, the old detail is replaced by a failure view with Try again. Creating a task with ⌘N closes the detail so the new card shows selected on the board.
+- **Header**: the toolbar keeps **Refresh** and **New Task**, and its title becomes the breadcrumb “Board › KAN-n”; clicking “Board” goes back. With the focus gate open (§4.9), the trailing hints show `esc` board, `J` `K` next task, and `?` keys. Pressing `/` opens the command palette and `?` opens Keyboard Shortcuts. ⌃D and ⌃U scroll the main column half a page down and up, and leave the properties column where it is (§4.9). Escape and the breadcrumb return straight to the board, however many tasks J / K went through, and J / K open the next and previous task in the same board column, stopping at the ends. The board and the detail are separate reads; when the detail puts the task in a different column, the board is read again so the column J / K follow matches the status shown. J / K move only when the two agree: otherwise they wait for a board read, then move only if the user is still on the same detail (no page change, other task, or close in between, even returning to the same task) and the two now agree; otherwise the key is dropped. Refreshes alone do not cancel a waiting key. If a refresh can no longer read the open task, the old detail is replaced by a failure view with Try again. Creating a task with ⌘N closes the detail so the new card shows selected on the board.
 - **Back and forward**: see §9.1.
 - **Main column** (max 980 pt including 32 × 48 padding):
   - Title (22 semibold).
@@ -510,7 +511,7 @@ The **Appearance** picker applies to the entire app immediately, including windo
 
 ### 4.9 Keyboard cursor on the board
 
-The board's selected card is also its keyboard cursor. The keys below work on the board page while no detail is open.
+The board's selected card is also its keyboard cursor. The keys below work on the board page while no detail is open. ⌃D and ⌃U also work in a task detail.
 
 | Key | Behavior |
 | --- | --- |
@@ -522,14 +523,21 @@ The board's selected card is also its keyboard cursor. The keys below work on th
 | Return or `o` | Opens the selected card, as a click does |
 | `/` | Opens the command palette (§4.7) |
 | `?` | Opens Keyboard Shortcuts |
+| ⌃D or ⌃U | Scrolls the board half a page down or up. In a task detail, scrolls the main column. Leaves the selection where it is |
 
 The keys move only among the cards the board draws. The Done column's overflow is out of reach, unlike J and K in the detail (§9), which walk the whole Done list. When the selection is not a drawn card, or nothing is selected, movement starts at the first card of the first column that has cards. `gg` and `G` then select the first or last card of that column. Return and `o` require a drawn selection. Direction and `G` keys repeat when held. `gg` needs two separate presses within one second, matching Vim's default `timeoutlen`. Any other key clears the pending `g` and acts normally, so a stray `g` cannot turn a later press into a jump.
 
 Each move scrolls the card into view without animation. The board scrolls vertically, and the columns scroll sideways when they are wider than the window. The board also scrolls to a card that becomes selected in other ways while the board is on screen, such as the card a New Task creates. `ScrollViewProxy.scrollTo` moves only the innermost scroll view that holds its target, and the cards sit in the columns' horizontal scroll view inside the board's vertical one. The cards therefore get scroll IDs apart from their attention rows, and the board places an invisible marker level with the selected card for its vertical scroll view to scroll to.
 
+⌃D and ⌃U move the view by half its visible height and stop at the top and bottom of the content. At an end, or when the content fits, they do nothing. The scroll takes 150 ms with ease-out, and jumps under Reduce Motion. The keys repeat when held. A press that arrives while the previous ⌃D or ⌃U scroll is still animating continues from where that scroll is headed, so each press moves a full half page. The animation ends when the scroll view's phase leaves animating. That happens when the scroll lands, when the user scrolls, and when another scroll, such as the board's scroll to the cursor, stops it short. After that, a press starts from where the view is. SwiftUI runs an animation's completion before the scroll lands, so the completion cannot mark the end. The model keeps the presses in order, and the scroll view applies the ones added since its last update one at a time. Presses that arrive between two updates of the view therefore each count, and each stops at an end on its own. For example, ⌃U then ⌃D at the top moves down half a page.
+
+⌃D and ⌃U leave the selection where it is. The cursor lives in a grid of columns, so a vertical half page has no single card to land on, and the next J or K scrolls the cursor's card back into view. The board scrolls to the selection only when the selection changes, so it does not pull a ⌃D scroll back.
+
+The keys move the same `ScrollPosition` that history restores (§9.1). Back and Forward therefore return to a ⌃D offset as they do to a mouse scroll, and the detail's Activity still returns to the row at its top edge.
+
 The cursor is `BoardModel.selectedTaskID`, the selection that a click sets, that the board draws, and that history saves and restores (§9.1). A separate cursor would have to stay in step with all three. A move sets the selection directly and adds no history page, as J and K do in the detail, so Back returns to the previous page rather than to the previous card.
 
-The board keys and the detail's J / K, `/`, and `?` act only while all of these hold, and otherwise go to whatever has the keyboard. Chords with ⌘, ⌃, or ⌥ are left to the system and existing shortcuts.
+The board keys, ⌃D and ⌃U, and the detail's J / K, `/`, and `?` act only while all of these hold, and otherwise go to whatever has the keyboard. ⌃D and ⌃U are the only chords the keys handle, and only with Control alone. Caps Lock may be on. With Shift, Option, Command, or Fn added, as in ⌃⇧D or Fn-⌃D, the chord is left to the system and existing shortcuts, like every other chord with ⌘, ⌃, or ⌥. A text field keeps ⌃D and ⌃U, so in the palette's search field or a detail edit ⌃D still deletes forward.
 
 - The board window's root holds keyboard focus. The root's key handlers also see keys typed into a field inside the window, so focus on the root itself is required.
 - The board or a task detail is on screen. A failed board read replaces it with Try again (§7) while the last board stays loaded, and the keys do nothing then.
@@ -546,7 +554,7 @@ The root takes the keyboard back after many events, such as a task opened from a
 
 The sheet takes keyboard focus while open. Esc or `?` dismisses only the sheet, leaving the detail underneath in place. A click outside, a change of page (including ⌘1–⌘5 and ⌘[ / ⌘]), or opening the palette with ⌘K or the New Task sheet with ⌘N also dismisses it. Board and detail keys, swipes, and mouse side buttons are inactive while it covers the page. When the last overlay closes, focus returns as it does after dismissing the palette.
 
-Phase 3 adds ⌃D and ⌃U on the board and in detail. Phase 4 adds ⌃J, ⌃K, ⌃N, and ⌃P in the palette. [Issue #100](https://github.com/benny123tw/kanban/issues/100)
+Phase 4 adds ⌃J, ⌃K, ⌃N, and ⌃P in the palette. [Issue #100](https://github.com/benny123tw/kanban/issues/100)
 
 ## 12. Deferred to M3
 
