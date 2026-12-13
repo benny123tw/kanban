@@ -117,12 +117,36 @@ private let commandR = KeyChord("r")
     #expect(try key(kVK_Tab, "\t", []) == .leave)
     #expect(try key(kVK_Tab, "\u{19}", .shift) == .leave)
     #expect(try key(kVK_ANSI_K, "k", .command, repeat: true) == .ignore)
-    guard case .chord(let chord) = try key(kVK_ANSI_K, "k", [.command, .capsLock]) else {
+    guard case .chord(let chord, _) = try key(kVK_ANSI_K, "k", [.command, .capsLock]) else {
       Issue.record("⌘K should record a chord")
       return
     }
     #expect(chord.modifiers == .command)
     #expect(try key(kVK_Delete, "\u{7F}", .command) != .clear)
+    guard case .chord(_, let typed) = try key(kVK_ANSI_Comma, "?", [.shift, .command]) else {
+      Issue.record("⇧⌘, should record a chord")
+      return
+    }
+    #expect(typed == "?")
+  }
+
+  @MainActor
+  @Test func aClickOutsideTheArmedFieldDisarmsIt() throws {
+    let window = NSWindow(
+      contentRect: NSRect(x: 0, y: 0, width: 300, height: 200), styleMask: [.titled], backing: .buffered, defer: false)
+    let field = ShortcutKeyMonitor.MonitorView(frame: NSRect(x: 20, y: 20, width: 96, height: 24))
+    window.contentView?.addSubview(field)
+    func click(_ x: CGFloat, _ y: CGFloat, in target: NSWindow? = nil) throws -> NSEvent {
+      try #require(
+        NSEvent.mouseEvent(
+          with: .leftMouseDown, location: NSPoint(x: x, y: y), modifierFlags: [], timestamp: 0,
+          windowNumber: (target ?? window).windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1))
+    }
+    #expect(try !field.disarms(on: click(30, 30)))
+    #expect(try field.disarms(on: click(200, 150)))
+    let other = NSWindow(
+      contentRect: NSRect(x: 0, y: 0, width: 300, height: 200), styleMask: [.titled], backing: .buffered, defer: false)
+    #expect(try !field.disarms(on: click(200, 150, in: other)))
   }
 }
 

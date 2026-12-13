@@ -106,14 +106,24 @@ extension KeyChord {
     KeyChord("3", [.shift, .command]), KeyChord("4", [.shift, .command]), KeyChord("5", [.shift, .command]),
   ]
 
-  /// The key equivalents that SwiftUI and AppKit add to Kanban's menu bar outside the keymap.
-  /// A new menu item with a key equivalent belongs here, or a recording could take its chord.
+  /// The key equivalents that SwiftUI and AppKit add to Kanban's menu bar outside the keymap,
+  /// as AppKit stores them: the character, and the modifiers other than the Shift that typing it
+  /// takes. A new menu item with a key equivalent belongs here, or a recording could take its chord.
   static let usedByMenu: [KeyChord: String] = [
     KeyChord("z"): "Undo", KeyChord("z", [.shift, .command]): "Redo", KeyChord("x"): "Cut",
     KeyChord("c"): "Copy", KeyChord("v"): "Paste", KeyChord("a"): "Select All",
-    KeyChord(" ", [.control, .command]): "Emoji & Symbols", KeyChord("s", [.option, .command]): "Toggle Sidebar",
-    KeyChord("/", [.shift, .command]): "Help",
+    KeyChord(" ", [.control, .command]): "Emoji & Symbols", KeyChord("w", [.option, .command]): "Close All",
+    KeyChord("m", [.option, .command]): "Minimize All", KeyChord("s", [.option, .command]): "Toggle Sidebar",
+    KeyChord("?"): "Help",
   ]
+
+  /// AppKit matches a menu item against the character the key types with Shift, so where Shift
+  /// and comma type `?`, ⇧⌘, runs Help. `typed` is that character, read from the key press.
+  func menuItem(typing typed: Character?) -> String? {
+    if let item = Self.usedByMenu[self] { return item }
+    guard let typed, modifiers.contains(.shift) else { return nil }
+    return Self.usedByMenu[KeyChord(typed, modifiers.subtracting(.shift))]
+  }
 }
 
 @MainActor @Observable
@@ -156,8 +166,12 @@ public final class Keymap {
 
   public var isCustomized: Bool { !KeyAction.allCases.allSatisfy(isDefault) }
 
-  public func refusal(for chord: KeyChord, binding action: KeyAction) -> ChordRefusal? {
-    if let refusal = Self.ruleRefusal(chord, for: action) { return refusal }
+  /// `typed` is the character the key types with Shift and no other modifier, when the chord
+  /// comes from a key press.
+  public func refusal(for chord: KeyChord, typing typed: Character? = nil, binding action: KeyAction)
+    -> ChordRefusal?
+  {
+    if let refusal = Self.ruleRefusal(chord, typing: typed, for: action) { return refusal }
     return Self.owner(of: chord, besides: action, in: chords).map(ChordRefusal.usedBy)
   }
 
@@ -198,9 +212,9 @@ public final class Keymap {
 
   static let defaultChords = Dictionary(uniqueKeysWithValues: KeyAction.allCases.map { ($0, $0.defaultChord) })
 
-  static func ruleRefusal(_ chord: KeyChord, for action: KeyAction) -> ChordRefusal? {
+  static func ruleRefusal(_ chord: KeyChord, typing typed: Character? = nil, for action: KeyAction) -> ChordRefusal? {
     if KeyChord.reservedBySystem.contains(chord) { return .reservedBySystem }
-    if let item = KeyChord.usedByMenu[chord] { return .usedByMenu(item) }
+    if let item = chord.menuItem(typing: typed) { return .usedByMenu(item) }
     if let refusal = action.scope.refusal(for: chord) { return refusal }
     return chord.isRecordable ? nil : .unsupportedKey
   }

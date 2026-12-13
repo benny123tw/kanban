@@ -100,10 +100,28 @@ private let shiftCommandT = KeyChord("t", [.shift, .command])
     #expect(refusal(KeyChord(" ")) == .reservedBySystem)
     #expect(refusal(KeyChord("c")) == .usedByMenu("Copy"))
     #expect(refusal(KeyChord("Z")) == .usedByMenu("Redo"))
-    #expect(refusal(KeyChord("/", [.shift, .command])) == .usedByMenu("Help"))
+    #expect(refusal(KeyChord("w", [.option, .command])) == .usedByMenu("Close All"))
+    #expect(refusal(KeyChord("m", [.option, .command])) == .usedByMenu("Minimize All"))
+    #expect(
+      keymap.keymap.refusal(for: KeyChord("/", [.shift, .command]), typing: "?", binding: .newTask)
+        == .usedByMenu("Help"))
     #expect(refusal(KeyChord("\r")) == .unsupportedKey)
     #expect(refusal(KeyChord("\u{F700}")) == .unsupportedKey)
     #expect(refusal(shiftCommandT) == nil)
+  }
+
+  /// AppKit matches menu items by the character a key types with Shift, and layouts put `?` on
+  /// different keys.
+  @Test func menuItemsMatchTheCharacterTheKeyTypes() {
+    let shiftCommand: KeyModifiers = [.shift, .command]
+    #expect(KeyChord("/", shiftCommand).menuItem(typing: "?") == "Help")
+    #expect(KeyChord(",", shiftCommand).menuItem(typing: "?") == "Help")
+    #expect(KeyChord("ß", shiftCommand).menuItem(typing: "?") == "Help")
+    #expect(KeyChord(",", shiftCommand).menuItem(typing: "<") == nil)
+    #expect(KeyChord("/", [.option, .shift, .command]).menuItem(typing: "?") == nil)
+    #expect(KeyChord("z", shiftCommand).menuItem(typing: "Z") == "Redo")
+    #expect(KeyChord("z", .command).menuItem(typing: "z") == "Undo")
+    #expect(KeyChord("t", shiftCommand).menuItem(typing: "T") == nil)
   }
 
   @Test func aChordInUseIsRefusedUntilReplaceMovesItInOneWrite() throws {
@@ -255,6 +273,25 @@ private let shiftCommandT = KeyChord("t", [.shift, .command])
     keymap.keymap.clear(.refresh)
     #expect(keymap.keymap.help("Refresh", for: .refresh) == "Refresh")
     #expect(keymap.keymap.keyboardShortcut(for: .refresh) == nil)
+  }
+
+  @Test func theShortcutsSheetSplitsAGroupOnceOneOfItsKeysChanges() throws {
+    let keymap = try TemporaryKeymap()
+    defer { keymap.remove() }
+    func rows(_ actions: [KeyAction]) -> [String] {
+      KeyboardShortcutsView.rows("Back / forward", actions, keymap: keymap.keymap)
+        .map { ([$0.title] + $0.keys).joined(separator: " ") }
+    }
+    #expect(rows([.back, .forward]) == ["Back / forward ⌘[ ⌘]"])
+
+    keymap.keymap.clear(.back)
+    #expect(rows([.back, .forward]) == ["Back", "Forward ⌘]"])
+
+    keymap.keymap.bind(shiftCommandT, to: .back)
+    #expect(rows([.back, .forward]) == ["Back ⇧⌘T", "Forward ⌘]"])
+
+    keymap.keymap.clear(.refresh)
+    #expect(rows([.refresh]) == ["Back / forward"])
   }
 }
 

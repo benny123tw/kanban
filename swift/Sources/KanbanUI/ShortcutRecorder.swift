@@ -99,7 +99,9 @@ struct ShortcutRecorder: Equatable {
 }
 
 enum RecorderKey: Equatable {
-  case chord(KeyChord)
+  /// `typing` is the character the key types with Shift and no other modifier, which AppKit
+  /// matches menu items against.
+  case chord(KeyChord, typing: Character?)
   case cancel
   case clear
   /// Tab and Shift-Tab end the recording and still move focus.
@@ -112,9 +114,17 @@ enum RecorderKey: Equatable {
     case _ where event.isARepeat: self = .ignore
     case kVK_Escape: self = .cancel
     case kVK_Tab: self = .leave
-    case kVK_Delete, kVK_ForwardDelete:
-      self = shortcutModifiers ? KeyChord(event: event).map(Self.chord) ?? .ignore : .clear
-    default: self = KeyChord(event: event).map(Self.chord) ?? .ignore
+    case kVK_Delete, kVK_ForwardDelete: self = shortcutModifiers ? Self(chord: event) : .clear
+    default: self = Self(chord: event)
     }
+  }
+
+  private init(chord event: NSEvent) {
+    guard let chord = KeyChord(event: event) else {
+      self = .ignore
+      return
+    }
+    let typed = event.charactersIgnoringModifiers.flatMap { $0.count == 1 ? $0.first : nil }
+    self = .chord(chord, typing: typed)
   }
 }

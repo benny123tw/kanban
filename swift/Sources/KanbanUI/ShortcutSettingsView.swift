@@ -24,7 +24,6 @@ struct ShortcutSettingsSection: View {
         .disabled(!keymap.isCustomized)
       }
     }
-    .background(ShortcutKeyMonitor(armed: recorder.recording != nil, key: handle) { send(.disarm) })
     .onChange(of: focusedRecorder) { previous, current in
       if let recording = recorder.recording, previous == recording, current != recording { send(.disarm) }
     }
@@ -76,6 +75,7 @@ struct ShortcutSettingsSection: View {
       }
     }
     .focused($focusedRecorder, equals: action)
+    .background(ShortcutKeyMonitor(armed: recording, key: handle) { send(.disarm) })
     .accessibilityLabel("\(action.title) shortcut")
     .accessibilityValue(recording ? "Recording" : chord?.spoken ?? "None")
     .accessibilityHint(
@@ -112,7 +112,8 @@ struct ShortcutSettingsSection: View {
   private func handle(_ key: RecorderKey) {
     guard let action = recorder.recording else { return }
     switch key {
-    case .chord(let chord): send(.press(chord, refusal: keymap.refusal(for: chord, binding: action)))
+    case .chord(let chord, let typed):
+      send(.press(chord, refusal: keymap.refusal(for: chord, typing: typed, binding: action)))
     case .cancel: send(.cancel)
     case .clear: send(.clear(action))
     case .leave: send(.disarm)
@@ -132,12 +133,14 @@ struct ShortcutSettingsSection: View {
   }
 }
 
-/// While a recorder is armed, takes key presses in its window before the menu bar and the
-/// window's key equivalents see them, so a chord such as ⌘K records instead of running.
-private struct ShortcutKeyMonitor: NSViewRepresentable {
+/// While its recorder field is armed, takes key presses in its window before the menu bar and
+/// the window's key equivalents see them, so a chord such as ⌘K records instead of running.
+/// Clicking the field arms it without focusing it, so SwiftUI's focus can't tell when a later
+/// click moves on to another control. A click outside the field disarms it instead.
+struct ShortcutKeyMonitor: NSViewRepresentable {
   let armed: Bool
   let key: (RecorderKey) -> Void
-  let windowResignedKey: () -> Void
+  let disarm: () -> Void
 
   func makeNSView(context: Context) -> MonitorView {
     let view = MonitorView()
@@ -147,7 +150,7 @@ private struct ShortcutKeyMonitor: NSViewRepresentable {
 
   func updateNSView(_ view: MonitorView, context: Context) {
     view.configuration = self
-    view.updateMonitor()
+    view.updateMonitors()
   }
 
   static func dismantleNSView(_ view: MonitorView, coordinator: ()) {
@@ -156,45 +159,62 @@ private struct ShortcutKeyMonitor: NSViewRepresentable {
 
   final class MonitorView: NSView {
     var configuration: ShortcutKeyMonitor?
-    private var monitor: Any?
+    private var monitors: [Any] = []
+    private var observedWindow: NSWindow?
 
     override func hitTest(_ point: NSPoint) -> NSView? { nil }
 
     override func viewDidMoveToWindow() {
       super.viewDidMoveToWindow()
-      NotificationCenter.default.removeObserver(self, name: NSWindow.didResignKeyNotification, object: nil)
-      if let window {
-        NotificationCenter.default.addObserver(
-          self, selector: #selector(windowResignedKey), name: NSWindow.didResignKeyNotification, object: window)
-      }
-      updateMonitor()
+      stop()
+      updateMonitors()
     }
 
-    func updateMonitor() {
+    func updateMonitors() {
       let wanted = configuration?.armed == true && window != nil
-      if wanted, monitor == nil {
-        monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
-          guard let self, let window = self.window, window.isKeyWindow, event.window === window,
-            let configuration = self.configuration
-          else { return event }
-          let key = RecorderKey(event)
-          configuration.key(key)
-          return key == .leave ? event : nil
-        }
-      } else if !wanted, let monitor {
-        NSEvent.removeMonitor(monitor)
-        self.monitor = nil
+      if wanted, monitors.isEmpty {
+        start()
+      } else if !wanted {
+        stop()
       }
+    }
+
+    func disarms(on click: NSEvent) -> Bool {
+      guard let window, click.window === window else { return false }
+      return !bounds.contains(convert(click.locationInWindow, from: nil))
+    }
+
+    private func start() {
+      let keys = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
+        guard let self, let window = self.window, window.isKeyWindow, event.window === window,
+          let configuration = self.configuration
+        else { return event }
+        let key = RecorderKey(event)
+        configuration.key(key)
+        return key == .leave ? event : nil
+      }
+      let clicks = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown, .otherMouseDown]) {
+        [weak self] event in
+        if let self, self.disarms(on: event) { self.configuration?.disarm() }
+        return event
+      }
+      monitors = [keys, clicks].compactMap { $0 }
+      observedWindow = window
+      NotificationCenter.default.addObserver(
+        self, selector: #selector(windowResignedKey), name: NSWindow.didResignKeyNotification, object: window)
     }
 
     func stop() {
-      NotificationCenter.default.removeObserver(self, name: NSWindow.didResignKeyNotification, object: nil)
-      if let monitor { NSEvent.removeMonitor(monitor) }
-      monitor = nil
+      if let observedWindow {
+        NotificationCenter.default.removeObserver(self, name: NSWindow.didResignKeyNotification, object: observedWindow)
+      }
+      observedWindow = nil
+      monitors.forEach(NSEvent.removeMonitor)
+      monitors = []
     }
 
     @objc private func windowResignedKey(_ notification: Notification) {
-      configuration?.windowResignedKey()
+      configuration?.disarm()
     }
   }
 }

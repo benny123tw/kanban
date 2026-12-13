@@ -39,11 +39,11 @@ struct KeyboardShortcutsView: View {
             shortcut("Close command palette", ["esc"])
           }
           group("Anywhere in the window") {
-            shortcut("Toggle command palette", keys([.commandPalette]))
-            shortcut("New task", keys([.newTask]))
-            shortcut("Refresh", keys([.refresh]))
-            shortcut("Go to section", keys(BoardSection.allCases.map(\.keyAction)))
-            shortcut("Back / forward", keys([.back, .forward]))
+            shortcuts("Toggle command palette", [.commandPalette])
+            shortcuts("New task", [.newTask])
+            shortcuts("Refresh", [.refresh])
+            shortcuts("Go to section", BoardSection.allCases.map(\.keyAction))
+            shortcuts("Back / forward", [.back, .forward])
           }
         }
       }
@@ -75,7 +75,18 @@ struct KeyboardShortcutsView: View {
     .frame(maxWidth: .infinity, alignment: .leading)
   }
 
-  private func keys(_ actions: [KeyAction]) -> [String] { actions.compactMap(keymap.display) }
+  private func shortcuts(_ title: String, _ actions: [KeyAction]) -> some View {
+    ForEach(Self.rows(title, actions, keymap: keymap), id: \.title) { shortcut($0.title, $0.keys) }
+  }
+
+  /// A group shares one row while every action in it keeps its default. Once one changes, each
+  /// action gets its own row, so no key reads as another action's.
+  static func rows(_ title: String, _ actions: [KeyAction], keymap: Keymap) -> [(title: String, keys: [String])] {
+    guard actions.count > 1, !actions.allSatisfy(keymap.isDefault) else {
+      return [(title, actions.compactMap(keymap.display))]
+    }
+    return actions.map { ($0.title, keymap.display($0).map { [$0] } ?? []) }
+  }
 
   @ViewBuilder private func shortcut(_ action: String, _ keys: [String]) -> some View {
     if !keys.isEmpty {
