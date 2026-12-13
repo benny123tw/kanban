@@ -603,8 +603,10 @@ A cleared action has no key equivalent and shows no keycap or badge. Views get t
 | Scope | Where it acts | Rule |
 | --- | --- | --- |
 | `app` | Menu commands and window controls | Needs ⌘ |
-| `board`, `detail` | Behind the focus gate in §4.9 | May use bare keys |
+| `board`, `detail` | Behind the focus gate in §4.9 | May use bare keys, never ⌘ |
 | `palette` | The palette's search field | ⌃, optionally with ⇧, never ⌥ |
+
+Board and task detail keys leave ⌘ to the menus. AppKit offers a ⌘ key to the menu bar before the board sees it, and matches a menu item by the character the key types with Shift as well as by the chord. A board key such as ⇧⌘1 would therefore be lost to New Task bound to ⌘! on a layout where `!` is unshifted. Every `app` action and every menu item in `KeyChord.usedByMenu` needs ⌘. The Window menu items without ⌘ need Fn, and the board drops keys pressed with Fn. A board or detail key without ⌘ can't reach a menu, so the recorder needs no check against the menus' effective keys. None of the defaults uses ⌘.
 
 Bindings in overlapping scopes can't share a chord. For conflicts, `app` overlaps every scope. The other scopes overlap only themselves. A shared action has one ID and both `board` and `detail` in its scope set, so its binding must be available on both pages. An action exclusive to the board can use the same binding as one exclusive to the detail.
 

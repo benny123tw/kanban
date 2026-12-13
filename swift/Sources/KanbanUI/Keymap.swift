@@ -14,7 +14,7 @@ public enum KeyScope: Hashable, Sendable {
   func refusal(for chord: KeyChord) -> ChordRefusal? {
     switch self {
     case .app: chord.modifiers.contains(.command) ? nil : .needsCommand
-    case .board, .detail: nil
+    case .board, .detail: chord.modifiers.contains(.command) ? .noCommand : nil
     case .palette: chord.modifiers == .control || chord.modifiers == [.control, .shift] ? nil : .needsControl
     }
   }
@@ -148,6 +148,7 @@ extension BoardSection {
 public enum ChordRefusal: Equatable, Sendable {
   case needsCommand
   case needsControl
+  case noCommand
   case unsupportedKey
   case keypadKey
   case fnKey
@@ -165,6 +166,7 @@ public enum ChordRefusal: Equatable, Sendable {
     switch self {
     case .needsCommand: "Shortcuts that work anywhere need the Command key."
     case .needsControl: "Palette shortcuts need Control, and may add Shift."
+    case .noCommand: "Board and task detail shortcuts can’t use the Command key."
     case .unsupportedKey: "\(chord) can’t be used as a shortcut."
     case .keypadKey: "\(chord) on the keypad can’t be used as a shortcut."
     case .fnKey: "\(chord) with Fn can’t be used as a shortcut."

@@ -202,6 +202,33 @@ private final class Recording {
     #expect(keymap.action(for: typed, in: .palette) == .paletteUp)
   }
 
+  /// Menus take a ⌘ key before the board sees it, including by the character it types with Shift,
+  /// so a page key with ⌘ could be swallowed by a command such as New Task on ⌘!.
+  @Test func boardAndDetailRowsLeaveCommandToTheMenus() throws {
+    let temporary = try TemporaryKeymap(stored: [
+      "version": 1, "bindings": ["board.cursorDown": ["key": "j", "modifiers": ["command"]]],
+    ])
+    defer { temporary.remove() }
+    let keymap = temporary.keymap
+    #expect(keymap.isDefault(.boardCursorDown))
+    #expect(keymap.bind(KeyChord("!", .command), to: .newTask) == nil)
+
+    let recording = Recording(keymap)
+    let noCommand = "Board and task detail shortcuts can’t use the Command key."
+    let shiftCommandOne = try keyEvent(kVK_ANSI_1, "!", [.shift, .command])
+    #expect(recording.press(shiftCommandOne, for: .boardOpen)?.announcement == noCommand)
+    #expect(try recording.press(keyEvent(kVK_ANSI_J, "j", .command), for: .detailNext)?.announcement == noCommand)
+    #expect(
+      try recording.press(keyEvent(kVK_ANSI_D, "d", [.control, .command]), for: .boardHalfPageDown)?.announcement
+        == noCommand)
+    #expect(
+      try recording.press(keyEvent(kVK_ANSI_C, "c", .command), for: .boardOpen)?.announcement
+        == "Command C is used by Copy in the menu bar.")
+    #expect(keymap.isDefault(.boardOpen))
+    #expect(keymap.isDefault(.detailNext))
+    #expect(keymap.isDefault(.boardHalfPageDown))
+  }
+
   @Test func aBareGForAnotherBoardKeyIsRefusedUntilReplaceClearsTheDoubleTap() throws {
     let temporary = try TemporaryKeymap()
     defer { temporary.remove() }

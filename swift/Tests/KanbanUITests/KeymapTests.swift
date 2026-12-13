@@ -82,6 +82,9 @@ private let shiftCommandT = KeyChord("t", [.shift, .command])
     for scope in [KeyScope.board, .detail] {
       #expect(scope.refusal(for: KeyChord("j", [])) == nil)
       #expect(scope.refusal(for: KeyChord("d", .control)) == nil)
+      #expect(scope.refusal(for: KeyChord("j", [.option, .shift])) == nil)
+      #expect(scope.refusal(for: KeyChord("j", .command)) == .noCommand)
+      #expect(scope.refusal(for: KeyChord("!", [.shift, .command])) == .noCommand)
     }
     #expect(KeyScope.palette.refusal(for: KeyChord("j", .control)) == nil)
     #expect(KeyScope.palette.refusal(for: KeyChord("j", [.control, .shift])) == nil)
