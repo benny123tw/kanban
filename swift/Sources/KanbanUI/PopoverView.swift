@@ -208,19 +208,19 @@ public struct PopoverView: View {
       Button {
         openBoard(selecting: nil)
       } label: {
-        ShortcutLabel(title: "Open Board", keys: "⌘O", onPrimary: true)
+        ShortcutLabel(title: "Open Board", keys: AppShortcut.openBoard.display, onPrimary: true)
       }
       .buttonStyle(KanbanButtonStyle(kind: .primary))
-      .keyboardShortcut("o", modifiers: .command)
+      .keyboardShortcut(AppShortcut.openBoard.keyboardShortcut)
 
       Button {
         openBoard(selecting: nil)
         model.newTaskRequested = true
       } label: {
-        ShortcutLabel(title: "New Task", keys: "⌘N")
+        ShortcutLabel(title: "New Task", keys: AppShortcut.newTask.display)
       }
       .buttonStyle(KanbanButtonStyle(kind: .secondary))
-      .keyboardShortcut("n", modifiers: .command)
+      .keyboardShortcut(AppShortcut.newTask.keyboardShortcut)
 
       Spacer()
       Button {
@@ -229,7 +229,7 @@ public struct PopoverView: View {
         Image(systemName: "gearshape").frame(width: Theme.Metric.historyIconWidth + 8)
       }
       .buttonStyle(KanbanButtonStyle(kind: .ghost))
-      .help("Settings (⌘,)")
+      .help(AppShortcut.settings.help("Settings"))
       .accessibilityLabel("Settings")
       Button("Quit") { NSApp.terminate(nil) }
         .buttonStyle(KanbanButtonStyle(kind: .ghost))

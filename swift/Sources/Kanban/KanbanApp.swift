@@ -91,7 +91,7 @@ private struct KanbanApp: App {
     .commands {
       CommandGroup(replacing: .appSettings) {
         Button("Settings…") { presenter.present(.settings) }
-          .keyboardShortcut(",", modifiers: .command)
+          .keyboardShortcut(AppShortcut.settings.keyboardShortcut)
       }
       AppInfoCommands(updateStatus: updateStatus, gate: gate) {
         gate.open()
@@ -103,14 +103,14 @@ private struct KanbanApp: App {
           if !model.paletteOpen { presenter.present() }
           model.paletteOpen.toggle()
         }
-        .keyboardShortcut("k", modifiers: .command)
+        .keyboardShortcut(AppShortcut.commandPalette.keyboardShortcut)
         .disabled(gate.isShowing || model.newTaskRequested || model.draft != nil)
         Divider()
         Button("Back") { model.goBack() }
-          .keyboardShortcut("[", modifiers: .command)
+          .keyboardShortcut(AppShortcut.back.keyboardShortcut)
           .disabled(gate.isShowing || !model.canGoBack || model.newTaskRequested)
         Button("Forward") { model.goForward() }
-          .keyboardShortcut("]", modifiers: .command)
+          .keyboardShortcut(AppShortcut.forward.keyboardShortcut)
           .disabled(gate.isShowing || !model.canGoForward || model.newTaskRequested)
       }
     }

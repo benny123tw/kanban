@@ -258,11 +258,11 @@ From top to bottom:
 3. **Unassigned** disclosure with the session count, collapsed at launch. Expanded, it lists §3.6 rows, each with a ghost **Create task** button (M3 folds it into an **Assign** menu; see DESIGN §9.0), followed by “Unassigned sessions never notify.” It is disabled at zero. Only this list scrolls: navigation above it and the footer below it stay in the window.
 4. Footer pinned to the bottom: the resolved data directory from `Board.data_dir()` in SF Mono 10.5, `inkTertiary`, selectable. When the snapshot skipped lines, add “N log lines skipped” above it.
 
-M2 has no other sidebar items. See [§12](#12-deferred-to-m3). M3 adds the status lists in §4.6.
+M2 has no other sidebar items. See [§12](#12-deferred-to-m3). M3 adds the status lists in §4.6. Holding ⌘ shows the section shortcuts beside their labels (§4.10).
 
 ### 4.2 Toolbar
 
-On the leading edge, **Back** and **Forward** as ghost icon buttons (‹ ›, see §9.1). Then the title of the current view (“Board” or “Needs you”) and a subtitle in `inkTertiary` (“N open tasks” or “Agents waiting on you”). The trailing edge holds the key hints when available (§4.9), then **Refresh** (secondary, ⌘R) and **New Task** (primary, ⌘N).
+On the leading edge, **Back** and **Forward** as ghost icon buttons (‹ ›, see §9.1). Then the title of the current view (“Board” or “Needs you”) and a subtitle in `inkTertiary` (“N open tasks” or “Agents waiting on you”). The trailing edge holds the key hints when available (§4.9), then **Refresh** (secondary, ⌘R) and **New Task** (primary, ⌘N). Refresh and New Task always show their keycaps. Back and Forward show theirs on a held ⌘ (§4.10).
 
 ### 4.3 Board view
 
@@ -324,6 +324,7 @@ All Rust calls run off the main actor. Errors surface as text near the control t
 - Cards and rows are buttons. Their label reads ID, title, status, agents, session count, and age, for example “KAN-19, Task timeline projection in core, Working, Claude and Codex, 3 sessions, updated 12 seconds ago”.
 - Icon-only and repeated buttons carry a specific label, for example “Copy resume command for KAN-18”.
 - Everything is reachable with the keyboard. Focus rings use the system style. The board's cards also have a keyboard cursor (§4.9).
+- The held-⌘ badges are hidden from accessibility because VoiceOver already announces shortcuts. Under Reduce Motion the badges appear and disappear instantly (§4.10).
 - The five ink tiers, `blockedText`, and `needsYou` meet 4.5:1 on `window` and `card` in both appearances. Status glyphs target 3:1 on `card`. The original dark `done` glyph measures 2.78:1. The contrast test tracks that existing shortfall against the original colors. The selection ring or its backing meets 3:1 on `card` for every system accent in both appearances. A test process cannot set the system accent, so the test runs the backing rule on each accent's `controlAccentColor` as measured on macOS 26.5.
 - Respect Reduce Motion (§2.4), Reduce Transparency (see §5 and §4.7), and Increase Contrast (use `hairlineHighContrast`).
 
@@ -557,15 +558,27 @@ The board keys, ⌃D and ⌃U, and the detail's J / K, `/`, and `?` act only whi
 - The command palette, the New Task sheet, and Keyboard Shortcuts are closed.
 - The Unassigned title field in the sidebar (§6, Create task from session) is closed.
 
-The trailing toolbar shows `j` `k` move, `↩` open, and `?` keys on the board, and the detail hints in §9. Both rows use the same focus gate as the keys. They disappear when focus leaves the root or something else takes the keyboard, so a loss of keyboard control is visible. Opening or closing tasks, moving between them, and refreshing leave the hints available while the root retains focus.
+The trailing toolbar shows `j` `k` move, `↩` open, and `?` keys on the board, and the detail hints in §9. Both rows use the same focus gate as the keys. They disappear when focus leaves the root or something else takes the keyboard, so a loss of keyboard control is visible. Opening or closing tasks, moving between them, and refreshing leave the hints available while the root retains focus. The held-⌘ badges have their own window-level gate (§4.10).
 
 The root takes the keyboard back after many events, such as a task opened from a notification or the popover. While the Unassigned title field is open, the root skips these hand-backs, and Esc, J, and K in the detail also leave their keys to the field. Once the field closes, the root takes the keyboard back. When an overlay was opened over the title field, the field takes the keyboard back after the last overlay closes, with its text selected as on any focus. Setting the root's focus state to false would also take the keyboard from the field, so the root skips the hand-back entirely.
 
-**Keyboard Shortcuts** opens with `?` on the board or in detail, or with the always-available palette command. It uses the palette's width and placement, centered horizontally 80 pt below the top of the window. The panel fades over 120 ms, also under Reduce Motion. An opaque `card` fill, a `cardBorderStrong` hairline, and 12 pt corners keep the palette the window's only glass layer (§1). The sheet uses the palette's keycaps and groups the available bindings into Board, Task detail, Command palette, and Anywhere in the window.
+**Keyboard Shortcuts** opens with `?` on the board or in detail, or with the always-available palette command. It uses the palette's width and placement, centered horizontally 80 pt below the top of the window. The panel fades over 120 ms, also under Reduce Motion. An opaque `card` fill, a `cardBorderStrong` hairline, and 12 pt corners keep the palette the window's only glass layer (§1). The sheet uses the palette's keycaps and groups the available bindings into Board, Task detail, Command palette, and Anywhere in the window. The last group reads its ⌘ bindings from the same table as the held-⌘ badges (§4.10).
 
 The sheet takes keyboard focus while open. Esc or `?` dismisses only the sheet, leaving the detail underneath in place. A click outside, a change of page (including ⌘1–⌘5 and ⌘[ / ⌘]), or opening the palette with ⌘K or the New Task sheet with ⌘N also dismisses it. Board and detail keys, swipes, and mouse side buttons are inactive while it covers the page. When the last overlay closes, focus returns as it does after dismissing the palette.
 
 All four phases of the keyboard navigation design are complete. List-page cursors, count prefixes such as `3j`, single-key mutations, and undo were deferred. [Issue #100](https://github.com/benny123tw/kanban/issues/100)
+
+### 4.10 Shortcut badges
+
+Hold ⌘ alone for 400 ms in the key board window to show badges. The delay prevents a flash during quick shortcuts such as ⌘C, ⌘K, and ⌘N. Releasing ⌘, pressing any other key, adding another modifier, losing the key window, or opening the command palette, New Task sheet, Keyboard Shortcuts, or setup guide starts hiding the badges immediately and cancels a pending show. If ⌘ is still down after any of these interruptions, release and press it again to start a new hold.
+
+The sidebar badges label **Board**, **Needs you**, **Working**, **Waiting for next**, and **Done** with ⌘1 through ⌘5, including the selected item. The toolbar badges label **Back** (⌘[) and **Forward** (⌘]). **Refresh** and **New Task** already show ⌘R and ⌘N in their labels, so they get no second badge. The command palette has no opening button, and **Archive All Done…** has no shortcut. Badges are scoped to the board window because the menu bar popover's shortcuts are local to its buttons.
+
+Badges reuse the palette's `Keycap` and overlay the controls to prevent layout shift. Sidebar badges sit near the trailing edge, clear of the labels and counts. History badges sit below their chevrons. Disabled buttons dim the badge with the rest of the button. Badges fade in and out over 120 ms using `Theme.Motion.hover`. With Reduce Motion they switch instantly.
+
+`AppShortcut` defines the bindings and derives the displayed keys. The app's menu commands, board controls, help text, badges, palette command keycaps, and **Anywhere in the window** rows in Keyboard Shortcuts all use this table so a rebinding updates each surface.
+
+SwiftUI has no modifier-only key event. The board's local AppKit monitor (`PageNavigationReader`, §9.1) observes `flagsChanged` and sees `keyDown` before the menu or focused view handles it. Both events pass through unchanged so menu shortcuts, key handling in fields, and system handling of modifiers still work. A cancellable task waits on the hold's monotonic deadline, and key-window notifications synchronize the modifier state when focus changes.
 
 ## 12. Deferred to M3
 

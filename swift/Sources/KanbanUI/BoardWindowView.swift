@@ -13,6 +13,7 @@ public struct BoardWindowView: View {
   @State private var pageWidth: CGFloat = 0
   @State private var unassignedTitleOpen = false
   @State private var gPrefix = BoardGPrefix()
+  @State private var commandHold = CommandHoldTracker()
 
   public init(model: BoardModel) { self.model = model }
 
@@ -26,9 +27,11 @@ public struct BoardWindowView: View {
         Hairline()
         content
           .frame(maxWidth: .infinity, maxHeight: .infinity)
+          .background(pageNavigationReader)
       }
       .background(Theme.window)
     }
+    .environment(\.showsShortcutBadges, commandHold.held && !model.pagesCovered)
     .background(Theme.window)
     // Extending into the title bar relies on the sidebar's spacer to clear the window controls.
     .ignoresSafeArea(.container, edges: .top)
@@ -43,7 +46,12 @@ public struct BoardWindowView: View {
     .onChange(of: model.navigation) { dropSwipe() }
     // Covering the pages stops the reader's running swipe without a `.finished` report.
     .onChange(of: model.pagesCovered) {
-      if model.pagesCovered { dropSwipe() } else { reclaimKeys() }
+      if model.pagesCovered {
+        deactivateCommandHold()
+        dropSwipe()
+      } else {
+        reclaimKeys()
+      }
     }
     .onChange(of: model.newTaskRequested) {
       if model.newTaskRequested { model.paletteOpen = false }
@@ -51,8 +59,16 @@ public struct BoardWindowView: View {
     // A shortcut that changes the page while the palette is open, such as ⌘2 or ⌘[, also closes it.
     .onChange(of: model.navigation) { model.paletteOpen = false }
     .onDisappear {
+      deactivateCommandHold()
       model.paletteOpen = false
       model.shortcutsOpen = false
+    }
+    .task(id: commandHold.deadline) { [deadline = commandHold.deadline] in
+      guard let deadline else { return }
+      let clock = ContinuousClock()
+      do { try await clock.sleep(until: deadline) } catch { return }
+      guard !Task.isCancelled, commandHold.deadline == deadline, !model.pagesCovered else { return }
+      commandHold.tick(at: clock.now)
     }
     // The root lets go while an edit is open, so the editor's field can take the keyboard.
     .onChange(of: model.draft == nil) { reclaimKeys() }
@@ -135,10 +151,25 @@ public struct BoardWindowView: View {
     return .handled
   }
 
-  private func clearGPrefix(on event: NSEvent) {
+  private func observeKeyDown(_ event: NSEvent) {
+    commandHold.keyDown(event.modifierFlags)
     if event.characters != "g" || !event.modifierFlags.isDisjoint(with: [.command, .control, .option, .shift]) {
       gPrefix.reset()
     }
+  }
+
+  private func observeFlagsChanged(_ event: NSEvent) {
+    if model.pagesCovered {
+      commandHold.deactivate(event.modifierFlags)
+    } else {
+      commandHold.flagsChanged(event.modifierFlags, at: ContinuousClock.now)
+    }
+  }
+
+  private func deactivateCommandHold() {
+    var updated = commandHold
+    updated.deactivate(NSEvent.modifierFlags)
+    if updated != commandHold { commandHold = updated }
   }
 
   /// Any write to `keysFocused`, `false` included, takes the keyboard from the field that holds
@@ -192,6 +223,20 @@ public struct BoardWindowView: View {
     }
   }
 
+  private var pageNavigationReader: PageNavigationReader {
+    let navigationEnabled = switch model.phase {
+    case .failed: false
+    case .loading, .ready: true
+    }
+    return PageNavigationReader(
+      navigationEnabled: navigationEnabled,
+      swipesEnabled: navigationEnabled && model.pageTurn == nil && !model.pagesCovered
+        && (model.page != .board || !BoardContentView.columnsOverflow(in: pageWidth)),
+      canGoBack: model.canGoBack && !model.pagesCovered, canGoForward: model.canGoForward && !model.pagesCovered,
+      cancellation: swipeCancellations, update: swiped, keyDown: observeKeyDown,
+      flagsChanged: observeFlagsChanged, keyWindowChanged: deactivateCommandHold)
+  }
+
   /// The lower page stays still while the upper page slides. An interrupted turn keeps its
   /// moving layers behind the new destination until the cross-fade covers them.
   private var pages: some View {
@@ -242,12 +287,6 @@ public struct BoardWindowView: View {
     } action: {
       pageWidth = $0
     }
-    .background(
-      PageNavigationReader(
-        swipesEnabled: pendingTurn == nil && !model.pagesCovered
-          && (model.page != .board || !BoardContentView.columnsOverflow(in: pageWidth)),
-        canGoBack: model.canGoBack && !model.pagesCovered, canGoForward: model.canGoForward && !model.pagesCovered,
-        cancellation: swipeCancellations, update: swiped, keyDown: clearGPrefix))
   }
 
   private func pageLayer(
@@ -545,16 +584,6 @@ extension BoardSection {
     case .done: .done
     }
   }
-
-  var shortcutKey: Character {
-    switch self {
-    case .board: "1"
-    case .needsYou: "2"
-    case .working: "3"
-    case .waiting: "4"
-    case .done: "5"
-    }
-  }
 }
 
 private struct NavRow<Glyph: View>: View {
@@ -572,6 +601,9 @@ private struct NavRow<Glyph: View>: View {
         glyph
         Text(section.title).font(Theme.Font.title)
         Spacer()
+          .overlay(alignment: .trailing) {
+            ShortcutBadge(section.shortcut)
+          }
         if let count, count > 0 {
           Text("\(count)").font(Theme.Font.meta).monospacedDigit().foregroundStyle(countColor)
         }
@@ -586,10 +618,10 @@ private struct NavRow<Glyph: View>: View {
       .contentShape(Rectangle())
     }
     .buttonStyle(.plain)
-    .keyboardShortcut(KeyEquivalent(section.shortcutKey), modifiers: .command)
+    .keyboardShortcut(section.shortcut.keyboardShortcut)
     .onHover { hovering = $0 }
     .accessibilityAddTraits(selected ? .isSelected : [])
-    .help("\(section.title) (⌘\(String(section.shortcutKey)))")
+    .help(section.shortcut.help(section.title))
   }
 }
 
@@ -683,33 +715,35 @@ private struct PageKeyHints: View {
   }
 }
 
-/// Back and forward, as at the leading edge of a Finder or Safari toolbar. Their shortcuts live on
-/// the Go menu, so the buttons only name them in their help.
 private struct HistoryButtons: View {
   let model: BoardModel
 
   var body: some View {
     HStack(spacing: 2) {
-      button("Back", systemImage: "chevron.left", keys: "⌘[", target: model.backHistory.last) {
+      button("Back", systemImage: "chevron.left", shortcut: .back, target: model.backHistory.last) {
         model.goBack()
       }
-      button("Forward", systemImage: "chevron.right", keys: "⌘]", target: model.forwardHistory.last) {
+      button("Forward", systemImage: "chevron.right", shortcut: .forward, target: model.forwardHistory.last) {
         model.goForward()
       }
     }
   }
 
   private func button(
-    _ title: String, systemImage: String, keys: String, target: HistoryEntry?, action: @escaping () -> Void
+    _ title: String, systemImage: String, shortcut: AppShortcut, target: HistoryEntry?, action: @escaping () -> Void
   ) -> some View {
     Button(action: action) {
       Image(systemName: systemImage)
         .font(Theme.Font.historyIcon)
         .frame(width: Theme.Metric.historyIconWidth)
+        .overlay {
+          ShortcutBadge(shortcut)
+            .offset(y: 15)
+        }
     }
     .buttonStyle(KanbanButtonStyle(kind: .ghost))
     .disabled(target == nil)
-    .help("\(title) (\(keys))")
+    .help(shortcut.help(title))
     .accessibilityLabel(target.map { "\(title) to \(Self.name(of: $0.page))" } ?? title)
   }
 
@@ -754,19 +788,21 @@ private struct ToolbarView: View {
         Task { await model.refresh() }
       } label: {
         RefreshIcon(model: model)
-        ShortcutLabel(title: "Refresh", keys: "⌘R")
+        ShortcutLabel(title: "Refresh", keys: AppShortcut.refresh.display)
       }
       .buttonStyle(KanbanButtonStyle(kind: .secondary))
-      .keyboardShortcut("r", modifiers: .command)
+      .keyboardShortcut(AppShortcut.refresh.keyboardShortcut)
+      .help(AppShortcut.refresh.help("Refresh"))
       .disabled(model.isRefreshing)
 
       Button {
         model.newTaskRequested = true
       } label: {
-        ShortcutLabel(title: "New Task", keys: "⌘N", onPrimary: true)
+        ShortcutLabel(title: "New Task", keys: AppShortcut.newTask.display, onPrimary: true)
       }
       .buttonStyle(KanbanButtonStyle(kind: .primary))
-      .keyboardShortcut("n", modifiers: .command)
+      .keyboardShortcut(AppShortcut.newTask.keyboardShortcut)
+      .help(AppShortcut.newTask.help("New Task"))
     }
     .padding(.horizontal, 16)
     .frame(height: Theme.Metric.toolbarHeight)
@@ -951,7 +987,7 @@ private struct EmptyBoardBlock: View {
       .frame(maxWidth: Theme.Metric.emptyTextMaxWidth)
       HStack(spacing: 10) {
         Button(action: newTask) {
-          ShortcutLabel(title: "New Task", keys: "⌘N")
+          ShortcutLabel(title: "New Task", keys: AppShortcut.newTask.display)
         }
         .buttonStyle(KanbanButtonStyle(kind: .secondary))
         Text("or run")
