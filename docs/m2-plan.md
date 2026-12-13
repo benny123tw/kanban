@@ -34,7 +34,7 @@ Evaluate the full assignment against the ledger loaded under `tasks.lock`. Reuse
 
 ### Shared detail projections
 
-`TaskView.activity` currently omits release operations, and `TaskView.sessions` reports current assignment. The timeline projection must therefore replay task ops in log order to attribute a release to the previous explicit claim and include historical sessions referenced by that task's operations. A release with no attributable task stays unattributed. Use current session summaries plus those historical references, label an active session's final row Last Activity, and reserve full assignment history and intermediate session-state transitions for M3. Test same-millisecond ordering, reassignment, and release. [Task ledger](../crates/kanban-core/src/task.rs), [Board projection](../crates/kanban-core/src/board.rs)
+`TaskView.activity` currently omits release operations, and `TaskView.sessions` reports current assignment. The timeline projection must therefore replay task ops in log order to attribute a release to the previous explicit claim and include historical sessions referenced by that task's operations. A release with no attributable task stays unattributed. Use current session summaries plus those historical references, label an active session's final row Last Activity, and reserve full assignment history. `task_timeline` includes intermediate session-state transitions ([detail.rs](../crates/kanban-core/src/detail.rs)). Test same-millisecond ordering, reassignment, and release. [Task ledger](../crates/kanban-core/src/task.rs), [Board projection](../crates/kanban-core/src/board.rs)
 
 ### Callbacks and threading
 
