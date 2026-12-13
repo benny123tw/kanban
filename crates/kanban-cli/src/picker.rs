@@ -92,7 +92,8 @@ pub(crate) fn pick(
         write!(output, "Toggle by number, Enter to {action}, q to cancel: ")?;
         output.flush()?;
         line.clear();
-        if input.read_line(&mut line)? == 0 {
+        // Ctrl-D ends a canonical-mode read without a newline, so only a full line confirms.
+        if !line_completed(&mut input, &mut line)? {
             writeln!(output)?;
             return Ok(Vec::new());
         }
@@ -118,6 +119,11 @@ pub(crate) fn pick(
             None => writeln!(output, "Type row numbers such as 1 or 1 2.")?,
         }
     }
+}
+
+fn line_completed(input: &mut impl BufRead, line: &mut String) -> io::Result<bool> {
+    input.read_line(line)?;
+    Ok(line.ends_with('\n'))
 }
 
 #[cfg(test)]
@@ -213,7 +219,7 @@ mod tests {
 
     #[test]
     fn cancel_and_end_of_input_select_nothing() {
-        for input in ["q\n", "Q\n", "\u{1b}\n", "1\nq\n", "", "1\n"] {
+        for input in ["q\n", "Q\n", "\u{1b}\n", "1\nq\n", "", "1\n", " ", "2\n "] {
             let (picked, _) = run(both(HookState::Partial, HookState::Partial), input);
             assert!(picked.is_empty(), "{input:?}");
         }

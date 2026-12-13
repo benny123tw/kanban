@@ -347,7 +347,6 @@ fn prompt_for_agents(
 
 fn cmd_hooks(command: HooksCommand, json: bool) -> Result<ExitCode, BoardError> {
     let home = hook_home("hooks")?;
-    let timestamp = now_ms();
     let (command, usage) = match command {
         HooksCommand::Install { agents, dry_run } if agents.is_empty() => {
             match prompt_for_agents(&home, json, dry_run)? {
@@ -370,6 +369,7 @@ fn cmd_hooks(command: HooksCommand, json: bool) -> Result<ExitCode, BoardError> 
         }
         command => (command, None),
     };
+    let timestamp = now_ms();
     let preview = matches!(&command, HooksCommand::Install { dry_run: true, .. });
     let reports: Vec<HookReport> = match command {
         HooksCommand::Status => Agent::ALL
