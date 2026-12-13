@@ -49,6 +49,13 @@ impl Agent {
         }
     }
 
+    pub fn display_name(self) -> &'static str {
+        match self {
+            Self::Claude => "Claude Code",
+            Self::Codex => "Codex",
+        }
+    }
+
     pub fn config_dir(self, home: &HookHome) -> PathBuf {
         let (override_dir, default_dir) = match self {
             Self::Claude => (&home.claude_config_dir, ".claude"),

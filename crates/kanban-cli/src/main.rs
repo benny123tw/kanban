@@ -1,7 +1,8 @@
 mod cli;
+mod picker;
 
 use clap::{error::ErrorKind, CommandFactory, Parser};
-use cli::{Cli, Command, HooksCommand};
+use cli::{Cli, Command, HookAgent, HooksCommand};
 use kanban_core::health::{self, HealthOptions, HealthReport, Level};
 use kanban_core::hooks::{self, Agent, HookHome, HookReport};
 use kanban_core::resolve::{resolve_session, ResolvedSession, SessionEnv};
@@ -11,6 +12,7 @@ use kanban_core::{
     TaskRollup, TaskStatus, TaskView, TimelineEntryKind,
 };
 use serde_json::{json, Value};
+use std::io::{self, IsTerminal};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
@@ -252,10 +254,7 @@ fn print_health(report: &HealthReport, now: u64) {
         row("Logs", logs.join(" · "));
     }
     for agent in &report.agents {
-        let name = match agent.agent {
-            Agent::Claude => "Claude Code",
-            Agent::Codex => "Codex",
-        };
+        let name = agent.agent.display_name();
         let last = match agent.last_event_ms {
             Some(ts) => format!("last event {}", ago(now, ts)),
             None => "no events".into(),
@@ -325,14 +324,50 @@ fn byte_size(bytes: u64) -> String {
     }
 }
 
+fn prompt_for_agents(
+    home: &HookHome,
+    json: bool,
+    dry_run: bool,
+) -> Result<Option<Vec<Agent>>, BoardError> {
+    if json || !io::stdin().is_terminal() || !io::stdout().is_terminal() {
+        return Ok(None);
+    }
+    let choices = picker::offer(Agent::ALL.map(|agent| hooks::status(home, agent)));
+    if choices.is_empty() {
+        return Ok(None);
+    }
+    let action = if dry_run { "preview" } else { "install" };
+    picker::pick(choices, action, io::stdin().lock(), io::stdout().lock())
+        .map(Some)
+        .map_err(|source| BoardError::Io {
+            path: "terminal".into(),
+            source,
+        })
+}
+
 fn cmd_hooks(command: HooksCommand, json: bool) -> Result<ExitCode, BoardError> {
     let home = hook_home("hooks")?;
     let timestamp = now_ms();
     let (command, usage) = match command {
-        HooksCommand::Install { ref agents, .. } if agents.is_empty() => (
-            HooksCommand::Status,
-            Some("kan hooks install --agent <claude|codex> [--agent <claude|codex>] [--dry-run] [--json]"),
-        ),
+        HooksCommand::Install { agents, dry_run } if agents.is_empty() => {
+            match prompt_for_agents(&home, json, dry_run)? {
+                None => (
+                    HooksCommand::Status,
+                    Some("kan hooks install --agent <claude|codex> [--agent <claude|codex>] [--dry-run] [--json]"),
+                ),
+                Some(agents) if agents.is_empty() => {
+                    eprintln!("No agents selected; nothing changed.");
+                    return Ok(ExitCode::SUCCESS);
+                }
+                Some(agents) => (
+                    HooksCommand::Install {
+                        agents: agents.into_iter().map(HookAgent::from).collect(),
+                        dry_run,
+                    },
+                    None,
+                ),
+            }
+        }
         command => (command, None),
     };
     let preview = matches!(&command, HooksCommand::Install { dry_run: true, .. });
