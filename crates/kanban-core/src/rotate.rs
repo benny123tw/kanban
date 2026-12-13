@@ -1,4 +1,4 @@
-//! Rotation and archive expiry for the event log (DESIGN §7.1).
+//! Rotation and archive expiry for the event log.
 
 use std::fs::{self, Metadata};
 use std::io;

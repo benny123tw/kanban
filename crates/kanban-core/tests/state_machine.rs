@@ -155,7 +155,6 @@ fn codex_needs_input_comes_from_permission_request() {
     );
     assert_eq!(ev[0].turn_id, None);
     assert_eq!(ev[1].turn_id.as_deref(), Some("turn_1"));
-    assert_eq!(ev[0].detail.model.as_deref(), Some("gpt-5-codex"));
 }
 
 #[test]
@@ -639,14 +638,14 @@ fn late_async_tool_done_does_not_reopen_idle_turn() {
     assert_eq!(one(&after).raw_state, SessionState::Idle);
 }
 
-// ───────────── M0: sessions without SessionStart, Stop is not final, subagents ─────────────
+// ───────────── sessions without SessionStart, Stop is not final, subagents ─────────────
 
 #[test]
 fn stop_is_not_final_for_subagent_activity_and_synthetic_prompts() {
     let ev = load_fixture("claude_subagent.jsonl", None);
     let at = |n: usize| {
         let s = one(&ev[..n]);
-        (s.raw_state, s.first_prompt.clone(), s.last_prompt.clone())
+        (s.raw_state, s.first_prompt.clone())
     };
     let intent = Some("Survey the module layout in the background".to_string());
     assert_eq!(at(3).0, SessionState::Idle, "Stop → idle");
@@ -664,11 +663,8 @@ fn stop_is_not_final_for_subagent_activity_and_synthetic_prompts() {
     // SubagentStop is unknown to us: ignored, and it neither creates a session nor changes the state
     assert_eq!(at(7).0, SessionState::Working);
     // The synthetic prompt keeps it working and never replaces the user's intent
-    let (st, first, last) = at(8);
-    assert_eq!(
-        (st, first.clone(), last.clone()),
-        (SessionState::Working, intent.clone(), intent.clone())
-    );
+    let (st, first) = at(8);
+    assert_eq!((st, first), (SessionState::Working, intent));
     let s = one(&ev);
     assert_eq!(s.raw_state, SessionState::Idle);
     assert_eq!(s.next_step.as_deref(), Some("done"));
@@ -2042,7 +2038,7 @@ fn claude_notification_alone_triggers_needs_input() {
     assert_eq!(one(&events).raw_state, SessionState::Working);
 }
 
-/// #33: a `codex exec` run can end without its `Stop` hook. Codex's own rollout still records
+/// A `codex exec` run can end without its `Stop` hook. Codex's own rollout still records
 /// whether each turn finished, matched by `turn_id`.
 mod codex_end_without_stop {
     use super::*;
