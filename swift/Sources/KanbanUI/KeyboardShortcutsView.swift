@@ -1,6 +1,8 @@
 import SwiftUI
 
 struct KeyboardShortcutsView: View {
+  typealias Row = (title: String, keys: [String])
+
   let close: () -> Void
   @Environment(Keymap.self) private var keymap
   @FocusState private var focused: Bool
@@ -15,28 +17,15 @@ struct KeyboardShortcutsView: View {
       Grid(alignment: .topLeading, horizontalSpacing: 24, verticalSpacing: 16) {
         GridRow {
           group("Board") {
-            shortcut("Move between cards", ["j", "k", "↓", "↑"])
-            shortcut("Move between columns", ["h", "l", "←", "→"])
-            shortcut("First / last card", ["gg", "G"])
-            shortcut("Scroll half a page down / up", ["⌃D", "⌃U"])
-            shortcut("Open selected card", ["↩", "o"])
-            shortcut("Open command palette", ["/"])
-            shortcut("Toggle keyboard shortcuts", ["?"])
+            shortcuts(Self.pageRows(in: .board, keymap: keymap))
           }
           group("Task detail") {
-            shortcut("Next / previous task", ["j", "k"])
-            shortcut("Scroll half a page down / up", ["⌃D", "⌃U"])
-            shortcut("Return to board", ["esc"])
-            shortcut("Open command palette", ["/"])
-            shortcut("Toggle keyboard shortcuts", ["?"])
+            shortcuts(Self.pageRows(in: .detail, keymap: keymap))
           }
         }
         GridRow {
           group("Command palette") {
-            shortcut("Move selection", ["↓", "↑", "⌃J", "⌃K"])
-            shortcut("Next / previous", ["⌃N", "⌃P", "Tab", "⇧Tab"])
-            shortcut("Run selected entry", ["↩"])
-            shortcut("Close command palette", ["esc"])
+            shortcuts(Self.pageRows(in: .palette, keymap: keymap))
           }
           group("Anywhere in the window") {
             shortcuts("Toggle command palette", [.commandPalette])
@@ -58,9 +47,11 @@ struct KeyboardShortcutsView: View {
     .focused($focused)
     .onAppear { focused = true }
     .onKeyPress { press in
-      guard !press.hasShortcutModifiers else { return .ignored }
-      if press.phase == .down, press.key == .escape || press.characters == "?" { close() }
-      return .handled
+      if Self.dismisses(on: ShortcutPress(press), keymap: keymap) {
+        close()
+        return .handled
+      }
+      return press.hasShortcutModifiers ? .ignored : .handled
     }
     .accessibilityAction(.escape, close)
   }
@@ -76,16 +67,64 @@ struct KeyboardShortcutsView: View {
   }
 
   private func shortcuts(_ title: String, _ actions: [KeyAction]) -> some View {
-    ForEach(Self.rows(title, actions, keymap: keymap), id: \.title) { shortcut($0.title, $0.keys) }
+    shortcuts(Self.rows(title, actions, keymap: keymap))
   }
 
-  /// A group shares one row while every action in it keeps its default. Once one changes, each
-  /// action gets its own row, so no key reads as another action's.
-  static func rows(_ title: String, _ actions: [KeyAction], keymap: Keymap) -> [(title: String, keys: [String])] {
-    guard actions.count > 1, !actions.allSatisfy(keymap.isDefault) else {
-      return [(title, actions.compactMap(keymap.display))]
+  private func shortcuts(_ rows: [Row]) -> some View {
+    ForEach(rows, id: \.title) { shortcut($0.title, $0.keys) }
+  }
+
+  static func dismisses(on press: ShortcutPress, keymap: Keymap) -> Bool {
+    guard press.phase == .down else { return false }
+    if press.key == .escape, !press.hasShortcutModifiers { return true }
+    return keymap.action(for: press, in: .board) == .boardShortcuts
+  }
+
+  static func pageRows(in scope: KeyScope, keymap: Keymap) -> [Row] {
+    func group(_ title: String, _ actions: [KeyAction], before: [String] = [], after: [String] = []) -> [Row] {
+      rows(title, actions, keymap: keymap, before: before, after: after) { keymap.pageDisplay($0) }
+        .filter { !$0.keys.isEmpty }
     }
-    return actions.map { ($0.title, keymap.display($0).map { [$0] } ?? []) }
+
+    var result: [Row]
+    switch scope {
+    case .board:
+      result = group("Move between cards", [.boardCursorDown, .boardCursorUp], after: ["↓", "↑"])
+      result += group("Move between columns", [.boardCursorLeft, .boardCursorRight], after: ["←", "→"])
+      result += group("First / last card", [.boardFirst, .boardLast])
+    case .detail:
+      result = group("Next / previous task", [.detailNext, .detailPrevious])
+    case .palette:
+      return group("Move selection", [.paletteDown, .paletteUp], before: ["↓", "↑"]) + [
+        ("Next / previous", ["⌃N", "⌃P", "Tab", "⇧Tab"]),
+        ("Run selected entry", ["↩"]),
+        ("Close command palette", ["esc"]),
+      ]
+    case .app:
+      return []
+    }
+    result += group("Scroll half a page down / up", [.boardHalfPageDown, .boardHalfPageUp])
+    if scope == .board {
+      result += group("Open selected card", [.boardOpen], before: ["↩"])
+    } else {
+      result.append(("Return to board", ["esc"]))
+    }
+    result += group("Open command palette", [.boardPalette])
+    result += group("Toggle keyboard shortcuts", [.boardShortcuts])
+    return result
+  }
+
+  static func rows(
+    _ title: String, _ actions: [KeyAction], keymap: Keymap, before: [String] = [], after: [String] = [],
+    display: ((KeyAction) -> String?)? = nil
+  ) -> [Row] {
+    let display = display ?? keymap.display
+    guard actions.count > 1, !actions.allSatisfy(keymap.isDefault) else {
+      return [(title, before + actions.compactMap(display) + after)]
+    }
+    let fixed = before + after
+    let actionRows = actions.map { ($0.title, display($0).map { [$0] } ?? []) }
+    return fixed.isEmpty ? actionRows : actionRows + [(title, fixed)]
   }
 
   @ViewBuilder private func shortcut(_ action: String, _ keys: [String]) -> some View {

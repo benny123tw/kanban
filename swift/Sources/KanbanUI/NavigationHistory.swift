@@ -30,21 +30,8 @@ public enum ScrollKey: Hashable, Sendable {
   var scrollsByHalfPage: Bool { self == .board || self == .detailMain }
 }
 
-/// ⌃D and ⌃U.
 enum HalfPage {
   case down, up
-
-  /// Control alone, with Caps Lock on or off. With Shift, Option, Command, or Fn too, the chord is left
-  /// to the system and other shortcuts.
-  init?(key: KeyEquivalent, modifiers: EventModifiers) {
-    guard modifiers.subtracting(.capsLock) == .control else { return nil }
-    // Caps Lock can report the key in upper case.
-    switch key.character.lowercased() {
-    case "d": self = .down
-    case "u": self = .up
-    default: return nil
-    }
-  }
 
   /// Where `presses` take the view from `current`, in order. Each moves half the visible height and
   /// stops at the top or bottom of the content on its own. Nil when they end where the view is.
@@ -59,7 +46,7 @@ enum HalfPage {
   }
 }
 
-/// ⌃D and ⌃U presses in order. A scroll view applies the presses added since its last update, so
+/// Half-page presses in order. A scroll view applies the presses added since its last update, so
 /// presses that arrive between two updates each count.
 struct HalfPagePresses: Equatable {
   /// A scroll view updates long before this many presses arrive, so older ones are dropped.

@@ -48,20 +48,35 @@ import Testing
   #expect(presses.added(since: presses).isEmpty)
 }
 
-@Test func onlyControlDAndControlUScrollHalfAPage() {
-  #expect(HalfPage(key: "d", modifiers: .control) == .down)
-  #expect(HalfPage(key: "u", modifiers: .control) == .up)
-  #expect(HalfPage(key: "d", modifiers: [.control, .capsLock]) == .down, "Caps Lock is not a chord")
-  #expect(HalfPage(key: "D", modifiers: [.control, .capsLock]) == .down)
+@MainActor
+@Test func onlyControlDAndControlUScrollHalfAPageByDefault() throws {
+  let temporary = try TemporaryKeymap()
+  defer { temporary.remove() }
 
   let otherChords: [EventModifiers] = [
     [], .shift, .command, .option, .function, [.control, .shift], [.control, .option], [.control, .command],
     [.control, .function], [.control, .function, .capsLock],
   ]
-  for modifiers in otherChords {
-    #expect(HalfPage(key: "d", modifiers: modifiers) == nil, "d with \(modifiers.rawValue)")
-    #expect(HalfPage(key: "u", modifiers: modifiers) == nil, "u with \(modifiers.rawValue)")
+  for scope in [KeyScope.board, .detail] {
+    for (lower, upper, action) in [
+      (KeyEquivalent("d"), KeyEquivalent("D"), KeyAction.boardHalfPageDown),
+      ("u", "U", .boardHalfPageUp),
+    ] {
+      for phase in [KeyPress.Phases.down, .repeat] {
+        let plain = ShortcutPress(key: lower, characters: String(lower.character), modifiers: .control, phase: phase)
+        let caps = ShortcutPress(
+          key: upper, characters: String(upper.character), modifiers: [.control, .capsLock], phase: phase)
+        #expect(temporary.keymap.action(for: plain, in: scope) == action)
+        #expect(temporary.keymap.action(for: caps, in: scope) == action)
+      }
+      for modifiers in otherChords {
+        let press = ShortcutPress(key: lower, characters: String(lower.character), modifiers: modifiers)
+        #expect(temporary.keymap.action(for: press, in: scope) == nil, "\(lower) with \(modifiers.rawValue)")
+      }
+    }
+    for key in [KeyEquivalent("j"), "k"] {
+      let press = ShortcutPress(key: key, characters: String(key.character), modifiers: .control)
+      #expect(temporary.keymap.action(for: press, in: scope) == nil)
+    }
   }
-  #expect(HalfPage(key: "j", modifiers: .control) == nil)
-  #expect(HalfPage(key: "k", modifiers: .control) == nil)
 }

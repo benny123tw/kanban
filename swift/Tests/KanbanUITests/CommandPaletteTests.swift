@@ -46,23 +46,35 @@ private let mixedBoard = [
   task("KAN-4", .done, updated: 1, done: 1),
 ]
 
+@MainActor
 @Test(arguments: [
-  ("j", PaletteSelectionMove.down), ("n", .down), ("k", .up), ("p", .up),
+  ("j", KeyAction.paletteDown), ("n", .paletteDown), ("k", .paletteUp), ("p", .paletteUp),
 ])
-func controlChordsMoveThePaletteSelection(key: String, movement: PaletteSelectionMove) throws {
+func controlChordsMoveThePaletteSelection(key: String, movement: KeyAction) throws {
+  let temporary = try TemporaryKeymap()
+  defer { temporary.remove() }
   let letter = try #require(key.first)
   let capital = try #require(key.uppercased().first)
-  #expect(PaletteSelectionMove(key: KeyEquivalent(letter), modifiers: .control) == movement)
-  #expect(PaletteSelectionMove(key: KeyEquivalent(capital), modifiers: [.control, .capsLock]) == movement)
+  for phase in [KeyPress.Phases.down, .repeat] {
+    let plain = ShortcutPress(key: KeyEquivalent(letter), characters: key, modifiers: .control, phase: phase)
+    let caps = ShortcutPress(
+      key: KeyEquivalent(capital), characters: key.uppercased(), modifiers: [.control, .capsLock], phase: phase)
+    #expect(temporary.keymap.action(for: plain, in: .palette) == movement)
+    #expect(temporary.keymap.action(for: caps, in: .palette) == movement)
+  }
 }
 
-@Test func paletteSelectionChordsRequireControlAlone() {
+@MainActor
+@Test func defaultPaletteSelectionChordsRequireControlAlone() throws {
+  let temporary = try TemporaryKeymap()
+  defer { temporary.remove() }
   let otherChords: [(KeyEquivalent, EventModifiers)] = [
     ("k", [.control, .shift]), ("k", .command), ("j", [.control, .option]),
     ("k", [.control, .function]), ("j", []), ("k", []), ("d", .control),
   ]
   for (key, modifiers) in otherChords {
-    #expect(PaletteSelectionMove(key: key, modifiers: modifiers) == nil)
+    let press = ShortcutPress(key: key, characters: String(key.character), modifiers: modifiers)
+    #expect(temporary.keymap.action(for: press, in: .palette) == nil)
   }
 }
 
