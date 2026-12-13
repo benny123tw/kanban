@@ -6,19 +6,20 @@ import Testing
 
 @testable import KanbanUI
 
-/// A keymap over its own defaults suite, so no test touches the app's domain.
+/// A keymap over a temporary defaults suite, so no test touches the app's domain.
 @MainActor
 final class TemporaryKeymap {
   private final class Counter { var count = 0 }
 
-  let suite = "kanban-keymap-tests.\(UUID().uuidString)"
-  let defaults: UserDefaults
+  private let temporary: TemporaryDefaults
+  var defaults: UserDefaults { temporary.defaults }
   let keymap: Keymap
   private let changes = Counter()
   var writes: Int { changes.count }
 
   init(stored: Any? = nil) throws {
-    defaults = try #require(UserDefaults(suiteName: suite))
+    temporary = try TemporaryDefaults()
+    let defaults = temporary.defaults
     if let stored { defaults.set(stored, forKey: Keymap.defaultsKey) }
     keymap = Keymap(defaults: defaults) { [changes] in changes.count += 1 }
   }
@@ -27,7 +28,7 @@ final class TemporaryKeymap {
 
   func reopened() -> Keymap { Keymap(defaults: defaults) }
 
-  func remove() { defaults.removePersistentDomain(forName: suite) }
+  func remove() { temporary.remove() }
 }
 
 private let shiftCommandT = KeyChord("t", [.shift, .command])

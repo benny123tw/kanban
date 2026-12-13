@@ -6,10 +6,9 @@ import Testing
 @MainActor
 struct SetupGateTests {
   private func withDefaults(_ test: @MainActor (UserDefaults) async throws -> Void) async throws {
-    let suite = "KanbanUITests.SetupGate.\(UUID())"
-    let defaults = try #require(UserDefaults(suiteName: suite))
-    defer { defaults.removePersistentDomain(forName: suite) }
-    try await test(defaults)
+    let temporary = try TemporaryDefaults()
+    defer { temporary.remove() }
+    try await test(temporary.defaults)
   }
 
   @Test func openingOrDeferringSetupWaitsForToolInstallationToFinish() async throws {
