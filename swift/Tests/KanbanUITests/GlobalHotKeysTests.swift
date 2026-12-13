@@ -192,15 +192,32 @@ private final class FakeRegistrar: HotKeyRegistrar {
         .globalShowBoard: controlOptionCommandB, .globalCommandPalette: KeyChord("p", controlOptionCommand),
       ])
 
-    hotKeys.pause()
-    #expect(registrar.registered.isEmpty)
-    hotKeys.update(from: keymap)
-    #expect(registrar.registered.count == 2)
-
     keymap.clear(.globalShowBoard)
     keymap.clear(.globalCommandPalette)
     hotKeys.update(from: keymap)
     #expect(registrar.registered.isEmpty)
+  }
+
+  /// Activation, a binding change, and a layout change each update the hot keys while a recorder is armed.
+  @Test func recordingKeepsEveryHotKeyOffUntilItEnds() throws {
+    let temporary = try TemporaryKeymap()
+    defer { temporary.remove() }
+    let keymap = temporary.keymap
+    let registrar = FakeRegistrar()
+    let hotKeys = GlobalHotKeys(registrar: registrar)
+    hotKeys.update(from: keymap)
+
+    hotKeys.suspend()
+    #expect(registrar.registered.isEmpty)
+    hotKeys.update(from: keymap)
+    let controlOptionCommandB = KeyChord("b", controlOptionCommand)
+    keymap.bind(controlOptionCommandB, to: .globalShowBoard)
+    hotKeys.update(from: keymap)
+    hotKeys.reregister(from: keymap)
+    #expect(registrar.registered.isEmpty)
+
+    hotKeys.resume(from: keymap)
+    #expect(registrar.registered == [.globalShowBoard: controlOptionCommandB])
   }
 
   /// Reset All moves ⌃⌥⌘K from Open command palette back to Show board, which comes first in the table.
@@ -269,9 +286,13 @@ private final class FakeRegistrar: HotKeyRegistrar {
     registrar.refusals[controlOptionCommandP] = .usedByAnotherApp
     let hotKeys = GlobalHotKeys(registrar: registrar)
 
+    hotKeys.update(from: keymap)
+    hotKeys.suspend()
+
     let outcome = ShortcutRecorder.Outcome.captured(.globalCommandPalette, .chord(controlOptionCommandP))
     outcome.apply(to: keymap)
     hotKeys.update(from: keymap)
+    hotKeys.resume(from: keymap)
     #expect(
       outcome.announcement(hotKeys: hotKeys)
         == "Open command palette set to Control Option Command P. Control Option Command P is used by another app.")

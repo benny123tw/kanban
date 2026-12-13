@@ -28,6 +28,7 @@ protocol HotKeyRegistrar: AnyObject {
 public final class GlobalHotKeys {
   public private(set) var failures: [KeyAction: HotKeyFailure] = [:]
   @ObservationIgnored private var registered: [KeyAction: KeyChord] = [:]
+  @ObservationIgnored private var suspended = false
   @ObservationIgnored private let registrar: any HotKeyRegistrar
 
   init(registrar: any HotKeyRegistrar) {
@@ -40,6 +41,7 @@ public final class GlobalHotKeys {
 
   /// Also tries again each chord that macOS refused before.
   public func update(from keymap: Keymap) {
+    guard !suspended else { return }
     let wanted = Dictionary(
       uniqueKeysWithValues: KeyAction.allCases.compactMap { action in
         action.scopes.contains(.global) ? keymap.chord(for: action).map { (action, $0) } : nil
@@ -64,13 +66,23 @@ public final class GlobalHotKeys {
   /// A hot key is registered by key code, and the key that types a character depends on the
   /// keyboard layout, so a layout change registers every binding again.
   public func reregister(from keymap: Keymap) {
-    pause()
+    releaseAll()
     update(from: keymap)
   }
 
-  /// Unregisters every hot key until the next `update(from:)`. While Settings records a shortcut,
-  /// a registered chord would run its action instead of reaching the recorder.
-  func pause() {
+  /// While Settings records a shortcut, a registered chord would run its action instead of reaching
+  /// the recorder, so every hot key stays off until `resume(from:)`, through any update or layout change.
+  func suspend() {
+    suspended = true
+    releaseAll()
+  }
+
+  func resume(from keymap: Keymap) {
+    suspended = false
+    update(from: keymap)
+  }
+
+  private func releaseAll() {
     for action in registered.keys { registrar.unregister(action) }
     registered = [:]
   }

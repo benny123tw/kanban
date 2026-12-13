@@ -751,7 +751,7 @@ Kanban tries a refused chord again at these times:
 
 Nothing polls. If the other app releases the chord while Kanban stays in the background, the hotkey starts working the next time Kanban becomes active.
 
-**Recording.** While a row records, Kanban unregisters its own hotkeys and registers them again when the recording ends. Otherwise ⌃⌥⌘K would bring the board forward and end the recording, instead of reading “⌃⌥⌘K is used by Show board.” Hotkeys of other apps still take their chords before Settings sees them.
+**Recording.** While a row records, Kanban unregisters its own hotkeys and registers them again when the recording ends. Otherwise ⌃⌥⌘K would bring the board forward and end the recording, instead of reading “⌃⌥⌘K is used by Show board.” The suspension is separate from the registered set, so nothing in the retry list above registers a hotkey during a recording. A layout change in that time waits for the recording to end, when registration reads the layout that is selected then. A capture ends the recording before VoiceOver hears the result, so the announcement can say whether macOS took the chord. Hotkeys of other apps still take their chords before Settings sees them.
 
 **Kanban and Kanban Dev.** Separate defaults domains keep their bindings apart, but both default to ⌃⌥⌘K. The second build to register it gets “used by another app”. After the first build quits, the second takes the chord the next time it becomes active. In a live check, a scratch process held ⌃⌥⌘K exclusively while Kanban Dev launched. Kanban Dev didn't get the chord, and it took the chord after the process quit and Kanban Dev became active again.
 

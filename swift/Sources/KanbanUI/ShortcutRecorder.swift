@@ -42,7 +42,8 @@ struct ShortcutRecorder: Equatable {
       }
     }
 
-    /// Read after `apply(to:)`, so it also says when macOS refused the new global binding.
+    /// Read after `apply(to:)` and after recording ends, so it also says when macOS refused the new
+    /// global binding.
     @MainActor func announcement(hotKeys: GlobalHotKeys?) -> String {
       switch self {
       case .captured(let action, let binding), .replaced(let action, let binding, _):

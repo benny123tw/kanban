@@ -40,13 +40,13 @@ struct ShortcutSettingsSection: View {
       if let recording = recorder.recording, previous == recording, current != recording { send(.disarm) }
     }
     .onChange(of: recorder.recording == nil) { _, idle in
-      if idle { hotKeys?.update(from: keymap) } else { hotKeys?.pause() }
+      if idle { hotKeys?.resume(from: keymap) } else { hotKeys?.suspend() }
     }
     // Another app may have released a chord since the last try, and these rows show the result.
     .onAppear { hotKeys?.update(from: keymap) }
     .onDisappear {
       send(.disarm)
-      hotKeys?.update(from: keymap)
+      hotKeys?.resume(from: keymap)
     }
   }
 
@@ -155,6 +155,8 @@ struct ShortcutSettingsSection: View {
   private func send(_ event: ShortcutRecorder.Event) {
     guard let outcome = recorder.send(event) else { return }
     outcome.apply(to: keymap)
+    // The announcement reads whether macOS took a captured chord, so recording has to end first.
+    if recorder.recording == nil { hotKeys?.resume(from: keymap) }
     AccessibilityNotification.Announcement(outcome.announcement(hotKeys: hotKeys)).post()
   }
 }
