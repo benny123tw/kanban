@@ -38,11 +38,11 @@ struct KeyboardShortcutsView: View {
             shortcut("Close command palette", ["esc"])
           }
           group("Anywhere in the window") {
-            shortcut("Toggle command palette", ["⌘K"])
-            shortcut("New task", ["⌘N"])
-            shortcut("Refresh", ["⌘R"])
-            shortcut("Go to section", ["⌘1–⌘5"])
-            shortcut("Back / forward", ["⌘[", "⌘]"])
+            shortcut("Toggle command palette", [AppShortcut.commandPalette.display])
+            shortcut("New task", [AppShortcut.newTask.display])
+            shortcut("Refresh", [AppShortcut.refresh.display])
+            shortcut("Go to section", BoardSection.allCases.map(\.shortcut.display))
+            shortcut("Back / forward", [AppShortcut.back.display, AppShortcut.forward.display])
           }
         }
       }

@@ -27,6 +27,7 @@ enum PageNavigationUpdate {
 /// Swipes start only over the backing view; the mouse buttons work anywhere in the window, as in
 /// Finder.
 struct PageNavigationReader: NSViewRepresentable {
+  let navigationEnabled: Bool
   /// Horizontal scrolling and page turns take precedence over starting a swipe.
   let swipesEnabled: Bool
   let canGoBack: Bool
@@ -35,6 +36,8 @@ struct PageNavigationReader: NSViewRepresentable {
   let cancellation: Int
   let update: (PageNavigationUpdate) -> Void
   let keyDown: (NSEvent) -> Void
+  let flagsChanged: (NSEvent) -> Void
+  let keyWindowChanged: () -> Void
 
   func makeNSView(context: Context) -> ReaderView {
     let view = ReaderView()
@@ -84,17 +87,35 @@ struct PageNavigationReader: NSViewRepresentable {
     override func viewDidMoveToWindow() {
       super.viewDidMoveToWindow()
       stopMonitoring()
-      guard window != nil else { return }
-      let events: NSEvent.EventTypeMask = [.scrollWheel, .swipe, .otherMouseDown, .keyDown]
+      guard let window else { return }
+      let notifications = NotificationCenter.default
+      notifications.addObserver(
+        self, selector: #selector(keyWindowChanged), name: NSWindow.didResignKeyNotification, object: window)
+      notifications.addObserver(
+        self, selector: #selector(keyWindowChanged), name: NSWindow.didBecomeKeyNotification, object: window)
+      configuration?.keyWindowChanged()
+      let events: NSEvent.EventTypeMask = [.scrollWheel, .swipe, .otherMouseDown, .keyDown, .flagsChanged]
       monitor = NSEvent.addLocalMonitorForEvents(matching: events) { [weak self] event in
-        guard let self, event.window === self.window else { return event }
+        guard let self, let window = self.window else { return event }
+        switch event.type {
+        case .keyDown, .flagsChanged:
+          guard window.isKeyWindow, event.window == nil || event.window === window else { return event }
+        default:
+          guard event.window === window, self.configuration?.navigationEnabled == true else { return event }
+        }
         return self.handle(event)
       }
     }
 
     func stopMonitoring() {
+      NotificationCenter.default.removeObserver(self, name: NSWindow.didResignKeyNotification, object: nil)
+      NotificationCenter.default.removeObserver(self, name: NSWindow.didBecomeKeyNotification, object: nil)
       if let monitor { NSEvent.removeMonitor(monitor) }
       monitor = nil
+    }
+
+    @objc private func keyWindowChanged(_ notification: Notification) {
+      configuration?.keyWindowChanged()
     }
 
     private func handle(_ event: NSEvent) -> NSEvent? {
@@ -105,6 +126,9 @@ struct PageNavigationReader: NSViewRepresentable {
       case .keyDown:
         // Menu shortcuts can consume a key before it reaches SwiftUI's focused view.
         configuration?.keyDown(event)
+        return event
+      case .flagsChanged:
+        configuration?.flagsChanged(event)
         return event
       default: return event
       }

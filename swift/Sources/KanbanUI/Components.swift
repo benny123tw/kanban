@@ -224,6 +224,37 @@ struct Keycap: View {
   }
 }
 
+extension EnvironmentValues {
+  @Entry var showsShortcutBadges = false
+}
+
+struct ShortcutBadge: View {
+  let shortcut: AppShortcut
+  let onPrimary: Bool
+  @Environment(\.showsShortcutBadges) private var visible
+  @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+  init(_ shortcut: AppShortcut, onPrimary: Bool = false) {
+    self.shortcut = shortcut
+    self.onPrimary = onPrimary
+  }
+
+  var body: some View {
+    Keycap(text: shortcut.display, onPrimary: onPrimary)
+      .fixedSize()
+      .opacity(visible ? 1 : 0)
+      .animation(reduceMotion ? nil : Theme.Motion.hover, value: visible)
+      .allowsHitTesting(false)
+      .accessibilityHidden(true)
+  }
+
+  func reservingSpace() -> some View {
+    Keycap(text: shortcut.display, onPrimary: onPrimary)
+      .hidden()
+      .overlay { self }
+  }
+}
+
 struct KanbanButtonStyle: ButtonStyle {
   enum Kind { case primary, secondary, ghost }
 
