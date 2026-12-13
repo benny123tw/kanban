@@ -1,6 +1,6 @@
 use std::fs;
 use std::path::Path;
-use std::process::{Command, Output};
+use std::process::{Command, Output, Stdio};
 
 use serde_json::Value;
 
@@ -50,6 +50,45 @@ fn install_with_no_selection_prints_status_and_usage_without_changes() {
     );
     assert_eq!(fs::read_dir(claude_dir).unwrap().count(), 1);
     assert!(!home.path().join(".codex").exists());
+}
+
+#[test]
+fn install_without_a_terminal_never_prompts() {
+    let home = tempfile::tempdir().unwrap();
+    let claude = home.path().join(".claude");
+    let codex = home.path().join(".codex");
+    fs::create_dir(&claude).unwrap();
+    fs::create_dir(&codex).unwrap();
+    let run = |args: &[&str], stdin: Stdio| {
+        let output = kan_command(home.path())
+            .args(args)
+            .stdin(stdin)
+            .output()
+            .unwrap();
+        assert!(output.status.success());
+        assert!(output.stderr.is_empty());
+        output
+    };
+    let piped_enter = || {
+        let file = home.path().join("enter");
+        fs::write(&file, "\n").unwrap();
+        Stdio::from(fs::File::open(file).unwrap())
+    };
+
+    for args in [["install"].as_slice(), ["install", "--dry-run"].as_slice()] {
+        for stdin in [Stdio::null(), piped_enter()] {
+            let stdout = String::from_utf8(run(args, stdin).stdout).unwrap();
+            assert!(stdout.contains("claude not_connected"));
+            assert!(stdout.contains("codex not_connected"));
+            assert!(stdout.contains("Usage: kan hooks install --agent"));
+            assert!(!stdout.contains("Toggle by number"));
+        }
+    }
+    let json = json_output(&run(&["install", "--json"], Stdio::null()));
+    assert!(json["usage"].as_str().unwrap().contains("--agent"));
+    assert_eq!(json["agents"][1]["state"], "not_connected");
+    assert_eq!(fs::read_dir(&claude).unwrap().count(), 0);
+    assert_eq!(fs::read_dir(&codex).unwrap().count(), 0);
 }
 
 #[test]

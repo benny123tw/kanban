@@ -156,6 +156,9 @@ pub(crate) enum HooksCommand {
     /// Show connection status for each agent
     Status,
     /// Install Kanban hooks for the selected agents
+    ///
+    /// Without --agent, kan asks which detected agents to install when stdin and stdout are a
+    /// terminal and --json is not set. Otherwise it prints status and usage and changes nothing.
     Install {
         /// Agent to configure, repeatable
         #[arg(long = "agent", value_name = "AGENT")]
@@ -183,6 +186,15 @@ impl From<HookAgent> for Agent {
         match agent {
             HookAgent::Claude => Self::Claude,
             HookAgent::Codex => Self::Codex,
+        }
+    }
+}
+
+impl From<Agent> for HookAgent {
+    fn from(agent: Agent) -> Self {
+        match agent {
+            Agent::Claude => Self::Claude,
+            Agent::Codex => Self::Codex,
         }
     }
 }

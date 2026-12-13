@@ -327,7 +327,7 @@ fn read_log<T: Default>(
 }
 
 fn agent_findings(health: &AgentHealth, events_known: bool, findings: &mut Vec<Finding>) {
-    let name = agent_name(health.agent);
+    let name = health.agent.display_name();
     let fix = format!("Run `kan hooks install --agent {}`.", health.agent.as_str());
     let needs_repair = || {
         let events = if health.events_to_add.is_empty() {
@@ -549,13 +549,6 @@ fn lines(count: u64) -> String {
         "1 line".into()
     } else {
         format!("{count} lines")
-    }
-}
-
-fn agent_name(agent: Agent) -> &'static str {
-    match agent {
-        Agent::Claude => "Claude Code",
-        Agent::Codex => "Codex",
     }
 }
 
