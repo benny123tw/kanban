@@ -33,9 +33,9 @@ private let note = HealthFinding(level: .info, code: "codex_trust_unknown", mess
 @Suite(.timeLimit(.minutes(1)))
 struct SettingsModelTests {
   @Test func appearanceDefaultsToSystemAndAppliesSavedSelectionsImmediately() throws {
-    let suite = "kanban-settings-tests.\(UUID().uuidString)"
-    let defaults = try #require(UserDefaults(suiteName: suite))
-    defer { defaults.removePersistentDomain(forName: suite) }
+    let temporary = try TemporaryDefaults()
+    defer { temporary.remove() }
+    let defaults = temporary.defaults
 
     let service = FakeSetupService()
     var applied: [AppAppearance] = []
@@ -50,7 +50,7 @@ struct SettingsModelTests {
       #expect(applied.last == appearance)
       #expect(defaults.string(forKey: SettingsModel.appearanceKey) == appearance.rawValue)
 
-      let reopenedDefaults = try #require(UserDefaults(suiteName: suite))
+      let reopenedDefaults = try temporary.reopened()
       let reopened = SettingsModel(service: service, dataDirectory: "/fixture/data", defaults: reopenedDefaults)
       #expect(reopened.appearance == appearance)
     }
