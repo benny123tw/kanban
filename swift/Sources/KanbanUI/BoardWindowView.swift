@@ -1,3 +1,4 @@
+import AppKit
 import SwiftUI
 
 public struct BoardWindowView: View {
@@ -11,6 +12,7 @@ public struct BoardWindowView: View {
   @State private var swipeCancellations = 0
   @State private var pageWidth: CGFloat = 0
   @State private var unassignedTitleOpen = false
+  @State private var gPrefix = BoardGPrefix()
 
   public init(model: BoardModel) { self.model = model }
 
@@ -20,7 +22,7 @@ public struct BoardWindowView: View {
         .frame(width: Theme.Metric.sidebarWidth)
       Hairline(axis: .vertical)
       VStack(spacing: 0) {
-        ToolbarView(model: model)
+        ToolbarView(model: model, showsKeyHints: pageKeysEnabled)
         Hairline()
         content
           .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -40,30 +42,28 @@ public struct BoardWindowView: View {
     .onChange(of: model.openTaskID) { reclaimKeys() }
     .onChange(of: model.navigation) { dropSwipe() }
     // Covering the pages stops the reader's running swipe without a `.finished` report.
-    .onChange(of: pagesCovered) { if pagesCovered { dropSwipe() } }
-    .onChange(of: model.newTaskRequested) {
-      if model.newTaskRequested {
-        model.paletteOpen = false
-      } else {
-        reclaimKeys()
-      }
+    .onChange(of: model.pagesCovered) {
+      if model.pagesCovered { dropSwipe() } else { reclaimKeys() }
     }
-    .onChange(of: model.paletteOpen) {
-      if !model.paletteOpen { reclaimKeys() }
+    .onChange(of: model.newTaskRequested) {
+      if model.newTaskRequested { model.paletteOpen = false }
     }
     // A shortcut that changes the page while the palette is open, such as ⌘2 or ⌘[, also closes it.
     .onChange(of: model.navigation) { model.paletteOpen = false }
-    .onDisappear { model.paletteOpen = false }
+    .onDisappear {
+      model.paletteOpen = false
+      model.shortcutsOpen = false
+    }
     // The root lets go while an edit is open, so the editor's field can take the keyboard.
     .onChange(of: model.draft == nil) { reclaimKeys() }
     .onPreferenceChange(UnassignedTitleEditing.self) { unassignedTitleOpen = $0 }
-    // A refresh can close the Unassigned field while the palette or an edit holds the keyboard.
     .onChange(of: unassignedTitleOpen) {
-      if !unassignedTitleOpen, model.draft == nil, !model.paletteOpen { keysFocused = true }
+      if !unassignedTitleOpen, model.draft == nil { reclaimKeys() }
     }
+    .onChange(of: boardKeysEnabled) { if !boardKeysEnabled { gPrefix.reset() } }
     // Key repeat is left out: a held Esc would cancel the edit and then close the detail.
-    .onKeyPress(.escape, phases: .down) { _ in
-      guard detailOpen, !keysTaken else { return .ignored }
+    .onKeyPress(.escape, phases: .down) { press in
+      guard detailOpen, !keysTaken, !press.hasShortcutModifiers else { return .ignored }
       // An open edit takes Esc even when its field has lost focus, so the draft is not dropped
       // together with the detail.
       if model.draft != nil {
@@ -73,46 +73,73 @@ public struct BoardWindowView: View {
       }
       return .handled
     }
-    .onKeyPress(characters: ["j", "k"]) { press in
-      guard detailOpen, !keysTaken, model.draft == nil else { return .ignored }
-      Task { await model.openNeighbor(press.characters == "j" ? 1 : -1) }
-      return .handled
-    }
-    // Key presses in a descendant field reach these handlers too, so the board keys also need the
-    // root itself to hold the keyboard.
-    .onKeyPress { press in
-      guard model.page == .board, keysFocused, !keysTaken, model.draft == nil,
-        press.modifiers.isDisjoint(with: [.command, .control, .option])
-      else { return .ignored }
-      if let move = CursorMove(press) {
-        model.moveCursor(move)
-        return .handled
-      }
-      guard press.key == .return, press.phase == .down else { return .ignored }
-      Task { await model.openCursor() }
-      return .handled
-    }
-    // Outside the root's key handlers, so the palette's field keeps Esc, J, and K to itself.
+    .onKeyPress(action: handlePageKey)
+    .accessibilityHidden(model.shortcutsOpen)
+    // Outside the root's key handlers, so each overlay owns its Escape press.
     .overlay { paletteLayer }
+    .overlay { shortcutsLayer }
     .sheet(isPresented: $model.newTaskRequested) {
       NewTaskSheet(model: model)
     }
   }
 
-  /// The sheet is its own window and the palette floats over the pages, but the board window still
-  /// sees swipes and mouse buttons under them. The Go menu is disabled the same way for the sheet.
-  private var pagesCovered: Bool { model.newTaskRequested || model.paletteOpen }
-
   private var detailOpen: Bool { model.section == .board && model.openTaskID != nil }
 
   private var keysTaken: Bool {
-    swipe != nil || model.paletteOpen || model.newTaskRequested || unassignedTitleOpen
+    swipe != nil || model.pagesCovered || unassignedTitleOpen
+  }
+
+  // Key presses in descendant fields also reach the root's handlers.
+  private var pageKeysEnabled: Bool {
+    keysFocused && !keysTaken && model.draft == nil && model.section == .board && model.phase == .ready
+  }
+
+  private var boardKeysEnabled: Bool { pageKeysEnabled && !detailOpen }
+
+  private func handlePageKey(_ press: KeyPress) -> KeyPress.Result {
+    guard pageKeysEnabled, !press.hasShortcutModifiers else { return .ignored }
+    if press.phase == .down {
+      switch press.characters {
+      case "/":
+        model.paletteOpen = true
+        return .handled
+      case "?":
+        model.shortcutsOpen = true
+        return .handled
+      default: break
+      }
+    }
+    if detailOpen {
+      switch press.characters {
+      case "j", "k":
+        Task { await model.openNeighbor(press.characters == "j" ? 1 : -1) }
+        return .handled
+      default: return .ignored
+      }
+    }
+    if press.characters == "g", !press.modifiers.contains(.shift) {
+      if press.phase == .down, gPrefix.press(at: .now) { model.moveCursor(.first) }
+      return .handled
+    }
+    if let move = CursorMove(press) {
+      model.moveCursor(move)
+      return .handled
+    }
+    guard press.phase == .down, press.key == .return || press.characters == "o" else { return .ignored }
+    Task { await model.openCursor() }
+    return .handled
+  }
+
+  private func clearGPrefix(on event: NSEvent) {
+    if event.characters != "g" || !event.modifierFlags.isDisjoint(with: [.command, .control, .option, .shift]) {
+      gPrefix.reset()
+    }
   }
 
   /// Any write to `keysFocused`, `false` included, takes the keyboard from the field that holds
   /// it, so nothing is written while the Unassigned title field is open.
   private func reclaimKeys() {
-    guard !unassignedTitleOpen else { return }
+    guard !unassignedTitleOpen, !model.pagesCovered else { return }
     keysFocused = model.draft == nil
   }
 
@@ -131,6 +158,24 @@ public struct BoardWindowView: View {
     }
     .ignoresSafeArea()
     .animation(Theme.Motion.hover, value: model.paletteOpen)
+  }
+
+  private var shortcutsLayer: some View {
+    ZStack(alignment: .top) {
+      if model.shortcutsOpen {
+        Color.clear
+          .contentShape(Rectangle())
+          .onTapGesture { model.shortcutsOpen = false }
+          .accessibilityHidden(true)
+        KeyboardShortcutsView { model.shortcutsOpen = false }
+          .padding(.top, Theme.Metric.paletteTopInset)
+          .transition(.opacity)
+          .zIndex(1)
+      }
+    }
+    .ignoresSafeArea()
+    .allowsHitTesting(model.shortcutsOpen)
+    .animation(Theme.Motion.hover, value: model.shortcutsOpen)
   }
 
   @ViewBuilder private var content: some View {
@@ -194,10 +239,10 @@ public struct BoardWindowView: View {
     }
     .background(
       PageNavigationReader(
-        swipesEnabled: pendingTurn == nil && !pagesCovered
+        swipesEnabled: pendingTurn == nil && !model.pagesCovered
           && (model.page != .board || !BoardContentView.columnsOverflow(in: pageWidth)),
-        canGoBack: model.canGoBack && !pagesCovered, canGoForward: model.canGoForward && !pagesCovered,
-        cancellation: swipeCancellations, update: swiped))
+        canGoBack: model.canGoBack && !model.pagesCovered, canGoForward: model.canGoForward && !model.pagesCovered,
+        cancellation: swipeCancellations, update: swiped, keyDown: clearGPrefix))
   }
 
   private func pageLayer(
@@ -290,8 +335,26 @@ extension CursorMove {
     case (.upArrow, _), (_, "k"): self = .up
     case (.leftArrow, _), (_, "h"): self = .left
     case (.rightArrow, _), (_, "l"): self = .right
+    case (_, "G") where press.modifiers.contains(.shift): self = .last
     default: return nil
     }
+  }
+}
+
+struct BoardGPrefix {
+  private var deadline: ContinuousClock.Instant?
+
+  mutating func press(at time: ContinuousClock.Instant) -> Bool {
+    if let deadline, time < deadline {
+      reset()
+      return true
+    }
+    deadline = time + .seconds(1)
+    return false
+  }
+
+  mutating func reset() {
+    deadline = nil
   }
 }
 
@@ -588,14 +651,26 @@ private struct Breadcrumb: View {
   }
 }
 
-private struct DetailKeyHints: View {
+private struct PageKeyHints: View {
+  let detail: Bool
+
   var body: some View {
     HStack(spacing: 6) {
-      Keycap(text: "esc")
-      Text("board")
-      Keycap(text: "J").padding(.leading, 8)
-      Keycap(text: "K")
-      Text("next task")
+      if detail {
+        Keycap(text: "esc")
+        Text("board")
+        Keycap(text: "J").padding(.leading, 8)
+        Keycap(text: "K")
+        Text("next task")
+      } else {
+        Keycap(text: "j")
+        Keycap(text: "k")
+        Text("move")
+        Keycap(text: "↩").padding(.leading, 8)
+        Text("open")
+      }
+      Keycap(text: "?").padding(.leading, 8)
+      Text("keys")
     }
     .font(Theme.Font.meta)
     .foregroundStyle(Theme.inkTertiary)
@@ -647,25 +722,28 @@ private struct HistoryButtons: View {
 
 private struct ToolbarView: View {
   @Bindable var model: BoardModel
+  let showsKeyHints: Bool
   @State private var archiveConfirmation: ArchiveDoneConfirmation?
 
   var body: some View {
     HStack(spacing: 10) {
       HistoryButtons(model: model)
-      if let taskID = model.openTaskID, model.section == .board {
+      let taskID = model.section == .board ? model.openTaskID : nil
+      if let taskID {
         Breadcrumb(taskID: taskID) { model.closeDetail() }
-        Spacer()
-        DetailKeyHints()
-          .padding(.trailing, 6)
       } else {
         Text(model.section.title).font(Theme.Font.heading)
         Text(subtitle).font(Theme.Font.meta).foregroundStyle(Theme.inkTertiary)
-        Spacer()
-        if model.section == .done {
-          Button("Archive All Done…") { archiveConfirmation = model.archiveDoneConfirmation }
-            .buttonStyle(KanbanButtonStyle(kind: .secondary))
-            .disabled(model.archiveDoneConfirmation == nil)
-        }
+      }
+      Spacer()
+      if showsKeyHints {
+        PageKeyHints(detail: taskID != nil)
+          .padding(.trailing, 6)
+      }
+      if model.section == .done {
+        Button("Archive All Done…") { archiveConfirmation = model.archiveDoneConfirmation }
+          .buttonStyle(KanbanButtonStyle(kind: .secondary))
+          .disabled(model.archiveDoneConfirmation == nil)
       }
       Button {
         Task { await model.refresh() }

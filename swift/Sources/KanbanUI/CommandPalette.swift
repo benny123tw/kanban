@@ -3,7 +3,7 @@ import Foundation
 public enum PaletteAction: Hashable, Sendable {
   case openTask(String)
   case showSection(BoardSection)
-  case newTask, refresh, goBack, goForward
+  case newTask, refresh, keyboardShortcuts, goBack, goForward
   case markDone(String), reopen(String)
   case archive(String), unarchive(String)
 }
@@ -103,6 +103,7 @@ extension BoardModel {
     }
     entries.append(.command("newTask", "New Task", shortcut: "⌘N", .newTask))
     entries.append(.command("refresh", "Refresh", shortcut: "⌘R", .refresh))
+    entries.append(.command("keyboardShortcuts", "Keyboard Shortcuts", .keyboardShortcuts))
     if canGoBack { entries.append(.command("goBack", "Back", shortcut: "⌘[", .goBack)) }
     if canGoForward { entries.append(.command("goForward", "Forward", shortcut: "⌘]", .goForward)) }
     entries += BoardSection.allCases.filter { $0 != section }.map(PaletteEntry.section)
@@ -119,6 +120,7 @@ extension BoardModel {
     case .showSection(let section): self.section = section
     case .newTask: newTaskRequested = true
     case .refresh: await refresh()
+    case .keyboardShortcuts: shortcutsOpen = true
     case .goBack: await goBack()?.value
     case .goForward: await goForward()?.value
     case .markDone(let taskID): await markDone(on: taskID)

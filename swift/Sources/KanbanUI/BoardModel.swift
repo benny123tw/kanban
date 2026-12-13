@@ -77,8 +77,14 @@ public final class BoardModel {
   private var shownSection: BoardSection = .board
   public var selectedTaskID: String?
   public var unassignedExpanded = false
-  public var newTaskRequested = false
-  public var paletteOpen = false
+  public var newTaskRequested = false {
+    didSet { if newTaskRequested { shortcutsOpen = false } }
+  }
+  public var paletteOpen = false {
+    didSet { if paletteOpen { shortcutsOpen = false } }
+  }
+  var shortcutsOpen = false
+  var pagesCovered: Bool { newTaskRequested || paletteOpen || shortcutsOpen }
   public var unassignedNotice: String?
   var showsArchivedTasks = false
   private var isArchivingDone = false
@@ -844,7 +850,8 @@ public final class BoardModel {
   }
 
   func openCursor() async {
-    guard let selectedTaskID, shownBoard?.drawsCard(selectedTaskID) == true else { return }
+    guard page == .board, !pagesCovered, let selectedTaskID, shownBoard?.drawsCard(selectedTaskID) == true
+    else { return }
     await open(selectedTaskID)
   }
 
@@ -934,6 +941,7 @@ public final class BoardModel {
 
   private func advanceNavigation(turn: PageDirection?, from left: HistoryEntry) {
     navigation += 1
+    shortcutsOpen = false
     if presentsPages, let turn {
       pageTurn = PageTurn(id: navigation, direction: turn, from: left, replacing: pageTurn)
     } else {
@@ -988,9 +996,8 @@ public final class BoardModel {
       guard navigation == pressedOn else { return }
       if !live { break }
     }
-    // An edit opened while this press waited must not be dropped by the move, and a palette opened
-    // meanwhile must not be closed by it.
-    guard draft == nil, !paletteOpen, detailMatchesBoard, let openTaskID, let projection,
+    // An edit or overlay can open while this press waits for a read.
+    guard draft == nil, !pagesCovered, detailMatchesBoard, let openTaskID, let projection,
       let column = column(of: openTaskID)
     else { return }
     let cards = projection.navigableCards(in: column)

@@ -34,6 +34,7 @@ struct PageNavigationReader: NSViewRepresentable {
   /// Changing it stops a running swipe, so it cannot commit after the page changed under it.
   let cancellation: Int
   let update: (PageNavigationUpdate) -> Void
+  let keyDown: (NSEvent) -> Void
 
   func makeNSView(context: Context) -> ReaderView {
     let view = ReaderView()
@@ -84,7 +85,8 @@ struct PageNavigationReader: NSViewRepresentable {
       super.viewDidMoveToWindow()
       stopMonitoring()
       guard window != nil else { return }
-      monitor = NSEvent.addLocalMonitorForEvents(matching: [.scrollWheel, .swipe, .otherMouseDown]) { [weak self] event in
+      let events: NSEvent.EventTypeMask = [.scrollWheel, .swipe, .otherMouseDown, .keyDown]
+      monitor = NSEvent.addLocalMonitorForEvents(matching: events) { [weak self] event in
         guard let self, event.window === self.window else { return event }
         return self.handle(event)
       }
@@ -100,6 +102,10 @@ struct PageNavigationReader: NSViewRepresentable {
       case .swipe: return handleSwipe(event)
       case .scrollWheel: return handleScroll(event)
       case .otherMouseDown: return handleMouseButton(event)
+      case .keyDown:
+        // Menu shortcuts can consume a key before it reaches SwiftUI's focused view.
+        configuration?.keyDown(event)
+        return event
       default: return event
       }
     }

@@ -93,27 +93,27 @@ private let mixedBoard = [
   #expect(
     model.paletteEntries.map(\.id)
       == [
-        "command:newTask", "command:refresh", "section:needsYou", "section:working", "section:waiting",
-        "section:done",
+        "command:newTask", "command:refresh", "command:keyboardShortcuts", "section:needsYou", "section:working",
+        "section:waiting", "section:done",
       ] + tasks)
   #expect(
-    model.paletteEntries.map(\.shortcut) == ["⌘N", "⌘R", "⌘2", "⌘3", "⌘4", "⌘5", nil, nil, nil, nil])
+    model.paletteEntries.map(\.shortcut) == ["⌘N", "⌘R", nil, "⌘2", "⌘3", "⌘4", "⌘5", nil, nil, nil, nil])
   #expect(model.paletteEntries.suffix(4).map(\.status) == [.needsYou, .working, .waiting, .done])
 
   model.section = .needsYou
   #expect(
     model.paletteEntries.map(\.id)
       == [
-        "command:newTask", "command:refresh", "command:goBack", "section:board", "section:working",
-        "section:waiting", "section:done",
+        "command:newTask", "command:refresh", "command:keyboardShortcuts", "command:goBack", "section:board",
+        "section:working", "section:waiting", "section:done",
       ] + tasks)
 
   model.goBack()
   #expect(
     model.paletteEntries.map(\.id)
       == [
-        "command:newTask", "command:refresh", "command:goForward", "section:needsYou", "section:working",
-        "section:waiting", "section:done",
+        "command:newTask", "command:refresh", "command:keyboardShortcuts", "command:goForward", "section:needsYou",
+        "section:working", "section:waiting", "section:done",
       ] + tasks)
 }
 
@@ -179,6 +179,59 @@ private let mixedBoard = [
 
   await model.goBack()?.value
   #expect(model.page == .done)
+}
+
+@MainActor
+@Test func theKeyboardShortcutsCommandReplacesThePaletteWithoutLeavingTheDetail() async throws {
+  let (model, directory) = try await makeModel(mixedBoard)
+  defer { try? FileManager.default.removeItem(at: directory) }
+  await model.open("KAN-2")
+  model.paletteOpen = true
+
+  let entry = try #require(model.paletteEntries.first { $0.title == "Keyboard Shortcuts" })
+  await model.perform(entry.action)
+
+  #expect(!model.paletteOpen)
+  #expect(model.shortcutsOpen)
+  #expect(model.pagesCovered)
+  #expect(model.page == .task("KAN-2"))
+  #expect(model.backHistory.map(\.page) == [.board])
+}
+
+@MainActor
+@Test func changingPagesClosesKeyboardShortcuts() async throws {
+  let (model, directory) = try await makeModel(mixedBoard)
+  defer { try? FileManager.default.removeItem(at: directory) }
+
+  model.shortcutsOpen = true
+  model.section = .working
+  #expect(model.page == .working)
+  #expect(!model.shortcutsOpen)
+
+  model.shortcutsOpen = true
+  model.goBack()
+  #expect(model.page == .board)
+  #expect(!model.shortcutsOpen)
+
+  model.shortcutsOpen = true
+  model.goForward()
+  #expect(model.page == .working)
+  #expect(!model.shortcutsOpen)
+}
+
+@MainActor
+@Test func openingThePaletteOrNewTaskSheetClosesKeyboardShortcuts() async throws {
+  let (model, directory) = try await makeModel(mixedBoard)
+  defer { try? FileManager.default.removeItem(at: directory) }
+
+  model.shortcutsOpen = true
+  model.paletteOpen = true
+  #expect(!model.shortcutsOpen)
+  model.paletteOpen = false
+
+  model.shortcutsOpen = true
+  model.newTaskRequested = true
+  #expect(!model.shortcutsOpen)
 }
 
 @MainActor
