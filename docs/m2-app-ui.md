@@ -680,7 +680,8 @@ keyBindings = {
 - Binding an action back to its default removes its entry. With no entries left, the key is removed.
 - Entries that this version doesn't edit, such as unknown IDs, are written back unchanged.
 - A value that can't be read, or a newer version, reads as the defaults. The next change writes a version 1 value.
-- An override that breaks a rule, or that shares a chord with another action, falls back to its default with no message. All conflicting overrides fall back together and the check repeats, so the result doesn't depend on the order of the stored entries.
+- An override that breaks a rule falls back to its default with no message. So do overrides that share a chord with each other, all together, so the result doesn't depend on the order of the stored entries.
+- A stored override keeps its chord over a default, and that default resolves to unbound. A new default must never take a chord the user already bound. For example, a user who bound ⌃⌥⌘K to New Task before Show board had it as its default keeps that binding, and Show board starts out unbound. The row shows **Reset**, which refuses with “⌃⌥⌘K is used by New Task.” and offers **Replace**. The unbound default isn't written on its own. The next change stores it as `none` with the rest of the map, which keeps the user's override and matches what Settings shows. A default restored by a fallback yields the same way.
 
 **Settings.** The section groups the actions under six headings, each in table order:
 
@@ -718,7 +719,7 @@ An editable row shows its binding in a recorder field, a **Clear** button, and a
 - **Show board** (`global.showBoard`, ⌃⌥⌘K) brings Kanban forward and opens or raises the board window. It calls `BoardPresenter.present()`, the same path as the popover's **Open Board**, including the switch from `.accessory`.
 - **Open command palette** (`global.commandPalette`, no default) does the same, then opens the palette over the board. When **Go › Command Palette…** is disabled (§4.7), it only brings the board forward. A second press leaves an open palette open, unlike ⌘K, which toggles it.
 
-The defaults were decided on 2026-12-14. ⌃⌥⌘K is the palette's ⌘K with Control and Option added. Clearing it stores `none` in `keyBindings`, as for any other action.
+The defaults were decided on 2026-12-14. ⌃⌥⌘K is the palette's ⌘K with Control and Option added. Clearing it stores `none` in `keyBindings`, as for any other action. A user who already stored ⌃⌥⌘K for another action keeps it, and Show board starts out unbound (see Storage above).
 
 **Registration.** Kanban registers each bound global action with Carbon's `RegisterEventHotKey` and handles `kEventHotKeyPressed` on the event dispatcher target. Carbon hotkeys need no Accessibility or Input Monitoring permission and no new dependency. A `CGEventTap` would need one of those permissions, and an `NSEvent` global monitor can't stop the key from reaching the frontmost app. The registration follows the keymap live. A changed binding unregisters the old chord and registers the new one, and a cleared binding unregisters it. Each update releases every changed or cleared chord before it registers any, so a chord that moves from one global action to the other, as **Reset All** can do, is free when it registers again. Kanban doesn't unregister on quit, because macOS releases a process's hotkeys when it exits.
 

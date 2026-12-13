@@ -113,17 +113,42 @@ private final class FakeRegistrar: HotKeyRegistrar {
     #expect(keymap.binding(for: .globalCommandPalette) == nil)
   }
 
-  @Test func storedGlobalOverridesThatBreakARuleOrConflictFallBack() throws {
-    func load(_ entry: Any) throws -> String? {
+  @Test func storedGlobalOverridesThatBreakARuleFallBack() throws {
+    func load(_ entry: Any) throws -> [String?] {
       let temporary = try TemporaryKeymap(
         stored: ["version": 1, "bindings": ["global.showBoard": entry]] as [String: Any])
       defer { temporary.remove() }
-      return temporary.keymap.display(.globalShowBoard)
+      return [KeyAction.globalShowBoard, .commandPalette].map(temporary.keymap.display)
     }
-    #expect(try load(["key": "k", "modifiers": ["shift"]]) == "⌃⌥⌘K")
-    #expect(try load(["key": "k", "modifiers": ["command"]]) == "⌃⌥⌘K")
-    #expect(try load(["key": "n", "modifiers": ["control"]]) == "⌃⌥⌘K")
-    #expect(try load(["key": "b", "modifiers": ["option"]]) == "⌥B")
+    #expect(try load(["key": "k", "modifiers": ["shift"]]) == ["⌃⌥⌘K", "⌘K"])
+    #expect(try load(["key": "n", "modifiers": ["control"]]) == ["⌃⌥⌘K", "⌘K"])
+    #expect(try load(["key": "b", "modifiers": ["option"]]) == ["⌥B", "⌘K"])
+    #expect(try load(["key": "k", "modifiers": ["command"]]) == ["⌘K", nil])
+  }
+
+  /// A user who bound ⌃⌥⌘K before Show board had it as its default keeps the binding.
+  @Test func aNewDefaultNeverTakesAChordTheUserBound() throws {
+    let newTaskOverride: [String: Any] = ["key": "k", "modifiers": ["control", "option", "command"]]
+    let temporary = try TemporaryKeymap(
+      stored: ["version": 1, "bindings": ["app.newTask": newTaskOverride]] as [String: Any])
+    defer { temporary.remove() }
+    let keymap = temporary.keymap
+    #expect(keymap.chord(for: .newTask) == showBoardDefault)
+    #expect(keymap.binding(for: .globalShowBoard) == nil)
+    #expect(keymap.refusal(for: showBoardDefault, binding: .globalShowBoard) == .usedBy(.newTask))
+
+    let registrar = FakeRegistrar()
+    GlobalHotKeys(registrar: registrar).update(from: keymap)
+    #expect(registrar.registered.isEmpty)
+
+    keymap.clear(.refresh)
+    #expect(
+      temporary.stored
+        == [
+          "version": 1,
+          "bindings": ["app.newTask": newTaskOverride, "app.refresh": "none", "global.showBoard": "none"],
+        ])
+    #expect(temporary.reopened().chord(for: .newTask) == showBoardDefault)
   }
 
   @Test func theRowWithoutADefaultResetsByClearing() throws {

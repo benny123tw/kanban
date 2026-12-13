@@ -390,22 +390,25 @@ public final class Keymap {
     }
   }
 
-  /// Stored overrides that break a rule, or that share a chord with another action, fall back to
-  /// their defaults. Every conflicting override falls back together, so the result doesn't
-  /// depend on the order the entries were read in.
+  /// Stored overrides that break a rule fall back to their defaults. So do stored overrides that
+  /// share a chord, all together, so the result doesn't depend on the order the entries were read
+  /// in. A stored override keeps its chord over a default, which then resolves to unbound: a default
+  /// that a later version adds must not take a chord the user already bound.
   static func resolve(_ overrides: [KeyAction: KeyChord?]) -> [KeyAction: KeyBinding] {
     var accepted = overrides.filter { action, chord in
       !action.isFixed && chord.map { ruleRefusal($0, for: action) == nil } ?? true
     }
-    while true {
-      var bindings = defaultBindings
-      for (action, chord) in accepted { bindings[action] = chord.map(KeyBinding.chord) }
-      let conflicting = accepted.keys.filter { action in
-        bindings[action].map { !owners(of: $0.trigger, besides: action, in: bindings).isEmpty } ?? false
-      }
-      if conflicting.isEmpty { return bindings }
-      for action in conflicting { accepted.removeValue(forKey: action) }
+    let stored = accepted.compactMapValues { $0.map(KeyBinding.chord) }
+    for (action, binding) in stored where !owners(of: binding.trigger, besides: action, in: stored).isEmpty {
+      accepted.removeValue(forKey: action)
     }
+    var bindings = accepted.compactMapValues { $0.map(KeyBinding.chord) }
+    let overridden = bindings
+    for (action, binding) in defaultBindings
+    where !accepted.keys.contains(action) && owners(of: binding.trigger, besides: action, in: overridden).isEmpty {
+      bindings[action] = binding
+    }
+    return bindings
   }
 }
 

@@ -243,7 +243,7 @@ private let shiftCommandT = KeyChord("t", [.shift, .command])
     #expect(newer.stored == ["version": 1, "bindings": ["app.refresh": "none"]])
   }
 
-  @Test func conflictingOrRuleBreakingOverridesFallBackToTheirDefaults() throws {
+  @Test func storedOverridesFallBackForARuleOrAnotherOverrideAndKeepTheirChordsOverDefaults() throws {
     let defaults = ["⌘N", "⌘R", "⌘K", "⌘[", "⌘,"]
     func load(_ bindings: [String: Any]) throws -> [String?] {
       let keymap = try TemporaryKeymap(stored: ["version": 1, "bindings": bindings] as [String: Any])
@@ -255,10 +255,10 @@ private let shiftCommandT = KeyChord("t", [.shift, .command])
     }
 
     let shiftT = entry("t", ["shift", "command"])
-    #expect(try load(["app.newTask": entry("r")]) == defaults)
+    #expect(try load(["app.newTask": entry("r")]) == ["⌘R", nil, "⌘K", "⌘[", "⌘,"])
     #expect(try load(["app.newTask": shiftT, "app.refresh": shiftT]) == defaults)
     #expect(try load(["app.newTask": entry("r"), "app.refresh": entry("n")]) == ["⌘R", "⌘N", "⌘K", "⌘[", "⌘,"])
-    #expect(try load(["app.refresh": entry("c"), "app.newTask": entry("r")]) == defaults)
+    #expect(try load(["app.refresh": entry("c"), "app.newTask": entry("r")]) == ["⌘R", nil, "⌘K", "⌘[", "⌘,"])
     #expect(try load(["app.commandPalette": "none", "app.back": entry("k")]) == ["⌘N", "⌘R", nil, "⌘K", "⌘,"])
     #expect(try load(["app.newTask": entry("t", [])]) == defaults)
     #expect(try load(["app.settings": entry("p")]) == defaults)
