@@ -40,14 +40,25 @@ public final class GlobalHotKeys {
 
   /// Also tries again each chord that macOS refused before.
   public func update(from keymap: Keymap) {
-    for action in KeyAction.allCases where action.scopes.contains(.global) {
-      let chord = keymap.chord(for: action)
-      if let chord, registered[action] == chord { continue }
-      if registered.removeValue(forKey: action) != nil { registrar.unregister(action) }
-      let failure = chord.flatMap { registrar.register($0, for: action) }
-      if failure == nil { registered[action] = chord }
-      failures[action] = failure
+    let wanted = Dictionary(
+      uniqueKeysWithValues: KeyAction.allCases.compactMap { action in
+        action.scopes.contains(.global) ? keymap.chord(for: action).map { (action, $0) } : nil
+      })
+    // Every release comes first, so a chord that moves to another action is free when it registers again.
+    for (action, chord) in registered where wanted[action] != chord {
+      registrar.unregister(action)
+      registered[action] = nil
     }
+    var failures: [KeyAction: HotKeyFailure] = [:]
+    for action in KeyAction.allCases {
+      guard let chord = wanted[action], registered[action] == nil else { continue }
+      if let failure = registrar.register(chord, for: action) {
+        failures[action] = failure
+      } else {
+        registered[action] = chord
+      }
+    }
+    self.failures = failures
   }
 
   /// A hot key is registered by key code, and the key that types a character depends on the

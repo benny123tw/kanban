@@ -7,7 +7,8 @@ import Testing
 private let controlOptionCommand: KeyModifiers = [.control, .option, .command]
 private let showBoardDefault = KeyChord("k", controlOptionCommand)
 
-/// Stands in for macOS: holds the registered chords and refuses the ones a test names.
+/// Stands in for macOS: holds the registered chords, refuses the ones a test names, and refuses a
+/// chord that another action holds, as an exclusive registration does.
 @MainActor
 private final class FakeRegistrar: HotKeyRegistrar {
   var refusals: [KeyChord: HotKeyFailure] = [:]
@@ -17,6 +18,7 @@ private final class FakeRegistrar: HotKeyRegistrar {
   func register(_ chord: KeyChord, for action: KeyAction) -> HotKeyFailure? {
     calls += 1
     if let failure = refusals[chord] { return failure }
+    if registered.values.contains(chord) { return .usedByAnotherApp }
     registered[action] = chord
     return nil
   }
@@ -199,6 +201,23 @@ private final class FakeRegistrar: HotKeyRegistrar {
     keymap.clear(.globalCommandPalette)
     hotKeys.update(from: keymap)
     #expect(registrar.registered.isEmpty)
+  }
+
+  /// Reset All moves ⌃⌥⌘K from Open command palette back to Show board, which comes first in the table.
+  @Test func aChordThatMovesBetweenActionsRegistersForItsNewAction() throws {
+    let temporary = try TemporaryKeymap()
+    defer { temporary.remove() }
+    let keymap = temporary.keymap
+    let registrar = FakeRegistrar()
+    let hotKeys = GlobalHotKeys(registrar: registrar)
+    #expect(keymap.bind(showBoardDefault, to: .globalCommandPalette, replacing: true) == nil)
+    hotKeys.update(from: keymap)
+    #expect(registrar.registered == [.globalCommandPalette: showBoardDefault])
+
+    keymap.resetAll()
+    hotKeys.update(from: keymap)
+    #expect(registrar.registered == [.globalShowBoard: showBoardDefault])
+    #expect(hotKeys.failures.isEmpty)
   }
 
   @Test func aRefusedChordStaysSavedAndShowsWhyUntilItRegisters() throws {
