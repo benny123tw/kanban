@@ -315,7 +315,8 @@ private final class FakeRegistrar: HotKeyRegistrar {
   }
 
   /// Registers a chord that nothing else on a Mac is likely to hold.
-  @Test func carbonRegistersUnregistersAndDeliversAPress() throws {
+  @Test(.enabled("needs a session that can register ⌃⌥⇧⌘J") { await MainActor.run { canRegisterHotKeys() } })
+  func carbonRegistersUnregistersAndDeliversAPress() throws {
     final class Presses { var actions: [KeyAction] = [] }
     let presses = Presses()
     let registrar = CarbonHotKeyRegistrar { presses.actions.append($0) }
@@ -344,4 +345,17 @@ private final class FakeRegistrar: HotKeyRegistrar {
 
     registrar.unregister(.globalCommandPalette)
   }
+}
+
+/// A sandboxed session can refuse every hot key, with `eventInternalErr` for example. The probe
+/// calls Carbon directly, so a fault in the registrar under test still fails the test. A chord that
+/// another app holds also skips it, because the test needs that chord free.
+@MainActor
+private func canRegisterHotKeys() -> Bool {
+  var hotKey: EventHotKeyRef?
+  let status = RegisterEventHotKey(
+    UInt32(kVK_ANSI_J), UInt32(controlKey | optionKey | shiftKey | cmdKey), EventHotKeyID(signature: 0, id: 0),
+    GetEventDispatcherTarget(), OptionBits(kEventHotKeyExclusive), &hotKey)
+  if let hotKey { UnregisterEventHotKey(hotKey) }
+  return status == noErr
 }

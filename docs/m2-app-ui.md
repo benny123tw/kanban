@@ -757,7 +757,7 @@ Nothing polls. If the other app releases the chord while Kanban stays in the bac
 
 **Shortcuts sheet.** The sheet lists the app's window commands, so it also lists the bound global actions, under Anywhere on your Mac (§4.9). It shows the effective binding even when macOS refused it. Settings shows the reason.
 
-**Tests.** `GlobalHotKeys` keeps the registration state and talks to macOS through `HotKeyRegistrar`, so Swift tests drive refusals and retries with a fake. One test uses the Carbon registrar. It registers ⌃⌥⇧⌘J, checks that a second exclusive registration fails, and sends itself a `kEventHotKeyPressed` event. No test presses a real key, because posting key events needs Accessibility permission.
+**Tests.** `GlobalHotKeys` keeps the registration state and talks to macOS through `HotKeyRegistrar`, so Swift tests drive refusals and retries with a fake. One test uses the Carbon registrar. It registers ⌃⌥⇧⌘J, checks that a second exclusive registration fails, and sends itself a `kEventHotKeyPressed` event. It runs only where a probe registration of that chord succeeds, and it shows as skipped elsewhere. A sandboxed session refused every hotkey with `eventInternalErr` (-9868), and another app may hold the chord. The probe calls Carbon directly, so a fault in the registrar still fails the test. CI's `mac` job runs it through `make -C swift test` on the macOS runner, and the log says whether it ran or was skipped. No test presses a real key, because posting key events needs Accessibility permission.
 
 ## 12. Deferred to M3
 
