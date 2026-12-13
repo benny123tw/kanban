@@ -34,10 +34,10 @@ public enum ScrollKey: Hashable, Sendable {
 enum HalfPage {
   case down, up
 
-  /// Control alone. With Shift, Option, or Command too, the chord is left to the system and other
-  /// shortcuts.
+  /// Control alone, with Caps Lock on or off. With Shift, Option, Command, or Fn too, the chord is left
+  /// to the system and other shortcuts.
   init?(key: KeyEquivalent, modifiers: EventModifiers) {
-    guard modifiers.intersection([.shift, .control, .option, .command]) == .control else { return nil }
+    guard modifiers.subtracting(.capsLock) == .control else { return nil }
     // Caps Lock can report the key in upper case.
     switch key.character.lowercased() {
     case "d": self = .down
@@ -46,11 +46,35 @@ enum HalfPage {
     }
   }
 
-  /// `count` half pages from `current`, down when positive and up when negative, kept within the
-  /// content. Nil when the view is already at the end it moves toward, as when all the content fits.
-  static func offset(from current: CGFloat, by count: Int, visible: CGFloat, content: CGFloat) -> CGFloat? {
-    let target = min(max(current + CGFloat(count) * visible / 2, 0), max(content - visible, 0))
+  /// Where `presses` take the view from `current`, in order. Each moves half the visible height and
+  /// stops at the top or bottom of the content on its own. Nil when they end where the view is.
+  static func offset(
+    from current: CGFloat, after presses: some Sequence<HalfPage>, visible: CGFloat, content: CGFloat
+  ) -> CGFloat? {
+    let bottom = max(content - visible, 0)
+    let target = presses.reduce(current) { offset, press in
+      min(max(offset + (press == .down ? visible : -visible) / 2, 0), bottom)
+    }
     return target == current ? nil : target
+  }
+}
+
+/// ⌃D and ⌃U presses in order. A scroll view applies the presses added since its last update, so
+/// presses that arrive between two updates each count.
+struct HalfPagePresses: Equatable {
+  /// A scroll view updates long before this many presses arrive, so older ones are dropped.
+  private static let kept = 64
+  private(set) var count = 0
+  private var newest: [HalfPage] = []
+
+  mutating func append(_ press: HalfPage) {
+    count += 1
+    newest.append(press)
+    if newest.count > Self.kept { newest.removeFirst() }
+  }
+
+  func added(since earlier: HalfPagePresses) -> ArraySlice<HalfPage> {
+    newest.suffix(count - earlier.count)
   }
 }
 
@@ -144,7 +168,7 @@ struct PageScroll {
   let record: (@MainActor (ScrollKey, ScrollSpot) -> Void)?
   /// Read by the scroll view that acts on it rather than by the page, so a press redraws only that
   /// scroll view. Nil for a page drawn under a swipe, which never scrolls by key.
-  let halfPageCount: @MainActor () -> Int?
+  let halfPagePresses: @MainActor () -> HalfPagePresses?
 
   /// A page that was just left can still report as its rows go away, after the model has cleared
   /// the offsets for the next page, so only the page on screen writes.
@@ -155,11 +179,11 @@ struct PageScroll {
         guard let model, model.page == page else { return }
         model.scroll[key] = spot
       },
-      halfPageCount: { [weak model] in model?.halfPageCount })
+      halfPagePresses: { [weak model] in model?.halfPagePresses })
   }
 
   static func revealed(_ entry: HistoryEntry) -> PageScroll {
-    PageScroll(initial: entry.scroll, record: nil, halfPageCount: { nil })
+    PageScroll(initial: entry.scroll, record: nil, halfPagePresses: { nil })
   }
 }
 
@@ -167,26 +191,28 @@ struct PageScroll {
 @MainActor
 private final class HalfPageScroller {
   private var geometry: ScrollGeometry?
-  /// Where an animated scroll is headed and how far it still was at the last report. A press during
-  /// it continues from where it is headed, so quick presses and key repeat each move a full half
-  /// page. The animation's completion is no guide: it runs before the scroll lands.
-  private var flight: (target: CGFloat, distance: CGFloat)?
+  /// Where a running ⌃D or ⌃U animation is headed. A press during it continues from there, so quick
+  /// presses and key repeat each move a full half page. The animation's completion runs before the
+  /// scroll lands, so the scroll phase marks the end instead.
+  private var flight: CGFloat?
 
   func update(_ geometry: ScrollGeometry) {
     self.geometry = geometry
-    guard let flight else { return }
-    let distance = abs(geometry.contentOffset.y - flight.target)
-    // Landed, or another scroll moved the view away from the target.
-    self.flight = distance < 1 || distance > flight.distance ? nil : (flight.target, distance)
   }
 
-  func target(after halfPages: Int) -> CGFloat? {
+  /// The phase leaves `.animating` when the scroll lands, when the user scrolls, and when another
+  /// scroll, such as the board's scroll to the cursor, stops the animation short of its target.
+  func update(_ phase: ScrollPhase) {
+    if phase != .animating { flight = nil }
+  }
+
+  func target(after presses: some Sequence<HalfPage>, animated: Bool) -> CGFloat? {
     guard let geometry,
       let target = HalfPage.offset(
-        from: flight?.target ?? geometry.contentOffset.y, by: halfPages, visible: geometry.containerSize.height,
+        from: flight ?? geometry.contentOffset.y, after: presses, visible: geometry.containerSize.height,
         content: geometry.contentSize.height)
     else { return nil }
-    flight = (target, abs(geometry.contentOffset.y - target))
+    flight = animated ? target : nil
     return target
   }
 }
@@ -275,10 +301,10 @@ private struct RememberedScroll: ViewModifier {
         rows.scrolled(to: offset)
       }
       .onScrollGeometryChange(for: ScrollGeometry.self) { $0 } action: { halfPages.update($1) }
-      // Presses that arrive between two updates of the view change the count once, and the
-      // difference carries all of them.
-      .onChange(of: key.scrollsByHalfPage ? scroll.halfPageCount() : nil) { old, new in
-        guard let old, let new, let target = halfPages.target(after: new - old) else { return }
+      .onScrollPhaseChange { halfPages.update($1) }
+      .onChange(of: key.scrollsByHalfPage ? scroll.halfPagePresses() : nil) { old, new in
+        guard let old, let new, let target = halfPages.target(after: new.added(since: old), animated: !reduceMotion)
+        else { return }
         withAnimation(reduceMotion ? nil : Theme.Motion.halfPageScroll) { position.scrollTo(y: target) }
       }
       .task { await returnToSavedRow() }
