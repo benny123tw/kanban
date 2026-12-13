@@ -499,7 +499,11 @@ The search field reads “Search tasks and commands”. Below a hairline, up to 
 
 Matching ignores case and surrounding whitespace, and looks at the title and the task ID. The tiers, best first, are an exact ID (`kan-12` or `12` finds KAN-12), a title prefix, a word in the title that starts with the query, a substring of the title or the ID, and the query's characters in order. Within a tier, entries keep the order above. Entries that match nothing are dropped, and an empty query shows every entry.
 
-The search field keeps the keyboard, so J and K type into the query. Up and Down move the selection and stop at the ends, and Tab and Shift-Tab do the same as Down and Up instead of moving focus to the board behind. Each new query selects the first result. Return runs the selected entry, and a click runs the clicked one. The palette closes before the action runs. Esc closes only the palette and leaves an open detail in place. While the palette is open, the board's Esc, J, and K, swipes, and the mouse side buttons do nothing. Another shortcut that changes the page (⌘1 to ⌘5, ⌘[, ⌘]) or opens the New Task sheet also closes the palette. Keyboard focus then returns to the board root, as it does after the New Task sheet. When the sidebar's Unassigned title field is open, focus returns to that field instead (§4.9).
+The search field keeps the keyboard, so bare J and K type into the query. Up and Down move the selection and stop at the ends. Tab and Shift-Tab move down and up and keep focus in the palette. While the search field has focus, ⌃J and ⌃N move down, and ⌃K and ⌃P move up. Holding these chords repeats the move. Control must be the only modifier, apart from Caps Lock. Each new query selects the first result.
+
+In an offscreen macOS 26.5.1 test, AppKit's field editor interpreted ⌃J as `noop:`, ⌃K as `deleteToEndOfParagraph:`, ⌃N as `moveDown:`, and ⌃P as `moveUp:`. In the one-line field, ⌃K deleted from the caret to the end of the query, and ⌃N and ⌃P moved the caret to the end and start. An `.onKeyPress` handler directly on the focused search field consumes the four chords before AppKit can change the text or move the caret, even with no results. Giving up ⌃K's delete-to-end binding is a small cost in a one-line query. Other fields keep their Cocoa bindings.
+
+Return runs the selected entry, and a click runs the clicked one. The palette closes before the action runs. Esc closes only the palette and leaves an open detail in place. While the palette is open, the board's Esc, J, and K, swipes, and the mouse side buttons do nothing. Another shortcut that changes the page (⌘1 to ⌘5, ⌘[, ⌘]) or opens the New Task sheet also closes the palette. Keyboard focus then returns to the board root, as it does after the New Task sheet. When the sidebar's Unassigned title field is open, focus returns to that field instead (§4.9).
 
 Opening a task from the palette works like clicking its card: the Board shows the task's detail, and Back returns to the page the palette was opened on.
 
@@ -554,7 +558,7 @@ The root takes the keyboard back after many events, such as a task opened from a
 
 The sheet takes keyboard focus while open. Esc or `?` dismisses only the sheet, leaving the detail underneath in place. A click outside, a change of page (including ⌘1–⌘5 and ⌘[ / ⌘]), or opening the palette with ⌘K or the New Task sheet with ⌘N also dismisses it. Board and detail keys, swipes, and mouse side buttons are inactive while it covers the page. When the last overlay closes, focus returns as it does after dismissing the palette.
 
-Phase 4 adds ⌃J, ⌃K, ⌃N, and ⌃P in the palette. [Issue #100](https://github.com/benny123tw/kanban/issues/100)
+All four phases of the keyboard navigation design are complete. List-page cursors, count prefixes such as `3j`, single-key mutations, and undo were deferred. [Issue #100](https://github.com/benny123tw/kanban/issues/100)
 
 ## 12. Deferred to M3
 

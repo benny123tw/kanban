@@ -1,5 +1,6 @@
 import Foundation
 import KanbanBindings
+import SwiftUI
 import Testing
 
 @testable import KanbanUI
@@ -44,6 +45,26 @@ private let mixedBoard = [
   task("KAN-3", .working, updated: 3),
   task("KAN-4", .done, updated: 1, done: 1),
 ]
+
+@Test(arguments: [
+  ("j", PaletteSelectionMove.down), ("n", .down), ("k", .up), ("p", .up),
+])
+func controlChordsMoveThePaletteSelection(key: String, movement: PaletteSelectionMove) throws {
+  let letter = try #require(key.first)
+  let capital = try #require(key.uppercased().first)
+  #expect(PaletteSelectionMove(key: KeyEquivalent(letter), modifiers: .control) == movement)
+  #expect(PaletteSelectionMove(key: KeyEquivalent(capital), modifiers: [.control, .capsLock]) == movement)
+}
+
+@Test func paletteSelectionChordsRequireControlAlone() {
+  let otherChords: [(KeyEquivalent, EventModifiers)] = [
+    ("k", [.control, .shift]), ("k", .command), ("j", [.control, .option]),
+    ("k", [.control, .function]), ("j", []), ("k", []), ("d", .control),
+  ]
+  for (key, modifiers) in otherChords {
+    #expect(PaletteSelectionMove(key: key, modifiers: modifiers) == nil)
+  }
+}
 
 @Test func anIDMatchBeatsATitleWithTheSameDigits() {
   let entries = [
