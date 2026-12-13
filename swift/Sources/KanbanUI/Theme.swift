@@ -16,6 +16,15 @@ public enum Theme {
   public static let cardBorder = Color.neutralOverlay(0.07)
   public static let cardBorderStrong = Color.neutralOverlay(0.13)
   public static let cardSelectionRing = Color(nsColor: .controlAccentColor)
+  /// Drawn inside `cardSelectionRing`. It is `inkTertiary` where the accent alone falls under 3:1 on `card`,
+  /// and clear elsewhere.
+  public static let cardSelectionRingBacking = Color(nsColor: NSColor(name: nil) { appearance in
+    var environment = EnvironmentValues()
+    environment.colorScheme = appearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua ? .dark : .light
+    let needed = selectionRingNeedsBacking(
+      accent: cardSelectionRing.resolve(in: environment), on: card.resolve(in: environment))
+    return needed ? NSColor(Color(inkTertiary.resolve(in: environment))) : .clear
+  })
   public static let field = Color.neutralOverlay(0.04)
   public static let tile = Color(light: 0xEFEFF2, dark: 0x17181B)
   public static let markTile = Color(light: 0xE7E7EC, dark: 0x1F2024)
@@ -159,6 +168,21 @@ public enum Theme {
     /// Waits shorter than this show no spinner.
     public static let loaderDelay: Duration = .milliseconds(300)
     public static let copiedFeedback: Duration = .milliseconds(1500)
+  }
+
+  static func selectionRingNeedsBacking(accent: Color.Resolved, on card: Color.Resolved) -> Bool {
+    accent.contrastRatio(with: card) < 3
+  }
+}
+
+private extension Color.Resolved {
+  func contrastRatio(with other: Color.Resolved) -> Double {
+    let (first, second) = (relativeLuminance, other.relativeLuminance)
+    return (max(first, second) + 0.05) / (min(first, second) + 0.05)
+  }
+
+  var relativeLuminance: Double {
+    0.2126 * Double(linearRed) + 0.7152 * Double(linearGreen) + 0.0722 * Double(linearBlue)
   }
 }
 

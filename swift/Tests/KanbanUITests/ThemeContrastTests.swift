@@ -24,14 +24,6 @@ func themeMeetsContrastTargets(scheme: ColorScheme) {
     #expect(cardRatio >= 4.5, "\(scheme) \(name) on card: \(cardRatio):1")
   }
 
-  // `cardSelectionRing` is the system accent, which a test process cannot set. This checks the default
-  // accent instead, `controlAccentColor` under Multicolor or Blue in both appearances.
-  let defaultAccent = Color(red: 0, green: 122 / 255, blue: 1).resolve(in: environment)
-  for (name, background) in [("window", window), ("card", card)] {
-    let ratio = contrast(defaultAccent, background)
-    #expect(ratio >= 3, "\(scheme) default accent ring on \(name): \(ratio):1")
-  }
-
   let glyphs: [(String, Color)] = [
     ("needsYou", Theme.needsYou), ("blocked", Theme.blocked), ("working", Theme.working),
     ("waiting", Theme.waiting), ("done", Theme.done),
@@ -47,6 +39,43 @@ func themeMeetsContrastTargets(scheme: ColorScheme) {
       scheme == .dark && name == "done" && abs(ratio - originalDoneRatio) < 0.000001
     }
   }
+}
+
+@Test func selectionRingIsTheSystemAccent() {
+  #expect(Theme.cardSelectionRing == Color(nsColor: .controlAccentColor))
+}
+
+@MainActor
+@Test(arguments: [ColorScheme.light, .dark])
+func selectionRingStandsOutOnCardsWithEverySystemAccent(scheme: ColorScheme) {
+  var environment = EnvironmentValues()
+  environment.colorScheme = scheme
+  let card = Theme.card.resolve(in: environment)
+  let backing = Theme.inkTertiary.resolve(in: environment)
+
+  // `controlAccentColor` for each accent in System Settings, light then dark, measured on macOS 26.5.
+  let accents: [(String, UInt32, UInt32)] = [
+    ("Blue", 0x007AFF, 0x007AFF), ("Purple", 0x953D96, 0xA550A7), ("Pink", 0xF74F9E, 0xF74F9E),
+    ("Red", 0xE0383E, 0xFF5257), ("Orange", 0xF7821B, 0xF7821B), ("Yellow", 0xFFC726, 0xFFC600),
+    ("Green", 0x62BA46, 0x62BA46), ("Graphite", 0x989898, 0x8C8C8C),
+  ]
+  for (name, light, dark) in accents {
+    let accent = sRGB(scheme == .dark ? dark : light).resolve(in: environment)
+    let ringRatio = contrast(accent, card)
+    let backed = Theme.selectionRingNeedsBacking(accent: accent, on: card)
+    let backingRatio = contrast(backing, card)
+    #expect(
+      ringRatio >= 3 || (backed && backingRatio >= 3),
+      "\(scheme) \(name): ring \(ringRatio):1, backing \(backed ? "\(backingRatio):1" : "none")")
+    if name == "Blue" {
+      #expect(!backed, "\(scheme) the default accent ring has no backing")
+    }
+  }
+}
+
+private func sRGB(_ hex: UInt32) -> Color {
+  Color(
+    red: Double((hex >> 16) & 0xFF) / 255, green: Double((hex >> 8) & 0xFF) / 255, blue: Double(hex & 0xFF) / 255)
 }
 
 private func contrast(_ foreground: Color.Resolved, _ background: Color.Resolved) -> Double {

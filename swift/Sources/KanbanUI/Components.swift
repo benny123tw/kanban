@@ -448,7 +448,7 @@ struct TaskCardView: View {
       .overlay(
         shape.strokeBorder(
           dropTargeted ? Theme.dropTarget : hovering ? Theme.cardBorderStrong : Theme.cardBorder,
-          lineWidth: dropTargeted ? 1.5 : 1)
+          style: StrokeStyle(lineWidth: dropTargeted ? 1.5 : 1, dash: dropTargeted ? [4, 3] : []))
       )
       .shadow(color: Theme.cardShadow, radius: 1, y: 1)
       .contentShape(shape)
@@ -464,7 +464,11 @@ struct TaskCardView: View {
     // After the opacity, so a Done card's ring stays at full strength.
     .overlay {
       if selected && !dropTargeted {
-        shape.strokeBorder(Theme.cardSelectionRing, lineWidth: 2).allowsHitTesting(false)
+        ZStack {
+          shape.strokeBorder(Theme.cardSelectionRingBacking, lineWidth: 3)
+          shape.strokeBorder(Theme.cardSelectionRing, lineWidth: 2)
+        }
+        .allowsHitTesting(false)
       }
     }
   }
