@@ -18,6 +18,11 @@ struct KeyLayoutTests {
     let abnt2 = try #require(KeyLayout(id: "com.apple.keylayout.Brazilian-ABNT2"))
     #expect(abnt2.keyCode(typingWithCommand: "/") == 94)
   }
+
+  @Test func aDeadKeyStillNamesItsKey() throws {
+    let azerty = try #require(KeyLayout(id: "com.apple.keylayout.ABC-AZERTY"))
+    #expect(azerty.keyCode(typingWithCommand: "^") == UInt16(kVK_ANSI_LeftBracket))
+  }
 }
 
 private let abc = "com.apple.keylayout.ABC"

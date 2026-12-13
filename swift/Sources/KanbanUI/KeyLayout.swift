@@ -39,9 +39,10 @@ struct KeyLayout {
       var deadKeyState: UInt32 = 0
       var length = 0
       var characters = [UniChar](repeating: 0, count: 4)
+      // Without the mask, a dead key such as ^ on ABC – AZERTY starts a sequence and types nothing.
       let status = UCKeyTranslate(
         layout, keyCode, UInt16(kUCKeyActionDown), UInt32(modifiers >> 8) & 0xFF, UInt32(LMGetKbdType()),
-        OptionBits(kUCKeyTranslateNoDeadKeysBit), &deadKeyState, characters.count, &length, &characters)
+        OptionBits(kUCKeyTranslateNoDeadKeysMask), &deadKeyState, characters.count, &length, &characters)
       return status == noErr ? String(utf16CodeUnits: characters, count: length) : nil
     }
   }
