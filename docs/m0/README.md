@@ -52,9 +52,8 @@ Benny ran M0 on 2026-12-03 with Claude Code 2.1.335 and codex-cli 0.173.0 on mac
 
 The Rust shim and CLI passed a smoke test with real Claude Code and Codex CLI sessions on 2026-12-09. [M2 real-agent check](../m2-plan.md#hook-installation)
 
-- Whether the Claude and Codex desktop apps read the same hook config and emit the same events.
-- Esc during a running Claude tool and Ctrl-D / Ctrl-C exits.
-- Codex trust after a hook definition change or a shim-only update.
+- Desktop apps: [M3 PR 0](../m3-plan.md#pr-0-results) ([#41](https://github.com/benny123tw/kanban/issues/41)).
+- Esc during a running Claude tool.
 - Whether Codex emits further tool events in the same turn after `Stop`. A tool event while idle is ignored unless it carries `agent_id`, so the board may briefly show idle in this case.
 
 ## Rerun the validation
@@ -114,7 +113,7 @@ Merge `hooks` into your existing settings (if you already have `hooks`, add each
 }
 ```
 
-After installing, type `/hooks` in Claude Code and confirm every event is listed. (`PreToolUse` is only in M0 so we can compare timing against `PermissionRequest`; M1 does not need it.)
+After installing, type `/hooks` in Claude Code and confirm every event is listed.
 
 ### 3. Codex: `~/.codex/hooks.json`
 
@@ -167,7 +166,7 @@ For a follow-up run, start with the [remaining checks](#remaining-checks). Recor
 
 **Codex**
 
-- [ ] **Trust flow:** Is there a prompt on first launch? Do records start only after you trust in `/hooks`? If you **change only the shim file, not hooks.json**, do you have to re-trust? (DESIGN infers no; ⚠️ unverified.)
+- [ ] **Trust flow:** Is there a prompt on first launch? Do records start only after you trust in `/hooks`? If you **change only the shim file, not hooks.json**, do you have to re-trust? ([M3 closeout](../m3-plan.md#closeout-results-pr-12).)
 - [ ] **PermissionRequest:** Does a command that needs approval (e.g. network, or writing outside the sandbox) fire it? Are `turn_id` and `tool_input.description` present?
 - [ ] **Interrupt:** Press Esc during a turn. Is there an `Interrupt`? Is there a `Stop` after that?
 - [ ] **SessionEnd:** Do `/exit` and Ctrl-C each produce a `SessionEnd`? Is `reason` always `other`?
