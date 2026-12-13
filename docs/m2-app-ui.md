@@ -260,7 +260,7 @@ M2 has no other sidebar items. See [§12](#12-deferred-to-m3). M3 adds the statu
 
 ### 4.2 Toolbar
 
-On the leading edge, **Back** and **Forward** as ghost icon buttons (‹ ›, see §9.1). Then the title of the current view (“Board” or “Needs you”) and a subtitle in `inkTertiary` (“N open tasks” or “Agents waiting on you”). On the trailing edge: **Refresh** (secondary, ⌘R) and **New Task** (primary, ⌘N).
+On the leading edge, **Back** and **Forward** as ghost icon buttons (‹ ›, see §9.1). Then the title of the current view (“Board” or “Needs you”) and a subtitle in `inkTertiary` (“N open tasks” or “Agents waiting on you”). The trailing edge holds the key hints when available (§4.9), then **Refresh** (secondary, ⌘R) and **New Task** (primary, ⌘N).
 
 ### 4.3 Board view
 
@@ -333,7 +333,7 @@ On a fresh open, a J / K move, or a return to a history page without a cached de
 
 The board window keeps keyboard focus at its root so replacing or closing the detail preserves keyboard navigation. While the sidebar's Unassigned title field is open, the root leaves the keyboard to that field (§4.9).
 
-- **Header**: the toolbar keeps **Refresh** and **New Task**, and its title becomes the breadcrumb “Board › KAN-n”; clicking “Board” goes back. Key hints on the trailing side: `esc` board, `J` / `K` next task. Escape and the breadcrumb return straight to the board, however many tasks J / K went through, and J / K open the next and previous task in the same board column, stopping at the ends. The board and the detail are separate reads; when the detail puts the task in a different column, the board is read again so the column J / K follow matches the status shown. J / K move only when the two agree: otherwise they wait for a board read, then move only if the user is still on the same detail (no page change, other task, or close in between, even returning to the same task) and the two now agree; otherwise the key is dropped. Refreshes alone do not cancel a waiting key. If a refresh can no longer read the open task, the old detail is replaced by a failure view with Try again. Creating a task with ⌘N closes the detail so the new card shows selected on the board.
+- **Header**: the toolbar keeps **Refresh** and **New Task**, and its title becomes the breadcrumb “Board › KAN-n”; clicking “Board” goes back. With the focus gate open (§4.9), the trailing hints show `esc` board, `J` `K` next task, and `?` keys. Pressing `/` opens the command palette and `?` opens Keyboard Shortcuts. Escape and the breadcrumb return straight to the board, however many tasks J / K went through, and J / K open the next and previous task in the same board column, stopping at the ends. The board and the detail are separate reads; when the detail puts the task in a different column, the board is read again so the column J / K follow matches the status shown. J / K move only when the two agree: otherwise they wait for a board read, then move only if the user is still on the same detail (no page change, other task, or close in between, even returning to the same task) and the two now agree; otherwise the key is dropped. Refreshes alone do not cancel a waiting key. If a refresh can no longer read the open task, the old detail is replaced by a failure view with Try again. Creating a task with ⌘N closes the detail so the new card shows selected on the board.
 - **Back and forward**: see §9.1.
 - **Main column** (max 980 pt including 32 × 48 padding):
   - Title (22 semibold).
@@ -353,7 +353,7 @@ The board window keeps a history of the pages it showed, including the board, th
 | --- | --- |
 | ⌘[ / ⌘] | **Go › Back** and **Go › Forward** in the menu bar, as in Finder. Disabled with nothing to go to and while the New Task sheet is open |
 | Toolbar ‹ › | Square ghost icon buttons at the leading edge of the toolbar, disabled with nothing to go to. Their help reads “Back (⌘[)” and “Forward (⌘])”, and VoiceOver names the destination, for example “Back to Needs you”. The shortcuts stay on the Go menu only |
-| Mouse side buttons | The back and forward side buttons (AppKit `buttonNumber` 3 and 4, counting the left button as 0) anywhere in the board window, as in Finder. Ignored while the New Task sheet or the command palette is open, like swipes |
+| Mouse side buttons | The back and forward side buttons (AppKit `buttonNumber` 3 and 4, counting the left button as 0) anywhere in the board window, as in Finder. Ignored while the New Task sheet, the command palette, or Keyboard Shortcuts is open, like swipes |
 | Swipe between pages | Follows System Settings: scrolling sideways with one finger on a Magic Mouse or two on a trackpad, or swiping with two fingers on a Magic Mouse or three on a trackpad. The app reads the setting from AppKit and never counts fingers itself |
 
 Direct navigation swaps pages immediately, including opening a task and closing it with Escape or the Board breadcrumb. A direct click jumps to its destination. Opening a task from the palette leaves only the palette’s fade. Only steps through history animate. Forward slides the incoming page in from the right over the stationary previous page. Back slides the outgoing page off to the right, revealing the stationary destination. The 200 ms transition follows the swipe direction so the detail feels like a layer over the board. With Reduce Motion, Back and Forward use a 120 ms cross-fade, and direct navigation is still instant. J / K replace the task immediately so key repeat can move through the column without queuing animations.
@@ -482,6 +482,8 @@ When any tasks are archived, Done ends with a quiet “N archived” line. **Sho
 
 **Go › Command Palette…** (⌘K) opens a palette 80 pt below the top of the board window, 560 pt wide and centered. ⌘K again closes it. The item is disabled while the setup guide, the New Task sheet, or a detail edit is open. From Settings or the popover, ⌘K first brings the board window forward ([#36](https://github.com/benny123tw/kanban/issues/36)).
 
+On the board and in task detail, `/` opens the same palette while the focus gate in §4.9 is open.
+
 The palette is the board window's only glass layer (§1, principle 5): `glassEffect(.regular)` with a 12 pt corner. Under Reduce Transparency it is an opaque `card` with a `cardBorderStrong` hairline. A transparent layer covers the rest of the window, so a click outside closes the palette. The board is not dimmed. The palette fades in and grows from 97% scale over 120 ms. With Reduce Motion it only fades.
 
 The search field reads “Search tasks and commands”. Below a hairline, up to 8 rows of 32 pt are visible, and the rest scroll. A task row shows the status glyph, the title, and the ID in `inkTertiary`. VoiceOver reads it as the title, the ID, and the status (§2.2). A command row shows its shortcut as a keycap on the right. The selected row uses `rowSelected`, and a hovered row uses `rowHover`. With no results, one line reads “No matches”.
@@ -489,7 +491,7 @@ The search field reads “Search tasks and commands”. Below a hairline, up to 
 | Entries, in this order | When |
 | --- | --- |
 | **Mark done** for an unfinished task, **Reopen** and **Archive** for a done task, or **Reopen** and **Unarchive** for an archived task | Only while the open detail can act (§9) and no edit is open |
-| **New Task** (⌘N), **Refresh** (⌘R) | Always |
+| **New Task** (⌘N), **Refresh** (⌘R), **Keyboard Shortcuts** | Always |
 | **Back** (⌘[), **Forward** (⌘]) | When there is a page to go to |
 | **Go to** each sidebar section (⌘1 to ⌘5) | Every section except the current one |
 | Every unfinished task in board order (§3.1), then every unarchived done task, newest first | Always, including the Done column's overflow |
@@ -516,26 +518,35 @@ The board's selected card is also its keyboard cursor. The keys below work on th
 | K or Up | Selects the previous card in the column. Stops at the first card |
 | L or Right | Selects the card in the same row of the next column to the right that has cards, or that column's last card when it is shorter. Stops at the last such column |
 | H or Left | The same as L, to the left |
-| Return | Opens the selected card, as a click does |
+| `gg` or `G` (Shift-g) | Selects the first or last drawn card in the column |
+| Return or `o` | Opens the selected card, as a click does |
+| `/` | Opens the command palette (§4.7) |
+| `?` | Opens Keyboard Shortcuts |
 
-The keys move only among the cards the board draws. The Done column's overflow is out of reach, unlike J and K in the detail (§9), which walk the whole Done list. When the selection is not a drawn card, or nothing is selected, the first movement key selects the first card of the first column that has cards. Until then, Return does nothing. Held keys repeat.
+The keys move only among the cards the board draws. The Done column's overflow is out of reach, unlike J and K in the detail (§9), which walk the whole Done list. When the selection is not a drawn card, or nothing is selected, movement starts at the first card of the first column that has cards. `gg` and `G` then select the first or last card of that column. Return and `o` require a drawn selection. Direction and `G` keys repeat when held. `gg` needs two separate presses within one second, matching Vim's default `timeoutlen`. Any other key clears the pending `g` and acts normally, so a stray `g` cannot turn a later press into a jump.
 
 Each move scrolls the card into view without animation. The board scrolls vertically, and the columns scroll sideways when they are wider than the window. The board also scrolls to a card that becomes selected in other ways while the board is on screen, such as the card a New Task creates. `ScrollViewProxy.scrollTo` moves only the innermost scroll view that holds its target, and the cards sit in the columns' horizontal scroll view inside the board's vertical one. The cards therefore get scroll IDs apart from their attention rows, and the board places an invisible marker level with the selected card for its vertical scroll view to scroll to.
 
 The cursor is `BoardModel.selectedTaskID`, the selection that a click sets, that the board draws, and that history saves and restores (§9.1). A separate cursor would have to stay in step with all three. A move sets the selection directly and adds no history page, as J and K do in the detail, so Back returns to the previous page rather than to the previous card.
 
-The keys act only while all of these hold, and otherwise go to whatever has the keyboard:
+The board keys and the detail's J / K, `/`, and `?` act only while all of these hold, and otherwise go to whatever has the keyboard. Chords with ⌘, ⌃, or ⌥ are left to the system and existing shortcuts.
 
 - The board window's root holds keyboard focus. The root's key handlers also see keys typed into a field inside the window, so focus on the root itself is required.
-- The board is on screen. A failed read replaces it with Try again (§7) while the last board stays loaded, and the keys do nothing then.
+- The board or a task detail is on screen. A failed board read replaces it with Try again (§7) while the last board stays loaded, and the keys do nothing then.
 - No swipe is running.
 - No detail edit is open.
-- The command palette and the New Task sheet are closed.
+- The command palette, the New Task sheet, and Keyboard Shortcuts are closed.
 - The Unassigned title field in the sidebar (§6, Create task from session) is closed.
 
-The root takes the keyboard back after many events, such as a task opened from a notification or the popover. While the Unassigned title field is open, the root skips these hand-backs, and Esc, J, and K in the detail also leave their keys to the field. Once the field closes, the root takes the keyboard back. The palette and the New Task sheet can still open over the field. When either closes, the field takes the keyboard back itself, with its text selected as on any focus. The root skips the hand-back entirely rather than giving up focus, because setting its focus state to false also takes the keyboard from the field.
+The trailing toolbar shows `j` `k` move, `↩` open, and `?` keys on the board, and the detail hints in §9. Both rows use the same focus gate as the keys. They disappear when focus leaves the root or something else takes the keyboard, so a loss of keyboard control is visible. Opening or closing tasks, moving between them, and refreshing leave the hints available while the root retains focus.
 
-Later phases of [issue #100](https://github.com/benny123tw/kanban/issues/100) add `gg` and `G`, `o`, `/`, a `?` cheat sheet with a hint row, ⌃D and ⌃U, and ⌃J, ⌃K, ⌃N, and ⌃P in the palette.
+The root takes the keyboard back after many events, such as a task opened from a notification or the popover. While the Unassigned title field is open, the root skips these hand-backs, and Esc, J, and K in the detail also leave their keys to the field. Once the field closes, the root takes the keyboard back. When an overlay was opened over the title field, the field takes the keyboard back after the last overlay closes, with its text selected as on any focus. Setting the root's focus state to false would also take the keyboard from the field, so the root skips the hand-back entirely.
+
+**Keyboard Shortcuts** opens with `?` on the board or in detail, or with the always-available palette command. It uses the palette's width and placement, centered horizontally 80 pt below the top of the window. The panel fades over 120 ms, also under Reduce Motion. An opaque `card` fill, a `cardBorderStrong` hairline, and 12 pt corners keep the palette the window's only glass layer (§1). The sheet uses the palette's keycaps and groups the available bindings into Board, Task detail, Command palette, and Anywhere in the window.
+
+The sheet takes keyboard focus while open. Esc or `?` dismisses only the sheet, leaving the detail underneath in place. A click outside, a change of page (including ⌘1–⌘5 and ⌘[ / ⌘]), or opening the palette with ⌘K or the New Task sheet with ⌘N also dismisses it. Board and detail keys, swipes, and mouse side buttons are inactive while it covers the page. When the last overlay closes, focus returns as it does after dismissing the palette.
+
+Phase 3 adds ⌃D and ⌃U on the board and in detail. Phase 4 adds ⌃J, ⌃K, ⌃N, and ⌃P in the palette. [Issue #100](https://github.com/benny123tw/kanban/issues/100)
 
 ## 12. Deferred to M3
 

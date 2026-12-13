@@ -88,10 +88,51 @@ private func makeModel(_ reads: BoardReads = BoardReads()) async throws -> (Boar
   #expect(!projection.drawsCard("D-2"))
 }
 
+@Test func ggAndGJumpToTheFirstAndLastDrawnCardsInTheColumn() {
+  #expect(projection.cursorTarget(.first, from: "W-2") == "W-1")
+  #expect(projection.cursorTarget(.last, from: "W-2") == "W-3")
+  #expect(projection.cursorTarget(.first, from: "D-3") == "D-12")
+  #expect(projection.cursorTarget(.last, from: "D-12") == "D-3")
+}
+
+@Test func ggAndGSeedInTheFirstNonEmptyColumnBeforeJumping() {
+  let noNeedsYou = BoardProjection(snapshot: snapshot(tasks: Array(board.dropFirst())))
+  for selection in [nil, "KAN-404", "D-1"] {
+    #expect(noNeedsYou.cursorTarget(.first, from: selection) == "W-1")
+    #expect(noNeedsYou.cursorTarget(.last, from: selection) == "W-3")
+  }
+}
+
 @Test func aBoardWithoutCardsHasNoCursor() {
   let empty = BoardProjection(snapshot: snapshot(tasks: []))
   #expect(empty.cursorTarget(.down, from: nil) == nil)
   #expect(empty.cursorTarget(.right, from: "KAN-1") == nil)
+  #expect(empty.cursorTarget(.first, from: nil) == nil)
+  #expect(empty.cursorTarget(.last, from: nil) == nil)
+}
+
+@Test func twoGPressesWithinASecondCompleteTheSequenceAndConsumeThePrefix() {
+  var prefix = BoardGPrefix()
+  let start = ContinuousClock.now
+  let first = prefix.press(at: start)
+  let second = prefix.press(at: start + .milliseconds(999))
+  let third = prefix.press(at: start + .milliseconds(999))
+  #expect(!first)
+  #expect(second)
+  #expect(!third)
+}
+
+@Test func anotherKeyOrAOneSecondTimeoutClearsTheGPrefix() {
+  var prefix = BoardGPrefix()
+  let start = ContinuousClock.now
+  _ = prefix.press(at: start)
+  prefix.reset()
+  let afterAnotherKey = prefix.press(at: start + .milliseconds(100))
+  let afterTimeout = prefix.press(at: start + .milliseconds(1100))
+  let next = prefix.press(at: start + .milliseconds(1200))
+  #expect(!afterAnotherKey)
+  #expect(!afterTimeout)
+  #expect(next)
 }
 
 @MainActor
@@ -108,6 +149,10 @@ private func makeModel(_ reads: BoardReads = BoardReads()) async throws -> (Boar
   model.moveCursor(.right)
   model.moveCursor(.down)
   #expect(model.selectedTaskID == "W-2")
+  model.moveCursor(.last)
+  #expect(model.selectedTaskID == "W-3")
+  model.moveCursor(.first)
+  #expect(model.selectedTaskID == "W-1")
 
   #expect(model.page == .board)
   #expect(model.backHistory.isEmpty)

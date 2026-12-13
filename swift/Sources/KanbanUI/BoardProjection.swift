@@ -43,7 +43,7 @@ public enum BoardColumn: CaseIterable, Hashable, Identifiable, Sendable {
 }
 
 enum CursorMove {
-  case down, up, left, right
+  case down, up, left, right, first, last
 }
 
 public struct AgentBadge: Hashable, Sendable {
@@ -311,8 +311,10 @@ public struct BoardProjection: Sendable {
     let columns = BoardColumn.allCases.map(cards(in:)).filter { !$0.isEmpty }
     guard let column = columns.firstIndex(where: { $0.contains { $0.id == taskID } }),
       let row = columns[column].firstIndex(where: { $0.id == taskID })
-    else { return columns.first?.first?.id }
+    else { return move == .last ? columns.first?.last?.id : columns.first?.first?.id }
     switch move {
+    case .first: return columns[column].first?.id
+    case .last: return columns[column].last?.id
     case .down, .up:
       let cards = columns[column]
       let next = row + (move == .down ? 1 : -1)
