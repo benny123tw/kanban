@@ -63,20 +63,6 @@ pub enum TaskRollup {
     Done,
 }
 
-impl TaskRollup {
-    pub fn as_str(&self) -> &'static str {
-        match self {
-            TaskRollup::NeedsYou => "needs_you",
-            TaskRollup::Blocked => "blocked",
-            TaskRollup::Working => "working",
-            TaskRollup::Stale => "stale",
-            TaskRollup::Idle => "idle",
-            TaskRollup::Open => "open",
-            TaskRollup::Done => "done",
-        }
-    }
-}
-
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct TaskView {
     pub id: String,
@@ -313,18 +299,6 @@ fn effective_claim<'a>(
     }
     let (predecessor, ended_at) = handoffs.get(key)?;
     claim_as_of(predecessor, *ended_at, ledger, handoffs, handoffs.len())
-}
-
-/// Inherited claims are read at the handoff, so later changes to the predecessor cannot change the successor.
-pub fn effective_claims(sessions: &[Session], ledger: &TaskLedger) -> HashMap<String, String> {
-    let handoffs = clear_handoffs(sessions);
-    let mut claims = ledger.claims.clone();
-    for &key in handoffs.keys() {
-        if let Some(task) = effective_claim(key, ledger, &handoffs) {
-            claims.insert(key.to_owned(), task.to_owned());
-        }
-    }
-    claims
 }
 
 /// Shared assignment rules for the board projection and checked task creation.

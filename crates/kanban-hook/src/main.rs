@@ -54,7 +54,6 @@ fn run() {
     let agent = arg_agent();
     let env = EnvInfo {
         tmux_pane: std::env::var("TMUX_PANE").ok(),
-        term_program: std::env::var("TERM_PROGRAM").ok(),
     };
     let opts = NormalizeOptions {
         store_text: !paths::env_flag(std::env::var_os(paths::NO_TEXT_ENV)),

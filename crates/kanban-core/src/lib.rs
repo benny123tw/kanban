@@ -151,11 +151,6 @@ impl Kanban {
         Self::open(paths::data_dir())
     }
 
-    pub fn with_config(mut self, cfg: StateConfig) -> Self {
-        self.cfg = cfg;
-        self
-    }
-
     pub fn with_recaps(mut self, recaps: RecapPolicy) -> Self {
         self.recaps = recaps;
         self

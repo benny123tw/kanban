@@ -113,7 +113,6 @@ pub struct Task {
     pub status: TaskStatus,
     pub created_ms: u64,
     pub updated_ms: u64,
-    pub created_by: String,
     pub blocked_reason: Option<String>,
     pub done_ms: Option<u64>,
     pub archived_ms: Option<u64>,
@@ -130,7 +129,7 @@ pub struct TaskLedger {
     /// session key → task id (last claim wins)
     pub claims: HashMap<String, String>,
     /// Sessions that ran `release` after their last claim. An explicit release must stick: it also stops
-    /// a `/clear` successor from inheriting a claim (see `board::effective_claims`).
+    /// a `/clear` successor from inheriting a claim (see `board::effective_claim` / `AssignmentLookup`).
     pub released: HashSet<String>,
     /// Per session, every explicit claim (`Some(task id)`) and release (`None`) with its time, in order. Lets a
     /// `/clear` handoff read the old session's claim as it was at the handoff, unaffected by later ops.
@@ -196,7 +195,6 @@ pub fn fold_tasks(ops: &[TaskOp]) -> TaskLedger {
                 status: TaskStatus::Open,
                 created_ms: op.ts_ms,
                 updated_ms: op.ts_ms,
-                created_by: op.by.clone().unwrap_or_else(|| "user".into()),
                 blocked_reason: None,
                 done_ms: None,
                 archived_ms: None,

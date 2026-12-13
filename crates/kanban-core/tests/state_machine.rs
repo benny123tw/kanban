@@ -153,7 +153,6 @@ fn codex_needs_input_comes_from_permission_request() {
         SessionState::Idle,
         "Interrupt → idle"
     );
-    assert!(one(&ev[..7]).interrupted);
     assert_eq!(ev[0].turn_id, None);
     assert_eq!(ev[1].turn_id.as_deref(), Some("turn_1"));
     assert_eq!(ev[0].detail.model.as_deref(), Some("gpt-5-codex"));
@@ -435,7 +434,6 @@ fn codex_interrupt_event_moves_needs_input_to_idle_without_a_session_start() {
     );
     assert_eq!(state(5), SessionState::Idle, "Interrupt → idle");
     let s = one(&ev);
-    assert!(s.interrupted);
     assert_eq!(s.blocked_reason, None);
     assert_eq!(s.agent.as_str(), "codex");
 }
