@@ -252,6 +252,14 @@ fn print_health(report: &HealthReport, now: u64) {
             })
             .collect();
         row("Logs", logs.join(" · "));
+        row(
+            "Archives",
+            format!(
+                "{} · {} total",
+                report.archive_count,
+                byte_size(report.archive_bytes)
+            ),
+        );
     }
     for agent in &report.agents {
         let name = agent.agent.display_name();

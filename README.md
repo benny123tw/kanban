@@ -170,7 +170,7 @@ Kanban never replaces tools with an older build on its own, so a rollback puts t
 5. Remove `~/.kanban/bin` from your PATH, and the agent convention from `CLAUDE.md` / `AGENTS.md`. In zsh or bash, delete the line from `~/.zshrc` or `~/.bash_profile`. In fish, delete the `fish_add_path` line from `config.fish`. `fish_add_path` also stores the entry in `fish_user_paths`, usually as a universal variable; `set --show fish_user_paths` says which. For a universal one, run `set -U fish_user_paths (string match -v ~/.kanban/bin $fish_user_paths)`.
 6. Kanban's preferences stay, so a reinstall skips the guide. To start fresh, run `defaults delete io.github.benny123tw.kanban`.
 
-**Delete the logs (optional).** As a separate step, after backing it up, delete the data directory. It holds `tasks.jsonl` and the two retained event logs, `events.jsonl` and `events.1.jsonl`. If you pointed Kanban at a folder that holds other files, delete only those three.
+**Delete the logs (optional).** As a separate step, after backing it up, delete the data directory. If you pointed Kanban at a folder that holds other files, delete `tasks.jsonl`, `events.jsonl`, `events.1.jsonl`, and the `events.archive-*.jsonl` segments.
 
 ```sh
 rm -rf ~/Library/"Application Support"/kanban
@@ -252,5 +252,5 @@ KAN-1 marked done
 
 ## Known limits
 
-- The app rotates `events.jsonl` at 10 MB and keeps one previous file, `events.1.jsonl`, so older sessions drop off the board. `kan` never rotates; `kan doctor` warns when the log has grown past 20 MB without the app.
+- The app rotates `events.jsonl` at 10 MB. It keeps the previous file, `events.1.jsonl`, and compacts older generations into archive segments. A segment expires when its newest event is over 30 days old. `kan doctor` reports the archive count and size, and warns when `events.jsonl` reaches 20 MB.
 - See the [M0 findings and open checks](docs/m0/README.md#remaining-checks) for desktop agent hook compatibility and other checks still open.

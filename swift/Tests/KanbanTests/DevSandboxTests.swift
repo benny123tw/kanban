@@ -164,7 +164,10 @@ func setupRefusesAFileThatLinksOutside(_ relative: String) throws {
   #expect(throws: DevSandboxError.self) { try scratch.sandbox.dataDirectory(launchArgument: nil) }
 }
 
-@Test(arguments: ["tasks.jsonl", "events.jsonl"])
+@Test(arguments: [
+  "tasks.jsonl", "events.jsonl", ".events.archive.tmp",
+  "events.archive-00000000000000000001-00000001766000000000-1-2-3-4.jsonl",
+])
 func devRefusesABoardWhoseLogLinksToTheRealOne(_ name: String) throws {
   let scratch = try Scratch()
   defer { scratch.remove() }

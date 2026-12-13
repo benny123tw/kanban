@@ -1,3 +1,4 @@
+mod archive;
 pub mod board;
 pub mod detail;
 pub mod error;
@@ -194,7 +195,7 @@ impl Kanban {
             bad_lines,
             ..task::fold_tasks(&ops)
         };
-        let mut sessions = session::fold_sessions(&parsed.events);
+        let mut sessions = parsed.fold_sessions();
         session::confirm_codex_completions(&mut sessions);
         Ok(BoardLogs {
             sessions,
@@ -361,7 +362,7 @@ impl Kanban {
         for _ in 0..MAX_ATTEMPTS {
             let before = fingerprint(&self.dir)?;
             let parsed = reader::read_all_events(&self.dir)?;
-            let sessions = session::fold_sessions(&parsed.events);
+            let sessions = parsed.fold_sessions();
             let session = sessions.iter().find(|session| session.key == session_key);
             let git = session.and_then(|session| resolve_git(&session.cwd));
             if fingerprint(&self.dir)? != before {

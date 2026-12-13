@@ -94,6 +94,8 @@ pub struct HealthReport {
     pub data_dir: PathBuf,
     pub data_dir_exists: bool,
     pub log_files: Vec<LogFile>,
+    pub archive_count: usize,
+    pub archive_bytes: u64,
     pub bad_event_lines: u64,
     pub bad_task_lines: u64,
     pub agents: Vec<AgentHealth>,
@@ -152,24 +154,35 @@ pub fn report(options: &HealthOptions<'_>) -> HealthReport {
     let mut events_known = data_dir_state.is_some();
     let mut last_events = BTreeMap::<&'static str, u64>::new();
     let mut bad_event_lines = 0;
+    let mut archive_count = 0;
+    let mut archive_bytes = 0;
     if data_dir_exists {
-        for name in [paths::EVENTS_ROTATED_FILE, paths::EVENTS_FILE] {
-            let path = data_dir.join(name);
-            match read_log(&path, reader::read_events_file) {
-                Ok(parsed) => {
-                    for event in &parsed.events {
-                        let last = last_events.entry(event.agent().as_str()).or_default();
-                        *last = (*last).max(event.ts_ms);
+        match reader::read_event_logs(&data_dir) {
+            Ok(read) => {
+                for archive in read.fingerprint.committed_archives() {
+                    if let Ok(metadata) = fs::metadata(data_dir.join(&archive.name)) {
+                        if metadata.is_file() {
+                            archive_count += 1;
+                            archive_bytes += metadata.len();
+                        }
                     }
-                    bad_event_lines += parsed.bad_lines;
                 }
-                Err(error) => {
-                    events_known = false;
-                    findings.push(warning(
-                        "event_log_unreadable",
-                        format!("{} could not be read: {error}", path.display()),
-                    ));
+                for event in read.replay.retained_events() {
+                    let last = last_events.entry(event.agent().as_str()).or_default();
+                    *last = (*last).max(event.ts_ms);
                 }
+                bad_event_lines = read.replay.bad_lines;
+                events_known = read.raw_errors.is_empty() && read.archive_errors.is_empty();
+                for error in read.raw_errors {
+                    findings.push(warning("event_log_unreadable", error.to_string()));
+                }
+                for error in read.archive_errors {
+                    findings.push(warning("event_archive_unreadable", error.to_string()));
+                }
+            }
+            Err(error) => {
+                events_known = false;
+                findings.push(warning("event_log_unreadable", error.to_string()));
             }
         }
     }
@@ -177,7 +190,7 @@ pub fn report(options: &HealthOptions<'_>) -> HealthReport {
         findings.push(warning(
             "bad_event_lines",
             format!(
-                "{} in the event log could not be parsed and {} skipped.",
+                "{} in the raw event logs could not be parsed and {} skipped.",
                 lines(bad_event_lines),
                 if bad_event_lines == 1 { "was" } else { "were" }
             ),
@@ -268,6 +281,8 @@ pub fn report(options: &HealthOptions<'_>) -> HealthReport {
         data_dir,
         data_dir_exists,
         log_files,
+        archive_count,
+        archive_bytes,
         bad_event_lines,
         bad_task_lines,
         agents,

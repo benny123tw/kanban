@@ -1,67 +1,132 @@
-//! Rotation of the event log (DESIGN §7.1, M3 plan D4).
-//!
-//! `events.jsonl` is renamed over `events.1.jsonl` once it reaches [`ROTATE_BYTES`], so readers
-//! replay at most two generations. The rename is one atomic step, so a crash leaves either the old
-//! pair of files or the new one. Hooks never rotate: each one opens `events.jsonl` with
-//! `O_APPEND` and writes its line, so a hook that opened the file before a rename writes into
-//! `events.1.jsonl`, which is still read. That file is dropped by the next rename only after
-//! [`KEEP_ROTATED_FOR`], so a hook stalled between its open and its write does not write into a
-//! file nobody reads.
+//! Rotation and archive expiry for the event log (DESIGN §7.1).
 
 use std::fs::{self, Metadata};
 use std::io;
 use std::path::Path;
 use std::time::{Duration, SystemTime};
 
+use crate::archive::{self, Archive};
 use crate::error::BoardError;
 use crate::lock::FileLock;
+use crate::now_ms;
 use crate::paths::{EVENTS_FILE, EVENTS_LOCK_FILE, EVENTS_ROTATED_FILE};
 
 pub const ROTATE_BYTES: u64 = 10_000_000;
 
-/// Longer than any hook stays between opening the log and writing to it.
+/// Lateness horizon for a hook that stamped an event before it appended.
 pub const KEEP_ROTATED_FOR: Duration = Duration::from_secs(600);
+const RETENTION_MS: u64 = 30 * 24 * 60 * 60 * 1000;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Rotation {
-    /// The log is under the limit, another process holds `events.lock`, or the previous
-    /// generation is still within [`KEEP_ROTATED_FOR`].
-    Skipped,
-    /// `events.jsonl` became `events.1.jsonl`. `dropped` says an older generation was replaced.
-    Rotated { dropped: bool },
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Maintenance {
+    pub rotated: bool,
+    pub expired: bool,
 }
 
-/// Rotates `events.jsonl` when it holds at least `max_bytes`. Never waits for `events.lock`.
-pub fn rotate_events(dir: &Path, max_bytes: u64) -> Result<Rotation, BoardError> {
-    rotate_with(dir, max_bytes, KEEP_ROTATED_FOR)
+pub(crate) fn archive_expired(newest_ms: u64, now_ms: u64) -> bool {
+    now_ms.saturating_sub(newest_ms) > RETENTION_MS
 }
 
-fn rotate_with(dir: &Path, max_bytes: u64, keep_for: Duration) -> Result<Rotation, BoardError> {
-    if !reached(&dir.join(EVENTS_FILE), max_bytes)? {
-        return Ok(Rotation::Skipped);
+/// Rotates a full log and expires old archives without waiting for `events.lock`.
+pub fn rotate_events(dir: &Path, max_bytes: u64) -> Result<Maintenance, BoardError> {
+    rotate_with(dir, max_bytes, KEEP_ROTATED_FOR, now_ms())
+}
+
+fn rotate_with(
+    dir: &Path,
+    max_bytes: u64,
+    keep_for: Duration,
+    now: u64,
+) -> Result<Maintenance, BoardError> {
+    if !reached(&dir.join(EVENTS_FILE), max_bytes)?
+        && !archive::list(dir)?
+            .first()
+            .is_some_and(|archive| archive_expired(archive.newest_ms, now))
+    {
+        return Ok(Maintenance::default());
     }
     let Some(_lock) = FileLock::try_acquire(&dir.join(EVENTS_LOCK_FILE))? else {
-        return Ok(Rotation::Skipped);
+        return Ok(Maintenance::default());
     };
-    rotate_locked(dir, max_bytes, keep_for)
+    let archives = archive::list(dir)?;
+    let rotation = rotate_locked(dir, max_bytes, keep_for, now, &archives);
+    let archived = if matches!(rotation, Ok(true)) {
+        archive::list(dir)?
+    } else {
+        archives
+    };
+    let expired = expire_archives(dir, &archived, now)?;
+    Ok(Maintenance {
+        rotated: rotation?,
+        expired,
+    })
 }
 
-/// Checks the size again under the lock: a rotator that saw the old file before another one
-/// renamed it would otherwise rename the new, small file and drop a whole generation.
-fn rotate_locked(dir: &Path, max_bytes: u64, keep_for: Duration) -> Result<Rotation, BoardError> {
-    let current = dir.join(EVENTS_FILE);
-    if !reached(&current, max_bytes)? {
-        return Ok(Rotation::Skipped);
+fn expire_archives(dir: &Path, archives: &[Archive], now: u64) -> Result<bool, BoardError> {
+    if !archives
+        .first()
+        .is_some_and(|archive| archive_expired(archive.newest_ms, now))
+    {
+        return Ok(false);
     }
     let rotated = dir.join(EVENTS_ROTATED_FILE);
-    let dropped = match fs::metadata(&rotated) {
-        Ok(metadata) if changed_within(&metadata, keep_for) => return Ok(Rotation::Skipped),
-        Ok(_) => true,
-        Err(error) if error.kind() == io::ErrorKind::NotFound => false,
-        Err(source) => return Err(BoardError::io(&rotated, source)),
+    let source = match rotated_metadata(&rotated)? {
+        Some(metadata) => archive::pending_source(&rotated, &metadata, archives)?,
+        None => None,
     };
+    let mut expired = false;
+    for archive in archives {
+        if archive.is_pending(source.as_ref()) || !archive_expired(archive.newest_ms, now) {
+            break;
+        }
+        let path = dir.join(&archive.name);
+        match fs::remove_file(&path) {
+            Ok(()) => (),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => (),
+            Err(source) => return Err(BoardError::io(&path, source)),
+        }
+        expired = true;
+    }
+    Ok(expired)
+}
+
+fn rotated_metadata(path: &Path) -> Result<Option<Metadata>, BoardError> {
+    match fs::metadata(path) {
+        Ok(metadata) => Ok(Some(metadata)),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
+        Err(source) => Err(BoardError::io(path, source)),
+    }
+}
+
+fn rotate_locked(
+    dir: &Path,
+    max_bytes: u64,
+    keep_for: Duration,
+    now: u64,
+    archives: &[Archive],
+) -> Result<bool, BoardError> {
+    let current = dir.join(EVENTS_FILE);
+    if !reached(&current, max_bytes)? {
+        return Ok(false);
+    }
+    let rotated = dir.join(EVENTS_ROTATED_FILE);
+    if let Some(metadata) = rotated_metadata(&rotated)? {
+        if changed_within(&metadata, keep_for) {
+            return Ok(false);
+        }
+        if !metadata.is_file() {
+            return Err(BoardError::io(
+                &rotated,
+                io::Error::new(io::ErrorKind::InvalidData, "not a regular log file"),
+            ));
+        }
+        let cutoff = archive::cutoff(dir, now, KEEP_ROTATED_FOR.as_millis() as u64)?;
+        let bytes = fs::read(&rotated).map_err(|source| BoardError::io(&rotated, source))?;
+        archive::publish(dir, archives, &metadata, &bytes, cutoff, now)?;
+    }
     fs::rename(&current, &rotated).map_err(|source| BoardError::io(&current, source))?;
-    Ok(Rotation::Rotated { dropped })
+    archive::sync_directory(dir)?;
+    Ok(true)
 }
 
 fn reached(path: &Path, max_bytes: u64) -> Result<bool, BoardError> {
@@ -91,7 +156,6 @@ fn changed_within(metadata: &Metadata, window: Duration) -> bool {
 mod tests {
     use super::*;
     use crate::reader::{parse_events, read_all_events};
-    use crate::session::fold_sessions;
     use crate::task::open_append;
     use std::collections::BTreeMap;
     use std::io::Write;
@@ -115,16 +179,18 @@ mod tests {
         fs::read_to_string(dir.join(name)).ok()
     }
 
-    fn rotate_now(dir: &Path, max_bytes: u64) -> Rotation {
-        rotate_with(dir, max_bytes, Duration::ZERO).unwrap()
+    fn rotate_now(dir: &Path, max_bytes: u64) -> bool {
+        rotate_with(dir, max_bytes, Duration::ZERO, 0)
+            .unwrap()
+            .rotated
     }
 
     #[test]
     fn a_log_under_the_limit_stays() {
         let dir = tempfile::tempdir().unwrap();
-        assert_eq!(rotate_now(dir.path(), 10), Rotation::Skipped);
+        assert!(!rotate_now(dir.path(), 10));
         write(dir.path(), EVENTS_FILE, "short\n");
-        assert_eq!(rotate_now(dir.path(), 10), Rotation::Skipped);
+        assert!(!rotate_now(dir.path(), 10));
         assert_eq!(read(dir.path(), EVENTS_FILE).as_deref(), Some("short\n"));
         assert!(read(dir.path(), EVENTS_ROTATED_FILE).is_none());
     }
@@ -133,16 +199,10 @@ mod tests {
     fn rotation_replaces_the_older_generation() {
         let dir = tempfile::tempdir().unwrap();
         write(dir.path(), EVENTS_FILE, "first generation\n");
-        assert_eq!(
-            rotate_now(dir.path(), 10),
-            Rotation::Rotated { dropped: false }
-        );
+        assert!(rotate_now(dir.path(), 10));
         write(dir.path(), EVENTS_FILE, "second generation\n");
 
-        assert_eq!(
-            rotate_now(dir.path(), 10),
-            Rotation::Rotated { dropped: true }
-        );
+        assert!(rotate_now(dir.path(), 10));
 
         assert_eq!(
             read(dir.path(), EVENTS_ROTATED_FILE).as_deref(),
@@ -159,18 +219,12 @@ mod tests {
         write(dir.path(), EVENTS_FILE, "generation 1 is long\n");
         assert!(reached(&dir.path().join(EVENTS_FILE), 10).unwrap());
 
-        assert_eq!(
-            rotate_now(dir.path(), 10),
-            Rotation::Rotated { dropped: true }
-        );
+        assert!(rotate_now(dir.path(), 10));
         write(dir.path(), EVENTS_FILE, "gen 2\n");
         let lock = FileLock::try_acquire(&dir.path().join(EVENTS_LOCK_FILE))
             .unwrap()
             .unwrap();
-        assert_eq!(
-            rotate_locked(dir.path(), 10, Duration::ZERO).unwrap(),
-            Rotation::Skipped
-        );
+        assert!(!rotate_locked(dir.path(), 10, Duration::ZERO, 0, &[]).unwrap());
         drop(lock);
 
         assert_eq!(
@@ -189,13 +243,10 @@ mod tests {
             .unwrap();
         let started = std::time::Instant::now();
 
-        assert_eq!(rotate_now(dir.path(), 10), Rotation::Skipped);
+        assert!(!rotate_now(dir.path(), 10));
         assert!(started.elapsed() < Duration::from_secs(1));
         drop(lock);
-        assert_eq!(
-            rotate_now(dir.path(), 10),
-            Rotation::Rotated { dropped: false }
-        );
+        assert!(rotate_now(dir.path(), 10));
     }
 
     #[test]
@@ -211,11 +262,25 @@ mod tests {
             .unwrap();
         write(dir.path(), EVENTS_FILE, "a long enough line\n");
 
-        assert_eq!(
-            rotate_now(dir.path(), 10),
-            Rotation::Rotated { dropped: false }
-        );
+        assert!(rotate_now(dir.path(), 10));
         assert!(!lock.exists());
+    }
+
+    #[test]
+    fn a_live_rotator_can_hold_the_lock_past_its_stale_age() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join(EVENTS_LOCK_FILE);
+        let guard = FileLock::try_acquire(&path).unwrap().unwrap();
+        fs::File::options()
+            .write(true)
+            .open(&path)
+            .unwrap()
+            .set_modified(SystemTime::now() - Duration::from_secs(60))
+            .unwrap();
+        write(dir.path(), EVENTS_FILE, "a long enough line\n");
+        assert!(!rotate_now(dir.path(), 10));
+        drop(guard);
+        assert!(rotate_now(dir.path(), 10));
     }
 
     /// A hook that opened `events.jsonl` just before a rotation still holds the renamed file.
@@ -226,25 +291,25 @@ mod tests {
         let keep = Duration::from_millis(300);
         write(dir.path(), EVENTS_FILE, &line(0, 0));
         let mut stalled = open_append(&dir.path().join(EVENTS_FILE)).unwrap();
-        let first = rotate_with(dir.path(), 10, keep).unwrap();
-        assert_eq!(first, Rotation::Rotated { dropped: false });
+        let first = rotate_with(dir.path(), 10, keep, 0).unwrap().rotated;
+        assert!(first);
         write(dir.path(), EVENTS_FILE, &line(1, 0));
 
-        assert_eq!(
-            rotate_with(dir.path(), 10, keep).unwrap(),
-            Rotation::Skipped
-        );
+        assert!(!rotate_with(dir.path(), 10, keep, 0).unwrap().rotated);
         stalled.write_all(line(0, 1).as_bytes()).unwrap();
         assert_eq!(
             stalled.metadata().unwrap().nlink(),
             1,
             "the stalled write is still on disk"
         );
-        assert_eq!(read_all_events(dir.path()).unwrap().events.len(), 3);
+        assert_eq!(
+            read_all_events(dir.path()).unwrap().retained_events().len(),
+            3
+        );
 
         std::thread::sleep(keep);
-        let later = rotate_with(dir.path(), 10, keep).unwrap();
-        assert_eq!(later, Rotation::Rotated { dropped: true });
+        let later = rotate_with(dir.path(), 10, keep, 0).unwrap().rotated;
+        assert!(later);
     }
 
     #[test]
@@ -252,26 +317,20 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let lines: Vec<String> = (0..40).map(|seq| line(seq % 3, seq)).collect();
         write(dir.path(), EVENTS_FILE, &lines[..25].concat());
-        assert_eq!(
-            rotate_now(dir.path(), 1),
-            Rotation::Rotated { dropped: false }
-        );
+        assert!(rotate_now(dir.path(), 1));
         let mut log = open_append(&dir.path().join(EVENTS_FILE)).unwrap();
         log.write_all(lines[25..].concat().as_bytes()).unwrap();
 
         let replayed = read_all_events(dir.path()).unwrap();
         let joined = parse_events(&lines.concat());
-        assert_eq!(replayed, joined);
+        assert_eq!(replayed.retained_events(), joined.events);
+        assert_eq!(replayed.bad_lines, joined.bad_lines);
         assert_eq!(
-            fold_sessions(&replayed.events),
-            fold_sessions(&joined.events)
+            replayed.fold_sessions(),
+            crate::session::fold_sessions(&joined.events)
         );
     }
 
-    /// Writers open, append one line, and close, as the hook does, while a rotator renames the log
-    /// every few kilobytes with no grace period. Each dropped generation is hard-linked first so the
-    /// test can still see it: no line may tear, repeat, or fall out of its writer's order. A line a
-    /// stalled writer could lose to a dropped generation is covered by the grace-period test.
     #[test]
     fn appends_racing_rotation_tear_no_line_and_keep_order() {
         const WRITERS: usize = 4;
@@ -280,34 +339,29 @@ mod tests {
         const MIN_GENERATIONS: usize = 6;
         let dir = tempfile::tempdir().unwrap();
         let root = dir.path().to_path_buf();
-        let archive = root.join("archive");
-        fs::create_dir(&archive).unwrap();
         let done = Arc::new(AtomicBool::new(false));
         let deadline = Instant::now() + Duration::from_secs(60);
         let generations = Arc::new(AtomicUsize::new(0));
         let rotations = Arc::new(AtomicUsize::new(0));
 
         let rotator = {
-            let (root, archive, done, generations, rotations) = (
+            let (root, done, generations, rotations) = (
                 root.clone(),
-                archive.clone(),
                 done.clone(),
                 generations.clone(),
                 rotations.clone(),
             );
             std::thread::spawn(move || {
                 while !done.load(Ordering::Relaxed) {
-                    let generation = generations.load(Ordering::Relaxed);
-                    let link = archive.join(generation.to_string());
-                    let linked = fs::hard_link(root.join(EVENTS_ROTATED_FILE), &link).is_ok();
-                    let rotation = rotate_with(&root, 4_000, Duration::ZERO).unwrap();
-                    if matches!(rotation, Rotation::Rotated { .. }) {
+                    let replaces = root.join(EVENTS_ROTATED_FILE).is_file();
+                    if rotate_with(&root, 4_000, Duration::from_millis(50), 0)
+                        .unwrap()
+                        .rotated
+                    {
                         rotations.fetch_add(1, Ordering::Relaxed);
-                    }
-                    if rotation == (Rotation::Rotated { dropped: true }) {
-                        generations.store(generation + 1, Ordering::Relaxed);
-                    } else if linked {
-                        fs::remove_file(&link).unwrap();
+                        if replaces {
+                            generations.fetch_add(1, Ordering::Relaxed);
+                        }
                     }
                     std::thread::yield_now();
                 }
@@ -339,7 +393,7 @@ mod tests {
                         }
                         assert!(
                             Instant::now() < deadline,
-                            "the rotator dropped too few generations in time"
+                            "the rotator archived too few generations in time"
                         );
                     }
                 })
@@ -352,20 +406,16 @@ mod tests {
         let generations = generations.load(Ordering::Relaxed);
         assert!(
             generations >= MIN_GENERATIONS,
-            "the rotator dropped {generations} generations"
+            "the rotator archived {generations} generations"
         );
 
-        let mut text = String::new();
-        for generation in 0..generations {
-            text.push_str(&fs::read_to_string(archive.join(generation.to_string())).unwrap());
-        }
-        text.push_str(&read(&root, EVENTS_ROTATED_FILE).unwrap_or_default());
-        text.push_str(&read(&root, EVENTS_FILE).unwrap_or_default());
-        let parsed = parse_events(&text);
+        let parsed = read_all_events(&root).unwrap();
         assert_eq!(parsed.bad_lines, 0, "no torn line");
         let mut seen = BTreeMap::<String, Vec<u64>>::new();
-        for event in parsed.events {
-            seen.entry(event.session_id).or_default().push(event.ts_ms);
+        for event in parsed.retained_events() {
+            seen.entry(event.session_id.clone())
+                .or_default()
+                .push(event.ts_ms);
         }
         assert_eq!(seen.len(), WRITERS);
         for (writer, count) in written.into_iter().enumerate() {
@@ -378,3 +428,7 @@ mod tests {
         }
     }
 }
+
+#[cfg(test)]
+#[path = "archive_tests.rs"]
+mod archive_tests;

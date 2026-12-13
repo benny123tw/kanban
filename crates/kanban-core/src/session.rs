@@ -178,7 +178,7 @@ impl Session {
 fn apply_event(s: &mut Session, ev: &Event, event_order: Option<usize>) {
     s.event_count += 1;
     let kind = ev.kind();
-    let turn = ev.turn_id.as_deref().filter(|t| !t.trim().is_empty());
+    let turn = turn_id(ev);
     let live_turn = turn.filter(|t| !s.ended_turns.contains(*t));
     let late_blocked = match turn {
         Some(_) => live_turn.is_none(),
@@ -372,6 +372,13 @@ fn apply_event(s: &mut Session, ev: &Event, event_order: Option<usize>) {
     record_transition(s, ev.ts_ms, event_order);
 }
 
+fn turn_id(event: &Event) -> Option<&str> {
+    event
+        .turn_id
+        .as_deref()
+        .filter(|turn| !turn.trim().is_empty())
+}
+
 /// Changes while ended move the baseline without a row, so a revival is compared with the state it left.
 fn record_transition(s: &mut Session, ts_ms: u64, event_order: Option<usize>) {
     let changed = s.raw_state != s.shown_state;
@@ -425,7 +432,7 @@ fn subagent_activity(ev: &Event) -> bool {
     is_tool_event(ev) && !is_blank(ev.detail.agent_id.as_deref())
 }
 
-fn is_tool_event(ev: &Event) -> bool {
+pub(crate) fn is_tool_event(ev: &Event) -> bool {
     matches!(
         ev.event.as_str(),
         "PreToolUse" | "PostToolUse" | "PostToolUseFailure"
@@ -501,6 +508,13 @@ fn ends_with_question(msg: &str) -> bool {
 
 /// Async hook writes can arrive out of order. Use timestamps and keep log order for ties.
 pub fn fold_sessions(events: &[Event]) -> Vec<Session> {
+    fold_with_positions(events, |index| (index, 0))
+}
+
+pub(crate) fn fold_with_positions(
+    events: &[Event],
+    position: impl Fn(usize) -> (usize, u64),
+) -> Vec<Session> {
     let mut order: Vec<_> = events
         .iter()
         .enumerate()
@@ -515,9 +529,125 @@ pub fn fold_sessions(events: &[Event]) -> Vec<Session> {
             keys.push(key.clone());
             Session::new(ev)
         });
-        apply_event(s, ev, Some(i));
+        let (event_order, omitted) = position(i);
+        apply_event(s, ev, Some(event_order));
+        s.event_count += omitted;
     }
     keys.into_iter().filter_map(|k| map.remove(&k)).collect()
+}
+
+pub(crate) fn compact_prefix(rows: &[(usize, &Event)], retained: &mut [Option<u64>]) {
+    let Some((&(first, event), rest)) = rows.split_first() else {
+        return;
+    };
+    let mut state = Session::new(event);
+    apply_event(&mut state, event, Some(first));
+    for run in rest.split_inclusive(|(_, event)| !is_tool_event(event)) {
+        compact_run(run, &mut state, retained);
+    }
+}
+
+pub(crate) fn compact_after_prompt(
+    rows: &[(usize, &Event)],
+    older_newest: u64,
+    retained: &mut [Option<u64>],
+) {
+    let Some((&(_, mut previous), rest)) = rows.split_first() else {
+        return;
+    };
+    for run in rest.split_inclusive(|(_, event)| !is_tool_event(event)) {
+        let (&(checkpoint, end), candidates) = run.split_last().unwrap();
+        // A turnless prompt resets the tool and approval state; Stop clears any remaining tools.
+        // All older events must precede the prompt so losing any of them cannot affect this run.
+        if previous.ts_ms > older_newest
+            && previous.kind() == Kind::Prompt
+            && turn_id(previous).is_none()
+            && end.kind() == Kind::TurnEnd
+            && candidates.iter().all(|(_, event)| {
+                turn_id(event).is_none()
+                    && (event.cwd.is_empty() || !end.cwd.is_empty() || event.cwd == previous.cwd)
+                    && (event.transcript_path.is_none()
+                        || end.transcript_path.is_some()
+                        || event.transcript_path == previous.transcript_path)
+                    && (event.env.tmux_pane.is_none()
+                        || end.env.tmux_pane.is_some()
+                        || event.env.tmux_pane == previous.env.tmux_pane)
+            })
+        {
+            omit_run(checkpoint, candidates, retained);
+        }
+        previous = end;
+    }
+}
+
+fn compact_run(rows: &[(usize, &Event)], state: &mut Session, retained: &mut [Option<u64>]) {
+    let Some((&(checkpoint, event), candidates)) = rows.split_last() else {
+        return;
+    };
+    if candidates.is_empty() {
+        apply_event(state, event, Some(checkpoint));
+        return;
+    }
+
+    let mut compacted = trial_state(state, rows);
+    let mut full = compacted.clone();
+    for &(index, event) in rows {
+        apply_event(&mut full, event, Some(index));
+    }
+    apply_event(&mut compacted, event, Some(checkpoint));
+    compacted.event_count += candidates.len() as u64;
+    if compacted == full {
+        omit_run(checkpoint, candidates, retained);
+        apply_event(state, event, Some(checkpoint));
+        state.event_count += candidates.len() as u64;
+    } else if rows.len() > 2 {
+        let (left, right) = rows.split_at(rows.len() / 2);
+        compact_run(left, state, retained);
+        compact_run(right, state, retained);
+    } else {
+        for &(index, event) in rows {
+            apply_event(state, event, Some(index));
+        }
+    }
+}
+
+fn omit_run(checkpoint: usize, candidates: &[(usize, &Event)], retained: &mut [Option<u64>]) {
+    for &(index, _) in candidates {
+        retained[index] = None;
+    }
+    retained[checkpoint] = Some(candidates.len() as u64);
+}
+
+fn trial_state(state: &mut Session, rows: &[(usize, &Event)]) -> Session {
+    let mut live = HashSet::new();
+    let mut ended = HashSet::new();
+    for turn in rows.iter().filter_map(|(_, event)| turn_id(event)) {
+        if state.live_turns.contains(turn) {
+            live.insert(turn.to_owned());
+        }
+        if state.ended_turns.contains(turn) {
+            ended.insert(turn.to_owned());
+        }
+    }
+    // Only the checkpoint can end turns. It can test whether the live set is empty or move
+    // all live IDs together, so one ID that no event can name represents the unmentioned live IDs.
+    if live.len() < state.live_turns.len() {
+        live.insert(String::new());
+    }
+    let live = std::mem::replace(&mut state.live_turns, live);
+    let ended = std::mem::replace(&mut state.ended_turns, ended);
+    // Both trials start with the same history. Compare only appended rows and any new end
+    // snapshot, which only the checkpoint can replace and only if the session is still live.
+    let transitions = std::mem::take(&mut state.transitions);
+    let clear_ends = std::mem::take(&mut state.clear_ends);
+    let open_turns = std::mem::take(&mut state.open_turns_at_end);
+    let trial = state.clone();
+    state.live_turns = live;
+    state.ended_turns = ended;
+    state.transitions = transitions;
+    state.clear_ends = clear_ends;
+    state.open_turns_at_end = open_turns;
+    trial
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
