@@ -33,6 +33,17 @@ struct KeyLayout {
     }
   }
 
+  /// What the board, task detail, and palette read from the key that a global `chord` registers.
+  /// They read a key without its modifiers, Shift aside, as `ShortcutPress` does. On a layout such
+  /// as Dvorak – QWERTY ⌘ that table differs from the Command table, so the chords differ.
+  func pageChord(forKeyOf chord: KeyChord) -> KeyChord? {
+    guard let keyCode = keyCode(typingWithCommand: chord.key),
+      let typed = characters(keyCode, modifiers: chord.modifiers.contains(.shift) ? shiftKey : 0)?
+        .lowercased().first
+    else { return nil }
+    return KeyChord(typed, chord.modifiers)
+  }
+
   private func characters(_ keyCode: UInt16, modifiers: Int) -> String? {
     data.withUnsafeBytes { bytes -> String? in
       guard let layout = bytes.bindMemory(to: UCKeyboardLayout.self).baseAddress else { return nil }

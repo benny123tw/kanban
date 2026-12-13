@@ -169,6 +169,7 @@ public enum ChordRefusal: Equatable, Sendable {
   case usedBy(KeyAction)
   case usedByMultiple([KeyAction])
   case usedByFixedKey
+  case takesKey(TakenKey)
 
   public var replaceable: KeyAction? {
     if case .usedBy(let action) = self, !action.isFixed { action } else { nil }
@@ -188,6 +189,21 @@ public enum ChordRefusal: Equatable, Sendable {
     case .usedBy(let action): "\(chord) is used by \(action.title)."
     case .usedByMultiple(let actions): "\(chord) is used by \(actions.map(\.title).joined(separator: ", "))."
     case .usedByFixedKey: "\(chord) is used by a fixed key."
+    case .takesKey(let key): key.message(chord)
+    }
+  }
+}
+
+/// A board, task detail, or palette key that a global chord would take on the current keyboard
+/// layout, although the two chords type different characters.
+public enum TakenKey: Equatable, Sendable {
+  case action(KeyAction)
+  case fixed
+
+  func message(_ chord: String) -> String {
+    switch self {
+    case .action(let action): "\(chord) uses the same key as \(action.title) on this keyboard layout."
+    case .fixed: "\(chord) uses the same key as a fixed key on this keyboard layout."
     }
   }
 }
@@ -317,6 +333,17 @@ public final class Keymap {
     let owners = Self.owners(of: chord, besides: action, in: bindings)
     if owners.count > 1 { return .usedByMultiple(owners) }
     return owners.first.map(ChordRefusal.usedBy)
+  }
+
+  /// The character checks in `refusal(for:typing:binding:)` hold on every layout. This one holds on
+  /// `layout` only, so registration repeats it whenever the layout or a binding changes.
+  func keyTaken(by chord: KeyChord, on layout: KeyLayout) -> TakenKey? {
+    guard let read = layout.pageChord(forKeyOf: chord), read != chord else { return nil }
+    let owner = KeyAction.allCases.first { action in
+      action.scopes.isDisjoint(with: [.global, .app]) && bindings[action]?.trigger == read
+    }
+    if let owner { return .action(owner) }
+    return read.paletteSelectionAlias != nil || read.isPaletteEditingKey ? .fixed : nil
   }
 
   @discardableResult

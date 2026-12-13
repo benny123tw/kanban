@@ -733,12 +733,21 @@ macOS takes a registered chord before any app sees it, Kanban included. A global
 - With `board` and `detail`, bare keys can't collide, because a global chord needs a modifier. Page chords with ⌃ or ⌥ can, such as ⌃U for half a page up.
 - With `palette`, ⌃ chords can collide, such as ⌃J. The palette's fixed keys refuse a global binding too, so ⌃N, ⌃P, and Cocoa editing chords such as ⌃A and ⌃D stay with text fields in Kanban and in every other app.
 
+These checks compare characters, which can miss a shared key. A global chord registers the key that types its character with ⌘. The board, task detail, and palette read a key without its modifiers, Shift aside. On a layout such as Dvorak – QWERTY ⌘ the two tables differ: global ⌃C registers the key that the palette reads as ⌃J. A second check therefore reads the global chord's key as a page key on the current layout, and compares the result with the board, task detail, and palette bindings and the palette's fixed keys.
+
+- When recording, a match refuses the chord with “⌃C uses the same key as Move selection down on this keyboard layout.”, or “… as a fixed key …”. **Replace** isn't offered, because the two chords differ.
+- Registration repeats the check whenever it runs, so a layout change or a new page or palette binding can turn up a match for a saved global chord. Kanban then leaves the hotkey unregistered, so the page or palette key keeps working, and the row shows the same message. The binding stays saved, and the hotkey registers again once the match goes away.
+- `app` chords need ⌘, and menus read the same Command table, so they share no key with a global chord of another character.
+
+The check covers the selected layout only. A global chord saved on one layout is checked again when the layout changes, not for every installed layout in advance. Recording a page or palette chord doesn't run the check, so a new page binding that a global chord's key already reads as takes priority, and the global row shows the conflict. Shortcuts of other apps are compared by neither characters nor keys.
+
 **When macOS refuses a chord.** The binding stays saved, and the row shows why below its title until the binding changes or registration succeeds. VoiceOver hears the same reason after the capture announcement.
 
 | Result | Row |
 | --- | --- |
 | `eventHotKeyExistsErr` | “⌃⌥⌘K is used by another app.” |
 | No key on the current layout types the character | “⌃⌥⌘Ö isn’t on the current keyboard layout.” |
+| The key reads as a page or palette key (Kanban doesn't register it) | “⌃C uses the same key as Move selection down on this keyboard layout.” |
 | Any other error | “macOS refused ⌃⌥⌘K (error -50).” with the status |
 
 Kanban registers with `kEventHotKeyExclusive`. In a test on macOS 26.5.1, a second exclusive registration of a chord failed with `eventHotKeyExistsErr`, from another process or the same one. An exclusive registration succeeded after another process had registered the chord without that option. CarbonEvents.h says that the earlier registrant then stops getting the chord while Kanban holds it. Kanban therefore detects only apps that register exclusively. macOS shortcuts set in System Settings aren't detected either, and `KeyChord.reservedBySystem` lists only some of them.
@@ -758,7 +767,7 @@ Nothing polls. If the other app releases the chord while Kanban stays in the bac
 
 **Shortcuts sheet.** The sheet lists the app's window commands, so it also lists the bound global actions, under Anywhere on your Mac (§4.9). It shows the effective binding even when macOS refused it. Settings shows the reason.
 
-**Tests.** `GlobalHotKeys` keeps the registration state and talks to macOS through `HotKeyRegistrar`, so Swift tests drive refusals and retries with a fake. One test uses the Carbon registrar. It registers ⌃⌥⇧⌘J, checks that a second exclusive registration fails, and sends itself a `kEventHotKeyPressed` event. It runs only where a probe registration of that chord succeeds, and it shows as skipped elsewhere. A sandboxed session refused every hotkey with `eventInternalErr` (-9868), and another app may hold the chord. The probe calls Carbon directly, so a fault in the registrar still fails the test. CI's `mac` job runs it through `make -C swift test` on the macOS runner, and the log says whether it ran or was skipped. No test presses a real key, because posting key events needs Accessibility permission.
+**Tests.** `GlobalHotKeys` keeps the registration state and talks to macOS through `HotKeyRegistrar`, so Swift tests drive refusals and retries with a fake. One test uses the Carbon registrar. It registers ⌃⌥⇧⌘J, checks that a second exclusive registration fails, and sends itself a `kEventHotKeyPressed` event. It runs only where a probe registration of that chord succeeds, and it shows as skipped elsewhere. A sandboxed session refused every hotkey with `eventInternalErr` (-9868), and another app may hold the chord. The probe calls Carbon directly, so a fault in the registrar still fails the test. CI's `mac` job runs it through `make -C swift test` on the macOS runner, and the log says whether it ran or was skipped. Layout tests read layouts that ship with macOS, such as Brazilian ABNT2, ABC – AZERTY, and Dvorak – QWERTY ⌘, by ID without selecting them, and skip where the session can't read input sources. No test presses a real key, because posting key events needs Accessibility permission.
 
 ## 12. Deferred to M3
 

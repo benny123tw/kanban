@@ -171,11 +171,18 @@ enum RecorderKey: Equatable {
 }
 
 extension RecorderKey {
-  /// What the key does to a recording of `action`, with the keymap's verdict on a chord.
-  @MainActor func event(recording action: KeyAction, keymap: Keymap) -> ShortcutRecorder.Event? {
+  /// What the key does to a recording of `action`, with the keymap's verdict on a chord. A global
+  /// chord is also checked against the page and palette keys of `layout`.
+  @MainActor func event(
+    recording action: KeyAction, keymap: Keymap, layout: @autoclosure () -> KeyLayout? = KeyLayout.current()
+  ) -> ShortcutRecorder.Event? {
     switch self {
     case .chord(let chord, let typed):
-      .press(chord, refusal: keymap.refusal(for: chord, typing: typed, binding: action))
+      .press(
+        chord,
+        refusal: keymap.refusal(for: chord, typing: typed, binding: action)
+          ?? (action.scopes.contains(.global) ? layout().flatMap { keymap.keyTaken(by: chord, on: $0) } : nil)
+          .map(ChordRefusal.takesKey))
     case .refused(let chord, let refusal): .press(chord, refusal: refusal)
     case .cancel: .cancel
     case .clear: .clear(action)

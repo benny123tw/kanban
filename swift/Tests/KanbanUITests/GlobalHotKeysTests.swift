@@ -11,6 +11,7 @@ private let showBoardDefault = KeyChord("k", controlOptionCommand)
 /// chord that another action holds, as an exclusive registration does.
 @MainActor
 private final class FakeRegistrar: HotKeyRegistrar {
+  var layout: KeyLayout?
   var refusals: [KeyChord: HotKeyFailure] = [:]
   private(set) var registered: [KeyAction: KeyChord] = [:]
   private(set) var calls = 0
@@ -191,6 +192,61 @@ private final class FakeRegistrar: HotKeyRegistrar {
     #expect(
       try announcement(keyEvent(kVK_ANSI_K, "K", .shift)) == "Global shortcuts need Command, Option, or Control.")
     #expect(temporary.keymap.isDefault(.globalShowBoard))
+  }
+
+  /// On Dvorak – QWERTY ⌘, global ⌃C registers the key that the palette reads as ⌃J.
+  @Test(.needsInstalledLayouts) func aGlobalChordThatTakesAPageOrPaletteKeyIsRefused() throws {
+    let temporary = try TemporaryKeymap()
+    defer { temporary.remove() }
+    let keymap = temporary.keymap
+    let dvorak = try #require(KeyLayout(id: dvorakQwertyCommand))
+    let abc = try #require(KeyLayout(id: "com.apple.keylayout.ABC"))
+    #expect(keymap.keyTaken(by: KeyChord("c", .control), on: dvorak) == .action(.paletteDown))
+    #expect(keymap.keyTaken(by: KeyChord("r", .control), on: dvorak) == .fixed)
+    #expect(keymap.keyTaken(by: KeyChord("x", .control), on: dvorak) == nil)
+    #expect(keymap.keyTaken(by: showBoardDefault, on: dvorak) == nil)
+    #expect(keymap.keyTaken(by: KeyChord("c", .control), on: abc) == nil)
+
+    var recorder = ShortcutRecorder()
+    _ = recorder.send(.arm(.globalShowBoard))
+    let press = try keyEvent(kVK_ANSI_C, "\u{3}", .control, ignoringModifiers: "j")
+    let event = try #require(
+      RecorderKey(press, for: .globalShowBoard).event(recording: .globalShowBoard, keymap: keymap, layout: dvorak))
+    #expect(
+      recorder.send(event)?.announcement
+        == "Control C uses the same key as Move selection down on this keyboard layout.")
+    #expect(recorder.send(.replace) == nil)
+    #expect(keymap.isDefault(.globalShowBoard))
+  }
+
+  /// A layout change, or a new page or palette binding, can make a saved global chord take a key.
+  @Test(.needsInstalledLayouts) func registrationLeavesAChordThatTakesAPageOrPaletteKeyOff() throws {
+    let temporary = try TemporaryKeymap()
+    defer { temporary.remove() }
+    let keymap = temporary.keymap
+    let registrar = FakeRegistrar()
+    let hotKeys = GlobalHotKeys(registrar: registrar)
+    let controlC = KeyChord("c", .control)
+    #expect(keymap.bind(controlC, to: .globalCommandPalette) == nil)
+    hotKeys.update(from: keymap)
+    #expect(registrar.registered == [.globalShowBoard: showBoardDefault, .globalCommandPalette: controlC])
+
+    registrar.layout = try #require(KeyLayout(id: dvorakQwertyCommand))
+    hotKeys.reregister(from: keymap)
+    #expect(registrar.registered == [.globalShowBoard: showBoardDefault])
+    #expect(hotKeys.failures == [.globalCommandPalette: .takesKey(.action(.paletteDown))])
+    #expect(
+      HotKeyFailure.takesKey(.action(.paletteDown)).message("⌃C")
+        == "⌃C uses the same key as Move selection down on this keyboard layout.")
+
+    #expect(keymap.bind(KeyChord("g", .control), to: .paletteDown) == nil)
+    hotKeys.update(from: keymap)
+    #expect(registrar.registered == [.globalShowBoard: showBoardDefault, .globalCommandPalette: controlC])
+    #expect(hotKeys.failures.isEmpty)
+
+    keymap.bind(KeyChord("j", .control), to: .paletteDown)
+    hotKeys.update(from: keymap)
+    #expect(registrar.registered == [.globalShowBoard: showBoardDefault])
   }
 
   @Test func registrationFollowsBindingChanges() throws {

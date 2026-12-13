@@ -7,12 +7,15 @@ public enum HotKeyFailure: Equatable, Sendable {
   case usedByAnotherApp
   /// No key on the current keyboard layout types the chord's character.
   case notOnLayout
+  /// Kanban leaves the chord unregistered, so the page or palette key keeps working.
+  case takesKey(TakenKey)
   case refused(OSStatus)
 
   func message(_ chord: String) -> String {
     switch self {
     case .usedByAnotherApp: "\(chord) is used by another app."
     case .notOnLayout: "\(chord) isn’t on the current keyboard layout."
+    case .takesKey(let key): key.message(chord)
     case .refused(let status): "macOS refused \(chord) (error \(status))."
     }
   }
@@ -20,6 +23,7 @@ public enum HotKeyFailure: Equatable, Sendable {
 
 @MainActor
 protocol HotKeyRegistrar: AnyObject {
+  var layout: KeyLayout? { get }
   func register(_ chord: KeyChord, for action: KeyAction) -> HotKeyFailure?
   func unregister(_ action: KeyAction)
 }
@@ -42,16 +46,22 @@ public final class GlobalHotKeys {
   /// Also tries again each chord that macOS refused before.
   public func update(from keymap: Keymap) {
     guard !suspended else { return }
-    let wanted = Dictionary(
-      uniqueKeysWithValues: KeyAction.allCases.compactMap { action in
-        action.scopes.contains(.global) ? keymap.chord(for: action).map { (action, $0) } : nil
-      })
+    let layout = registrar.layout
+    var wanted: [KeyAction: KeyChord] = [:]
+    var failures: [KeyAction: HotKeyFailure] = [:]
+    for action in KeyAction.allCases where action.scopes.contains(.global) {
+      guard let chord = keymap.chord(for: action) else { continue }
+      if let taken = layout.flatMap({ keymap.keyTaken(by: chord, on: $0) }) {
+        failures[action] = .takesKey(taken)
+      } else {
+        wanted[action] = chord
+      }
+    }
     // Every release comes first, so a chord that moves to another action is free when it registers again.
     for (action, chord) in registered where wanted[action] != chord {
       registrar.unregister(action)
       registered[action] = nil
     }
-    var failures: [KeyAction: HotKeyFailure] = [:]
     for action in KeyAction.allCases {
       guard let chord = wanted[action], registered[action] == nil else { continue }
       if let failure = registrar.register(chord, for: action) {
@@ -121,6 +131,8 @@ final class CarbonHotKeyRegistrar: HotKeyRegistrar {
     for hotKey in hotKeys.values { UnregisterEventHotKey(hotKey) }
     if let handler { RemoveEventHandler(handler) }
   }
+
+  var layout: KeyLayout? { KeyLayout.current() }
 
   /// The ID is the action's position in the table.
   static func hotKeyID(for action: KeyAction) -> EventHotKeyID {
