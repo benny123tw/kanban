@@ -18,7 +18,7 @@ An agent-first task tracker that retains activity and context across Claude Code
 
 ## Build and test
 
-The core, CLI, hook, and FFI crates support Rust 1.85. The Swift binding generator requires Rust 1.88. Use the toolchain pinned in `rust-toolchain.toml` for workspace builds. Tests require `git`.
+The core, CLI, and hook crates support Rust 1.85. The FFI crate requires Rust 1.91. The Swift binding generator requires Rust 1.88. Use the toolchain pinned in `rust-toolchain.toml` for workspace builds. Tests require `git`.
 
 ```sh
 cargo build --locked --release -p kanban-cli -p kanban-hook

@@ -48,6 +48,26 @@ jobs:
         if: ${{ !cancelled() }}
         run: bash .github/scripts/test-publish-release.sh
 
+  # rust-toolchain.toml selects a newer compiler; +1.85 checks the workspace floor.
+  rust_msrv:
+    name: Rust 1.85
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    steps:
+      - name: Check out source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install Rust 1.85
+        run: |
+          rustup toolchain install 1.85 --profile minimal --no-self-update
+          rustc +1.85 --version
+
+      - name: Test core, CLI, and hook on Rust 1.85
+        run: cargo +1.85 test --locked -p kanban-core -p kanban-cli -p kanban-hook
+
   mac_changes:
     name: Mac changes
     runs-on: ubuntu-latest
