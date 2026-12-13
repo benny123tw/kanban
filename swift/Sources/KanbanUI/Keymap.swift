@@ -104,7 +104,7 @@ public enum KeyAction: String, CaseIterable, Sendable {
     guard isPageAction, case .chord(let chord) = binding else { return binding.display }
     if chord == .questionMark { return "?" }
     if self == .boardLast, binding == defaultBinding { return "G" }
-    return chord.modifiers.isEmpty ? String(chord.key) : chord.display
+    return chord.modifiers.isEmpty && chord.isRecordable ? String(chord.key) : chord.display
   }
 
   func spoken(_ binding: KeyBinding) -> String {

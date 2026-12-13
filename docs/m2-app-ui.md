@@ -690,7 +690,7 @@ keyBindings = {
 
 The Board, Task detail, and Command palette headings match the shortcuts sheet (§4.9). The sheet shows the shared actions in both page groups. Settings lists each action once, because one binding serves both pages, and the shared heading says so.
 
-An editable row shows its binding in a recorder field, a **Clear** button, and a **Reset** button when the binding differs from the default. Board and task detail keys show as the sheet shows them: `j`, `gg`, `G`, and `?`. A fixed row shows its keycap. **Reset All** restores every default. A change applies immediately in the menu bar, the board window, and the popover.
+An editable row shows its binding in a recorder field, a **Clear** button, and a **Reset** button when the binding differs from the default. Board and task detail keys show as the sheet shows them: `j`, `gg`, `G`, and `?`. A key that types nothing visible shows its name, so a refusal reads “Space can’t be used as a shortcut.” A fixed row shows its keycap. **Reset All** restores every default. A change applies immediately in the menu bar, the board window, and the popover.
 
 - Click the field to record, and click it again to cancel. Only one row records at a time.
 - The next chord is bound, or the row says why it can't be. A row that refused a chord keeps recording, so the next chord can try again.

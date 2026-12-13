@@ -172,6 +172,33 @@ private final class Recording {
     #expect(temporary.stored == nil)
   }
 
+  @Test func refusalLinesNameKeysThatTypeNothingVisible() throws {
+    let temporary = try TemporaryKeymap()
+    defer { temporary.remove() }
+    let recording = Recording(temporary.keymap)
+    func line(_ event: NSEvent, for action: KeyAction) -> String? {
+      guard case .refused(let action, let binding, let refusal) = recording.press(event, for: action) else {
+        return nil
+      }
+      return refusal.message(action.display(binding))
+    }
+    let keys: [(Int, String, NSEvent.ModifierFlags, String)] = [
+      (kVK_Space, " ", [], "Space"),
+      (kVK_Return, "\r", [], "Return"),
+      (kVK_ANSI_KeypadEnter, "\u{3}", .numericPad, "Enter"),
+      (kVK_F5, "\u{F708}", .function, "F5"),
+      (kVK_DownArrow, "\u{F701}", [.function, .numericPad], "↓"),
+      (kVK_Home, "\u{F729}", .function, "Home"),
+    ]
+    for action in [KeyAction.boardOpen, .detailNext] {
+      for (code, characters, flags, name) in keys {
+        #expect(try line(keyEvent(code, characters, flags), for: action) == "\(name) can’t be used as a shortcut.")
+      }
+    }
+    #expect(try line(keyEvent(kVK_ANSI_G, "g", []), for: .boardOpen) == "g is used by First card.")
+    #expect(try line(keyEvent(kVK_ANSI_J, "j", []), for: .detailPrevious) == "j is used by Next task.")
+  }
+
   @Test func paletteRowsTakeControlWithOptionalShiftAndLeaveTheFixedKeys() throws {
     let temporary = try TemporaryKeymap()
     defer { temporary.remove() }
