@@ -262,7 +262,7 @@ M2 has no other sidebar items. See [§12](#12-deferred-to-m3). M3 adds the statu
 
 ### 4.2 Toolbar
 
-On the leading edge, **Back** and **Forward** as ghost icon buttons (‹ ›, see §9.1). Then the title of the current view (“Board” or “Needs you”) and a subtitle in `inkTertiary` (“N open tasks” or “Agents waiting on you”). The trailing edge holds the key hints when available (§4.9), then **Refresh** (secondary, ⌘R) and **New Task** (primary, ⌘N). All four buttons show their shortcut badges on a held ⌘ (§4.10).
+On the leading edge, **Back** and **Forward** as ghost icon buttons (‹ ›, see §9.1). Then the title of the current view (“Board” or “Needs you”) and a subtitle in `inkTertiary` (“N open tasks” or “Agents waiting on you”). The trailing edge holds the key hints when available (§4.9), then **Refresh** (secondary, ⌘R) and **New Task** (primary, ⌘N). Refresh and New Task always show their keycaps. Back and Forward show theirs on a held ⌘ (§4.10).
 
 ### 4.3 Board view
 
@@ -572,9 +572,9 @@ All four phases of the keyboard navigation design are complete. List-page cursor
 
 Hold ⌘ alone for 400 ms in the key board window to show badges. The delay prevents a flash during quick shortcuts such as ⌘C, ⌘K, and ⌘N. Releasing ⌘, pressing any other key, adding another modifier, losing the key window, or opening the command palette, New Task sheet, Keyboard Shortcuts, or setup guide starts hiding the badges immediately and cancels a pending show. If ⌘ is still down after any of these interruptions, release and press it again to start a new hold.
 
-The sidebar badges label **Board**, **Needs you**, **Working**, **Waiting for next**, and **Done** with ⌘1 through ⌘5, including the selected item. The toolbar badges label **Back** (⌘[), **Forward** (⌘]), **Refresh** (⌘R), and **New Task** (⌘N). The command palette has no opening button, and **Archive All Done…** has no shortcut. Badges are scoped to the board window because the menu bar popover's shortcuts are local to its buttons.
+The sidebar badges label **Board**, **Needs you**, **Working**, **Waiting for next**, and **Done** with ⌘1 through ⌘5, including the selected item. The toolbar badges label **Back** (⌘[) and **Forward** (⌘]). **Refresh** and **New Task** already show ⌘R and ⌘N in their labels, so they get no second badge. The command palette has no opening button, and **Archive All Done…** has no shortcut. Badges are scoped to the board window because the menu bar popover's shortcuts are local to its buttons.
 
-Badges reuse the palette's `Keycap` and overlay the controls to prevent layout shift. Sidebar badges sit near the trailing edge, clear of the labels and counts. History badges sit below their chevrons. Refresh and New Task keep their trailing keycap space reserved. Disabled buttons dim the badge with the rest of the button. Badges fade in and out over 120 ms using `Theme.Motion.hover`. With Reduce Motion they switch instantly.
+Badges reuse the palette's `Keycap` and overlay the controls to prevent layout shift. Sidebar badges sit near the trailing edge, clear of the labels and counts. History badges sit below their chevrons. Disabled buttons dim the badge with the rest of the button. Badges fade in and out over 120 ms using `Theme.Motion.hover`. With Reduce Motion they switch instantly.
 
 `AppShortcut` defines the bindings and derives the displayed keys. The app's menu commands, board controls, help text, badges, palette command keycaps, and **Anywhere in the window** rows in Keyboard Shortcuts all use this table so a rebinding updates each surface.
 

@@ -788,8 +788,7 @@ private struct ToolbarView: View {
         Task { await model.refresh() }
       } label: {
         RefreshIcon(model: model)
-        Text("Refresh")
-        ShortcutBadge(.refresh).reservingSpace()
+        ShortcutLabel(title: "Refresh", keys: AppShortcut.refresh.display)
       }
       .buttonStyle(KanbanButtonStyle(kind: .secondary))
       .keyboardShortcut(AppShortcut.refresh.keyboardShortcut)
@@ -799,8 +798,7 @@ private struct ToolbarView: View {
       Button {
         model.newTaskRequested = true
       } label: {
-        Text("New Task")
-        ShortcutBadge(.newTask, onPrimary: true).reservingSpace()
+        ShortcutLabel(title: "New Task", keys: AppShortcut.newTask.display, onPrimary: true)
       }
       .buttonStyle(KanbanButtonStyle(kind: .primary))
       .keyboardShortcut(AppShortcut.newTask.keyboardShortcut)

@@ -230,28 +230,18 @@ extension EnvironmentValues {
 
 struct ShortcutBadge: View {
   let shortcut: AppShortcut
-  let onPrimary: Bool
   @Environment(\.showsShortcutBadges) private var visible
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
-  init(_ shortcut: AppShortcut, onPrimary: Bool = false) {
-    self.shortcut = shortcut
-    self.onPrimary = onPrimary
-  }
+  init(_ shortcut: AppShortcut) { self.shortcut = shortcut }
 
   var body: some View {
-    Keycap(text: shortcut.display, onPrimary: onPrimary)
+    Keycap(text: shortcut.display)
       .fixedSize()
       .opacity(visible ? 1 : 0)
       .animation(reduceMotion ? nil : Theme.Motion.hover, value: visible)
       .allowsHitTesting(false)
       .accessibilityHidden(true)
-  }
-
-  func reservingSpace() -> some View {
-    Keycap(text: shortcut.display, onPrimary: onPrimary)
-      .hidden()
-      .overlay { self }
   }
 }
 
