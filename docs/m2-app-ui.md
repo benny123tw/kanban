@@ -16,7 +16,7 @@ The mockups live in a private Claude canvas (page “v3 Linear + Glass”, appro
 ## 1. Principles
 
 1. **Dense and quiet.** Both appearances use neutral surfaces, gray text, and hairline separators. The app follows the dense, keyboard-first style of tools like Linear without copying any product's branding, colors, or layout.
-2. **Color only means status.** Color appears in 8 pt status glyphs, the blocked reason text, and the needs-you count. Nothing else is tinted. There are no colored chips, tinted cards, or colored section headers.
+2. **Color only means status.** Color appears in 8 pt status glyphs, the blocked reason text, and the needs-you count. Nothing else is tinted. There are no colored chips, tinted cards, or colored section headers. The selected card's ring is the one exception. It uses the system accent, as the macOS focus ring does (§4.9).
 3. **Shape and word, never color alone.** Each status has its own glyph shape, and its name always appears next to it or in its column header.
 4. **Keyboard first.** Frequent actions have shortcuts, and buttons show them.
 5. **Glass only on floating layers.** The menu bar popover uses system Liquid Glass (§5) and the ⌘K palette uses regular glass (§4.7). The board, cards, and detail use solid surfaces.
@@ -44,7 +44,8 @@ The app resolves colors from the application-wide appearance (§4.8). Light uses
 | `hairlineHighContrast` | white 12% | black 12% | Hairlines under Increase Contrast |
 | `cardBorder` | white 7% | black 7% | Card border, 1 pt |
 | `cardBorderStrong` | white 13% | black 13% | Hovered card and opaque palette borders |
-| `cardBorderSelected` | white 20% | black 20% | Selected card border |
+| `cardSelectionRing` | `controlAccentColor` | `controlAccentColor` | Selected card ring, 2 pt (§4.9) |
+| `cardSelectionRingBacking` | `inkTertiary` or clear | `inkTertiary` or clear | 1 pt line inside the ring where the accent is under 3:1 on `card` (§4.9) |
 | `field` | white 4% | black 4% | Input field fill |
 | `tile` | `#17181B` | `#EFEFF2` | Empty state tile |
 | `markTile` | `#1F2024` | `#E7E7EC` | Board mark tile |
@@ -61,7 +62,7 @@ The app resolves colors from the application-wide appearance (§4.8). Light uses
 | `avatarInk` | `#C8C9CE` | `#42444D` | Agent avatar letter |
 | `pickSelected` | `#17181C` | `#EBEBF0` | Setup agent card under the pointer or picked |
 | `pickBorderSelected` | white 34% | black 34% | Picked setup agent card outline |
-| `dropTarget` | `working` at 85% | `working` at 85% | Session drop target outline |
+| `dropTarget` | `working` at 85% | `working` at 85% | Session drop target outline, dashed 1.5 pt |
 | `progressTodo` | `#2A2B30` | `#D9DAE0` | Setup progress dots for upcoming steps |
 | `notificationPreview` | `#28292E` at 72% | `#F0F0F4` at 72% | Setup notification preview fill |
 | `claudeMark` | `#D97757` | `#D97757` | Claude brand mark |
@@ -268,7 +269,7 @@ On the leading edge, **Back** and **Forward** as ghost icon buttons (‹ ›, se
 1. **Needs you** section: a 32 pt group header with the needs-you glyph, “Needs you”, and the attention count, on a `groupBand` fill. Then one 40 pt row per attention task: glyph, ID, title, attention text (fills the remaining width and truncates), agent avatar, relative time, and **Copy resume**. Clicking the row opens that task’s detail (§9). When the set is empty but the board has tasks, show one row: “Nothing needs you.” When there are no tasks at all, hide the section: it would only repeat the empty Needs you column (§7, No tasks).
 2. **Columns**: five columns in §3.1 order. Each header has the glyph, column name, and count. Cards stack below. An empty column shows “No tasks” in `inkTertiary`.
 
-Clicking a card selects it and opens its detail (§9). Closing the detail or going Back returns to the board with that card selected. The keyboard moves the same selection (§4.9).
+Clicking a card selects it and opens its detail (§9). Closing the detail or going Back returns to the board with that card selected. The keyboard moves the same selection (§4.9). The selected card has a 2 pt ring in the system accent.
 
 ### 4.4 Needs you view
 
@@ -323,7 +324,7 @@ All Rust calls run off the main actor. Errors surface as text near the control t
 - Cards and rows are buttons. Their label reads ID, title, status, agents, session count, and age, for example “KAN-19, Task timeline projection in core, Working, Claude and Codex, 3 sessions, updated 12 seconds ago”.
 - Icon-only and repeated buttons carry a specific label, for example “Copy resume command for KAN-18”.
 - Everything is reachable with the keyboard. Focus rings use the system style. The board's cards also have a keyboard cursor (§4.9).
-- The five ink tiers, `blockedText`, and `needsYou` meet 4.5:1 on `window` and `card` in both appearances. Status glyphs target 3:1 on `card`. The original dark `done` glyph measures 2.78:1. The contrast test tracks that existing shortfall against the original colors.
+- The five ink tiers, `blockedText`, and `needsYou` meet 4.5:1 on `window` and `card` in both appearances. Status glyphs target 3:1 on `card`. The original dark `done` glyph measures 2.78:1. The contrast test tracks that existing shortfall against the original colors. The selection ring or its backing meets 3:1 on `card` for every system accent in both appearances. A test process cannot set the system accent, so the test runs the backing rule on each accent's `controlAccentColor` as measured on macOS 26.5.
 - Respect Reduce Motion (§2.4), Reduce Transparency (see §5 and §4.7), and Increase Contrast (use `hairlineHighContrast`).
 
 ## 9. Task detail (PR 5)
@@ -540,6 +541,12 @@ Each move scrolls the card into view without animation. The board scrolls vertic
 The keys move the same `ScrollPosition` that history restores (§9.1). Back and Forward therefore return to a ⌃D offset as they do to a mouse scroll, and the detail's Activity still returns to the row at its top edge.
 
 The cursor is `BoardModel.selectedTaskID`, the selection that a click sets, that the board draws, and that history saves and restores (§9.1). A separate cursor would have to stay in step with all three. A move sets the selection directly and adds no history page, as J and K do in the detail, so Back returns to the previous page rather than to the previous card.
+
+The selected card has a 2 pt `cardSelectionRing` in the system accent, so the cursor follows the accent chosen in System Settings, as the macOS keyboard focus ring does. A click selects the same way, so a clicked card gets the same ring. In 0.3.0-rc.1 the selection was a 1 pt neutral border at 20%. On a light card it measured 1.61:1, against 1.35:1 for a hovered card's border, so the cursor was hard to find. With the default accent the ring measures 4.02:1 on a light card and 4.55:1 on a dark card.
+
+Some accents are too light to stand out from a light card on their own: Yellow measures 1.56:1, Green 2.43:1, Orange 2.57:1, and Graphite 2.88:1. Where the accent is under 3:1 on `card`, a 1 pt `inkTertiary` line runs just inside the ring, and that line measures 5.47:1. Every accent clears 3:1 on a dark card, so dark cards never get the line. The line is not drawn for every accent, because with Blue it turns the focus ring into a heavier double outline. `cardSelectionRingBacking` makes this choice when its color is resolved, from the same accent the ring is drawn with, so the two stay in step when the accent changes.
+
+The ring and its backing are drawn inside the card's edge, over its border. They move neither the layout nor the text, and the columns' scroll views cannot clip them. They are drawn after the 55% opacity of Done cards, so a selected Done card keeps a full-strength ring. The `dropTarget` outline is dashed, so it stays distinct from the solid ring whatever the accent, even when the selected card sits next to the drop target. While a dragged session is over the selected card, the `dropTarget` outline replaces the ring, so the two never show on the same card. Increase Contrast keeps the ring.
 
 The board keys, ⌃D and ⌃U, and the detail's J / K, `/`, and `?` act only while all of these hold, and otherwise go to whatever has the keyboard. ⌃D and ⌃U are the only chords the keys handle, and only with Control alone. Caps Lock may be on. With Shift, Option, Command, or Fn added, as in ⌃⇧D or Fn-⌃D, the chord is left to the system and existing shortcuts, like every other chord with ⌘, ⌃, or ⌥. A text field keeps ⌃D and ⌃U, so in the palette's search field or a detail edit ⌃D still deletes forward.
 
