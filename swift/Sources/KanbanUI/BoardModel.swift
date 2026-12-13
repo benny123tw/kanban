@@ -85,6 +85,9 @@ public final class BoardModel {
   }
   var shortcutsOpen = false
   var pagesCovered: Bool { newTaskRequested || paletteOpen || shortcutsOpen }
+  /// ⌃D presses minus ⌃U presses. The current page's main scroll view moves half a page for each
+  /// press it adds.
+  private(set) var halfPageCount = 0
   public var unassignedNotice: String?
   var showsArchivedTasks = false
   private var isArchivingDone = false
@@ -847,6 +850,10 @@ public final class BoardModel {
   func moveCursor(_ move: CursorMove) {
     guard let target = shownBoard?.cursorTarget(move, from: selectedTaskID) else { return }
     selectedTaskID = target
+  }
+
+  func scrollHalfPage(_ direction: HalfPage) {
+    halfPageCount += direction == .down ? 1 : -1
   }
 
   func openCursor() async {

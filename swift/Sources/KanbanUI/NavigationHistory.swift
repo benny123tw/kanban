@@ -26,6 +26,32 @@ public enum ScrollKey: Hashable, Sendable {
 
   /// Detail offsets belong to one task; the board and the status lists keep theirs across pages.
   var belongsToTask: Bool { self == .detailMain || self == .detailProperties }
+
+  var scrollsByHalfPage: Bool { self == .board || self == .detailMain }
+}
+
+/// ⌃D and ⌃U.
+enum HalfPage {
+  case down, up
+
+  /// Control alone. With Shift, Option, or Command too, the chord is left to the system and other
+  /// shortcuts.
+  init?(key: KeyEquivalent, modifiers: EventModifiers) {
+    guard modifiers.intersection([.shift, .control, .option, .command]) == .control else { return nil }
+    // Caps Lock can report the key in upper case.
+    switch key.character.lowercased() {
+    case "d": self = .down
+    case "u": self = .up
+    default: return nil
+    }
+  }
+
+  /// `count` half pages from `current`, down when positive and up when negative, kept within the
+  /// content. Nil when the view is already at the end it moves toward, as when all the content fits.
+  static func offset(from current: CGFloat, by count: Int, visible: CGFloat, content: CGFloat) -> CGFloat? {
+    let target = min(max(current + CGFloat(count) * visible / 2, 0), max(content - visible, 0))
+    return target == current ? nil : target
+  }
 }
 
 /// Where a scroll view was left.
@@ -116,18 +142,52 @@ enum DetailPage: Equatable {
 struct PageScroll {
   let initial: [ScrollKey: ScrollSpot]
   let record: (@MainActor (ScrollKey, ScrollSpot) -> Void)?
+  /// Read by the scroll view that acts on it rather than by the page, so a press redraws only that
+  /// scroll view. Nil for a page drawn under a swipe, which never scrolls by key.
+  let halfPageCount: @MainActor () -> Int?
 
   /// A page that was just left can still report as its rows go away, after the model has cleared
   /// the offsets for the next page, so only the page on screen writes.
   static func current(_ model: BoardModel, page: Page) -> PageScroll {
-    PageScroll(initial: model.scroll) { [weak model] key, spot in
-      guard let model, model.page == page else { return }
-      model.scroll[key] = spot
-    }
+    PageScroll(
+      initial: model.scroll,
+      record: { [weak model] key, spot in
+        guard let model, model.page == page else { return }
+        model.scroll[key] = spot
+      },
+      halfPageCount: { [weak model] in model?.halfPageCount })
   }
 
   static func revealed(_ entry: HistoryEntry) -> PageScroll {
-    PageScroll(initial: entry.scroll, record: nil)
+    PageScroll(initial: entry.scroll, record: nil, halfPageCount: { nil })
+  }
+}
+
+/// Not observed, so scrolling does not redraw the scroll view that keeps it.
+@MainActor
+private final class HalfPageScroller {
+  private var geometry: ScrollGeometry?
+  /// Where an animated scroll is headed and how far it still was at the last report. A press during
+  /// it continues from where it is headed, so quick presses and key repeat each move a full half
+  /// page. The animation's completion is no guide: it runs before the scroll lands.
+  private var flight: (target: CGFloat, distance: CGFloat)?
+
+  func update(_ geometry: ScrollGeometry) {
+    self.geometry = geometry
+    guard let flight else { return }
+    let distance = abs(geometry.contentOffset.y - flight.target)
+    // Landed, or another scroll moved the view away from the target.
+    self.flight = distance < 1 || distance > flight.distance ? nil : (flight.target, distance)
+  }
+
+  func target(after halfPages: Int) -> CGFloat? {
+    guard let geometry,
+      let target = HalfPage.offset(
+        from: flight?.target ?? geometry.contentOffset.y, by: halfPages, visible: geometry.containerSize.height,
+        content: geometry.contentSize.height)
+    else { return nil }
+    flight = (target, abs(geometry.contentOffset.y - target))
+    return target
   }
 }
 
@@ -189,7 +249,9 @@ private struct RememberedScroll: ViewModifier {
   let key: ScrollKey
   let scroll: PageScroll
   let rows: LazyRowFrames?
+  @Environment(\.accessibilityReduceMotion) private var reduceMotion
   @State private var position: ScrollPosition
+  @State private var halfPages = HalfPageScroller()
   private let savedRow: TopRow?
 
   init(key: ScrollKey, scroll: PageScroll, rows: LazyRowFrames?) {
@@ -211,6 +273,13 @@ private struct RememberedScroll: ViewModifier {
         }
         rows.report = { [record = scroll.record, key] spot in record?(key, spot) }
         rows.scrolled(to: offset)
+      }
+      .onScrollGeometryChange(for: ScrollGeometry.self) { $0 } action: { halfPages.update($1) }
+      // Presses that arrive between two updates of the view change the count once, and the
+      // difference carries all of them.
+      .onChange(of: key.scrollsByHalfPage ? scroll.halfPageCount() : nil) { old, new in
+        guard let old, let new, let target = halfPages.target(after: new - old) else { return }
+        withAnimation(reduceMotion ? nil : Theme.Motion.halfPageScroll) { position.scrollTo(y: target) }
       }
       .task { await returnToSavedRow() }
   }
