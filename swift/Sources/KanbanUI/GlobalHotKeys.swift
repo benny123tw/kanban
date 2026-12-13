@@ -105,7 +105,7 @@ final class CarbonHotKeyRegistrar: HotKeyRegistrar {
   }
 
   func register(_ chord: KeyChord, for action: KeyAction) -> HotKeyFailure? {
-    guard let keyCode = Self.keyCode(typing: chord.key) else { return .notOnLayout }
+    guard let keyCode = KeyLayout.current()?.keyCode(typingWithCommand: chord.key) else { return .notOnLayout }
     var hotKey: EventHotKeyRef?
     // Exclusive, so the second of Kanban and Kanban Dev to register a chord learns that the other has it.
     let status = RegisterEventHotKey(
@@ -127,31 +127,6 @@ final class CarbonHotKeyRegistrar: HotKeyRegistrar {
   private func handlePress(_ id: UInt32) {
     guard KeyAction.allCases.indices.contains(Int(id)) else { return }
     pressed(KeyAction.allCases[Int(id)])
-  }
-
-  /// The key that types `character` with ⌘ on the current layout, which is how the recorder reads a
-  /// global binding. Main keys have lower key codes than keypad keys that type the same character.
-  static func keyCode(typing character: Character) -> UInt16? {
-    guard let source = TISCopyCurrentKeyboardLayoutInputSource()?.takeRetainedValue(),
-      let property = TISGetInputSourceProperty(source, kTISPropertyUnicodeKeyLayoutData)
-    else { return nil }
-    let layoutData = Unmanaged<CFData>.fromOpaque(property).takeUnretainedValue() as Data
-    let modifierState = UInt32(cmdKey >> 8) & 0xFF
-    return layoutData.withUnsafeBytes { bytes -> UInt16? in
-      guard let layout = bytes.bindMemory(to: UCKeyboardLayout.self).baseAddress else { return nil }
-      for keyCode in UInt16(0)..<128 {
-        var deadKeyState: UInt32 = 0
-        var length = 0
-        var characters = [UniChar](repeating: 0, count: 4)
-        let status = UCKeyTranslate(
-          layout, keyCode, UInt16(kUCKeyActionDown), modifierState, UInt32(LMGetKbdType()),
-          OptionBits(kUCKeyTranslateNoDeadKeysBit), &deadKeyState, characters.count, &length, &characters)
-        if status == noErr, String(utf16CodeUnits: characters, count: length).lowercased() == String(character) {
-          return keyCode
-        }
-      }
-      return nil
-    }
   }
 }
 
