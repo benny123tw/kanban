@@ -3,6 +3,7 @@ import SwiftUI
 
 public struct BoardWindowView: View {
   @Bindable var model: BoardModel
+  @Environment(Keymap.self) private var keymap
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
   @FocusState private var keysFocused: Bool
   /// The running swipe's amount: positive reveals the previous page, negative the next.
@@ -77,6 +78,7 @@ public struct BoardWindowView: View {
       if !unassignedTitleOpen, model.draft == nil { reclaimKeys() }
     }
     .onChange(of: boardKeysEnabled) { if !boardKeysEnabled { gPrefix.reset() } }
+    .onChange(of: keymap.binding(for: .boardFirst)) { gPrefix.reset() }
     // Key repeat is left out: a held Esc would cancel the edit and then close the detail.
     .onKeyPress(.escape, phases: .down) { press in
       guard detailOpen, !keysTaken, !press.hasShortcutModifiers else { return .ignored }
@@ -113,49 +115,35 @@ public struct BoardWindowView: View {
   private var boardKeysEnabled: Bool { pageKeysEnabled && !detailOpen }
 
   private func handlePageKey(_ press: KeyPress) -> KeyPress.Result {
-    guard pageKeysEnabled else { return .ignored }
-    if let halfPage = HalfPage(key: press.key, modifiers: press.modifiers) {
-      model.scrollHalfPage(halfPage)
-      return .handled
-    }
-    guard !press.hasShortcutModifiers else { return .ignored }
-    if press.phase == .down {
-      switch press.characters {
-      case "/":
-        model.paletteOpen = true
-        return .handled
-      case "?":
-        model.shortcutsOpen = true
-        return .handled
-      default: break
+    guard pageKeysEnabled, let action = keymap.action(for: ShortcutPress(press), in: detailOpen ? .detail : .board)
+    else { return .ignored }
+    switch action {
+    case .boardCursorDown: model.moveCursor(.down)
+    case .boardCursorUp: model.moveCursor(.up)
+    case .boardCursorLeft: model.moveCursor(.left)
+    case .boardCursorRight: model.moveCursor(.right)
+    case .boardFirst:
+      if case .doubleTap = keymap.binding(for: .boardFirst) {
+        if gPrefix.press(at: .now, phase: press.phase) { model.moveCursor(.first) }
+      } else {
+        model.moveCursor(.first)
       }
+    case .boardLast: model.moveCursor(.last)
+    case .boardOpen: Task { await model.openCursor() }
+    case .boardPalette: model.paletteOpen = true
+    case .boardShortcuts: model.shortcutsOpen = true
+    case .boardHalfPageDown: model.scrollHalfPage(.down)
+    case .boardHalfPageUp: model.scrollHalfPage(.up)
+    case .detailNext: Task { await model.openNeighbor(1) }
+    case .detailPrevious: Task { await model.openNeighbor(-1) }
+    default: return .ignored
     }
-    if detailOpen {
-      switch press.characters {
-      case "j", "k":
-        Task { await model.openNeighbor(press.characters == "j" ? 1 : -1) }
-        return .handled
-      default: return .ignored
-      }
-    }
-    if press.characters == "g", !press.modifiers.contains(.shift) {
-      if press.phase == .down, gPrefix.press(at: .now) { model.moveCursor(.first) }
-      return .handled
-    }
-    if let move = CursorMove(press) {
-      model.moveCursor(move)
-      return .handled
-    }
-    guard press.phase == .down, press.key == .return || press.characters == "o" else { return .ignored }
-    Task { await model.openCursor() }
     return .handled
   }
 
   private func observeKeyDown(_ event: NSEvent) {
     commandHold.keyDown(event.modifierFlags)
-    if event.characters != "g" || !event.modifierFlags.isDisjoint(with: [.command, .control, .option, .shift]) {
-      gPrefix.reset()
-    }
+    if ShortcutPress(event).map(keymap.matchesBoardFirstPrefix) != true { gPrefix.reset() }
   }
 
   private func observeFlagsChanged(_ event: NSEvent) {
@@ -372,23 +360,11 @@ private struct SwipeStart {
   let forward: HistoryEntry?
 }
 
-extension CursorMove {
-  fileprivate init?(_ press: KeyPress) {
-    switch (press.key, press.characters) {
-    case (.downArrow, _), (_, "j"): self = .down
-    case (.upArrow, _), (_, "k"): self = .up
-    case (.leftArrow, _), (_, "h"): self = .left
-    case (.rightArrow, _), (_, "l"): self = .right
-    case (_, "G") where press.modifiers.contains(.shift): self = .last
-    default: return nil
-    }
-  }
-}
-
 struct BoardGPrefix {
   private var deadline: ContinuousClock.Instant?
 
-  mutating func press(at time: ContinuousClock.Instant) -> Bool {
+  mutating func press(at time: ContinuousClock.Instant, phase: KeyPress.Phases = .down) -> Bool {
+    guard phase == .down else { return false }
     if let deadline, time < deadline {
       reset()
       return true
@@ -689,30 +665,37 @@ private struct Breadcrumb: View {
   }
 }
 
-private struct PageKeyHints: View {
+struct PageKeyHints: View {
   let detail: Bool
+  @Environment(Keymap.self) private var keymap
 
   var body: some View {
-    HStack(spacing: 6) {
-      if detail {
-        Keycap(text: "esc")
-        Text("board")
-        Keycap(text: "J").padding(.leading, 8)
-        Keycap(text: "K")
-        Text("next task")
-      } else {
-        Keycap(text: "j")
-        Keycap(text: "k")
-        Text("move")
-        Keycap(text: "↩").padding(.leading, 8)
-        Text("open")
+    HStack(spacing: 14) {
+      ForEach(Self.rows(detail: detail, keymap: keymap), id: \.title) { row in
+        HStack(spacing: 6) {
+          ForEach(row.keys, id: \.self) { Keycap(text: $0) }
+          Text(row.title)
+        }
       }
-      Keycap(text: "?").padding(.leading, 8)
-      Text("keys")
     }
     .font(Theme.Font.meta)
     .foregroundStyle(Theme.inkTertiary)
     .accessibilityHidden(true)
+  }
+
+  static func rows(detail: Bool, keymap: Keymap) -> [KeyboardShortcutsView.Row] {
+    func group(_ title: String, _ actions: [KeyAction]) -> [KeyboardShortcutsView.Row] {
+      KeyboardShortcutsView.rows(title, actions, keymap: keymap) { keymap.pageDisplay($0, uppercase: detail) }
+    }
+    var rows: [KeyboardShortcutsView.Row]
+    if detail {
+      rows = [("board", ["esc"])] + group("next task", [.detailNext, .detailPrevious])
+    } else {
+      let open = keymap.isDefault(.boardOpen) ? nil : keymap.pageDisplay(.boardOpen)
+      rows = group("move", [.boardCursorDown, .boardCursorUp]) + [("open", ["↩"] + (open.map { [$0] } ?? []))]
+    }
+    rows += group("keys", [.boardShortcuts])
+    return rows.filter { !$0.keys.isEmpty }
   }
 }
 

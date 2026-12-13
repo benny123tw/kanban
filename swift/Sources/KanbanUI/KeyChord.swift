@@ -24,6 +24,14 @@ public struct KeyModifiers: OptionSet, Hashable, Sendable {
     if flags.contains(.command) { insert(.command) }
   }
 
+  init(_ flags: EventModifiers) {
+    self = []
+    if flags.contains(.control) { insert(.control) }
+    if flags.contains(.option) { insert(.option) }
+    if flags.contains(.shift) { insert(.shift) }
+    if flags.contains(.command) { insert(.command) }
+  }
+
   var eventModifiers: EventModifiers {
     var modifiers: EventModifiers = []
     if contains(.control) { modifiers.insert(.control) }
@@ -31,6 +39,54 @@ public struct KeyModifiers: OptionSet, Hashable, Sendable {
     if contains(.shift) { modifiers.insert(.shift) }
     if contains(.command) { modifiers.insert(.command) }
     return modifiers
+  }
+}
+
+struct ShortcutPress {
+  let key: KeyEquivalent
+  let characters: String
+  let modifiers: EventModifiers
+  let phase: KeyPress.Phases
+
+  init(key: KeyEquivalent, characters: String, modifiers: EventModifiers = [], phase: KeyPress.Phases = .down) {
+    self.key = key
+    self.characters = characters
+    self.modifiers = modifiers
+    self.phase = phase
+  }
+
+  init(_ press: KeyPress) {
+    self.init(key: press.key, characters: press.characters, modifiers: press.modifiers, phase: press.phase)
+  }
+
+  init?(_ event: NSEvent) {
+    guard !event.modifierFlags.contains(.function), !event.modifierFlags.contains(.numericPad),
+      let characters = event.characters, let base = event.charactersIgnoringModifiers?.first
+    else { return nil }
+    self.init(
+      key: KeyEquivalent(base), characters: characters, modifiers: KeyModifiers(event.modifierFlags).eventModifiers,
+      phase: event.isARepeat ? .repeat : .down)
+  }
+
+  var hasShortcutModifiers: Bool { !modifiers.isDisjoint(with: [.command, .control, .option]) }
+
+  func chord(in scope: KeyScope) -> KeyChord? {
+    guard modifiers.isSubset(of: [.control, .option, .shift, .command, .capsLock]) else { return nil }
+    let modifiers = KeyModifiers(modifiers)
+    if scope == .board || scope == .detail, !hasShortcutModifiers {
+      switch characters {
+      case "?": return KeyChord("/", .shift)
+      case "/": return KeyChord("/", [])
+      default: break
+      }
+    }
+    let base = key.character
+    let chord = KeyChord(base.lowercased().first ?? base, modifiers)
+    if (scope == .board || scope == .detail), chord == KeyChord("/", .shift) {
+      // On layouts where this chord types another symbol, it must not open the shortcuts sheet.
+      return nil
+    }
+    return chord
   }
 }
 

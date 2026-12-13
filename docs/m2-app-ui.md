@@ -520,7 +520,7 @@ The **Appearance** picker applies to the entire app immediately, including windo
 
 ### 4.9 Keyboard cursor on the board
 
-The board's selected card is also its keyboard cursor. The keys below work on the board page while no detail is open. ⌃D and ⌃U also work in a task detail.
+The board's selected card is also its keyboard cursor. The keys below are the defaults on the board page while no detail is open. The palette, Keyboard Shortcuts, and half-page actions also work in a task detail. Phase 2 of #104 is complete. Both pages handle and display the effective bindings from §4.11.
 
 | Key | Behavior |
 | --- | --- |
@@ -552,7 +552,7 @@ Some accents are too light to stand out from a light card on their own: Yellow m
 
 The ring and its backing are drawn inside the card's edge, over its border. They move neither the layout nor the text, and the columns' scroll views cannot clip them. They are drawn after the 55% opacity of Done cards, so a selected Done card keeps a full-strength ring. The `dropTarget` outline is dashed, so it stays distinct from the solid ring whatever the accent, even when the selected card sits next to the drop target. While a dragged session is over the selected card, the `dropTarget` outline replaces the ring, so the two never show on the same card. Increase Contrast keeps the ring.
 
-The board keys, ⌃D and ⌃U, and the detail's J / K, `/`, and `?` act only while all of these hold, and otherwise go to whatever has the keyboard. ⌃D and ⌃U are the only chords the keys handle, and only with Control alone. Caps Lock may be on. With Shift, Option, Command, or Fn added, as in ⌃⇧D or Fn-⌃D, the chord is left to the system and existing shortcuts, like every other chord with ⌘, ⌃, or ⌥. A text field keeps ⌃D and ⌃U, so in the palette's search field or a detail edit ⌃D still deletes forward.
+The board and detail bindings act only while all of these hold. By default, half-page scrolling requires Control alone. Caps Lock may be on. With Shift, Option, Command, or Fn added, the default half-page chords leave the event to the system and other shortcuts. A text field keeps ⌃D and ⌃U, so in the palette's search field or a detail edit ⌃D still deletes forward.
 
 - The board window's root holds keyboard focus. The root's key handlers also see keys typed into a field inside the window, so focus on the root itself is required.
 - The board or a task detail is on screen. A failed board read replaces it with Try again (§7) while the last board stays loaded, and the keys do nothing then.
@@ -561,13 +561,13 @@ The board keys, ⌃D and ⌃U, and the detail's J / K, `/`, and `?` act only whi
 - The command palette, the New Task sheet, and Keyboard Shortcuts are closed.
 - The Unassigned title field in the sidebar (§6, Create task from session) is closed.
 
-The trailing toolbar shows `j` `k` move, `↩` open, and `?` keys on the board, and the detail hints in §9. Both rows use the same focus gate as the keys. They disappear when focus leaves the root or something else takes the keyboard, so a loss of keyboard control is visible. Opening or closing tasks, moving between them, and refreshing leave the hints available while the root retains focus. The held-⌘ badges have their own window-level gate (§4.10).
+The trailing toolbar shows `j` `k` move, `↩` open, and `?` keys on the board, and the detail hints in §9. Both rows use the same focus gate as the keys and follow the effective bindings. The board's Return hint stays available as a fixed alias, and the toolbar also shows an override for Open selected card. They disappear when focus leaves the root or something else takes the keyboard, so a loss of keyboard control is visible. Opening or closing tasks, moving between them, and refreshing leave the hints available while the root retains focus. The held-⌘ badges have their own window-level gate (§4.10).
 
 The root takes the keyboard back after many events, such as a task opened from a notification or the popover. While the Unassigned title field is open, the root skips these hand-backs, and Esc, J, and K in the detail also leave their keys to the field. Once the field closes, the root takes the keyboard back. When an overlay was opened over the title field, the field takes the keyboard back after the last overlay closes, with its text selected as on any focus. Setting the root's focus state to false would also take the keyboard from the field, so the root skips the hand-back entirely.
 
-**Keyboard Shortcuts** opens with `?` on the board or in detail, or with the always-available palette command. It uses the palette's width and placement, centered horizontally 80 pt below the top of the window. The panel fades over 120 ms, also under Reduce Motion. An opaque `card` fill, a `cardBorderStrong` hairline, and 12 pt corners keep the palette the window's only glass layer (§1). The sheet uses the palette's keycaps and groups the available bindings into Board, Task detail, Command palette, and Anywhere in the window. The last group reads the effective ⌘ bindings from the keymap (§4.11) and leaves out cleared ones. Go to section and Back / forward share a row while their keys are the defaults. Once one of them changes, each action gets its own row, so a key never reads as another action's.
+**Keyboard Shortcuts** opens with `?` on the board or in detail, or with the always-available palette command. It uses the palette's width and placement, centered horizontally 80 pt below the top of the window. The panel fades over 120 ms, also under Reduce Motion. An opaque `card` fill, a `cardBorderStrong` hairline, and 12 pt corners keep the palette the window's only glass layer (§1). The sheet uses the palette's keycaps and groups the available bindings into Board, Task detail, Command palette, and Anywhere in the window. Each group reads the effective bindings from the keymap (§4.11) and leaves out cleared actions. Related actions share a row while their keys are the defaults. When any binding in that row changes, each bound action gets its own row. Fixed aliases remain visible.
 
-The sheet takes keyboard focus while open. Esc or `?` dismisses only the sheet, leaving the detail underneath in place. A click outside, a change of page (including ⌘1–⌘5 and ⌘[ / ⌘]), or opening the palette with ⌘K or the New Task sheet with ⌘N also dismisses it. Board and detail keys, swipes, and mouse side buttons are inactive while it covers the page. When the last overlay closes, focus returns as it does after dismissing the palette.
+The sheet takes keyboard focus while open. Esc or the effective Toggle keyboard shortcuts binding, `?` by default, dismisses only the sheet, leaving the detail underneath in place. A click outside, a change of page (including ⌘1–⌘5 and ⌘[ / ⌘]), or opening the palette with ⌘K or the New Task sheet with ⌘N also dismisses it. Board and detail keys, swipes, and mouse side buttons are inactive while it covers the page. When the last overlay closes, focus returns as it does after dismissing the palette.
 
 All four phases of the keyboard navigation design are complete. List-page cursors, count prefixes such as `3j`, single-key mutations, and undo were deferred. [Issue #100](https://github.com/benny123tw/kanban/issues/100)
 
@@ -587,16 +587,16 @@ SwiftUI has no modifier-only key event. The board's local AppKit monitor (`PageN
 
 ### 4.11 Customizable shortcuts
 
-People can change, clear, or reset a shortcut that collides with another app or with their habits ([#104](https://github.com/benny123tw/kanban/issues/104)). Phase 1 covers the ⌘ commands.
+People can change, clear, or reset a shortcut that collides with another app or with their habits ([#104](https://github.com/benny123tw/kanban/issues/104)). Phase 1 added the ⌘ commands. Phase 2 added the board, detail, and palette bindings. Settings lists the ⌘ commands.
 
-**The table.** `KeyAction` lists each action with a stable ID such as `app.newTask`, a scope, a title, a default chord, and a fixed flag. `Keymap` holds the effective binding of each action, which is the default unless an override is stored. Every place that shows or handles one of these keys reads the effective binding:
+**The table.** `KeyAction` lists each action with a stable ID such as `app.newTask`, a set of scopes, a title, a default binding, and a fixed flag. `Keymap` holds the effective binding of each action, which is the default unless an override is stored. Every place that shows or handles one of these keys reads the effective binding:
 
 - the Go menu and the Settings menu item
 - the sidebar, the toolbar, and the empty board's **New Task** button
 - the popover's buttons
 - help text and the held-⌘ badges (§4.10)
 - the palette's command keycaps (§4.7)
-- the **Anywhere in the window** rows in Keyboard Shortcuts (§4.9)
+- the board and detail toolbar hints and all four groups in Keyboard Shortcuts (§4.9)
 
 A cleared action has no key equivalent and shows no keycap or badge. Views get the keymap from the SwiftUI environment, and the menus read it from the app.
 
@@ -606,11 +606,33 @@ A cleared action has no key equivalent and shows no keycap or badge. Views get t
 | `board`, `detail` | Behind the focus gate in §4.9 | May use bare keys |
 | `palette` | The palette's search field | ⌃, optionally with ⇧, never ⌥ |
 
-Bindings in overlapping scopes can't share a chord. `app` overlaps every scope. `board` and `detail` don't overlap each other, so J and K act in both. Phase 1 puts only `app` actions in the table. The other scopes and their rules are there for phase 2.
+Bindings in overlapping scopes can't share a chord. For conflicts, `app` overlaps every scope. The other scopes overlap only themselves. A shared action has one ID and both `board` and `detail` in its scope set, so its binding must be available on both pages. An action exclusive to the board can use the same binding as one exclusive to the detail.
 
-**Fixed keys.** Arrows, Return, Esc, Tab and Shift-Tab, the palette's ⌃N and ⌃P, text editing keys, Settings (⌘,), and the popover's Open Board (⌘O) never change. Settings and Open Board are table entries with the fixed flag, so the conflict check still counts them.
+| Action ID | Scopes | Default |
+| --- | --- | --- |
+| `board.cursorDown` | board | `j` |
+| `board.cursorUp` | board | `k` |
+| `board.cursorLeft` | board | `h` |
+| `board.cursorRight` | board | `l` |
+| `board.first` | board | `gg` |
+| `board.last` | board | ⇧G |
+| `board.open` | board | `o` |
+| `board.palette` | board, detail | `/` |
+| `board.shortcuts` | board, detail | `?` |
+| `board.halfPageDown` | board, detail | ⌃D |
+| `board.halfPageUp` | board, detail | ⌃U |
+| `detail.next` | detail | `j` |
+| `detail.previous` | detail | `k` |
+| `palette.down` | palette | ⌃J |
+| `palette.up` | palette | ⌃K |
 
-**Chords.** A chord is a base character and explicit modifiers. The base character is what the key types without Shift, so `G` is `g` with Shift. Caps Lock never takes part. The recorder reads the base character from the layout's Command table (`NSEvent.characters(byApplyingModifiers: .command)`), which leaves out Shift and Caps Lock. On layouts such as Russian, that table should give the Latin letter that ⌘ shortcuts use. No non-US layout has been checked yet. Default bindings keep SwiftUI's automatic shortcut localization, which moves ⌘[ and ⌘] on layouts such as German. A recorded binding uses `.custom` localization, because it already comes from the user's layout. Phase 1 records only keys that type a visible character. Arrows, Return, Tab, Space, Esc, and function keys can't be recorded.
+**Fixed keys.** Arrows, Return, Esc, Tab and Shift-Tab, the palette's ⌃N and ⌃P, text editing keys, Settings (⌘,), and the popover's Open Board (⌘O) never change. Settings and Open Board are table entries with the fixed flag, so the conflict check still counts them. The other fixed keys are handled in code. Arrows and Return still work when their corresponding board or palette actions are cleared. The palette's ⌃N and ⌃P still move selection.
+
+**Chords.** A chord is a base character and explicit modifiers. The base character is what the key types without Shift, so `G` is `g` with Shift. Caps Lock never takes part. In the board and detail, the typed character identifies slash and question mark on either a shifted or an unshifted layout. Slash normalizes to bare `/`, and question mark normalizes to `/` with Shift. Extra shortcut modifiers prevent this punctuation translation. The shortcuts sheet uses the same binding to dismiss itself.
+
+A binding is a chord or a double tap of a bare chord. Only `board.first` defaults to a double tap. Its trigger chord participates in conflicts. With the default `gg`, two separate presses within one second complete the sequence, and a held repeat does not complete it. The window's AppKit key observer clears a pending tap on any key-down outside the effective prefix, including a key that a menu consumes.
+
+The app recorder reads the base character from the layout's Command table (`NSEvent.characters(byApplyingModifiers: .command)`), which leaves out Shift and Caps Lock. On layouts such as Russian, that table should give the Latin letter that ⌘ shortcuts use. No non-US layout has been checked yet. Default bindings keep SwiftUI's automatic shortcut localization, which moves ⌘[ and ⌘] on layouts such as German. A recorded binding uses `.custom` localization, because it already comes from the user's layout. Phase 1 records only keys that type a visible character. Arrows, Return, Tab, Space, Esc, and function keys can't be recorded.
 
 **Refusals.** The recorder refuses a chord in these cases, checked in this order:
 
@@ -618,7 +640,8 @@ Bindings in overlapping scopes can't share a chord. `app` overlaps every scope. 
 2. A menu item outside the keymap uses it: Undo ⌘Z, Redo ⇧⌘Z, Cut ⌘X, Copy ⌘C, Paste ⌘V, Select All ⌘A, Emoji & Symbols ⌃⌘Space, Close All ⌥⌘W, Minimize All ⌥⌘M, the hidden Toggle Sidebar ⌥⌘S, and Help ⌘?.
 3. It breaks its scope's rule.
 4. Its key can't be recorded.
-5. Another action in an overlapping scope uses it. The message names that action. When that action isn't fixed, **Replace** moves the chord and clears the other action in one write.
+5. A fixed key uses it in that scope. The palette keeps ⌃N and ⌃P and the standard Cocoa control editing chords. The `palette.up` default is the exception for ⌃K. Clearing or moving that binding gives ⌃K back to Cocoa.
+6. Another action in an overlapping scope uses it. The message names each owner. **Replace** moves the chord and clears the other action in one write when there is one editable owner.
 
 The menu list comes from a scratch SwiftUI app with Kanban's scenes, on macOS 26.5.1: a `.window` `MenuBarExtra`, the Settings `Window`, the board `Window` with a hidden title bar, and the same `.commands`. With both windows open and the board window key, the app opened each menu and submenu with `popUp`, and printed every key equivalent, hidden and alternate items included. AppKit adds the Window menu's Close, Close All, Minimize All, Fill, Center, and Move & Resize items only when that menu opens, so a walk of the closed menus misses them. Fill (fn⌃F), Center (fn⌃C), Return to Previous Size (fn⌃R), and View › Enter Full Screen (fn F) have no ⌘, so they can't collide with an `app` chord. A new menu item with a key equivalent needs an entry in `KeyChord.usedByMenu`.
 
@@ -637,11 +660,13 @@ keyBindings = {
     bindings = {
         "app.newTask" = { key = t; modifiers = (shift, command); };
         "app.refresh" = none;
+        "board.cursorDown" = { key = n; modifiers = (); };
+        "palette.up" = none;
     };
 }
 ```
 
-- A missing entry means the default applies. `none` means the user cleared the binding.
+- A missing entry means the default applies. `none` means the user cleared the binding. In phase 2, board, detail, and palette overrides can be written with `defaults write`. The property list uses an integer for `version` and an array of modifier names, including an empty array for bare keys. A stored binding is a single chord, and removing a `board.first` override restores the double tap.
 - Binding an action back to its default removes its entry. With no entries left, the key is removed.
 - Entries that this version doesn't edit, such as unknown IDs, are written back unchanged.
 - A value that can't be read, or a newer version, reads as the defaults. The next change writes a version 1 value.
@@ -662,10 +687,7 @@ keyBindings = {
 
 **Live menus.** SwiftUI writes a command's key equivalent only when that menu updates, for example when it opens. Key equivalent dispatch doesn't update the menu. In the scratch app, after a rebinding from ⌘K to ⇧⌘T, ⌘K still ran the command, ⇧⌘T didn't, and the menu item kept ⌘K. After each change, `KanbanApp` therefore calls `menuNeedsUpdate(_:)` on the delegate of every main-menu submenu, on the next turn of the main queue, and SwiftUI writes the new key equivalents itself. A call in the same turn as the change still read the old binding. The app never sets `NSMenuItem.keyEquivalent` directly. Button shortcuts in the board window and the popover need no help. A Swift test hosts `PopoverView` and checks that ⌘N stops working and ⇧⌘T starts after a rebinding, and that neither works after **Clear**.
 
-**Later phases.**
-
-- Phase 2 moves the board, task detail, and palette keys into the table, without Settings rows. `handlePageKey`, `CursorMove`, `HalfPage`, `PaletteSelectionMove`, and the `gg` prefix match the effective bindings with the same normalization. The fixed keys become fixed entries, and the toolbar key hints and every group in Keyboard Shortcuts read the table.
-- Phase 3 adds Settings rows for those scopes. It records bare keys for the board and the task detail, and lets a user replace `gg` with a single chord or clear it. **Reset** restores `gg`, and the conflict check covers the `g` prefix.
+Phase 3 adds Settings rows for the board, task detail, and palette. It records bare keys for the board and detail and lets a user replace `gg` with a single chord or clear it. **Reset** restores `gg`. Recording captures a single chord.
 
 A global hotkey is not part of #104.
 

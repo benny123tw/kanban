@@ -8,7 +8,7 @@ struct ShortcutSettingsSection: View {
 
   var body: some View {
     SettingsSection(title: "Keyboard Shortcuts") {
-      ForEach(KeyAction.allCases, id: \.self) { action in
+      ForEach(KeyAction.allCases.filter { $0.scopes.contains(.app) }, id: \.self) { action in
         if action.isFixed { fixedRow(action) } else { row(action) }
       }
       SettingsRow {

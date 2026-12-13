@@ -39,7 +39,7 @@ private let shiftCommandT = KeyChord("t", [.shift, .command])
     let keymap = try TemporaryKeymap()
     defer { keymap.remove() }
     #expect(
-      KeyAction.allCases.map(keymap.keymap.display)
+      KeyAction.allCases.filter { $0.scopes.contains(.app) }.map(keymap.keymap.display)
         == ["⌘K", "⌘N", "⌘R", "⌘1", "⌘2", "⌘3", "⌘4", "⌘5", "⌘[", "⌘]", "⌘,", "⌘O"])
     #expect(KeyAction.allCases.filter(\.isFixed) == [.settings, .openBoard])
     for action in KeyAction.allCases {
@@ -195,7 +195,7 @@ private let shiftCommandT = KeyChord("t", [.shift, .command])
 
   @Test func entriesThisVersionDoesNotEditSurviveEveryWrite() throws {
     let unknown: [String: Any] = [
-      "board.cursorDown": ["key": "j", "modifiers": ["control"]],
+      "board.futureAction": ["key": "j", "modifiers": ["control"]],
       "palette.next": "none",
       "app.settings": ["key": "p", "modifiers": ["command"]],
     ]
