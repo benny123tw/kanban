@@ -24,7 +24,7 @@ struct DevSandbox {
   var setupHome: URL { root.appendingPathComponent("home", isDirectory: true) }
 
   static let boardFiles = [
-    "events.jsonl", "events.1.jsonl", "tasks.jsonl", "tasks.lock", "events.lock", "raw-events.jsonl",
+    "events.jsonl", "events.1.jsonl", ".events.archive.tmp", "tasks.jsonl", "tasks.lock", "events.lock", "raw-events.jsonl",
   ]
   static let setupFiles = [
     ".claude/settings.json", ".codex/hooks.json", ".kanban/bin/kan", ".kanban/bin/kanban-hook",

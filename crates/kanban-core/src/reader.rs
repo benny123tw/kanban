@@ -1,7 +1,9 @@
 use crate::{
+    archive::{self, Archive, Segment, Source},
     error::BoardError,
     paths::{EVENTS_FILE, EVENTS_ROTATED_FILE, TASKS_FILE},
     schema::Event,
+    session::{self, Session},
 };
 use std::fs::{self, File};
 use std::io::{self, Read, Seek, SeekFrom};
@@ -15,6 +17,54 @@ pub struct ParseOutcome {
     pub events: Vec<Event>,
     /// Count of lines that are corrupt, not an object, or missing session_id / event name. Skipped; never panics.
     pub bad_lines: u64,
+}
+
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct EventReplay {
+    events: Vec<Event>,
+    pub bad_lines: u64,
+    archived_positions: Vec<(usize, u64)>,
+    archived_rows: usize,
+}
+
+impl EventReplay {
+    pub fn fold_sessions(&self) -> Vec<Session> {
+        session::fold_with_positions(&self.events, |index| {
+            self.archived_positions
+                .get(index)
+                .copied()
+                .unwrap_or_else(|| {
+                    (
+                        self.archived_rows + index - self.archived_positions.len(),
+                        0,
+                    )
+                })
+        })
+    }
+
+    fn append_archive(&mut self, segment: Segment) -> io::Result<()> {
+        let total = self
+            .archived_rows
+            .checked_add(segment.source_rows)
+            .filter(|&rows| rows <= isize::MAX as usize)
+            .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, "too many archive rows"))?;
+        for (index, omitted, event) in segment.rows {
+            self.archived_positions
+                .push((self.archived_rows + index, omitted));
+            self.events.push(event);
+        }
+        self.archived_rows = total;
+        Ok(())
+    }
+
+    pub(crate) fn retained_events(&self) -> &[Event] {
+        &self.events
+    }
+
+    fn append_raw(&mut self, parsed: ParseOutcome) {
+        self.events.extend(parsed.events);
+        self.bad_lines += parsed.bad_lines;
+    }
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -57,44 +107,105 @@ pub fn read_events_file(path: &Path) -> Result<ParseOutcome, BoardError> {
     }
 }
 
-/// Read every event in the data dir: the rotated file first, then the main file.
-///
-/// A rotation between the two reads would pair the dropped generation with the new, empty main
-/// file and lose the generation that was just renamed, so the read is retried when either file
-/// was replaced meanwhile. Rotations are at least `rotate::KEEP_ROTATED_FOR` apart, so the
-/// second attempt already reads one consistent pair; the third is a margin.
-pub fn read_all_events(dir: &Path) -> Result<ParseOutcome, BoardError> {
+pub fn read_all_events(dir: &Path) -> Result<EventReplay, BoardError> {
     read_all_events_with(dir, || {})
 }
 
-fn read_all_events_with(dir: &Path, mut between: impl FnMut()) -> Result<ParseOutcome, BoardError> {
-    const ATTEMPTS: usize = 3;
-    for attempt in 1.. {
-        let before = event_log_fingerprint(dir)?;
-        let mut out = read_events_file(&dir.join(EVENTS_ROTATED_FILE))?;
-        between();
-        let main = read_events_file(&dir.join(EVENTS_FILE))?;
-        out.events.extend(main.events);
-        out.bad_lines += main.bad_lines;
-        if attempt == ATTEMPTS || event_log_fingerprint(dir)?.same_generations(&before) {
-            return Ok(out);
-        }
+fn read_all_events_with(dir: &Path, between: impl FnMut()) -> Result<EventReplay, BoardError> {
+    let read = read_event_logs_with(dir, between)?;
+    match read.raw_errors.into_iter().next() {
+        Some(error) => Err(error),
+        None => Ok(read.replay),
     }
-    unreachable!()
 }
 
-/// Metadata for both paths in the event log. A missing file is distinct from an empty one.
+pub(crate) struct EventLogRead {
+    pub replay: EventReplay,
+    pub fingerprint: EventLogFingerprint,
+    pub raw_errors: Vec<BoardError>,
+    pub archive_errors: Vec<BoardError>,
+}
+
+pub(crate) fn read_event_logs(dir: &Path) -> Result<EventLogRead, BoardError> {
+    read_event_logs_with(dir, || {})
+}
+
+fn read_event_logs_with(dir: &Path, mut between: impl FnMut()) -> Result<EventLogRead, BoardError> {
+    const ATTEMPTS: usize = 3;
+    for _ in 0..ATTEMPTS {
+        let before = event_log_fingerprint(dir)?;
+        let mut replay = EventReplay::default();
+        let mut raw_errors = Vec::new();
+        let mut archive_errors = Vec::new();
+        for archive in before.committed_archives() {
+            if let Err(error) = archive.read(dir).and_then(|segment| {
+                replay
+                    .append_archive(segment)
+                    .map_err(|source| BoardError::io(dir.join(&archive.name), source))
+            }) {
+                archive_errors.push(error);
+            }
+        }
+        match read_raw_log(&dir.join(EVENTS_ROTATED_FILE), &before.rotated) {
+            Ok(parsed) => replay.append_raw(parsed),
+            Err(error) => raw_errors.push(error),
+        }
+        between();
+        match read_raw_log(&dir.join(EVENTS_FILE), &before.current) {
+            Ok(parsed) => replay.append_raw(parsed),
+            Err(error) => raw_errors.push(error),
+        }
+        if event_log_fingerprint(dir)?.same_generations(&before) {
+            return Ok(EventLogRead {
+                replay,
+                fingerprint: before,
+                raw_errors,
+                archive_errors,
+            });
+        }
+    }
+    Err(BoardError::io(
+        dir,
+        io::Error::new(
+            io::ErrorKind::Interrupted,
+            "event log generations changed during replay",
+        ),
+    ))
+}
+
+fn read_raw_log(path: &Path, file: &Option<FileFingerprint>) -> Result<ParseOutcome, BoardError> {
+    if file.as_ref().is_some_and(|file| file.special) {
+        return Err(BoardError::io(
+            path,
+            io::Error::new(io::ErrorKind::InvalidData, "not a regular log file"),
+        ));
+    }
+    read_events_file(path)
+}
+
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) struct EventLogFingerprint {
+    archives: Vec<Archive>,
     rotated: Option<FileFingerprint>,
     current: Option<FileFingerprint>,
 }
 
 impl EventLogFingerprint {
-    /// Whether both paths still name the same files, however much was appended to them.
     fn same_generations(&self, other: &Self) -> bool {
-        FileFingerprint::same_file(&self.rotated, &other.rotated)
+        self.archives == other.archives
+            && self.committed_archives().eq(other.committed_archives())
+            && FileFingerprint::same_file(&self.rotated, &other.rotated)
             && FileFingerprint::same_file(&self.current, &other.current)
+    }
+
+    pub(crate) fn committed_archives(&self) -> impl Iterator<Item = &Archive> {
+        self.archives
+            .iter()
+            .filter(|archive| !archive.is_pending(self.pending_source()))
+    }
+
+    fn pending_source(&self) -> Option<&Source> {
+        self.rotated.as_ref().and_then(|file| file.source.as_ref())
     }
 
     pub(crate) fn current_len(&self) -> u64 {
@@ -106,6 +217,8 @@ impl EventLogFingerprint {
 struct FileFingerprint {
     len: u64,
     modified: Option<SystemTime>,
+    special: bool,
+    source: Option<Source>,
     #[cfg(unix)]
     identity: (u64, u64),
     #[cfg(unix)]
@@ -123,7 +236,7 @@ impl FileFingerprint {
         left.is_some() == right.is_some()
     }
 
-    fn read(path: &Path) -> Result<Option<Self>, BoardError> {
+    fn read(path: &Path, archives: &[Archive]) -> Result<Option<Self>, BoardError> {
         let metadata = match fs::metadata(path) {
             Ok(metadata) => metadata,
             Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
@@ -132,6 +245,8 @@ impl FileFingerprint {
         Ok(Some(Self {
             len: metadata.len(),
             modified: metadata.modified().ok(),
+            special: !metadata.is_file() && !metadata.is_dir(),
+            source: archive::pending_source(path, &metadata, archives)?,
             #[cfg(unix)]
             identity: (metadata.dev(), metadata.ino()),
             #[cfg(unix)]
@@ -141,15 +256,18 @@ impl FileFingerprint {
 }
 
 pub(crate) fn event_log_fingerprint(dir: &Path) -> Result<EventLogFingerprint, BoardError> {
+    let archives = archive::list(dir)?;
     Ok(EventLogFingerprint {
-        rotated: FileFingerprint::read(&dir.join(EVENTS_ROTATED_FILE))?,
-        current: FileFingerprint::read(&dir.join(EVENTS_FILE))?,
+        rotated: FileFingerprint::read(&dir.join(EVENTS_ROTATED_FILE), &archives)?,
+        current: FileFingerprint::read(&dir.join(EVENTS_FILE), &[])?,
+        archives,
     })
 }
 
 #[derive(Debug, PartialEq, Eq)]
 pub struct LogFingerprint {
     events: EventLogFingerprint,
+    archive_files: Vec<Option<FileFingerprint>>,
     tasks: Option<FileFingerprint>,
 }
 
@@ -158,12 +276,36 @@ impl LogFingerprint {
     pub fn current_events_len(&self) -> u64 {
         self.events.current_len()
     }
+
+    pub fn has_expired_archives(&self, now_ms: u64) -> bool {
+        self.events.archives.first().is_some_and(|archive| {
+            !archive.is_pending(self.events.pending_source())
+                && crate::rotate::archive_expired(archive.newest_ms, now_ms)
+        })
+    }
+
+    pub fn lost_archives_since(&self, previous: &Self) -> bool {
+        previous
+            .events
+            .committed_archives()
+            .any(|old| !self.events.archives.contains(old))
+    }
 }
 
 pub fn log_fingerprint(dir: &Path) -> Result<LogFingerprint, BoardError> {
+    let events = event_log_fingerprint(dir)?;
+    let archive_files = events
+        .committed_archives()
+        .map(|archive| {
+            FileFingerprint::read(&dir.join(&archive.name), &[])
+                .ok()
+                .flatten()
+        })
+        .collect();
     Ok(LogFingerprint {
-        events: event_log_fingerprint(dir)?,
-        tasks: FileFingerprint::read(&dir.join(TASKS_FILE))?,
+        events,
+        archive_files,
+        tasks: FileFingerprint::read(&dir.join(TASKS_FILE), &[])?,
     })
 }
 
@@ -233,23 +375,30 @@ mod tests {
     use std::error::Error;
 
     #[test]
-    fn a_rotation_between_the_two_reads_is_read_again() {
+    fn archive_publication_and_rotation_during_replay_are_read_again() {
         let dir = tempfile::tempdir().unwrap();
         let event = |sid: &str| {
             format!(r#"{{"v":1,"ts_ms":1,"agent":"claude","session_id":"{sid}","event":"Stop"}}"#)
                 + "\n"
         };
-        fs::write(dir.path().join(EVENTS_ROTATED_FILE), event("dropped")).unwrap();
+        let rotated = dir.path().join(EVENTS_ROTATED_FILE);
+        fs::write(&rotated, event("archived")).unwrap();
         fs::write(dir.path().join(EVENTS_FILE), event("renamed")).unwrap();
 
         let mut rotations = 0;
         let parsed = read_all_events_with(dir.path(), || {
             if rotations == 0 {
-                fs::rename(
-                    dir.path().join(EVENTS_FILE),
-                    dir.path().join(EVENTS_ROTATED_FILE),
+                let metadata = fs::metadata(&rotated).unwrap();
+                archive::publish(
+                    dir.path(),
+                    &[],
+                    &metadata,
+                    event("archived").as_bytes(),
+                    0,
+                    1,
                 )
                 .unwrap();
+                fs::rename(dir.path().join(EVENTS_FILE), &rotated).unwrap();
                 fs::write(dir.path().join(EVENTS_FILE), event("newest")).unwrap();
             }
             rotations += 1;
@@ -261,8 +410,37 @@ mod tests {
             .iter()
             .map(|e| e.session_id.as_str())
             .collect();
-        assert_eq!(sessions, ["renamed", "newest"]);
+        assert_eq!(sessions, ["archived", "renamed", "newest"]);
         assert_eq!(rotations, 2);
+    }
+
+    #[test]
+    fn an_archive_expiring_during_replay_is_read_again() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let events = r#"{"session_id":"expired","event":"Stop"}"#;
+        let source = root.join("removed.jsonl");
+        fs::write(&source, events).unwrap();
+        archive::publish(
+            root,
+            &[],
+            &fs::metadata(source).unwrap(),
+            events.as_bytes(),
+            0,
+            0,
+        )
+        .unwrap();
+        let archive = root.join(&archive::list(root).unwrap()[0].name);
+        let mut reads = 0;
+        let parsed = read_all_events_with(root, || {
+            if reads == 0 {
+                fs::remove_file(&archive).unwrap();
+            }
+            reads += 1;
+        })
+        .unwrap();
+        assert!(parsed.events.is_empty());
+        assert_eq!(reads, 2);
     }
 
     #[test]

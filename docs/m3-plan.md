@@ -21,7 +21,7 @@ Moved out of M3 and tracked as issues: the ⌘K command palette ([#36](https://g
 ## Facts that shape the plan
 
 - Real volume on Benny's Mac: 365 events, 184 KB in about five hours (~500 bytes per event). 10 MB arrives in roughly one to two weeks.
-- Startup replays every retained line. The reader reads `events.1.jsonl` then `events.jsonl` ([reader.rs](../crates/kanban-core/src/reader.rs)), and before PR 10 nothing rotated. Only those two names exist ([paths.rs](../crates/kanban-core/src/paths.rs)), so a second rotation replaces `events.1.jsonl`.
+- Before PR 10 nothing rotated. PR 10 replayed `events.1.jsonl` then `events.jsonl` and replaced the previous generation on each rotation. #39 adds compacted archives before both raw files in replay order ([DESIGN §7.1](DESIGN.md#71-storage)).
 - The fold sees every event in order, but `Session` keeps only start and last event. `task_timeline` already takes the sessions ([detail.rs](../crates/kanban-core/src/detail.rs)).
 - `claim_as` is core-only. FFI exposes only `create_task_from_session`, which retries while the event log moves and stamps the claim after a `/clear`. `claim_as` does neither and attaches no Git info, so a drop built on it would not bind the branch the way `kan claim` does.
 - An unknown `op` in `tasks.jsonl` counts as a bad line and is skipped ([task.rs](../crates/kanban-core/src/task.rs)). A new op kind is invisible to an older `kan`. The guide copies `kan` into `~/.kanban/bin` once, so an app update can leave an older `kan` there.

@@ -3,7 +3,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use kanban_core::paths::{EVENTS_FILE, EVENTS_ROTATED_FILE, TASKS_FILE};
+use kanban_core::paths::{is_archive_name, EVENTS_FILE, EVENTS_ROTATED_FILE, TASKS_FILE};
 use notify::{event::ModifyKind, Event, EventKind, RecommendedWatcher, RecursiveMode, Watcher};
 
 #[derive(Debug, Clone, Copy)]
@@ -112,7 +112,10 @@ fn classify(root: &Path, event: &Event) -> Option<Change> {
     let log_changed = event.paths.iter().any(|path| {
         path.parent() == Some(root)
             && path.file_name().is_some_and(|name| {
-                name == EVENTS_FILE || name == EVENTS_ROTATED_FILE || name == TASKS_FILE
+                name == EVENTS_FILE
+                    || name == EVENTS_ROTATED_FILE
+                    || name == TASKS_FILE
+                    || is_archive_name(name)
             })
     });
     (root_changed || log_changed).then_some(Change::Files)
@@ -138,6 +141,17 @@ fn classify_rescans_root_changes_and_log_writes() {
         Some(Change::Files)
     ));
     assert!(classify(root, &event(EventKind::Any, &root.join("tasks.lock"))).is_none());
+    let archive =
+        root.join("events.archive-00000000000000000001-00000001766000000000-1-2-ff-00000000000000000000000000000004.jsonl");
+    assert!(matches!(
+        classify(root, &event(EventKind::Remove(RemoveKind::File), &archive)),
+        Some(Change::Files)
+    ));
+    assert!(classify(
+        root,
+        &event(EventKind::Any, &root.join(".events.archive.tmp"))
+    )
+    .is_none());
     assert!(classify(
         root,
         &event(EventKind::Access(AccessKind::Read), &root.join(TASKS_FILE))

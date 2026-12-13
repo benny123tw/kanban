@@ -38,17 +38,84 @@ impl Env {
     }
 
     fn doctor(&self, args: &[&str]) -> Output {
+        self.kan(&[&["doctor"], args].concat())
+    }
+
+    fn kan(&self, args: &[&str]) -> Output {
         Command::new(env!("CARGO_BIN_EXE_kan"))
-            .arg("doctor")
             .args(args)
+            .current_dir(self.data.parent().unwrap())
             .env("HOME", &self.home)
             .env("KANBAN_HOME", &self.data)
+            .env("KANBAN_NO_TEXT", "1")
             .env("PATH", self.home.join(".kanban/bin"))
             .env_remove("CLAUDE_CONFIG_DIR")
             .env_remove("CODEX_HOME")
             .output()
             .unwrap()
     }
+}
+
+#[test]
+fn archives_preserve_list_show_and_agent_health_and_report_disk_usage() {
+    use kanban_core::paths::{EVENTS_ARCHIVE_PREFIX, EVENTS_ROTATED_FILE, TASKS_FILE};
+    use serde_json::json;
+
+    let env = Env::new();
+    fs::create_dir(&env.data).unwrap();
+    let raw = env.data.join(EVENTS_ROTATED_FILE);
+    let prompt = json!({"ts_ms":1,"session_id":"s","agent":"claude","event":"UserPromptSubmit"});
+    let stop = json!({"ts_ms":4,"session_id":"s","agent":"claude","event":"Stop"});
+    fs::write(&raw, format!("{prompt}\n{{\"ts_ms\":2,\"session_id\":\"s\",\"agent\":\"claude\",\"event\":\"PreToolUse\"}}\n\
+        {{\"ts_ms\":3,\"session_id\":\"s\",\"agent\":\"claude\",\"event\":\"PostToolUse\"}}\n{stop}\n")).unwrap();
+    fs::write(
+        env.data.join(TASKS_FILE),
+        concat!(
+            "{\"op\":\"create\",\"task\":\"KAN-1\",\"text\":\"Archive\",\"ts_ms\":1}\n",
+            "{\"op\":\"claim\",\"task\":\"KAN-1\",\"session\":\"claude:s\",\"ts_ms\":1}\n",
+        ),
+    )
+    .unwrap();
+
+    let project = || {
+        let list = env.kan(&["--json", "list"]);
+        let show = env.kan(&["--json", "show", "KAN-1"]);
+        assert!(list.status.success() && show.status.success());
+        let mut list = self::json(&list);
+        list.as_object_mut().unwrap().remove("now_ms");
+        (list, self::json(&show))
+    };
+    let doctor = || self::json(&env.doctor(&["--app", path_str(&env.app), "--json"]));
+    let before = project();
+    let agents = doctor()["agents"].clone();
+    let archive = format!("4\n[0,0,{prompt}]\n[3,2,{stop}]\n");
+    let filename = format!(
+        "{EVENTS_ARCHIVE_PREFIX}00000000000000000001-00000000000000000004-1-2-ff-00000000000000000000000000000004.jsonl"
+    );
+    fs::write(env.data.join(&filename), &archive).unwrap();
+    fs::remove_file(raw).unwrap();
+    assert_eq!(project(), before);
+    let report = doctor();
+    assert_eq!(report["agents"], agents);
+    assert_eq!(report["agents"][0]["last_event_ms"], 4);
+    assert_eq!(report["archive_count"], 1);
+    assert_eq!(report["archive_bytes"], archive.len());
+    let text = String::from_utf8(env.doctor(&["--app", path_str(&env.app)]).stdout).unwrap();
+    assert!(text.contains("Archives     1 · "));
+
+    fs::write(env.data.join(&filename), "corrupt archive\n").unwrap();
+    assert!(env.kan(&["--json", "list"]).status.success());
+    let report = env.doctor(&["--app", path_str(&env.app), "--json"]);
+    assert_eq!(report.status.code(), Some(1));
+    assert!(self::json(&report)["findings"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|finding| {
+            finding["level"] == "warning"
+                && finding["code"] == "event_archive_unreadable"
+                && finding["message"].as_str().unwrap().contains(&filename)
+        }));
 }
 
 fn json(output: &Output) -> Value {

@@ -11,7 +11,7 @@ use std::{
 use kanban_core::{
     new_notifications, now_ms,
     reader::{log_fingerprint, LogFingerprint},
-    rotate::{rotate_events, Rotation, ROTATE_BYTES},
+    rotate::{rotate_events, ROTATE_BYTES},
     session::{claude_transcript_shows_interrupt, SessionState},
     BoardLogs, BoardSnapshot, CommandGitResolver, Kanban,
 };
@@ -179,12 +179,18 @@ impl Worker<'_> {
         }
         let mut fingerprint = log_fingerprint(dir)?;
         // A failed rotation keeps the board readable and is tried again on the next pass.
-        if fingerprint.current_events_len() >= ROTATE_BYTES {
-            if let Ok(Rotation::Rotated { dropped }) = rotate_events(dir, ROTATE_BYTES) {
-                self.dropped_history |= dropped;
-                fingerprint = log_fingerprint(dir)?;
+        if fingerprint.current_events_len() >= ROTATE_BYTES
+            || fingerprint.has_expired_archives(now_ms())
+        {
+            if let Ok(maintenance) = rotate_events(dir, ROTATE_BYTES) {
+                self.dropped_history |= maintenance.expired;
             }
+            fingerprint = log_fingerprint(dir)?;
         }
+        self.dropped_history |= self
+            .replay
+            .as_ref()
+            .is_some_and(|replay| fingerprint.lost_archives_since(&replay.fingerprint));
         let previous = self.shared.latest.lock().unwrap().clone();
         let changed = self.replay.as_ref().is_none_or(|replay| {
             replay.fingerprint != fingerprint

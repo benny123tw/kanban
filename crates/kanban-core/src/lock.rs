@@ -1,4 +1,4 @@
-use std::fs::OpenOptions;
+use std::fs::{File, OpenOptions};
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant, SystemTime};
@@ -9,6 +9,7 @@ use crate::error::BoardError;
 /// event log each use their own, so a task write never waits for a rotation.
 pub(crate) struct FileLock {
     path: PathBuf,
+    _guard: Option<File>,
 }
 
 impl FileLock {
@@ -20,6 +21,7 @@ impl FileLock {
                     let _ = writeln!(f, "{}", std::process::id());
                     return Ok(FileLock {
                         path: path.to_path_buf(),
+                        _guard: None,
                     });
                 }
                 Err(e) if e.kind() == io::ErrorKind::AlreadyExists => {
@@ -44,18 +46,30 @@ impl FileLock {
 }
 
 impl FileLock {
-    /// Takes the lock without waiting. A lock older than the stale age is removed once and taken.
+    /// Takes the lock without waiting. An abandoned lock older than the stale age can be replaced.
     pub(crate) fn try_acquire(path: &Path) -> Result<Option<FileLock>, BoardError> {
         for _ in 0..2 {
             match OpenOptions::new().write(true).create_new(true).open(path) {
                 Ok(mut f) => {
+                    if !try_guard(&f, path)? {
+                        return Ok(None);
+                    }
                     let _ = writeln!(f, "{}", std::process::id());
                     return Ok(Some(FileLock {
                         path: path.to_path_buf(),
+                        _guard: Some(f),
                     }));
                 }
                 Err(e) if e.kind() == io::ErrorKind::AlreadyExists => {
                     if !is_stale(path) {
+                        return Ok(None);
+                    }
+                    let stale = match File::open(path) {
+                        Ok(file) => file,
+                        Err(error) if error.kind() == io::ErrorKind::NotFound => continue,
+                        Err(source) => return Err(BoardError::io(path, source)),
+                    };
+                    if !try_guard(&stale, path)? || !is_stale(path) {
                         return Ok(None);
                     }
                     match std::fs::remove_file(path) {
@@ -69,6 +83,35 @@ impl FileLock {
         }
         Ok(None)
     }
+}
+
+#[cfg(unix)]
+fn try_guard(file: &File, path: &Path) -> Result<bool, BoardError> {
+    use std::os::fd::AsRawFd;
+    use std::os::unix::fs::MetadataExt;
+
+    // An archive fsync can outlast the stale age. Only the still-linked lock inode protects it.
+    if unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) } != 0 {
+        let source = io::Error::last_os_error();
+        return if source.kind() == io::ErrorKind::WouldBlock {
+            Ok(false)
+        } else {
+            Err(BoardError::io(path, source))
+        };
+    }
+    let held = file
+        .metadata()
+        .map_err(|source| BoardError::io(path, source))?;
+    match std::fs::metadata(path) {
+        Ok(current) => Ok((held.dev(), held.ino()) == (current.dev(), current.ino())),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(false),
+        Err(source) => Err(BoardError::io(path, source)),
+    }
+}
+
+#[cfg(not(unix))]
+fn try_guard(_file: &File, _path: &Path) -> Result<bool, BoardError> {
+    Ok(true)
 }
 
 /// Age is the only signal that a crashed holder may have left the lock behind.
