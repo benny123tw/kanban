@@ -26,9 +26,11 @@ public struct SettingsView: View {
 
   public var body: some View {
     NavigationSplitView(columnVisibility: .constant(.all)) {
+      // The width must be the sidebar's outermost modifier. Under `.toolbar(removing:)` the split
+      // view never sees it and falls back to a 140 pt sidebar.
       SettingsSidebar(status: settings.status, selection: sidebarSelection)
-        .navigationSplitViewColumnWidth(Theme.Metric.settingsSidebarWidth)
         .toolbar(removing: .sidebarToggle)
+        .navigationSplitViewColumnWidth(Theme.Metric.settingsSidebarWidth)
     } detail: {
       detail
         .navigationTitle(searching ? "Search" : settings.history.current.title)
