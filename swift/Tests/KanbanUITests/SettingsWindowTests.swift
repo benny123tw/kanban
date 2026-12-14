@@ -141,6 +141,8 @@ func archiveName(_ sequence: Int) -> String {
 
     #expect(found("APPEARANCE", in: entries) == [.general: ["Appearance"]])
     #expect(found("dark", in: entries) == [.general: ["Appearance"]])
+    #expect(found("logs", in: entries) == [.agentsAndTools: ["Logs"], .general: ["Event log"]])
+    #expect(found("events", in: entries) == [.general: ["Event log"]])
     #expect(found("códex", in: entries) == [.agentsAndTools: ["Codex"]])
     #expect(SettingsSearch.results("palette", in: entries).map(\.pane) == [.shortcuts])
     #expect(SettingsSearch.results("version", in: entries).map(\.pane) == [.agentsAndTools, .general])

@@ -39,7 +39,7 @@ enum SettingsSearch {
       SettingsSearchEntry(
         id: .notifications, pane: .general, label: "Notify when a session needs you", terms: ["Notifications"]),
       SettingsSearchEntry(id: .dataFolder, pane: .general, label: "Data folder", terms: ["Show in Finder"]),
-      SettingsSearchEntry(id: .eventLog, pane: .general, label: "Event log", terms: ["Archives"]),
+      SettingsSearchEntry(id: .eventLog, pane: .general, label: "Event log", terms: ["Logs", "Events", "Archives"]),
     ]
     let shortcuts =
       ShortcutSettingsView.groups.flatMap(\.actions).map { action in
