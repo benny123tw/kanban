@@ -35,9 +35,6 @@ struct CommandPaletteView: View {
   @State private var selectedID: String?
   @FocusState private var queryFocused: Bool
 
-  /// AppKit's `NSBackTabCharacter`, which Shift-Tab types.
-  private static let backTab = KeyEquivalent("\u{19}")
-
   var body: some View {
     let results = results
     let selected = results.selection(selectedID)
@@ -102,7 +99,7 @@ struct CommandPaletteView: View {
     .onKeyPress(.upArrow) { move(-1) }
     // Tab must stay handled even with no results: an ignored Tab hands the keyboard to the board behind
     // the palette, out of reach of these keys.
-    .onKeyPress(keys: [.tab, Self.backTab]) { press in
+    .onKeyPress(keys: [.tab, .backTab]) { press in
       _ = move(press.key == .tab && !press.modifiers.contains(.shift) ? 1 : -1)
       return .handled
     }

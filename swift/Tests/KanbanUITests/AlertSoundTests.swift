@@ -148,12 +148,9 @@ extension PaletteWindowTests {
     try await hosted.waitForTheEditField()
 
     // The field selects its text when it takes the keyboard, so the first key replaces it.
-    for key in [
-      TypedKey(name: "a", characters: "a", keyCode: 0), .space, .digit, .shifted, TypedKey(name: "j", characters: "j", keyCode: 38),
-      .delete,
-    ] {
-      try await hosted.press(key)
-    }
+    let a = TypedKey(name: "a", characters: "a", keyCode: 0)
+    let j = TypedKey(name: "j", characters: "j", keyCode: 38)
+    for key in [a, .space, .digit, .shifted, j, .delete] { try await hosted.press(key) }
     #expect(hosted.model.draft?.text == "a 5X")
     #expect(hosted.model.openTaskID == "KAN-5")
     #expect(hosted.window.alertSounds == 0)

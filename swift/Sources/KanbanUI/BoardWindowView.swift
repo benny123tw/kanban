@@ -15,6 +15,7 @@ public struct BoardWindowView: View {
   @State private var unassignedTitleOpen = false
   @State private var gPrefix = BoardGPrefix()
   @State private var commandHold = CommandHoldTracker()
+  @State private var boardWindow = WindowReference()
 
   public init(model: BoardModel) { self.model = model }
 
@@ -38,6 +39,7 @@ public struct BoardWindowView: View {
     .ignoresSafeArea(.container, edges: .top)
     .foregroundStyle(Theme.ink)
     .frame(minWidth: Theme.Metric.windowMinimum.width, minHeight: Theme.Metric.windowMinimum.height)
+    .background(WindowReference.Reader(reference: boardWindow))
     // The root retains keyboard focus as Esc, J, or K replaces the detail.
     .focusable()
     .focusEffectDisabled()
@@ -127,7 +129,7 @@ public struct BoardWindowView: View {
 
   private func handlePageKey(_ press: KeyPress) -> KeyPress.Result {
     guard pageKeysEnabled, let action = keymap.action(for: ShortcutPress(press), in: detailOpen ? .detail : .board)
-    else { return .ignored }
+    else { return unboundKey(press) }
     switch action {
     case .boardCursorDown: model.moveCursor(.down)
     case .boardCursorUp: model.moveCursor(.up)
@@ -147,9 +149,19 @@ public struct BoardWindowView: View {
     case .boardHalfPageUp: model.scrollHalfPage(.up)
     case .detailNext: Task { await model.openNeighbor(1) }
     case .detailPrevious: Task { await model.openNeighbor(-1) }
-    default: return .ignored
+    default: return unboundKey(press)
     }
     return .handled
+  }
+
+  /// AppKit plays the alert sound for a key no responder takes, so the root takes the plain keys nothing else did.
+  /// A text view inside the root, such as an edit's field or selectable text, sees its keys only after the root's
+  /// handlers, so the root takes none while one holds the keyboard. Keys with ⌘, ⌃, or ⌥ go on to the menus and the
+  /// system, Tab and Shift-Tab to focus navigation, and Esc to the root's Esc handler, which may run after this one.
+  private func unboundKey(_ press: KeyPress) -> KeyPress.Result {
+    let passesOn = press.hasShortcutModifiers || [.tab, .backTab, .escape].contains(press.key)
+    let textViewHoldsKeys = boardWindow.window?.firstResponder is NSText
+    return keysFocused && !textViewHoldsKeys && !passesOn ? .handled : .ignored
   }
 
   private func observeKeyDown(_ event: NSEvent) {
@@ -334,6 +346,36 @@ private struct SwipeStart {
   let navigation: Int
   let back: HistoryEntry?
   let forward: HistoryEntry?
+}
+
+/// The window hosting a view, which SwiftUI does not expose.
+private final class WindowReference {
+  weak var window: NSWindow?
+
+  struct Reader: NSViewRepresentable {
+    let reference: WindowReference
+
+    func makeNSView(context: Context) -> ReaderView {
+      let view = ReaderView()
+      view.reference = reference
+      return view
+    }
+
+    func updateNSView(_ view: ReaderView, context: Context) {
+      view.reference = reference
+    }
+  }
+
+  final class ReaderView: NSView {
+    var reference: WindowReference?
+
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
+
+    override func viewDidMoveToWindow() {
+      super.viewDidMoveToWindow()
+      reference?.window = window
+    }
+  }
 }
 
 struct BoardGPrefix {
