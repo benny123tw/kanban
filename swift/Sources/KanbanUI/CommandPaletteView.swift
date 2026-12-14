@@ -29,6 +29,7 @@ struct CommandPaletteView: View {
   let model: BoardModel
   @Environment(Keymap.self) private var keymap
   @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+  @Environment(\.appearsActive) private var appearsActive
   @State private var query = ""
   @State private var selectedID: String?
   @FocusState private var queryFocused: Bool
@@ -105,6 +106,7 @@ struct CommandPaletteView: View {
       return .handled
     }
     .onAppear { queryFocused = true }
+    .onChange(of: appearsActive) { if appearsActive { queryFocused = true } }
     .onChange(of: query) { selectedID = nil }
   }
 

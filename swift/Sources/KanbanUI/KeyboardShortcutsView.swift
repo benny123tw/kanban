@@ -29,6 +29,7 @@ struct KeyboardShortcutsView: View {
 
   let close: () -> Void
   @Environment(Keymap.self) private var keymap
+  @Environment(\.appearsActive) private var appearsActive
   @FocusState private var focused: Bool
 
   var body: some View {
@@ -53,6 +54,7 @@ struct KeyboardShortcutsView: View {
     .focusEffectDisabled()
     .focused($focused)
     .onAppear { focused = true }
+    .onChange(of: appearsActive) { if appearsActive { focused = true } }
     .onKeyPress { press in
       if Self.dismisses(on: ShortcutPress(press), keymap: keymap) {
         close()
