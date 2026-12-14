@@ -14,6 +14,11 @@ public final class UpdateStatus {
   }
 }
 
+extension UpdateStatus {
+  /// The update card's button, which Settings search also lists.
+  var actionTitle: String { availableVersion == nil ? "Check for Updates…" : "Install…" }
+}
+
 public struct UpdateCheck: Equatable, Sendable {
   public let date: Date
   /// The feed had nothing newer than this app.

@@ -70,7 +70,7 @@ public struct SettingsView: View {
       SettingsSearchResults(
         query: query,
         groups: SettingsSearch.results(
-          query, in: SettingsSearch.entries(settings: settings, keymap: keymap, hasUpdater: updateStatus != nil))
+          query, in: SettingsSearch.entries(settings: settings, keymap: keymap, updateStatus: updateStatus))
       ) { entry in
         query = ""
         settings.history.visit(entry.pane)

@@ -91,7 +91,7 @@ private struct UpdateRow: View {
       }
       .frame(maxWidth: .infinity, alignment: .leading)
       if let status {
-        Button(status.availableVersion == nil ? "Check for Updates…" : "Install…", action: status.check)
+        Button(status.actionTitle, action: status.check)
           .disabled(!status.canCheck)
       }
     }

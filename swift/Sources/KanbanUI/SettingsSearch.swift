@@ -26,11 +26,14 @@ struct SettingsSearchGroup: Equatable, Identifiable {
 
 enum SettingsSearch {
   /// The rows each pane shows now, so a result never opens a pane without its row.
-  @MainActor static func entries(settings: SettingsModel, keymap: Keymap, hasUpdater: Bool) -> [SettingsSearchEntry] {
+  @MainActor static func entries(
+    settings: SettingsModel, keymap: Keymap, updateStatus: UpdateStatus?
+  ) -> [SettingsSearchEntry] {
     let general = [
       SettingsSearchEntry(
-        id: .updates, pane: .general, label: hasUpdater ? "Check for Updates" : "Version",
-        terms: ["Software update", "Version"]),
+        id: .updates, pane: .general,
+        label: updateStatus.map { $0.actionTitle.replacing("…", with: "") } ?? "Version",
+        terms: ["Software update", "Version"] + (updateStatus?.availableVersion.map { ["Kanban \($0)"] } ?? [])),
       SettingsSearchEntry(
         id: .appearance, pane: .general, label: "Appearance", terms: ["Auto", "Light", "Dark", "Theme"]),
       SettingsSearchEntry(

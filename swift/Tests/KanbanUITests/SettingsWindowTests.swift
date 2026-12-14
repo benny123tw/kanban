@@ -112,14 +112,15 @@ func archiveName(_ sequence: Int) -> String {
 @MainActor
 @Suite struct SettingsSearchTests {
   private func searchEntries(
-    health: HealthCheck = .report(report()), needsReplace: Bool = false, keymap: Keymap, hasUpdater: Bool = true
+    health: HealthCheck = .report(report()), needsReplace: Bool = false, keymap: Keymap,
+    updateStatus: UpdateStatus? = UpdateStatus {}
   ) async -> [SettingsSearchEntry] {
     let service = FakeSetupService()
     service.health = health
     service.summary = ToolsSummary(line: "Kanban 0.4.0 (build 1), installed by Kanban.", needsReplace: needsReplace)
     let settings = SettingsModel(service: service, dataDirectory: "/fixture/data")
     await settings.refresh()
-    return SettingsSearch.entries(settings: settings, keymap: keymap, hasUpdater: hasUpdater)
+    return SettingsSearch.entries(settings: settings, keymap: keymap, updateStatus: updateStatus)
   }
 
   private func found(_ query: String, in entries: [SettingsSearchEntry]) -> [SettingsPane: [String]] {
@@ -176,7 +177,19 @@ func archiveName(_ sequence: Int) -> String {
     #expect(found("kanban-hook", in: failed).isEmpty)
     #expect(found("set up", in: failed) == [.agentsAndTools: ["Set up agents"]])
 
-    let withoutUpdater = await searchEntries(keymap: keymap, hasUpdater: false)
+    let withoutUpdater = await searchEntries(keymap: keymap, updateStatus: nil)
     #expect(found("check for", in: withoutUpdater).isEmpty)
+  }
+
+  @Test func theUpdateRowIsFoundByWhatItsButtonSays() async throws {
+    let temporary = try TemporaryKeymap()
+    defer { temporary.remove() }
+    let status = UpdateStatus {}
+    status.availableVersion = "0.4.1"
+    let entries = await searchEntries(keymap: temporary.keymap, updateStatus: status)
+
+    #expect(found("install", in: entries) == [.general: ["Install"]])
+    #expect(found("0.4.1", in: entries) == [.general: ["Install"]])
+    #expect(found("check for", in: entries).isEmpty)
   }
 }
