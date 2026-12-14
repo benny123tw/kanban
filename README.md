@@ -199,7 +199,7 @@ kan --version               print the CLI version (also -V or kan version)
 Common flags: --json, --session <agent:id>, --task <task>
 ```
 
-Clear finished tasks with `kan archive <task>` or `kan archive --all-done`. Find them with `kan list --archived` and restore them to Done with `kan unarchive <task>`.
+Clear finished tasks with `kan archive <task>` or `kan archive --all-done`. `kan archive --done-before 7d` archives the tasks finished more than 7 days ago. The app runs the same archive at launch and once a day, using the number of days in **Settings › General**, 7 by default. Find archived tasks with `kan list --archived` and restore them to Done with `kan unarchive <task>`.
 
 "Which session am I" is resolved in this order: `--session` → `KANBAN_SESSION` → the agent's own variable (`CLAUDE_CODE_SESSION_ID` for Claude Code, `CODEX_SESSION_ID` for Codex; both set by the agents in the shell they run commands in, ✅ verified in M0) → the only active session in the cwd worktree. If none or more than one, the CLI errors and lists candidates. `kan whoami` says which source was used (the `via` field with `--json`). `KANBAN_SESSION` is only an override you set yourself; the hook shim no longer exports it. If **both** agent variables are set (one agent started inside the other's shell), the CLI refuses to guess and asks for `--session`.
 

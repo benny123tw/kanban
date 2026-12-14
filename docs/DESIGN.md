@@ -402,7 +402,7 @@ Replaying these `v: 1` operations yields tasks and the claim map.
 | `note` | Add a note |
 | `block` / `unblock` | Set or clear a block |
 | `done` / `reopen` | Finish a task or return it to Open. Reopening also clears `archived_ms`. |
-| `archive` | Set `archived_ms` on a done task. An open or blocked task must be marked done first. |
+| `archive` | Set `archived_ms` on a done task. An open or blocked task must be marked done first. The app's automatic archive writes `by: "auto"` ([m2-app-ui §4.8](m2-app-ui.md#48-settings)). |
 | `unarchive` | Clear `archived_ms`, returning the task to Done. |
 | `intent` / `next_step` | Set or clear your edit to the task's intent or next step |
 
@@ -565,6 +565,7 @@ A recap never replaces the intent or the next step, and you cannot edit it. Kanb
 | `kan reopen <task>` | human | Reopen |
 | `kan archive <task>` | human | Archive a done task |
 | `kan archive --all-done` | human | Archive every unarchived done task and print the count |
+| `kan archive --done-before <duration>` | human | Archive every unarchived done task finished more than `<duration>` ago, written in whole days such as `7d`, and print the count. It skips a task unarchived since its latest `done` and writes `by: "user"`. It selects the same tasks as the app's automatic archive and never creates a missing data directory |
 | `kan unarchive <task>` | human | Return an archived task to Done |
 | `kan intent --task <task> <text>` / `--clear` | human | Replace the task's intent, or clear the edit (§6) |
 | `kan next --task <task> <text>` / `--clear` | human | Replace the task's next step until a later `NEXT:` line, or clear the edit (§6) |
@@ -597,7 +598,7 @@ For task and session commands, `--json` writes a result to stdout. Success inclu
 | `kan release --json` | `{ok, session}` |
 | `kan note / block / unblock / done --json` | `{ok, op, task, session}`. The `session` can be `null` when targeting a task directly with `--task`. |
 | `kan reopen / archive / unarchive <task> --json` | `{ok, task}` |
-| `kan archive --all-done --json` | `{ok, archived}`, with the count of tasks just archived |
+| `kan archive --all-done --json` or `kan archive --done-before <duration> --json` | `{ok, archived}`, with the count of tasks just archived |
 | `kan intent / next --task <task> --json` | `{ok, task, op, cleared}`. The `op` is `intent` or `next_step`. |
 | `kan doctor --json` | `{ok, data_dir, data_dir_exists, log_files[{name, bytes}], archive_count, archive_bytes, bad_event_lines, bad_task_lines, agents[{agent, config_path, hook_state, events_to_add, events_to_fix, error, last_event_ms}], tools[{name, path, present, executable, matches_app}], reference_tools, path{source, bin_on_path, kan}, findings[{level, code, message}]}`. `ok` is false when any finding is a `warning`, and the exit code is then 1. |
 
@@ -780,6 +781,7 @@ These replace the earlier "questions that need a decision." Each says what it me
 8. **Idle sessions age out after 12 hours by default.** (Benny, 2026-12-12) A closed terminal, killed process, or desktop app can leave a session that never sends `SessionEnd`. In the M3 closeout, closing an interactive Codex 0.175.0 terminal at an approval logged `Interrupt` without `SessionEnd`. Use the last activity time for every agent so the same rule works across CLIs and desktop apps (§5.3). [Issue #61](https://github.com/benny123tw/kanban/issues/61)
 9. **Archive finished tasks with an append-only op.** (Benny, 2026-12-12) Archiving clears finished tasks off the board while preserving their detail and history. Archived tasks keep Done status, including its session assignment and notification rules. They are accessible through `kan show`, `kan list --archived`, and the Done section's archived list. Single and bulk archiving append `v: 1` operations. Older CLI and app versions skip `archive` and `unarchive` as bad lines, which Health reports. A rollback to those versions after writing archive operations requires restoring the pre-upgrade data backup. [Issue #38](https://github.com/benny123tw/kanban/issues/38), [Log compatibility and rollback](release-plan.md#facts-that-shape-the-plan)
 10. **Show an agent's recap on the task, best effort.** (Benny, 2026-12-12) The detail and `kan show` show the latest Claude `away_summary`, or the Codex thread title when Codex has no recap, with its source and age. The recap sits beside the intent and the next step, never in their place. The formats are undocumented, so each read is bounded (the last 1 MiB of a transcript, the last 4 MiB of the Codex index) and anything unexpected shows nothing (§6). Codex's SQLite state is not read, so `kanban-core` stays std only. [Issue #46](https://github.com/benny123tw/kanban/issues/46)
+11. **Archive old Done tasks automatically.** (Benny, 2026-12-14) Done tasks pile up, and few people archive them by hand. **Settings › General** offers **Off**, 1, 7, or 30 days, on at 7 days by default. The app runs the pass at launch and then once a day, and `kan archive --done-before <duration>` does the same from cron or a terminal. The clock is `done_ms`, so later notes do not delay the archive. A task unarchived since its latest `done` stays until it is finished again. The verb stays **archived**. The app writes `by: "auto"` and shows the actor as **Kanban**. `kan` writes `by: "user"` because a person ran it. Older app versions show `by: "auto"` as “You”, and nothing fails ([m2-app-ui §4.8](m2-app-ui.md#48-settings)). [Issue #135](https://github.com/benny123tw/kanban/issues/135)
 
 **Choices I made that you may overrule:** the `KAN-` id prefix (§1.2), the lower-case data dir `kanban`, the entry-point type name `Kanban`, and the install dir `~/.kanban/bin`.
 

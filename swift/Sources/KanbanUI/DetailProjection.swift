@@ -235,7 +235,8 @@ public struct DetailProjection: Sendable {
     }
   }
 
-  /// Session rows read "Claude 7f3a"; ops read "You" for the user or terminal, else the agent.
+  /// Session rows read "Claude 7f3a"; ops read "You" for the user or terminal, "Kanban" for the
+  /// app's automatic archive, else the agent.
   static func who(_ entry: TimelineEntry, agentNames: [String: String]) -> String {
     let agent = entry.agent.map { AgentBadge(agent: $0).name }
       ?? entry.sessionKey.flatMap { agentNames[$0] ?? agentName(fromKey: $0) }
@@ -245,8 +246,11 @@ public struct DetailProjection: Sendable {
       return [agent ?? "Session", short.map(String.init)].compactMap { $0 }.filter { !$0.isEmpty }
         .joined(separator: " ")
     default:
-      if entry.by == "user" { return "You" }
-      return agent ?? (entry.sessionKey == nil ? "You" : "An agent")
+      switch entry.by {
+      case "user": return "You"
+      case "auto": return "Kanban"
+      default: return agent ?? (entry.sessionKey == nil ? "You" : "An agent")
+      }
     }
   }
 

@@ -46,9 +46,14 @@ private struct KanbanApp: App {
     }
     _model = State(initialValue: model)
     _gate = State(initialValue: gate)
-    _settings = State(initialValue: SettingsModel(service: service, dataDirectory: model.dataDirectory) { appearance in
-      NSApplication.shared.appearance = appearance.appearanceName.flatMap(NSAppearance.init(named:))
-    })
+    let autoArchive = AutoArchiveSchedule(model: model)
+    _settings = State(
+      initialValue: SettingsModel(
+        service: service, dataDirectory: model.dataDirectory,
+        applyAppearance: { appearance in
+          NSApplication.shared.appearance = appearance.appearanceName.flatMap(NSAppearance.init(named:))
+        },
+        applyAutoArchive: { autoArchive.apply($0) }))
     appDelegate.configure(model: model, notifications: notifications, gate: gate, updater: AppUpdater(sandbox: sandbox))
   }
 

@@ -32,6 +32,17 @@ struct GeneralSettingsView: View {
         SettingsHeading("Notifications")
       }
       Section {
+        Picker(selection: $settings.autoArchive) {
+          ForEach(AutoArchive.allCases, id: \.self) { Text($0.title).tag($0) }
+        } label: {
+          Text("Archive done tasks")
+          Text(settings.autoArchive.explanation)
+        }
+        .id(SettingsRowID.autoArchive)
+      } header: {
+        SettingsHeading("Tasks")
+      }
+      Section {
         LabeledContent {
           Button("Show in Finder") { settings.revealDataDirectory() }
             .disabled(settings.report?.dataDirExists != true)

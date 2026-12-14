@@ -99,13 +99,17 @@ pub(crate) enum Command {
         #[arg(value_name = "TASK")]
         task_id: Option<String>,
     },
-    /// Archive a finished task, or archive every finished task
+    /// Archive a finished task, or finished tasks in bulk
     Archive {
-        #[arg(value_name = "TASK", conflicts_with = "all_done")]
+        #[arg(value_name = "TASK", conflicts_with_all = ["all_done", "done_before"])]
         task_id: Option<String>,
         /// Archive all done tasks that are still on the board
-        #[arg(long, conflicts_with = "task")]
+        #[arg(long, conflicts_with = "done_before")]
         all_done: bool,
+        /// Archive done tasks finished more than this long ago, such as 7d. A task unarchived
+        /// since it was finished stays until it is finished again.
+        #[arg(long, value_name = "DURATION", value_parser = parse_days)]
+        done_before: Option<u64>,
     },
     /// Return an archived task to Done
     Unarchive {
@@ -197,4 +201,11 @@ impl From<Agent> for HookAgent {
             Agent::Codex => Self::Codex,
         }
     }
+}
+
+fn parse_days(text: &str) -> Result<u64, String> {
+    text.strip_suffix('d')
+        .and_then(|days| days.parse::<u64>().ok())
+        .filter(|&days| days > 0)
+        .ok_or_else(|| "expected a whole number of days above zero, such as 7d".to_owned())
 }

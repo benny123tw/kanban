@@ -173,3 +173,164 @@ fn bulk_archive_checks_the_count_and_appends_only_eligible_tasks() {
     assert_eq!(board.archive_all_done(6, None).unwrap(), 0);
     assert_eq!(fs::read(&path).unwrap(), after);
 }
+
+#[test]
+fn archive_done_before_takes_tasks_finished_before_the_cutoff_in_one_append() {
+    let dir = tempfile::tempdir().unwrap();
+    let board = Kanban::open(dir.path());
+    let task = |title: &str, commands: &[(TaskCommand<'_>, u64)]| {
+        let id = board.create_task(title, "user", None, 1).unwrap();
+        for &(command, ts) in commands {
+            board.task_op(command, &id, None, "user", ts).unwrap();
+        }
+        id
+    };
+    let at_cutoff = task("Finished at the cutoff", &[(TaskCommand::Done, 100)]);
+    let before_cutoff = task("Finished 1 ms earlier", &[(TaskCommand::Done, 99)]);
+    task("Open", &[]);
+    task("Blocked", &[(TaskCommand::Block("waiting"), 10)]);
+    task(
+        "Reopened",
+        &[(TaskCommand::Done, 10), (TaskCommand::Reopen, 20)],
+    );
+    task(
+        "Already archived",
+        &[(TaskCommand::Done, 10), (TaskCommand::Archive, 20)],
+    );
+    let refinished = task(
+        "Reopened and finished again",
+        &[
+            (TaskCommand::Done, 10),
+            (TaskCommand::Archive, 20),
+            (TaskCommand::Unarchive, 30),
+            (TaskCommand::Reopen, 40),
+            (TaskCommand::Done, 50),
+        ],
+    );
+    let path = board.store().path();
+    let before = fs::read(&path).unwrap();
+
+    assert_eq!(
+        board
+            .archive_done_before(|| Some(100), "auto", 1_000)
+            .unwrap(),
+        2
+    );
+
+    let after = fs::read(&path).unwrap();
+    let appended: Vec<serde_json::Value> = String::from_utf8_lossy(&after[before.len()..])
+        .lines()
+        .map(|line| serde_json::from_str(line).unwrap())
+        .collect();
+    assert!(after.starts_with(&before));
+    assert_eq!(
+        appended,
+        [before_cutoff, refinished].map(|id| serde_json::json!({
+            "v": 1, "ts_ms": 1_000, "op": "archive", "task": id, "by": "auto"
+        }))
+    );
+    assert_eq!(
+        board
+            .store()
+            .load()
+            .unwrap()
+            .get(&at_cutoff)
+            .unwrap()
+            .archived_ms,
+        None
+    );
+
+    assert_eq!(
+        board
+            .archive_done_before(|| Some(100), "auto", 2_000)
+            .unwrap(),
+        0
+    );
+    assert_eq!(fs::read(&path).unwrap(), after);
+}
+
+#[test]
+fn a_task_unarchived_since_it_was_finished_is_archived_again_only_after_it_is_finished_again() {
+    let dir = tempfile::tempdir().unwrap();
+    let board = Kanban::open(dir.path());
+    let id = board.create_task("Keep me", "user", None, 1).unwrap();
+    let write = |command, ts| board.task_op(command, &id, None, "user", ts).unwrap();
+    let archived_by = || {
+        let (ops, _) = board.store().load_ops().unwrap();
+        ops.iter()
+            .filter(|op| op.op == TaskOpKind::Archive)
+            .map(|op| (op.ts_ms, op.by.clone().unwrap(), op.session.clone()))
+            .collect::<Vec<_>>()
+    };
+
+    write(TaskCommand::Done, 10);
+    assert_eq!(
+        board.archive_done_before(|| Some(11), "auto", 20).unwrap(),
+        1
+    );
+    write(TaskCommand::Unarchive, 30);
+    assert_eq!(
+        board
+            .archive_done_before(|| Some(1_000), "auto", 40)
+            .unwrap(),
+        0
+    );
+    assert_eq!(
+        board
+            .archive_done_before(|| Some(1_000), "user", 50)
+            .unwrap(),
+        0
+    );
+
+    write(TaskCommand::Reopen, 60);
+    write(TaskCommand::Done, 70);
+    assert_eq!(
+        board.archive_done_before(|| Some(70), "user", 80).unwrap(),
+        0
+    );
+    assert_eq!(
+        board.archive_done_before(|| Some(71), "user", 90).unwrap(),
+        1
+    );
+    assert_eq!(
+        archived_by(),
+        [(20, "auto".to_owned(), None), (90, "user".to_owned(), None)]
+    );
+}
+
+#[test]
+fn archive_done_before_leaves_a_missing_data_directory_missing() {
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path().join("missing");
+    let board = Kanban::open(&dir);
+
+    assert_eq!(
+        board
+            .archive_done_before(|| Some(u64::MAX), "auto", 1)
+            .unwrap(),
+        0
+    );
+    assert!(!dir.exists());
+}
+
+#[test]
+fn archive_done_before_asks_for_the_cutoff_under_the_lock_and_none_archives_nothing() {
+    let dir = tempfile::tempdir().unwrap();
+    let board = Kanban::open(dir.path());
+    let id = board
+        .create_task("Finished long ago", "user", None, 1)
+        .unwrap();
+    board
+        .task_op(TaskCommand::Done, &id, None, "user", 2)
+        .unwrap();
+    let path = board.store().path();
+    let before = fs::read(&path).unwrap();
+    let lock = dir.path().join(kanban_core::paths::TASKS_LOCK_FILE);
+
+    let cutoff = || {
+        assert!(lock.exists());
+        None
+    };
+    assert_eq!(board.archive_done_before(cutoff, "auto", 10).unwrap(), 0);
+    assert_eq!(fs::read(&path).unwrap(), before);
+}

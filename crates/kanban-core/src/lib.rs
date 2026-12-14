@@ -39,6 +39,8 @@ use reader::EventLogFingerprint;
 use session::Session;
 use task::TaskLedger;
 
+pub const DAY_MS: u64 = 86_400_000;
+
 pub fn now_ms() -> u64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -520,17 +522,11 @@ impl Kanban {
         expected_count: Option<u64>,
     ) -> Result<u64, BoardError> {
         self.store().transact(|ledger| {
-            let ops: Vec<_> = ledger
-                .tasks
-                .iter()
-                .filter(|task| task.can_archive())
-                .map(|task| {
-                    let mut op = TaskOp::new(TaskOpKind::Archive, now_ms);
-                    op.task = Some(task.id.clone());
-                    op.by = Some("user".into());
-                    op
-                })
-                .collect();
+            let ops = archive_ops(
+                ledger.tasks.iter().filter(|task| task.can_archive()),
+                "user",
+                now_ms,
+            );
             let count = ops.len() as u64;
             if expected_count.is_some_and(|expected| expected != count) {
                 return Err(BoardError::Invalid(
@@ -541,6 +537,45 @@ impl Kanban {
             Ok((ops, count))
         })
     }
+
+    /// Archive, under one ledger lock, every done task on the board finished before the cutoff.
+    /// `cutoff` runs once the lock is held, and None archives nothing, so a caller can follow a
+    /// setting that changed while it waited. A task unarchived since it was last finished stays
+    /// until it is finished again. A missing data directory is left missing, with nothing archived.
+    pub fn archive_done_before(
+        &self,
+        cutoff: impl FnOnce() -> Option<u64>,
+        by: &str,
+        now_ms: u64,
+    ) -> Result<u64, BoardError> {
+        let archived = self.store().transact_existing(|ledger| {
+            let Some(cutoff_ms) = cutoff() else {
+                return Ok((Vec::new(), 0));
+            };
+            let ops = archive_ops(
+                ledger
+                    .tasks
+                    .iter()
+                    .filter(|task| task.finished_before(cutoff_ms)),
+                by,
+                now_ms,
+            );
+            let count = ops.len() as u64;
+            Ok((ops, count))
+        })?;
+        Ok(archived.unwrap_or(0))
+    }
+}
+
+fn archive_ops<'a>(tasks: impl Iterator<Item = &'a Task>, by: &str, now_ms: u64) -> Vec<TaskOp> {
+    tasks
+        .map(|task| {
+            let mut op = TaskOp::new(TaskOpKind::Archive, now_ms);
+            op.task = Some(task.id.clone());
+            op.by = Some(by.to_owned());
+            op
+        })
+        .collect()
 }
 
 fn task_title(title: &str) -> Result<&str, BoardError> {

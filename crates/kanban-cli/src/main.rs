@@ -9,7 +9,7 @@ use kanban_core::resolve::{resolve_session, ResolvedSession, SessionEnv};
 use kanban_core::{
     now_ms, BoardError, BoardSnapshot, ClaimTarget, CommandGitResolver, GitResolver, IntentSource,
     Kanban, NextStepSource, RecapPolicy, RecapSource, SessionState, SessionView, TaskCommand,
-    TaskRollup, TaskStatus, TaskView, TimelineEntryKind,
+    TaskRollup, TaskStatus, TaskView, TimelineEntryKind, DAY_MS,
 };
 use serde_json::{json, Value};
 use std::io::{self, IsTerminal};
@@ -25,6 +25,30 @@ fn main() -> ExitCode {
                 "--all and -a can only be used when listing tasks",
             )
             .exit();
+    }
+    // A global --task given before the subcommand escapes the subcommand's own conflict checks.
+    if let (
+        Some(_),
+        Some(Command::Archive {
+            all_done,
+            done_before,
+            ..
+        }),
+    ) = (&cli.task, &cli.command)
+    {
+        let bulk = if *all_done {
+            Some("--all-done")
+        } else {
+            done_before.map(|_| "--done-before <DURATION>")
+        };
+        if let Some(bulk) = bulk {
+            Cli::command()
+                .error(
+                    ErrorKind::ArgumentConflict,
+                    format!("the argument '--task <TASK>' cannot be used with '{bulk}'"),
+                )
+                .exit();
+        }
     }
     let json = cli.json;
     match run(cli) {
@@ -126,7 +150,11 @@ fn run(cli: Cli) -> Result<ExitCode, BoardError> {
         Command::Reopen { task_id } => {
             cmd_user_task_op(&ctx, TaskCommand::Reopen, task_id.as_deref())
         }
-        Command::Archive { all_done: true, .. } => cmd_archive_all_done(&ctx),
+        Command::Archive { all_done: true, .. } => cmd_archive_done(&ctx, None),
+        Command::Archive {
+            done_before: Some(days),
+            ..
+        } => cmd_archive_done(&ctx, Some(days)),
         Command::Archive { task_id, .. } => {
             cmd_user_task_op(&ctx, TaskCommand::Archive, task_id.as_deref())
         }
@@ -925,8 +953,15 @@ fn cmd_user_task_op(
     Ok(())
 }
 
-fn cmd_archive_all_done(ctx: &Ctx) -> Result<(), BoardError> {
-    let count = ctx.board.archive_all_done(ctx.now, None)?;
+fn cmd_archive_done(ctx: &Ctx, older_than_days: Option<u64>) -> Result<(), BoardError> {
+    let count = match older_than_days {
+        None => ctx.board.archive_all_done(ctx.now, None)?,
+        Some(days) => {
+            let cutoff = ctx.now.saturating_sub(days.saturating_mul(DAY_MS));
+            ctx.board
+                .archive_done_before(|| Some(cutoff), "user", ctx.now)?
+        }
+    };
     if ctx.json {
         println!("{}", json!({"ok": true, "archived": count}));
     } else {

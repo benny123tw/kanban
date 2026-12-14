@@ -204,6 +204,124 @@ fn archive_all_done_prints_the_number_of_newly_archived_tasks() {
     );
 }
 
+#[test]
+fn archive_done_before_archives_tasks_finished_longer_ago_and_prints_the_count() {
+    let env = setup();
+    std::fs::create_dir_all(&env.home).unwrap();
+    let day = kanban_core::DAY_MS;
+    let at = now();
+    let tasks = env.home.join("tasks.jsonl");
+    std::fs::write(
+        &tasks,
+        format!(
+            r#"{{"ts_ms":1,"op":"create","task":"KAN-1","text":"Finished 8 days ago"}}
+{{"ts_ms":{},"op":"done","task":"KAN-1"}}
+{{"ts_ms":1,"op":"create","task":"KAN-2","text":"Finished 6 days ago"}}
+{{"ts_ms":{},"op":"done","task":"KAN-2"}}
+{{"ts_ms":1,"op":"create","task":"KAN-3","text":"Open"}}
+"#,
+            at - 8 * day,
+            at - 6 * day
+        ),
+    )
+    .unwrap();
+    let cwd = &env.scratch;
+
+    let (code, text, stderr) = ab(&env, cwd, &["archive", "--done-before", "7d"], &[]);
+    assert_eq!(
+        (code, text.trim()),
+        (0, "Archived 1 done task."),
+        "{stderr}"
+    );
+    assert_eq!(
+        ab_json(&env, cwd, &["archive", "--done-before", "7d"])["archived"],
+        0
+    );
+    assert_eq!(
+        ab_json(&env, cwd, &["archive", "--done-before", "5d"])["archived"],
+        1
+    );
+    let (ops, _) = Kanban::open(&env.home).store().load_ops().unwrap();
+    let archived: Vec<_> = ops
+        .iter()
+        .filter(|op| op.op == kanban_core::TaskOpKind::Archive)
+        .map(|op| (op.task.as_deref(), op.by.as_deref(), op.session.as_deref()))
+        .collect();
+    assert_eq!(
+        archived,
+        [
+            (Some("KAN-1"), Some("user"), None),
+            (Some("KAN-2"), Some("user"), None)
+        ]
+    );
+
+    let missing = env.scratch.join("missing");
+    let (code, text, _) = ab(
+        &env,
+        cwd,
+        &["archive", "--done-before", "7d"],
+        &[("KANBAN_HOME", missing.to_str().unwrap())],
+    );
+    assert_eq!((code, text.trim()), (0, "Archived 0 done tasks."));
+    assert!(!missing.exists());
+}
+
+#[test]
+fn archive_done_before_rejects_bad_durations_and_other_targets() {
+    let env = setup();
+    std::fs::create_dir_all(&env.home).unwrap();
+    mixed_board::write(&env.home);
+    let tasks = env.home.join("tasks.jsonl");
+    let before = std::fs::read(&tasks).unwrap();
+
+    for (args, message) in [
+        (
+            &["archive", "--done-before", "0d"][..],
+            "above zero, such as 7d",
+        ),
+        (&["archive", "--done-before=-7d"], "above zero, such as 7d"),
+        (&["archive", "--done-before", "7"], "above zero, such as 7d"),
+        (
+            &["archive", "--done-before", "soon"],
+            "above zero, such as 7d",
+        ),
+        (
+            &["archive", "KAN-2", "--done-before", "7d"],
+            "cannot be used with",
+        ),
+        (
+            &["archive", "--all-done", "--done-before", "7d"],
+            "cannot be used with",
+        ),
+    ] {
+        let (code, out, err) = ab(&env, &env.scratch, args, &[]);
+        assert_eq!(code, 2, "{args:?}: {out}{err}");
+        assert!(err.contains(message), "{args:?}: {err}");
+    }
+    assert_eq!(std::fs::read(&tasks).unwrap(), before);
+}
+
+#[test]
+fn bulk_archive_rejects_task_before_or_after_the_subcommand() {
+    let env = setup();
+    std::fs::create_dir_all(&env.home).unwrap();
+    mixed_board::write(&env.home);
+    let tasks = env.home.join("tasks.jsonl");
+    let before = std::fs::read(&tasks).unwrap();
+
+    for bulk in [&["--all-done"][..], &["--done-before", "1d"]] {
+        let task = ["--task", "KAN-2"];
+        let task_first = [&task[..], &["archive"], bulk].concat();
+        let task_last = [&["archive"][..], bulk, &task].concat();
+        for args in [task_first, task_last] {
+            let (code, out, err) = ab(&env, &env.scratch, &args, &[]);
+            assert_eq!(code, 2, "{args:?}: {out}{err}");
+            assert!(err.contains("cannot be used with"), "{args:?}: {err}");
+        }
+    }
+    assert_eq!(std::fs::read(&tasks).unwrap(), before);
+}
+
 // The worktree has a working claude:s1 and idle codex:s2. claude:s3 is in scratch.
 fn seed(env: &Env) {
     let t = now() - 60_000;

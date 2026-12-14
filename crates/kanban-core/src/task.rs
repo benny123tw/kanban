@@ -158,6 +158,20 @@ impl Task {
     pub(crate) fn can_archive(&self) -> bool {
         self.status == TaskStatus::Done && self.archived_ms.is_none()
     }
+
+    pub(crate) fn finished_before(&self, cutoff_ms: u64) -> bool {
+        self.can_archive()
+            && self.done_ms.is_some_and(|done_ms| done_ms < cutoff_ms)
+            && !self.unarchived_since_done()
+    }
+
+    fn unarchived_since_done(&self) -> bool {
+        self.activity
+            .iter()
+            .rev()
+            .take_while(|note| note.op != TaskOpKind::Done)
+            .any(|note| note.op == TaskOpKind::Unarchive)
+    }
 }
 
 pub fn parse_task_ops(text: &str) -> (Vec<TaskOp>, u64) {
@@ -344,6 +358,28 @@ impl TaskStore {
     ) -> Result<T, BoardError> {
         std::fs::create_dir_all(&self.dir).map_err(|source| BoardError::io(&self.dir, source))?;
         let _lock = FileLock::acquire(&self.dir.join(TASKS_LOCK_FILE))?;
+        self.append_locked(f)
+    }
+
+    /// `transact` without creating a missing data directory. Then `f` does not run and the result is None.
+    pub fn transact_existing<T>(
+        &self,
+        f: impl FnOnce(&TaskLedger) -> Result<(Vec<TaskOp>, T), BoardError>,
+    ) -> Result<Option<T>, BoardError> {
+        let _lock = match FileLock::acquire(&self.dir.join(TASKS_LOCK_FILE)) {
+            Ok(lock) => lock,
+            Err(BoardError::Io { source, .. }) if source.kind() == io::ErrorKind::NotFound => {
+                return Ok(None)
+            }
+            Err(error) => return Err(error),
+        };
+        self.append_locked(f).map(Some)
+    }
+
+    fn append_locked<T>(
+        &self,
+        f: impl FnOnce(&TaskLedger) -> Result<(Vec<TaskOp>, T), BoardError>,
+    ) -> Result<T, BoardError> {
         let path = self.path();
         let (ledger, needs_separator) = {
             let log = read_task_log(&path)?;
