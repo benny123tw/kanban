@@ -198,7 +198,7 @@ import Testing
       x: snapped(listFrame.minX), y: snapped(bottom), width: snapped(listFrame.width), height: snapped(top - bottom))
   }
 
-  /// Thirty tasks fill the list past its height limit, so the palette is as tall as it gets.
+  /// Five task rows and the actions run the list past its height limit, so the palette is as tall as it gets.
   @Test func thePaletteIsCenteredBelowTheTopAndFitsTheSmallestWindow() async throws {
     let hosted = try await host((1...30).map { task("KAN-\($0)", .idle, updated: UInt64($0)) })
     defer { hosted.close() }
@@ -212,11 +212,15 @@ import Testing
     #expect(palette.minY >= 0, "the palette runs \(-palette.minY) pt past the bottom of the window")
   }
 
-  /// Eleven tasks fill the list, so Down from the last task has to scroll to reach the actions.
+  /// An empty query lists only five tasks, so “t” lists all eleven and some actions. The tasks fill the list, so
+  /// Down from the last task has to scroll to reach the actions.
   @Test func theSelectedRowAndItsSectionsHeaderStayInView() async throws {
     let hosted = try await host((1...11).map { task("KAN-\($0)", .idle, updated: UInt64($0)) })
     defer { hosted.close() }
-    let results = PaletteResults(query: "", entries: hosted.model.paletteEntries)
+    try await hosted.press("t", keyCode: 17)
+    let results = PaletteResults(query: "t", entries: hosted.model.paletteEntries)
+    #expect(results.sections.map(\.kind) == [.tasks, .actions])
+    #expect(results.sections.first?.entries.count == 11)
     let list = try #require(Self.first(NSScrollView.self, in: hosted.host))
     let down = String(UnicodeScalar(NSDownArrowFunctionKey)!)
     let up = String(UnicodeScalar(NSUpArrowFunctionKey)!)

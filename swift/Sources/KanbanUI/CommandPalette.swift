@@ -60,12 +60,10 @@ public struct PaletteEntry: Identifiable, Hashable, Sendable {
     }
   }
 
-  static func task(
-    _ id: String, title: String, status: StatusKind, resumeCommand: String?, searchOnly: Bool = false
-  ) -> Self {
+  static func task(_ id: String, title: String, status: StatusKind, resumeCommand: String?) -> Self {
     Self(
       id: "task:\(id)", title: title, kind: .task(id: id, status: status, resumeCommand: resumeCommand),
-      action: .openTask(id), searchOnly: searchOnly)
+      action: .openTask(id))
   }
 
   static func command(_ id: String, _ title: String, keyAction: KeyAction? = nil, _ action: PaletteAction) -> Self {
@@ -157,7 +155,7 @@ extension Character {
 }
 
 extension BoardModel {
-  static let paletteDoneLimit = 5
+  static let paletteTaskLimit = 5
 
   public var paletteEntries: [PaletteEntry] {
     let underPalette = taskUnderPalette
@@ -169,10 +167,12 @@ extension BoardModel {
         card.id, title: card.title, status: card.column.status,
         resumeCommand: resumeCommand(card.id, card.resumeCommand))
     }
-    entries += (projection?.doneTasks ?? []).enumerated().map { index, task in
+    entries += (projection?.doneTasks ?? []).map { task in
       PaletteEntry.task(
-        task.id, title: task.title, status: .done, resumeCommand: resumeCommand(task.id, task.resumeCommand),
-        searchOnly: index >= Self.paletteDoneLimit)
+        task.id, title: task.title, status: .done, resumeCommand: resumeCommand(task.id, task.resumeCommand))
+    }
+    for index in entries.indices.dropFirst(Self.paletteTaskLimit) {
+      entries[index].searchOnly = true
     }
     if draft == nil, canActOnDetail, let task = detail?.task {
       if task.status == .done {
