@@ -263,16 +263,20 @@ func controlChordsMoveThePaletteSelection(key: String, movement: KeyAction) thro
   #expect(copyAction() == nil, "a list page has no selected task")
 }
 
-/// Pull-mode logs that change between reads. The board and the detail are separate reads, so the
-/// detail can be newer than the board's snapshot.
+/// Pull-mode logs where one task changes between reads. The board and the detail are separate reads,
+/// so the detail can be newer than the board's snapshot.
 private final class ChangingLogs: @unchecked Sendable {
   private let lock = NSLock()
   private var board: TaskView
+  private let unchanged: TaskView
   private var detailRead: TaskView?
   private var held = false
   private let gate = DispatchSemaphore(value: 0)
 
-  init(_ task: TaskView) { board = task }
+  init(_ task: TaskView, beside unchanged: TaskView) {
+    board = task
+    self.unchanged = unchanged
+  }
 
   func update(board: TaskView, detail: TaskView, holdingTheNextRead: Bool) {
     lock.withLock { (self.board, detailRead, held) = (board, detail, holdingTheNextRead) }
@@ -280,7 +284,7 @@ private final class ChangingLogs: @unchecked Sendable {
 
   func release() { gate.signal() }
 
-  func snapshot() -> BoardSnapshot { lock.withLock { KanbanUITests.snapshot(tasks: [board]) } }
+  func snapshot() -> BoardSnapshot { lock.withLock { KanbanUITests.snapshot(tasks: [board, unchanged]) } }
 
   func detail() -> TaskDetail {
     let (task, hold) = lock.withLock {
@@ -293,9 +297,11 @@ private final class ChangingLogs: @unchecked Sendable {
 }
 
 @MainActor
-@Test func copyResumeCommandTakesTheOpenDetailOnceThisVisitHasReadIt() async throws {
+@Test func copyingTheOpenTasksCommandTakesItsDetailOnceThisVisitHasReadIt() async throws {
   func needsYou(_ sessions: SessionView...) -> TaskView { task("KAN-1", .needsYou, sessions: sessions) }
-  let logs = ChangingLogs(needsYou(session("s1", state: .needsInput, last: 1, resume: "claude --resume s1")))
+  let logs = ChangingLogs(
+    needsYou(session("s1", state: .needsInput, last: 1, resume: "claude --resume s1")),
+    beside: task("KAN-2", .idle, sessions: [session("b1", resume: "codex resume b1")]))
   let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
   try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
   defer { try? FileManager.default.removeItem(at: directory) }
@@ -304,6 +310,9 @@ private final class ChangingLogs: @unchecked Sendable {
     readDetail: { _, _ in logs.detail() })
   await model.refresh()
   func copyAction() -> PaletteAction? { actions(model).first { $0.title == "Copy resume command" }?.action }
+  func commandReturn(on taskID: String) -> PaletteAction? {
+    model.paletteEntries.first { $0.taskID == taskID }?.alternateAction
+  }
 
   await model.open("KAN-1")
   await model.goBack()?.value
@@ -322,10 +331,13 @@ private final class ChangingLogs: @unchecked Sendable {
   let reading = model.goForward()
   #expect(model.page == .task("KAN-1"))
   #expect(copyAction() == .copyResumeCommand("claude --resume s2"), "the snapshot's, not the copy cached in history")
+  #expect(commandReturn(on: "KAN-1") == copyAction())
 
   logs.release()
   await reading?.value
   #expect(copyAction() == .copyResumeCommand("claude --resume s3"), "the detail's waiting session, not its newest")
+  #expect(commandReturn(on: "KAN-1") == copyAction())
+  #expect(commandReturn(on: "KAN-2") == .copyResumeCommand("codex resume b1"))
 }
 
 @MainActor

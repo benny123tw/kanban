@@ -59,10 +59,10 @@ public struct PaletteEntry: Identifiable, Hashable, Sendable {
     }
   }
 
-  static func task(_ card: TaskCard) -> Self {
+  static func task(_ card: TaskCard, resumeCommand: String?) -> Self {
     Self(
       id: "task:\(card.id)", title: card.title,
-      kind: .task(id: card.id, status: card.column.status, resumeCommand: card.resumeCommand),
+      kind: .task(id: card.id, status: card.column.status, resumeCommand: resumeCommand),
       action: .openTask(card.id))
   }
 
@@ -157,7 +157,11 @@ extension Character {
 extension BoardModel {
   public var paletteEntries: [PaletteEntry] {
     let cards = projection.map { $0.assignableTasks + $0.doneCards } ?? []
-    var entries = cards.map(PaletteEntry.task)
+    let underPalette = taskUnderPalette
+    var entries = cards.map { card in
+      let resumeCommand = card.id == underPalette?.id ? underPalette?.resumeCommand : card.resumeCommand
+      return PaletteEntry.task(card, resumeCommand: resumeCommand)
+    }
     if draft == nil, canActOnDetail, let task = detail?.task {
       if task.status == .done {
         entries.append(.command("reopen", "Reopen", .reopen(task.id)))
@@ -169,7 +173,7 @@ extension BoardModel {
         entries.append(.command("markDone", "Mark done", .markDone(task.id)))
       }
     }
-    if let command = taskUnderPalette?.resumeCommand {
+    if let command = underPalette?.resumeCommand {
       entries.append(.command("copyResumeCommand", "Copy resume command", .copyResumeCommand(command)))
     }
     entries.append(.command("newTask", "New Task", keyAction: .newTask, .newTask))
