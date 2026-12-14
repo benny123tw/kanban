@@ -99,10 +99,17 @@ import Testing
       try #require(window.firstResponder is NSTextView, "the search field never took focus")
     }
 
-    /// Esc, then the open key again before the overlay's 120 ms fade-out ends.
+    /// Esc, then the open key again before the overlay's fade-out ends. The fade starts no sooner than Esc, so a
+    /// reopen within the fade's duration of Esc lands during it. Neither the fading Keyboard Shortcuts sheet nor its
+    /// accessibility tree shows up in an offscreen window, so the time is what proves it.
     func reopenWhileFadingOut(_ overlay: Overlay) async throws {
-      try await pressEscape()
-      try await pressOpenKey(for: overlay)
+      let escape = ContinuousClock.now
+      try sendEscape()
+      await settle(turns: 1)
+      try sendOpenKey(for: overlay)
+      try #require(
+        ContinuousClock.now - escape < .seconds(Theme.Motion.hoverDuration), "the overlay finished fading out first")
+      try #require(model.pagesCovered, "the open key did not reach the board")
       await settle()
     }
 
