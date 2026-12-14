@@ -226,6 +226,8 @@ struct Keycap: View {
 
 extension EnvironmentValues {
   @Entry var showsShortcutBadges = false
+  /// Seconds the palette and Keyboard Shortcuts take to fade. Tests lengthen it to keep a closing overlay on screen.
+  @Entry var overlayFade = Theme.Motion.hoverDuration
 }
 
 struct ShortcutBadge: View {

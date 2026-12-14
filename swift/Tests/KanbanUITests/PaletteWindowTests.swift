@@ -15,7 +15,7 @@ import Testing
     /// The palette alone, without the layer that places it, reporting the size SwiftUI gave it.
     case measuredPalette(MeasuredSize)
     /// The whole board window, with the task's detail open when one is given.
-    case board(openTask: String? = nil)
+    case board(openTask: String? = nil, overlayFade: TimeInterval = Theme.Motion.hoverDuration)
   }
 
   enum Overlay: Sendable {
@@ -46,6 +46,7 @@ import Testing
     let window: SwitchingWindow
     let host: NSView
     let model: BoardModel
+    let overlayFade: TimeInterval
     let copied: CopiedText
     let keymap: TemporaryKeymap
     let directory: URL
@@ -107,8 +108,7 @@ import Testing
       try sendEscape()
       await settle(turns: 1)
       try sendOpenKey(for: overlay)
-      try #require(
-        ContinuousClock.now - escape < .seconds(Theme.Motion.hoverDuration), "the overlay finished fading out first")
+      try #require(ContinuousClock.now - escape < .seconds(overlayFade), "the overlay finished fading out first")
       try #require(model.pagesCovered, "the open key did not reach the board")
       await settle()
     }
@@ -144,6 +144,7 @@ import Testing
       backing: .buffered, defer: false)
     window.isReleasedWhenClosed = false
     let root: AnyView
+    var overlayFade = Theme.Motion.hoverDuration
     switch layer {
     case .palette:
       model.paletteOpen = true
@@ -155,15 +156,17 @@ import Testing
       model.paletteOpen = true
       root = AnyView(
         CommandPaletteView(model: model).onGeometryChange(for: CGSize.self, of: \.size) { measured.size = $0 })
-    case .board(let openTask):
+    case .board(let openTask, let fade):
       if let openTask { await model.open(openTask) }
+      overlayFade = fade
       root = AnyView(BoardWindowView(model: model))
     }
-    let host = NSHostingView(rootView: root.environment(keymap.keymap))
+    let host = NSHostingView(rootView: root.environment(keymap.keymap).environment(\.overlayFade, overlayFade))
     host.sizingOptions = []
     window.contentView = host
     let hosted = Hosted(
-      window: window, host: host, model: model, copied: copied, keymap: keymap, directory: directory)
+      window: window, host: host, model: model, overlayFade: overlayFade, copied: copied, keymap: keymap,
+      directory: directory)
     await hosted.settle()
     if model.paletteOpen { try await hosted.waitForTheSearchField() }
     return hosted
@@ -171,6 +174,10 @@ import Testing
 
   private static func first<View: NSView>(_ type: View.Type, in view: NSView) -> View? {
     (view as? View) ?? view.subviews.lazy.compactMap { first(type, in: $0) }.first
+  }
+
+  private static func all<View: NSView>(_ type: View.Type, in view: NSView) -> [View] {
+    [view as? View].compactMap(\.self) + view.subviews.flatMap { all(type, in: $0) }
   }
 
   /// The palette's frame in window coordinates, with the origin at the bottom left. Only the glass
@@ -351,7 +358,8 @@ import Testing
     switch overlay {
     case .palette:
       try await hosted.press("k", keyCode: 40)
-      let field = try #require(Self.first(NSTextField.self, in: hosted.host))
+      let field = try #require(
+        Self.all(NSTextField.self, in: hosted.host).first { $0.currentEditor() != nil }, "no search field took the k")
       #expect(field.stringValue == "k")
     case .shortcuts:
       try #require(hosted.model.shortcutsOpen)
@@ -360,10 +368,11 @@ import Testing
     }
   }
 
-  /// A Z typed into the closing palette must not come back with it.
+  /// A Z typed into the closing palette must not come back with it. The fade lasts far longer than any runner
+  /// takes to reopen, so the closing overlay is still on screen when the open key goes in.
   @Test(arguments: [Overlay.palette, .shortcuts])
   func anOverlayReopenedWhileItFadesOutStartsFreshWithTheKeyboard(overlay: Overlay) async throws {
-    let hosted = try await host([task("KAN-1", .idle)], showing: .board())
+    let hosted = try await host([task("KAN-1", .idle)], showing: .board(overlayFade: 30))
     defer { hosted.close() }
     try await hosted.open(overlay)
     try await hosted.press("z", keyCode: 6)

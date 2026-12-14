@@ -2,6 +2,7 @@ import SwiftUI
 
 struct KeyboardShortcutsLayer: View {
   let model: BoardModel
+  @Environment(\.overlayFade) private var fade
 
   var body: some View {
     ZStack(alignment: .top) {
@@ -20,7 +21,7 @@ struct KeyboardShortcutsLayer: View {
     }
     .ignoresSafeArea()
     .allowsHitTesting(model.shortcutsOpen)
-    .animation(Theme.Motion.hover, value: model.shortcutsOpen)
+    .animation(.easeOut(duration: fade), value: model.shortcutsOpen)
   }
 }
 

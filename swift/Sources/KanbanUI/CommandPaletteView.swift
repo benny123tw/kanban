@@ -3,6 +3,7 @@ import SwiftUI
 struct CommandPaletteLayer: View {
   let model: BoardModel
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
+  @Environment(\.overlayFade) private var fade
 
   var body: some View {
     ZStack(alignment: .top) {
@@ -20,7 +21,7 @@ struct CommandPaletteLayer: View {
       }
     }
     .ignoresSafeArea()
-    .animation(Theme.Motion.hover, value: model.paletteOpen)
+    .animation(.easeOut(duration: fade), value: model.paletteOpen)
   }
 }
 
