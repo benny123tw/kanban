@@ -701,32 +701,41 @@ Archive All Done… and Show or Hide on Done are buttons. Tab passes the board r
 
 #### Keys with nothing to do
 
-AppKit plays the alert sound when a key reaches the end of the responder chain and nothing takes it. The board window takes the plain keys it has no use for, so they do nothing and make no sound. A plain key is one without ⌘, ⌃, or ⌥. Shift and Fn may be down.
+AppKit plays the alert sound when a key reaches the end of the responder chain and nothing takes it. The board window takes the keys it has no use for, so they do nothing and make no sound. That covers plain keys and keys with ⌃ or ⌥, with or without Shift or Fn. Keys with ⌘ pass on (below).
 
-The board window's root takes such a key after its page keys and the `g` prefix, while the root holds keyboard focus. This covers unbound letters, digits, punctuation, and shifted keys. It also covers Space, Delete, Page Up and Page Down, Home and End, and function keys. Return and the arrows count too where they have nothing to act on: in a task detail, Left and Right on the list pages, Return on a list page with nothing selected, and under an overlay in the turn before the overlay takes the keyboard. A key typed in that turn is dropped and does not reach the palette's query. The palette and Keyboard Shortcuts take every plain key themselves once they hold the keyboard.
+The board window's root takes such a key after its page keys and the `g` prefix, while the root holds keyboard focus. This covers unbound letters, digits, punctuation, and shifted keys. It also covers Space, Delete, Page Up and Page Down, Home and End, function keys, and the ⌃ and ⌥ keys that no binding uses, such as ⌃H, ⌥J, ⌃⇧X, and ⌥↓. Return and the arrows count too where they have nothing to act on: in a task detail, Left and Right on the list pages, Return on a list page with nothing selected, and under an overlay in the turn before the overlay takes the keyboard. A key typed in that turn is dropped and does not reach the palette's query. Once an overlay holds the keyboard, it takes these keys itself: the palette's search field as standard AppKit text does, and Keyboard Shortcuts by dropping them.
 
 Some keys always pass on:
 
-- Keys with ⌘, ⌃, or ⌥ go on to the menus, the global hotkeys (§4.11), and the system. AppKit offers ⌘ keys to the menus before any view sees them, and macOS takes a registered hotkey such as ⌃⌥⌘K before the app does. VoiceOver takes its ⌃⌥ keys before the app. A ⌘, ⌃, or ⌥ key that nothing uses still plays the alert sound, as in other Mac apps.
-- Tab and Shift-Tab go on to focus navigation. When an edit is open and the root holds the keyboard, Tab moves the keyboard into the edit's field. Full Keyboard Access moves between controls with them.
+- Keys with ⌘ go on to the menus, the global hotkeys (§4.11), and the system. A ⌘ key that nothing uses still plays the alert sound, as in Finder and other standard Mac apps. ⌘ keys are where Mac apps put their commands, so the sound tells the user that the command they reached for does not exist here. A key that adds ⌃ or ⌥ to ⌘, such as ⌃⌘X, counts as a ⌘ key. ⌃ and ⌥ keys have no such standard meaning outside text, and few apps make a sound for them, so there the sound only reads as an error ([#146](https://github.com/benny123tw/kanban/issues/146)).
+- Tab and Shift-Tab go on to focus navigation, also with ⌃ or ⌥. When an edit is open and the root holds the keyboard, Tab moves the keyboard into the edit's field. Full Keyboard Access moves between controls with them.
 - Esc goes on to the root's Esc handler. SwiftUI does not order two key handlers on the same view, so the fallback leaves Esc alone and cannot take it before that handler runs.
-- While a text view in the window holds the keyboard, every key goes on to it, and it behaves as standard AppKit text does. This covers the detail's edit field, the Unassigned title field, and selectable text in a detail. The root's key handlers see a field's keys before the field does, so the root checks the window's first responder rather than its own focus state.
+- While a text view in the window holds the keyboard, every key goes on to it, and it behaves as standard AppKit text does. This covers the detail's edit field, the Unassigned title field, and selectable text in a detail, so ⌥ characters and Emacs-style ⌃ keys such as ⌃A still work there. The root's key handlers see a field's keys before the field does, so the root checks the window's first responder rather than its own focus state.
+
+Taking ⌃ and ⌥ keys takes nothing from the shortcuts that use them:
+
+- AppKit offers keys with ⌘, ⌃, or Fn to the window's key equivalents and the menus before any view sees them. A menu item such as Window ▸ Fill (Fn⌃F) therefore runs before the root's key handlers. SwiftUI runs those handlers only when the key reaches the view, never as key equivalents, so the root claims no key there.
+- A key with ⌥ but neither ⌘ nor ⌃ reaches the views first, and the menus see it only when every view passes it on. Kanban's menu items all use ⌘, ⌃, or Fn (§4.11), so the root takes none of them. An App Shortcut set in System Settings to such a key would not run while the root holds the keyboard, as it does not while a text field holds it.
+- macOS takes a registered hotkey such as ⌃⌥⌘K before the app does. VoiceOver takes its ⌃⌥ keys, and macOS its keyboard navigation shortcuts such as ⌃F2, before the app.
+- The root takes a key only after its page keys, so ⌃D, ⌃U, and any ⌃ or ⌥ chord bound in Settings still act.
+
+The order in the first two points was measured in a test window driven through `NSApplication.sendEvent`, with a menu item bound to the key and a view that takes every key. ⌃H, ⌃⇧X, Fn⌃F, Fn F, and Fn⌃⇧← ran the menu item and never reached the view. ⌥J and ⌥⇧J reached the view, and ran the menu item only when the view passed them on.
 
 Settings and the menu bar popover have no key handling of their own apart from the shortcut recorder, so their controls behave as standard controls do. An armed recorder takes every key except Tab and plays no sound. It shows the reason a key is refused below the row, and VoiceOver announces it (§4.11).
 
 When nothing in the board window holds the keyboard, no key handler runs, and an unused key plays the alert sound. The root, an overlay, or an edit takes the keyboard back as described above.
 
-The table lists what each place does with a key it has no use for. `PaletteWindowTests` checks the board, task detail, Needs you, Waiting for next, and opening-overlay rows. It also checks that ⌘, ⌃, and ⌥ keys pass the root by, that Tab reaches an open edit, and that the edit still gets typing.
+The table lists what each place does with a key it has no use for. `PaletteWindowTests` checks the board, task detail, Needs you, Waiting for next, Keyboard Shortcuts, and opening-overlay rows, and the ⌘ row on the board and in Keyboard Shortcuts. It also checks that the board claims no key as a key equivalent, that ⌃D and ⌃ and ⌥ chords bound in Settings still act, that Tab reaches an open edit, and that the edit still gets typing, ⌥ characters, and ⌃A.
 
 | Where | Keys | Alert sound |
 | --- | --- | --- |
-| Board, task detail, list pages | Unbound letters, digits, punctuation, and shifted keys, Space, Delete, Page Down, Home, F5. Return and arrows with nothing to act on. Esc with nothing to close. Tab and Shift-Tab | No |
-| Palette or Keyboard Shortcuts, in the turn before it takes the keyboard | Any plain key | No |
-| Palette search field | Every plain key, including Delete in an empty query | No |
-| Keyboard Shortcuts | Every plain key | No |
-| Detail edit field | Typing. Delete in an empty field. Arrows, Home, and Page Down at an edge. F5, Tab, Shift-Tab | No |
-| Board, task detail, Keyboard Shortcuts | ⌘ keys that no menu item uses. Unbound ⌃ and ⌥ keys | Yes |
-| Board window, nothing holding the keyboard | Unused plain keys | Yes |
+| Board, task detail, list pages | Unbound letters, digits, punctuation, and shifted keys, Space, Delete, Page Down, Home, F5. Unbound ⌃ and ⌥ keys: ⌃H, ⌥J, ⌃⇧X, ⌃⌥X, ⌥⇧J, ⌥↓. Return and arrows with nothing to act on. Esc with nothing to close. Tab and Shift-Tab | No |
+| Palette or Keyboard Shortcuts, in the turn before it takes the keyboard | Plain keys, ⌃H, ⌥J | No |
+| Palette search field | Every plain key, including Delete in an empty query. ⌃H in an empty query, ⌥J, ⌃⇧X, ⌥↓ | No |
+| Keyboard Shortcuts | Every key without ⌘ | No |
+| Detail edit field | Typing, including ⌥ characters. ⌃A, ⌃H, ⌃⇧X. Delete in an empty field. Arrows, Home, and Page Down at an edge. F5, Tab, Shift-Tab | No |
+| Board, task detail, Keyboard Shortcuts | ⌘ keys that no menu item uses, also with ⌃ or ⌥ added | Yes |
+| Board window, nothing holding the keyboard | Unused keys | Yes |
 | Settings search field | Letters, Delete in an empty field, Esc, arrows, Return | No |
 | Settings sidebar | Letters, digits, Return, Delete, F5 | Yes |
 | Settings sidebar | Space, Esc, arrows at an end, Page Down | No |
