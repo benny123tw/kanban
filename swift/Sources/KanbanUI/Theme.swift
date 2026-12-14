@@ -51,7 +51,7 @@ public enum Theme {
   public static let blockedText = Color(light: 0xA82E2B, dark: 0xF08C84)
   public static let working = Color(light: 0x2169BD, dark: 0x4EA7FC)
   public static let waiting = Color(light: 0x676972, dark: 0x808189)
-  public static let done = Color(light: 0x767781, dark: 0x5C5D63)
+  public static let done = Color(light: 0x767781, dark: 0x63646A)
 
   /// Setup guide: an agent card that is picked or hovered, and its picked outline.
   public static let pickSelected = Color(light: 0xEBEBF0, dark: 0x17181C)

@@ -94,7 +94,7 @@ The app resolves colors from the application-wide appearance (§4.8). Light uses
 | `blockedText` | `#F08C84` | `#A82E2B` | Blocked reason and error text |
 | `working` | `#4EA7FC` | `#2169BD` | Working glyph |
 | `waiting` | `#808189` | `#676972` | Waiting-for-next glyph |
-| `done` | `#5C5D63` | `#767781` | Done glyph |
+| `done` | `#63646A` | `#767781` | Done glyph |
 
 ### 2.2 Status glyphs
 
@@ -330,7 +330,7 @@ All Rust calls run off the main actor. Errors surface as text near the control t
 - Everything is reachable with the keyboard. Focus rings use the system style. The board's cards also have a keyboard cursor (§4.9).
 - The held-⌘ badges are hidden from accessibility because VoiceOver already announces shortcuts. Under Reduce Motion the badges appear and disappear instantly (§4.10).
 - Each shortcut recorder in Settings (§4.11) is a button labeled with its action, such as “New Task shortcut”. Its value spells out the binding, such as “Shift Command T”. Board and task detail keys read “J”, “Slash”, “Question mark”, or “G G” for the double tap. A cleared binding reads “None”, and a recorder that is recording reads “Recording”. VoiceOver announces the start of a recording, each refusal with its reason and whether Replace is available, and each result, such as “New Task set to Shift Command T.” **Clear** and **Reset** are actions on the recorder, because the row hides those buttons until the pointer or keyboard focus reaches it. They and **Replace** carry labels that name the action. Under Full Keyboard Access, Tab and Shift-Tab reach the field and its buttons, and Tab also ends a recording. A recording field has a 2 pt ring in the system accent.
-- The five ink tiers, `blockedText`, and `needsYou` meet 4.5:1 on `window` and `card` in both appearances. Status glyphs target 3:1 on `card`. The original dark `done` glyph measures 2.78:1. The contrast test tracks that existing shortfall against the original colors. The selection ring or its backing meets 3:1 on `card` for every system accent in both appearances. A test process cannot set the system accent, so the test runs the backing rule on each accent's `controlAccentColor` as measured on macOS 26.5.
+- The five ink tiers, `blockedText`, and `needsYou` meet 4.5:1 on `window` and `card` in both appearances. Status glyphs meet 3:1 on `card`. The dark `done` glyph is `#63646A` at 3.10:1, up from the original `#5C5D63` at 2.78:1. It keeps a small margin over 3:1 and stays the quietest glyph. The selection ring or its backing meets 3:1 on `card` for every system accent in both appearances. A test process cannot set the system accent, so the test runs the backing rule on each accent's `controlAccentColor` as measured on macOS 26.5.
 - Respect Reduce Motion (§2.4), Reduce Transparency (see §5, §4.7, and §4.8), and Increase Contrast (use `hairlineHighContrast`).
 
 ## 9. Task detail (PR 5)
