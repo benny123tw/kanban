@@ -50,9 +50,11 @@ func task(
 }
 
 func snapshot(
-  now: UInt64 = 1_000_000_000, tasks: [TaskView], unassigned: [SessionView] = [], bad: UInt64 = 0
+  now: UInt64 = 1_000_000_000, tasks: [TaskView], archived: [TaskView] = [], unassigned: [SessionView] = [],
+  bad: UInt64 = 0
 ) -> BoardSnapshot {
-  BoardSnapshot(nowMs: now, tasks: tasks, unassigned: unassigned, badEventLines: bad, badTaskLines: 0)
+  BoardSnapshot(
+    nowMs: now, tasks: tasks, unassigned: unassigned, badEventLines: bad, badTaskLines: 0, archivedTasks: archived)
 }
 
 /// Writes logs whose timestamps are relative to now, so working and needs-input sessions stay live.

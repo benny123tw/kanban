@@ -30,11 +30,11 @@ private func detail(_ task: TaskView) -> TaskDetail {
 /// A pull model over a fixed snapshot. The directory only has to exist; nothing is written to it.
 @MainActor
 private func makeModel(
-  _ tasks: [TaskView], copied: CopiedText = CopiedText()
+  _ tasks: [TaskView], archived: [TaskView] = [], copied: CopiedText = CopiedText()
 ) async throws -> (BoardModel, URL) {
   let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
   try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-  let board = snapshot(tasks: tasks)
+  let board = snapshot(tasks: tasks, archived: archived)
   let model = BoardModel(
     dataDirectory: directory.path, launchError: nil, loadNow: false, readSnapshot: { _ in board },
     readDetail: { _, taskID in
@@ -125,12 +125,6 @@ func controlChordsMoveThePaletteSelection(key: String, movement: KeyAction) thro
 @Test func matchingFoldsCaseBeyondLowercasing() {
   let entries = [taskEntry("KAN-7", "Νέος χρήστης"), taskEntry("KAN-8", "Add login")]
   #expect(PaletteSearch.results(for: "ΧΡΉΣΤΗΣ", in: entries).map(\.taskID) == ["KAN-7"])
-}
-
-@Test func anEmptyQueryReturnsTheTableUnchanged() {
-  let entries = [commandEntry("New Task"), taskEntry("KAN-2", "Draft docs"), taskEntry("KAN-1", "Add login")]
-  #expect(PaletteSearch.results(for: "", in: entries) == entries)
-  #expect(PaletteSearch.results(for: "   ", in: entries) == entries)
 }
 
 @Test func eachSectionRanksItsOwnMatchesAndTasksComeFirst() {
@@ -400,15 +394,91 @@ private final class ChangingLogs: @unchecked Sendable {
   #expect(actions(model).first?.id == "command:newTask", "a detail that was never read cannot act")
 }
 
+private let openBoard = Array(mixedBoard.prefix(3))
+private let openRows = ["task:KAN-1", "task:KAN-3", "task:KAN-2"]
+
+/// D-12 finished last and D-1 first, while their updates run the other way, so the order follows
+/// when each finished. D-1 has the only title with “hook” in it.
+private let twelveDone = (1...12).map { number in
+  var done = task("D-\(number)", .done, updated: UInt64(100 - number), done: UInt64(number))
+  if number == 1 { done.title = "Rotate the hook logs" }
+  return done
+}
+
 @MainActor
-@Test func everyDoneTaskIsListedNotOnlyTheColumnsTen() async throws {
-  let done = (1...12).map { task("D-\($0)", .done, updated: 0, done: UInt64($0)) }
-  let (model, directory) = try await makeModel(done)
+@Test func anEmptyQueryListsTheOpenTasksThenOnlyTheFiveNewestDoneTasks() async throws {
+  let (model, directory) = try await makeModel(openBoard + twelveDone)
   defer { try? FileManager.default.removeItem(at: directory) }
   #expect(model.projection?.cards(in: .done).count == 10)
 
-  let newestFirst = (1...12).reversed().map { "task:D-\($0)" }
-  #expect(model.paletteEntries.filter { $0.id.hasPrefix("task:") }.map(\.id) == newestFirst)
+  let newestDone = ["task:D-12", "task:D-11", "task:D-10", "task:D-9", "task:D-8"]
+  for query in ["", "   ", "\n\t"] {
+    let tasks = PaletteResults(query: query, entries: model.paletteEntries).sections.first
+    #expect(tasks?.kind == .tasks)
+    #expect(tasks?.entries.map(\.id) == openRows + newestDone, "query \(query.debugDescription)")
+  }
+}
+
+@MainActor
+@Test func aQuerySearchesEveryDoneTaskAndOpensOnePastTheNewestFive() async throws {
+  let (model, directory) = try await makeModel(openBoard + twelveDone)
+  defer { try? FileManager.default.removeItem(at: directory) }
+
+  let byID = PaletteResults(query: "d-1", entries: model.paletteEntries)
+  #expect(byID.rows.compactMap(\.taskID) == ["D-1", "D-12", "D-11", "D-10"])
+  let byTitleWord = PaletteResults(query: "hook", entries: model.paletteEntries)
+  #expect(byTitleWord.rows.compactMap(\.taskID) == ["D-1"])
+
+  model.paletteOpen = true
+  await model.perform(try #require(byTitleWord.selection(nil)).action)
+  #expect(!model.paletteOpen)
+  #expect(model.page == .task("D-1"))
+  #expect(model.detail?.task.id == "D-1")
+}
+
+@MainActor
+@Test func archivedDoneTasksAreNeitherListedNorFound() async throws {
+  let archived = twelveDone.map { done in
+    var archived = done
+    archived.archivedMs = 200
+    return archived
+  }
+  let (model, directory) = try await makeModel(openBoard, archived: archived)
+  defer { try? FileManager.default.removeItem(at: directory) }
+
+  #expect(PaletteResults(query: "", entries: model.paletteEntries).sections.first?.entries.map(\.id) == openRows)
+  #expect(PaletteResults(query: "d-1", entries: model.paletteEntries).rows.compactMap(\.taskID).isEmpty)
+  #expect(PaletteResults(query: "hook", entries: model.paletteEntries).rows.compactMap(\.taskID).isEmpty)
+}
+
+/// The board still lists D-1 as done, past the newest five, when its detail read finds it reopened
+/// with a session to resume.
+@MainActor
+@Test func theOpenTaskPastTheNewestFiveIsOnlyFoundButKeepsItsResumeCommand() async throws {
+  let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+  try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+  defer { try? FileManager.default.removeItem(at: directory) }
+  let board = snapshot(tasks: openBoard + twelveDone)
+  let reopened = task("D-1", .idle, sessions: [session("r1", resume: "codex resume r1")])
+  let model = BoardModel(
+    dataDirectory: directory.path, launchError: nil, loadNow: false, readSnapshot: { _ in board },
+    readDetail: { _, taskID in
+      guard let task = taskID == "D-1" ? reopened : board.tasks.first(where: { $0.id == taskID }) else {
+        throw BoardError.NotFound(message: "task \(taskID)")
+      }
+      return detail(task)
+    })
+  await model.refresh()
+  await model.open("D-1")
+  let copy = PaletteAction.copyResumeCommand("codex resume r1")
+
+  let empty = PaletteResults(query: "", entries: model.paletteEntries)
+  #expect(!empty.rows.contains { $0.taskID == "D-1" })
+  #expect(empty.rows.contains { $0.action == copy })
+
+  let found = try #require(PaletteResults(query: "d-1", entries: model.paletteEntries).selection(nil))
+  #expect(found.taskID == "D-1")
+  #expect(found.alternateAction == copy)
 }
 
 @MainActor

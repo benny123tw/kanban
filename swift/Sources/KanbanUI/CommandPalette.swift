@@ -33,6 +33,7 @@ public struct PaletteEntry: Identifiable, Hashable, Sendable {
   public let title: String
   public let kind: Kind
   public let action: PaletteAction
+  public var searchOnly = false
 
   public var section: PaletteSection {
     switch kind {
@@ -59,10 +60,12 @@ public struct PaletteEntry: Identifiable, Hashable, Sendable {
     }
   }
 
-  static func task(_ id: String, title: String, status: StatusKind, resumeCommand: String?) -> Self {
+  static func task(
+    _ id: String, title: String, status: StatusKind, resumeCommand: String?, searchOnly: Bool = false
+  ) -> Self {
     Self(
       id: "task:\(id)", title: title, kind: .task(id: id, status: status, resumeCommand: resumeCommand),
-      action: .openTask(id))
+      action: .openTask(id), searchOnly: searchOnly)
   }
 
   static func command(_ id: String, _ title: String, keyAction: KeyAction? = nil, _ action: PaletteAction) -> Self {
@@ -114,7 +117,7 @@ enum PaletteSearch {
 
   static func results(for query: String, in entries: [PaletteEntry]) -> [PaletteEntry] {
     let query = folded(query.trimmingCharacters(in: .whitespacesAndNewlines))
-    guard !query.isEmpty else { return entries }
+    guard !query.isEmpty else { return entries.filter { !$0.searchOnly } }
     let matched = entries.compactMap { entry in match(entry, query).map { (entry, $0) } }
     return Match.allCases.flatMap { tier in matched.filter { $0.1 == tier }.map(\.0) }
   }
@@ -154,6 +157,8 @@ extension Character {
 }
 
 extension BoardModel {
+  static let paletteDoneLimit = 5
+
   public var paletteEntries: [PaletteEntry] {
     let underPalette = taskUnderPalette
     func resumeCommand(_ taskID: String, _ own: String?) -> String? {
@@ -164,9 +169,10 @@ extension BoardModel {
         card.id, title: card.title, status: card.column.status,
         resumeCommand: resumeCommand(card.id, card.resumeCommand))
     }
-    entries += (projection?.doneTasks ?? []).map { task in
+    entries += (projection?.doneTasks ?? []).enumerated().map { index, task in
       PaletteEntry.task(
-        task.id, title: task.title, status: .done, resumeCommand: resumeCommand(task.id, task.resumeCommand))
+        task.id, title: task.title, status: .done, resumeCommand: resumeCommand(task.id, task.resumeCommand),
+        searchOnly: index >= Self.paletteDoneLimit)
     }
     if draft == nil, canActOnDetail, let task = detail?.task {
       if task.status == .done {
