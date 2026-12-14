@@ -8,7 +8,7 @@ An agent-first task tracker that retains activity and context across Claude Code
 
 | Path | What it is |
 |---|---|
-| `crates/kanban-core` | Core library: event schema v1, log reader / tailer, session state machine, task layer (`tasks.jsonl`), assignment, notification rules |
+| `crates/kanban-core` | Core library: event schema v1, log reader, session state machine, task layer (`tasks.jsonl`), assignment, notification rules |
 | `crates/kanban-hook` | Hook shim (`kanban-hook --agent claude\|codex`): prints `{}` first, 800ms watchdog, always exits 0, truncates, `KANBAN_INTERNAL` guard against recursion |
 | `crates/kanban-cli` | `kan` CLI |
 | `crates/kanban-ffi` | UniFFI adapter for board snapshots and task creation from an unassigned session |

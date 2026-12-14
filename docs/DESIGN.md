@@ -535,7 +535,6 @@ A recap never replaces the intent or the next step, and you cannot edit it. Kanb
 
 ### 7.4 File watching
 
-- 🧪 **M1 only has a polling `Tailer`:** remember the offset, buffer a trailing partial line, rewind if the file shrinks, count bad lines, never panic.
 - The [M2 watcher plan](m2-plan.md#watching-the-logs) uses `notify` / FSEvents to watch the data directory, a two-second safety poll, and full log replay on changes. The worker also periodically recomputes time-based state.
 
 ### 7.5 Resilience to format changes
@@ -604,7 +603,7 @@ For task and session commands, `--json` writes a result to stdout. Success inclu
 
 `TaskView` fields: `id`, `title`, `status`, `rollup`, `blocked_reason`, `created_ms`, `updated_ms`, `done_ms`, `archived_ms`, `bindings[{repo_id, branch, bound_ms}]`, `activity[{op, session, text, ts_ms}]`, `sessions[SessionView]`, `intent{text, source, session_key, ts_ms}`, `next_step{text, source, session_key, agent, ts_ms}`. The intent `source` is `first_prompt` or `edited`. The next-step `source` is `session_turn`, `latest_note`, or `edited`.
 `ResumeContext` fields: `task_id`, `intent`, `latest_note{ts_ms, text, session_key}`, `next_step`, `branch`, `worktree`, `sessions[SessionView]`, `recap{text, source, ts_ms, session_key}`. The recap `source` is `claude_recap` or `codex_thread_title`, and its `ts_ms` can be `null` (§6).
-`SessionView` fields: `key`, `agent`, `session_id`, `cwd`, `repo`, `repo_id`, `worktree`, `branch`, `state`, `ended`, `half_done`, `title`, `intent`, `next_step`, `blocked_reason`, `last_error`, `started_ms`, `last_event_ms`, `resume_command`, `task_id`, `assignment`, `notifiable`.
+`SessionView` fields: `key`, `agent`, `session_id`, `cwd`, `repo`, `repo_id`, `worktree`, `branch`, `state`, `ended`, `half_done`, `title`, `intent`, `next_step`, `blocked_reason`, `started_ms`, `last_event_ms`, `resume_command`, `task_id`, `assignment`, `notifiable`.
 
 The UniFFI adapter maps the same core snapshot that `kan list --json` uses into owned records.
 

@@ -63,7 +63,6 @@ pub struct Session {
     pub next_marker_ms: Option<u64>,
     pub last_turn_ended_with_question: bool,
     pub blocked_reason: Option<String>,
-    pub last_error: Option<String>,
     pub event_count: u64,
     /// Codex `turn_id`s that ended. A delayed `PermissionRequest` for one of them cannot reopen the dialog.
     pub ended_turns: HashSet<String>,
@@ -98,7 +97,7 @@ pub struct StateTransition {
     pub reason: Option<String>,
 }
 
-/// Where and when a `/clear` boundary happened (DESIGN §5.5).
+/// Where and when a `/clear` boundary happened.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ClearMark {
     pub ts_ms: u64,
@@ -146,7 +145,6 @@ impl Session {
             next_marker_ms: None,
             last_turn_ended_with_question: false,
             blocked_reason: None,
-            last_error: None,
             event_count: 0,
             ended_turns: HashSet::new(),
             live_turns: HashSet::new(),
@@ -223,7 +221,6 @@ fn apply_event(s: &mut Session, ev: &Event, event_order: Option<usize>) {
                 s.blocked_reason = None;
                 s.in_flight_tools.clear();
             }
-            s.last_error = None;
             if let Some(p) = ev
                 .detail
                 .prompt
@@ -294,7 +291,6 @@ fn apply_event(s: &mut Session, ev: &Event, event_order: Option<usize>) {
             end_turn(s, turn);
             s.raw_state = SessionState::Idle;
             s.blocked_reason = None;
-            s.last_error = ev.detail.error.clone().or_else(|| Some("error".into()));
         }
         Kind::Interrupted => {
             end_turn(s, turn);
@@ -469,7 +465,7 @@ fn blocked_reason(ev: &Event) -> String {
     }
 }
 
-/// Extract the last `NEXT:` / `下一步：` line (DESIGN §6). `NEXT: done` is returned as-is.
+/// Extract the last `NEXT:` / `下一步：` line. `NEXT: done` is returned as-is.
 fn parse_next_step(msg: &str) -> Option<String> {
     msg.lines().rev().find_map(|line| {
         let t = line.trim().trim_start_matches(['*', '-', '>', ' ']);
