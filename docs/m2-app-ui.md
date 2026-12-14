@@ -159,7 +159,7 @@ Use a 4 pt grid. Inner radius equals outer radius minus padding, with a 4 pt min
 | --- | --- | --- |
 | Primary | `primaryTop` fill (`primaryHover` on hover, `primaryBottom` pressed), 1 pt `primaryBorder`, label `primaryInk` | One per surface: New Task in the toolbar, Open Board in the popover |
 | Secondary | `secondaryFill` (`secondaryHover` on hover, `secondaryPressed` pressed), 1 pt `secondaryBorder`, label `inkBody` | Refresh, Copy resume, Cancel |
-| Ghost | Transparent at rest, `ghostHover` on hover, `ghostPressed` pressed | Create task in lists, Quit |
+| Ghost | Transparent at rest, `ghostHover` on hover, `ghostPressed` pressed | Assign in lists, Quit |
 
 Buttons that have a shortcut show it as a keycap after the label.
 
@@ -232,7 +232,7 @@ Unfinished tasks whose rollup is `idle`, `stale`, or `open`, with a half-done se
 
 ### 3.6 Unassigned sessions
 
-Rows show `session.title`, then “Agent · state · time” where state is one of working, needs input, idle, completed, or stale, then the `cwd` folder name. Unassigned sessions are never counted in the header and never notify.
+Rows show `session.title`, then “Agent · state · time” where state is one of working, needs input, idle, completed, or stale. Unassigned sessions are never counted in the header and never notify.
 
 ### 3.7 Relative time
 
@@ -259,7 +259,7 @@ From top to bottom:
 
 1. App mark (20 pt rounded square with three bars) and “Kanban”.
 2. Navigation: **Board** (⌘1) and **Needs you** (⌘2) with its count in `needsYou`. The current item uses `rowSelected` and `ink`.
-3. **Unassigned** disclosure with the session count, collapsed at launch. Expanded, it lists §3.6 rows, each with a ghost **Create task** button (M3 folds it into an **Assign** menu; see DESIGN §9.0), followed by “Unassigned sessions never notify.” It is disabled at zero. Only this list scrolls: navigation above it and the footer below it stay in the window.
+3. **Unassigned** disclosure with the session count, collapsed at launch. Expanded, it lists §3.6 rows, each with a ghost **Assign** menu (**New Task…**, then the open tasks; see DESIGN §9.0), followed by “Unassigned sessions never notify.” It is disabled at zero. Drag a row onto a card that is not Done to assign it. Only this list scrolls: navigation above it and the footer below it stay in the window.
 4. Footer pinned to the bottom: the resolved data directory from `Board.data_dir()` in SF Mono 10.5, `inkTertiary`, selectable. When the snapshot skipped lines, add “N log lines skipped” above it.
 
 M2 has no other sidebar items. See [§12](#12-deferred-to-m3). M3 adds the status lists in §4.6. Holding ⌘ shows the section shortcuts beside their labels (§4.10).
@@ -291,12 +291,12 @@ Width 376 pt. Sections, top to bottom, separated by hairlines:
 2. **Needs you**: every attention task, at most 5, then “N more on the board”. Each row has the glyph, title, attention text, a line with ID · agent · time, and **Copy resume**. Clicking a row opens the board on that task’s detail.
 3. **Half-done**: §3.5 rows with a hollow glyph, title, “Next: …”, and ID · label · time.
 4. **Working**: at most 5 single-line rows with the working glyph, title, and time.
-5. **Unassigned**: collapsed disclosure with the count. Expanded rows show the title, agent, and a ghost **Create task**.
+5. **Unassigned**: collapsed disclosure with the count. Expanded rows show the title, agent, and a ghost **Assign** menu (**New Task…**, then the open tasks). Drag-to-assign is sidebar-only.
 6. **Footer**: **Open Board** (primary, ⌘O), **New Task** (secondary, ⌘N), then **Settings** (gear, ⌘,) and **Quit** (ghost).
 
 Sections with no rows are omitted, except Needs you, which shows “Nothing needs you.” The popover sizes to its sections, and they scroll only when the popover would exceed the screen height.
 
-Show the result of **Create task** outside the scrolling session list so it stays visible even after the list empties. The board sidebar follows the same rule.
+Show the Unassigned notice outside the scrolling session list so it stays visible even after the list empties. The board sidebar follows the same rule.
 
 Open Board, New Task, and row clicks present the board: set the regular activation policy, call `openWindow(id: "board")`, and then `NSApp.activate(ignoringOtherApps: true)`. The cooperative `NSApp.activate()` can leave the board behind the previous app right after the switch from the accessory policy.
 
@@ -308,7 +308,7 @@ All Rust calls run off the main actor. Errors surface as text near the control t
 | --- | --- |
 | Refresh (⌘R) | Forces a new read alongside automatic updates. The button is disabled while the read runs. |
 | Copy resume | Puts the exact `resume_command` string on the pasteboard. The label changes to “Copied” for 1.5 s with the button width locked |
-| Create task from session | The row’s title becomes a text field prefilled with `session.title` and selected. Return calls `create_task_from_session(session_key, title)`; Escape cancels; an empty title disables Return. On success, refresh and select the new card. On `Conflict`, show “Already assigned to KAN-n” and refresh. On `NotFound`, show “This session no longer exists” and refresh. Otherwise show the error message. The message stays below the list, even when the list is now empty, until dismissed or the disclosure is toggled |
+| Create task from session | **New Task…** in the row’s ghost **Assign** menu, ahead of the open tasks. The row’s title becomes a text field prefilled with `session.title` and selected. Return calls `create_task_from_session(session_key, title)`; Escape cancels; an empty title disables Return. On success, refresh and select the new card. On `Conflict`, show “Already assigned to KAN-n” and refresh. On `NotFound`, show “This session no longer exists” and refresh. Otherwise show the error message. The message stays below the list, even when the list is now empty, until dismissed or the disclosure is toggled |
 | New Task (⌘N) | Opens a sheet on the board window with a title field, **Create** (primary), and **Cancel**. Create calls `create_task(title)`, which writes `by = "user"`. On success, refresh and select the new card. Both create actions first check that an explicit data directory still exists, so a mistyped `--data-dir` is never created. “On success, refresh” means a read that starts after the write: a read already running is followed by one more. From the popover, New Task opens the board window first |
 | Open Board (⌘O) | Opens and activates the board window |
 | Quit | Terminates the app once the task writes in flight finish, after at most 10 seconds (below) |
