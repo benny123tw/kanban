@@ -207,6 +207,12 @@ impl Board {
     }
 }
 
+/// Past this age, the next writer removes `tasks.lock` as one that a writer left when it exited.
+#[uniffi::export]
+pub fn lock_stale_after_ms() -> u64 {
+    kanban_core::LOCK_STALE_AFTER.as_millis() as u64
+}
+
 impl Board {
     fn user_op(&self, command: TaskCommand<'_>, task_id: &str) -> Result<String, BoardError> {
         Ok(self

@@ -170,6 +170,7 @@ public final class BoardModel {
   @ObservationIgnored private var nativeStop: Task<Void, Never>?
   @ObservationIgnored private var ledgerWrites = 0
   @ObservationIgnored private var ledgerWritesDrained: [CheckedContinuation<Void, Never>] = []
+  @ObservationIgnored private let quitWaitLimit: Duration
 
   private enum Mode {
     case pull
@@ -208,10 +209,12 @@ public final class BoardModel {
       await runBlocking { board.stop() }
     },
     notificationSink: (any NotificationSink)? = nil,
-    copyText: @escaping @MainActor (String) -> Void = { NSPasteboard.general.replaceContents(with: $0) }
+    copyText: @escaping @MainActor (String) -> Void = { NSPasteboard.general.replaceContents(with: $0) },
+    quitWaitLimit: Duration = .milliseconds(lockStaleAfterMs())
   ) {
     explicitDirectory = dataDirectory
     self.copyText = copyText
+    self.quitWaitLimit = quitWaitLimit
     self.readSnapshot = readSnapshot
     self.readDetail = readDetail
     self.readLiveDetail = readLiveDetail
@@ -375,7 +378,13 @@ public final class BoardModel {
   public func shutdown() async {
     shuttingDown = true
     if ledgerWrites > 0 {
+      // A write can hang before it takes tasks.lock, in a Git lookup that has no timeout.
+      let deadline = Task { [weak self, quitWaitLimit] in
+        do { try await Task.sleep(for: quitWaitLimit) } catch { return }
+        self?.resumeLedgerWaiters()
+      }
       await withCheckedContinuation { ledgerWritesDrained.append($0) }
+      deadline.cancel()
     }
     await stopLive()
   }
@@ -390,11 +399,7 @@ public final class BoardModel {
     ledgerWrites += 1
     defer {
       ledgerWrites -= 1
-      if ledgerWrites == 0 {
-        let drained = ledgerWritesDrained
-        ledgerWritesDrained = []
-        for waiter in drained { waiter.resume() }
-      }
+      if ledgerWrites == 0 { resumeLedgerWaiters() }
     }
     let directory = explicitDirectory
     return await runBlocking {
@@ -403,6 +408,12 @@ public final class BoardModel {
         return try write()
       }
     }
+  }
+
+  private func resumeLedgerWaiters() {
+    let waiters = ledgerWritesDrained
+    ledgerWritesDrained = []
+    for waiter in waiters { waiter.resume() }
   }
 
   private func isCurrent(_ session: LiveSession) -> Bool {

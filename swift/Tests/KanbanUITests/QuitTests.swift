@@ -64,6 +64,28 @@ struct QuitTests {
     #expect(model.archiveDoneError == nil)
   }
 
+  @Test func quittingStopsWaitingForAWriteAtTheLimit() async throws {
+    let directory = try LiveFixture.makeDirectory()
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let limit = Duration.milliseconds(300)
+    let model = BoardModel(
+      dataDirectory: directory.path, launchError: nil, loadNow: false, readSnapshot: { try $0.snapshot() },
+      quitWaitLimit: limit)
+    await model.refresh()
+    await model.open("KAN-7")
+    let lock = try HeldTasksLock(in: directory)
+
+    let archive = Task { await model.archive(on: "KAN-7") }
+    #expect(await eventually { model.isSavingDetail })
+    let quitStarted = ContinuousClock.now
+    await model.shutdown()
+    #expect(ContinuousClock.now - quitStarted >= limit)
+    #expect(model.isSavingDetail)
+
+    try lock.release()
+    await archive.value
+  }
+
   @Test func noTaskWriteStartsOnceQuittingBegins() async throws {
     let directory = try LiveFixture.makeDirectory()
     defer { try? FileManager.default.removeItem(at: directory) }
