@@ -93,6 +93,52 @@ import Testing
     #expect(palette.minY >= 0, "the palette runs \(-palette.minY) pt past the bottom of the window")
   }
 
+  /// Eleven tasks fill the list, so Down from the last task has to scroll to reach the actions.
+  @Test func theSelectedRowAndItsSectionsHeaderStayInView() async throws {
+    let hosted = try await host((1...11).map { task("KAN-\($0)", .idle, updated: UInt64($0)) })
+    defer { hosted.close() }
+    let results = PaletteResults(query: "", entries: hosted.model.paletteEntries)
+    let list = try #require(Self.first(NSScrollView.self, in: hosted.host))
+    let down = String(UnicodeScalar(NSDownArrowFunctionKey)!)
+    let up = String(UnicodeScalar(NSUpArrowFunctionKey)!)
+    let moves = Array(repeating: 1, count: results.rows.count - 1) + Array(repeating: -1, count: results.rows.count - 1)
+
+    var selected = 0
+    for move in moves {
+      if move > 0 {
+        try hosted.press(down, keyCode: 125, [.function, .numericPad])
+      } else {
+        try hosted.press(up, keyCode: 126, [.function, .numericPad])
+      }
+      selected += move
+      let visible = list.documentVisibleRect
+      let span = Self.span(ofRow: selected, in: results)
+      #expect(
+        visible.minY.rounded() <= span.lowerBound && span.upperBound <= visible.maxY.rounded(),
+        "\(results.rows[selected].title) spans \(span) but the list shows \(visible.minY)...\(visible.maxY)")
+    }
+  }
+
+  /// A row's span in the list's content, measured from the top, with its section's header when it
+  /// is the section's first row.
+  private static func span(ofRow index: Int, in results: PaletteResults) -> ClosedRange<CGFloat> {
+    var top = Theme.Metric.palettePadding
+    var remaining = index
+    for (position, section) in results.sections.enumerated() {
+      let rowHeight =
+        section.kind == .tasks ? Theme.Metric.paletteTaskRowHeight : Theme.Metric.paletteActionRowHeight
+      let headerTop = top + (position == 0 ? 0 : Theme.Metric.paletteSectionGap)
+      let firstRowTop = headerTop + Theme.Metric.paletteHeaderHeight
+      if remaining < section.entries.count {
+        let rowTop = firstRowTop + CGFloat(remaining) * rowHeight
+        return (remaining == 0 ? headerTop : rowTop)...(rowTop + rowHeight)
+      }
+      remaining -= section.entries.count
+      top = firstRowTop + CGFloat(section.entries.count) * rowHeight
+    }
+    return top...top
+  }
+
   /// Both global hotkeys bound makes the sheet's last group as tall as it gets.
   @Test func keyboardShortcutsIsThePalettesWidthAndFitsTheSmallestWindow() throws {
     let keymap = try TemporaryKeymap()

@@ -108,14 +108,18 @@ struct CommandPaletteView: View {
       ScrollView(.vertical) {
         LazyVStack(spacing: 0) {
           ForEach(Array(results.sections.enumerated()), id: \.element.kind) { index, section in
-            PaletteSectionHeader(section: section.kind)
-              .padding(.top, index == 0 ? 0 : Theme.Metric.paletteSectionGap)
-              .id(Self.headerID(section.kind))
-            ForEach(section.entries) { entry in
-              PaletteRow(
-                entry: entry, idTemplate: idTemplate, selected: entry.id == selected?.id,
-                run: { run(entry.action) }, runAlternate: entry.alternateAction.map { action in { run(action) } }
-              )
+            ForEach(Array(section.entries.enumerated()), id: \.element.id) { position, entry in
+              // The header and the first row scroll as one view, so selecting that row reveals both.
+              VStack(spacing: 0) {
+                if position == 0 {
+                  PaletteSectionHeader(section: section.kind)
+                    .padding(.top, index == 0 ? 0 : Theme.Metric.paletteSectionGap)
+                }
+                PaletteRow(
+                  entry: entry, idTemplate: idTemplate, selected: entry.id == selected?.id,
+                  run: { run(entry.action) }, runAlternate: entry.alternateAction.map { action in { run(action) } }
+                )
+              }
               .id(entry.id)
             }
           }
@@ -125,20 +129,13 @@ struct CommandPaletteView: View {
       .scrollBounceBehavior(.basedOnSize)
       .frame(height: min(Self.listHeight(results), Theme.Metric.paletteListMaxHeight))
       .onChange(of: selected?.id) {
-        if let selected { proxy.scrollTo(Self.scrollID(for: selected, in: results)) }
+        if let selected { proxy.scrollTo(selected.id) }
       }
       // A new query selects its first row, which can be the row that was already selected.
       .onChange(of: query) {
-        if let first = results.sections.first { proxy.scrollTo(Self.headerID(first.kind), anchor: .top) }
+        if let first = results.rows.first { proxy.scrollTo(first.id, anchor: .top) }
       }
     }
-  }
-
-  private static func headerID(_ section: PaletteSection) -> String { "header:\(section)" }
-
-  /// A section's first row brings its header into view with it.
-  private static func scrollID(for entry: PaletteEntry, in results: PaletteResults) -> String {
-    results.sections.first { $0.entries.first?.id == entry.id }.map { headerID($0.kind) } ?? entry.id
   }
 
   private static func listHeight(_ results: PaletteResults) -> CGFloat {
