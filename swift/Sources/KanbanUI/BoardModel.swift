@@ -171,6 +171,10 @@ public final class BoardModel {
   @ObservationIgnored private var ledgerWrites = 0
   @ObservationIgnored private var ledgerWritesDrained: [CheckedContinuation<Void, Never>] = []
   @ObservationIgnored private let quitWaitLimit: Duration
+  /// The newest automatic archive pass. Each waits for the one before, so a pass started by a
+  /// setting change does not wait for tasks.lock alongside the previous pass, where both could
+  /// give up.
+  @ObservationIgnored private var autoArchivePass: Task<UInt64, Never>?
 
   private enum Mode {
     case pull
@@ -826,11 +830,13 @@ public final class BoardModel {
 
   func archiveDone() async {
     guard let board else { return }
-    if case .success(let archived)? = await writeLedger({ try board.autoArchiveDone() }), archived > 0,
-      !shuttingDown
-    {
-      await refresh()
+    let previous = autoArchivePass
+    let pass = Task {
+      _ = await previous?.value
+      return (try? await writeLedger({ try board.autoArchiveDone() })?.get()) ?? 0
     }
+    autoArchivePass = pass
+    if await pass.value > 0, !shuttingDown { await refresh() }
   }
 
   private func actionTarget(_ clicked: String?) -> String? {
