@@ -81,7 +81,18 @@ public struct BoardWindowView: View {
     .onChange(of: keymap.binding(for: .boardFirst)) { gPrefix.reset() }
     // Key repeat is left out: a held Esc would cancel the edit and then close the detail.
     .onKeyPress(.escape, phases: .down) { press in
-      guard detailOpen, !keysTaken, !press.hasShortcutModifiers else { return .ignored }
+      guard !press.hasShortcutModifiers else { return .ignored }
+      // An overlay handles its own Esc while it holds the keyboard, so Esc under one reaches the root
+      // only after focus has left the overlay.
+      if model.paletteOpen {
+        model.paletteOpen = false
+        return .handled
+      }
+      if model.shortcutsOpen {
+        model.shortcutsOpen = false
+        return .handled
+      }
+      guard detailOpen, !keysTaken else { return .ignored }
       // An open edit takes Esc even when its field has lost focus, so the draft is not dropped
       // together with the detail.
       if model.draft != nil {
@@ -93,7 +104,7 @@ public struct BoardWindowView: View {
     }
     .onKeyPress(action: handlePageKey)
     .accessibilityHidden(model.shortcutsOpen)
-    // Outside the root's key handlers, so each overlay owns its Escape press.
+    // Outside the root's key handlers, so each overlay owns its Escape press while it holds the keyboard.
     .overlay { CommandPaletteLayer(model: model) }
     .overlay { KeyboardShortcutsLayer(model: model) }
     .sheet(isPresented: $model.newTaskRequested) {
