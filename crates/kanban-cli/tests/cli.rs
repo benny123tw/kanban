@@ -265,25 +265,49 @@ fn archive_done_before_rejects_bad_durations_and_other_targets() {
     let before = std::fs::read(&tasks).unwrap();
 
     for (args, message) in [
-        (&["--done-before", "0d"][..], "above zero, such as 7d"),
-        (&["--done-before=-7d"], "above zero, such as 7d"),
-        (&["--done-before", "7"], "above zero, such as 7d"),
-        (&["--done-before", "soon"], "above zero, such as 7d"),
-        (&["KAN-2", "--done-before", "7d"], "cannot be used with"),
         (
-            &["--all-done", "--done-before", "7d"],
+            &["archive", "--done-before", "0d"][..],
+            "above zero, such as 7d",
+        ),
+        (&["archive", "--done-before=-7d"], "above zero, such as 7d"),
+        (&["archive", "--done-before", "7"], "above zero, such as 7d"),
+        (
+            &["archive", "--done-before", "soon"],
+            "above zero, such as 7d",
+        ),
+        (
+            &["archive", "KAN-2", "--done-before", "7d"],
             "cannot be used with",
         ),
         (
-            &["--task", "KAN-2", "--done-before", "7d"],
+            &["archive", "--all-done", "--done-before", "7d"],
             "cannot be used with",
         ),
     ] {
-        let mut argv = vec!["archive"];
-        argv.extend_from_slice(args);
-        let (code, out, err) = ab(&env, &env.scratch, &argv, &[]);
-        assert_eq!(code, 2, "{argv:?}: {out}{err}");
-        assert!(err.contains(message), "{argv:?}: {err}");
+        let (code, out, err) = ab(&env, &env.scratch, args, &[]);
+        assert_eq!(code, 2, "{args:?}: {out}{err}");
+        assert!(err.contains(message), "{args:?}: {err}");
+    }
+    assert_eq!(std::fs::read(&tasks).unwrap(), before);
+}
+
+#[test]
+fn bulk_archive_rejects_task_before_or_after_the_subcommand() {
+    let env = setup();
+    std::fs::create_dir_all(&env.home).unwrap();
+    mixed_board::write(&env.home);
+    let tasks = env.home.join("tasks.jsonl");
+    let before = std::fs::read(&tasks).unwrap();
+
+    for bulk in [&["--all-done"][..], &["--done-before", "1d"]] {
+        let task = ["--task", "KAN-2"];
+        let task_first = [&task[..], &["archive"], bulk].concat();
+        let task_last = [&["archive"][..], bulk, &task].concat();
+        for args in [task_first, task_last] {
+            let (code, out, err) = ab(&env, &env.scratch, &args, &[]);
+            assert_eq!(code, 2, "{args:?}: {out}{err}");
+            assert!(err.contains("cannot be used with"), "{args:?}: {err}");
+        }
     }
     assert_eq!(std::fs::read(&tasks).unwrap(), before);
 }

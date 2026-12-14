@@ -104,16 +104,11 @@ pub(crate) enum Command {
         #[arg(value_name = "TASK", conflicts_with_all = ["all_done", "done_before"])]
         task_id: Option<String>,
         /// Archive all done tasks that are still on the board
-        #[arg(long, conflicts_with_all = ["task", "done_before"])]
+        #[arg(long, conflicts_with = "done_before")]
         all_done: bool,
         /// Archive done tasks finished more than this long ago, such as 7d. A task unarchived
         /// since it was finished stays until it is finished again.
-        #[arg(
-            long,
-            value_name = "DURATION",
-            value_parser = parse_days,
-            conflicts_with = "task"
-        )]
+        #[arg(long, value_name = "DURATION", value_parser = parse_days)]
         done_before: Option<u64>,
     },
     /// Return an archived task to Done

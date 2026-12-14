@@ -26,6 +26,30 @@ fn main() -> ExitCode {
             )
             .exit();
     }
+    // A global --task given before the subcommand escapes the subcommand's own conflict checks.
+    if let (
+        Some(_),
+        Some(Command::Archive {
+            all_done,
+            done_before,
+            ..
+        }),
+    ) = (&cli.task, &cli.command)
+    {
+        let bulk = if *all_done {
+            Some("--all-done")
+        } else {
+            done_before.map(|_| "--done-before <DURATION>")
+        };
+        if let Some(bulk) = bulk {
+            Cli::command()
+                .error(
+                    ErrorKind::ArgumentConflict,
+                    format!("the argument '--task <TASK>' cannot be used with '{bulk}'"),
+                )
+                .exit();
+        }
+    }
     let json = cli.json;
     match run(cli) {
         Ok(code) => code,
