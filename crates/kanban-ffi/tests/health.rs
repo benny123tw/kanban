@@ -113,4 +113,12 @@ fn the_event_log_size_counts_only_the_logs_and_archives_core_reads() {
     let data_dir = root.path().to_str().unwrap().to_owned();
     assert_eq!(event_log_bytes(data_dir.clone()), Some(123));
     assert_eq!(event_log_bytes(format!("{data_dir}/missing")), None);
+    assert_eq!(event_log_bytes(format!("{data_dir}/events.jsonl")), None);
+}
+
+#[test]
+fn the_event_log_size_is_unknown_for_a_path_that_is_not_absolute() {
+    for data_dir in ["", ".", "data", "./data"] {
+        assert_eq!(event_log_bytes(data_dir.to_owned()), None, "{data_dir:?}");
+    }
 }

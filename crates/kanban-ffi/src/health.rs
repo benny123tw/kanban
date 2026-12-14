@@ -64,10 +64,11 @@ pub struct HealthReport {
 }
 
 /// The bytes of the event log in `data_dir`: the current and rotated files and every archive that
-/// compaction wrote. `None` when the directory can't be listed.
+/// compaction wrote. `None` unless `data_dir` is an absolute path to a directory that can be listed,
+/// so a relative path never measures the app's working directory.
 #[uniffi::export]
 pub fn event_log_bytes(data_dir: String) -> Option<u64> {
-    let entries = fs::read_dir(data_dir).ok()?;
+    let entries = fs::read_dir(absolute_path(&data_dir, "data directory").ok()?).ok()?;
     Some(
         entries
             .flatten()

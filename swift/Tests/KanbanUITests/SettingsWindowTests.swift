@@ -97,6 +97,16 @@ func archiveName(_ sequence: Int) -> String {
     #expect(await EventLog.bytes(in: directory.url.path) == 0)
     #expect(await EventLog.bytes(in: directory.url.appendingPathComponent("missing").path) == nil)
   }
+
+  @Test func onlyAnAbsoluteFolderIsMeasured() async throws {
+    let directory = try TemporaryDirectory()
+    defer { directory.remove() }
+    try directory.write("events.jsonl", bytes: 100)
+    #expect(await EventLog.bytes(in: directory.url.appendingPathComponent("events.jsonl").path) == nil)
+    for path in ["", ".", directory.url.lastPathComponent] {
+      #expect(await EventLog.bytes(in: path) == nil)
+    }
+  }
 }
 
 @MainActor
