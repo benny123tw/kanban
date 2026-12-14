@@ -8,7 +8,7 @@ Tests run that through `schema::normalize()` (the same function the shim uses) t
 
 Fixture text is in English. Non-ASCII coverage lives in the unit tests instead: `session.rs` checks the Chinese `下一步：` marker, and the truncation tests use multi-byte characters.
 
-## Shapes taken from real sessions (M0)
+## Shapes taken from real sessions
 
 `claude_permission_denied.jsonl`, `claude_transcript_denied.jsonl`, `claude_denied_by_rule.jsonl`, `codex_interrupt.jsonl`,
 `claude_parallel_tools.jsonl` (interleaved `PreToolUse` / `PostToolUse` around an open approval)

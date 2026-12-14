@@ -203,7 +203,7 @@ One written line (schema v1, 🧪 `kanban-core/src/schema.rs`):
 - Only the **raw event name** is stored. Normalizing to a kind (§5.1) happens at read time, so a fixed mapping table applies when an old log is replayed.
 - Every field has `serde(default)`; unknown fields are ignored. A `v` newer than we know is still parsed for known fields (🧪 tested).
 - For `/clear` starts and ends, the shim records the optional `worktree` root from `git rev-parse --show-toplevel` in the hook's `cwd`. Replay uses these saved paths for handoffs (§5.5).
-- `detail` currently has: `notification_type` `tool_name` `tool_description` `message` `prompt` `last_message` `reason` `source` `error` `permission_mode` `model` `session_title` `agent_id` `tool_use_id`.
+- `detail` currently has: `notification_type` `tool_name` `tool_description` `message` `prompt` `last_message` `reason` `source` `error` `session_title` `agent_id` `tool_use_id`.
 
 Build settings (size flags from the official Tauri docs, ✅ v2.tauri.app/concept/size; 💡 `panic = "abort"` was dropped, see §4.1 point 1):
 

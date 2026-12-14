@@ -1,5 +1,3 @@
-//! Normalize raw hook names during replay so existing logs pick up mapping corrections.
-
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
@@ -61,10 +59,6 @@ pub struct Detail {
     pub source: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub error: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub permission_mode: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub model: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub session_title: Option<String>,
     /// Subagent tool events share the parent’s `session_id`.
@@ -240,8 +234,6 @@ pub fn normalize(
             reason: short(p, "reason"),
             source: short(p, "source"),
             error: short(p, "error"),
-            permission_mode: short(p, "permission_mode"),
-            model: short(p, "model"),
             session_title: if text {
                 short(p, "session_title")
             } else {
