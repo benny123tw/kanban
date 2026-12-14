@@ -105,7 +105,12 @@ struct CommandPaletteView: View {
       _ = move(press.key == .tab && !press.modifiers.contains(.shift) ? 1 : -1)
       return .handled
     }
-    .onAppear { queryFocused = true }
+    // In a key window, SwiftUI drops a request made in the update that shows the palette when ⌘K or `/` opened it,
+    // so ask after that update.
+    .task {
+      await Task.yield()
+      queryFocused = true
+    }
     .onChange(of: appearsActive) { if appearsActive { queryFocused = true } }
     .onChange(of: query) { selectedID = nil }
   }
