@@ -38,8 +38,11 @@ public struct SettingsView: View {
     .frame(minWidth: Theme.Metric.settingsMinimum.width, minHeight: Theme.Metric.settingsMinimum.height)
     .task { await settings.refresh() }
     .background(WindowVisibilityReader { onScreen = $0 })
+    // SwiftUI keeps a closed window's views alive, so `.task` above runs once and this reads again
+    // each time the window comes back on screen.
     .task(id: onScreen) {
       guard onScreen else { return }
+      await settings.rereadEventLog()
       while !Task.isCancelled {
         await settings.rereadNotifications()
         try? await Task.sleep(for: .seconds(2))

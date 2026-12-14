@@ -514,7 +514,7 @@ All palette behavior lives in one table, one ranking function, and one action sw
 
 ### 4.8 Settings
 
-Settings is one window laid out like macOS System Settings ([#128](https://github.com/benny123tw/kanban/issues/128), approved on 2026-12-14). The popover's gear, **Kanban › Settings…**, and ⌘, open it. It opens at 700 × 600 pt, resizes down to 620 × 420 pt, and shows the pane that was last shown, across launches. Settings reads the health report, the notification permission, and the event log's size when it opens, on **Check Again**, and whenever the app becomes active ([DESIGN §9.0](DESIGN.md#90-what-the-desktop-app-must-show-required), item 6).
+Settings is one window laid out like macOS System Settings ([#128](https://github.com/benny123tw/kanban/issues/128), approved on 2026-12-14). The popover's gear, **Kanban › Settings…**, and ⌘, open it. It opens at 700 × 600 pt, resizes down to 620 × 420 pt, and shows the pane that was last shown, across launches. Settings reads the health report, the notification permission, and the event log's size when it opens, on **Check Again**, and whenever the app becomes active ([DESIGN §9.0](DESIGN.md#90-what-the-desktop-app-must-show-required), item 6). SwiftUI keeps a closed window's views alive, so Settings also reads the event log's size each time its window comes back on screen.
 
 **Window.** A `NavigationSplitView` holds a 215 pt sidebar and the selected pane. macOS 26 draws the sidebar as floating Liquid Glass, so Reduce Transparency and Increase Contrast follow the system. The sidebar has no toggle and can't collapse, as in System Settings. The title bar shows the pane's title, or **Search** while results show.
 

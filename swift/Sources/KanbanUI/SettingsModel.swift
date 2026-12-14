@@ -32,7 +32,7 @@ public final class SettingsModel {
   }
 
   public private(set) var health: Health = .checking
-  public private(set) var notifications: NotificationAuthorization?
+  public var notifications: NotificationAuthorization? { notificationReading.value }
   public private(set) var tools: ToolsSummary?
   public private(set) var checking = false
   public private(set) var replacing = false
@@ -40,7 +40,7 @@ public final class SettingsModel {
   public private(set) var requestingNotifications = false
   private(set) var checkedAt: Date?
   /// The event log's size on disk, archives included. Nil until read, or when the data folder can't be listed.
-  private(set) var eventLogBytes: UInt64?
+  var eventLogBytes: UInt64? { eventLogReading.value ?? nil }
   public let dataDirectory: String
   public var appearance: AppAppearance {
     didSet {
@@ -59,9 +59,8 @@ public final class SettingsModel {
   private let defaults: UserDefaults
   private let applyAppearance: @MainActor (AppAppearance) -> Void
   private var generation = 0
-  // System Settings can change between two reads, so the read that started last decides what is shown.
-  private var notificationReadsStarted = 0
-  private var notificationsShownFrom = 0
+  private var notificationReading = LatestReading<NotificationAuthorization>()
+  private var eventLogReading = LatestReading<UInt64?>()
 
   public init(
     service: any SetupService, dataDirectory: String, defaults: UserDefaults = .standard,
@@ -106,7 +105,8 @@ public final class SettingsModel {
   public func refresh() async {
     generation += 1
     let current = generation
-    let notificationRead = startNotificationRead()
+    let notificationRead = notificationReading.start()
+    let eventLogRead = eventLogReading.start()
     checking = true
     async let health = service.healthReport(dataDirectory: dataDirectory)
     async let notifications = service.notificationAuthorization()
@@ -115,20 +115,28 @@ public final class SettingsModel {
     let (check, authorization, summary, eventLogBytes) = await (health, notifications, tools, eventLog)
     guard current == generation else { return }
     self.tools = summary
-    self.eventLogBytes = eventLogBytes
+    eventLogReading.show(eventLogBytes, from: eventLogRead)
     checkedAt = Date()
     switch check {
     case .report(let report): self.health = .ready(report)
     case .failed(let message): self.health = .failed(message)
     }
-    show(authorization, from: notificationRead)
+    notificationReading.show(authorization, from: notificationRead)
     checking = false
   }
 
   /// Reads only the notification setting, which System Settings changes without telling Kanban.
   public func rereadNotifications() async {
-    let read = startNotificationRead()
-    show(await service.notificationAuthorization(), from: read)
+    let read = notificationReading.start()
+    let authorization = await service.notificationAuthorization()
+    notificationReading.show(authorization, from: read)
+  }
+
+  /// Reads only the event log's size, which grows while Settings is closed.
+  func rereadEventLog() async {
+    let read = eventLogReading.start()
+    let bytes = await EventLog.bytes(in: dataDirectory)
+    eventLogReading.show(bytes, from: read)
   }
 
   public func replaceTools() async {
@@ -147,7 +155,7 @@ public final class SettingsModel {
     guard notifications == .notDetermined, !requestingNotifications else { return }
     requestingNotifications = true
     let answer = await service.requestNotifications()
-    show(answer, from: startNotificationRead())
+    notificationReading.show(answer, from: notificationReading.start())
     requestingNotifications = false
   }
 
@@ -159,19 +167,27 @@ public final class SettingsModel {
     service.reveal(dataDirectory)
   }
 
-  private func startNotificationRead() -> Int {
-    notificationReadsStarted += 1
-    return notificationReadsStarted
-  }
-
-  private func show(_ authorization: NotificationAuthorization, from read: Int) {
-    guard read > notificationsShownFrom else { return }
-    notificationsShownFrom = read
-    notifications = authorization
-  }
-
   private func findings(_ level: HealthLevel) -> [HealthFinding] {
     report?.findings.filter { $0.level == level } ?? []
+  }
+}
+
+/// Two readings of a value that changes outside Kanban, such as the notification setting, can
+/// finish out of order, so the reading that started last decides what is shown.
+struct LatestReading<Value> {
+  private(set) var value: Value?
+  private var started = 0
+  private var shownFrom = 0
+
+  mutating func start() -> Int {
+    started += 1
+    return started
+  }
+
+  mutating func show(_ value: Value, from reading: Int) {
+    guard reading > shownFrom else { return }
+    shownFrom = reading
+    self.value = value
   }
 }
 

@@ -165,6 +165,12 @@ struct SettingsModelTests {
     try directory.write("events.1.jsonl", bytes: 2_000)
     await settings.refresh()
     #expect(settings.eventLogBytes == 7_000)
+
+    let healthReads = service.healthReads.count
+    try directory.write("events.jsonl", bytes: 3_000)
+    await settings.rereadEventLog()
+    #expect(settings.eventLogBytes == 9_000)
+    #expect(service.healthReads.count == healthReads)
   }
 
   @Test func aFailedCheckShowsItsMessage() async {
