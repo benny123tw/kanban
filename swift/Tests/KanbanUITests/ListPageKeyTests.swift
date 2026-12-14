@@ -116,7 +116,7 @@ extension PaletteWindowTests {
   /// Forty done rows run past the smallest window.
   @Test func theSelectedRowScrollsIntoViewAndControlDScrollsWithoutMovingIt() async throws {
     let done = (1...40).map { task("D-\($0)", .done, updated: 1, done: UInt64(100 - $0)) }
-    let hosted = try await host(done, showing: .board())
+    let hosted = try await host(done, showing: .board(reduceMotion: true))
     defer { hosted.close() }
     hosted.model.section = .done
     await hosted.settle()

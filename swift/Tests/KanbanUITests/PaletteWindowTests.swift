@@ -14,8 +14,10 @@ import Testing
     case palette, shortcuts
     /// The palette alone, without the layer that places it, reporting the size SwiftUI gave it.
     case measuredPalette(MeasuredSize)
-    /// The whole board window, with the task's detail open when one is given.
-    case board(openTask: String? = nil, overlayFade: TimeInterval = Theme.Motion.hoverDuration)
+    /// The whole board window, with the task's detail open when one is given. With `reduceMotion`, a half-page
+    /// scroll jumps to its target: an offscreen window may never run the scroll's animation.
+    case board(
+      openTask: String? = nil, overlayFade: TimeInterval = Theme.Motion.hoverDuration, reduceMotion: Bool = false)
   }
 
   enum Overlay: Sendable {
@@ -188,10 +190,13 @@ import Testing
       model.paletteOpen = true
       root = AnyView(
         CommandPaletteView(model: model).onGeometryChange(for: CGSize.self, of: \.size) { measured.size = $0 })
-    case .board(let openTask, let fade):
+    case .board(let openTask, let fade, let reduceMotion):
       if let openTask { await model.open(openTask) }
       overlayFade = fade
-      root = AnyView(BoardWindowView(model: model))
+      root =
+        reduceMotion
+        ? AnyView(BoardWindowView(model: model).environment(\._accessibilityReduceMotion, true))
+        : AnyView(BoardWindowView(model: model))
     }
     let host = NSHostingView(rootView: root.environment(keymap.keymap).environment(\.overlayFade, overlayFade))
     host.sizingOptions = []
