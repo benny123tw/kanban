@@ -55,7 +55,8 @@ public final class AutoArchiveSchedule {
   public func apply(_ setting: AutoArchive) {
     loop?.cancel()
     loop = nil
-    // Cancelling cannot stop a pass already waiting in Rust for tasks.lock. It reads these days once it holds the lock.
+    // Cancelling cannot stop a pass already inside Rust. It reads these days once, when it takes tasks.lock,
+    // so a change after that applies from the next pass.
     setDays(setting.days)
     guard setting.days != nil else { return }
     loop = Task { [sleep, pass] in
