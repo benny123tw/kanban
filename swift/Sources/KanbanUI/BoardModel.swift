@@ -65,8 +65,9 @@ public final class BoardModel {
   public private(set) var issue: String?
   public let dataDirectory: String
 
-  /// Setting it is a navigation the user can go back from. It leaves any open detail, which Back
-  /// brings again, so no hidden task decides what Board or a selection shows.
+  /// The sidebar item on screen, under the open detail when there is one. Setting it is a navigation the user can go
+  /// back from. It leaves any open detail, which Back brings again, so no hidden task decides what Board or a
+  /// selection shows.
   public var section: BoardSection {
     get { shownSection }
     set {
@@ -78,6 +79,8 @@ public final class BoardModel {
   }
   private var shownSection: BoardSection = .board
   public var selectedTaskID: String?
+  /// Each list page keeps its own selection while other pages show.
+  private var listSelections: [ListPage: ListSelection] = [:]
   public var unassignedExpanded = false
   public var newTaskRequested = false {
     didSet { if newTaskRequested { shortcutsOpen = false } }
@@ -99,7 +102,9 @@ public final class BoardModel {
   /// The current page's main scroll view carries them out.
   private(set) var halfPagePresses = HalfPagePresses()
   public var unassignedNotice: String?
-  var showsArchivedTasks = false
+  var showsArchivedTasks = false {
+    didSet { resolveListSelections() }
+  }
   private var isArchivingDone = false
   private(set) var archiveDoneError: String?
   /// Sessions with a create or assign write in flight. Rows, menus, and drops share it, so one
@@ -326,6 +331,7 @@ public final class BoardModel {
       if let selectedTaskID, !snapshot.tasks.contains(where: { $0.id == selectedTaskID }) {
         self.selectedTaskID = nil
       }
+      resolveListSelections()
       attentionNotifier?.reconcile(eligibleIDs: snapshot.notificationIds)
     case .failure(let error):
       phase = .failed(Self.message(for: error))
@@ -805,7 +811,7 @@ public final class BoardModel {
   }
 
   var archiveDoneConfirmation: ArchiveDoneConfirmation? {
-    guard section == .done, phase == .ready, !isArchivingDone, !isSavingDetail, draft == nil,
+    guard page == .done, phase == .ready, !isArchivingDone, !isSavingDetail, draft == nil,
       let count = projection?.doneCount, count > 0
     else { return nil }
     return ArchiveDoneConfirmation(count: count)
@@ -884,12 +890,15 @@ public final class BoardModel {
     }
   }
 
+  /// The detail opens over the page on screen, which Esc returns to.
   public func open(_ taskID: String) async {
-    // Before `navigate` records the board, so Back returns to it with the opened card selected.
+    // Before `navigate` records the page, so Back returns to it with the opened task selected.
     if page == .board { selectedTaskID = taskID }
+    if let list = page.listPage, let selection = ListSelection(taskID, in: listRows(list)) {
+      listSelections[list] = selection
+    }
     navigate {
       selectedTaskID = taskID
-      shownSection = .board
       show(taskID, cached: nil)
     }
     await loadOpenDetail()
@@ -899,10 +908,15 @@ public final class BoardModel {
     navigate { hideDetail() }
   }
 
+  func listSelection(on list: ListPage) -> String? { listSelections[list]?.taskID }
+
   /// Sets the selection directly: `select` navigates, and a cursor move adds no history page.
   func moveCursor(_ move: CursorMove) {
-    guard let target = shownBoard?.cursorTarget(move, from: selectedTaskID) else { return }
-    selectedTaskID = target
+    if let list = page.listPage {
+      listSelections[list] = ListSelection.target(move, from: listSelections[list], in: listRows(list))
+    } else if page == .board, let target = shownBoard?.cursorTarget(move, from: selectedTaskID) {
+      selectedTaskID = target
+    }
   }
 
   func scrollHalfPage(_ direction: HalfPage) {
@@ -910,9 +924,31 @@ public final class BoardModel {
   }
 
   func openCursor() async {
-    guard page == .board, !pagesCovered, let selectedTaskID, shownBoard?.drawsCard(selectedTaskID) == true
-    else { return }
-    await open(selectedTaskID)
+    guard !pagesCovered, let taskID = cursorTask else { return }
+    await open(taskID)
+  }
+
+  /// The task Return opens: the page's selection, while the page draws it.
+  private var cursorTask: String? {
+    if let list = page.listPage {
+      guard let taskID = listSelections[list]?.taskID, listRows(list).contains(taskID) else { return nil }
+      return taskID
+    }
+    guard page == .board, let selectedTaskID, shownBoard?.drawsCard(selectedTaskID) == true else { return nil }
+    return selectedTaskID
+  }
+
+  private func listRows(_ list: ListPage) -> [String] {
+    projection?.listOrder(list, now: nowMs, showingArchived: showsArchivedTasks) ?? []
+  }
+
+  /// A selected task that left its list hands the selection to the row that took its place.
+  private func resolveListSelections() {
+    var resolved: [ListPage: ListSelection] = [:]
+    for (list, selection) in listSelections {
+      resolved[list] = selection.resolved(in: listRows(list))
+    }
+    if resolved != listSelections { listSelections = resolved }
   }
 
   /// A failed read replaces the board page with Try again but keeps the last projection.

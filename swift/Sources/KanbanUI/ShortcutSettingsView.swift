@@ -19,8 +19,9 @@ struct ShortcutSettingsView: View {
     let scopes: [(String, String, Set<KeyScope>)] = [
       ("Global", "From any app", [.global]),
       ("Commands", "While Kanban is active", [.app]),
+      ("Board and lists", "Single keys on the board and the list pages", [.board, .list]),
       ("Board", "Single keys while the board has focus", [.board]),
-      ("Board and task detail", "On the board and in a task", [.board, .detail]),
+      ("Every page", "On the board, the lists, and in a task", [.board, .list, .detail]),
       ("Task detail", "While a task is open", [.detail]),
       ("Command palette", "While the palette is open", [.palette]),
     ]

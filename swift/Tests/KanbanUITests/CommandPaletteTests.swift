@@ -502,7 +502,7 @@ private let twelveDone = (1...12).map { number in
 }
 
 @MainActor
-@Test func openingATaskFromAnotherSectionShowsItOnTheBoardAndBackReturns() async throws {
+@Test func aTaskOpenedFromAListPageOpensOverItAndBothEscAndBackReturnThere() async throws {
   let (model, directory) = try await makeModel(mixedBoard)
   defer { try? FileManager.default.removeItem(at: directory) }
   model.section = .done
@@ -510,11 +510,15 @@ private let twelveDone = (1...12).map { number in
 
   await model.perform(.openTask("KAN-2"))
   #expect(!model.paletteOpen)
-  #expect(model.section == .board)
+  #expect(model.section == .done)
   #expect(model.page == .task("KAN-2"))
   #expect(model.detail?.task.id == "KAN-2")
 
   await model.goBack()?.value
+  #expect(model.page == .done)
+  await model.goForward()?.value
+  #expect(model.page == .task("KAN-2"))
+  model.closeDetail()
   #expect(model.page == .done)
 }
 

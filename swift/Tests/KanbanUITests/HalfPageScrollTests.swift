@@ -57,7 +57,7 @@ import Testing
     [], .shift, .command, .option, .function, [.control, .shift], [.control, .option], [.control, .command],
     [.control, .function], [.control, .function, .capsLock],
   ]
-  for scope in [KeyScope.board, .detail] {
+  for scope in [KeyScope.board, .list, .detail] {
     for (lower, upper, action) in [
       (KeyEquivalent("d"), KeyEquivalent("D"), KeyAction.boardHalfPageDown),
       ("u", "U", .boardHalfPageUp),

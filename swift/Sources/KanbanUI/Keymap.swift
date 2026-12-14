@@ -7,12 +7,15 @@ public enum KeyScope: Hashable, Sendable {
   /// A system-wide hot key, which macOS takes before any app sees the key, Kanban included.
   case global
   case app
-  case board, detail
+  /// The board window's pages: the board, the four list pages below it in the sidebar, and a task's detail.
+  case board, list, detail
   /// The command palette's search field, which types bare keys.
   case palette
 
   /// A hot key or a menu command takes its chord before a page or the palette's field sees it.
   private var takesChordFirst: Bool { self == .global || self == .app }
+
+  var isPage: Bool { self == .board || self == .list || self == .detail }
 
   func overlaps(_ other: KeyScope) -> Bool { self == other || takesChordFirst || other.takesChordFirst }
 
@@ -20,7 +23,7 @@ public enum KeyScope: Hashable, Sendable {
     switch self {
     case .global: chord.modifiers.isDisjoint(with: [.command, .option, .control]) ? .needsShortcutModifier : nil
     case .app: chord.modifiers.contains(.command) ? nil : .needsCommand
-    case .board, .detail: chord.modifiers.contains(.command) ? .noCommand : nil
+    case .board, .list, .detail: chord.modifiers.contains(.command) ? .noCommand : nil
     case .palette: chord.modifiers == .control || chord.modifiers == [.control, .shift] ? nil : .needsControl
     }
   }
@@ -77,17 +80,17 @@ public enum KeyAction: String, CaseIterable, Sendable {
     case .forward: ("Forward", [.app], .chord(KeyChord("]")), false)
     case .settings: ("Settings", [.app], .chord(KeyChord(",")), true)
     case .openBoard: ("Open Board from the menu bar", [.app], .chord(KeyChord("o")), true)
-    case .boardCursorDown: ("Move down", [.board], .chord(KeyChord("j", [])), false)
-    case .boardCursorUp: ("Move up", [.board], .chord(KeyChord("k", [])), false)
+    case .boardCursorDown: ("Move down", [.board, .list], .chord(KeyChord("j", [])), false)
+    case .boardCursorUp: ("Move up", [.board, .list], .chord(KeyChord("k", [])), false)
     case .boardCursorLeft: ("Move left", [.board], .chord(KeyChord("h", [])), false)
     case .boardCursorRight: ("Move right", [.board], .chord(KeyChord("l", [])), false)
-    case .boardFirst: ("First card", [.board], .doubleTap(KeyChord("g", [])), false)
-    case .boardLast: ("Last card", [.board], .chord(KeyChord("g", .shift)), false)
-    case .boardOpen: ("Open selected card", [.board], .chord(KeyChord("o", [])), false)
-    case .boardPalette: ("Open command palette", [.board, .detail], .chord(KeyChord("/", [])), false)
-    case .boardShortcuts: ("Toggle keyboard shortcuts", [.board, .detail], .chord(KeyChord("/", .shift)), false)
-    case .boardHalfPageDown: ("Scroll half a page down", [.board, .detail], .chord(KeyChord("d", .control)), false)
-    case .boardHalfPageUp: ("Scroll half a page up", [.board, .detail], .chord(KeyChord("u", .control)), false)
+    case .boardFirst: ("First card", [.board, .list], .doubleTap(KeyChord("g", [])), false)
+    case .boardLast: ("Last card", [.board, .list], .chord(KeyChord("g", .shift)), false)
+    case .boardOpen: ("Open selected card", [.board, .list], .chord(KeyChord("o", [])), false)
+    case .boardPalette: ("Open command palette", [.board, .list, .detail], .chord(KeyChord("/", [])), false)
+    case .boardShortcuts: ("Toggle keyboard shortcuts", [.board, .list, .detail], .chord(KeyChord("/", .shift)), false)
+    case .boardHalfPageDown: ("Scroll half a page down", [.board, .list, .detail], .chord(KeyChord("d", .control)), false)
+    case .boardHalfPageUp: ("Scroll half a page up", [.board, .list, .detail], .chord(KeyChord("u", .control)), false)
     case .detailNext: ("Next task", [.detail], .chord(KeyChord("j", [])), false)
     case .detailPrevious: ("Previous task", [.detail], .chord(KeyChord("k", [])), false)
     case .paletteDown: ("Move selection down", [.palette], .chord(KeyChord("j", .control)), false)
@@ -109,7 +112,7 @@ public enum KeyAction: String, CaseIterable, Sendable {
     }
   }
 
-  var isPageAction: Bool { scopes.contains(.board) || scopes.contains(.detail) }
+  var isPageAction: Bool { scopes.contains(where: \.isPage) }
 
   func display(_ binding: KeyBinding) -> String {
     guard isPageAction, case .chord(let chord) = binding else { return binding.display }
@@ -140,6 +143,16 @@ public enum KeyBinding: Equatable, Sendable {
     switch self {
     case .chord(let chord): chord.display
     case .doubleTap(let chord): String(repeating: String(chord.key), count: 2)
+    }
+  }
+}
+
+extension Page {
+  var keyScope: KeyScope {
+    switch self {
+    case .board: .board
+    case .needsYou, .working, .waiting, .done: .list
+    case .task: .detail
     }
   }
 }
@@ -180,7 +193,7 @@ public enum ChordRefusal: Equatable, Sendable {
     case .needsShortcutModifier: "Global shortcuts need Command, Option, or Control."
     case .needsCommand: "Shortcuts that work anywhere need the Command key."
     case .needsControl: "Palette shortcuts need Control, and may add Shift."
-    case .noCommand: "Board and task detail shortcuts can’t use the Command key."
+    case .noCommand: "Board, list, and task detail shortcuts can’t use the Command key."
     case .unsupportedKey: "\(chord) can’t be used as a shortcut."
     case .keypadKey: "\(chord) on the keypad can’t be used as a shortcut."
     case .fnKey: "\(chord) with Fn can’t be used as a shortcut."
@@ -284,20 +297,23 @@ public final class Keymap {
 
   func action(for press: ShortcutPress, in scope: KeyScope) -> KeyAction? {
     guard press.phase == .down || press.phase == .repeat else { return nil }
-    if scope == .board, !press.hasShortcutModifiers {
-      switch press.key {
-      case .downArrow: return .boardCursorDown
-      case .upArrow: return .boardCursorUp
-      case .leftArrow: return .boardCursorLeft
-      case .rightArrow: return .boardCursorRight
-      case .return where press.phase == .down: return .boardOpen
-      default: break
-      }
-    }
+    if !press.hasShortcutModifiers, let alias = Self.fixedAlias(press), alias.scopes.contains(scope) { return alias }
     guard let chord = press.chord(in: scope) else { return nil }
     if scope == .palette, let alias = chord.paletteSelectionAlias { return alias }
     return KeyAction.allCases.first {
       $0.scopes.contains(scope) && bindings[$0]?.trigger == chord && (press.phase == .down || $0.acceptsRepeat)
+    }
+  }
+
+  /// Arrows and Return act wherever their action does, whatever its binding.
+  private static func fixedAlias(_ press: ShortcutPress) -> KeyAction? {
+    switch press.key {
+    case .downArrow: .boardCursorDown
+    case .upArrow: .boardCursorUp
+    case .leftArrow: .boardCursorLeft
+    case .rightArrow: .boardCursorRight
+    case .return where press.phase == .down: .boardOpen
+    default: nil
     }
   }
 

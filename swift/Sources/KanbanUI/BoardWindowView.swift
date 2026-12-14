@@ -25,7 +25,7 @@ public struct BoardWindowView: View {
         .frame(width: Theme.Metric.sidebarWidth)
       Hairline(axis: .vertical)
       VStack(spacing: 0) {
-        ToolbarView(model: model, showsKeyHints: pageKeysEnabled)
+        ToolbarView(model: model, showsKeyHints: pageKeyScope != nil)
         Hairline()
         content
           .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -79,7 +79,7 @@ public struct BoardWindowView: View {
     .onChange(of: unassignedTitleOpen) {
       if !unassignedTitleOpen, model.draft == nil { reclaimKeys() }
     }
-    .onChange(of: boardKeysEnabled) { if !boardKeysEnabled { gPrefix.reset() } }
+    .onChange(of: pageKeyScope) { gPrefix.reset() }
     .onChange(of: keymap.binding(for: .boardFirst)) { gPrefix.reset() }
     // Key repeat is left out: a held Esc would cancel the edit and then close the detail.
     .onKeyPress(.escape, phases: .down) { press in
@@ -114,21 +114,21 @@ public struct BoardWindowView: View {
     }
   }
 
-  private var detailOpen: Bool { model.section == .board && model.openTaskID != nil }
+  private var detailOpen: Bool { model.openTaskID != nil }
 
   private var keysTaken: Bool {
     swipe != nil || model.pagesCovered || unassignedTitleOpen
   }
 
-  // Key presses in descendant fields also reach the root's handlers.
-  private var pageKeysEnabled: Bool {
-    keysFocused && !keysTaken && model.draft == nil && model.section == .board && model.phase == .ready
+  /// The keymap scope of the page on screen, while its keys are enabled. Key presses in descendant fields also
+  /// reach the root's handlers.
+  private var pageKeyScope: KeyScope? {
+    guard keysFocused, !keysTaken, model.draft == nil, model.phase == .ready else { return nil }
+    return model.page.keyScope
   }
 
-  private var boardKeysEnabled: Bool { pageKeysEnabled && !detailOpen }
-
   private func handlePageKey(_ press: KeyPress) -> KeyPress.Result {
-    guard pageKeysEnabled, let action = keymap.action(for: ShortcutPress(press), in: detailOpen ? .detail : .board)
+    guard let scope = pageKeyScope, let action = keymap.action(for: ShortcutPress(press), in: scope)
     else { return unboundKey(press) }
     switch action {
     case .boardCursorDown: model.moveCursor(.down)
@@ -427,28 +427,28 @@ private struct PageView: View, @MainActor Equatable {
       NeedsYouListView(model: model, projection: projection, scroll: scroll)
     case .working:
       StatusListView(
-        model: model, status: .working,
+        model: model, list: .working, status: .working,
         groups: projection.cards(in: .working).isEmpty
           ? [] : [TaskGroup(title: "Working", cards: projection.cards(in: .working))],
         empty: "No agent is working on a task right now.",
         footnote:
           "Newest activity first. A session with no events for 10 minutes is stale, and a task moves to Waiting for next once none of its sessions is working.",
-        scrollKey: .working, scroll: scroll)
+        scroll: scroll)
     case .waiting:
       StatusListView(
-        model: model, status: .waiting, groups: projection.waitingGroups,
+        model: model, list: .waiting, status: .waiting, groups: projection.waitingGroups,
         empty: "Nothing is waiting for its next step.",
         footnote:
           "Idle: a session is open and waiting for its next prompt. Stale: no events for 10 minutes. Open: no session running.",
-        scrollKey: .waiting, scroll: scroll)
+        scroll: scroll)
     case .done:
       StatusListView(
-        model: model, status: .done, groups: projection.doneGroups(now: model.nowMs),
+        model: model, list: .done, status: .done, groups: projection.doneGroups(now: model.nowMs),
         empty: projection.archivedCount == 0
           ? "No finished tasks yet. Use Mark done in a task, or run kan done."
           : "No done tasks on the board.",
         footnote: "A done task no longer binds its branch, so new sessions on that branch are not assigned to it.",
-        scrollKey: .done, scroll: scroll)
+        scroll: scroll)
     case .task(let taskID):
       TaskDetailView(
         model: model, taskID: taskID, page: model.detailPage(for: taskID, revealing: revealing),
@@ -665,17 +665,19 @@ private struct UnassignedSection: View {
 }
 
 private struct Breadcrumb: View {
+  /// The page under the detail, which closing the detail returns to.
+  let section: BoardSection
   let taskID: String
-  let back: () -> Void
+  let close: () -> Void
   @State private var hovering = false
 
   var body: some View {
     HStack(spacing: 8) {
-      Button("Board", action: back)
+      Button(section.title, action: close)
         .buttonStyle(.plain)
         .foregroundStyle(hovering ? Theme.ink : Theme.inkNav)
         .onHover { hovering = $0 }
-        .accessibilityLabel("Back to the board")
+        .accessibilityLabel("Back to \(section.title)")
       Text("›").foregroundStyle(Theme.done)
       Text(taskID).foregroundStyle(Theme.inkTertiary)
     }
@@ -710,7 +712,7 @@ struct PageKeyHints: View {
     }
     var rows: [KeyboardShortcutsView.Row]
     if detail {
-      rows = [("board", ["esc"])] + group("next task", [.detailNext, .detailPrevious])
+      rows = [("close", ["esc"])] + group("next task", [.detailNext, .detailPrevious])
     } else {
       let open = keymap.isDefault(.boardOpen) ? nil : keymap.display(.boardOpen)
       rows = group("move", [.boardCursorDown, .boardCursorUp]) + [("open", ["↩"] + (open.map { [$0] } ?? []))]
@@ -775,9 +777,9 @@ private struct ToolbarView: View {
   var body: some View {
     HStack(spacing: 10) {
       HistoryButtons(model: model)
-      let taskID = model.section == .board ? model.openTaskID : nil
+      let taskID = model.openTaskID
       if let taskID {
-        Breadcrumb(taskID: taskID) { model.closeDetail() }
+        Breadcrumb(section: model.section, taskID: taskID) { model.closeDetail() }
       } else {
         Text(model.section.title).font(Theme.Font.heading)
         Text(subtitle).font(Theme.Font.meta).foregroundStyle(Theme.inkTertiary)
@@ -787,7 +789,7 @@ private struct ToolbarView: View {
         PageKeyHints(detail: taskID != nil)
           .padding(.trailing, 6)
       }
-      if model.section == .done {
+      if model.page == .done {
         Button("Archive All Done…") { archiveConfirmation = model.archiveDoneConfirmation }
           .buttonStyle(KanbanButtonStyle(kind: .secondary))
           .disabled(model.archiveDoneConfirmation == nil)
@@ -1085,39 +1087,45 @@ private struct NeedsYouListView: View {
   let scroll: PageScroll
 
   var body: some View {
-    ScrollView(.vertical) {
-      VStack(alignment: .leading, spacing: 0) {
-        if projection.attention.isEmpty {
-          Text(model.projection == nil ? " " : "All clear. You will get a notification when an agent asks.")
-            .font(Theme.Font.body)
-            .foregroundStyle(Theme.inkSecondary)
+    let selection = model.listSelection(on: .needsYou)
+    ScrollViewReader { proxy in
+      ScrollView(.vertical) {
+        VStack(alignment: .leading, spacing: 0) {
+          if projection.attention.isEmpty {
+            Text(model.projection == nil ? " " : "All clear. You will get a notification when an agent asks.")
+              .font(Theme.Font.body)
+              .foregroundStyle(Theme.inkSecondary)
+              .padding(.horizontal, 10)
+              .padding(.vertical, 14)
+          } else {
+            group("Needs input", status: .needsYou, items: projection.needsInput, selection: selection)
+            group("Blocked", status: .blocked, items: projection.blockedAttention, selection: selection)
+            Text(
+              "These are the tasks that send notifications. A row leaves once the agent gets its answer or the task is unblocked."
+            )
+            .font(Theme.Font.meta)
+            .foregroundStyle(Theme.inkTertiary)
             .padding(.horizontal, 10)
-            .padding(.vertical, 14)
-        } else {
-          group("Needs input", status: .needsYou, items: projection.needsInput)
-          group("Blocked", status: .blocked, items: projection.blockedAttention)
-          Text(
-            "These are the tasks that send notifications. A row leaves once the agent gets its answer or the task is unblocked."
-          )
-          .font(Theme.Font.meta)
-          .foregroundStyle(Theme.inkTertiary)
-          .padding(.horizontal, 10)
-          .padding(.top, 14)
+            .padding(.top, 14)
+          }
         }
+        .padding(.horizontal, 8)
+        .padding(.vertical, 8)
       }
-      .padding(.horizontal, 8)
-      .padding(.vertical, 8)
+      .remembersScroll(.needsYou, in: scroll)
+      .onChange(of: selection) {
+        if let selection { proxy.scrollTo(selection) }
+      }
     }
-    .remembersScroll(.needsYou, in: scroll)
   }
 
   @ViewBuilder
-  private func group(_ title: String, status: StatusKind, items: [AttentionItem]) -> some View {
+  private func group(_ title: String, status: StatusKind, items: [AttentionItem], selection: String?) -> some View {
     if !items.isEmpty {
       GroupHeader(status: status, title: title, count: items.count)
         .padding(.top, 8)
       ForEach(items) { item in
-        AttentionRow(item: item, now: model.nowMs, height: Theme.Metric.listRowHeight) {
+        AttentionRow(item: item, now: model.nowMs, height: Theme.Metric.listRowHeight, selected: item.id == selection) {
           Task { await model.open(item.id) }
         }
       }
@@ -1127,49 +1135,55 @@ private struct NeedsYouListView: View {
 
 private struct StatusListView: View {
   @Bindable var model: BoardModel
+  let list: ListPage
   let status: StatusKind
   let groups: [TaskGroup]
   let empty: String
   let footnote: String
-  let scrollKey: ScrollKey
   let scroll: PageScroll
 
   var body: some View {
-    ScrollView(.vertical) {
-      LazyVStack(alignment: .leading, spacing: 0) {
-        if groups.isEmpty {
-          Text(model.projection == nil ? " " : empty)
-            .font(Theme.Font.body)
-            .foregroundStyle(Theme.inkSecondary)
-            .padding(.horizontal, 10)
-            .padding(.vertical, 14)
-        } else {
-          ForEach(groups) { group in
-            GroupHeader(status: status, title: group.title, count: group.cards.count)
-              .padding(.top, 8)
-            ForEach(group.cards) { card in
-              TaskListRow(card: card, status: status, now: model.nowMs) {
-                Task { await model.open(card.id) }
+    let selection = model.listSelection(on: list)
+    ScrollViewReader { proxy in
+      ScrollView(.vertical) {
+        LazyVStack(alignment: .leading, spacing: 0) {
+          if groups.isEmpty {
+            Text(model.projection == nil ? " " : empty)
+              .font(Theme.Font.body)
+              .foregroundStyle(Theme.inkSecondary)
+              .padding(.horizontal, 10)
+              .padding(.vertical, 14)
+          } else {
+            ForEach(groups) { group in
+              GroupHeader(status: status, title: group.title, count: group.cards.count)
+                .padding(.top, 8)
+              ForEach(group.cards) { card in
+                TaskListRow(card: card, status: status, now: model.nowMs, selected: card.id == selection) {
+                  Task { await model.open(card.id) }
+                }
               }
             }
+            Text(footnote)
+              .font(Theme.Font.meta)
+              .foregroundStyle(Theme.inkTertiary)
+              .padding(.horizontal, 10)
+              .padding(.top, 14)
           }
-          Text(footnote)
-            .font(Theme.Font.meta)
-            .foregroundStyle(Theme.inkTertiary)
-            .padding(.horizontal, 10)
-            .padding(.top, 14)
+          if status == .done {
+            archivedSection(selection: selection)
+          }
         }
-        if status == .done {
-          archivedSection
-        }
+        .padding(.horizontal, 8)
+        .padding(.vertical, 8)
       }
-      .padding(.horizontal, 8)
-      .padding(.vertical, 8)
+      .remembersScroll(list.scrollKey, in: scroll)
+      .onChange(of: selection) {
+        if let selection { proxy.scrollTo(selection) }
+      }
     }
-    .remembersScroll(scrollKey, in: scroll)
   }
 
-  @ViewBuilder private var archivedSection: some View {
+  @ViewBuilder private func archivedSection(selection: String?) -> some View {
     if let error = model.archiveDoneError {
       Text(error)
         .font(Theme.Font.meta)
@@ -1190,10 +1204,9 @@ private struct StatusListView: View {
       .padding(.top, 8)
 
       ForEach(model.visibleArchivedCards) { card in
-        TaskListRow(card: card, status: .done, now: model.nowMs) {
+        TaskListRow(card: card, status: .done, now: model.nowMs, selected: card.id == selection, dimmed: true) {
           Task { await model.open(card.id) }
         }
-        .opacity(0.75)
       }
     }
   }

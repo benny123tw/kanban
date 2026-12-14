@@ -494,8 +494,17 @@ struct TaskCardView: View {
     .accessibilityLabel(card.accessibilityLabel(now: now))
     .accessibilityAddTraits(selected ? .isSelected : [])
     // After the opacity, so a Done card's ring stays at full strength.
-    .overlay {
-      if selected && !dropTargeted {
+    .selectionRing(selected && !dropTargeted, cornerRadius: Theme.Metric.cardRadius)
+  }
+}
+
+extension View {
+  /// The keyboard selection's ring, drawn inside the edge over any border, so it moves neither the layout nor the
+  /// text and no scroll view clips it.
+  fileprivate func selectionRing(_ shown: Bool, cornerRadius: CGFloat) -> some View {
+    overlay {
+      if shown {
+        let shape = RoundedRectangle(cornerRadius: cornerRadius)
         ZStack {
           shape.strokeBorder(Theme.cardSelectionRingBacking, lineWidth: 3)
           shape.strokeBorder(Theme.cardSelectionRing, lineWidth: 2)
@@ -526,6 +535,7 @@ struct AttentionRow: View {
   let item: AttentionItem
   let now: UInt64
   var height: CGFloat = Theme.Metric.attentionRowHeight
+  var selected = false
   let select: () -> Void
   @State private var hovering = false
 
@@ -563,6 +573,7 @@ struct AttentionRow: View {
       .accessibilityLabel(
         "\(item.id), \(item.title), \(item.status.name), \(item.text), updated \(RelativeTime.spoken(item.updatedMs, now: now))"
       )
+      .accessibilityAddTraits(selected ? .isSelected : [])
       if let command = item.resumeCommand {
         CopyResumeButton(command: command, taskID: item.id)
       }
@@ -571,6 +582,7 @@ struct AttentionRow: View {
     .frame(height: height)
     .background(RoundedRectangle(cornerRadius: Theme.Metric.rowRadius).fill(hovering ? Theme.rowHover : .clear))
     .overlay(alignment: .bottom) { Theme.rowDivider.frame(height: 1) }
+    .selectionRing(selected, cornerRadius: Theme.Metric.rowRadius)
     .onHover { hovering = $0 }
     .animation(Theme.Motion.hover, value: hovering)
   }
@@ -580,6 +592,9 @@ struct TaskListRow: View {
   let card: TaskCard
   let status: StatusKind
   let now: UInt64
+  var selected = false
+  /// Archived rows are dimmed, apart from their selection ring.
+  var dimmed = false
   let select: () -> Void
   @State private var hovering = false
 
@@ -625,6 +640,7 @@ struct TaskListRow: View {
       }
       .buttonStyle(.plain)
       .accessibilityLabel(accessibilityLabel)
+      .accessibilityAddTraits(selected ? .isSelected : [])
       if let command = card.resumeCommand {
         CopyResumeButton(command: command, taskID: card.id)
       }
@@ -633,6 +649,8 @@ struct TaskListRow: View {
     .frame(height: Theme.Metric.listRowHeight)
     .background(RoundedRectangle(cornerRadius: Theme.Metric.rowRadius).fill(hovering ? Theme.rowHover : .clear))
     .overlay(alignment: .bottom) { Theme.rowDivider.frame(height: 1) }
+    .opacity(dimmed ? 0.75 : 1)
+    .selectionRing(selected, cornerRadius: Theme.Metric.rowRadius)
     .onHover { hovering = $0 }
     .animation(Theme.Motion.hover, value: hovering)
   }
