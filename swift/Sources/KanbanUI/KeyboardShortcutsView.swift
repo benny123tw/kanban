@@ -2,6 +2,7 @@ import SwiftUI
 
 struct KeyboardShortcutsLayer: View {
   let model: BoardModel
+  @Environment(\.overlayFade) private var fade
 
   var body: some View {
     ZStack(alignment: .top) {
@@ -15,11 +16,12 @@ struct KeyboardShortcutsLayer: View {
           .padding(.bottom, Theme.Metric.shortcutsBottomInset)
           .transition(.opacity)
           .zIndex(1)
+          .id(model.shortcutsOpenings)
       }
     }
     .ignoresSafeArea()
     .allowsHitTesting(model.shortcutsOpen)
-    .animation(Theme.Motion.hover, value: model.shortcutsOpen)
+    .animation(.easeOut(duration: fade), value: model.shortcutsOpen)
   }
 }
 
@@ -28,6 +30,7 @@ struct KeyboardShortcutsView: View {
 
   let close: () -> Void
   @Environment(Keymap.self) private var keymap
+  @Environment(\.appearsActive) private var appearsActive
   @FocusState private var focused: Bool
 
   var body: some View {
@@ -52,6 +55,7 @@ struct KeyboardShortcutsView: View {
     .focusEffectDisabled()
     .focused($focused)
     .onAppear { focused = true }
+    .onChange(of: appearsActive) { if appearsActive { focused = true } }
     .onKeyPress { press in
       if Self.dismisses(on: ShortcutPress(press), keymap: keymap) {
         close()

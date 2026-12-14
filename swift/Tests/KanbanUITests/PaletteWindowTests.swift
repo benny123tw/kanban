@@ -14,6 +14,28 @@ import Testing
     case palette, shortcuts
     /// The palette alone, without the layer that places it, reporting the size SwiftUI gave it.
     case measuredPalette(MeasuredSize)
+    /// The whole board window, with the task's detail open when one is given.
+    case board(openTask: String? = nil, overlayFade: TimeInterval = Theme.Motion.hoverDuration)
+  }
+
+  enum Overlay: Sendable {
+    case palette, shortcuts
+  }
+
+  /// AppKit reports a window as key only while its app is active, and a test run never is.
+  final class SwitchingWindow: NSWindow {
+    private var key: Bool?
+    override var isKeyWindow: Bool { key ?? super.isKeyWindow }
+
+    /// Another app takes the keyboard, then Kanban takes it back.
+    func switchAppsAndBack() async {
+      key = false
+      resignKey()
+      await settle()
+      key = true
+      becomeKey()
+      await settle()
+    }
   }
 
   final class MeasuredSize {
@@ -21,9 +43,10 @@ import Testing
   }
 
   @MainActor private struct Hosted {
-    let window: NSWindow
+    let window: SwitchingWindow
     let host: NSView
     let model: BoardModel
+    let overlayFade: TimeInterval
     let copied: CopiedText
     let keymap: TemporaryKeymap
     let directory: URL
@@ -31,14 +54,71 @@ import Testing
     func settle(turns: Int = 10) async { await window.settle(turns: turns) }
 
     /// The window need not be key or on screen for `sendEvent` to reach the focused field.
-    func press(_ characters: String, keyCode: UInt16, _ modifiers: NSEvent.ModifierFlags = []) async throws {
+    func send(_ characters: String, keyCode: UInt16, _ modifiers: NSEvent.ModifierFlags = []) throws {
       let event = try #require(
         NSEvent.keyEvent(
           with: .keyDown, location: .zero, modifierFlags: modifiers, timestamp: ProcessInfo.processInfo.systemUptime,
           windowNumber: window.windowNumber, context: nil, characters: characters,
           charactersIgnoringModifiers: characters, isARepeat: false, keyCode: keyCode))
       window.sendEvent(event)
+    }
+
+    func press(_ characters: String, keyCode: UInt16, _ modifiers: NSEvent.ModifierFlags = []) async throws {
+      try send(characters, keyCode: keyCode, modifiers)
       await settle(turns: 2)
+    }
+
+    func sendEscape() throws { try send("\u{1b}", keyCode: 53) }
+
+    func pressEscape() async throws {
+      try sendEscape()
+      await settle(turns: 2)
+    }
+
+    /// `/` opens the palette and `?`, the same key with Shift, toggles Keyboard Shortcuts.
+    func sendOpenKey(for overlay: Overlay) throws {
+      switch overlay {
+      case .palette: try send("/", keyCode: 44)
+      case .shortcuts: try send("?", keyCode: 44, .shift)
+      }
+    }
+
+    func pressOpenKey(for overlay: Overlay) async throws {
+      try sendOpenKey(for: overlay)
+      await settle(turns: 2)
+    }
+
+    func open(_ overlay: Overlay) async throws {
+      try await pressOpenKey(for: overlay)
+      await settle()
+      if overlay == .palette { try await waitForTheSearchField() }
+    }
+
+    func waitForTheSearchField() async throws {
+      // The palette focuses its field in a later update.
+      for _ in 0..<100 where !(window.firstResponder is NSTextView) { await settle(turns: 1) }
+      try #require(window.firstResponder is NSTextView, "the search field never took focus")
+    }
+
+    /// Esc, then the open key again before the overlay's fade-out ends. The fade starts no sooner than Esc, so a
+    /// reopen within the fade's duration of Esc lands during it. Neither the fading Keyboard Shortcuts sheet nor its
+    /// accessibility tree shows up in an offscreen window, so the time is what proves it.
+    func reopenWhileFadingOut(_ overlay: Overlay) async throws {
+      let escape = ContinuousClock.now
+      try sendEscape()
+      await settle(turns: 1)
+      try sendOpenKey(for: overlay)
+      try #require(ContinuousClock.now - escape < .seconds(overlayFade), "the overlay finished fading out first")
+      try #require(model.pagesCovered, "the open key did not reach the board")
+      await settle()
+    }
+
+    /// AppKit hands the keyboard to the hosting view, and no view inside it takes it, so the overlay's keys go
+    /// unhandled.
+    func dropTheKeyboard() async {
+      window.makeFirstResponder(nil)
+      window.makeFirstResponder(host)
+      await settle()
     }
 
     func close() {
@@ -59,11 +139,12 @@ import Testing
       readDetail: { _, taskID in throw BoardError.NotFound(message: taskID) }, copyText: copied.copy)
     await model.refresh()
     let keymap = try TemporaryKeymap()
-    let window = NSWindow(
+    let window = SwitchingWindow(
       contentRect: NSRect(origin: .zero, size: Theme.Metric.windowMinimum), styleMask: [.titled, .fullSizeContentView],
       backing: .buffered, defer: false)
     window.isReleasedWhenClosed = false
     let root: AnyView
+    var overlayFade = Theme.Motion.hoverDuration
     switch layer {
     case .palette:
       model.paletteOpen = true
@@ -75,23 +156,28 @@ import Testing
       model.paletteOpen = true
       root = AnyView(
         CommandPaletteView(model: model).onGeometryChange(for: CGSize.self, of: \.size) { measured.size = $0 })
+    case .board(let openTask, let fade):
+      if let openTask { await model.open(openTask) }
+      overlayFade = fade
+      root = AnyView(BoardWindowView(model: model))
     }
-    let host = NSHostingView(rootView: root.environment(keymap.keymap))
+    let host = NSHostingView(rootView: root.environment(keymap.keymap).environment(\.overlayFade, overlayFade))
     host.sizingOptions = []
     window.contentView = host
     let hosted = Hosted(
-      window: window, host: host, model: model, copied: copied, keymap: keymap, directory: directory)
+      window: window, host: host, model: model, overlayFade: overlayFade, copied: copied, keymap: keymap,
+      directory: directory)
     await hosted.settle()
-    if model.paletteOpen {
-      // The palette focuses its field in a later update.
-      for _ in 0..<100 where !(window.firstResponder is NSTextView) { await hosted.settle(turns: 1) }
-      try #require(window.firstResponder is NSTextView, "the search field never took focus")
-    }
+    if model.paletteOpen { try await hosted.waitForTheSearchField() }
     return hosted
   }
 
   private static func first<View: NSView>(_ type: View.Type, in view: NSView) -> View? {
     (view as? View) ?? view.subviews.lazy.compactMap { first(type, in: $0) }.first
+  }
+
+  private static func all<View: NSView>(_ type: View.Type, in view: NSView) -> [View] {
+    [view as? View].compactMap(\.self) + view.subviews.flatMap { all(type, in: $0) }
   }
 
   /// The palette's frame in window coordinates, with the origin at the bottom left. Only the glass
@@ -264,5 +350,62 @@ import Testing
       #expect(copied == nil)
       #expect(hosted.model.paletteOpen)
     }
+  }
+
+  /// Typing reaches the search field only while it holds the keyboard, and `?` closes the sheet only while the
+  /// sheet holds it.
+  private func expectHoldsTheKeyboard(_ overlay: Overlay, in hosted: Hosted) async throws {
+    switch overlay {
+    case .palette:
+      try await hosted.press("k", keyCode: 40)
+      let field = try #require(
+        Self.all(NSTextField.self, in: hosted.host).first { $0.currentEditor() != nil }, "no search field took the k")
+      #expect(field.stringValue == "k")
+    case .shortcuts:
+      try #require(hosted.model.shortcutsOpen)
+      try await hosted.pressOpenKey(for: .shortcuts)
+      #expect(!hosted.model.shortcutsOpen)
+    }
+  }
+
+  /// A Z typed into the closing palette must not come back with it. The fade lasts far longer than any runner
+  /// takes to reopen, so the closing overlay is still on screen when the open key goes in.
+  @Test(arguments: [Overlay.palette, .shortcuts])
+  func anOverlayReopenedWhileItFadesOutStartsFreshWithTheKeyboard(overlay: Overlay) async throws {
+    let hosted = try await host([task("KAN-1", .idle)], showing: .board(overlayFade: 30))
+    defer { hosted.close() }
+    try await hosted.open(overlay)
+    try await hosted.press("z", keyCode: 6)
+
+    try await hosted.reopenWhileFadingOut(overlay)
+    try await expectHoldsTheKeyboard(overlay, in: hosted)
+  }
+
+  @Test(arguments: [Overlay.palette, .shortcuts])
+  func anOverlayTakesTheKeyboardBackWhenTheWindowBecomesKeyAgain(overlay: Overlay) async throws {
+    let hosted = try await host([task("KAN-1", .idle)], showing: .board())
+    defer { hosted.close() }
+    try await hosted.open(overlay)
+    await hosted.dropTheKeyboard()
+
+    await hosted.window.switchAppsAndBack()
+    try await expectHoldsTheKeyboard(overlay, in: hosted)
+  }
+
+  /// An overlay takes the keyboard in a later update than the one that opens it, so the first Esc reaches the board
+  /// root. The second Esc shows that the detail keeps its own Esc once the overlay is gone.
+  @Test(arguments: [Overlay.palette, .shortcuts])
+  func escClosesAnOverlayBeforeItTakesTheKeyboardAndLeavesTheDetailOpen(overlay: Overlay) async throws {
+    let hosted = try await host([task("KAN-1", .idle)], showing: .board(openTask: "KAN-1"))
+    defer { hosted.close() }
+    try hosted.sendOpenKey(for: overlay)
+    try #require(hosted.model.pagesCovered)
+    try hosted.sendEscape()
+    await hosted.settle()
+    #expect(!hosted.model.pagesCovered)
+    #expect(hosted.model.openTaskID == "KAN-1")
+
+    try await hosted.pressEscape()
+    #expect(hosted.model.openTaskID == nil)
   }
 }

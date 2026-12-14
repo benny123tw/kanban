@@ -3,6 +3,7 @@ import SwiftUI
 struct CommandPaletteLayer: View {
   let model: BoardModel
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
+  @Environment(\.overlayFade) private var fade
 
   var body: some View {
     ZStack(alignment: .top) {
@@ -16,10 +17,11 @@ struct CommandPaletteLayer: View {
           .padding(.top, Theme.Metric.paletteTopInset)
           .transition(
             reduceMotion ? .opacity : .opacity.combined(with: .scale(scale: Theme.Motion.paletteScale, anchor: .top)))
+          .id(model.paletteOpenings)
       }
     }
     .ignoresSafeArea()
-    .animation(Theme.Motion.hover, value: model.paletteOpen)
+    .animation(.easeOut(duration: fade), value: model.paletteOpen)
   }
 }
 
@@ -28,6 +30,7 @@ struct CommandPaletteView: View {
   let model: BoardModel
   @Environment(Keymap.self) private var keymap
   @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+  @Environment(\.appearsActive) private var appearsActive
   @State private var query = ""
   @State private var selectedID: String?
   @FocusState private var queryFocused: Bool
@@ -103,7 +106,13 @@ struct CommandPaletteView: View {
       _ = move(press.key == .tab && !press.modifiers.contains(.shift) ? 1 : -1)
       return .handled
     }
-    .onAppear { queryFocused = true }
+    // In a key window, SwiftUI drops a request made in the update that shows the palette when ⌘K or `/` opened it,
+    // so ask after that update.
+    .task {
+      await Task.yield()
+      queryFocused = true
+    }
+    .onChange(of: appearsActive) { if appearsActive { queryFocused = true } }
     .onChange(of: query) { selectedID = nil }
   }
 
