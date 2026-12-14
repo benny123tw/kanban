@@ -210,7 +210,12 @@ fn archive_done_before_takes_tasks_finished_before_the_cutoff_in_one_append() {
     let path = board.store().path();
     let before = fs::read(&path).unwrap();
 
-    assert_eq!(board.archive_done_before(100, "auto", 1_000).unwrap(), 2);
+    assert_eq!(
+        board
+            .archive_done_before(|| Some(100), "auto", 1_000)
+            .unwrap(),
+        2
+    );
 
     let after = fs::read(&path).unwrap();
     let appended: Vec<serde_json::Value> = String::from_utf8_lossy(&after[before.len()..])
@@ -235,7 +240,12 @@ fn archive_done_before_takes_tasks_finished_before_the_cutoff_in_one_append() {
         None
     );
 
-    assert_eq!(board.archive_done_before(100, "auto", 2_000).unwrap(), 0);
+    assert_eq!(
+        board
+            .archive_done_before(|| Some(100), "auto", 2_000)
+            .unwrap(),
+        0
+    );
     assert_eq!(fs::read(&path).unwrap(), after);
 }
 
@@ -254,15 +264,34 @@ fn a_task_unarchived_since_it_was_finished_is_archived_again_only_after_it_is_fi
     };
 
     write(TaskCommand::Done, 10);
-    assert_eq!(board.archive_done_before(11, "auto", 20).unwrap(), 1);
+    assert_eq!(
+        board.archive_done_before(|| Some(11), "auto", 20).unwrap(),
+        1
+    );
     write(TaskCommand::Unarchive, 30);
-    assert_eq!(board.archive_done_before(1_000, "auto", 40).unwrap(), 0);
-    assert_eq!(board.archive_done_before(1_000, "user", 50).unwrap(), 0);
+    assert_eq!(
+        board
+            .archive_done_before(|| Some(1_000), "auto", 40)
+            .unwrap(),
+        0
+    );
+    assert_eq!(
+        board
+            .archive_done_before(|| Some(1_000), "user", 50)
+            .unwrap(),
+        0
+    );
 
     write(TaskCommand::Reopen, 60);
     write(TaskCommand::Done, 70);
-    assert_eq!(board.archive_done_before(70, "user", 80).unwrap(), 0);
-    assert_eq!(board.archive_done_before(71, "user", 90).unwrap(), 1);
+    assert_eq!(
+        board.archive_done_before(|| Some(70), "user", 80).unwrap(),
+        0
+    );
+    assert_eq!(
+        board.archive_done_before(|| Some(71), "user", 90).unwrap(),
+        1
+    );
     assert_eq!(
         archived_by(),
         [(20, "auto".to_owned(), None), (90, "user".to_owned(), None)]
@@ -275,6 +304,33 @@ fn archive_done_before_leaves_a_missing_data_directory_missing() {
     let dir = tmp.path().join("missing");
     let board = Kanban::open(&dir);
 
-    assert_eq!(board.archive_done_before(u64::MAX, "auto", 1).unwrap(), 0);
+    assert_eq!(
+        board
+            .archive_done_before(|| Some(u64::MAX), "auto", 1)
+            .unwrap(),
+        0
+    );
     assert!(!dir.exists());
+}
+
+#[test]
+fn archive_done_before_asks_for_the_cutoff_under_the_lock_and_none_archives_nothing() {
+    let dir = tempfile::tempdir().unwrap();
+    let board = Kanban::open(dir.path());
+    let id = board
+        .create_task("Finished long ago", "user", None, 1)
+        .unwrap();
+    board
+        .task_op(TaskCommand::Done, &id, None, "user", 2)
+        .unwrap();
+    let path = board.store().path();
+    let before = fs::read(&path).unwrap();
+    let lock = dir.path().join(kanban_core::paths::TASKS_LOCK_FILE);
+
+    let cutoff = || {
+        assert!(lock.exists());
+        None
+    };
+    assert_eq!(board.archive_done_before(cutoff, "auto", 10).unwrap(), 0);
+    assert_eq!(fs::read(&path).unwrap(), before);
 }

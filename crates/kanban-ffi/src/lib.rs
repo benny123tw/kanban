@@ -6,7 +6,15 @@ mod observer;
 mod setup;
 mod snapshot;
 
-use std::{collections::HashMap, ffi::OsString, path::Path, sync::Arc};
+use std::{
+    collections::HashMap,
+    ffi::OsString,
+    path::Path,
+    sync::{
+        atomic::{AtomicU32, Ordering},
+        Arc,
+    },
+};
 
 use kanban_core::{now_ms, Kanban, RecapPolicy, TaskCommand, DAY_MS};
 
@@ -39,6 +47,7 @@ pub struct Board {
     kanban: Kanban,
     explicit_directory: bool,
     live: live::LiveBoard,
+    auto_archive_days: AtomicU32,
 }
 
 #[uniffi::export]
@@ -69,6 +78,7 @@ impl Board {
             kanban,
             explicit_directory,
             live: live::LiveBoard::default(),
+            auto_archive_days: AtomicU32::new(0),
         }))
     }
 
@@ -159,11 +169,21 @@ impl Board {
             .archive_all_done(now_ms(), Some(expected_count))?)
     }
 
-    /// The app's automatic pass, written as Kanban rather than as the user. Returns how many
-    /// tasks it archived. Call off the UI thread.
-    pub fn auto_archive_done(&self, older_than_days: u32) -> Result<u64, BoardError> {
+    /// The threshold `auto_archive_done` reads once it holds the ledger lock. None turns it off.
+    pub fn set_auto_archive_days(&self, days: Option<u32>) {
+        self.auto_archive_days
+            .store(days.unwrap_or(0), Ordering::SeqCst);
+    }
+
+    /// The app's automatic pass, written as Kanban rather than as the user. A pass that waited
+    /// for the lock follows the threshold set meanwhile. Returns how many tasks it archived.
+    /// Call off the UI thread.
+    pub fn auto_archive_done(&self) -> Result<u64, BoardError> {
         let now = now_ms();
-        let cutoff = now.saturating_sub(u64::from(older_than_days) * DAY_MS);
+        let cutoff = || {
+            let days = self.auto_archive_days.load(Ordering::SeqCst);
+            (days > 0).then(|| now.saturating_sub(u64::from(days) * DAY_MS))
+        };
         Ok(self.kanban.archive_done_before(cutoff, "auto", now)?)
     }
 

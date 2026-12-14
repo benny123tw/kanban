@@ -30,29 +30,38 @@ public final class AutoArchiveSchedule {
   static let interval: Duration = .seconds(24 * 60 * 60)
 
   private let sleep: @Sendable (Duration) async throws -> Void
-  private let pass: @MainActor (UInt32) async -> Void
+  private let setDays: @MainActor (UInt32?) -> Void
+  private let pass: @MainActor () async -> Void
   private var loop: Task<Void, Never>?
 
-  public convenience init(model: BoardModel) {
-    self.init { [weak model] days in await model?.archiveDone(olderThanDays: days) }
+  public convenience init(
+    model: BoardModel, sleep: @escaping @Sendable (Duration) async throws -> Void = { try await Task.sleep(for: $0) }
+  ) {
+    self.init(sleep: sleep, setDays: { [weak model] in model?.setAutoArchive(days: $0) }) { [weak model] in
+      await model?.archiveDone()
+    }
   }
 
   init(
-    sleep: @escaping @Sendable (Duration) async throws -> Void = { try await Task.sleep(for: $0) },
-    pass: @escaping @MainActor (UInt32) async -> Void
+    sleep: @escaping @Sendable (Duration) async throws -> Void,
+    setDays: @escaping @MainActor (UInt32?) -> Void,
+    pass: @escaping @MainActor () async -> Void
   ) {
     self.sleep = sleep
+    self.setDays = setDays
     self.pass = pass
   }
 
   public func apply(_ setting: AutoArchive) {
     loop?.cancel()
-    loop = setting.days.map { days in
-      Task { [sleep, pass] in
-        while !Task.isCancelled {
-          await pass(days)
-          do { try await sleep(Self.interval) } catch { return }
-        }
+    loop = nil
+    // Cancelling cannot stop a pass already waiting in Rust for tasks.lock. It reads these days once it holds the lock.
+    setDays(setting.days)
+    guard setting.days != nil else { return }
+    loop = Task { [sleep, pass] in
+      while !Task.isCancelled {
+        await pass()
+        do { try await sleep(Self.interval) } catch { return }
       }
     }
   }

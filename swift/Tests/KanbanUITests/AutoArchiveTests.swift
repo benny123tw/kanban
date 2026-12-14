@@ -65,28 +65,30 @@ private struct DoneTasks {
 @MainActor
 @Suite(.timeLimit(.minutes(1)))
 struct AutoArchiveTests {
-  @Test func theScheduleRunsThePassWhenAppliedAndAgainEachDay() async {
+  @Test func theScheduleSetsTheDaysThenRunsThePassWhenAppliedAndAgainEachDay() async {
     let days = ManualDays()
-    var passes: [UInt32] = []
-    let schedule = AutoArchiveSchedule(sleep: days.sleep) { passes.append($0) }
+    var calls: [String] = []
+    let schedule = AutoArchiveSchedule(
+      sleep: days.sleep, setDays: { calls.append("days \($0.map(String.init) ?? "off")") }
+    ) { calls.append("pass") }
 
     schedule.apply(.sevenDays)
     #expect(await eventually { days.requested.count == 1 })
-    #expect(passes == [7])
+    #expect(calls == ["days 7", "pass"])
     #expect(days.requested == [.seconds(86_400)])
 
     days.elapse()
     #expect(await eventually { days.requested.count == 2 })
-    #expect(passes == [7, 7])
+    #expect(calls == ["days 7", "pass", "pass"])
 
     schedule.apply(.oneDay)
     #expect(await eventually { days.requested.count == 3 })
-    #expect(passes == [7, 7, 1])
+    #expect(calls == ["days 7", "pass", "pass", "days 1", "pass"])
 
     schedule.apply(.off)
     days.elapse()
     for _ in 0..<20 { await Task.yield() }
-    #expect(passes == [7, 7, 1])
+    #expect(calls == ["days 7", "pass", "pass", "days 1", "pass", "days off"])
     #expect(days.requested.count == 3)
   }
 
@@ -97,7 +99,7 @@ struct AutoArchiveTests {
     defer { temporary.remove() }
     let model = BoardModel(dataDirectory: fixture.directory.path, loadNow: false)
     let days = ManualDays()
-    let schedule = AutoArchiveSchedule(sleep: days.sleep) { await model.archiveDone(olderThanDays: $0) }
+    let schedule = AutoArchiveSchedule(model: model, sleep: days.sleep)
 
     let settings = SettingsModel(
       service: FakeSetupService(), dataDirectory: fixture.directory.path, defaults: temporary.defaults,
@@ -111,6 +113,7 @@ struct AutoArchiveTests {
     let log = try Data(contentsOf: fixture.tasks)
     days.elapse()
     for _ in 0..<20 { await Task.yield() }
+    await model.archiveDone()
     #expect(try Data(contentsOf: fixture.tasks) == log)
 
     settings.autoArchive = .oneDay
@@ -125,8 +128,9 @@ struct AutoArchiveTests {
     let fixture = try DoneTasks()
     defer { fixture.remove() }
     let model = BoardModel(dataDirectory: fixture.directory.path, loadNow: false)
+    model.setAutoArchive(days: 7)
 
-    await model.archiveDone(olderThanDays: 7)
+    await model.archiveDone()
     await model.open("KAN-1")
     let detail = try #require(model.detail)
     let row = try #require(DetailProjection(detail: detail).activity.first)
@@ -138,8 +142,9 @@ struct AutoArchiveTests {
     let fixture = try DoneTasks()
     fixture.remove()
     let model = BoardModel(dataDirectory: fixture.directory.path, loadNow: false)
+    model.setAutoArchive(days: 7)
 
-    await model.archiveDone(olderThanDays: 7)
+    await model.archiveDone()
     #expect(!FileManager.default.fileExists(atPath: fixture.directory.path))
   }
 }

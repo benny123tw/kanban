@@ -797,9 +797,13 @@ public final class BoardModel {
     await refresh()
   }
 
-  func archiveDone(olderThanDays days: UInt32) async {
+  func setAutoArchive(days: UInt32?) {
+    board?.setAutoArchiveDays(days: days)
+  }
+
+  func archiveDone() async {
     guard let board else { return }
-    let archived = await runBlocking { (try? board.autoArchiveDone(olderThanDays: days)) ?? 0 }
+    let archived = await runBlocking { (try? board.autoArchiveDone()) ?? 0 }
     if archived > 0 { await refresh() }
   }
 

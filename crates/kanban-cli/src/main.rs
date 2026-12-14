@@ -958,7 +958,8 @@ fn cmd_archive_done(ctx: &Ctx, older_than_days: Option<u64>) -> Result<(), Board
         None => ctx.board.archive_all_done(ctx.now, None)?,
         Some(days) => {
             let cutoff = ctx.now.saturating_sub(days.saturating_mul(DAY_MS));
-            ctx.board.archive_done_before(cutoff, "user", ctx.now)?
+            ctx.board
+                .archive_done_before(|| Some(cutoff), "user", ctx.now)?
         }
     };
     if ctx.json {

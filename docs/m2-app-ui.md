@@ -576,6 +576,7 @@ The rows with a problem (check failed, tools waiting, warnings) show the sidebar
 
 - A pass archives every done task that is not archived and whose `done_ms` is more than N days before now. A task finished exactly N days ago waits for the next pass. The clock is `done_ms`, never `updated_ms`, so a note added after the task was finished does not delay the archive.
 - A task that was unarchived after its latest `done` op stays on the board. The pass archives it again only after a later `done`, usually after **Reopen**. The order of the ops in `tasks.jsonl` decides “after”.
+- The Board holds the current number of days, and a pass reads it only once it holds `tasks.lock`. Cancelling the wait in Swift cannot stop a pass that is already waiting for that lock inside kanban-core, so the pass uses the value from the moment it writes. After a change to **Off**, such a pass writes nothing. After a change to a longer threshold, it archives only the tasks that the new threshold covers.
 - The pass appends the existing `archive` op with `by: "auto"` and no session, for every eligible task in one `tasks.jsonl` transaction. The task's activity names the actor **Kanban** (§9).
 - On the first launch after an upgrade, the default of 7 days archives every task finished more than 7 days ago in one pass.
 - A pass that fails shows no error. The next pass tries again. A pass never creates the data folder. When the folder is missing, `TaskStore::transact_existing` cannot take `tasks.lock`, and the pass archives nothing.

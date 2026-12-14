@@ -538,16 +538,20 @@ impl Kanban {
         })
     }
 
-    /// Archive, under one ledger lock, every done task on the board finished before `cutoff_ms`.
-    /// A task unarchived since it was last finished stays until it is finished again. A missing
-    /// data directory is left missing, with nothing archived.
+    /// Archive, under one ledger lock, every done task on the board finished before the cutoff.
+    /// `cutoff` runs once the lock is held, and None archives nothing, so a caller can follow a
+    /// setting that changed while it waited. A task unarchived since it was last finished stays
+    /// until it is finished again. A missing data directory is left missing, with nothing archived.
     pub fn archive_done_before(
         &self,
-        cutoff_ms: u64,
+        cutoff: impl FnOnce() -> Option<u64>,
         by: &str,
         now_ms: u64,
     ) -> Result<u64, BoardError> {
         let archived = self.store().transact_existing(|ledger| {
+            let Some(cutoff_ms) = cutoff() else {
+                return Ok((Vec::new(), 0));
+            };
             let ops = archive_ops(
                 ledger
                     .tasks
