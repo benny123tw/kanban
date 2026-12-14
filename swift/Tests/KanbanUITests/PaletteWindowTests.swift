@@ -28,18 +28,7 @@ import Testing
     let keymap: TemporaryKeymap
     let directory: URL
 
-    /// Yields between turns: a test that holds the main actor for seconds starves other suites' tests.
-    func settle(turns: Int = 10) async {
-      for _ in 0..<turns {
-        turn()
-        await Task.yield()
-      }
-    }
-
-    private func turn() {
-      RunLoop.main.run(until: Date().addingTimeInterval(0.02))
-      window.layoutIfNeeded()
-    }
+    func settle(turns: Int = 10) async { await window.settle(turns: turns) }
 
     /// The window need not be key or on screen for `sendEvent` to reach the focused field.
     func press(_ characters: String, keyCode: UInt16, _ modifiers: NSEvent.ModifierFlags = []) async throws {

@@ -154,7 +154,7 @@ private let commandR = KeyChord("r")
 /// The board window and the popover bind their buttons through the keymap, so a rebinding must
 /// reach SwiftUI's key equivalents without a relaunch.
 @MainActor
-@Test func popoverButtonsFollowARebindingWithoutRelaunch() throws {
+@Test func popoverButtonsFollowARebindingWithoutRelaunch() async throws {
   let keymap = try TemporaryKeymap()
   defer { keymap.remove() }
   let model = BoardModel(dataDirectory: nil, launchError: "fixture")
@@ -165,22 +165,22 @@ private let commandR = KeyChord("r")
     rootView: PopoverView(model: model, presentBoard: { boardPresented += 1 }, presentSettings: {})
       .environment(keymap.keymap))
 
-  func press(_ keyCode: Int, _ characters: String, _ flags: NSEvent.ModifierFlags) throws -> Bool {
-    RunLoop.main.run(until: Date().addingTimeInterval(0.05))
+  func press(_ keyCode: Int, _ characters: String, _ flags: NSEvent.ModifierFlags) async throws -> Bool {
+    await window.settle(turns: 3)
     model.newTaskRequested = false
     let event = try keyEvent(keyCode, characters, flags)
     _ = window.contentView?.performKeyEquivalent(with: event)
     return model.newTaskRequested
   }
 
-  #expect(try press(kVK_ANSI_N, "n", .command))
+  #expect(try await press(kVK_ANSI_N, "n", .command))
   keymap.keymap.bind(shiftCommandT, to: .newTask)
-  #expect(try !press(kVK_ANSI_N, "n", .command))
-  #expect(try press(kVK_ANSI_T, "t", [.shift, .command]))
+  #expect(try await !press(kVK_ANSI_N, "n", .command))
+  #expect(try await press(kVK_ANSI_T, "t", [.shift, .command]))
   keymap.keymap.clear(.newTask)
-  #expect(try !press(kVK_ANSI_N, "n", .command))
-  #expect(try !press(kVK_ANSI_T, "t", [.shift, .command]))
+  #expect(try await !press(kVK_ANSI_N, "n", .command))
+  #expect(try await !press(kVK_ANSI_T, "t", [.shift, .command]))
   keymap.keymap.resetAll()
-  #expect(try press(kVK_ANSI_N, "n", .command))
+  #expect(try await press(kVK_ANSI_N, "n", .command))
   #expect(boardPresented == 3)
 }
