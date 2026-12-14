@@ -95,7 +95,7 @@ public struct BoardWindowView: View {
     .accessibilityHidden(model.shortcutsOpen)
     // Outside the root's key handlers, so each overlay owns its Escape press.
     .overlay { CommandPaletteLayer(model: model) }
-    .overlay { shortcutsLayer }
+    .overlay { KeyboardShortcutsLayer(model: model) }
     .sheet(isPresented: $model.newTaskRequested) {
       NewTaskSheet(model: model)
     }
@@ -165,24 +165,6 @@ public struct BoardWindowView: View {
   private func reclaimKeys() {
     guard !unassignedTitleOpen, !model.pagesCovered else { return }
     keysFocused = model.draft == nil
-  }
-
-  private var shortcutsLayer: some View {
-    ZStack(alignment: .top) {
-      if model.shortcutsOpen {
-        Color.clear
-          .contentShape(Rectangle())
-          .onTapGesture { model.shortcutsOpen = false }
-          .accessibilityHidden(true)
-        KeyboardShortcutsView { model.shortcutsOpen = false }
-          .padding(.top, Theme.Metric.shortcutsTopInset)
-          .transition(.opacity)
-          .zIndex(1)
-      }
-    }
-    .ignoresSafeArea()
-    .allowsHitTesting(model.shortcutsOpen)
-    .animation(Theme.Motion.hover, value: model.shortcutsOpen)
   }
 
   @ViewBuilder private var content: some View {

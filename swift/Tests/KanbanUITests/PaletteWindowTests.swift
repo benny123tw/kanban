@@ -5,9 +5,14 @@ import Testing
 
 @testable import KanbanUI
 
-/// The palette hosted in an offscreen window at the board window's minimum size.
+/// The palette and the Keyboard Shortcuts sheet hosted in an offscreen window at the board window's
+/// minimum size.
 @MainActor
 @Suite struct PaletteWindowTests {
+  enum Layer {
+    case palette, shortcuts
+  }
+
   @MainActor private struct Hosted {
     let window: NSWindow
     let host: NSView
@@ -41,7 +46,7 @@ import Testing
     }
   }
 
-  private func host(_ tasks: [TaskView]) async throws -> Hosted {
+  private func host(_ tasks: [TaskView] = [], showing layer: Layer = .palette) async throws -> Hosted {
     _ = NSApplication.shared
     let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
     try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
@@ -51,13 +56,21 @@ import Testing
       dataDirectory: directory.path, launchError: nil, loadNow: false, readSnapshot: { _ in board },
       readDetail: { _, taskID in throw BoardError.NotFound(message: taskID) }, copyText: copied.copy)
     await model.refresh()
-    model.paletteOpen = true
     let keymap = try TemporaryKeymap()
     let window = NSWindow(
       contentRect: NSRect(origin: .zero, size: Theme.Metric.windowMinimum), styleMask: [.titled, .fullSizeContentView],
       backing: .buffered, defer: false)
     window.isReleasedWhenClosed = false
-    let host = NSHostingView(rootView: CommandPaletteLayer(model: model).environment(keymap.keymap))
+    let root: AnyView
+    switch layer {
+    case .palette:
+      model.paletteOpen = true
+      root = AnyView(CommandPaletteLayer(model: model))
+    case .shortcuts:
+      model.shortcutsOpen = true
+      root = AnyView(KeyboardShortcutsLayer(model: model))
+    }
+    let host = NSHostingView(rootView: root.environment(keymap.keymap))
     host.sizingOptions = []
     window.contentView = host
     let hosted = Hosted(
@@ -147,9 +160,25 @@ import Testing
     let sheet = NSHostingView(rootView: KeyboardShortcutsView {}.environment(keymap.keymap))
 
     #expect(sheet.fittingSize.width == Theme.Metric.paletteWidth)
-    #expect(
-      Theme.Metric.shortcutsTopInset + sheet.fittingSize.height <= Theme.Metric.windowMinimum.height,
-      "the sheet is \(sheet.fittingSize.height) pt tall")
+    let height = Theme.Metric.shortcutsTopInset + sheet.fittingSize.height + Theme.Metric.shortcutsBottomInset
+    #expect(height <= Theme.Metric.windowMinimum.height, "the sheet is \(sheet.fittingSize.height) pt tall")
+  }
+
+  /// A rebound move key adds rows past what the smallest window can show.
+  @Test func keyboardShortcutsScrollsItsGroupsWhenTheyDoNotFitTheWindow() async throws {
+    let hosted = try await host(showing: .shortcuts)
+    defer { hosted.close() }
+    let keymap = hosted.keymap.keymap
+    #expect(keymap.bind(KeyChord("p", [.control, .option, .command]), to: .globalCommandPalette) == nil)
+    #expect(keymap.bind(KeyChord("j", [.control, .shift]), to: .paletteDown) == nil)
+    hosted.settle()
+
+    let groups = try #require(Self.first(NSScrollView.self, in: hosted.host), "the groups do not scroll")
+    let shown = groups.convert(groups.bounds, to: nil)
+    let content = try #require(groups.documentView).frame
+    #expect(shown.minY >= Theme.Metric.shortcutsBottomInset, "the groups run past the bottom of the window")
+    #expect(shown.maxY <= Theme.Metric.windowMinimum.height - Theme.Metric.shortcutsTopInset)
+    #expect(content.height > shown.height)
   }
 
   enum Key: Sendable {

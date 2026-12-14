@@ -143,8 +143,9 @@ public enum Theme {
     public static let paletteFooterHeight: CGFloat = 38
     public static let paletteListMaxHeight =
       2 * palettePadding + 2 * paletteHeaderHeight + paletteSectionGap + 8.5 * paletteTaskRowHeight
-    /// Higher than `paletteTopInset`, so the whole sheet fits the minimum window height.
+    /// Higher than `paletteTopInset`, so the sheet with both global hotkeys fits the minimum window height.
     static let shortcutsTopInset: CGFloat = 80
+    static let shortcutsBottomInset: CGFloat = 12
   }
 
   public enum Font {
