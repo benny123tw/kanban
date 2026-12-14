@@ -81,9 +81,18 @@ public final class BoardModel {
     didSet { if newTaskRequested { shortcutsOpen = false } }
   }
   public var paletteOpen = false {
-    didSet { if paletteOpen { shortcutsOpen = false } }
+    didSet {
+      if paletteOpen { shortcutsOpen = false }
+      if paletteOpen, !oldValue { paletteOpenings += 1 }
+    }
   }
-  var shortcutsOpen = false
+  var shortcutsOpen = false {
+    didSet { if shortcutsOpen, !oldValue { shortcutsOpenings += 1 } }
+  }
+  /// Each opening gets a new overlay view. SwiftUI would otherwise bring back one that is still fading out, with
+  /// its old state and without running its appear handler, which gives the overlay the keyboard.
+  private(set) var paletteOpenings = 0
+  private(set) var shortcutsOpenings = 0
   var pagesCovered: Bool { newTaskRequested || paletteOpen || shortcutsOpen }
   /// The current page's main scroll view carries them out.
   private(set) var halfPagePresses = HalfPagePresses()

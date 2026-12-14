@@ -16,6 +16,7 @@ struct CommandPaletteLayer: View {
           .padding(.top, Theme.Metric.paletteTopInset)
           .transition(
             reduceMotion ? .opacity : .opacity.combined(with: .scale(scale: Theme.Motion.paletteScale, anchor: .top)))
+          .id(model.paletteOpenings)
       }
     }
     .ignoresSafeArea()

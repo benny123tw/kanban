@@ -15,6 +15,7 @@ struct KeyboardShortcutsLayer: View {
           .padding(.bottom, Theme.Metric.shortcutsBottomInset)
           .transition(.opacity)
           .zIndex(1)
+          .id(model.shortcutsOpenings)
       }
     }
     .ignoresSafeArea()
