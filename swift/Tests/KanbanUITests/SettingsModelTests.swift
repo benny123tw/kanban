@@ -66,6 +66,30 @@ struct SettingsModelTests {
     #expect(reopened.appearance == .system)
   }
 
+  @Test func autoArchiveDefaultsToSevenDaysAndAppliesSavedSelections() throws {
+    let temporary = try TemporaryDefaults()
+    defer { temporary.remove() }
+    let defaults = temporary.defaults
+    let service = FakeSetupService()
+    var applied: [AutoArchive] = []
+    let settings = SettingsModel(
+      service: service, dataDirectory: "/fixture/data", defaults: defaults, applyAutoArchive: { applied.append($0) })
+    #expect(settings.autoArchive == .sevenDays)
+    #expect(settings.autoArchive.days == 7)
+    #expect(applied == [.sevenDays])
+
+    for setting in [AutoArchive.off, .oneDay, .thirtyDays] {
+      settings.autoArchive = setting
+      #expect(applied.last == setting)
+      let reopened = SettingsModel(service: service, dataDirectory: "/fixture/data", defaults: try temporary.reopened())
+      #expect(reopened.autoArchive == setting)
+    }
+    #expect(AutoArchive.off.days == nil)
+
+    defaults.set(3, forKey: SettingsModel.autoArchiveKey)
+    #expect(SettingsModel(service: service, dataDirectory: "/fixture/data", defaults: defaults).autoArchive == .sevenDays)
+  }
+
   @Test func appearanceMapsToAppKit() {
     #expect(AppAppearance.system.appearanceName == nil)
     #expect(AppAppearance.light.appearanceName == .aqua)

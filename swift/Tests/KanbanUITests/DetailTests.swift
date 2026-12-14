@@ -118,6 +118,19 @@ private func detail(
   #expect(projection.latestNoteSource == "Codex · 5m")
 }
 
+@Test func kanbanIsTheActorOfItsOwnArchive() {
+  let timeline = [
+    entry(.done, friday - 9 * 86_400_000, by: "user"),
+    entry(.archived, friday - 2 * 86_400_000, by: "auto"),
+    entry(.unarchived, friday - 86_400_000, by: "user"),
+    entry(.archived, friday - 3_600_000, by: "user"),
+  ]
+  let rows = DetailProjection(detail: detail(task("KAN-30", .done), timeline: timeline), timeZone: utc).activity
+
+  #expect(rows.map(\.who) == ["You", "You", "Kanban", "You"])
+  #expect(rows.map(\.action) == ["archived", "unarchived", "archived", "marked it done"])
+}
+
 @Test func activityIsNewestFirstWithWhoActionTextAndClockTime() {
   let timeline = [
     entry(.created, friday - 10 * 86_400_000, text: "Timeline", by: "user"),

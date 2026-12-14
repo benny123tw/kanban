@@ -49,30 +49,43 @@ public final class SettingsModel {
     }
   }
 
+  public var autoArchive: AutoArchive {
+    didSet {
+      defaults.set(autoArchive.rawValue, forKey: Self.autoArchiveKey)
+      applyAutoArchive(autoArchive)
+    }
+  }
+
   var history: PaneHistory {
     didSet { defaults.set(history.current.rawValue, forKey: Self.paneKey) }
   }
 
   static let appearanceKey = "appearance"
+  static let autoArchiveKey = "autoArchiveDays"
   static let paneKey = "settingsPane"
   private let service: any SetupService
   private let defaults: UserDefaults
   private let applyAppearance: @MainActor (AppAppearance) -> Void
+  private let applyAutoArchive: @MainActor (AutoArchive) -> Void
   private var generation = 0
   private var notificationReading = LatestReading<NotificationAuthorization>()
   private var eventLogReading = LatestReading<UInt64?>()
 
   public init(
     service: any SetupService, dataDirectory: String, defaults: UserDefaults = .standard,
-    applyAppearance: @escaping @MainActor (AppAppearance) -> Void = { _ in }
+    applyAppearance: @escaping @MainActor (AppAppearance) -> Void = { _ in },
+    applyAutoArchive: @escaping @MainActor (AutoArchive) -> Void = { _ in }
   ) {
     self.service = service
     self.dataDirectory = dataDirectory
     self.defaults = defaults
     self.applyAppearance = applyAppearance
+    self.applyAutoArchive = applyAutoArchive
     appearance = defaults.string(forKey: Self.appearanceKey).flatMap(AppAppearance.init(rawValue:)) ?? .system
+    autoArchive = (defaults.object(forKey: Self.autoArchiveKey) as? Int).flatMap(AutoArchive.init(rawValue:)) ?? .sevenDays
     history = PaneHistory(defaults.string(forKey: Self.paneKey).flatMap(SettingsPane.init(rawValue:)) ?? .general)
     applyAppearance(appearance)
+    applyAutoArchive(autoArchive)
   }
 
   public var report: HealthReport? {

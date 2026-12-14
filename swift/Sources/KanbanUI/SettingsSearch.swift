@@ -3,7 +3,7 @@ import KanbanBindings
 
 /// A Settings row that search finds and scrolls to.
 enum SettingsRowID: Hashable {
-  case updates, appearance, notifications, dataFolder, eventLog
+  case updates, appearance, notifications, autoArchive, dataFolder, eventLog
   case shortcut(KeyAction), resetShortcuts
   case healthCheck, replaceTools, agent(HookAgent), setUpAgents, tool(String), path, logs, toolsVersion
 }
@@ -38,6 +38,9 @@ enum SettingsSearch {
         id: .appearance, pane: .general, label: "Appearance", terms: ["Auto", "Light", "Dark", "Theme"]),
       SettingsSearchEntry(
         id: .notifications, pane: .general, label: "Notify when a session needs you", terms: ["Notifications"]),
+      SettingsSearchEntry(
+        id: .autoArchive, pane: .general, label: "Archive done tasks",
+        terms: ["Automatically", "Finished"]),
       SettingsSearchEntry(id: .dataFolder, pane: .general, label: "Data folder", terms: ["Show in Finder"]),
       SettingsSearchEntry(id: .eventLog, pane: .general, label: "Event log", terms: ["Logs", "Events", "Archives"]),
     ]

@@ -8,7 +8,7 @@ mod snapshot;
 
 use std::{collections::HashMap, ffi::OsString, path::Path, sync::Arc};
 
-use kanban_core::{now_ms, Kanban, RecapPolicy, TaskCommand};
+use kanban_core::{now_ms, Kanban, RecapPolicy, TaskCommand, DAY_MS};
 
 pub use detail::{
     Intent, IntentSource, LatestNote, NextStep, NextStepSource, Recap, RecapSource, ResumeContext,
@@ -157,6 +157,14 @@ impl Board {
         Ok(self
             .kanban
             .archive_all_done(now_ms(), Some(expected_count))?)
+    }
+
+    /// The app's automatic pass, written as Kanban rather than as the user. Returns how many
+    /// tasks it archived. Call off the UI thread.
+    pub fn auto_archive_done(&self, older_than_days: u32) -> Result<u64, BoardError> {
+        let now = now_ms();
+        let cutoff = now.saturating_sub(u64::from(older_than_days) * DAY_MS);
+        Ok(self.kanban.archive_done_before(cutoff, "auto", now)?)
     }
 
     /// Create and claim a task for a session that is still unassigned. Call off the UI thread.

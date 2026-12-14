@@ -330,3 +330,38 @@ fn edits_done_and_reopen_write_user_ops_and_show_on_the_task() {
         Err(BoardError::NotFound { .. })
     ));
 }
+
+#[test]
+fn auto_archive_done_archives_tasks_finished_more_than_the_given_days_ago_as_kanban() {
+    let tmp = tempfile::tempdir().unwrap();
+    let day = kanban_core::DAY_MS;
+    let now = kanban_core::now_ms();
+    fs::write(
+        tmp.path().join(paths::TASKS_FILE),
+        format!(
+            r#"{{"ts_ms":1,"op":"create","task":"KAN-1","text":"Finished 8 days ago"}}
+{{"ts_ms":{},"op":"done","task":"KAN-1"}}
+{{"ts_ms":1,"op":"create","task":"KAN-2","text":"Finished 6 days ago"}}
+{{"ts_ms":{},"op":"done","task":"KAN-2"}}
+"#,
+            now - 8 * day,
+            now - 6 * day
+        ),
+    )
+    .unwrap();
+    let board = Board::new(
+        Some(tmp.path().to_str().unwrap().into()),
+        Default::default(),
+    )
+    .unwrap();
+
+    assert_eq!(board.auto_archive_done(7).unwrap(), 1);
+
+    let (ops, _) = Kanban::open(tmp.path()).store().load_ops().unwrap();
+    let archived: Vec<_> = ops
+        .iter()
+        .filter(|op| op.op == kanban_core::TaskOpKind::Archive)
+        .map(|op| (op.task.as_deref(), op.by.as_deref(), op.session.as_deref()))
+        .collect();
+    assert_eq!(archived, [(Some("KAN-1"), Some("auto"), None)]);
+}
