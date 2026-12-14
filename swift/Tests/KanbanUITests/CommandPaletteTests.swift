@@ -30,11 +30,11 @@ private func detail(_ task: TaskView) -> TaskDetail {
 /// A pull model over a fixed snapshot. The directory only has to exist; nothing is written to it.
 @MainActor
 private func makeModel(
-  _ tasks: [TaskView], copied: CopiedText = CopiedText()
+  _ tasks: [TaskView], archived: [TaskView] = [], copied: CopiedText = CopiedText()
 ) async throws -> (BoardModel, URL) {
   let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
   try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-  let board = snapshot(tasks: tasks)
+  let board = snapshot(tasks: tasks, archived: archived)
   let model = BoardModel(
     dataDirectory: directory.path, launchError: nil, loadNow: false, readSnapshot: { _ in board },
     readDetail: { _, taskID in
@@ -127,12 +127,6 @@ func controlChordsMoveThePaletteSelection(key: String, movement: KeyAction) thro
   #expect(PaletteSearch.results(for: "ΧΡΉΣΤΗΣ", in: entries).map(\.taskID) == ["KAN-7"])
 }
 
-@Test func anEmptyQueryReturnsTheTableUnchanged() {
-  let entries = [commandEntry("New Task"), taskEntry("KAN-2", "Draft docs"), taskEntry("KAN-1", "Add login")]
-  #expect(PaletteSearch.results(for: "", in: entries) == entries)
-  #expect(PaletteSearch.results(for: "   ", in: entries) == entries)
-}
-
 @Test func eachSectionRanksItsOwnMatchesAndTasksComeFirst() {
   let entries = [
     commandEntry("Backlog cleanup"),
@@ -156,8 +150,10 @@ func controlChordsMoveThePaletteSelection(key: String, movement: KeyAction) thro
   #expect(PaletteResults(query: "", entries: entries).selection(nil)?.id == "task:KAN-1")
   #expect(PaletteResults(query: "new", entries: entries).selection(nil)?.id == "command:New Task")
   #expect(
-    PaletteResults(query: "", entries: entries).selection("task:KAN-9")?.id == "task:KAN-1",
-    "a row that a refresh removed hands the selection back to the first row")
+    PaletteResults(query: "", entries: entries).selection("task:KAN-9") == nil,
+    "a row that a refresh removed leaves no selection for Return to run")
+  #expect(PaletteResults(query: "", entries: entries).id(movingFrom: "task:KAN-9", by: 1) == "task:KAN-1")
+  #expect(PaletteResults(query: "", entries: entries).id(movingFrom: "task:KAN-9", by: -1) == "task:KAN-1")
   #expect(PaletteResults(query: "zzz", entries: entries).selection(nil) == nil)
   #expect(PaletteResults(query: "zzz", entries: entries).id(movingFrom: nil, by: 1) == nil)
 }
@@ -400,15 +396,109 @@ private final class ChangingLogs: @unchecked Sendable {
   #expect(actions(model).first?.id == "command:newTask", "a detail that was never read cannot act")
 }
 
-@MainActor
-@Test func everyDoneTaskIsListedNotOnlyTheColumnsTen() async throws {
-  let done = (1...12).map { task("D-\($0)", .done, updated: 0, done: UInt64($0)) }
-  let (model, directory) = try await makeModel(done)
-  defer { try? FileManager.default.removeItem(at: directory) }
-  #expect(model.projection?.cards(in: .done).count == 10)
+private let threeOpen = Array(mixedBoard.prefix(3))
 
-  let newestFirst = (1...12).reversed().map { "task:D-\($0)" }
-  #expect(model.paletteEntries.filter { $0.id.hasPrefix("task:") }.map(\.id) == newestFirst)
+/// In board order, Needs you, Blocked, Working, then Waiting for next: O-7, O-4, O-2, O-5, O-1, O-3,
+/// O-6. Each column lists its newest update first, so the order differs from the update order.
+private let sevenOpen = [
+  task("O-1", .idle, updated: 70), task("O-2", .working, updated: 60), task("O-3", .idle, updated: 50),
+  task("O-4", .blocked, updated: 40, blocked: "Needs a label"), task("O-5", .working, updated: 30),
+  task("O-6", .idle, updated: 20), task("O-7", .needsYou, updated: 10),
+]
+
+/// D-12 finished last and D-1 first, while their updates run the other way, so the order follows
+/// when each finished. D-1 has the only title with “hook” in it.
+private let twelveDone = (1...12).map { number in
+  var done = task("D-\(number)", .done, updated: UInt64(100 - number), done: UInt64(number))
+  if number == 1 { done.title = "Rotate the hook logs" }
+  return done
+}
+
+@MainActor
+@Test func anEmptyQueryListsFiveTasksOpenOnesFirstThenTheNewestDone() async throws {
+  let boards: [(String, [TaskView], [String])] = [
+    ("3 open", threeOpen + twelveDone, ["KAN-1", "KAN-3", "KAN-2", "D-12", "D-11"]),
+    ("7 open", sevenOpen + twelveDone, ["O-7", "O-4", "O-2", "O-5", "O-1"]),
+    ("0 open", twelveDone, ["D-12", "D-11", "D-10", "D-9", "D-8"]),
+  ]
+  for (name, tasks, listed) in boards {
+    let (model, directory) = try await makeModel(tasks)
+    defer { try? FileManager.default.removeItem(at: directory) }
+    for query in ["", "   ", "\n\t"] {
+      let section = PaletteResults(query: query, entries: model.paletteEntries).sections.first
+      #expect(section?.kind == .tasks)
+      #expect(section?.entries.compactMap(\.taskID) == listed, "\(name), query \(query.debugDescription)")
+    }
+  }
+}
+
+@MainActor
+@Test func aQueryFindsTasksPastTheFirstFiveAndRunsThem() async throws {
+  let (model, directory) = try await makeModel(sevenOpen + twelveDone)
+  defer { try? FileManager.default.removeItem(at: directory) }
+
+  let byID = PaletteResults(query: "d-1", entries: model.paletteEntries)
+  #expect(byID.rows.compactMap(\.taskID) == ["D-1", "D-12", "D-11", "D-10"])
+  let byTitleWord = PaletteResults(query: "hook", entries: model.paletteEntries)
+  #expect(byTitleWord.rows.compactMap(\.taskID) == ["D-1"])
+
+  for (query, taskID) in [("o-6", "O-6"), ("hook", "D-1")] {
+    let row = try #require(PaletteResults(query: query, entries: model.paletteEntries).selection(nil))
+    #expect(row.taskID == taskID)
+    model.paletteOpen = true
+    await model.perform(row.action)
+    #expect(!model.paletteOpen)
+    #expect(model.page == .task(taskID))
+    #expect(model.detail?.task.id == taskID)
+  }
+}
+
+@MainActor
+@Test func archivedDoneTasksAreNeitherListedNorFound() async throws {
+  let archived = twelveDone.map { done in
+    var archived = done
+    archived.archivedMs = 200
+    return archived
+  }
+  let (model, directory) = try await makeModel(threeOpen, archived: archived)
+  defer { try? FileManager.default.removeItem(at: directory) }
+
+  func taskRows(_ query: String) -> [String] {
+    PaletteResults(query: query, entries: model.paletteEntries).rows.compactMap(\.taskID)
+  }
+  #expect(taskRows("") == ["KAN-1", "KAN-3", "KAN-2"])
+  #expect(taskRows("d-1").isEmpty)
+  #expect(taskRows("hook").isEmpty)
+}
+
+/// The board still lists D-1 as done, past the first five rows, when its detail read finds it
+/// reopened with a session to resume.
+@MainActor
+@Test func theOpenTaskPastTheFirstFiveIsOnlyFoundButKeepsItsResumeCommand() async throws {
+  let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+  try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+  defer { try? FileManager.default.removeItem(at: directory) }
+  let board = snapshot(tasks: threeOpen + twelveDone)
+  let reopened = task("D-1", .idle, sessions: [session("r1", resume: "codex resume r1")])
+  let model = BoardModel(
+    dataDirectory: directory.path, launchError: nil, loadNow: false, readSnapshot: { _ in board },
+    readDetail: { _, taskID in
+      guard let task = taskID == "D-1" ? reopened : board.tasks.first(where: { $0.id == taskID }) else {
+        throw BoardError.NotFound(message: "task \(taskID)")
+      }
+      return detail(task)
+    })
+  await model.refresh()
+  await model.open("D-1")
+  let copy = PaletteAction.copyResumeCommand("codex resume r1")
+
+  let empty = PaletteResults(query: "", entries: model.paletteEntries)
+  #expect(!empty.rows.contains { $0.taskID == "D-1" })
+  #expect(empty.rows.contains { $0.action == copy })
+
+  let found = try #require(PaletteResults(query: "d-1", entries: model.paletteEntries).selection(nil))
+  #expect(found.taskID == "D-1")
+  #expect(found.alternateAction == copy)
 }
 
 @MainActor

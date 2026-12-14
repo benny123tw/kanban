@@ -42,10 +42,24 @@ import Testing
     var size: CGSize = .zero
   }
 
+  /// The board each pull-mode refresh reads, which a test can replace to stand in for a live update.
+  final class Snapshots: @unchecked Sendable {
+    private let lock = NSLock()
+    private var current: BoardSnapshot
+
+    init(_ snapshot: BoardSnapshot) { current = snapshot }
+
+    var snapshot: BoardSnapshot {
+      get { lock.withLock { current } }
+      set { lock.withLock { current = newValue } }
+    }
+  }
+
   @MainActor private struct Hosted {
     let window: SwitchingWindow
     let host: NSView
     let model: BoardModel
+    let board: Snapshots
     let overlayFade: TimeInterval
     let copied: CopiedText
     let keymap: TemporaryKeymap
@@ -132,10 +146,10 @@ import Testing
     _ = NSApplication.shared
     let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
     try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-    let board = snapshot(tasks: tasks)
+    let board = Snapshots(snapshot(tasks: tasks))
     let copied = CopiedText()
     let model = BoardModel(
-      dataDirectory: directory.path, launchError: nil, loadNow: false, readSnapshot: { _ in board },
+      dataDirectory: directory.path, launchError: nil, loadNow: false, readSnapshot: { _ in board.snapshot },
       readDetail: { _, taskID in throw BoardError.NotFound(message: taskID) }, copyText: copied.copy)
     await model.refresh()
     let keymap = try TemporaryKeymap()
@@ -165,8 +179,8 @@ import Testing
     host.sizingOptions = []
     window.contentView = host
     let hosted = Hosted(
-      window: window, host: host, model: model, overlayFade: overlayFade, copied: copied, keymap: keymap,
-      directory: directory)
+      window: window, host: host, model: model, board: board, overlayFade: overlayFade, copied: copied,
+      keymap: keymap, directory: directory)
     await hosted.settle()
     if model.paletteOpen { try await hosted.waitForTheSearchField() }
     return hosted
@@ -198,7 +212,7 @@ import Testing
       x: snapped(listFrame.minX), y: snapped(bottom), width: snapped(listFrame.width), height: snapped(top - bottom))
   }
 
-  /// Thirty tasks fill the list past its height limit, so the palette is as tall as it gets.
+  /// Five task rows and the actions run the list past its height limit, so the palette is as tall as it gets.
   @Test func thePaletteIsCenteredBelowTheTopAndFitsTheSmallestWindow() async throws {
     let hosted = try await host((1...30).map { task("KAN-\($0)", .idle, updated: UInt64($0)) })
     defer { hosted.close() }
@@ -212,11 +226,15 @@ import Testing
     #expect(palette.minY >= 0, "the palette runs \(-palette.minY) pt past the bottom of the window")
   }
 
-  /// Eleven tasks fill the list, so Down from the last task has to scroll to reach the actions.
+  /// An empty query lists only five tasks, so “t” lists all eleven and some actions. The tasks fill the list, so
+  /// Down from the last task has to scroll to reach the actions.
   @Test func theSelectedRowAndItsSectionsHeaderStayInView() async throws {
     let hosted = try await host((1...11).map { task("KAN-\($0)", .idle, updated: UInt64($0)) })
     defer { hosted.close() }
-    let results = PaletteResults(query: "", entries: hosted.model.paletteEntries)
+    try await hosted.press("t", keyCode: 17)
+    let results = PaletteResults(query: "t", entries: hosted.model.paletteEntries)
+    #expect(results.sections.map(\.kind) == [.tasks, .actions])
+    #expect(results.sections.first?.entries.count == 11)
     let list = try #require(Self.first(NSScrollView.self, in: hosted.host))
     let down = String(UnicodeScalar(NSDownArrowFunctionKey)!)
     let up = String(UnicodeScalar(NSUpArrowFunctionKey)!)
@@ -350,6 +368,54 @@ import Testing
       #expect(copied == nil)
       #expect(hosted.model.paletteOpen)
     }
+  }
+
+  enum LiveChange: Sendable {
+    case pushedPastTheCap, archived
+  }
+
+  /// Down four times selects KAN-5, the last of the five task rows. A live update then takes that row
+  /// out of the list: a new task that needs you pushes it to sixth place, or another client archives it.
+  @Test(arguments: [LiveChange.pushedPastTheCap, .archived])
+  func returnAndCommandReturnRunNothingOnceTheSelectedRowLeavesTheList(change: LiveChange) async throws {
+    let open = (1...5).map { number in
+      task(
+        "KAN-\(number)", .idle, updated: UInt64(10 - number),
+        sessions: [session("s\(number)", resume: "codex resume s\(number)")])
+    }
+    let hosted = try await host(open)
+    defer { hosted.close() }
+    let down = String(UnicodeScalar(NSDownArrowFunctionKey)!)
+    for _ in 0..<4 { try await hosted.press(down, keyCode: 125, [.function, .numericPad]) }
+
+    let firstRow: String
+    switch change {
+    case .pushedPastTheCap:
+      let needsYou = task(
+        "KAN-6", .needsYou, updated: 1, sessions: [session("s6", state: .needsInput, resume: "claude --resume s6")])
+      hosted.board.snapshot = snapshot(tasks: [needsYou] + open)
+      firstRow = "KAN-6"
+    case .archived:
+      var archived = open[4]
+      archived.archivedMs = 20
+      hosted.board.snapshot = snapshot(tasks: Array(open.prefix(4)), archived: [archived])
+      firstRow = "KAN-1"
+    }
+    await hosted.model.refresh()
+    await hosted.settle()
+    #expect(!PaletteResults(query: "", entries: hosted.model.paletteEntries).rows.contains { $0.taskID == "KAN-5" })
+
+    try await hosted.press("\r", keyCode: 36, .command)
+    try await hosted.press("\r", keyCode: 36)
+    await hosted.settle()
+    #expect(hosted.copied.latest == nil)
+    #expect(hosted.model.paletteOpen)
+    #expect(hosted.model.page == .board)
+
+    try await hosted.press(down, keyCode: 125, [.function, .numericPad])
+    try await hosted.press("\r", keyCode: 36)
+    for _ in 0..<100 where hosted.model.paletteOpen { try await Task.sleep(for: .milliseconds(10)) }
+    #expect(hosted.model.page == .task(firstRow), "a move from no selection selects the first row")
   }
 
   /// Typing reaches the search field only while it holds the keyboard, and `?` closes the sheet only while the

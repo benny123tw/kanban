@@ -33,6 +33,7 @@ public struct PaletteEntry: Identifiable, Hashable, Sendable {
   public let title: String
   public let kind: Kind
   public let action: PaletteAction
+  public var searchOnly = false
 
   public var section: PaletteSection {
     switch kind {
@@ -59,11 +60,10 @@ public struct PaletteEntry: Identifiable, Hashable, Sendable {
     }
   }
 
-  static func task(_ card: TaskCard, resumeCommand: String?) -> Self {
+  static func task(_ id: String, title: String, status: StatusKind, resumeCommand: String?) -> Self {
     Self(
-      id: "task:\(card.id)", title: card.title,
-      kind: .task(id: card.id, status: card.column.status, resumeCommand: resumeCommand),
-      action: .openTask(card.id))
+      id: "task:\(id)", title: title, kind: .task(id: id, status: status, resumeCommand: resumeCommand),
+      action: .openTask(id))
   }
 
   static func command(_ id: String, _ title: String, keyAction: KeyAction? = nil, _ action: PaletteAction) -> Self {
@@ -95,14 +95,17 @@ struct PaletteResults: Equatable {
 
   var rows: [PaletteEntry] { sections.flatMap(\.entries) }
 
+  /// The first row stands in only until the user selects one. A selected row that a live update
+  /// takes out of the list leaves no selection, so Return and ⌘Return never run a row the user did
+  /// not select.
   func selection(_ id: String?) -> PaletteEntry? {
-    let rows = rows
-    return rows.first { $0.id == id } ?? rows.first
+    guard let id else { return rows.first }
+    return rows.first { $0.id == id }
   }
 
   func id(movingFrom id: String?, by step: Int) -> String? {
     let rows = rows
-    guard let selected = selection(id), let index = rows.firstIndex(of: selected) else { return nil }
+    guard let selected = selection(id), let index = rows.firstIndex(of: selected) else { return rows.first?.id }
     return rows[min(max(index + step, 0), rows.count - 1)].id
   }
 }
@@ -115,7 +118,7 @@ enum PaletteSearch {
 
   static func results(for query: String, in entries: [PaletteEntry]) -> [PaletteEntry] {
     let query = folded(query.trimmingCharacters(in: .whitespacesAndNewlines))
-    guard !query.isEmpty else { return entries }
+    guard !query.isEmpty else { return entries.filter { !$0.searchOnly } }
     let matched = entries.compactMap { entry in match(entry, query).map { (entry, $0) } }
     return Match.allCases.flatMap { tier in matched.filter { $0.1 == tier }.map(\.0) }
   }
@@ -155,12 +158,24 @@ extension Character {
 }
 
 extension BoardModel {
+  static let paletteTaskLimit = 5
+
   public var paletteEntries: [PaletteEntry] {
-    let cards = projection.map { $0.assignableTasks + $0.doneCards } ?? []
     let underPalette = taskUnderPalette
-    var entries = cards.map { card in
-      let resumeCommand = card.id == underPalette?.id ? underPalette?.resumeCommand : card.resumeCommand
-      return PaletteEntry.task(card, resumeCommand: resumeCommand)
+    func resumeCommand(_ taskID: String, _ own: String?) -> String? {
+      taskID == underPalette?.id ? underPalette?.resumeCommand : own
+    }
+    var entries = (projection?.assignableTasks ?? []).map { card in
+      PaletteEntry.task(
+        card.id, title: card.title, status: card.column.status,
+        resumeCommand: resumeCommand(card.id, card.resumeCommand))
+    }
+    entries += (projection?.doneTasks ?? []).map { task in
+      PaletteEntry.task(
+        task.id, title: task.title, status: .done, resumeCommand: resumeCommand(task.id, task.resumeCommand))
+    }
+    for index in entries.indices.dropFirst(Self.paletteTaskLimit) {
+      entries[index].searchOnly = true
     }
     if draft == nil, canActOnDetail, let task = detail?.task {
       if task.status == .done {
