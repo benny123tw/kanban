@@ -47,7 +47,7 @@ struct GeneralSettingsView: View {
         .id(SettingsRowID.dataFolder)
         LabeledContent {
           if let bytes = settings.eventLogBytes {
-            Text(ByteCountFormatter.string(fromByteCount: Int64(clamping: bytes), countStyle: .file))
+            Text(Self.eventLogSize(bytes))
           }
         } label: {
           Text("Event log")
@@ -68,6 +68,11 @@ struct GeneralSettingsView: View {
     case .notDetermined: "Not asked yet"
     case nil: "Checking…"
     }
+  }
+
+  /// ByteCountFormatter writes zero as “Zero KB”.
+  static func eventLogSize(_ bytes: UInt64) -> String {
+    bytes == 0 ? "None" : ByteCountFormatter.string(fromByteCount: Int64(clamping: bytes), countStyle: .file)
   }
 }
 

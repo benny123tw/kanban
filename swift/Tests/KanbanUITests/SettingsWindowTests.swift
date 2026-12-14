@@ -98,6 +98,12 @@ func archiveName(_ sequence: Int) -> String {
     #expect(await EventLog.bytes(in: directory.url.appendingPathComponent("missing").path) == nil)
   }
 
+  @Test func anEmptyLogReadsNone() {
+    #expect(GeneralSettingsView.eventLogSize(0) == "None")
+    #expect(
+      GeneralSettingsView.eventLogSize(2_000_000) == ByteCountFormatter.string(fromByteCount: 2_000_000, countStyle: .file))
+  }
+
   @Test func onlyAnAbsoluteFolderIsMeasured() async throws {
     let directory = try TemporaryDirectory()
     defer { directory.remove() }
