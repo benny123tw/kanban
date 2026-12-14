@@ -221,8 +221,7 @@ struct SetupCopyButton: View {
 
   var body: some View {
     Button {
-      NSPasteboard.general.clearContents()
-      NSPasteboard.general.setString(text, forType: .string)
+      NSPasteboard.general.replaceContents(with: text)
       copied = true
       reset?.cancel()
       reset = Task {
