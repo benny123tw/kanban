@@ -107,7 +107,7 @@ public struct TaskCard: Identifiable, Hashable, Sendable {
       ?? task.bindings.max { $0.boundMs < $1.boundMs }?.branch
     updatedMs = task.updatedMs
     note = Self.note(task)
-    resumeCommand = task.rollup == .done ? nil : task.sessions.newestFirst.lazy.compactMap(\.resumeCommand).first
+    resumeCommand = task.resumeCommand
     finishedMs = task.rollup == .done ? task.doneMs ?? task.updatedMs : nil
   }
 
@@ -371,8 +371,7 @@ public struct BoardProjection: Sendable {
       status: .needsYou,
       text: session?.blockedReason ?? "Waiting for your input",
       agent: session.map { AgentBadge(agent: $0.agent) },
-      // Only the waiting session: another session's command would resume the wrong conversation.
-      resumeCommand: session?.resumeCommand,
+      resumeCommand: task.resumeCommand,
       updatedMs: task.updatedMs
     )
   }
@@ -384,13 +383,9 @@ public struct BoardProjection: Sendable {
       status: .blocked,
       text: task.blockedReason ?? "Blocked",
       agent: task.sessions.newestFirst.first.map { AgentBadge(agent: $0.agent) },
-      resumeCommand: newestResumeCommand(task),
+      resumeCommand: task.resumeCommand,
       updatedMs: task.updatedMs
     )
-  }
-
-  private static func newestResumeCommand(_ task: TaskView) -> String? {
-    task.sessions.newestFirst.lazy.compactMap(\.resumeCommand).first
   }
 
   private static func halfDoneItem(_ task: TaskView) -> HalfDoneItem? {
@@ -426,6 +421,18 @@ extension SessionState {
     case .idle: "idle"
     case .completed: "completed"
     case .stale: "stale"
+    }
+  }
+}
+
+extension TaskView {
+  /// None for a done task. A task that needs you takes only the waiting session's command, because
+  /// another session's would resume the wrong conversation.
+  var resumeCommand: String? {
+    switch rollup {
+    case .done: nil
+    case .needsYou: sessions.newestFirst.first { $0.state == .needsInput }?.resumeCommand
+    default: sessions.newestFirst.lazy.compactMap(\.resumeCommand).first
     }
   }
 }

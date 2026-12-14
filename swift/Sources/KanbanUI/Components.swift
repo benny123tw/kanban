@@ -346,6 +346,13 @@ struct AgentAvatars: View {
   }
 }
 
+extension NSPasteboard {
+  func replaceContents(with text: String) {
+    clearContents()
+    setString(text, forType: .string)
+  }
+}
+
 /// Copies the exact resume command; the label swaps to “Copied” without changing width.
 struct CopyResumeButton: View {
   let command: String
@@ -357,8 +364,7 @@ struct CopyResumeButton: View {
 
   var body: some View {
     Button {
-      NSPasteboard.general.clearContents()
-      NSPasteboard.general.setString(command, forType: .string)
+      NSPasteboard.general.replaceContents(with: command)
       copied = true
       reset?.cancel()
       reset = Task {

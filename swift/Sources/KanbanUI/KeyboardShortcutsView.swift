@@ -1,5 +1,28 @@
 import SwiftUI
 
+struct KeyboardShortcutsLayer: View {
+  let model: BoardModel
+
+  var body: some View {
+    ZStack(alignment: .top) {
+      if model.shortcutsOpen {
+        Color.clear
+          .contentShape(Rectangle())
+          .onTapGesture { model.shortcutsOpen = false }
+          .accessibilityHidden(true)
+        KeyboardShortcutsView { model.shortcutsOpen = false }
+          .padding(.top, Theme.Metric.shortcutsTopInset)
+          .padding(.bottom, Theme.Metric.shortcutsBottomInset)
+          .transition(.opacity)
+          .zIndex(1)
+      }
+    }
+    .ignoresSafeArea()
+    .allowsHitTesting(model.shortcutsOpen)
+    .animation(Theme.Motion.hover, value: model.shortcutsOpen)
+  }
+}
+
 struct KeyboardShortcutsView: View {
   typealias Row = (title: String, keys: [String])
 
@@ -14,33 +37,10 @@ struct KeyboardShortcutsView: View {
         .font(Theme.Font.paletteQuery.weight(.semibold))
         .accessibilityAddTraits(.isHeader)
       Hairline()
-      Grid(alignment: .topLeading, horizontalSpacing: 24, verticalSpacing: 16) {
-        GridRow {
-          group("Board") {
-            shortcuts(Self.pageRows(in: .board, keymap: keymap))
-          }
-          group("Task detail") {
-            shortcuts(Self.pageRows(in: .detail, keymap: keymap))
-          }
-        }
-        GridRow {
-          group("Command palette") {
-            shortcuts(Self.pageRows(in: .palette, keymap: keymap))
-          }
-          group("Anywhere in the window") {
-            shortcuts("Toggle command palette", [.commandPalette])
-            shortcuts("New task", [.newTask])
-            shortcuts("Refresh", [.refresh])
-            shortcuts("Go to section", BoardSection.allCases.map(\.keyAction))
-            shortcuts("Back / forward", [.back, .forward])
-          }
-        }
-        let global = Self.globalRows(keymap: keymap)
-        if !global.isEmpty {
-          GridRow {
-            group("Anywhere on your Mac") { shortcuts(global) }
-          }
-        }
+      // A scroll view takes all the height it is offered, so it stands in only when the groups don't fit.
+      ViewThatFits(in: .vertical) {
+        groups
+        ScrollView(.vertical) { groups }
       }
     }
     .padding(20)
@@ -60,6 +60,37 @@ struct KeyboardShortcutsView: View {
       return press.hasShortcutModifiers ? .ignored : .handled
     }
     .accessibilityAction(.escape, close)
+  }
+
+  private var groups: some View {
+    Grid(alignment: .topLeading, horizontalSpacing: 24, verticalSpacing: 16) {
+      GridRow {
+        group("Board") {
+          shortcuts(Self.pageRows(in: .board, keymap: keymap))
+        }
+        group("Task detail") {
+          shortcuts(Self.pageRows(in: .detail, keymap: keymap))
+        }
+      }
+      GridRow {
+        group("Command palette") {
+          shortcuts(Self.pageRows(in: .palette, keymap: keymap))
+        }
+        group("Anywhere in the window") {
+          shortcuts("Toggle command palette", [.commandPalette])
+          shortcuts("New task", [.newTask])
+          shortcuts("Refresh", [.refresh])
+          shortcuts("Go to section", BoardSection.allCases.map(\.keyAction))
+          shortcuts("Back / forward", [.back, .forward])
+        }
+      }
+      let global = Self.globalRows(keymap: keymap)
+      if !global.isEmpty {
+        GridRow {
+          group("Anywhere on your Mac") { shortcuts(global) }
+        }
+      }
+    }
   }
 
   private func group<Rows: View>(_ title: String, @ViewBuilder rows: () -> Rows) -> some View {
@@ -103,6 +134,7 @@ struct KeyboardShortcutsView: View {
       return group("Move selection", [.paletteDown, .paletteUp], before: ["↓", "↑"]) + [
         ("Next / previous", ["⌃N", "⌃P", "Tab", "⇧Tab"]),
         ("Run selected entry", ["↩"]),
+        ("Copy resume command", ["⌘↩"]),
         ("Close command palette", ["esc"]),
       ]
     case .global, .app:

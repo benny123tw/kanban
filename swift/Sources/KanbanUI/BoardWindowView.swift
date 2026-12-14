@@ -94,8 +94,8 @@ public struct BoardWindowView: View {
     .onKeyPress(action: handlePageKey)
     .accessibilityHidden(model.shortcutsOpen)
     // Outside the root's key handlers, so each overlay owns its Escape press.
-    .overlay { paletteLayer }
-    .overlay { shortcutsLayer }
+    .overlay { CommandPaletteLayer(model: model) }
+    .overlay { KeyboardShortcutsLayer(model: model) }
     .sheet(isPresented: $model.newTaskRequested) {
       NewTaskSheet(model: model)
     }
@@ -165,41 +165,6 @@ public struct BoardWindowView: View {
   private func reclaimKeys() {
     guard !unassignedTitleOpen, !model.pagesCovered else { return }
     keysFocused = model.draft == nil
-  }
-
-  private var paletteLayer: some View {
-    ZStack(alignment: .top) {
-      if model.paletteOpen {
-        Color.clear
-          .contentShape(Rectangle())
-          .onTapGesture { model.paletteOpen = false }
-          .accessibilityHidden(true)
-        CommandPaletteView(model: model)
-          .padding(.top, Theme.Metric.paletteTopInset)
-          .transition(
-            reduceMotion ? .opacity : .opacity.combined(with: .scale(scale: Theme.Motion.paletteScale, anchor: .top)))
-      }
-    }
-    .ignoresSafeArea()
-    .animation(Theme.Motion.hover, value: model.paletteOpen)
-  }
-
-  private var shortcutsLayer: some View {
-    ZStack(alignment: .top) {
-      if model.shortcutsOpen {
-        Color.clear
-          .contentShape(Rectangle())
-          .onTapGesture { model.shortcutsOpen = false }
-          .accessibilityHidden(true)
-        KeyboardShortcutsView { model.shortcutsOpen = false }
-          .padding(.top, Theme.Metric.paletteTopInset)
-          .transition(.opacity)
-          .zIndex(1)
-      }
-    }
-    .ignoresSafeArea()
-    .allowsHitTesting(model.shortcutsOpen)
-    .animation(Theme.Motion.hover, value: model.shortcutsOpen)
   }
 
   @ViewBuilder private var content: some View {

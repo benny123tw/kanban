@@ -1,42 +1,109 @@
 import Foundation
+import KanbanBindings
 
 public enum PaletteAction: Hashable, Sendable {
   case openTask(String)
+  case copyResumeCommand(String)
   case showSection(BoardSection)
   case newTask, refresh, keyboardShortcuts, goBack, goForward
   case markDone(String), reopen(String)
   case archive(String), unarchive(String)
 }
 
+/// In the order the palette lists them.
+public enum PaletteSection: CaseIterable, Hashable, Sendable {
+  case tasks, actions
+
+  public var title: String {
+    switch self {
+    case .tasks: "Tasks"
+    case .actions: "Actions"
+    }
+  }
+}
+
 public struct PaletteEntry: Identifiable, Hashable, Sendable {
+  public enum Kind: Hashable, Sendable {
+    case task(id: String, status: StatusKind, resumeCommand: String?)
+    case action(shortcut: KeyAction?)
+  }
+
   /// Stable across board updates, so the selection survives a live refresh.
   public let id: String
   public let title: String
-  /// The task ID; nil for commands.
-  public let detail: String?
-  public let status: StatusKind?
-  public let keyAction: KeyAction?
+  public let kind: Kind
   public let action: PaletteAction
+
+  public var section: PaletteSection {
+    switch kind {
+    case .task: .tasks
+    case .action: .actions
+    }
+  }
+
+  public var taskID: String? {
+    if case .task(let id, _, _) = kind { id } else { nil }
+  }
+
+  /// What ⌘Return runs on this row.
+  public var alternateAction: PaletteAction? {
+    guard case .task(_, _, let command?) = kind else { return nil }
+    return .copyResumeCommand(command)
+  }
 
   /// The status glyph is hidden from VoiceOver, so the label names the status.
   public var accessibilityLabel: String {
-    [title, detail, status?.name].compactMap(\.self).joined(separator: ", ")
+    switch kind {
+    case .task(let id, let status, _): [title, id, status.name].joined(separator: ", ")
+    case .action: title
+    }
   }
 
-  static func task(_ card: TaskCard) -> Self {
+  static func task(_ card: TaskCard, resumeCommand: String?) -> Self {
     Self(
-      id: "task:\(card.id)", title: card.title, detail: card.id, status: card.column.status, keyAction: nil,
+      id: "task:\(card.id)", title: card.title,
+      kind: .task(id: card.id, status: card.column.status, resumeCommand: resumeCommand),
       action: .openTask(card.id))
   }
 
   static func command(_ id: String, _ title: String, keyAction: KeyAction? = nil, _ action: PaletteAction) -> Self {
-    Self(id: "command:\(id)", title: title, detail: nil, status: nil, keyAction: keyAction, action: action)
+    Self(id: "command:\(id)", title: title, kind: .action(shortcut: keyAction), action: action)
   }
 
   static func section(_ section: BoardSection) -> Self {
     Self(
-      id: "section:\(section)", title: "Go to \(section.title)", detail: nil, status: nil,
-      keyAction: section.keyAction, action: .showSection(section))
+      id: "section:\(section)", title: "Go to \(section.title)", kind: .action(shortcut: section.keyAction),
+      action: .showSection(section))
+  }
+}
+
+/// Section headers are not rows, so the selection never lands on one.
+struct PaletteResults: Equatable {
+  struct Section: Equatable {
+    let kind: PaletteSection
+    let entries: [PaletteEntry]
+  }
+
+  let sections: [Section]
+
+  init(query: String, entries: [PaletteEntry]) {
+    sections = PaletteSection.allCases.compactMap { kind in
+      let matches = PaletteSearch.results(for: query, in: entries.filter { $0.section == kind })
+      return matches.isEmpty ? nil : Section(kind: kind, entries: matches)
+    }
+  }
+
+  var rows: [PaletteEntry] { sections.flatMap(\.entries) }
+
+  func selection(_ id: String?) -> PaletteEntry? {
+    let rows = rows
+    return rows.first { $0.id == id } ?? rows.first
+  }
+
+  func id(movingFrom id: String?, by step: Int) -> String? {
+    let rows = rows
+    guard let selected = selection(id), let index = rows.firstIndex(of: selected) else { return nil }
+    return rows[min(max(index + step, 0), rows.count - 1)].id
   }
 }
 
@@ -54,14 +121,14 @@ enum PaletteSearch {
   }
 
   private static func match(_ entry: PaletteEntry, _ query: String) -> Match? {
-    let detail = entry.detail.map(folded)
-    if let detail, detail == query || detail.split(separator: "-").last == Substring(query) { return .id }
+    let taskID = entry.taskID.map(folded)
+    if let taskID, taskID == query || taskID.split(separator: "-").last == Substring(query) { return .id }
     let title = folded(entry.title)
     let starts = title.ranges(of: query).map(\.lowerBound)
     if starts.first == title.startIndex { return .prefix }
     if starts.contains(where: { !title[title.index(before: $0)].isLetterOrNumber }) { return .wordStart }
-    if !starts.isEmpty || detail?.contains(query) == true { return .substring }
-    if isSubsequence(query, of: title) || detail.map({ isSubsequence(query, of: $0) }) == true {
+    if !starts.isEmpty || taskID?.contains(query) == true { return .substring }
+    if isSubsequence(query, of: title) || taskID.map({ isSubsequence(query, of: $0) }) == true {
       return .subsequence
     }
     return nil
@@ -89,7 +156,12 @@ extension Character {
 
 extension BoardModel {
   public var paletteEntries: [PaletteEntry] {
-    var entries: [PaletteEntry] = []
+    let cards = projection.map { $0.assignableTasks + $0.doneCards } ?? []
+    let underPalette = taskUnderPalette
+    var entries = cards.map { card in
+      let resumeCommand = card.id == underPalette?.id ? underPalette?.resumeCommand : card.resumeCommand
+      return PaletteEntry.task(card, resumeCommand: resumeCommand)
+    }
     if draft == nil, canActOnDetail, let task = detail?.task {
       if task.status == .done {
         entries.append(.command("reopen", "Reopen", .reopen(task.id)))
@@ -101,22 +173,32 @@ extension BoardModel {
         entries.append(.command("markDone", "Mark done", .markDone(task.id)))
       }
     }
+    if let command = underPalette?.resumeCommand {
+      entries.append(.command("copyResumeCommand", "Copy resume command", .copyResumeCommand(command)))
+    }
     entries.append(.command("newTask", "New Task", keyAction: .newTask, .newTask))
     entries.append(.command("refresh", "Refresh", keyAction: .refresh, .refresh))
     entries.append(.command("keyboardShortcuts", "Keyboard Shortcuts", .keyboardShortcuts))
     if canGoBack { entries.append(.command("goBack", "Back", keyAction: .back, .goBack)) }
     if canGoForward { entries.append(.command("goForward", "Forward", keyAction: .forward, .goForward)) }
     entries += BoardSection.allCases.filter { $0 != section }.map(PaletteEntry.section)
-    if let projection {
-      entries += (projection.assignableTasks + projection.doneCards).map(PaletteEntry.task)
-    }
     return entries
+  }
+
+  /// In pull mode the open task's detail can be newer than the board, so it wins once read.
+  private var taskUnderPalette: TaskView? {
+    switch page {
+    case .task(let taskID): detailReadThisVisit?.task ?? projection?.task(taskID)
+    case .board: selectedTaskID.flatMap { projection?.task($0) }
+    case .needsYou, .working, .waiting, .done: nil
+    }
   }
 
   public func perform(_ action: PaletteAction) async {
     paletteOpen = false
     switch action {
     case .openTask(let taskID): await open(taskID)
+    case .copyResumeCommand(let command): copyText(command)
     case .showSection(let section): self.section = section
     case .newTask: newTaskRequested = true
     case .refresh: await refresh()

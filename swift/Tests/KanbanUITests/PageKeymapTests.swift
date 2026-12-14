@@ -256,7 +256,7 @@ import Testing
     ])
     #expect(sheet(.palette) == [
       "Move selection down ⌃J", "Move selection ↓ ↑", "Next / previous ⌃N ⌃P Tab ⇧Tab",
-      "Run selected entry ↩", "Close command palette esc",
+      "Run selected entry ↩", "Copy resume command ⌘↩", "Close command palette esc",
     ])
   }
 

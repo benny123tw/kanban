@@ -295,3 +295,24 @@ import Testing
     intent: Intent(text: "Fix login\u{200B}", source: .firstPrompt, sessionKey: nil, tsMs: 0))
   #expect(BoardProjection(snapshot: snapshot(tasks: [titled])).cards(in: .waiting).first?.note == nil)
 }
+
+@Test func aTaskThatNeedsYouResumesOnlyItsWaitingSession() {
+  let projection = BoardProjection(
+    snapshot: snapshot(tasks: [
+      task(
+        "KAN-1", .needsYou, updated: 2,
+        sessions: [
+          session("wait", state: .needsInput, last: 1, resume: "claude --resume wait"),
+          session("busy", state: .working, last: 2, resume: "codex resume busy"),
+        ]),
+      task(
+        "KAN-2", .needsYou, updated: 1,
+        sessions: [
+          session("wait", state: .needsInput, last: 1),
+          session("busy", state: .working, last: 2, resume: "codex resume busy"),
+        ]),
+    ]))
+
+  #expect(projection.cards(in: .needsYou).map(\.resumeCommand) == ["claude --resume wait", nil])
+  #expect(projection.attention.map(\.resumeCommand) == ["claude --resume wait", nil])
+}

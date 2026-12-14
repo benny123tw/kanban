@@ -9,6 +9,8 @@ public enum Theme {
   public static let cardHover = Color(light: 0xF8F8FA, dark: 0x18191D)
   public static let rowHover = Color.neutralOverlay(0.05)
   public static let rowSelected = Color.neutralOverlay(0.07)
+  public static let paletteRowSelected = Color.neutralOverlay(0.10)
+  public static let paletteScrim = Color(light: 0x000000, dark: 0x050506, lightOpacity: 0.20, darkOpacity: 0.38)
   public static let popoverRowHover = Color.neutralOverlay(0.08)
   public static let groupBand = Color.neutralOverlay(0.025)
   public static let hairline = Color.neutralOverlay(0.06)
@@ -127,13 +129,23 @@ public enum Theme {
     static let settingsMinimum = CGSize(width: 620, height: 420)
     static let settingsSidebarWidth: CGFloat = 215
     static let shortcutFieldWidth: CGFloat = 96
-    public static let paletteWidth: CGFloat = 560
-    public static let paletteTopInset: CGFloat = 80
-    public static let paletteRadius: CGFloat = 12
-    /// Rows keep `rowRadius`, which is `paletteRadius` minus this padding.
+    public static let paletteWidth: CGFloat = 640
+    public static let paletteTopInset: CGFloat = 104
+    public static let paletteRadius: CGFloat = 16
     public static let palettePadding: CGFloat = 6
-    public static let paletteFieldHeight: CGFloat = 44
-    public static let paletteRowHeight: CGFloat = 32
+    public static let paletteRowRadius = paletteRadius - palettePadding
+    public static let paletteFieldHeight: CGFloat = 54
+    public static let paletteHeaderHeight: CGFloat = 26
+    public static let paletteSectionGap: CGFloat = 2
+    public static let paletteTaskRowHeight: CGFloat = 38
+    public static let paletteActionRowHeight: CGFloat = 36
+    public static let paletteIDWidth: CGFloat = 48
+    public static let paletteFooterHeight: CGFloat = 38
+    public static let paletteListMaxHeight =
+      2 * palettePadding + 2 * paletteHeaderHeight + paletteSectionGap + 8.5 * paletteTaskRowHeight
+    /// Higher than `paletteTopInset`, so the sheet with both global hotkeys fits the minimum window height.
+    static let shortcutsTopInset: CGFloat = 80
+    static let shortcutsBottomInset: CGFloat = 12
   }
 
   public enum Font {
@@ -156,6 +168,8 @@ public enum Theme {
     public static let setupRow = SwiftUI.Font.system(size: 13.5)
     public static let setupBody = SwiftUI.Font.system(size: 13)
     public static let paletteQuery = SwiftUI.Font.system(size: 15)
+    public static let paletteRow = SwiftUI.Font.system(size: 13.5)
+    public static let paletteHeader = SwiftUI.Font.system(size: 11.5, weight: .medium)
   }
 
   public enum Motion {
