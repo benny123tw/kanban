@@ -79,7 +79,7 @@ private struct UpdateRow: View {
       AppIcon(size: 40)
       VStack(alignment: .leading, spacing: 2) {
         Text(title).font(.headline)
-        if let checked = status?.lastChecked {
+        if let checked = status?.lastCheck?.date {
           TimelineView(.everyMinute) { context in
             Text("Last checked \(RelativeTime.ago(Self.ms(checked), now: Self.ms(context.date)))")
               .font(.subheadline)
@@ -104,7 +104,7 @@ private struct UpdateRow: View {
     let version = (info?["CFBundleShortVersionString"] as? String).map { "\(name) \($0)" } ?? name
     guard let status else { return version }
     if let available = status.availableVersion { return "Kanban \(available) is available" }
-    return status.lastChecked == nil ? version : "\(version) is up to date"
+    return status.lastCheck?.upToDate == true ? "\(version) is up to date" : version
   }
 
   private static func ms(_ date: Date) -> UInt64 {

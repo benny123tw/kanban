@@ -23,18 +23,31 @@ final class AppUpdater: NSObject {
       MainActor.assumeIsolated { self?.status.canCheck = canCheck }
     }
     controller.startUpdater()
-    status.lastChecked = controller.updater.lastUpdateCheckDate
   }
 
   func updateWillShow(version: String, userInitiated: Bool) {
     guard !userInitiated else { return }
     status.availableVersion = version
   }
+
+  /// Sparkle also reports no update when the newest version needs another macOS or Mac, so only
+  /// these reasons mean this app is the newest.
+  static func isUpToDate(noUpdateFound error: any Error) -> Bool {
+    let reason = (error as NSError).userInfo[SPUNoUpdateFoundReasonKey] as? OSStatus
+    return reason == SPUNoUpdateFoundReason.onLatestVersion.rawValue
+      || reason == SPUNoUpdateFoundReason.onNewerThanLatestVersion.rawValue
+  }
 }
 
+/// Sparkle records `lastUpdateCheckDate` even for a check that couldn't reach the feed, so the
+/// status follows these results instead.
 extension AppUpdater: SPUUpdaterDelegate {
-  func updater(_ updater: SPUUpdater, didFinishUpdateCycleFor updateCheck: SPUUpdateCheck, error: (any Error)?) {
-    status.lastChecked = updater.lastUpdateCheckDate
+  func updaterDidNotFindUpdate(_ updater: SPUUpdater, error: any Error) {
+    status.lastCheck = UpdateCheck(date: Date(), upToDate: Self.isUpToDate(noUpdateFound: error))
+  }
+
+  func updater(_ updater: SPUUpdater, didFindValidUpdate item: SUAppcastItem) {
+    status.lastCheck = UpdateCheck(date: Date(), upToDate: false)
   }
 }
 
