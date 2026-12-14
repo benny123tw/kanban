@@ -1,4 +1,4 @@
-import AppKit
+import Foundation
 
 public enum PaletteAction: Hashable, Sendable {
   case openTask(String)
@@ -192,7 +192,7 @@ extension BoardModel {
     paletteOpen = false
     switch action {
     case .openTask(let taskID): await open(taskID)
-    case .copyResumeCommand(let command): pasteboard.replaceContents(with: command)
+    case .copyResumeCommand(let command): copyText(command)
     case .showSection(let section): self.section = section
     case .newTask: newTaskRequested = true
     case .refresh: await refresh()

@@ -1,4 +1,4 @@
-import AppKit
+import Foundation
 import KanbanBindings
 import SwiftUI
 import Testing
@@ -29,7 +29,9 @@ private func detail(_ task: TaskView) -> TaskDetail {
 
 /// A pull model over a fixed snapshot. The directory only has to exist; nothing is written to it.
 @MainActor
-private func makeModel(_ tasks: [TaskView], pasteboard: NSPasteboard = .general) async throws -> (BoardModel, URL) {
+private func makeModel(
+  _ tasks: [TaskView], copied: CopiedText = CopiedText()
+) async throws -> (BoardModel, URL) {
   let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
   try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
   let board = snapshot(tasks: tasks)
@@ -40,7 +42,7 @@ private func makeModel(_ tasks: [TaskView], pasteboard: NSPasteboard = .general)
         throw BoardError.NotFound(message: "task \(taskID)")
       }
       return detail(task)
-    }, pasteboard: pasteboard)
+    }, copyText: copied.copy)
   await model.refresh()
   return (model, directory)
 }
@@ -215,9 +217,8 @@ func controlChordsMoveThePaletteSelection(key: String, movement: KeyAction) thro
 
 @MainActor
 @Test func commandReturnCopiesOnlyFromATaskRowWithAResumeCommand() async throws {
-  let pasteboard = NSPasteboard.withUniqueName()
-  defer { pasteboard.releaseGlobally() }
-  let (model, directory) = try await makeModel(resumableBoard, pasteboard: pasteboard)
+  let copied = CopiedText()
+  let (model, directory) = try await makeModel(resumableBoard, copied: copied)
   defer { try? FileManager.default.removeItem(at: directory) }
   let results = PaletteResults(query: "", entries: model.paletteEntries)
 
@@ -231,16 +232,15 @@ func controlChordsMoveThePaletteSelection(key: String, movement: KeyAction) thro
   model.paletteOpen = true
   let row = try #require(results.rows.first { $0.id == "task:KAN-3" }?.alternateAction)
   await model.perform(row)
-  #expect(pasteboard.string(forType: .string) == "codex resume c3")
+  #expect(copied.latest == "codex resume c3")
   #expect(!model.paletteOpen)
   #expect(model.page == .board, "copying opens nothing")
 }
 
 @MainActor
 @Test func copyResumeCommandActsOnTheTaskThePaletteOpenedOver() async throws {
-  let pasteboard = NSPasteboard.withUniqueName()
-  defer { pasteboard.releaseGlobally() }
-  let (model, directory) = try await makeModel(resumableBoard, pasteboard: pasteboard)
+  let copied = CopiedText()
+  let (model, directory) = try await makeModel(resumableBoard, copied: copied)
   defer { try? FileManager.default.removeItem(at: directory) }
   func copyAction() -> PaletteAction? { actions(model).first { $0.title == "Copy resume command" }?.action }
 
@@ -255,7 +255,7 @@ func controlChordsMoveThePaletteSelection(key: String, movement: KeyAction) thro
   #expect(actions(model).prefix(2).map(\.title) == ["Mark done", "Copy resume command"])
   model.paletteOpen = true
   await model.perform(try #require(copyAction()))
-  #expect(pasteboard.string(forType: .string) == "claude --resume a1")
+  #expect(copied.latest == "claude --resume a1")
   #expect(!model.paletteOpen)
   #expect(model.page == .task("KAN-1"))
 

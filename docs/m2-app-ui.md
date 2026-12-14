@@ -532,7 +532,7 @@ Esc closes only the palette and leaves an open detail in place. While the palett
 
 Opening a task from the palette works like clicking its card: the Board shows the task's detail, and Back returns to the page the palette was opened on.
 
-All palette behavior lives in one table, one ranking function, and one action switch: `BoardModel.paletteEntries`, `PaletteSearch`, and `BoardModel.perform(_:)`. `PaletteResults` groups the ranked entries into sections and moves the selection. A new action is one entry and one case, and Swift tests cover the table, the ranking, the sections, and the selection without a window. `PaletteWindowTests` hosts the palette in an offscreen window at the minimum size. It checks the width, the top inset, and the fit, and it sends ↓, Return, and ⌘Return to the search field.
+All palette behavior lives in one table, one ranking function, and one action switch: `BoardModel.paletteEntries`, `PaletteSearch`, and `BoardModel.perform(_:)`. `PaletteResults` groups the ranked entries into sections and moves the selection. A new action is one entry and one case, and Swift tests cover the table, the ranking, the sections, and the selection without a window. `BoardModel` copies through a function that tests replace with a recorder, because a sandboxed test run may not reach the pasteboard service. `PaletteWindowTests` hosts the palette in an offscreen window at the minimum size. It checks the width, the top inset, and the fit, and it sends ↓, Return, and ⌘Return to the search field.
 
 ### 4.8 Settings
 

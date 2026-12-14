@@ -127,7 +127,7 @@ public final class BoardModel {
   @ObservationIgnored private let readLiveDetail: @Sendable (Board, String, UInt64) throws -> TaskDetail
   @ObservationIgnored private let stopBoard: @Sendable (Board) async -> Void
   @ObservationIgnored private let attentionNotifier: AttentionNotifier?
-  @ObservationIgnored let pasteboard: NSPasteboard
+  @ObservationIgnored let copyText: @MainActor (String) -> Void
   /// Bumped per detail load, so a slower load for an earlier selection is discarded.
   @ObservationIgnored private var detailGeneration = 0
   /// Reads asked for, and the newest request the last applied snapshot started after.
@@ -194,10 +194,11 @@ public final class BoardModel {
     stopBoard: @escaping @Sendable (Board) async -> Void = { board in
       await runBlocking { board.stop() }
     },
-    notificationSink: (any NotificationSink)? = nil, pasteboard: NSPasteboard = .general
+    notificationSink: (any NotificationSink)? = nil,
+    copyText: @escaping @MainActor (String) -> Void = { NSPasteboard.general.replaceContents(with: $0) }
   ) {
     explicitDirectory = dataDirectory
-    self.pasteboard = pasteboard
+    self.copyText = copyText
     self.readSnapshot = readSnapshot
     self.readDetail = readDetail
     self.readLiveDetail = readLiveDetail

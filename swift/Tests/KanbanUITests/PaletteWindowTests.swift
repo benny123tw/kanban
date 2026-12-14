@@ -12,7 +12,7 @@ import Testing
     let window: NSWindow
     let host: NSView
     let model: BoardModel
-    let pasteboard: NSPasteboard
+    let copied: CopiedText
     let keymap: TemporaryKeymap
     let directory: URL
 
@@ -36,7 +36,6 @@ import Testing
 
     func close() {
       window.close()
-      pasteboard.releaseGlobally()
       keymap.remove()
       try? FileManager.default.removeItem(at: directory)
     }
@@ -47,10 +46,10 @@ import Testing
     let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
     try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
     let board = snapshot(tasks: tasks)
-    let pasteboard = NSPasteboard.withUniqueName()
+    let copied = CopiedText()
     let model = BoardModel(
       dataDirectory: directory.path, launchError: nil, loadNow: false, readSnapshot: { _ in board },
-      readDetail: { _, taskID in throw BoardError.NotFound(message: taskID) }, pasteboard: pasteboard)
+      readDetail: { _, taskID in throw BoardError.NotFound(message: taskID) }, copyText: copied.copy)
     await model.refresh()
     model.paletteOpen = true
     let keymap = try TemporaryKeymap()
@@ -62,7 +61,7 @@ import Testing
     host.sizingOptions = []
     window.contentView = host
     let hosted = Hosted(
-      window: window, host: host, model: model, pasteboard: pasteboard, keymap: keymap, directory: directory)
+      window: window, host: host, model: model, copied: copied, keymap: keymap, directory: directory)
     hosted.settle()
     return hosted
   }
@@ -142,7 +141,7 @@ import Testing
     // The palette runs its action in a task, which needs the test to yield the main actor.
     for _ in 0..<20 where hosted.model.paletteOpen { try await Task.sleep(for: .milliseconds(10)) }
 
-    let copied = hosted.pasteboard.string(forType: .string)
+    let copied = hosted.copied.latest
     switch outcome {
     case .copied(let command):
       #expect(copied == command)
