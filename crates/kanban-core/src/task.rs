@@ -158,6 +158,20 @@ impl Task {
     pub(crate) fn can_archive(&self) -> bool {
         self.status == TaskStatus::Done && self.archived_ms.is_none()
     }
+
+    pub(crate) fn finished_before(&self, cutoff_ms: u64) -> bool {
+        self.can_archive()
+            && self.done_ms.is_some_and(|done_ms| done_ms < cutoff_ms)
+            && !self.unarchived_since_done()
+    }
+
+    fn unarchived_since_done(&self) -> bool {
+        self.activity
+            .iter()
+            .rev()
+            .take_while(|note| note.op != TaskOpKind::Done)
+            .any(|note| note.op == TaskOpKind::Unarchive)
+    }
 }
 
 pub fn parse_task_ops(text: &str) -> (Vec<TaskOp>, u64) {
