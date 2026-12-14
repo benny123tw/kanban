@@ -1,5 +1,28 @@
 import SwiftUI
 
+struct CommandPaletteLayer: View {
+  let model: BoardModel
+  @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+  var body: some View {
+    ZStack(alignment: .top) {
+      if model.paletteOpen {
+        Theme.paletteScrim
+          .contentShape(Rectangle())
+          .onTapGesture { model.paletteOpen = false }
+          .accessibilityHidden(true)
+          .transition(.opacity)
+        CommandPaletteView(model: model)
+          .padding(.top, Theme.Metric.paletteTopInset)
+          .transition(
+            reduceMotion ? .opacity : .opacity.combined(with: .scale(scale: Theme.Motion.paletteScale, anchor: .top)))
+      }
+    }
+    .ignoresSafeArea()
+    .animation(Theme.Motion.hover, value: model.paletteOpen)
+  }
+}
+
 /// Created each time the palette opens, so the query and selection start fresh.
 struct CommandPaletteView: View {
   let model: BoardModel
@@ -9,25 +32,29 @@ struct CommandPaletteView: View {
   @State private var selectedID: String?
   @FocusState private var queryFocused: Bool
 
-  private static let visibleRows = 8
   /// AppKit's `NSBackTabCharacter`, which Shift-Tab types.
   private static let backTab = KeyEquivalent("\u{19}")
 
   var body: some View {
     let results = results
-    let selected = selection(in: results)
+    let selected = results.selection(selectedID)
     VStack(spacing: 0) {
-      HStack(spacing: 10) {
+      HStack(spacing: 12) {
         Image(systemName: "magnifyingglass")
-          .foregroundStyle(Theme.inkTertiary)
+          .font(.system(size: 14))
+          .foregroundStyle(Theme.inkSecondary)
           .accessibilityHidden(true)
-        TextField("Search tasks and commands", text: $query)
+        TextField("Jump to a task or run an action…", text: $query)
           .textFieldStyle(.plain)
           .font(Theme.Font.paletteQuery)
           .foregroundStyle(Theme.ink)
           .focused($queryFocused)
           .onKeyPress { press in
             guard model.paletteOpen, queryFocused else { return .ignored }
+            if press.key == .return, KeyModifiers(press.modifiers) == .command {
+              if press.phase == .down { copyResumeCommand() }
+              return .handled
+            }
             switch keymap.action(for: ShortcutPress(press), in: .palette) {
             case .paletteDown: _ = move(1)
             case .paletteUp: _ = move(-1)
@@ -38,25 +65,30 @@ struct CommandPaletteView: View {
           // The field does not take a new submit action when only the selection changes, so submit
           // reads the selection when it runs.
           .onSubmit(submit)
-          .accessibilityLabel("Search tasks and commands")
+          .accessibilityLabel("Search tasks and actions")
+        Keycap(text: "esc")
       }
-      .padding(.horizontal, 16)
+      .padding(.horizontal, 18)
       .frame(height: Theme.Metric.paletteFieldHeight)
       Hairline()
-      if results.isEmpty {
-        Text("No matches")
-          .font(Theme.Font.meta)
-          .foregroundStyle(Theme.inkTertiary)
-          .padding(.horizontal, 16)
-          .frame(
-            maxWidth: .infinity, minHeight: Theme.Metric.paletteRowHeight + 2 * Theme.Metric.palettePadding,
-            alignment: .leading)
+      if results.rows.isEmpty {
+        Text("No tasks or actions match “\(query.trimmingCharacters(in: .whitespacesAndNewlines))”.")
+          .font(Theme.Font.emptyBody)
+          .foregroundStyle(Theme.inkSecondary)
+          .fixedSize(horizontal: false, vertical: true)
+          .padding(.horizontal, Theme.Metric.palettePadding + 12)
+          .padding(.vertical, Theme.Metric.palettePadding + 18)
+          .frame(maxWidth: .infinity, alignment: .leading)
       } else {
         list(results, selected: selected)
       }
+      Hairline()
+      PaletteFooter(copyEnabled: selected?.alternateAction != nil)
     }
     .frame(width: Theme.Metric.paletteWidth)
     .modifier(PaletteSurface(opaque: reduceTransparency))
+    .accessibilityElement(children: .contain)
+    .accessibilityLabel("Command palette")
     .onExitCommand { model.paletteOpen = false }
     .onKeyPress(.downArrow) { move(1) }
     .onKeyPress(.upArrow) { move(-1) }
@@ -70,89 +102,137 @@ struct CommandPaletteView: View {
     .onChange(of: query) { selectedID = nil }
   }
 
-  private func list(_ results: [PaletteEntry], selected: PaletteEntry?) -> some View {
-    let rows = CGFloat(min(results.count, Self.visibleRows))
+  private func list(_ results: PaletteResults, selected: PaletteEntry?) -> some View {
+    let idTemplate = results.rows.compactMap(\.taskID).max { $0.count < $1.count } ?? ""
     return ScrollViewReader { proxy in
       ScrollView(.vertical) {
         LazyVStack(spacing: 0) {
-          ForEach(results) { entry in
-            PaletteRow(entry: entry, selected: entry.id == selected?.id) { run(entry) }
+          ForEach(Array(results.sections.enumerated()), id: \.element.kind) { index, section in
+            PaletteSectionHeader(section: section.kind)
+              .padding(.top, index == 0 ? 0 : Theme.Metric.paletteSectionGap)
+              .id(Self.headerID(section.kind))
+            ForEach(section.entries) { entry in
+              PaletteRow(
+                entry: entry, idTemplate: idTemplate, selected: entry.id == selected?.id,
+                run: { run(entry.action) }, runAlternate: entry.alternateAction.map { action in { run(action) } }
+              )
               .id(entry.id)
+            }
           }
         }
         .padding(Theme.Metric.palettePadding)
       }
       .scrollBounceBehavior(.basedOnSize)
-      .frame(height: rows * Theme.Metric.paletteRowHeight + 2 * Theme.Metric.palettePadding)
+      .frame(height: min(Self.listHeight(results), Theme.Metric.paletteListMaxHeight))
       .onChange(of: selected?.id) {
-        if let id = selected?.id { proxy.scrollTo(id) }
+        if let selected { proxy.scrollTo(Self.scrollID(for: selected, in: results)) }
       }
-      // A new query selects its first result, which can be the entry that was already selected.
+      // A new query selects its first row, which can be the row that was already selected.
       .onChange(of: query) {
-        if let id = results.first?.id { proxy.scrollTo(id) }
+        if let first = results.sections.first { proxy.scrollTo(Self.headerID(first.kind), anchor: .top) }
       }
     }
   }
 
-  private var results: [PaletteEntry] { PaletteSearch.results(for: query, in: model.paletteEntries) }
+  private static func headerID(_ section: PaletteSection) -> String { "header:\(section)" }
 
-  private func selection(in results: [PaletteEntry]) -> PaletteEntry? {
-    results.first { $0.id == selectedID } ?? results.first
+  /// A section's first row brings its header into view with it.
+  private static func scrollID(for entry: PaletteEntry, in results: PaletteResults) -> String {
+    results.sections.first { $0.entries.first?.id == entry.id }.map { headerID($0.kind) } ?? entry.id
   }
+
+  private static func listHeight(_ results: PaletteResults) -> CGFloat {
+    results.sections.enumerated().reduce(2 * Theme.Metric.palettePadding) { height, item in
+      let (index, section) = item
+      let rowHeight =
+        switch section.kind {
+        case .tasks: Theme.Metric.paletteTaskRowHeight
+        case .actions: Theme.Metric.paletteActionRowHeight
+        }
+      return height + (index == 0 ? 0 : Theme.Metric.paletteSectionGap) + Theme.Metric.paletteHeaderHeight
+        + CGFloat(section.entries.count) * rowHeight
+    }
+  }
+
+  private var results: PaletteResults { PaletteResults(query: query, entries: model.paletteEntries) }
 
   private func move(_ step: Int) -> KeyPress.Result {
-    let results = results
-    guard let selected = selection(in: results), let index = results.firstIndex(of: selected) else {
-      return .ignored
-    }
-    selectedID = results[min(max(index + step, 0), results.count - 1)].id
+    guard let id = results.id(movingFrom: selectedID, by: step) else { return .ignored }
+    selectedID = id
     return .handled
   }
 
   private func submit() {
-    if let entry = selection(in: results) { run(entry) }
+    if let entry = results.selection(selectedID) { run(entry.action) }
   }
 
-  private func run(_ entry: PaletteEntry) {
-    Task { await model.perform(entry.action) }
+  private func copyResumeCommand() {
+    if let action = results.selection(selectedID)?.alternateAction { run(action) }
+  }
+
+  private func run(_ action: PaletteAction) {
+    Task { await model.perform(action) }
+  }
+}
+
+private struct PaletteSectionHeader: View {
+  let section: PaletteSection
+
+  var body: some View {
+    Text(section.title)
+      .font(Theme.Font.paletteHeader)
+      .foregroundStyle(Theme.inkSecondary)
+      .padding(.horizontal, 12)
+      .padding(.bottom, 4)
+      .frame(maxWidth: .infinity, alignment: .bottomLeading)
+      .frame(height: Theme.Metric.paletteHeaderHeight)
+      .accessibilityAddTraits(.isHeader)
   }
 }
 
 private struct PaletteRow: View {
   let entry: PaletteEntry
+  /// The longest task ID listed. Every row sizes its ID column to it, so titles line up and no ID
+  /// is cut off.
+  let idTemplate: String
   let selected: Bool
-  let action: () -> Void
+  let run: () -> Void
+  let runAlternate: (() -> Void)?
   @Environment(Keymap.self) private var keymap
+  @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
   @State private var hovering = false
 
   var body: some View {
-    Button(action: action) {
-      HStack(spacing: 10) {
-        if let status = entry.status {
+    Button(action: run) {
+      HStack(spacing: 12) {
+        switch entry.kind {
+        case .task(let taskID, let status, _):
           StatusGlyph(status)
-        } else {
-          Color.clear.frame(width: 10, height: 10)
-        }
-        Text(entry.title)
-          .font(Theme.Font.title)
-          .foregroundStyle(Theme.ink)
-          .lineLimit(1)
-        if let detail = entry.detail {
-          Text(detail)
+          ZStack(alignment: .leading) {
+            Text(idTemplate).hidden()
+            Text(taskID)
+          }
+          .font(Theme.Font.meta.monospacedDigit())
+          .foregroundStyle(Theme.inkTertiary)
+          .frame(minWidth: Theme.Metric.paletteIDWidth, alignment: .leading)
+          .fixedSize()
+          title
+          Text(status.name)
             .font(Theme.Font.meta)
             .foregroundStyle(Theme.inkTertiary)
             .fixedSize()
-        }
-        Spacer(minLength: 12)
-        if let keys = entry.keyAction.flatMap(keymap.display) {
-          Keycap(text: keys)
+        case .action(let shortcut):
+          title
+          if let keys = shortcut.flatMap(keymap.display) {
+            Keycap(text: keys)
+          }
         }
       }
-      .padding(.horizontal, 10)
-      .frame(height: Theme.Metric.paletteRowHeight)
+      .padding(.horizontal, 12)
+      .frame(height: height)
       .background(
-        RoundedRectangle(cornerRadius: Theme.Metric.rowRadius)
-          .fill(selected ? Theme.rowSelected : hovering ? Theme.rowHover : .clear)
+        RoundedRectangle(cornerRadius: Theme.Metric.paletteRowRadius)
+          .fill(selected ? selectedFill : hovering ? Theme.rowHover : .clear)
       )
       .contentShape(Rectangle())
     }
@@ -160,6 +240,68 @@ private struct PaletteRow: View {
     .onHover { hovering = $0 }
     .accessibilityLabel(entry.accessibilityLabel)
     .accessibilityAddTraits(selected ? .isSelected : [])
+    .accessibilityActions {
+      if let runAlternate {
+        Button("Copy resume command", action: runAlternate)
+      }
+    }
+  }
+
+  private var title: some View {
+    Text(entry.title)
+      .font(Theme.Font.paletteRow)
+      .foregroundStyle(Theme.ink)
+      .lineLimit(1)
+      .frame(maxWidth: .infinity, alignment: .leading)
+  }
+
+  private var height: CGFloat {
+    switch entry.kind {
+    case .task: Theme.Metric.paletteTaskRowHeight
+    case .action: Theme.Metric.paletteActionRowHeight
+    }
+  }
+
+  private var selectedFill: Color { reduceTransparency ? Theme.rowSelected : Theme.paletteRowSelected }
+}
+
+struct PaletteFooter: View {
+  struct Hint: Equatable {
+    let title: String
+    let keys: [String]
+    var dimmed = false
+  }
+
+  let copyEnabled: Bool
+  @Environment(Keymap.self) private var keymap
+
+  var body: some View {
+    HStack(spacing: 16) {
+      ForEach(Self.hints(keymap: keymap, copyEnabled: copyEnabled), id: \.title) { hint in
+        HStack(spacing: 6) {
+          ForEach(hint.keys, id: \.self) { Keycap(text: $0) }
+          Text(hint.title)
+        }
+        .opacity(hint.dimmed ? 0.5 : 1)
+      }
+      Spacer(minLength: 0)
+    }
+    .font(Theme.Font.small)
+    .foregroundStyle(Theme.inkTertiary)
+    .padding(.horizontal, 16)
+    .frame(height: Theme.Metric.paletteFooterHeight)
+    .accessibilityHidden(true)
+  }
+
+  static func hints(keymap: Keymap, copyEnabled: Bool) -> [Hint] {
+    var hints = [Hint(title: "move", keys: ["↑", "↓"])]
+    for (action, title) in [(KeyAction.paletteUp, "move up"), (.paletteDown, "move down")]
+    where !keymap.isDefault(action) {
+      if let keys = keymap.display(action) { hints.append(Hint(title: title, keys: [keys])) }
+    }
+    hints.append(Hint(title: "open", keys: ["↩"]))
+    hints.append(Hint(title: "copy resume command", keys: ["⌘", "↩"], dimmed: !copyEnabled))
+    return hints
   }
 }
 

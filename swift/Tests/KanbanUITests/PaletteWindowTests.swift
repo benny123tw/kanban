@@ -1,0 +1,160 @@
+import AppKit
+import KanbanBindings
+import SwiftUI
+import Testing
+
+@testable import KanbanUI
+
+/// The palette hosted in an offscreen window at the board window's minimum size.
+@MainActor
+@Suite struct PaletteWindowTests {
+  @MainActor private struct Hosted {
+    let window: NSWindow
+    let host: NSView
+    let model: BoardModel
+    let pasteboard: NSPasteboard
+    let keymap: TemporaryKeymap
+    let directory: URL
+
+    func settle(turns: Int = 10) {
+      for _ in 0..<turns {
+        RunLoop.main.run(until: Date().addingTimeInterval(0.02))
+        window.layoutIfNeeded()
+      }
+    }
+
+    /// The window need not be key or on screen for `sendEvent` to reach the focused field.
+    func press(_ characters: String, keyCode: UInt16, _ modifiers: NSEvent.ModifierFlags = []) throws {
+      let event = try #require(
+        NSEvent.keyEvent(
+          with: .keyDown, location: .zero, modifierFlags: modifiers, timestamp: ProcessInfo.processInfo.systemUptime,
+          windowNumber: window.windowNumber, context: nil, characters: characters,
+          charactersIgnoringModifiers: characters, isARepeat: false, keyCode: keyCode))
+      window.sendEvent(event)
+      settle(turns: 2)
+    }
+
+    func close() {
+      window.close()
+      pasteboard.releaseGlobally()
+      keymap.remove()
+      try? FileManager.default.removeItem(at: directory)
+    }
+  }
+
+  private func host(_ tasks: [TaskView]) async throws -> Hosted {
+    _ = NSApplication.shared
+    let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+    let board = snapshot(tasks: tasks)
+    let pasteboard = NSPasteboard.withUniqueName()
+    let model = BoardModel(
+      dataDirectory: directory.path, launchError: nil, loadNow: false, readSnapshot: { _ in board },
+      readDetail: { _, taskID in throw BoardError.NotFound(message: taskID) }, pasteboard: pasteboard)
+    await model.refresh()
+    model.paletteOpen = true
+    let keymap = try TemporaryKeymap()
+    let window = NSWindow(
+      contentRect: NSRect(origin: .zero, size: Theme.Metric.windowMinimum), styleMask: [.titled, .fullSizeContentView],
+      backing: .buffered, defer: false)
+    window.isReleasedWhenClosed = false
+    let host = NSHostingView(rootView: CommandPaletteLayer(model: model).environment(keymap.keymap))
+    host.sizingOptions = []
+    window.contentView = host
+    let hosted = Hosted(
+      window: window, host: host, model: model, pasteboard: pasteboard, keymap: keymap, directory: directory)
+    hosted.settle()
+    return hosted
+  }
+
+  private static func first<View: NSView>(_ type: View.Type, in view: NSView) -> View? {
+    (view as? View) ?? view.subviews.lazy.compactMap { first(type, in: $0) }.first
+  }
+
+  /// The palette's surface is the innermost view that holds both its search field and its list.
+  /// The frame is in window coordinates, with the origin at the bottom left.
+  private static func paletteFrame(in host: NSView) throws -> NSRect {
+    let field = try #require(first(NSTextField.self, in: host))
+    let list = try #require(first(NSScrollView.self, in: host))
+    let surface = try #require(sequence(first: field, next: \.superview).first { list.isDescendant(of: $0) })
+    return surface.convert(surface.bounds, to: nil)
+  }
+
+  /// Thirty tasks fill the list past its height limit, so the palette is as tall as it gets.
+  @Test func thePaletteIsCenteredBelowTheTopAndFitsTheSmallestWindow() async throws {
+    let hosted = try await host((1...30).map { task("KAN-\($0)", .idle, updated: UInt64($0)) })
+    defer { hosted.close() }
+    let size = Theme.Metric.windowMinimum
+    #expect(hosted.host.frame.size == size)
+
+    let palette = try Self.paletteFrame(in: hosted.host)
+    #expect(palette.width == Theme.Metric.paletteWidth)
+    #expect(palette.midX == size.width / 2)
+    #expect(size.height - palette.maxY == Theme.Metric.paletteTopInset)
+    #expect(palette.minY >= 0, "the palette runs \(-palette.minY) pt past the bottom of the window")
+  }
+
+  /// Both global hotkeys bound makes the sheet's last group as tall as it gets.
+  @Test func keyboardShortcutsIsThePalettesWidthAndFitsTheSmallestWindow() throws {
+    let keymap = try TemporaryKeymap()
+    defer { keymap.remove() }
+    #expect(keymap.keymap.bind(KeyChord("p", [.control, .option, .command]), to: .globalCommandPalette) == nil)
+    let sheet = NSHostingView(rootView: KeyboardShortcutsView {}.environment(keymap.keymap))
+
+    #expect(sheet.fittingSize.width == Theme.Metric.paletteWidth)
+    #expect(
+      Theme.Metric.shortcutsTopInset + sheet.fittingSize.height <= Theme.Metric.windowMinimum.height,
+      "the sheet is \(sheet.fittingSize.height) pt tall")
+  }
+
+  enum Key: Sendable {
+    case down, returnKey, commandReturn
+  }
+
+  enum Outcome: Equatable, Sendable {
+    case copied(String)
+    case opened(String)
+    case stayedOpen
+  }
+
+  /// The second down arrow passes the Actions header and selects New Task.
+  @Test(arguments: [
+    ([Key.commandReturn], Outcome.copied("claude --resume a1")),
+    ([.down, .commandReturn], .copied("codex resume c3")),
+    ([.down, .down, .commandReturn], .stayedOpen),
+    ([.returnKey], .opened("KAN-1")),
+  ])
+  func commandReturnCopiesTheSelectedTasksResumeCommandAndReturnOpensIt(keys: [Key], outcome: Outcome) async throws {
+    let hosted = try await host([
+      task("KAN-1", .needsYou, updated: 5, sessions: [session("a1", state: .needsInput, resume: "claude --resume a1")]),
+      task("KAN-3", .working, updated: 3, sessions: [session("c3", state: .working, resume: "codex resume c3")]),
+    ])
+    defer { hosted.close() }
+
+    for key in keys {
+      switch key {
+      case .down:
+        try hosted.press(String(UnicodeScalar(NSDownArrowFunctionKey)!), keyCode: 125, [.function, .numericPad])
+      case .returnKey: try hosted.press("\r", keyCode: 36)
+      case .commandReturn: try hosted.press("\r", keyCode: 36, .command)
+      }
+    }
+    // The palette runs its action in a task, which needs the test to yield the main actor.
+    for _ in 0..<20 where hosted.model.paletteOpen { try await Task.sleep(for: .milliseconds(10)) }
+
+    let copied = hosted.pasteboard.string(forType: .string)
+    switch outcome {
+    case .copied(let command):
+      #expect(copied == command)
+      #expect(!hosted.model.paletteOpen)
+      #expect(hosted.model.page == .board)
+    case .opened(let taskID):
+      #expect(copied == nil)
+      #expect(!hosted.model.paletteOpen)
+      #expect(hosted.model.page == .task(taskID))
+    case .stayedOpen:
+      #expect(copied == nil)
+      #expect(hosted.model.paletteOpen)
+    }
+  }
+}

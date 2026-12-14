@@ -1,4 +1,4 @@
-import Foundation
+import AppKit
 import KanbanBindings
 import SwiftUI
 import Testing
@@ -6,11 +6,17 @@ import Testing
 @testable import KanbanUI
 
 private func taskEntry(_ id: String, _ title: String) -> PaletteEntry {
-  PaletteEntry(id: "task:\(id)", title: title, detail: id, status: .waiting, keyAction: nil, action: .openTask(id))
+  PaletteEntry(
+    id: "task:\(id)", title: title, kind: .task(id: id, status: .waiting, resumeCommand: nil), action: .openTask(id))
 }
 
 private func commandEntry(_ title: String) -> PaletteEntry {
-  PaletteEntry(id: "command:\(title)", title: title, detail: nil, status: nil, keyAction: nil, action: .refresh)
+  PaletteEntry(id: "command:\(title)", title: title, kind: .action(shortcut: nil), action: .refresh)
+}
+
+@MainActor
+private func actions(_ model: BoardModel) -> [PaletteEntry] {
+  model.paletteEntries.filter { $0.section == .actions }
 }
 
 private func detail(_ task: TaskView) -> TaskDetail {
@@ -23,7 +29,7 @@ private func detail(_ task: TaskView) -> TaskDetail {
 
 /// A pull model over a fixed snapshot. The directory only has to exist; nothing is written to it.
 @MainActor
-private func makeModel(_ tasks: [TaskView]) async throws -> (BoardModel, URL) {
+private func makeModel(_ tasks: [TaskView], pasteboard: NSPasteboard = .general) async throws -> (BoardModel, URL) {
   let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
   try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
   let board = snapshot(tasks: tasks)
@@ -34,7 +40,7 @@ private func makeModel(_ tasks: [TaskView]) async throws -> (BoardModel, URL) {
         throw BoardError.NotFound(message: "task \(taskID)")
       }
       return detail(task)
-    })
+    }, pasteboard: pasteboard)
   await model.refresh()
   return (model, directory)
 }
@@ -44,6 +50,14 @@ private let mixedBoard = [
   task("KAN-2", .idle, updated: 9),
   task("KAN-3", .working, updated: 3),
   task("KAN-4", .done, updated: 1, done: 1),
+]
+
+/// KAN-2 has a session without a resume command, and done KAN-4 has nothing left to resume.
+private let resumableBoard = [
+  task("KAN-1", .needsYou, updated: 5, sessions: [session("a1", state: .needsInput, resume: "claude --resume a1")]),
+  task("KAN-2", .idle, updated: 9, sessions: [session("b2")]),
+  task("KAN-3", .working, updated: 3, sessions: [session("c3", state: .working, resume: "codex resume c3")]),
+  task("KAN-4", .done, updated: 1, sessions: [session("d4", resume: "codex resume d4")], done: 1),
 ]
 
 @MainActor
@@ -84,9 +98,9 @@ func controlChordsMoveThePaletteSelection(key: String, movement: KeyAction) thro
     taskEntry("KAN-120", "Tidy the sidebar"),
     taskEntry("KAN-12", "Fix the login redirect"),
   ]
-  #expect(PaletteSearch.results(for: "12", in: entries).map(\.detail) == ["KAN-12", "KAN-3", "KAN-120"])
-  #expect(PaletteSearch.results(for: "kan-12", in: entries).map(\.detail) == ["KAN-12", "KAN-120"])
-  #expect(PaletteSearch.results(for: "KAN-12", in: entries).map(\.detail) == ["KAN-12", "KAN-120"])
+  #expect(PaletteSearch.results(for: "12", in: entries).map(\.taskID) == ["KAN-12", "KAN-3", "KAN-120"])
+  #expect(PaletteSearch.results(for: "kan-12", in: entries).map(\.taskID) == ["KAN-12", "KAN-120"])
+  #expect(PaletteSearch.results(for: "KAN-12", in: entries).map(\.taskID) == ["KAN-12", "KAN-120"])
 }
 
 @Test func prefixBeatsWordStartBeatsSubstringBeatsSubsequenceAndTiesKeepTableOrder() {
@@ -108,7 +122,7 @@ func controlChordsMoveThePaletteSelection(key: String, movement: KeyAction) thro
 
 @Test func matchingFoldsCaseBeyondLowercasing() {
   let entries = [taskEntry("KAN-7", "Νέος χρήστης"), taskEntry("KAN-8", "Add login")]
-  #expect(PaletteSearch.results(for: "ΧΡΉΣΤΗΣ", in: entries).map(\.detail) == ["KAN-7"])
+  #expect(PaletteSearch.results(for: "ΧΡΉΣΤΗΣ", in: entries).map(\.taskID) == ["KAN-7"])
 }
 
 @Test func anEmptyQueryReturnsTheTableUnchanged() {
@@ -117,44 +131,160 @@ func controlChordsMoveThePaletteSelection(key: String, movement: KeyAction) thro
   #expect(PaletteSearch.results(for: "   ", in: entries) == entries)
 }
 
+@Test func eachSectionRanksItsOwnMatchesAndTasksComeFirst() {
+  let entries = [
+    commandEntry("Backlog cleanup"),
+    taskEntry("KAN-1", "Fix the login redirect"),
+    commandEntry("Logs viewer"),
+    taskEntry("KAN-2", "Log rotation"),
+    commandEntry("Write docs"),
+  ]
+  let results = PaletteResults(query: "log", entries: entries)
+  #expect(results.sections.map(\.kind) == [.tasks, .actions])
+  #expect(results.sections.map(\.kind.title) == ["Tasks", "Actions"])
+  #expect(results.rows.map(\.title) == ["Log rotation", "Fix the login redirect", "Logs viewer", "Backlog cleanup"])
+
+  #expect(PaletteResults(query: "docs", entries: entries).sections.map(\.kind) == [.actions])
+  #expect(PaletteResults(query: "rotation", entries: entries).sections.map(\.kind) == [.tasks])
+  #expect(PaletteResults(query: "zzz", entries: entries).sections.isEmpty)
+}
+
+@Test func theFirstRowIsSelectedFirstAndATaskWhenOneMatches() {
+  let entries = [commandEntry("New Task"), taskEntry("KAN-1", "Add login"), taskEntry("KAN-2", "Draft docs")]
+  #expect(PaletteResults(query: "", entries: entries).selection(nil)?.id == "task:KAN-1")
+  #expect(PaletteResults(query: "new", entries: entries).selection(nil)?.id == "command:New Task")
+  #expect(
+    PaletteResults(query: "", entries: entries).selection("task:KAN-9")?.id == "task:KAN-1",
+    "a row that a refresh removed hands the selection back to the first row")
+  #expect(PaletteResults(query: "zzz", entries: entries).selection(nil) == nil)
+  #expect(PaletteResults(query: "zzz", entries: entries).id(movingFrom: nil, by: 1) == nil)
+}
+
 @MainActor
-@Test func commandsComeFirstThenTasksInBoardOrderWithoutTheCurrentSection() async throws {
+@Test func tasksInBoardOrderComeBeforeActionsAndTheSelectionMovesAcrossTheHeaders() async throws {
   let (model, directory) = try await makeModel(mixedBoard)
   defer { try? FileManager.default.removeItem(at: directory) }
 
   let tasks = ["task:KAN-1", "task:KAN-3", "task:KAN-2", "task:KAN-4"]
+  let results = PaletteResults(query: "", entries: model.paletteEntries)
+  #expect(results.sections.map(\.kind) == [.tasks, .actions])
   #expect(
-    model.paletteEntries.map(\.id)
-      == [
+    results.rows.map(\.id)
+      == tasks + [
         "command:newTask", "command:refresh", "command:keyboardShortcuts", "section:needsYou", "section:working",
         "section:waiting", "section:done",
-      ] + tasks)
+      ])
+  #expect(results.rows.prefix(4).map(\.accessibilityLabel).map { $0.components(separatedBy: ", ").last } == [
+    "Needs you", "Working", "Waiting for next", "Done",
+  ])
+
+  #expect(results.id(movingFrom: nil, by: 1) == "task:KAN-3")
+  #expect(results.id(movingFrom: "task:KAN-4", by: 1) == "command:newTask")
+  #expect(results.id(movingFrom: "command:newTask", by: -1) == "task:KAN-4")
+  #expect(results.id(movingFrom: "task:KAN-1", by: -1) == "task:KAN-1")
+  #expect(results.id(movingFrom: "section:done", by: 1) == "section:done")
+
   let keymap = try TemporaryKeymap()
   defer { keymap.remove() }
-  #expect(
-    model.paletteEntries.map { $0.keyAction.flatMap(keymap.keymap.display) }
-      == ["⌘N", "⌘R", nil, "⌘2", "⌘3", "⌘4", "⌘5", nil, nil, nil, nil])
+  func keys(_ entries: [PaletteEntry]) -> [String?] {
+    entries.map { entry in
+      guard case .action(let shortcut) = entry.kind else { return nil }
+      return shortcut.flatMap(keymap.keymap.display)
+    }
+  }
+  #expect(keys(actions(model)) == ["⌘N", "⌘R", nil, "⌘2", "⌘3", "⌘4", "⌘5"])
   keymap.keymap.clear(.refresh)
   #expect(keymap.keymap.bind(KeyChord("t", [.shift, .command]), to: .newTask) == nil)
-  #expect(
-    model.paletteEntries.prefix(3).map { $0.keyAction.flatMap(keymap.keymap.display) } == ["⇧⌘T", nil, nil])
-  #expect(model.paletteEntries.suffix(4).map(\.status) == [.needsYou, .working, .waiting, .done])
+  #expect(keys(Array(actions(model).prefix(3))) == ["⇧⌘T", nil, nil])
 
   model.section = .needsYou
   #expect(
-    model.paletteEntries.map(\.id)
-      == [
-        "command:newTask", "command:refresh", "command:keyboardShortcuts", "command:goBack", "section:board",
-        "section:working", "section:waiting", "section:done",
-      ] + tasks)
+    actions(model).map(\.id) == [
+      "command:newTask", "command:refresh", "command:keyboardShortcuts", "command:goBack", "section:board",
+      "section:working", "section:waiting", "section:done",
+    ])
 
   model.goBack()
   #expect(
-    model.paletteEntries.map(\.id)
-      == [
-        "command:newTask", "command:refresh", "command:keyboardShortcuts", "command:goForward", "section:needsYou",
-        "section:working", "section:waiting", "section:done",
-      ] + tasks)
+    actions(model).map(\.id) == [
+      "command:newTask", "command:refresh", "command:keyboardShortcuts", "command:goForward", "section:needsYou",
+      "section:working", "section:waiting", "section:done",
+    ])
+  #expect(model.paletteEntries.filter { $0.section == .tasks }.map(\.id) == tasks)
+}
+
+@MainActor
+@Test func commandReturnCopiesOnlyFromATaskRowWithAResumeCommand() async throws {
+  let pasteboard = NSPasteboard.withUniqueName()
+  defer { pasteboard.releaseGlobally() }
+  let (model, directory) = try await makeModel(resumableBoard, pasteboard: pasteboard)
+  defer { try? FileManager.default.removeItem(at: directory) }
+  let results = PaletteResults(query: "", entries: model.paletteEntries)
+
+  #expect(results.sections.first?.entries.map(\.id) == ["task:KAN-1", "task:KAN-3", "task:KAN-2", "task:KAN-4"])
+  #expect(
+    results.sections.first?.entries.map(\.alternateAction) == [
+      .copyResumeCommand("claude --resume a1"), .copyResumeCommand("codex resume c3"), nil, nil,
+    ])
+  #expect(results.sections.last?.entries.allSatisfy { $0.alternateAction == nil } == true)
+
+  model.paletteOpen = true
+  let row = try #require(results.rows.first { $0.id == "task:KAN-3" }?.alternateAction)
+  await model.perform(row)
+  #expect(pasteboard.string(forType: .string) == "codex resume c3")
+  #expect(!model.paletteOpen)
+  #expect(model.page == .board, "copying opens nothing")
+}
+
+@MainActor
+@Test func copyResumeCommandActsOnTheTaskThePaletteOpenedOver() async throws {
+  let pasteboard = NSPasteboard.withUniqueName()
+  defer { pasteboard.releaseGlobally() }
+  let (model, directory) = try await makeModel(resumableBoard, pasteboard: pasteboard)
+  defer { try? FileManager.default.removeItem(at: directory) }
+  func copyAction() -> PaletteAction? { actions(model).first { $0.title == "Copy resume command" }?.action }
+
+  #expect(copyAction() == nil, "no card is selected")
+  model.selectedTaskID = "KAN-2"
+  #expect(copyAction() == nil, "KAN-2 has no resume command")
+  model.selectedTaskID = "KAN-3"
+  #expect(copyAction() == .copyResumeCommand("codex resume c3"))
+  #expect(actions(model).first?.title == "Copy resume command")
+
+  await model.open("KAN-1")
+  #expect(actions(model).prefix(2).map(\.title) == ["Mark done", "Copy resume command"])
+  model.paletteOpen = true
+  await model.perform(try #require(copyAction()))
+  #expect(pasteboard.string(forType: .string) == "claude --resume a1")
+  #expect(!model.paletteOpen)
+  #expect(model.page == .task("KAN-1"))
+
+  model.section = .needsYou
+  #expect(copyAction() == nil, "a list page has no selected task")
+}
+
+@MainActor
+@Test func theFooterShowsTheArrowsAndAddsReboundMoveKeys() throws {
+  let temporary = try TemporaryKeymap()
+  defer { temporary.remove() }
+  let keymap = temporary.keymap
+  func footer(copyEnabled: Bool = true) -> [String] {
+    PaletteFooter.hints(keymap: keymap, copyEnabled: copyEnabled).map { hint in
+      ([hint.title] + hint.keys).joined(separator: " ") + (hint.dimmed ? " (dimmed)" : "")
+    }
+  }
+
+  #expect(footer() == ["move ↑ ↓", "open ↩", "copy resume command ⌘ ↩"])
+  #expect(footer(copyEnabled: false) == ["move ↑ ↓", "open ↩", "copy resume command ⌘ ↩ (dimmed)"])
+
+  #expect(keymap.bind(KeyChord("j", [.control, .shift]), to: .paletteDown) == nil)
+  #expect(footer() == ["move ↑ ↓", "move down ⌃⇧J", "open ↩", "copy resume command ⌘ ↩"])
+  #expect(keymap.bind(KeyChord("k", [.control, .shift]), to: .paletteUp) == nil)
+  #expect(footer() == ["move ↑ ↓", "move up ⌃⇧K", "move down ⌃⇧J", "open ↩", "copy resume command ⌘ ↩"])
+  keymap.resetAll()
+  #expect(footer() == ["move ↑ ↓", "open ↩", "copy resume command ⌘ ↩"])
+  keymap.clear(.paletteDown)
+  #expect(footer() == ["move ↑ ↓", "open ↩", "copy resume command ⌘ ↩"], "a cleared key adds no hint")
 }
 
 @MainActor
@@ -177,20 +307,20 @@ func controlChordsMoveThePaletteSelection(key: String, movement: KeyAction) thro
   #expect(!model.paletteEntries.contains { finishing.contains($0.action) })
 
   await model.open("KAN-2")
-  #expect(model.paletteEntries.first?.action == .markDone("KAN-2"))
-  #expect(model.paletteEntries.first?.title == "Mark done")
+  #expect(actions(model).first?.action == .markDone("KAN-2"))
+  #expect(actions(model).first?.title == "Mark done")
 
   model.beginEditing(.intent)
   #expect(!model.paletteEntries.contains { finishing.contains($0.action) }, "an open edit holds the task")
   model.cancelEditing()
 
   await model.open("KAN-4")
-  #expect(model.paletteEntries.first?.action == .reopen("KAN-4"))
-  #expect(model.paletteEntries.first?.title == "Reopen")
+  #expect(actions(model).first?.action == .reopen("KAN-4"))
+  #expect(actions(model).first?.title == "Reopen")
 
   await model.open("KAN-99")
   #expect(model.detailError != nil)
-  #expect(model.paletteEntries.first?.id == "command:newTask", "a detail that was never read cannot act")
+  #expect(actions(model).first?.id == "command:newTask", "a detail that was never read cannot act")
 }
 
 @MainActor

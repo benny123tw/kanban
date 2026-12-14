@@ -103,6 +103,7 @@ struct KeyboardShortcutsView: View {
       return group("Move selection", [.paletteDown, .paletteUp], before: ["↓", "↑"]) + [
         ("Next / previous", ["⌃N", "⌃P", "Tab", "⇧Tab"]),
         ("Run selected entry", ["↩"]),
+        ("Copy resume command", ["⌘↩"]),
         ("Close command palette", ["esc"]),
       ]
     case .global, .app:
