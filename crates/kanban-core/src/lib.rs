@@ -26,6 +26,7 @@ pub use detail::{
 };
 pub use error::BoardError;
 pub use git::{CommandGitResolver, GitInfo, GitResolver, NoGit, StaticGitResolver};
+pub use lock::LOCK_STALE_AFTER;
 pub use recap::{Recap, RecapPolicy, RecapSource};
 pub use schema::{Agent, Event, Kind};
 pub use session::{SessionState, StateConfig};

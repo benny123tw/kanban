@@ -172,6 +172,28 @@ struct AutoArchiveTests {
     #expect(try fixture.archived() == ["KAN-1": "auto"])
   }
 
+  @Test func aPassStartedDuringAnotherPassWaitsForItBeforeWaitingForTheLock() async throws {
+    let fixture = try DoneTasks()
+    defer { fixture.remove() }
+    let lock = fixture.directory.appendingPathComponent("tasks.lock")
+    try Data("held by the test".utf8).write(to: lock)
+    let model = BoardModel(dataDirectory: fixture.directory.path, loadNow: false)
+    model.setAutoArchive(days: 7)
+
+    let first = Task { await model.archiveDone() }
+    try await Task.sleep(for: .milliseconds(100))
+    model.setAutoArchive(days: 1)
+    let second = Task { await model.archiveDone() }
+    // kanban-core waits 3 seconds for the lock. The first pass gives up before this, and a second
+    // pass that waited alongside it would too.
+    try await Task.sleep(for: .seconds(4))
+    try FileManager.default.removeItem(at: lock)
+
+    await first.value
+    await second.value
+    #expect(try fixture.archived() == ["KAN-1": "auto", "KAN-2": "auto"])
+  }
+
   @Test func thePassDoesNotCreateAMissingDataFolder() async throws {
     let fixture = try DoneTasks()
     fixture.remove()

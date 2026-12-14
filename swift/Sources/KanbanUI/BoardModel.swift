@@ -33,6 +33,8 @@ public enum ActionOutcome: Equatable, Sendable {
   case created(taskID: String)
   case assigned(taskID: String)
   case failed(String)
+  /// Nothing was written, because the app is quitting.
+  case quitting
 }
 
 struct ArchiveDoneConfirmation {
@@ -166,7 +168,12 @@ public final class BoardModel {
   @ObservationIgnored private var liveDetailLoad: (key: DetailKey, generation: Int, task: Task<Void, Never>)?
   /// Pull reads wait for this, because a board that is still running serves its last publication.
   @ObservationIgnored private var nativeStop: Task<Void, Never>?
-  /// The newest automatic archive pass. Each waits for the one before, so shutdown waits for all.
+  @ObservationIgnored private var ledgerWrites = 0
+  @ObservationIgnored private var ledgerWritesDrained: [CheckedContinuation<Void, Never>] = []
+  @ObservationIgnored private let quitWaitLimit: Duration
+  /// The newest automatic archive pass. Each waits for the one before, so a pass started by a
+  /// setting change does not wait for tasks.lock alongside the previous pass, where both could
+  /// give up.
   @ObservationIgnored private var autoArchivePass: Task<UInt64, Never>?
 
   private enum Mode {
@@ -206,10 +213,12 @@ public final class BoardModel {
       await runBlocking { board.stop() }
     },
     notificationSink: (any NotificationSink)? = nil,
-    copyText: @escaping @MainActor (String) -> Void = { NSPasteboard.general.replaceContents(with: $0) }
+    copyText: @escaping @MainActor (String) -> Void = { NSPasteboard.general.replaceContents(with: $0) },
+    quitWaitLimit: Duration = .milliseconds(lockStaleAfterMs())
   ) {
     explicitDirectory = dataDirectory
     self.copyText = copyText
+    self.quitWaitLimit = quitWaitLimit
     self.readSnapshot = readSnapshot
     self.readDetail = readDetail
     self.readLiveDetail = readLiveDetail
@@ -369,12 +378,46 @@ public final class BoardModel {
   }
 
   /// For app termination: prevents any later start, including one scheduled at launch, and any
-  /// later archive pass. It waits for a pass in flight, because a process that exits mid-write
-  /// leaves `tasks.lock` behind, then stops the worker off the main actor.
+  /// later ledger write, then stops the worker off the main actor.
   public func shutdown() async {
     shuttingDown = true
-    await autoArchivePass?.value
+    if ledgerWrites > 0 {
+      // A write can hang before it takes tasks.lock, in a Git lookup that has no timeout.
+      let deadline = Task { [weak self, quitWaitLimit] in
+        do { try await Task.sleep(for: quitWaitLimit) } catch { return }
+        self?.resumeLedgerWaiters()
+      }
+      await withCheckedContinuation { ledgerWritesDrained.append($0) }
+      deadline.cancel()
+    }
     await stopLive()
+  }
+
+  /// Every write to `tasks.jsonl` goes through here. Shutdown waits for each one this starts,
+  /// because `tasks.lock` is a file only its writer removes. Nil once shutdown has begun, when
+  /// nothing is written.
+  private func writeLedger<T: Sendable>(
+    _ write: @escaping @Sendable () throws -> T
+  ) async -> Result<T, any Error>? {
+    guard !shuttingDown else { return nil }
+    ledgerWrites += 1
+    defer {
+      ledgerWrites -= 1
+      if ledgerWrites == 0 { resumeLedgerWaiters() }
+    }
+    let directory = explicitDirectory
+    return await runBlocking {
+      Result {
+        try DirectoryUnavailable.check(directory)
+        return try write()
+      }
+    }
+  }
+
+  private func resumeLedgerWaiters() {
+    let waiters = ledgerWritesDrained
+    ledgerWritesDrained = []
+    for waiter in waiters { waiter.resume() }
   }
 
   private func isCurrent(_ session: LiveSession) -> Bool {
@@ -584,13 +627,7 @@ public final class BoardModel {
     let title = title.trimmingCharacters(in: .whitespacesAndNewlines)
     guard let board else { return .failed("The board is not available.") }
     guard !title.isEmpty else { return .failed("Enter a title.") }
-    let directory = explicitDirectory
-    let result = await runBlocking {
-      Result {
-        try DirectoryUnavailable.check(directory)
-        return try board.createTask(title: title)
-      }
-    }
+    guard let result = await writeLedger({ try board.createTask(title: title) }) else { return .quitting }
     return await finish(result)
   }
 
@@ -601,13 +638,9 @@ public final class BoardModel {
     guard claimingSessions.insert(sessionKey).inserted else { return .failed("Already being filed") }
     defer { claimingSessions.remove(sessionKey) }
     unassignedNotice = nil
-    let directory = explicitDirectory
-    let result = await runBlocking {
-      Result {
-        try DirectoryUnavailable.check(directory)
-        return try board.createTaskFromSession(sessionKey: sessionKey, title: title)
-      }
-    }
+    guard
+      let result = await writeLedger({ try board.createTaskFromSession(sessionKey: sessionKey, title: title) })
+    else { return .quitting }
     let outcome = await finish(result)
     if case .failed(let message) = outcome {
       unassignedNotice = message
@@ -638,13 +671,8 @@ public final class BoardModel {
     guard let board else { return .failed("The board is not available.") }
     unassignedNotice = nil
     let startedOn = navigation
-    let directory = explicitDirectory
-    let result = await runBlocking {
-      Result {
-        try DirectoryUnavailable.check(directory)
-        return try board.assignSession(sessionKey: sessionKey, taskId: taskID)
-      }
-    }
+    guard let result = await writeLedger({ try board.assignSession(sessionKey: sessionKey, taskId: taskID) })
+    else { return .quitting }
     switch result {
     case .success(let taskID):
       await refresh()
@@ -788,13 +816,8 @@ public final class BoardModel {
     isArchivingDone = true
     defer { isArchivingDone = false }
     archiveDoneError = nil
-    let directory = explicitDirectory
-    let result = await runBlocking {
-      Result {
-        try DirectoryUnavailable.check(directory)
-        return try board.archiveAllDone(expectedCount: UInt64(confirmed.count))
-      }
-    }
+    guard let result = await writeLedger({ try board.archiveAllDone(expectedCount: UInt64(confirmed.count)) })
+    else { return }
     if case .failure(let error) = result {
       archiveDoneError = (error as? DirectoryUnavailable)?.message ?? Self.message(for: error)
     }
@@ -806,11 +829,11 @@ public final class BoardModel {
   }
 
   func archiveDone() async {
-    guard let board, !shuttingDown else { return }
+    guard let board else { return }
     let previous = autoArchivePass
     let pass = Task {
-      await previous?.value
-      return await runBlocking { (try? board.autoArchiveDone()) ?? 0 }
+      _ = await previous?.value
+      return (try? await writeLedger({ try board.autoArchiveDone() })?.get()) ?? 0
     }
     autoArchivePass = pass
     if await pass.value > 0, !shuttingDown { await refresh() }
@@ -834,13 +857,7 @@ public final class BoardModel {
     isSavingDetail = true
     defer { isSavingDetail = false }
     detailActionError = nil
-    let directory = explicitDirectory
-    let result = await runBlocking {
-      Result {
-        try DirectoryUnavailable.check(directory)
-        return try write(board, taskID)
-      }
-    }
+    guard let result = await writeLedger({ try write(board, taskID) }) else { return false }
     switch result {
     case .success:
       await refresh()

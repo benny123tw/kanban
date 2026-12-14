@@ -120,10 +120,11 @@ fn is_stale(path: &Path) -> bool {
         .and_then(|m| m.modified())
         .ok()
         .and_then(|t| SystemTime::now().duration_since(t).ok())
-        .is_some_and(|age| age > STALE_AFTER)
+        .is_some_and(|age| age > LOCK_STALE_AFTER)
 }
 
-const STALE_AFTER: Duration = Duration::from_secs(10);
+/// Past this age, the next writer removes a lock file as one that a writer left when it exited.
+pub const LOCK_STALE_AFTER: Duration = Duration::from_secs(10);
 
 impl Drop for FileLock {
     fn drop(&mut self) {
