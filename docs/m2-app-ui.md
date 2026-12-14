@@ -525,7 +525,7 @@ The list is at most 389 pt tall: the padding, both headers, and eight and a half
 | Actions | **Copy resume command** | When the palette opens over a task with a resume command: the open detail's task, or the card selected on the board |
 | Actions | **New Task** (⌘N), **Refresh** (⌘R), **Keyboard Shortcuts** | Always |
 | Actions | **Back** (⌘[), **Forward** (⌘]) | When there is a page to go to |
-| Actions | **Go to** each sidebar section (⌘1 to ⌘5) | Every section except the current one |
+| Actions | **Go to** each sidebar section (⌘1 to ⌘5) | Every section except the one on screen. With a detail open, every section, because Go to the section under the detail closes the detail |
 
 Tasks come first because the palette is mostly for jumping to a task, as its placeholder says. 0.2 listed commands first.
 

@@ -523,6 +523,29 @@ private let twelveDone = (1...12).map { number in
 }
 
 @MainActor
+@Test func goToTheSectionUnderADetailClosesTheDetail() async throws {
+  let (model, directory) = try await makeModel(mixedBoard)
+  defer { try? FileManager.default.removeItem(at: directory) }
+  func goTo() -> [String] { actions(model).map(\.id).filter { $0.hasPrefix("section:") } }
+  let everySection = ["section:board", "section:needsYou", "section:working", "section:waiting", "section:done"]
+
+  model.section = .done
+  #expect(goTo() == ["section:board", "section:needsYou", "section:working", "section:waiting"])
+  await model.open("KAN-2")
+  #expect(goTo() == everySection)
+  model.paletteOpen = true
+  await model.perform(.showSection(.done))
+  #expect(model.page == .done)
+
+  model.section = .board
+  #expect(!goTo().contains("section:board"))
+  await model.open("KAN-1")
+  #expect(goTo() == everySection)
+  await model.perform(.showSection(.board))
+  #expect(model.page == .board)
+}
+
+@MainActor
 @Test func theKeyboardShortcutsCommandReplacesThePaletteWithoutLeavingTheDetail() async throws {
   let (model, directory) = try await makeModel(mixedBoard)
   defer { try? FileManager.default.removeItem(at: directory) }
