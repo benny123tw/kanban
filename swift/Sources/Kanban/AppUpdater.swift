@@ -8,7 +8,7 @@ final class AppUpdater: NSObject {
     self?.controller.checkForUpdates(nil)
   }
   private lazy var controller = SPUStandardUpdaterController(
-    startingUpdater: false, updaterDelegate: nil, userDriverDelegate: self)
+    startingUpdater: false, updaterDelegate: self, userDriverDelegate: self)
   private var observation: NSKeyValueObservation?
 
   init?(sandbox: DevSandbox?) {
@@ -23,11 +23,18 @@ final class AppUpdater: NSObject {
       MainActor.assumeIsolated { self?.status.canCheck = canCheck }
     }
     controller.startUpdater()
+    status.lastChecked = controller.updater.lastUpdateCheckDate
   }
 
   func updateWillShow(version: String, userInitiated: Bool) {
     guard !userInitiated else { return }
     status.availableVersion = version
+  }
+}
+
+extension AppUpdater: SPUUpdaterDelegate {
+  func updater(_ updater: SPUUpdater, didFinishUpdateCycleFor updateCheck: SPUUpdateCheck, error: (any Error)?) {
+    status.lastChecked = updater.lastUpdateCheckDate
   }
 }
 
