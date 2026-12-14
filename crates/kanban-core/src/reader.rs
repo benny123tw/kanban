@@ -506,7 +506,7 @@ mod tests {
 
     #[test]
     fn old_lines_with_removed_keys_still_load() {
-        let event = r#"{"v":1,"ts_ms":1,"agent":"claude","event":"SessionStart","session_id":"s","cwd":"/w","detail":{"source":"startup"},"env":{"tmux_pane":"%1","term_program":"Apple_Terminal"},"start_source":"startup"}"#;
+        let event = r#"{"v":1,"ts_ms":1,"agent":"claude","event":"SessionStart","session_id":"s","cwd":"/w","detail":{"source":"startup","permission_mode":"default","model":"gpt-5"},"env":{"tmux_pane":"%1","term_program":"Apple_Terminal"},"start_source":"startup"}"#;
         let Line::Event(ev) = parse_line(event) else {
             panic!("old event line did not load");
         };

@@ -4,29 +4,34 @@ import Testing
 
 @testable import KanbanUI
 
-private func tool(_ name: String, matches: Bool? = true, present: Bool = true) -> ToolHealth {
+func tool(_ name: String, matches: Bool? = true, present: Bool = true) -> ToolHealth {
   ToolHealth(
     name: name, path: "/fixture/.kanban/bin/\(name)", present: present, executable: present,
     matchesApp: matches)
 }
 
-private func report(
-  tools: [ToolHealth] = [tool("kan"), tool("kanban-hook")], findings: [HealthFinding] = []
+private func agent(_ agent: HookAgent, _ state: HookState, lastEventMs: UInt64? = nil) -> AgentHealth {
+  let path = agent == .claude ? "/fixture/.claude/settings.json" : "/fixture/.codex/hooks.json"
+  return AgentHealth(agent: agent, configPath: path, hookState: state, lastEventMs: lastEventMs)
+}
+
+func report(
+  tools: [ToolHealth] = [tool("kan"), tool("kanban-hook")],
+  agents: [AgentHealth] = [agent(.claude, .connected, lastEventMs: 1_000), agent(.codex, .notFound)],
+  findings: [HealthFinding] = []
 ) -> HealthReport {
   HealthReport(
     dataDir: "/fixture/data", dataDirExists: true,
     logFiles: [LogFileSize(name: "events.jsonl", bytes: 2048), LogFileSize(name: "events.1.jsonl", bytes: nil)],
     badEventLines: 0, badTaskLines: 0,
-    agents: [
-      AgentHealth(agent: .claude, configPath: "/fixture/.claude/settings.json", hookState: .connected, lastEventMs: 1_000),
-      AgentHealth(agent: .codex, configPath: "/fixture/.codex/hooks.json", hookState: .notFound, lastEventMs: nil),
-    ],
+    agents: agents,
     tools: tools,
     path: PathHealth(source: "your login shell (fish)", binOnPath: true, kan: "/fixture/.kanban/bin/kan"),
     findings: findings)
 }
 
 private let differs = HealthFinding(level: .warning, code: "tool_differs_from_app", message: "kan differs")
+private let repair = HealthFinding(level: .warning, code: "hooks_need_repair", message: "Codex hooks need repair")
 private let note = HealthFinding(level: .info, code: "codex_trust_unknown", message: "Codex trust")
 
 @MainActor
@@ -82,6 +87,90 @@ struct SettingsModelTests {
     #expect(settings.warnings == [differs])
     #expect(settings.notes == [note])
     #expect(!settings.checking)
+    #expect(settings.checkedAt != nil)
+  }
+
+  @Test func theSidebarSummarizesTheLastCheck() async {
+    let service = FakeSetupService()
+    let settings = SettingsModel(service: service, dataDirectory: "/fixture/data")
+    func expectStatus(_ line: String, alert: Bool, title: String, sourceLocation: SourceLocation = #_sourceLocation) {
+      #expect(settings.status.sidebarLine == line, sourceLocation: sourceLocation)
+      #expect(settings.status.isAlert == alert, sourceLocation: sourceLocation)
+      #expect(settings.status.title == title, sourceLocation: sourceLocation)
+    }
+    expectStatus("Checking…", alert: false, title: "Checking hooks, tools, and logs…")
+
+    service.health = .report(report())
+    await settings.refresh()
+    expectStatus("1 agent connected", alert: false, title: "Everything is connected")
+
+    service.health = .report(report(agents: [agent(.claude, .connected), agent(.codex, .connected)]))
+    await settings.refresh()
+    expectStatus("2 agents connected", alert: false, title: "Everything is connected")
+
+    service.health = .report(report(agents: [agent(.claude, .notFound), agent(.codex, .notFound)], findings: [note]))
+    await settings.refresh()
+    expectStatus("No agents connected", alert: false, title: "No agents are connected")
+
+    service.health = .report(report(findings: [repair, note]))
+    await settings.refresh()
+    expectStatus("1 problem", alert: true, title: "Codex hooks need repair")
+
+    service.health = .report(report(findings: [repair, differs, note]))
+    await settings.refresh()
+    expectStatus("2 problems", alert: true, title: "Codex hooks need repair")
+
+    service.summary = ToolsSummary(line: "Differ from this app.", needsReplace: true)
+    await settings.refresh()
+    expectStatus("Tools need an update", alert: true, title: "The installed tools don’t match this app")
+
+    service.health = .failed("data directory must be a valid absolute path")
+    await settings.refresh()
+    expectStatus("Check failed", alert: true, title: "The health check could not run")
+  }
+
+  @Test func settingsReopensOnThePaneLastShown() throws {
+    let temporary = try TemporaryDefaults()
+    defer { temporary.remove() }
+    let service = FakeSetupService()
+    let settings = SettingsModel(service: service, dataDirectory: "/fixture/data", defaults: temporary.defaults)
+    #expect(settings.history.current == .general)
+
+    settings.history.visit(.shortcuts)
+    settings.history.visit(.agentsAndTools)
+    settings.history.goBack()
+    let reopened = SettingsModel(service: service, dataDirectory: "/fixture/data", defaults: try temporary.reopened())
+    #expect(reopened.history.current == .shortcuts)
+    #expect(!reopened.history.canGoBack)
+    #expect(!reopened.history.canGoForward)
+
+    temporary.defaults.set("unknown", forKey: SettingsModel.paneKey)
+    let unknown = SettingsModel(service: service, dataDirectory: "/fixture/data", defaults: temporary.defaults)
+    #expect(unknown.history.current == .general)
+  }
+
+  @Test func aCheckReadsTheEventLogSizeWithItsArchives() async throws {
+    let directory = try TemporaryDirectory()
+    defer { directory.remove() }
+    try directory.write("events.jsonl", bytes: 1_000)
+    try directory.write(archiveName(1), bytes: 4_000)
+    let service = FakeSetupService()
+    service.health = .report(report())
+    let settings = SettingsModel(service: service, dataDirectory: directory.url.path)
+    #expect(settings.eventLogBytes == nil)
+
+    await settings.refresh()
+    #expect(settings.eventLogBytes == 5_000)
+
+    try directory.write("events.1.jsonl", bytes: 2_000)
+    await settings.refresh()
+    #expect(settings.eventLogBytes == 7_000)
+
+    let healthReads = service.healthReads.count
+    try directory.write("events.jsonl", bytes: 3_000)
+    await settings.rereadEventLog()
+    #expect(settings.eventLogBytes == 9_000)
+    #expect(service.healthReads.count == healthReads)
   }
 
   @Test func aFailedCheckShowsItsMessage() async {
@@ -162,21 +251,23 @@ struct SettingsModelTests {
   @Test func rowsDescribeAgentsToolsAndPath() {
     let now: UInt64 = 121_000
     let health = report()
-    #expect(SettingsView.agentLine(health.agents[0], now: now) == "Connected · last event 2m ago")
-    #expect(SettingsView.agentLine(health.agents[1], now: now) == "Not set up on this Mac")
-    #expect(SettingsView.toolLine(tool("kan", matches: false)) == "Differs from this app")
-    #expect(SettingsView.toolLine(tool("kan", present: false)) == "Missing")
+    #expect(AgentsToolsSettingsView.agentLine(health.agents[0], now: now) == "Connected · last event 2m ago")
+    #expect(AgentsToolsSettingsView.agentLine(health.agents[1], now: now) == "Not set up on this Mac")
+    #expect(AgentsToolsSettingsView.toolLine(tool("kan", matches: false)) == "Differs from this app")
+    #expect(AgentsToolsSettingsView.toolLine(tool("kan", present: false)) == "Missing")
     let installed = health.tools[0].path
-    #expect(SettingsView.pathLine(health.path, installed: installed) == "kan is on PATH in your login shell (fish)")
     #expect(
-      SettingsView.pathLine(
+      AgentsToolsSettingsView.pathLine(health.path, installed: installed) == "kan is on PATH in your login shell (fish)")
+    #expect(
+      AgentsToolsSettingsView.pathLine(
         PathHealth(source: "your login shell (fish)", binOnPath: true, kan: "/opt/old/.kanban/bin/kan"),
         installed: installed) == "/opt/old/.kanban/bin/kan runs as kan in your login shell (fish)")
     #expect(
-      SettingsView.pathLine(PathHealth(source: "your login shell (zsh)", binOnPath: false, kan: nil), installed: installed)
+      AgentsToolsSettingsView.pathLine(
+        PathHealth(source: "your login shell (zsh)", binOnPath: false, kan: nil), installed: installed)
         == "kan isn’t on PATH in your login shell (zsh)")
-    #expect(SettingsView.pathLine(nil, installed: installed) == "Couldn’t read your login shell’s PATH")
-    #expect(SettingsView.logLine(health.logFiles) == "events.jsonl 2 KB · events.1.jsonl none")
+    #expect(AgentsToolsSettingsView.pathLine(nil, installed: installed) == "Couldn’t read your login shell’s PATH")
+    #expect(AgentsToolsSettingsView.logLine(health.logFiles) == "events.jsonl 2 KB · events.1.jsonl none")
   }
 
   @Test func rereadingNotificationsFollowsSystemSettingsWithoutACheck() async {

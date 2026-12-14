@@ -1,0 +1,91 @@
+import Foundation
+import KanbanBindings
+
+/// A Settings row that search finds and scrolls to.
+enum SettingsRowID: Hashable {
+  case updates, appearance, notifications, dataFolder, eventLog
+  case shortcut(KeyAction), resetShortcuts
+  case healthCheck, replaceTools, agent(HookAgent), setUpAgents, tool(String), path, logs, toolsVersion
+}
+
+struct SettingsSearchEntry: Equatable, Identifiable {
+  let id: SettingsRowID
+  let pane: SettingsPane
+  let label: String
+  /// A shortcut's binding as its row shows it.
+  var keys: String?
+  /// Other words that find the row.
+  var terms: [String] = []
+}
+
+struct SettingsSearchGroup: Equatable, Identifiable {
+  let pane: SettingsPane
+  let entries: [SettingsSearchEntry]
+  var id: SettingsPane { pane }
+}
+
+enum SettingsSearch {
+  /// The rows each pane shows now, so a result never opens a pane without its row.
+  @MainActor static func entries(
+    settings: SettingsModel, keymap: Keymap, updateStatus: UpdateStatus?
+  ) -> [SettingsSearchEntry] {
+    let general = [
+      SettingsSearchEntry(
+        id: .updates, pane: .general,
+        label: updateStatus.map { $0.actionTitle.replacing("…", with: "") } ?? "Version",
+        terms: ["Software update", "Version"] + (updateStatus?.availableVersion.map { ["Kanban \($0)"] } ?? [])),
+      SettingsSearchEntry(
+        id: .appearance, pane: .general, label: "Appearance", terms: ["Auto", "Light", "Dark", "Theme"]),
+      SettingsSearchEntry(
+        id: .notifications, pane: .general, label: "Notify when a session needs you", terms: ["Notifications"]),
+      SettingsSearchEntry(id: .dataFolder, pane: .general, label: "Data folder", terms: ["Show in Finder"]),
+      SettingsSearchEntry(id: .eventLog, pane: .general, label: "Event log", terms: ["Logs", "Events", "Archives"]),
+    ]
+    let shortcuts =
+      ShortcutSettingsView.groups.flatMap(\.actions).map { action in
+        SettingsSearchEntry(id: .shortcut(action), pane: .shortcuts, label: action.title, keys: keymap.display(action))
+      }
+      + [SettingsSearchEntry(id: .resetShortcuts, pane: .shortcuts, label: "Reset all shortcuts")]
+    var agentsAndTools = [
+      SettingsSearchEntry(id: .healthCheck, pane: .agentsAndTools, label: "Check Again", terms: ["Health", "Problems"])
+    ]
+    if settings.offersReplace {
+      agentsAndTools.append(SettingsSearchEntry(id: .replaceTools, pane: .agentsAndTools, label: "Replace Tools"))
+    }
+    let report = settings.report
+    agentsAndTools += (report?.agents ?? []).map { agent in
+      SettingsSearchEntry(
+        id: .agent(agent.agent), pane: .agentsAndTools, label: AgentsToolsSettingsView.name(agent.agent),
+        terms: ["Hooks"])
+    }
+    agentsAndTools.append(
+      SettingsSearchEntry(id: .setUpAgents, pane: .agentsAndTools, label: "Set up agents", terms: ["Hooks"]))
+    if let report {
+      agentsAndTools += report.tools.map { tool in
+        SettingsSearchEntry(id: .tool(tool.name), pane: .agentsAndTools, label: tool.name)
+      }
+      agentsAndTools += [
+        SettingsSearchEntry(id: .path, pane: .agentsAndTools, label: "PATH"),
+        SettingsSearchEntry(id: .logs, pane: .agentsAndTools, label: "Logs"),
+      ]
+    }
+    if settings.tools != nil {
+      agentsAndTools.append(SettingsSearchEntry(id: .toolsVersion, pane: .agentsAndTools, label: "Version"))
+    }
+    return agentsAndTools + general + shortcuts
+  }
+
+  /// Entries whose label, keys, or terms contain `query`, ignoring case and accents, grouped by
+  /// pane in sidebar order. Empty for a blank query.
+  static func results(_ query: String, in entries: [SettingsSearchEntry]) -> [SettingsSearchGroup] {
+    let query = query.trimmingCharacters(in: .whitespacesAndNewlines)
+    guard !query.isEmpty else { return [] }
+    let found = entries.filter { entry in
+      ([entry.label] + [entry.keys].compactMap { $0 } + entry.terms).contains { $0.localizedStandardContains(query) }
+    }
+    return SettingsPane.allCases.compactMap { pane in
+      let entries = found.filter { $0.pane == pane }
+      return entries.isEmpty ? nil : SettingsSearchGroup(pane: pane, entries: entries)
+    }
+  }
+}

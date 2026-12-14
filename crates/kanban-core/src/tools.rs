@@ -1,4 +1,4 @@
-//! Installs `kan` and `kanban-hook` into `~/.kanban/bin` and keeps them in step with the app (release plan D1).
+//! Installs `kan` and `kanban-hook` into `~/.kanban/bin` and keeps them in step with the app.
 //!
 //! Every install records the pair it wrote in `.kanban-tools.json`. At launch the app replaces the pair on its own
 //! only when both files are still the recorded ones and the app is newer; anything else waits for the user to choose

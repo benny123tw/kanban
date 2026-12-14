@@ -16,8 +16,8 @@ pub use detail::{
 };
 pub use error::BoardError;
 pub use health::{
-    health_report, AgentHealth, HealthFinding, HealthLevel, HealthReport, LogFileSize, PathHealth,
-    ToolHealth,
+    event_log_bytes, health_report, AgentHealth, HealthFinding, HealthLevel, HealthReport,
+    LogFileSize, PathHealth, ToolHealth,
 };
 pub use observer::{BoardIssue, BoardNotification, BoardObserver, NotificationKind, ObserverError};
 pub use setup::{

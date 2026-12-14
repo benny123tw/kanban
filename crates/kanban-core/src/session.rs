@@ -49,15 +49,13 @@ pub struct Session {
     pub ended_ms: Option<u64>,
     pub state_before_end: Option<SessionState>,
     /// Codex turns still live when the session ended mid-turn, sorted. A `codex exec` run can end
-    /// without its `Stop` hook, so its rollout is the only record that these turns finished (#33).
+    /// without its `Stop` hook, so its rollout is the only record that these turns finished.
     pub open_turns_at_end: Vec<String>,
     /// The rollout recorded an error-free `task_complete` for every turn in `open_turns_at_end`.
     /// Set by [`confirm_codex_completions`] when the logs are read, never by the fold.
     pub open_turns_completed: bool,
     pub first_prompt: Option<String>,
-    pub last_prompt: Option<String>,
     pub session_title: Option<String>,
-    pub last_message: Option<String>,
     pub next_step: Option<String>,
     /// When the turn that set `next_step` ended; later events such as `SessionEnd` leave it.
     pub next_step_ms: Option<u64>,
@@ -66,7 +64,6 @@ pub struct Session {
     pub last_turn_ended_with_question: bool,
     pub blocked_reason: Option<String>,
     pub last_error: Option<String>,
-    pub tmux_pane: Option<String>,
     pub event_count: u64,
     /// Codex `turn_id`s that ended. A delayed `PermissionRequest` for one of them cannot reopen the dialog.
     pub ended_turns: HashSet<String>,
@@ -143,16 +140,13 @@ impl Session {
             open_turns_at_end: Vec::new(),
             open_turns_completed: false,
             first_prompt: None,
-            last_prompt: None,
             session_title: None,
-            last_message: None,
             next_step: None,
             next_step_ms: None,
             next_marker_ms: None,
             last_turn_ended_with_question: false,
             blocked_reason: None,
             last_error: None,
-            tmux_pane: None,
             event_count: 0,
             ended_turns: HashSet::new(),
             live_turns: HashSet::new(),
@@ -197,9 +191,6 @@ fn apply_event(s: &mut Session, ev: &Event, event_order: Option<usize>) {
     if ev.transcript_path.is_some() {
         s.transcript_path = ev.transcript_path.clone();
     }
-    if ev.env.tmux_pane.is_some() {
-        s.tmux_pane = ev.env.tmux_pane.clone();
-    }
     let revives = matches!(kind, Kind::Blocked | Kind::Prompt | Kind::SessionStart);
     if let Some(turn) = live_turn.filter(|_| !s.ended || revives) {
         s.live_turns.insert(turn.to_owned());
@@ -242,7 +233,6 @@ fn apply_event(s: &mut Session, ev: &Event, event_order: Option<usize>) {
                 if s.first_prompt.is_none() {
                     s.first_prompt = Some(p.clone());
                 }
-                s.last_prompt = Some(p.clone());
             }
         }
         Kind::Blocked => {
@@ -294,7 +284,6 @@ fn apply_event(s: &mut Session, ev: &Event, event_order: Option<usize>) {
             s.raw_state = SessionState::Idle;
             s.blocked_reason = None;
             if let Some(m) = ev.detail.last_message.as_ref() {
-                s.last_message = Some(m.clone());
                 s.next_step = parse_next_step(m);
                 s.next_step_ms = s.next_step.as_ref().map(|_| ev.ts_ms);
                 s.next_marker_ms = s.next_step_ms.or(s.next_marker_ms);

@@ -438,7 +438,7 @@ impl Kanban {
         })
     }
 
-    /// Update an existing task. Returns its canonical ID. Intent and next-step edits are yours only (M3 D2),
+    /// Update an existing task. Returns its canonical ID. Intent and next-step edits are yours only,
     /// so they must come from the user without a session.
     pub fn task_op(
         &self,
