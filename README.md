@@ -1,6 +1,6 @@
 # kanban (`kan`)
 
-An agent-first task tracker that retains activity and context across Claude Code and Codex work. Agents write through the `kan` CLI (`claim`, `note`, `block`, `done`). The macOS app reads the same logs and currently shows a summary of tasks and unassigned sessions. Formerly "AgentBoard".
+An agent-first task tracker that retains activity and context across Claude Code and Codex work. Agents write through the `kan` CLI (`claim`, `note`, `block`, `done`). The macOS app reads the same logs and shows a board, task detail, a sidebar, a command palette, settings, and notifications. Formerly "AgentBoard".
 
 > M0 recorded real Claude Code and Codex CLI hook events on macOS with a shell shim. The Rust implementation is tested against synthetic fixtures. See the [M0 results](docs/m0/README.md#results) and the [M2 plan](docs/m2-plan.md).
 
@@ -71,14 +71,14 @@ Inside: `events.jsonl` (written by the hook) and `tasks.jsonl` (written by the C
 
 ## Install
 
-Kanban runs on Apple silicon Macs with macOS 26. It is ad-hoc signed and requires the one-time Gatekeeper approval below if you download it in a browser. Use the DMG steps to install 0.2. Starting with 0.2, Kanban checks for updates daily and offers to install them in the app. Each release has a DMG and its SHA-256. [GitHub Releases](https://github.com/benny123tw/kanban/releases)
+Kanban runs on Apple silicon Macs with macOS 26. It is ad-hoc signed and requires the one-time Gatekeeper approval below if you download it in a browser. Use the DMG steps to install the latest stable tag. Starting with 0.2, Kanban checks for updates daily and offers to install them in the app. Each release has a DMG and its SHA-256. [GitHub Releases](https://github.com/benny123tw/kanban/releases)
 
-1. Download the release into a new folder and check it. Replace `v0.2.0` with the tag you are installing. A release candidate carries the same file names as its stable release, so keep each release in its own folder. The commands work in zsh and fish.
+1. Download the latest stable release into a new folder and check it. In the commands, `vX.Y.Z` is that tag. A release candidate carries the same file names as its stable release, so keep each release in its own folder. The commands work in zsh and fish.
 
    ```sh
-   mkdir ~/Downloads/kanban-v0.2.0
-   cd ~/Downloads/kanban-v0.2.0
-   gh release download v0.2.0 -R benny123tw/kanban -p 'Kanban-*.dmg*' && shasum -a 256 -c Kanban-*.dmg.sha256
+   mkdir ~/Downloads/kanban-vX.Y.Z
+   cd ~/Downloads/kanban-vX.Y.Z
+   gh release download vX.Y.Z -R benny123tw/kanban -p 'Kanban-*.dmg*' && shasum -a 256 -c Kanban-*.dmg.sha256
    ```
 
    A browser download works too. Download both files into a new folder and run the same `shasum` line there.

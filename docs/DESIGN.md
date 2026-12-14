@@ -609,11 +609,11 @@ The UniFFI adapter maps the same core snapshot that `kan list --json` uses into 
 
 ### 7.7 Health report (`kan doctor`)
 
-`health::report` in the core builds one read-only report. `kan doctor` prints it, and the app's Settings window shows the same report (§9.0, item 6).
+`health::report` in the core builds one read-only report. `kan doctor` prints it, including archive count and total bytes. The FFI `HealthReport` drops the archive totals, and Settings shows the rest of that report (§9.0, item 6). Its General pane adds the event log's total size, archives included, from the FFI's `event_log_bytes`.
 
 | Check | How | Finding |
 |---|---|---|
-| Data directory and log sizes | `events.jsonl`, `events.1.jsonl`, `tasks.jsonl` sizes, plus the count and total bytes of committed archive files | A missing directory is a note: it appears with the first event. A path that is not a directory, or cannot be read, is a warning. An `events.jsonl` of twice the rotation size (20 MB) is a warning: only the running app rotates it (§7.1) |
+| Data directory and log sizes | `events.jsonl`, `events.1.jsonl`, and `tasks.jsonl` sizes. Archive count and total bytes are `kan doctor` output only; Settings shows only the event log's total | A missing directory is a note: it appears with the first event. A path that is not a directory, or cannot be read, is a warning. An `events.jsonl` of twice the rotation size (20 MB) is a warning: only the running app rotates it (§7.1) |
 | Bad lines | The board's event replay reads the committed archives and both raw generations together. The task parser reads `tasks.jsonl` | Bad raw lines, unreadable logs, and skipped archive segments produce warnings. A torn write or a task op from a newer `kan` can make a bad raw line (§7.5, version skew) |
 | Hooks per agent | `hooks::status`, the same check as `kan hooks status` | Not installed, needing repair, or an unreadable config is a warning. A missing config directory is a note |
 | Last event per agent | Newest `ts_ms` per agent in the event log, with the board's agent aliases | Never a warning: a quiet log only means no agent ran. A connected agent with no events is a note, unless a log could not be read |
