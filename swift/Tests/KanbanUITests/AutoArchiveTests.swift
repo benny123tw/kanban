@@ -63,6 +63,11 @@ private struct DoneTasks {
 }
 
 @MainActor
+private final class Flag {
+  var isSet = false
+}
+
+@MainActor
 @Suite(.timeLimit(.minutes(1)))
 struct AutoArchiveTests {
   @Test func theScheduleSetsTheDaysThenRunsThePassWhenAppliedAndAgainEachDay() async {
@@ -136,6 +141,35 @@ struct AutoArchiveTests {
     let row = try #require(DetailProjection(detail: detail).activity.first)
     #expect(row.who == "Kanban")
     #expect(row.action == "archived")
+  }
+
+  @Test func shutdownWaitsForAPassInFlightAndStartsNoOther() async throws {
+    let fixture = try DoneTasks()
+    defer { fixture.remove() }
+    let lock = fixture.directory.appendingPathComponent("tasks.lock")
+    try Data("held by the test".utf8).write(to: lock)
+    let model = BoardModel(dataDirectory: fixture.directory.path, loadNow: false)
+    model.setAutoArchive(days: 7)
+
+    let pass = Task { await model.archiveDone() }
+    try await Task.sleep(for: .milliseconds(300))
+    let stopped = Flag()
+    let shutdown = Task {
+      await model.shutdown()
+      stopped.isSet = true
+    }
+    try await Task.sleep(for: .milliseconds(300))
+    #expect(!stopped.isSet)
+
+    try FileManager.default.removeItem(at: lock)
+    await shutdown.value
+    #expect(try fixture.archived() == ["KAN-1": "auto"])
+    #expect(!FileManager.default.fileExists(atPath: lock.path))
+    await pass.value
+
+    model.setAutoArchive(days: 1)
+    await model.archiveDone()
+    #expect(try fixture.archived() == ["KAN-1": "auto"])
   }
 
   @Test func thePassDoesNotCreateAMissingDataFolder() async throws {

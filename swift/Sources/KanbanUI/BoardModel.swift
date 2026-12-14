@@ -166,6 +166,8 @@ public final class BoardModel {
   @ObservationIgnored private var liveDetailLoad: (key: DetailKey, generation: Int, task: Task<Void, Never>)?
   /// Pull reads wait for this, because a board that is still running serves its last publication.
   @ObservationIgnored private var nativeStop: Task<Void, Never>?
+  /// The newest automatic archive pass. Each waits for the one before, so shutdown waits for all.
+  @ObservationIgnored private var autoArchivePass: Task<UInt64, Never>?
 
   private enum Mode {
     case pull
@@ -366,10 +368,12 @@ public final class BoardModel {
     await stopWorker(after: session).value
   }
 
-  /// For app termination: prevents any later start, including one scheduled at launch, then
-  /// stops the worker off the main actor.
+  /// For app termination: prevents any later start, including one scheduled at launch, and any
+  /// later archive pass. It waits for a pass in flight, because a process that exits mid-write
+  /// leaves `tasks.lock` behind, then stops the worker off the main actor.
   public func shutdown() async {
     shuttingDown = true
+    await autoArchivePass?.value
     await stopLive()
   }
 
@@ -802,9 +806,14 @@ public final class BoardModel {
   }
 
   func archiveDone() async {
-    guard let board else { return }
-    let archived = await runBlocking { (try? board.autoArchiveDone()) ?? 0 }
-    if archived > 0 { await refresh() }
+    guard let board, !shuttingDown else { return }
+    let previous = autoArchivePass
+    let pass = Task {
+      await previous?.value
+      return await runBlocking { (try? board.autoArchiveDone()) ?? 0 }
+    }
+    autoArchivePass = pass
+    if await pass.value > 0, !shuttingDown { await refresh() }
   }
 
   private func actionTarget(_ clicked: String?) -> String? {
