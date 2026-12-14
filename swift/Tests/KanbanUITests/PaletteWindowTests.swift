@@ -12,6 +12,12 @@ import Testing
 @Suite(.serialized) struct PaletteWindowTests {
   enum Layer {
     case palette, shortcuts
+    /// The palette alone, without the layer that places it, reporting the size SwiftUI gave it.
+    case measuredPalette(MeasuredSize)
+  }
+
+  final class MeasuredSize {
+    var size: CGSize = .zero
   }
 
   @MainActor private struct Hosted {
@@ -76,6 +82,10 @@ import Testing
     case .shortcuts:
       model.shortcutsOpen = true
       root = AnyView(KeyboardShortcutsLayer(model: model))
+    case .measuredPalette(let measured):
+      model.paletteOpen = true
+      root = AnyView(
+        CommandPaletteView(model: model).onGeometryChange(for: CGSize.self, of: \.size) { measured.size = $0 })
     }
     let host = NSHostingView(rootView: root.environment(keymap.keymap))
     host.sizingOptions = []
@@ -83,7 +93,7 @@ import Testing
     let hosted = Hosted(
       window: window, host: host, model: model, copied: copied, keymap: keymap, directory: directory)
     await hosted.settle()
-    if layer == .palette {
+    if model.paletteOpen {
       // The palette focuses its field in a later update.
       for _ in 0..<100 where !(window.firstResponder is NSTextView) { await hosted.settle(turns: 1) }
       try #require(window.firstResponder is NSTextView, "the search field never took focus")
@@ -95,12 +105,22 @@ import Testing
     (view as? View) ?? view.subviews.lazy.compactMap { first(type, in: $0) }.first
   }
 
-  /// The palette's surface is the outermost view inside the hosting view that holds its search field.
-  /// The frame is in window coordinates, with the origin at the bottom left.
+  /// The palette's frame in window coordinates, with the origin at the bottom left. Only the glass
+  /// surface gets AppKit views of its own, and the opaque one drawn under Reduce Transparency has none.
+  /// So the frame comes from the two AppKit views every palette with results has: the list spans the
+  /// palette's width, the search field is centered in the top row, and a hairline and the footer sit
+  /// below the list.
   private static func paletteFrame(in host: NSView) throws -> NSRect {
     let field = try #require(first(NSTextField.self, in: host))
-    let surface = try #require(sequence(first: field, next: \.superview).first { $0.superview === host })
-    return surface.convert(surface.bounds, to: nil)
+    let list = try #require(first(NSScrollView.self, in: host))
+    let fieldFrame = field.convert(field.bounds, to: nil)
+    let listFrame = list.convert(list.bounds, to: nil)
+    let top = fieldFrame.midY + Theme.Metric.paletteFieldHeight / 2
+    let bottom = listFrame.minY - 1 - Theme.Metric.paletteFooterHeight
+    // Converting through the view tree leaves errors near 1e-13 pt.
+    func snapped(_ value: CGFloat) -> CGFloat { (value * 1_000).rounded() / 1_000 }
+    return NSRect(
+      x: snapped(listFrame.minX), y: snapped(bottom), width: snapped(listFrame.width), height: snapped(top - bottom))
   }
 
   /// Thirty tasks fill the list past its height limit, so the palette is as tall as it gets.
@@ -166,13 +186,15 @@ import Testing
   /// A long pasted query that matches nothing must not wrap the empty state and push the palette out
   /// of the window.
   @Test func anUnmatchedQueryKeepsTheEmptyStateToOneLine() async throws {
-    let hosted = try await host([task("KAN-1", .idle)])
+    let measured = MeasuredSize()
+    let hosted = try await host([task("KAN-1", .idle)], showing: .measuredPalette(measured))
     defer { hosted.close() }
     try await hosted.press("zq", keyCode: 6)
-    let short = try Self.paletteFrame(in: hosted.host)
+    let short = measured.size
+    #expect(short.width == Theme.Metric.paletteWidth)
 
     try await hosted.press(String(repeating: "zq ", count: 1_000), keyCode: 6)
-    #expect(try Self.paletteFrame(in: hosted.host) == short)
+    #expect(measured.size == short)
   }
 
   /// Both global hotkeys bound makes the sheet's last group as tall as it gets.
