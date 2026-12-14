@@ -602,6 +602,12 @@ public final class BoardModel {
     return outcome
   }
 
+  /// Nil while the page shows the snapshot or a copy cached in history.
+  var detailReadThisVisit: TaskDetail? {
+    guard let openTaskID, detailReadFor == openTaskID, detail?.task.id == openTaskID else { return nil }
+    return detail
+  }
+
   public var canActOnDetail: Bool {
     openTaskID != nil && detailReadFor == openTaskID && !isSavingDetail
   }

@@ -1,4 +1,5 @@
 import Foundation
+import KanbanBindings
 
 public enum PaletteAction: Hashable, Sendable {
   case openTask(String)
@@ -168,7 +169,7 @@ extension BoardModel {
         entries.append(.command("markDone", "Mark done", .markDone(task.id)))
       }
     }
-    if let command = cards.first(where: { $0.id == taskUnderPalette })?.resumeCommand {
+    if let command = taskUnderPalette?.resumeCommand {
       entries.append(.command("copyResumeCommand", "Copy resume command", .copyResumeCommand(command)))
     }
     entries.append(.command("newTask", "New Task", keyAction: .newTask, .newTask))
@@ -180,10 +181,11 @@ extension BoardModel {
     return entries
   }
 
-  private var taskUnderPalette: String? {
+  /// In pull mode the open task's detail can be newer than the board, so it wins once read.
+  private var taskUnderPalette: TaskView? {
     switch page {
-    case .task(let taskID): taskID
-    case .board: selectedTaskID
+    case .task(let taskID): detailReadThisVisit?.task ?? projection?.task(taskID)
+    case .board: selectedTaskID.flatMap { projection?.task($0) }
     case .needsYou, .working, .waiting, .done: nil
     }
   }

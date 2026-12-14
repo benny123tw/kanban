@@ -263,6 +263,68 @@ func controlChordsMoveThePaletteSelection(key: String, movement: KeyAction) thro
   #expect(copyAction() == nil, "a list page has no selected task")
 }
 
+/// Pull-mode logs that change between reads. The board and the detail are separate reads, so the
+/// detail can be newer than the board's snapshot.
+private final class ChangingLogs: @unchecked Sendable {
+  private let lock = NSLock()
+  private var board: TaskView
+  private var detailRead: TaskView?
+  private var held = false
+  private let gate = DispatchSemaphore(value: 0)
+
+  init(_ task: TaskView) { board = task }
+
+  func update(board: TaskView, detail: TaskView, holdingTheDetail: Bool) {
+    lock.withLock { (self.board, detailRead, held) = (board, detail, holdingTheDetail) }
+  }
+
+  func release() { gate.signal() }
+
+  func snapshot() -> BoardSnapshot { lock.withLock { KanbanUITests.snapshot(tasks: [board]) } }
+
+  func detail() -> TaskDetail {
+    let (task, hold) = lock.withLock { (detailRead ?? board, held) }
+    if hold { _ = gate.wait(timeout: .now() + 10) }
+    return KanbanUITests.detail(task)
+  }
+}
+
+@MainActor
+@Test func copyResumeCommandTakesTheOpenDetailOnceThisVisitHasReadIt() async throws {
+  func needsYou(_ sessions: SessionView...) -> TaskView { task("KAN-1", .needsYou, sessions: sessions) }
+  let logs = ChangingLogs(needsYou(session("s1", state: .needsInput, last: 1, resume: "claude --resume s1")))
+  let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+  try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+  defer { try? FileManager.default.removeItem(at: directory) }
+  let model = BoardModel(
+    dataDirectory: directory.path, launchError: nil, loadNow: false, readSnapshot: { _ in logs.snapshot() },
+    readDetail: { _, _ in logs.detail() })
+  await model.refresh()
+  func copyAction() -> PaletteAction? { actions(model).first { $0.title == "Copy resume command" }?.action }
+
+  await model.open("KAN-1")
+  await model.goBack()?.value
+  logs.update(
+    board: needsYou(
+      session("s1", last: 1, resume: "claude --resume s1"),
+      session("s2", state: .needsInput, last: 2, resume: "claude --resume s2")),
+    detail: needsYou(
+      session("s1", last: 1, resume: "claude --resume s1"),
+      session("s2", last: 2, resume: "claude --resume s2"),
+      session("s3", state: .needsInput, last: 3, resume: "claude --resume s3"),
+      session("s4", state: .working, last: 4, resume: "codex resume s4")),
+    holdingTheDetail: true)
+  await model.refresh()
+
+  let reading = model.goForward()
+  #expect(model.page == .task("KAN-1"))
+  #expect(copyAction() == .copyResumeCommand("claude --resume s2"), "the snapshot's, not the copy cached in history")
+
+  logs.release()
+  await reading?.value
+  #expect(copyAction() == .copyResumeCommand("claude --resume s3"), "the detail's waiting session, not its newest")
+}
+
 @MainActor
 @Test func theFooterShowsTheArrowsAndAddsReboundMoveKeys() throws {
   let temporary = try TemporaryKeymap()
