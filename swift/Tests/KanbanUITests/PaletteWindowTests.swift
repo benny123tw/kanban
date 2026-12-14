@@ -354,6 +354,7 @@ import Testing
       let field = try #require(Self.first(NSTextField.self, in: hosted.host))
       #expect(field.stringValue == "k")
     case .shortcuts:
+      try #require(hosted.model.shortcutsOpen)
       try await hosted.pressOpenKey(for: .shortcuts)
       #expect(!hosted.model.shortcutsOpen)
     }
