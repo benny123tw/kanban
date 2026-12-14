@@ -21,6 +21,12 @@ struct TemporaryDirectory {
   }
 }
 
+/// A name kanban-core accepts as a compaction archive.
+func archiveName(_ sequence: Int) -> String {
+  let padded = String(format: "%020d", sequence)
+  return "events.archive-\(padded)-00000001765000000000-1a2b-17f3c-fa0-0123456789abcdef0123456789abcdef.jsonl"
+}
+
 @Suite struct PaneHistoryTests {
   @Test func backAndForwardRetraceTheVisitedPanes() {
     var history = PaneHistory(.general)
@@ -72,13 +78,15 @@ struct TemporaryDirectory {
     defer { directory.remove() }
     try directory.write("events.jsonl", bytes: 100)
     try directory.write("events.1.jsonl", bytes: 20)
-    try directory.write("events.archive-00000000000000000001-00000001765000000000-a1.jsonl", bytes: 3_000)
-    try directory.write("events.archive-00000000000000000002-00000001766000000000-b2.jsonl", bytes: 400)
+    try directory.write(archiveName(1), bytes: 3_000)
+    try directory.write(archiveName(2), bytes: 400)
+    try directory.write("events.archive-backup.jsonl", bytes: 50_000)
+    try directory.write("events.archive-00000000000000000003-00000001765000000000-a1.jsonl", bytes: 50_000)
     try directory.write("tasks.jsonl", bytes: 50_000)
     try directory.write("events.lock", bytes: 50_000)
     try directory.write(".events.archive.tmp", bytes: 50_000)
     try FileManager.default.createDirectory(
-      at: directory.url.appendingPathComponent("events.archive-folder.jsonl"), withIntermediateDirectories: false)
+      at: directory.url.appendingPathComponent(archiveName(4)), withIntermediateDirectories: false)
 
     #expect(await EventLog.bytes(in: directory.url.path) == 3_520)
   }

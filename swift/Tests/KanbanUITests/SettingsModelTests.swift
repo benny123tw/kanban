@@ -153,7 +153,7 @@ struct SettingsModelTests {
     let directory = try TemporaryDirectory()
     defer { directory.remove() }
     try directory.write("events.jsonl", bytes: 1_000)
-    try directory.write("events.archive-00000000000000000001-00000001765000000000-a1.jsonl", bytes: 4_000)
+    try directory.write(archiveName(1), bytes: 4_000)
     let service = FakeSetupService()
     service.health = .report(report())
     let settings = SettingsModel(service: service, dataDirectory: directory.url.path)

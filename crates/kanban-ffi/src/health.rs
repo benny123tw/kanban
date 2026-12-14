@@ -1,6 +1,8 @@
 use std::ffi::OsStr;
+use std::fs;
 
 use kanban_core::health as core;
+use kanban_core::paths::{is_archive_name, EVENTS_FILE, EVENTS_ROTATED_FILE};
 
 use crate::setup::{absolute_path, hook_home};
 use crate::{BoardError, HookAgent, HookState};
@@ -59,6 +61,25 @@ pub struct HealthReport {
     pub tools: Vec<ToolHealth>,
     pub path: Option<PathHealth>,
     pub findings: Vec<HealthFinding>,
+}
+
+/// The bytes of the event log in `data_dir`: the current and rotated files and every archive that
+/// compaction wrote. `None` when the directory can't be listed.
+#[uniffi::export]
+pub fn event_log_bytes(data_dir: String) -> Option<u64> {
+    let entries = fs::read_dir(data_dir).ok()?;
+    Some(
+        entries
+            .flatten()
+            .filter(|entry| {
+                let name = entry.file_name();
+                name == EVENTS_FILE || name == EVENTS_ROTATED_FILE || is_archive_name(&name)
+            })
+            .filter_map(|entry| entry.metadata().ok())
+            .filter(|metadata| metadata.is_file())
+            .map(|metadata| metadata.len())
+            .sum(),
+    )
 }
 
 /// The report `kan doctor` prints. `path` is one `PATH` value and `path_source` names whose it is.

@@ -1,7 +1,9 @@
 use std::fmt::Debug;
 use std::fs;
 
-use kanban_ffi::{health_report, install_tools, BoardError, HealthLevel, HookState, UniFfiTag};
+use kanban_ffi::{
+    event_log_bytes, health_report, install_tools, BoardError, HealthLevel, HookState, UniFfiTag,
+};
 use uniffi::{Lift, Lower};
 
 fn assert_round_trip<T: Clone + Debug + PartialEq + Lift<UniFfiTag> + Lower<UniFfiTag>>(record: T) {
@@ -91,4 +93,24 @@ fn only_invalid_arguments_throw() {
     .unwrap();
     assert!(!missing.data_dir_exists);
     assert!(missing.path.is_none());
+}
+
+#[test]
+fn the_event_log_size_counts_only_the_logs_and_archives_core_reads() {
+    let root = tempfile::tempdir().unwrap();
+    let archive = "events.archive-00000000000000000001-00000001765000000000-\
+                   1a2b-17f3c-fa0-0123456789abcdef0123456789abcdef.jsonl";
+    for (name, bytes) in [
+        ("events.jsonl", 100),
+        ("events.1.jsonl", 20),
+        (archive, 3),
+        ("events.archive-backup.jsonl", 5_000),
+        ("tasks.jsonl", 5_000),
+    ] {
+        fs::write(root.path().join(name), vec![b'x'; bytes]).unwrap();
+    }
+
+    let data_dir = root.path().to_str().unwrap().to_owned();
+    assert_eq!(event_log_bytes(data_dir.clone()), Some(123));
+    assert_eq!(event_log_bytes(format!("{data_dir}/missing")), None);
 }

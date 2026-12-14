@@ -235,25 +235,8 @@ enum HealthStatus: Equatable {
 }
 
 enum EventLog {
-  /// The current and rotated logs and the archives that compaction writes. The names follow
-  /// kanban-core's `paths::EVENTS_FILE`, `paths::EVENTS_ROTATED_FILE`, and `archive::PREFIX`.
-  static func contains(_ fileName: String) -> Bool {
-    fileName == "events.jsonl" || fileName == "events.1.jsonl"
-      || (fileName.hasPrefix("events.archive-") && fileName.hasSuffix(".jsonl"))
-  }
-
   /// Nil when the folder can't be listed.
   static func bytes(in directory: String) async -> UInt64? {
-    await runBlocking {
-      let keys: Set<URLResourceKey> = [.isRegularFileKey, .fileSizeKey]
-      guard
-        let files = try? FileManager.default.contentsOfDirectory(
-          at: URL(fileURLWithPath: directory, isDirectory: true), includingPropertiesForKeys: Array(keys))
-      else { return nil }
-      return files.filter { contains($0.lastPathComponent) }.reduce(0) { total, file in
-        guard let values = try? file.resourceValues(forKeys: keys), values.isRegularFile == true else { return total }
-        return total + UInt64(values.fileSize ?? 0)
-      }
-    }
+    await runBlocking { KanbanBindings.eventLogBytes(dataDir: directory) }
   }
 }
