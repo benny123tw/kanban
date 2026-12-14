@@ -502,7 +502,7 @@ private let twelveDone = (1...12).map { number in
 }
 
 @MainActor
-@Test func openingATaskFromAnotherSectionShowsItOnTheBoardAndBackReturns() async throws {
+@Test func aTaskOpenedFromAListPageOpensOverItAndBothEscAndBackReturnThere() async throws {
   let (model, directory) = try await makeModel(mixedBoard)
   defer { try? FileManager.default.removeItem(at: directory) }
   model.section = .done
@@ -510,12 +510,39 @@ private let twelveDone = (1...12).map { number in
 
   await model.perform(.openTask("KAN-2"))
   #expect(!model.paletteOpen)
-  #expect(model.section == .board)
+  #expect(model.section == .done)
   #expect(model.page == .task("KAN-2"))
   #expect(model.detail?.task.id == "KAN-2")
 
   await model.goBack()?.value
   #expect(model.page == .done)
+  await model.goForward()?.value
+  #expect(model.page == .task("KAN-2"))
+  model.closeDetail()
+  #expect(model.page == .done)
+}
+
+@MainActor
+@Test func goToTheSectionUnderADetailClosesTheDetail() async throws {
+  let (model, directory) = try await makeModel(mixedBoard)
+  defer { try? FileManager.default.removeItem(at: directory) }
+  func goTo() -> [String] { actions(model).map(\.id).filter { $0.hasPrefix("section:") } }
+  let everySection = ["section:board", "section:needsYou", "section:working", "section:waiting", "section:done"]
+
+  model.section = .done
+  #expect(goTo() == ["section:board", "section:needsYou", "section:working", "section:waiting"])
+  await model.open("KAN-2")
+  #expect(goTo() == everySection)
+  model.paletteOpen = true
+  await model.perform(.showSection(.done))
+  #expect(model.page == .done)
+
+  model.section = .board
+  #expect(!goTo().contains("section:board"))
+  await model.open("KAN-1")
+  #expect(goTo() == everySection)
+  await model.perform(.showSection(.board))
+  #expect(model.page == .board)
 }
 
 @MainActor

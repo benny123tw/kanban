@@ -27,7 +27,13 @@ public enum ScrollKey: Hashable, Sendable {
   /// Detail offsets belong to one task; the board and the status lists keep theirs across pages.
   var belongsToTask: Bool { self == .detailMain || self == .detailProperties }
 
-  var scrollsByHalfPage: Bool { self == .board || self == .detailMain }
+  /// Each page's main scroll view.
+  var scrollsByHalfPage: Bool {
+    switch self {
+    case .board, .needsYou, .working, .waiting, .done, .detailMain: true
+    case .columns, .detailProperties: false
+    }
+  }
 }
 
 enum HalfPage {
@@ -86,6 +92,7 @@ public struct TopRow: Equatable, Sendable {
 
 /// One visited page of the board window, with what it takes to show it again as it was left.
 public struct HistoryEntry {
+  /// The sidebar item, which an open detail covers.
   public let section: BoardSection
   public let openTaskID: String?
   public let selectedTaskID: String?
@@ -95,12 +102,13 @@ public struct HistoryEntry {
   public let scroll: [ScrollKey: ScrollSpot]
 
   public var page: Page {
+    if let openTaskID { return .task(openTaskID) }
     switch section {
+    case .board: return .board
     case .needsYou: return .needsYou
     case .working: return .working
     case .waiting: return .waiting
     case .done: return .done
-    case .board: return openTaskID.map(Page.task) ?? .board
     }
   }
 }

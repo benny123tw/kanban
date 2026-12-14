@@ -37,11 +37,14 @@ private final class Recording {
   @Test func settingsListsEveryActionOnceUnderTheSheetsHeadings() {
     let groups = ShortcutSettingsView.groups
     #expect(
-      groups.map(\.title) == ["Global", "Commands", "Board", "Board and task detail", "Task detail", "Command palette"])
+      groups.map(\.title) == [
+        "Global", "Commands", "Board and lists", "Board", "Every page", "Task detail", "Command palette",
+      ])
     #expect(
       groups.map(\.note) == [
-        "From any app", "While Kanban is active", "Single keys while the board has focus", "On the board and in a task",
-        "While a task is open", "While the palette is open",
+        "From any app", "While Kanban is active", "Single keys on the board and the list pages",
+        "Single keys while the board has focus", "On the board, the lists, and in a task", "While a task is open",
+        "While the palette is open",
       ])
     #expect(
       groups.map(\.actions) == [
@@ -50,7 +53,8 @@ private final class Recording {
           .commandPalette, .newTask, .refresh, .showBoard, .showNeedsYou, .showWorking, .showWaiting, .showDone, .back,
           .forward, .settings, .openBoard,
         ],
-        [.boardCursorDown, .boardCursorUp, .boardCursorLeft, .boardCursorRight, .boardFirst, .boardLast, .boardOpen],
+        [.boardCursorDown, .boardCursorUp, .boardFirst, .boardLast, .boardOpen],
+        [.boardCursorLeft, .boardCursorRight],
         [.boardPalette, .boardShortcuts, .boardHalfPageDown, .boardHalfPageUp],
         [.detailNext, .detailPrevious],
         [.paletteDown, .paletteUp],
@@ -66,10 +70,10 @@ private final class Recording {
     let actions = ShortcutSettingsView.groups.dropFirst(2).flatMap(\.actions)
     #expect(
       actions.map { keymap.display($0) }
-        == ["j", "k", "h", "l", "gg", "G", "o", "/", "?", "⌃D", "⌃U", "j", "k", "⌃J", "⌃K"])
+        == ["j", "k", "gg", "G", "o", "h", "l", "/", "?", "⌃D", "⌃U", "j", "k", "⌃J", "⌃K"])
     #expect(
       actions.map { action in keymap.binding(for: action).map(action.spoken) } == [
-        "J", "K", "H", "L", "G G", "Shift G", "O", "Slash", "Question mark", "Control D", "Control U", "J", "K",
+        "J", "K", "G G", "Shift G", "O", "H", "L", "Slash", "Question mark", "Control D", "Control U", "J", "K",
         "Control J", "Control K",
       ])
   }
@@ -248,7 +252,7 @@ private final class Recording {
     #expect(keymap.bind(KeyChord("!", .command), to: .newTask) == nil)
 
     let recording = Recording(keymap)
-    let noCommand = "Board and task detail shortcuts can’t use the Command key."
+    let noCommand = "Board, list, and task detail shortcuts can’t use the Command key."
     let shiftCommandOne = try keyEvent(kVK_ANSI_1, "!", [.shift, .command])
     #expect(recording.press(shiftCommandOne, for: .boardOpen)?.announcement == noCommand)
     #expect(try recording.press(keyEvent(kVK_ANSI_J, "j", .command), for: .detailNext)?.announcement == noCommand)

@@ -81,6 +81,69 @@ import Testing
     #expect(keymap.action(for: commandQuestion, in: .board) == nil)
   }
 
+  @Test func listPagesTakeTheBoardsVerticalKeysOpenAndTheKeysOfEveryPage() throws {
+    let temporary = try TemporaryKeymap()
+    defer { temporary.remove() }
+    let keymap = temporary.keymap
+    let acting: [(KeyEquivalent, String, SwiftUI.EventModifiers, KeyAction)] = [
+      ("j", "j", [], .boardCursorDown),
+      ("k", "k", [], .boardCursorUp),
+      (.downArrow, "", [], .boardCursorDown),
+      (.upArrow, "", [], .boardCursorUp),
+      ("g", "g", [], .boardFirst),
+      ("g", "G", .shift, .boardLast),
+      ("o", "o", [], .boardOpen),
+      (.return, "\r", [], .boardOpen),
+      ("/", "/", [], .boardPalette),
+      ("/", "?", .shift, .boardShortcuts),
+      ("d", "\u{4}", .control, .boardHalfPageDown),
+      ("u", "\u{15}", .control, .boardHalfPageUp),
+    ]
+    for (key, characters, modifiers, action) in acting {
+      #expect(keymap.action(for: ShortcutPress(key: key, characters: characters, modifiers: modifiers), in: .list) == action)
+    }
+    for (key, characters) in [(KeyEquivalent("h"), "h"), ("l", "l"), (.leftArrow, ""), (.rightArrow, ""), ("x", "x")] {
+      #expect(keymap.action(for: ShortcutPress(key: key, characters: characters), in: .list) == nil, "\(characters)")
+    }
+    #expect(Page.needsYou.keyScope == .list)
+    #expect(Page.done.keyScope == .list)
+    #expect(Page.board.keyScope == .board)
+    #expect(Page.task("KAN-1").keyScope == .detail)
+  }
+
+  @Test func savedAndNewBindingsApplyOnTheListPages() throws {
+    let temporary = try configured(["board.cursorDown": entry("n"), "board.palette": entry("p")])
+    defer { temporary.remove() }
+    let keymap = temporary.keymap
+    #expect(keymap.action(for: ShortcutPress(key: "n", characters: "n"), in: .list) == .boardCursorDown)
+    #expect(keymap.action(for: ShortcutPress(key: "j", characters: "j"), in: .list) == nil)
+    #expect(keymap.action(for: ShortcutPress(key: "p", characters: "p"), in: .list) == .boardPalette)
+    #expect(keymap.action(for: ShortcutPress(key: "/", characters: "/"), in: .list) == nil)
+
+    #expect(keymap.bind(KeyChord("e", []), to: .boardOpen) == nil)
+    #expect(keymap.action(for: ShortcutPress(key: "e", characters: "e"), in: .list) == .boardOpen)
+    #expect(keymap.action(for: ShortcutPress(key: .return, characters: "\r"), in: .list) == .boardOpen)
+    keymap.clear(.boardShortcuts)
+    #expect(keymap.action(for: ShortcutPress(key: "/", characters: "?", modifiers: .shift), in: .list) == nil)
+  }
+
+  /// The list scope overlaps only itself, and every list action is also a board action, so the defaults keep every
+  /// chord, and a chord a list action holds is refused to the actions that share a page with it.
+  @Test func theListScopeAddsNoConflictsAndGuardsItsChords() throws {
+    let temporary = try TemporaryKeymap()
+    defer { temporary.remove() }
+    let keymap = temporary.keymap
+    #expect(Keymap.resolve([:]) == Keymap.defaultBindings)
+    for action in KeyAction.allCases where action.scopes.contains(.list) {
+      #expect(action.scopes.contains(.board), "\(action)")
+      let chord = try #require(action.defaultChord)
+      #expect(keymap.refusal(for: chord, binding: action) == nil, "\(action)")
+    }
+    #expect(keymap.refusal(for: KeyChord("o", []), binding: .boardPalette) == .usedBy(.boardOpen))
+    #expect(keymap.refusal(for: KeyChord("j", .command), binding: .boardCursorDown) == .noCommand)
+    #expect(keymap.refusal(for: KeyChord("o", []), binding: .detailNext) == nil, "lists do not overlap task detail")
+  }
+
   @Test func doubleTapUsesOnlySeparateMatchingPressesAndTheMonitorCanCancelIt() throws {
     let temporary = try TemporaryKeymap()
     defer { temporary.remove() }
@@ -224,15 +287,19 @@ import Testing
       KeyboardShortcutsView.pageRows(in: scope, keymap: keymap).map { ([$0.title] + $0.keys).joined(separator: " ") }
     }
     #expect(hints(detail: false) == ["move j k", "open ↩", "keys ?"])
-    #expect(hints(detail: true) == ["board esc", "next task J K", "keys ?"])
+    #expect(hints(detail: true) == ["close esc", "next task J K", "keys ?"])
     #expect(sheet(.board) == [
       "Move between cards j k ↓ ↑", "Move between columns h l ← →", "First / last card gg G",
       "Scroll half a page down / up ⌃D ⌃U", "Open selected card ↩ o", "Open command palette /",
       "Toggle keyboard shortcuts ?",
     ])
     #expect(sheet(.detail) == [
-      "Next / previous task j k", "Scroll half a page down / up ⌃D ⌃U", "Return to board esc",
+      "Next / previous task j k", "Scroll half a page down / up ⌃D ⌃U", "Close task detail esc",
       "Open command palette /", "Toggle keyboard shortcuts ?",
+    ])
+    #expect(sheet(.list) == [
+      "Move between cards j k ↓ ↑", "First / last card gg G", "Scroll half a page down / up ⌃D ⌃U",
+      "Open selected card ↩ o", "Open command palette /", "Toggle keyboard shortcuts ?",
     ])
     #expect(sheet(.palette).first == "Move selection ↓ ↑ ⌃J ⌃K")
 
@@ -244,14 +311,14 @@ import Testing
     keymap.clear(.boardShortcuts)
     keymap.clear(.paletteUp)
     #expect(hints(detail: false) == ["move down n", "move up k", "open ↩ i"])
-    #expect(hints(detail: true) == ["board esc", "previous task K"])
+    #expect(hints(detail: true) == ["close esc", "previous task K"])
     #expect(sheet(.board) == [
       "Move down n", "Move up k", "Move between cards ↓ ↑", "Move between columns h l ← →",
       "First card ⌃A", "Last card G", "Scroll half a page down ⌃F", "Scroll half a page up ⌃U",
       "Open selected card ↩ i", "Open command palette /",
     ])
     #expect(sheet(.detail) == [
-      "Previous task k", "Scroll half a page down ⌃F", "Scroll half a page up ⌃U", "Return to board esc",
+      "Previous task k", "Scroll half a page down ⌃F", "Scroll half a page up ⌃U", "Close task detail esc",
       "Open command palette /",
     ])
     #expect(sheet(.palette) == [

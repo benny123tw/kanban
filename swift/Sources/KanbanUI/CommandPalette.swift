@@ -196,7 +196,9 @@ extension BoardModel {
     entries.append(.command("keyboardShortcuts", "Keyboard Shortcuts", .keyboardShortcuts))
     if canGoBack { entries.append(.command("goBack", "Back", keyAction: .back, .goBack)) }
     if canGoForward { entries.append(.command("goForward", "Forward", keyAction: .forward, .goForward)) }
-    entries += BoardSection.allCases.filter { $0 != section }.map(PaletteEntry.section)
+    // An open detail covers its section, and Go to that section closes the detail.
+    let sectionOnScreen = openTaskID == nil ? section : nil
+    entries += BoardSection.allCases.filter { $0 != sectionOnScreen }.map(PaletteEntry.section)
     return entries
   }
 

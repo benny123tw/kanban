@@ -336,9 +336,9 @@ All Rust calls run off the main actor. Errors surface as text near the control t
 
 - Cards and rows are buttons. Their label reads ID, title, status, agents, session count, and age, for example “KAN-19, Task timeline projection in core, Working, Claude and Codex, 3 sessions, updated 12 seconds ago”.
 - Icon-only and repeated buttons carry a specific label, for example “Copy resume command for KAN-18”.
-- Everything is reachable with the keyboard. Focus rings use the system style. The board's cards also have a keyboard cursor (§4.9).
+- Everything is reachable with the keyboard. Focus rings use the system style. The board's cards and the list pages' rows also have a keyboard cursor, which VoiceOver reads as selected (§4.9).
 - The held-⌘ badges are hidden from accessibility because VoiceOver already announces shortcuts. Under Reduce Motion the badges appear and disappear instantly (§4.10).
-- Each shortcut recorder in Settings (§4.11) is a button labeled with its action, such as “New Task shortcut”. Its value spells out the binding, such as “Shift Command T”. Board and task detail keys read “J”, “Slash”, “Question mark”, or “G G” for the double tap. A cleared binding reads “None”, and a recorder that is recording reads “Recording”. VoiceOver announces the start of a recording, each refusal with its reason and whether Replace is available, and each result, such as “New Task set to Shift Command T.” **Clear** and **Reset** are actions on the recorder, because the row hides those buttons until the pointer or keyboard focus reaches it. They and **Replace** carry labels that name the action. Under Full Keyboard Access, Tab and Shift-Tab reach the field and its buttons, and Tab also ends a recording. A recording field has a 2 pt ring in the system accent.
+- Each shortcut recorder in Settings (§4.11) is a button labeled with its action, such as “New Task shortcut”. Its value spells out the binding, such as “Shift Command T”. Board, list, and task detail keys read “J”, “Slash”, “Question mark”, or “G G” for the double tap. A cleared binding reads “None”, and a recorder that is recording reads “Recording”. VoiceOver announces the start of a recording, each refusal with its reason and whether Replace is available, and each result, such as “New Task set to Shift Command T.” **Clear** and **Reset** are actions on the recorder, because the row hides those buttons until the pointer or keyboard focus reaches it. They and **Replace** carry labels that name the action. Under Full Keyboard Access, Tab and Shift-Tab reach the field and its buttons, and Tab also ends a recording. A recording field has a 2 pt ring in the system accent.
 - The five ink tiers, `blockedText`, and `needsYou` meet 4.5:1 on `window` and `card` in both appearances. Status glyphs meet 3:1 on `card`. The dark `done` glyph is `#63646A` at 3.10:1, up from the original `#5C5D63` at 2.78:1. It keeps a small margin over 3:1 and stays the quietest glyph. The selection ring or its backing meets 3:1 on `card` for every system accent in both appearances. A test process cannot set the system accent, so the test runs the backing rule on each accent's `controlAccentColor` as measured on macOS 26.5.
 - Respect Reduce Motion (§2.4), Reduce Transparency (see §5, §4.7, and §4.8), and Increase Contrast (use `hairlineHighContrast`).
 
@@ -350,7 +350,7 @@ On a fresh open, a J / K move, or a return to a history page without a cached de
 
 The board window keeps keyboard focus at its root so replacing or closing the detail preserves keyboard navigation. While the sidebar's Unassigned title field is open, the root leaves the keyboard to that field (§4.9).
 
-- **Header**: the toolbar keeps **Refresh** and **New Task**, and its title becomes the breadcrumb “Board › KAN-n”; clicking “Board” goes back. With the focus gate open (§4.9), the trailing hints show `esc` board, `J` `K` next task, and `?` keys. Pressing `/` opens the command palette and `?` opens Keyboard Shortcuts. ⌃D and ⌃U scroll the main column half a page down and up, and leave the properties column where it is (§4.9). Escape and the breadcrumb return straight to the board, however many tasks J / K went through, and J / K open the next and previous task in the same board column, stopping at the ends. The board and the detail are separate reads; when the detail puts the task in a different column, the board is read again so the column J / K follow matches the status shown. J / K move only when the two agree: otherwise they wait for a board read, then move only if the user is still on the same detail (no page change, other task, or close in between, even returning to the same task) and the two now agree; otherwise the key is dropped. Refreshes alone do not cancel a waiting key. If a refresh can no longer read the open task, the old detail is replaced by a failure view with Try again. Creating a task with ⌘N closes the detail so the new card shows selected on the board.
+- **Header**: the toolbar keeps **Refresh** and **New Task**, and its title becomes the breadcrumb that names the page under the detail, such as “Board › KAN-n” or “Needs you › KAN-n”. Clicking the page's name closes the detail. With the focus gate open (§4.9), the trailing hints show `esc` close, `J` `K` next task, and `?` keys. Pressing `/` opens the command palette and `?` opens Keyboard Shortcuts. ⌃D and ⌃U scroll the main column half a page down and up, and leave the properties column where it is (§4.9). A detail opens over the page it was opened from, which the sidebar keeps selected. Escape and the breadcrumb return straight to that page, however many tasks J / K went through, and J / K open the next and previous task in the same board column, stopping at the ends. They walk the board column also when the detail was opened from a list (§4.9, List pages). The board and the detail are separate reads; when the detail puts the task in a different column, the board is read again so the column J / K follow matches the status shown. J / K move only when the two agree: otherwise they wait for a board read, then move only if the user is still on the same detail (no page change, other task, or close in between, even returning to the same task) and the two now agree; otherwise the key is dropped. Refreshes alone do not cancel a waiting key. If a refresh can no longer read the open task, the old detail is replaced by a failure view with Try again. Creating a task with ⌘N closes the detail so the new card shows selected on the board.
 - **Back and forward**: see §9.1.
 - **Main column** (max 980 pt including 32 × 48 padding):
   - Title (22 semibold).
@@ -364,7 +364,7 @@ The board window keeps keyboard focus at its root so replacing or closing the de
 
 ### 9.1 Back and forward
 
-The board window keeps a history of the pages it showed, including the board, the sidebar lists, and each task detail. Opening a task, switching sections, and closing the detail with Escape or the Board breadcrumb each add a page. Reopening the page on screen adds nothing. J / K add no page: they change the task within one visit to the detail, the way arrow keys change the selection in Finder while ⌘[ returns to the previous folder. So one Back from a detail returns to where it was opened from, however many tasks J / K went through, and Forward returns to the task the visit ended on. J / K also keep the forward pages, and each task they open starts at the top. The board's cursor keys add no page either (§4.9). Opening a task from the board selects its card before the board is recorded, so Back returns to the board with that card selected. Going back or forward restores the page as it was left: its section, selected card, and the offsets of its scroll views (the board and its columns, the Needs you list, and both detail columns). The board and Needs you keep their offsets across pages, while a task opened anew starts at the top. The history holds the newest 50 pages, and a new page drops the forward ones.
+The board window keeps a history of the pages it showed, including the board, the sidebar lists, and each task detail. Opening a task, switching sections, and closing the detail with Escape or the Board breadcrumb each add a page. Reopening the page on screen adds nothing. J / K add no page: they change the task within one visit to the detail, the way arrow keys change the selection in Finder while ⌘[ returns to the previous folder. So one Back from a detail returns to where it was opened from, however many tasks J / K went through, and Forward returns to the task the visit ended on. J / K also keep the forward pages, and each task they open starts at the top. The board's cursor keys add no page either (§4.9). Opening a task from the board selects its card before the board is recorded, so Back returns to the board with that card selected. Opening one from a list page selects its row the same way. Going back or forward restores the page as it was left: its section, selected card, and the offsets of its scroll views (the board and its columns, the Needs you list, and both detail columns). The board and Needs you keep their offsets across pages, while a task opened anew starts at the top. The history holds the newest 50 pages, and a new page drops the forward ones.
 
 | Input | Behavior |
 | --- | --- |
@@ -489,7 +489,7 @@ M3 adds **Working** (⌘3), **Waiting for next** (⌘4), and **Done** (⌘5) bel
 | Waiting for next | Your move | Idle, Stale, Open, each newest first; empty groups are hidden | Idle: a session is open and waiting for its next prompt. Stale: no events for 10 minutes. Open: no session running. |
 | Done | Finished tasks, newest first | Today, Yesterday, Last 7 days, Older, by the local day the task was done, on the live clock | A done task no longer binds its branch, so new sessions on that branch are not assigned to it. |
 
-A row shows the status glyph, the id, the title, a note, the branch (SF Mono 10.5, middle-truncated, 150 pt), agent avatars, the session count, and the age. Unfinished rows have **Copy resume** when a session has a resume command. The note is the next step as “Next: …”, or “Note: …” when core fell back to the newest note, otherwise the intent when it differs from the title. A done row shows only that intent, with its title in `inkBody`. Done lists all unarchived done tasks, including the column's overflow, and J and K in a done task's detail walk that list. VoiceOver reads a done row's age as “finished”. Opening a row works like Needs you: Back returns to the list. Choosing any sidebar item closes an open detail, so Board shows the board; Back brings the detail again. The empty states are “No agent is working on a task right now.”, “Nothing is waiting for its next step.”, and “No finished tasks yet. Use Mark done in a task, or run kan done.”
+A row shows the status glyph, the id, the title, a note, the branch (SF Mono 10.5, middle-truncated, 150 pt), agent avatars, the session count, and the age. Unfinished rows have **Copy resume** when a session has a resume command. The note is the next step as “Next: …”, or “Note: …” when core fell back to the newest note, otherwise the intent when it differs from the title. A done row shows only that intent, with its title in `inkBody`. Done lists all unarchived done tasks, including the column's overflow, and J and K in a done task's detail walk that list. VoiceOver reads a done row's age as “finished”. Opening a row works like Needs you: the detail opens over the list, and Esc, the breadcrumb, and Back return to it (§9). Choosing any sidebar item closes an open detail, so Board shows the board; Back brings the detail again. The keyboard moves a selection on each list (§4.9). The empty states are “No agent is working on a task right now.”, “Nothing is waiting for its next step.”, and “No finished tasks yet. Use Mark done in a task, or run kan done.”
 
 When any tasks are archived, Done ends with a quiet “N archived” line. **Show** reveals dimmed rows below the done groups, newest archive first. **Hide** collapses them. Each row opens the archived task's detail and Back returns to Done. When only archived tasks remain, the section reads “No done tasks on the board.” Archived tasks stay out of board columns, counts and overflow, the popover, the menu bar badge, and notifications.
 
@@ -499,7 +499,7 @@ When any tasks are archived, Done ends with a quiet “N archived” line. **Sho
 
 **Go › Command Palette…** (⌘K) opens a palette 104 pt below the top of the board window, 640 pt wide and centered. ⌘K again closes it. The item is disabled while the setup guide, the New Task sheet, or a detail edit is open. From Settings or the popover, ⌘K first brings the board window forward ([#36](https://github.com/benny123tw/kanban/issues/36)).
 
-On the board and in task detail, `/` opens the same palette while the focus gate in §4.9 is open.
+On every page of the board window, `/` opens the same palette while the focus gate in §4.9 is open. The pages are the board, the four list pages, and a task's detail ([#145](https://github.com/benny123tw/kanban/issues/145)).
 
 The layout follows the v3 mockup, as decided on 2026-12-14 in [#127](https://github.com/benny123tw/kanban/issues/127).
 
@@ -525,7 +525,7 @@ The list is at most 389 pt tall: the padding, both headers, and eight and a half
 | Actions | **Copy resume command** | When the palette opens over a task with a resume command: the open detail's task, or the card selected on the board |
 | Actions | **New Task** (⌘N), **Refresh** (⌘R), **Keyboard Shortcuts** | Always |
 | Actions | **Back** (⌘[), **Forward** (⌘]) | When there is a page to go to |
-| Actions | **Go to** each sidebar section (⌘1 to ⌘5) | Every section except the current one |
+| Actions | **Go to** each sidebar section (⌘1 to ⌘5) | Every section except the one on screen. With a detail open, every section, because Go to the section under the detail closes the detail |
 
 Tasks come first because the palette is mostly for jumping to a task, as its placeholder says. 0.2 listed commands first.
 
@@ -547,7 +547,7 @@ Esc closes only the palette and leaves an open detail in place. While the palett
 
 The search field takes the keyboard when the palette opens, however it opens, and again whenever the board window becomes active. Typing, ↑, ↓, Return, and Esc therefore work at once, also after a return from another app. Each opening is a new palette with an empty query, also when it opens during the previous palette's 120 ms fade-out. §4.9 gives the rule for both overlays and the Esc fallback on the board root.
 
-Opening a task from the palette works like clicking its card: the Board shows the task's detail, and Back returns to the page the palette was opened on.
+Opening a task from the palette works like clicking its card: the task's detail opens over the page the palette was opened on, and Esc and Back return to that page.
 
 All palette behavior lives in one table, one ranking function, and one action switch: `BoardModel.paletteEntries`, `PaletteSearch`, and `BoardModel.perform(_:)`. The table marks the tasks past the first 5 as `searchOnly`, and `PaletteSearch` leaves those out for an empty query. The table builds done rows from each `TaskView`, not from a `TaskCard`, because the palette rebuilds the table on every keystroke. `PaletteResults` groups the ranked entries into sections and moves the selection. A new action is one entry and one case, and Swift tests cover the table, the ranking, the sections, and the selection without a window. `BoardModel` copies through a function that tests replace with a recorder, because a sandboxed test run may not reach the pasteboard service. `PaletteWindowTests` hosts the palette in an offscreen window at the minimum size. It checks the width, the top inset, and the fit, also with a long unmatched query. It sends ↓, ↑, Return, and ⌘Return to the search field, and checks that each selected row stays in view, with its section's header when it is the first row. It also checks that Return and ⌘Return run nothing after a refresh takes the selected row out of the list. It also hosts the whole board window to check the keyboard rule in §4.9 for the palette and Keyboard Shortcuts. It reopens each overlay during its fade-out, and it has the window resign and regain key status while no view holds the keyboard. Then it checks that the overlay holds the keyboard, and that an Esc pressed before an overlay takes the keyboard closes it without closing the detail underneath. The dropped focus request after ⌘K or `/` appears only in a live key window, so these tests do not cover it (§4.9).
 
@@ -599,8 +599,9 @@ The rows with a problem (check failed, tools waiting, warnings) show the sidebar
 | --- | --- |
 | Global | From any app |
 | Commands | While Kanban is active |
+| Board and lists | Single keys on the board and the list pages |
 | Board | Single keys while the board has focus |
-| Board and task detail | On the board and in a task |
+| Every page | On the board, the lists, and in a task |
 | Task detail | While a task is open |
 | Command palette | While the palette is open |
 
@@ -616,7 +617,7 @@ The last card, “Reset all shortcuts”, has **Reset All…**. It asks before i
 
 ### 4.9 Keyboard cursor on the board
 
-The board's selected card is also its keyboard cursor. The keys below are the defaults on the board page while no detail is open. The palette, Keyboard Shortcuts, and half-page actions also work in a task detail. Both pages handle and display the effective bindings from §4.11, which Settings can change.
+The board's selected card is also its keyboard cursor. The keys below are the defaults on the board page while no detail is open. The palette, Keyboard Shortcuts, and half-page actions work on every page: the board, the list pages, and a task detail. The list pages also have a cursor of their own ([List pages](#list-pages) below). Every page handles and displays the effective bindings from §4.11, which Settings can change.
 
 | Key | Behavior |
 | --- | --- |
@@ -648,16 +649,16 @@ Some accents are too light to stand out from a light card on their own: Yellow m
 
 The ring and its backing are drawn inside the card's edge, over its border. They move neither the layout nor the text, and the columns' scroll views cannot clip them. They are drawn after the 55% opacity of Done cards, so a selected Done card keeps a full-strength ring. The `dropTarget` outline is dashed, so it stays distinct from the solid ring whatever the accent, even when the selected card sits next to the drop target. While a dragged session is over the selected card, the `dropTarget` outline replaces the ring, so the two never show on the same card. Increase Contrast keeps the ring.
 
-The board and detail bindings act only while all of these hold. By default, half-page scrolling requires Control alone. Caps Lock may be on. With Shift, Option, Command, or Fn added, the default half-page chords leave the event to the system and other shortcuts. A text field keeps ⌃D and ⌃U, so in the palette's search field or a detail edit ⌃D still deletes forward.
+The page bindings act only while all of these hold. By default, half-page scrolling requires Control alone. Caps Lock may be on. With Shift, Option, Command, or Fn added, the default half-page chords leave the event to the system and other shortcuts. A text field keeps ⌃D and ⌃U, so in the palette's search field or a detail edit ⌃D still deletes forward.
 
 - The board window's root holds keyboard focus. The root's key handlers also see keys typed into a field inside the window, so focus on the root itself is required.
-- The board or a task detail is on screen. A failed board read replaces it with Try again (§7) while the last board stays loaded, and the keys do nothing then.
+- The board, a list page, or a task detail is on screen. A failed board read replaces it with Try again (§7) while the last board stays loaded, and the keys do nothing then.
 - No swipe is running.
 - No detail edit is open.
 - The command palette, the New Task sheet, and Keyboard Shortcuts are closed.
 - The Unassigned title field in the sidebar (§6, Create task from session) is closed.
 
-The trailing toolbar shows `j` `k` move, `↩` open, and `?` keys on the board, and the detail hints in §9. Both rows use the same focus gate as the keys and follow the effective bindings. The board's Return hint stays available as a fixed alias, and the toolbar also shows an override for Open selected card. When a changed binding splits a hint, each part takes its action's name in lowercase, such as “move down”. They disappear when focus leaves the root or something else takes the keyboard, so a loss of keyboard control is visible. Opening or closing tasks, moving between them, and refreshing leave the hints available while the root retains focus. The held-⌘ badges have their own window-level gate (§4.10).
+The trailing toolbar shows `j` `k` move, `↩` open, and `?` keys on the board and the list pages, and the detail hints in §9. Both rows use the same focus gate as the keys and follow the effective bindings. The board's Return hint stays available as a fixed alias, and the toolbar also shows an override for Open selected card. When a changed binding splits a hint, each part takes its action's name in lowercase, such as “move down”. They disappear when focus leaves the root or something else takes the keyboard, so a loss of keyboard control is visible. Opening or closing tasks, moving between them, and refreshing leave the hints available while the root retains focus. The held-⌘ badges have their own window-level gate (§4.10).
 
 The root takes the keyboard back after many events, such as a task opened from a notification or the popover. While the Unassigned title field is open, the root skips these hand-backs, and Esc, J, and K in the detail also leave their keys to the field. Once the field closes, the root takes the keyboard back. When an overlay was opened over the title field, the field takes the keyboard back after the last overlay closes, with its text selected as on any focus. Setting the root's focus state to false would also take the keyboard from the field, so the root skips the hand-back entirely.
 
@@ -666,17 +667,43 @@ While the palette or Keyboard Shortcuts is open, that overlay holds the keyboard
 - In a key window, SwiftUI drops the search field's focus request when the request is made in the update that ⌘K or `/` started. The palette therefore asks one turn after it appears, as the detail's edit field does. The Keyboard Shortcuts sheet is not a text field, and it takes the keyboard in its appear handler.
 - A closing overlay fades out over 120 ms. When the overlay opens again during the fade, such as with ⌘K right after Esc, SwiftUI brings back the fading view with its old state, such as the palette's query, and does not run its appear handler again, so the overlay does not take the keyboard. Each opening is therefore a new overlay view, with the model's opening count as its identity.
 
-**Keyboard Shortcuts** opens with `?` on the board or in detail, or with the always-available palette action. It uses the palette's 640 pt width and 16 pt corners, centered horizontally, but sits 80 pt below the top of the window instead of the palette's 104 pt. With both global hotkeys bound, the sheet is 508 pt tall: at 80 pt it ends 12 pt above the bottom of the 600 pt minimum window, and at 104 pt it would run 12 pt past. A changed binding splits its shared row into one row per action, so the sheet can still outgrow the window: with both hotkeys and a rebound palette move key it is 556 pt tall. The sheet then stops 12 pt above the bottom of the window, and its groups scroll below the title. A scroll view takes all the height it is offered, so the sheet uses one only when the groups don't fit. `PaletteWindowTests` checks both cases. The panel fades over 120 ms, also under Reduce Motion. An opaque `card` fill and a `cardBorderStrong` hairline keep the palette the window's only glass layer (§1). The sheet uses the palette's keycaps and groups the available bindings into Board, Task detail, Command palette, Anywhere in the window, and Anywhere on your Mac. The last group lists the bound global hotkeys (§4.11), and the sheet leaves it out when neither is bound. Each group reads the effective bindings from the keymap (§4.11) and leaves out cleared actions. Related actions share a row while their keys are the defaults. When any binding in that row changes, each bound action gets its own row. Fixed aliases remain visible.
+**Keyboard Shortcuts** opens with `?` on any page, or with the always-available palette action. It uses the palette's 640 pt width and 16 pt corners, centered horizontally, but sits 80 pt below the top of the window instead of the palette's 104 pt. With both global hotkeys bound, the sheet is 508 pt tall: at 80 pt it ends 12 pt above the bottom of the 600 pt minimum window, and at 104 pt it would run 12 pt past. A changed binding splits its shared row into one row per action, so the sheet can still outgrow the window: with both hotkeys and a rebound palette move key it is 556 pt tall. The sheet then stops 12 pt above the bottom of the window, and its groups scroll below the title. A scroll view takes all the height it is offered, so the sheet uses one only when the groups don't fit. `PaletteWindowTests` checks both cases. The panel fades over 120 ms, also under Reduce Motion. An opaque `card` fill and a `cardBorderStrong` hairline keep the palette the window's only glass layer (§1). The sheet uses the palette's keycaps and groups the available bindings into Board and lists, Task detail, Command palette, Anywhere in the window, and Anywhere on your Mac. Board and lists shows the board's keys. Its one row that the lists lack, Move between columns, needs columns. A separate Lists group would add rows to a sheet that, with both global hotkeys bound, already nearly fills the smallest window. The last group lists the bound global hotkeys (§4.11), and the sheet leaves it out when neither is bound. Each group reads the effective bindings from the keymap (§4.11) and leaves out cleared actions. Related actions share a row while their keys are the defaults. When any binding in that row changes, each bound action gets its own row. Fixed aliases remain visible.
 
-The sheet takes keyboard focus while open, under the same rule as the palette above. Esc or the effective Toggle keyboard shortcuts binding, `?` by default, dismisses only the sheet, leaving the detail underneath in place. A click outside, a change of page (including ⌘1–⌘5 and ⌘[ / ⌘]), or opening the palette with ⌘K or the New Task sheet with ⌘N also dismisses it. Board and detail keys, swipes, and mouse side buttons are inactive while it covers the page. When the last overlay closes, focus returns as it does after dismissing the palette.
+The sheet takes keyboard focus while open, under the same rule as the palette above. Esc or the effective Toggle keyboard shortcuts binding, `?` by default, dismisses only the sheet, leaving the detail underneath in place. A click outside, a change of page (including ⌘1–⌘5 and ⌘[ / ⌘]), or opening the palette with ⌘K or the New Task sheet with ⌘N also dismisses it. Page keys, swipes, and mouse side buttons are inactive while it covers the page. When the last overlay closes, focus returns as it does after dismissing the palette.
 
-All four phases of the keyboard navigation design are complete. List-page cursors, count prefixes such as `3j`, single-key mutations, and undo were deferred. [Issue #100](https://github.com/benny123tw/kanban/issues/100)
+All four phases of the keyboard navigation design are complete. Count prefixes such as `3j`, single-key mutations, and undo were deferred ([#100](https://github.com/benny123tw/kanban/issues/100)). The list pages got their cursor in [#147](https://github.com/benny123tw/kanban/issues/147).
+
+#### List pages
+
+Needs you, Working, Waiting for next, and Done each keep a selected row, which the keyboard moves. The list keys are the board's actions with the list scope added (§4.11), so a rebinding applies on both.
+
+| Key | Behavior on a list page |
+| --- | --- |
+| J or Down, K or Up | Selects the next or previous row of the whole page, in the order the rows are drawn. Group headers are not rows, so the selection crosses from Needs input to Blocked, from Idle to Stale to Open, from one day group to the next, and into the archived rows while Done shows them. Stops at the first and last row |
+| `gg` or `G` | Selects the first or last row |
+| Return or `o` | Opens the selected row, as a click does |
+| ⌃D or ⌃U | Scrolls the list half a page down or up, and leaves the selection where it is |
+| `/`, `?` | Opens the command palette or Keyboard Shortcuts |
+
+With no row selected, the first move selects the first row and does not move past it, and `G` selects the last row, as on the board. Return needs a selection. H, L, Left, and Right do nothing on a list, which has no columns.
+
+Each list keeps its own selection in `BoardModel`, apart from the board's `selectedTaskID`. Switching pages, Back, and Forward leave it in place, the way the lists keep their scroll offsets (§9.1), so history entries do not save it. A click or Return selects the row it opens before the detail opens. A refresh can take the selected task off its page, as when an agent gets its answer and the row leaves Needs you. The row that is then drawn at the same place takes the selection. Past the end of the list, the last row takes it, and an empty list has no selection. Hiding the archived rows on Done works the same way. The selection keeps the place its row was last drawn at for this. The order comes from one pure function, `BoardProjection.listOrder`, which follows the groups each list draws, so tests check it without a window.
+
+The selected row has the selected card's 2 pt `cardSelectionRing` and its backing, drawn inside the row. An archived row is dimmed to 75%, and its ring stays at full strength. The backing follows the rule for `card`. List rows sit on `window`, a shade darker than `card`, and the ring's contrast there has not been measured. VoiceOver reads the selected row as selected, as it does the selected card. Each move scrolls the row into view without animation. The list scrolls only when the selection changes, so a ⌃D scroll stays where it went.
+
+⌃D and ⌃U leave the selection, as on the board. The request in #147 was for a half page that also moves the selection, as on the board. The board leaves its selection in place, so the lists do the same, and the same key does the same thing on every page. The next J or K scrolls the selection back into view.
+
+A detail opened from a list opens over that list. The sidebar keeps the list selected, the breadcrumb reads “Needs you › KAN-n”, and Esc and the breadcrumb close the detail and return to the list with the opened row selected. Esc, the breadcrumb, and Back all return to the page the user came from, never to a board the user did not visit. J and K in that detail still walk the task's board column (§9), as they do from the board. A list's order can change under the open detail, as Needs you does once the agent gets its answer, so the board column is the steadier sequence.
+
+The list scope holds only actions that are also board actions, so it adds no conflict: a chord that a list action holds is already taken on the board. The actions keep their `board.*` IDs, so saved keymaps keep working.
+
+Archive All Done… and Show or Hide on Done are buttons. Tab passes the board root to focus navigation (below), so Full Keyboard Access reaches them. The list keys add no archive keys.
 
 #### Keys with nothing to do
 
 AppKit plays the alert sound when a key reaches the end of the responder chain and nothing takes it. The board window takes the plain keys it has no use for, so they do nothing and make no sound. A plain key is one without ⌘, ⌃, or ⌥. Shift and Fn may be down.
 
-The board window's root takes such a key after its page keys and the `g` prefix, while the root holds keyboard focus. This covers unbound letters, digits, punctuation, and shifted keys. It also covers Space, Delete, Page Up and Page Down, Home and End, and function keys. Return and the arrows count too where they have nothing to act on: in a task detail, on the list pages, and under an overlay in the turn before the overlay takes the keyboard. A key typed in that turn is dropped and does not reach the palette's query. The palette and Keyboard Shortcuts take every plain key themselves once they hold the keyboard.
+The board window's root takes such a key after its page keys and the `g` prefix, while the root holds keyboard focus. This covers unbound letters, digits, punctuation, and shifted keys. It also covers Space, Delete, Page Up and Page Down, Home and End, and function keys. Return and the arrows count too where they have nothing to act on: in a task detail, Left and Right on the list pages, Return on a list page with nothing selected, and under an overlay in the turn before the overlay takes the keyboard. A key typed in that turn is dropped and does not reach the palette's query. The palette and Keyboard Shortcuts take every plain key themselves once they hold the keyboard.
 
 Some keys always pass on:
 
@@ -689,7 +716,7 @@ Settings and the menu bar popover have no key handling of their own apart from t
 
 When nothing in the board window holds the keyboard, no key handler runs, and an unused key plays the alert sound. The root, an overlay, or an edit takes the keyboard back as described above.
 
-The table lists what each place does with a key it has no use for. `PaletteWindowTests` checks the board, task detail, Needs you, and opening-overlay rows. It also checks that ⌘, ⌃, and ⌥ keys pass the root by, that Tab reaches an open edit, and that the edit still gets typing.
+The table lists what each place does with a key it has no use for. `PaletteWindowTests` checks the board, task detail, Needs you, Waiting for next, and opening-overlay rows. It also checks that ⌘, ⌃, and ⌥ keys pass the root by, that Tab reaches an open edit, and that the edit still gets typing.
 
 | Where | Keys | Alert sound |
 | --- | --- | --- |
@@ -740,34 +767,34 @@ A cleared action has no key equivalent and shows no keycap or badge. Views get t
 | --- | --- | --- |
 | `global` | Every app, through a system-wide hotkey | Needs ⌘, ⌥, or ⌃ |
 | `app` | Menu commands and window controls | Needs ⌘ |
-| `board`, `detail` | Behind the focus gate in §4.9 | May use bare keys, never ⌘ |
+| `board`, `list`, `detail` | Behind the focus gate in §4.9: the board, the four list pages, and a task's detail | May use bare keys, never ⌘ |
 | `palette` | The palette's search field | ⌃, optionally with ⇧, never ⌥ |
 
-Board and task detail keys leave ⌘ to the menus. AppKit offers a ⌘ key to the menu bar before the board sees it, and matches a menu item by the character the key types with Shift as well as by the chord. A board key such as ⇧⌘1 would therefore be lost to New Task bound to ⌘! on a layout where `!` is unshifted. Every `app` action and every menu item in `KeyChord.usedByMenu` needs ⌘. The Window menu items without ⌘ need Fn, and the board drops keys pressed with Fn. A board or detail key without ⌘ can't reach a menu, so the recorder needs no check against the menus' effective keys. None of the defaults uses ⌘.
+Page keys leave ⌘ to the menus. AppKit offers a ⌘ key to the menu bar before the board sees it, and matches a menu item by the character the key types with Shift as well as by the chord. A board key such as ⇧⌘1 would therefore be lost to New Task bound to ⌘! on a layout where `!` is unshifted. Every `app` action and every menu item in `KeyChord.usedByMenu` needs ⌘. The Window menu items without ⌘ need Fn, and the board drops keys pressed with Fn. A board or detail key without ⌘ can't reach a menu, so the recorder needs no check against the menus' effective keys. None of the defaults uses ⌘.
 
-Bindings in overlapping scopes can't share a chord. For conflicts, `global` and `app` overlap every scope. The other scopes overlap only themselves. A shared action has one ID and both `board` and `detail` in its scope set, so its binding must be available on both pages. An action exclusive to the board can use the same binding as one exclusive to the detail.
+Bindings in overlapping scopes can't share a chord. For conflicts, `global` and `app` overlap every scope. The other scopes overlap only themselves. A shared action has one ID and every page scope it works in, such as `board`, `list`, and `detail`, so its binding must be available on each of those pages. An action exclusive to the board can use the same binding as one exclusive to the detail. Every `list` action is also a `board` action.
 
 | Action ID | Scopes | Default |
 | --- | --- | --- |
 | `global.showBoard` | global | ⌃⌥⌘K |
 | `global.commandPalette` | global | None |
-| `board.cursorDown` | board | `j` |
-| `board.cursorUp` | board | `k` |
+| `board.cursorDown` | board, list | `j` |
+| `board.cursorUp` | board, list | `k` |
 | `board.cursorLeft` | board | `h` |
 | `board.cursorRight` | board | `l` |
-| `board.first` | board | `gg` |
-| `board.last` | board | ⇧G |
-| `board.open` | board | `o` |
-| `board.palette` | board, detail | `/` |
-| `board.shortcuts` | board, detail | `?` |
-| `board.halfPageDown` | board, detail | ⌃D |
-| `board.halfPageUp` | board, detail | ⌃U |
+| `board.first` | board, list | `gg` |
+| `board.last` | board, list | ⇧G |
+| `board.open` | board, list | `o` |
+| `board.palette` | board, list, detail | `/` |
+| `board.shortcuts` | board, list, detail | `?` |
+| `board.halfPageDown` | board, list, detail | ⌃D |
+| `board.halfPageUp` | board, list, detail | ⌃U |
 | `detail.next` | detail | `j` |
 | `detail.previous` | detail | `k` |
 | `palette.down` | palette | ⌃J |
 | `palette.up` | palette | ⌃K |
 
-**Fixed keys.** Arrows, Return, Esc, Tab and Shift-Tab, the palette's ⌃N, ⌃P, and ⌘Return, text editing keys, Settings (⌘,), and the popover's Open Board (⌘O) never change. Settings and Open Board are table entries with the fixed flag, so the conflict check still counts them. The other fixed keys are handled in code. Arrows and Return still work when their corresponding board or palette actions are cleared. The palette's ⌃N and ⌃P still move selection.
+**Fixed keys.** Arrows, Return, Esc, Tab and Shift-Tab, the palette's ⌃N, ⌃P, and ⌘Return, text editing keys, Settings (⌘,), and the popover's Open Board (⌘O) never change. Settings and Open Board are table entries with the fixed flag, so the conflict check still counts them. The other fixed keys are handled in code. Arrows and Return still work when their corresponding board or palette actions are cleared. They act wherever those actions do: Up, Down, and Return on the board and the list pages, and Left and Right on the board only. The palette's ⌃N and ⌃P still move selection.
 
 **Chords.** A chord is a base character and explicit modifiers. The base character is what the key types without Shift, so `G` is `g` with Shift. Caps Lock never takes part. In the board and detail, the typed character identifies slash and question mark on either a shifted or an unshifted layout. Slash normalizes to bare `/`, and question mark normalizes to `/` with Shift. Extra shortcut modifiers prevent this punctuation translation. The shortcuts sheet uses the same binding to dismiss itself.
 
@@ -775,7 +802,7 @@ A binding is a chord or a double tap of a bare chord. Only `board.first` default
 
 The recorder reads a key the way that key's handler will. An `app` row reads the base character from the layout's Command table (`NSEvent.characters(byApplyingModifiers: .command)`), which leaves out Shift and Caps Lock. On layouts such as Russian, that table should give the Latin letter that ⌘ shortcuts use. No non-US layout has been checked yet. Default bindings keep SwiftUI's automatic shortcut localization, which moves ⌘[ and ⌘] on layouts such as German. A recorded binding uses `.custom` localization, because it already comes from the user's layout.
 
-A board, task detail, or palette row reads the character the key types, as their handlers do. The recorder and the handlers share one conversion, `ShortcutPress.chord(in:)`. It drops keypad keys and keys pressed with Fn, so the recorder refuses those, as in “1 on the keypad can’t be used as a shortcut.” and “B with Fn can’t be used as a shortcut.” On the board and in task detail, `?` therefore records as ⇧/ on any layout, and the board matches it by the typed `?`. A bare key is valid there, so `n` records as `n` with no modifiers. A palette row needs ⌃, optionally with ⇧, and refuses anything else with “Palette shortcuts need Control, and may add Shift.”
+A board, list, task detail, or palette row reads the character the key types, as their handlers do. The recorder and the handlers share one conversion, `ShortcutPress.chord(in:)`. It drops keypad keys and keys pressed with Fn, so the recorder refuses those, as in “1 on the keypad can’t be used as a shortcut.” and “B with Fn can’t be used as a shortcut.” On the board, the lists, and in task detail, `?` therefore records as ⇧/ on any layout, and the board matches it by the typed `?`. A bare key is valid there, so `n` records as `n` with no modifiers. A palette row needs ⌃, optionally with ⇧, and refuses anything else with “Palette shortcuts need Control, and may add Shift.”
 
 Only keys that type a visible character can be recorded. Arrows, Return, Space, and function keys are refused by name, such as “↓ can’t be used as a shortcut.” Esc cancels the recording, Tab ends it, and Delete clears the binding, so none of the three can be recorded. The Command table turns arrows and other function keys into control characters, so for those keys the recorder keeps the character that AppKit reports.
 
@@ -785,7 +812,7 @@ Only keys that type a visible character can be recorded. Arrows, Return, Space, 
 2. A menu item outside the keymap uses it: Undo ⌘Z, Redo ⇧⌘Z, Cut ⌘X, Copy ⌘C, Paste ⌘V, Select All ⌘A, Emoji & Symbols ⌃⌘Space, Close All ⌥⌘W, Minimize All ⌥⌘M, the hidden Toggle Sidebar ⌥⌘S, and Help ⌘?.
 3. It breaks its scope's rule.
 4. Its key can't be recorded.
-5. A fixed key uses it in a scope that the action's scope overlaps. The palette keeps ⌃N and ⌃P and the standard Cocoa control editing chords, so a global binding can't take them either. The `palette.up` default is the exception for ⌃K. Clearing or moving that binding gives ⌃K back to Cocoa. On the board and in task detail, the fixed keys are arrows, Return, Esc, and Tab. None of them can be recorded, so this step never applies there.
+5. A fixed key uses it in a scope that the action's scope overlaps. The palette keeps ⌃N and ⌃P and the standard Cocoa control editing chords, so a global binding can't take them either. The `palette.up` default is the exception for ⌃K. Clearing or moving that binding gives ⌃K back to Cocoa. On the board, the lists, and in task detail, the fixed keys are arrows, Return, Esc, and Tab. None of them can be recorded, so this step never applies there.
 6. Another action in an overlapping scope uses it. The message names each owner. **Replace** moves the chord and clears the other action in one write when there is one editable owner. A double tap counts by its trigger. While `board.first` is `gg`, a bare `g` for another board action would break the sequence, so the message names First card. **Replace** then clears First card. Task detail actions don't overlap the board, so they may use a bare `g`.
 
 The menu list comes from a scratch SwiftUI app with Kanban's scenes, on macOS 26.5.1: a `.window` `MenuBarExtra`, the Settings `Window`, the board `Window` with a hidden title bar, and the same `.commands`. With both windows open and the board window key, the app opened each menu and submenu with `popUp`, and printed every key equivalent, hidden and alternate items included. AppKit adds the Window menu's Close, Close All, Minimize All, Fill, Center, and Move & Resize items only when that menu opens, so a walk of the closed menus misses them. Fill (fn⌃F), Center (fn⌃C), Return to Previous Size (fn⌃R), and View › Enter Full Screen (fn F) have no ⌘, so they can't collide with an `app` chord. A new menu item with a key equivalent needs an entry in `KeyChord.usedByMenu`.
@@ -818,20 +845,21 @@ keyBindings = {
 - An override that breaks a rule falls back to its default with no message. So do overrides that share a chord with each other, all together, so the result doesn't depend on the order of the stored entries.
 - A stored override keeps its chord over a default, and that default resolves to unbound. A new default must never take a chord the user already bound. For example, a user who bound ⌃⌥⌘K to New Task before Show board had it as its default keeps that binding, and Show board starts out unbound. The row shows **Reset**, which refuses with “⌃⌥⌘K is used by New Task.” and offers **Replace**. The unbound default isn't written on its own. The next change stores it as `none` with the rest of the map, which keeps the user's override and matches what Settings shows. A default restored by a fallback yields the same way.
 
-**Settings.** The Shortcuts pane (§4.8) groups the actions under six headings, each in table order:
+**Settings.** The Shortcuts pane (§4.8) groups the actions by their scopes under seven headings, each in table order:
 
 | Heading | Actions |
 | --- | --- |
 | Global | The `global` actions |
 | Commands | The `app` actions |
-| Board | Actions only on the board |
-| Board and task detail | `board.palette`, `board.shortcuts`, `board.halfPageDown`, and `board.halfPageUp` |
+| Board and lists | `board.cursorDown`, `board.cursorUp`, `board.first`, `board.last`, and `board.open` |
+| Board | Actions only on the board: `board.cursorLeft` and `board.cursorRight` |
+| Every page | `board.palette`, `board.shortcuts`, `board.halfPageDown`, and `board.halfPageUp` |
 | Task detail | Actions only in task detail |
 | Command palette | The `palette` actions |
 
-The Board, Task detail, and Command palette headings match the shortcuts sheet (§4.9). The sheet shows the shared actions in both page groups. Settings lists each action once, because one binding serves both pages, and the shared heading says so.
+The Board and lists, Task detail, and Command palette headings match the shortcuts sheet (§4.9). The sheet shows the shared actions in both page groups. Settings lists each action once, because one binding serves every page in its scopes, and the heading says which pages those are.
 
-An editable row shows its binding in a recorder field, or **Record** when it has none. **Clear** appears when the row has a binding, and **Reset** when the binding differs from the default. Both show only while the pointer is over the row or keyboard focus is in it, so Full Keyboard Access reaches them with Tab. VoiceOver reaches them as actions on the recorder field instead. Open command palette has no default, so **Clear** does what **Reset** would and the row has no **Reset**. Board and task detail keys show as the sheet shows them: `j`, `gg`, `G`, and `?`. A key that types nothing visible shows its name, so a refusal reads “Space can’t be used as a shortcut.” A fixed row shows its keycap. **Reset All…** asks, then restores every default. A change applies immediately in the menu bar, the board window, and the popover.
+An editable row shows its binding in a recorder field, or **Record** when it has none. **Clear** appears when the row has a binding, and **Reset** when the binding differs from the default. Both show only while the pointer is over the row or keyboard focus is in it, so Full Keyboard Access reaches them with Tab. VoiceOver reaches them as actions on the recorder field instead. Open command palette has no default, so **Clear** does what **Reset** would and the row has no **Reset**. Board, list, and task detail keys show as the sheet shows them: `j`, `gg`, `G`, and `?`. A key that types nothing visible shows its name, so a refusal reads “Space can’t be used as a shortcut.” A fixed row shows its keycap. **Reset All…** asks, then restores every default. A change applies immediately in the menu bar, the board window, and the popover.
 
 - Click the field to record, and click it again to cancel. Only one row records at a time.
 - The next chord is bound, or the row says why it can't be. A row that refused a chord keeps recording, so the next chord can try again.

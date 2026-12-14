@@ -69,7 +69,7 @@ struct KeyboardShortcutsView: View {
   private var groups: some View {
     Grid(alignment: .topLeading, horizontalSpacing: 24, verticalSpacing: 16) {
       GridRow {
-        group("Board") {
+        group("Board and lists") {
           shortcuts(Self.pageRows(in: .board, keymap: keymap))
         }
         group("Task detail") {
@@ -128,9 +128,11 @@ struct KeyboardShortcutsView: View {
 
     var result: [Row]
     switch scope {
-    case .board:
+    case .board, .list:
       result = group("Move between cards", [.boardCursorDown, .boardCursorUp], after: ["↓", "↑"])
-      result += group("Move between columns", [.boardCursorLeft, .boardCursorRight], after: ["←", "→"])
+      if scope == .board {
+        result += group("Move between columns", [.boardCursorLeft, .boardCursorRight], after: ["←", "→"])
+      }
       result += group("First / last card", [.boardFirst, .boardLast])
     case .detail:
       result = group("Next / previous task", [.detailNext, .detailPrevious])
@@ -145,10 +147,10 @@ struct KeyboardShortcutsView: View {
       return []
     }
     result += group("Scroll half a page down / up", [.boardHalfPageDown, .boardHalfPageUp])
-    if scope == .board {
-      result += group("Open selected card", [.boardOpen], before: ["↩"])
+    if scope == .detail {
+      result.append(("Close task detail", ["esc"]))
     } else {
-      result.append(("Return to board", ["esc"]))
+      result += group("Open selected card", [.boardOpen], before: ["↩"])
     }
     result += group("Open command palette", [.boardPalette])
     result += group("Toggle keyboard shortcuts", [.boardShortcuts])

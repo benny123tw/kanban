@@ -45,15 +45,23 @@ extension PaletteWindowTests {
   }
 
   enum Surface: Sendable, CaseIterable {
-    case board, detail, needsYou
+    case board, detail, needsYou, waiting
 
-    /// Keys with nothing to act on there, besides the unbound ones. On the board, Return with no card selected opens
-    /// nothing.
+    /// Keys with nothing to act on there, besides the unbound ones. On the board and the list pages, Return with
+    /// nothing selected opens nothing. A list has no columns for the side arrows to move between.
     var idleKeys: [TypedKey] {
       switch self {
       case .board: TypedKey.unbound + [.escape, .returnKey]
       case .detail: TypedKey.unbound + [.returnKey, .up, .down, .left, .right]
-      case .needsYou: TypedKey.unbound + [.escape, .returnKey, .up, .down]
+      case .needsYou, .waiting: TypedKey.unbound + [.escape, .returnKey, .left, .right]
+      }
+    }
+
+    var section: BoardSection {
+      switch self {
+      case .board, .detail: .board
+      case .needsYou: .needsYou
+      case .waiting: .waiting
       }
     }
   }
@@ -63,7 +71,7 @@ extension PaletteWindowTests {
     let hosted = try await host(
       [task("KAN-1", .idle), task("KAN-2", .idle)], showing: .board(openTask: surface == .detail ? "KAN-1" : nil))
     defer { hosted.close() }
-    if surface == .needsYou { hosted.model.section = .needsYou }
+    if surface.section != .board { hosted.model.section = surface.section }
     await hosted.settle()
     let page = hosted.model.page
 

@@ -220,7 +220,7 @@ public struct BoardProjection: Sendable {
   /// long Done list slows neither a live publish nor a palette keystroke. The Done column keeps
   /// only `doneLimit`.
   let doneTasks: [TaskView]
-  private let archivedTasks: [TaskView]
+  let archivedTasks: [TaskView]
   private let tasksByID: [[UInt8]: TaskView]
   private let columns: [BoardColumn: [TaskCard]]
 

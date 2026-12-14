@@ -76,7 +76,7 @@ struct ShortcutPress {
   func chord(in scope: KeyScope) -> KeyChord? {
     guard modifiers.isSubset(of: [.control, .option, .shift, .command, .capsLock]) else { return nil }
     let modifiers = KeyModifiers(modifiers)
-    if scope == .board || scope == .detail, !hasShortcutModifiers {
+    if scope.isPage, !hasShortcutModifiers {
       switch characters {
       case "?": return .questionMark
       case "/": return KeyChord("/", [])
@@ -85,7 +85,7 @@ struct ShortcutPress {
     }
     let base = key.character
     let chord = KeyChord(base.lowercased().first ?? base, modifiers)
-    if (scope == .board || scope == .detail), chord == .questionMark {
+    if scope.isPage, chord == .questionMark {
       // On layouts where this chord types another symbol, it must not open the shortcuts sheet.
       return nil
     }
