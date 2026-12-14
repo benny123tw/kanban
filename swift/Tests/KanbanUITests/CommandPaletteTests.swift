@@ -150,8 +150,10 @@ func controlChordsMoveThePaletteSelection(key: String, movement: KeyAction) thro
   #expect(PaletteResults(query: "", entries: entries).selection(nil)?.id == "task:KAN-1")
   #expect(PaletteResults(query: "new", entries: entries).selection(nil)?.id == "command:New Task")
   #expect(
-    PaletteResults(query: "", entries: entries).selection("task:KAN-9")?.id == "task:KAN-1",
-    "a row that a refresh removed hands the selection back to the first row")
+    PaletteResults(query: "", entries: entries).selection("task:KAN-9") == nil,
+    "a row that a refresh removed leaves no selection for Return to run")
+  #expect(PaletteResults(query: "", entries: entries).id(movingFrom: "task:KAN-9", by: 1) == "task:KAN-1")
+  #expect(PaletteResults(query: "", entries: entries).id(movingFrom: "task:KAN-9", by: -1) == "task:KAN-1")
   #expect(PaletteResults(query: "zzz", entries: entries).selection(nil) == nil)
   #expect(PaletteResults(query: "zzz", entries: entries).id(movingFrom: nil, by: 1) == nil)
 }

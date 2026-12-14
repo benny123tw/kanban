@@ -95,14 +95,17 @@ struct PaletteResults: Equatable {
 
   var rows: [PaletteEntry] { sections.flatMap(\.entries) }
 
+  /// The first row stands in only until the user selects one. A selected row that a live update
+  /// takes out of the list leaves no selection, so Return and ⌘Return never run a row the user did
+  /// not select.
   func selection(_ id: String?) -> PaletteEntry? {
-    let rows = rows
-    return rows.first { $0.id == id } ?? rows.first
+    guard let id else { return rows.first }
+    return rows.first { $0.id == id }
   }
 
   func id(movingFrom id: String?, by step: Int) -> String? {
     let rows = rows
-    guard let selected = selection(id), let index = rows.firstIndex(of: selected) else { return nil }
+    guard let selected = selection(id), let index = rows.firstIndex(of: selected) else { return rows.first?.id }
     return rows[min(max(index + step, 0), rows.count - 1)].id
   }
 }
