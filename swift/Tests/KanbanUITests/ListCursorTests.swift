@@ -26,13 +26,45 @@ private let archived = [task("A-1", .done, updated: now - 40 * day, done: now - 
 private let projection = BoardProjection(snapshot: snapshot(now: now, tasks: tasks, archived: archived))
 
 @Test func eachListPageOrdersItsRowsAsItsGroupsDrawThemWithoutTheHeaders() {
-  #expect(projection.listOrder(.needsYou, now: now, showingArchived: false) == ["N-1", "N-2", "B-1"])
-  #expect(projection.listOrder(.working, now: now, showingArchived: false) == ["W-1", "W-2"])
+  #expect(projection.listOrder(.needsYou, showingArchived: false) == ["N-1", "N-2", "B-1"])
+  #expect(projection.listOrder(.working, showingArchived: false) == ["W-1", "W-2"])
   #expect(projection.waitingGroups.map(\.title) == ["Idle", "Stale", "Open"])
-  #expect(projection.listOrder(.waiting, now: now, showingArchived: false) == ["I-1", "S-1", "O-1"])
+  #expect(projection.listOrder(.waiting, showingArchived: false) == ["I-1", "S-1", "O-1"])
   #expect(projection.doneGroups(now: now).map(\.title) == ["Today", "Older"])
-  #expect(projection.listOrder(.done, now: now, showingArchived: false) == ["D-2", "D-1"])
-  #expect(projection.listOrder(.done, now: now, showingArchived: true) == ["D-2", "D-1", "A-1"])
+  #expect(projection.listOrder(.done, showingArchived: false) == ["D-2", "D-1"])
+  #expect(projection.listOrder(.done, showingArchived: true) == ["D-2", "D-1", "A-1"])
+}
+
+/// Ties on the finish time, a done task with no finish time, one changed long after it finished, and one finished
+/// after the snapshot's clock, read at clocks and in time zones that move the day boundaries.
+@Test func theDoneOrderIsTheOrderTheDonePageDrawsItsRows() throws {
+  let hour: UInt64 = 3_600_000
+  let done = [
+    task("D-1", .done, updated: now - 2 * hour, done: now - 2 * hour),
+    task("D-2", .done, updated: now - 2 * hour, done: now - 2 * hour),
+    task("D-3", .done, updated: now - 20 * hour),
+    task("D-4", .done, updated: now - 30 * hour, done: now - 30 * hour),
+    task("D-5", .done, updated: now - 5 * day, done: now - 5 * day),
+    task("D-6", .done, updated: now - 9 * day, done: now - 9 * day),
+    task("D-7", .done, updated: now + hour, done: now + hour),
+    task("D-8", .done, updated: now - hour, done: now - 3 * day),
+  ]
+  let archived = [task("A-2", .done, done: now - day), task("A-1", .done, done: now - 2 * day)]
+  let projection = BoardProjection(snapshot: snapshot(now: now, tasks: done, archived: archived))
+
+  for zone in ["UTC", "Pacific/Kiritimati", "Pacific/Pago_Pago"] {
+    var calendar = Calendar(identifier: .gregorian)
+    calendar.timeZone = try #require(TimeZone(identifier: zone))
+    for clock in [now, now + 12 * hour, now + 3 * day] {
+      let groups = projection.doneGroups(now: clock, calendar: calendar)
+      #expect(groups.count > 1, "\(zone) at \(clock)")
+      let drawn = groups.flatMap(\.cards).map(\.id)
+      #expect(projection.listOrder(.done, showingArchived: false) == drawn, "\(zone) at \(clock)")
+      #expect(
+        projection.listOrder(.done, showingArchived: true) == drawn + projection.archivedCards.map(\.id),
+        "\(zone) at \(clock)")
+    }
+  }
 }
 
 @Test func downAndUpStopAtTheEndsAndFirstAndLastJumpToThem() throws {

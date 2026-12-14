@@ -25,13 +25,15 @@ extension Page {
 }
 
 extension BoardProjection {
-  /// The task IDs of a list page in the order its rows are drawn. Group headers are not rows.
-  func listOrder(_ list: ListPage, now: UInt64, showingArchived: Bool) -> [String] {
+  /// The task IDs of a list page in the order its rows are drawn. Group headers are not rows. Done's day groups
+  /// split the newest-first done tasks without reordering them, so Done's order needs neither cards nor the clock,
+  /// and a refresh does not build a card for every done and archived task.
+  func listOrder(_ list: ListPage, showingArchived: Bool) -> [String] {
     switch list {
     case .needsYou: (needsInput + blockedAttention).map(\.id)
     case .working: cards(in: .working).map(\.id)
     case .waiting: waitingGroups.flatMap(\.cards).map(\.id)
-    case .done: (doneGroups(now: now).flatMap(\.cards) + (showingArchived ? archivedCards : [])).map(\.id)
+    case .done: (doneTasks + (showingArchived ? archivedTasks : [])).map(\.id)
     }
   }
 }

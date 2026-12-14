@@ -939,7 +939,7 @@ public final class BoardModel {
   }
 
   private func listRows(_ list: ListPage) -> [String] {
-    projection?.listOrder(list, now: nowMs, showingArchived: showsArchivedTasks) ?? []
+    projection?.listOrder(list, showingArchived: showsArchivedTasks) ?? []
   }
 
   /// A selected task that left its list hands the selection to the row that took its place.
