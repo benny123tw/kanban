@@ -28,16 +28,9 @@ func themeMeetsContrastTargets(scheme: ColorScheme) {
     ("needsYou", Theme.needsYou), ("blocked", Theme.blocked), ("working", Theme.working),
     ("waiting", Theme.waiting), ("done", Theme.done),
   ]
-  let originalDone = Color(red: 92 / 255, green: 93 / 255, blue: 99 / 255).resolve(in: environment)
-  let originalCard = Color(red: 20 / 255, green: 21 / 255, blue: 24 / 255).resolve(in: environment)
-  let originalDoneRatio = contrast(originalDone, originalCard)
   for (name, token) in glyphs {
     let ratio = contrast(token.resolve(in: environment), card)
-    withKnownIssue("The original dark Done glyph falls below 3:1 on cards", isIntermittent: true) {
-      #expect(ratio >= 3, "\(scheme) \(name) on card: \(ratio):1")
-    } matching: { _ in
-      scheme == .dark && name == "done" && abs(ratio - originalDoneRatio) < 0.000001
-    }
+    #expect(ratio >= 3, "\(scheme) \(name) on card: \(ratio):1")
   }
 }
 
