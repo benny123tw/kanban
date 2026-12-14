@@ -61,7 +61,7 @@ struct KeyboardShortcutsView: View {
         close()
         return .handled
       }
-      return press.hasShortcutModifiers ? .ignored : .handled
+      return press.modifiers.contains(.command) ? .ignored : .handled
     }
     .accessibilityAction(.escape, close)
   }

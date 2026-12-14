@@ -154,12 +154,14 @@ public struct BoardWindowView: View {
     return .handled
   }
 
-  /// AppKit plays the alert sound for a key no responder takes, so the root takes the plain keys nothing else did.
-  /// A text view inside the root, such as an edit's field or selectable text, sees its keys only after the root's
-  /// handlers, so the root takes none while one holds the keyboard. Keys with ⌘, ⌃, or ⌥ go on to the menus and the
-  /// system, Tab and Shift-Tab to focus navigation, and Esc to the root's Esc handler, which may run after this one.
+  /// AppKit plays the alert sound for a key no responder takes, so the root takes the keys nothing else did, apart
+  /// from keys with ⌘. A text view inside the root, such as an edit's field or selectable text, sees its keys only
+  /// after the root's handlers, so the root takes none while one holds the keyboard. Tab and Shift-Tab go on to focus
+  /// navigation, and Esc to the root's Esc handler, which may run after this one. AppKit offers keys with ⌘ or ⌃ to
+  /// the menus before any view sees them. It offers a key with ⌥ but neither ⌘ nor ⌃ only after the views pass it on,
+  /// so the root would take a menu item bound to such a key.
   private func unboundKey(_ press: KeyPress) -> KeyPress.Result {
-    let passesOn = press.hasShortcutModifiers || [.tab, .backTab, .escape].contains(press.key)
+    let passesOn = press.modifiers.contains(.command) || [.tab, .backTab, .escape].contains(press.key)
     let textViewHoldsKeys = boardWindow.window?.firstResponder is NSText
     return keysFocused && !textViewHoldsKeys && !passesOn ? .handled : .ignored
   }

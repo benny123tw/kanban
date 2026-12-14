@@ -10,6 +10,7 @@ extension PaletteWindowTests {
     let characters: String
     let keyCode: UInt16
     var modifiers: NSEvent.ModifierFlags = []
+    var ignoringModifiers: String?
 
     var testDescription: String { name }
 
@@ -29,6 +30,21 @@ extension PaletteWindowTests {
     static let down = arrow("↓", NSDownArrowFunctionKey, 125)
     static let left = arrow("←", NSLeftArrowFunctionKey, 123)
     static let right = arrow("→", NSRightArrowFunctionKey, 124)
+    static let controlH = TypedKey(
+      name: "⌃H", characters: "\u{8}", keyCode: 4, modifiers: .control, ignoringModifiers: "h")
+    static let optionJ = TypedKey(name: "⌥J", characters: "∆", keyCode: 38, modifiers: .option, ignoringModifiers: "j")
+    static let controlShiftX = TypedKey(
+      name: "⌃⇧X", characters: "\u{18}", keyCode: 7, modifiers: [.control, .shift], ignoringModifiers: "X")
+    static let controlOptionX = TypedKey(
+      name: "⌃⌥X", characters: "\u{18}", keyCode: 7, modifiers: [.control, .option], ignoringModifiers: "x")
+    static let optionShiftJ = TypedKey(
+      name: "⌥⇧J", characters: "Ô", keyCode: 38, modifiers: [.option, .shift], ignoringModifiers: "J")
+    static let optionDown = TypedKey(
+      name: "⌥↓", characters: String(UnicodeScalar(NSDownArrowFunctionKey)!), keyCode: 125,
+      modifiers: [.option, .function, .numericPad])
+    static let commandJ = TypedKey(name: "⌘J", characters: "j", keyCode: 38, modifiers: .command)
+    static let controlCommandX = TypedKey(
+      name: "⌃⌘X", characters: "\u{18}", keyCode: 7, modifiers: [.control, .command], ignoringModifiers: "x")
 
     private static func function(_ name: String, _ character: Int, _ keyCode: UInt16) -> TypedKey {
       TypedKey(name: name, characters: String(UnicodeScalar(character)!), keyCode: keyCode, modifiers: .function)
@@ -41,7 +57,10 @@ extension PaletteWindowTests {
     }
 
     /// Bound nowhere in the board window.
-    static let unbound = [letter, digit, punctuation, shifted, space, delete, pageDown, home, f5]
+    static let unbound = [
+      letter, digit, punctuation, shifted, space, delete, pageDown, home, f5, controlH, optionJ, controlShiftX,
+      controlOptionX, optionShiftJ, optionDown,
+    ]
   }
 
   enum Surface: Sendable, CaseIterable {
@@ -92,7 +111,7 @@ extension PaletteWindowTests {
     defer { hosted.close() }
     try hosted.sendOpenKey(for: overlay)
     try #require(hosted.model.pagesCovered)
-    for key in [TypedKey.letter, .down, .returnKey] { try hosted.send(key) }
+    for key in [TypedKey.letter, .down, .returnKey, .controlH, .optionJ] { try hosted.send(key) }
     await hosted.settle()
 
     #expect(hosted.window.alertSounds == 0)
@@ -100,20 +119,21 @@ extension PaletteWindowTests {
     #expect(hosted.model.openTaskID == "KAN-1")
   }
 
-  /// AppKit offers ⌘ keys to the window's key equivalents and the main menu before any view sees the key press, and
-  /// the system takes global hotkeys first, so the board must not claim them as key equivalents. Keys with ⌃ or ⌥
-  /// go on past the board unhandled.
-  @Test func keysWithCommandControlOrOptionPassTheBoardBy() async throws {
+  /// AppKit offers ⌘ and ⌃ keys to the window's key equivalents and the main menu before any view sees the key press,
+  /// and the system takes global hotkeys first, so the board must not claim them as key equivalents. A ⌘ key that
+  /// nothing uses goes on past the board and plays the alert sound, as in other Mac apps.
+  @Test func keysWithCommandPassTheBoardByAndNoKeyIsClaimedAsAKeyEquivalent() async throws {
     let hosted = try await host([task("KAN-1", .idle)], showing: .board())
     defer { hosted.close() }
-    let menuKeys = [
+    let keys = [
       TypedKey(name: "⌘Q", characters: "q", keyCode: 12, modifiers: .command),
       TypedKey(name: "⌘W", characters: "w", keyCode: 13, modifiers: .command),
       TypedKey(name: "⌘,", characters: ",", keyCode: 43, modifiers: .command),
       TypedKey(name: "⌘K", characters: "k", keyCode: 40, modifiers: .command),
       TypedKey(name: "⌃⌥⌘K", characters: "k", keyCode: 40, modifiers: [.control, .option, .command]),
+      .controlH, .optionJ, .controlShiftX,
     ]
-    for key in menuKeys {
+    for key in keys {
       #expect(try !hosted.host.performKeyEquivalent(with: hosted.event(key)), "the board took \(key.name)")
     }
     let newTask = TypedKey(name: "⌘N", characters: "n", keyCode: 45, modifiers: .command)
@@ -123,9 +143,48 @@ extension PaletteWindowTests {
     await hosted.settle()
 
     let before = hosted.window.alertSounds
-    try await hosted.press(TypedKey(name: "⌃X", characters: "\u{18}", keyCode: 7, modifiers: .control))
-    try await hosted.press(TypedKey(name: "⌥X", characters: "≈", keyCode: 7, modifiers: .option))
+    try await hosted.press(.commandJ)
+    try await hosted.press(.controlCommandX)
     #expect(hosted.window.alertSounds == before + 2)
+  }
+
+  /// The root takes a ⌃ or ⌥ key only after its page keys, so ⌃D and a chord rebound in Settings still act.
+  @Test func controlAndOptionChordsBoundInTheKeymapStillAct() async throws {
+    let hosted = try await host([task("KAN-1", .idle), task("KAN-2", .idle)], showing: .board())
+    defer { hosted.close() }
+    #expect(hosted.keymap.keymap.bind(KeyChord("e", .control), to: .boardCursorDown) == nil)
+    #expect(hosted.keymap.keymap.bind(KeyChord("k", .option), to: .boardCursorUp) == nil)
+    await hosted.settle()
+    let controlE = TypedKey(name: "⌃E", characters: "\u{5}", keyCode: 14, modifiers: .control, ignoringModifiers: "e")
+    let optionK = TypedKey(name: "⌥K", characters: "˚", keyCode: 40, modifiers: .option, ignoringModifiers: "k")
+
+    try await hosted.press(controlE)
+    let first = try #require(hosted.model.selectedTaskID)
+    try await hosted.press(controlE)
+    let second = try #require(hosted.model.selectedTaskID)
+    #expect(second != first)
+    try await hosted.press(optionK)
+    #expect(hosted.model.selectedTaskID == first)
+    let controlD = TypedKey(name: "⌃D", characters: "\u{4}", keyCode: 2, modifiers: .control, ignoringModifiers: "d")
+    let presses = hosted.model.halfPagePresses.count
+    try await hosted.press(controlD)
+    #expect(hosted.model.halfPagePresses.count == presses + 1, "⌃D did not reach its action")
+    #expect(hosted.window.alertSounds == 0)
+  }
+
+  /// The sheet holds the keyboard and has nothing to scroll or select with it.
+  @Test func keyboardShortcutsTakesEveryKeyWithoutCommand() async throws {
+    let hosted = try await host([task("KAN-1", .idle)], showing: .board())
+    defer { hosted.close() }
+    try await hosted.open(.shortcuts)
+
+    for key in TypedKey.unbound + [.returnKey, .down, .tab] {
+      try await hosted.press(key)
+      #expect(hosted.window.alertSounds == 0, "\(key.name) played the alert sound")
+      #expect(hosted.model.shortcutsOpen, "\(key.name) closed the sheet")
+    }
+    try await hosted.press(.commandJ)
+    #expect(hosted.window.alertSounds == 1)
   }
 
   /// The first Tab gives the board root the keyboard, which then keeps an x quiet, and the second Tab moves the
@@ -157,9 +216,11 @@ extension PaletteWindowTests {
 
     // The field selects its text when it takes the keyboard, so the first key replaces it.
     let a = TypedKey(name: "a", characters: "a", keyCode: 0)
+    let b = TypedKey(name: "b", characters: "b", keyCode: 11)
     let j = TypedKey(name: "j", characters: "j", keyCode: 38)
-    for key in [a, .space, .digit, .shifted, j, .delete] { try await hosted.press(key) }
-    #expect(hosted.model.draft?.text == "a 5X")
+    let controlA = TypedKey(name: "⌃A", characters: "\u{1}", keyCode: 0, modifiers: .control, ignoringModifiers: "a")
+    for key in [a, .space, .digit, .shifted, j, .delete, .optionJ, controlA, b] { try await hosted.press(key) }
+    #expect(hosted.model.draft?.text == "ba 5X∆")
     #expect(hosted.model.openTaskID == "KAN-5")
     #expect(hosted.window.alertSounds == 0)
   }
@@ -171,7 +232,7 @@ extension PaletteWindowTests.Hosted {
       NSEvent.keyEvent(
         with: .keyDown, location: .zero, modifierFlags: key.modifiers, timestamp: ProcessInfo.processInfo.systemUptime,
         windowNumber: window.windowNumber, context: nil, characters: key.characters,
-        charactersIgnoringModifiers: key.characters, isARepeat: false, keyCode: key.keyCode))
+        charactersIgnoringModifiers: key.ignoringModifiers ?? key.characters, isARepeat: false, keyCode: key.keyCode))
   }
 
   func send(_ key: PaletteWindowTests.TypedKey) throws { window.sendEvent(try event(key)) }
