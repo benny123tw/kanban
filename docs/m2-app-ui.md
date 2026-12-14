@@ -19,7 +19,7 @@ The mockups live in a private Claude canvas (page “v3 Linear + Glass”, appro
 2. **Color only means status.** Color appears in 8 pt status glyphs, the blocked reason text, and the needs-you count. Nothing else is tinted. There are no colored chips, tinted cards, or colored section headers. The selected card's ring is the one exception. It uses the system accent, as the macOS focus ring does (§4.9).
 3. **Shape and word, never color alone.** Each status has its own glyph shape, and its name always appears next to it or in its column header.
 4. **Keyboard first.** Frequent actions have shortcuts, and buttons show them.
-5. **Glass only on floating layers.** The menu bar popover uses system Liquid Glass (§5) and the ⌘K palette uses regular glass (§4.7). The board, cards, and detail use solid surfaces.
+5. **Glass only on floating layers.** The menu bar popover uses system Liquid Glass (§5) and the ⌘K palette uses regular glass (§4.7). The Settings sidebar is the floating Liquid Glass sidebar that macOS 26 draws for `NavigationSplitView`, and Kanban paints no glass of its own there (§4.8). The board, cards, and detail use solid surfaces.
 6. **Avoid generated-UI habits.** No uppercase letter-spaced labels, no pill badges for counts, no left-border accent cards, no gradient washes, no emoji, and no filler subtitles.
 
 ## 2. Tokens
@@ -325,9 +325,9 @@ All Rust calls run off the main actor. Errors surface as text near the control t
 - Icon-only and repeated buttons carry a specific label, for example “Copy resume command for KAN-18”.
 - Everything is reachable with the keyboard. Focus rings use the system style. The board's cards also have a keyboard cursor (§4.9).
 - The held-⌘ badges are hidden from accessibility because VoiceOver already announces shortcuts. Under Reduce Motion the badges appear and disappear instantly (§4.10).
-- Each shortcut recorder in Settings (§4.11) is a button labeled with its action, such as “New Task shortcut”. Its value spells out the binding, such as “Shift Command T”. Board and task detail keys read “J”, “Slash”, “Question mark”, or “G G” for the double tap. A cleared binding reads “None”, and a recorder that is recording reads “Recording”. VoiceOver announces the start of a recording, each refusal with its reason and whether Replace is available, and each result, such as “New Task set to Shift Command T.” **Clear**, **Reset**, and **Replace** carry labels that name the action. Under Full Keyboard Access, Tab and Shift-Tab reach the field and its buttons, and Tab also ends a recording. A recording field has a 2 pt ring in the system accent.
+- Each shortcut recorder in Settings (§4.11) is a button labeled with its action, such as “New Task shortcut”. Its value spells out the binding, such as “Shift Command T”. Board and task detail keys read “J”, “Slash”, “Question mark”, or “G G” for the double tap. A cleared binding reads “None”, and a recorder that is recording reads “Recording”. VoiceOver announces the start of a recording, each refusal with its reason and whether Replace is available, and each result, such as “New Task set to Shift Command T.” **Clear** and **Reset** are actions on the recorder, because the row hides those buttons until the pointer or keyboard focus reaches it. They and **Replace** carry labels that name the action. Under Full Keyboard Access, Tab and Shift-Tab reach the field and its buttons, and Tab also ends a recording. A recording field has a 2 pt ring in the system accent.
 - The five ink tiers, `blockedText`, and `needsYou` meet 4.5:1 on `window` and `card` in both appearances. Status glyphs target 3:1 on `card`. The original dark `done` glyph measures 2.78:1. The contrast test tracks that existing shortfall against the original colors. The selection ring or its backing meets 3:1 on `card` for every system accent in both appearances. A test process cannot set the system accent, so the test runs the backing rule on each accent's `controlAccentColor` as measured on macOS 26.5.
-- Respect Reduce Motion (§2.4), Reduce Transparency (see §5 and §4.7), and Increase Contrast (use `hairlineHighContrast`).
+- Respect Reduce Motion (§2.4), Reduce Transparency (see §5, §4.7, and §4.8), and Increase Contrast (use `hairlineHighContrast`).
 
 ## 9. Task detail (PR 5)
 
@@ -514,9 +514,53 @@ All palette behavior lives in one table, one ranking function, and one action sw
 
 ### 4.8 Settings
 
-The **Appearance** picker applies to the entire app immediately, including windows, sheets, menus, alerts, and glass. **System** (default) follows macOS by clearing the application appearance override. **Light** sets Aqua and **Dark** sets Dark Aqua. The app stores the choice in its own defaults domain, so Kanban and Kanban Dev each remember their selection.
+Settings is one window laid out like macOS System Settings ([#128](https://github.com/benny123tw/kanban/issues/128), approved on 2026-12-14). The popover's gear, **Kanban › Settings…**, and ⌘, open it. It opens at 700 × 600 pt, resizes down to 620 × 420 pt, and shows the pane that was last shown, across launches. Settings reads the health report, the notification permission, and the event log's size when it opens, on **Check Again**, and whenever the app becomes active ([DESIGN §9.0](DESIGN.md#90-what-the-desktop-app-must-show-required), item 6).
 
-**Keyboard Shortcuts** comes after Appearance and before Health. It lists every action in the keymap under six headings, each editable action with a recorder, then **Reset All**. Settings and Open Board are fixed and show their keys read-only (§4.11).
+**Window.** A `NavigationSplitView` holds a 215 pt sidebar and the selected pane. macOS 26 draws the sidebar as floating Liquid Glass, so Reduce Transparency and Increase Contrast follow the system. The sidebar has no toggle and can't collapse, as in System Settings. The title bar shows the pane's title, or **Search** while results show.
+
+Back and forward buttons sit in the toolbar. They move through the panes visited in this window while Kanban runs, and they are disabled at either end. Picking a pane after going back drops the panes ahead. They have no keyboard shortcuts.
+
+**Sidebar.** **Agents & Tools** comes first, as a status item: the app icon, the title, and a line from the last health check. A gap follows, then **General** and **Shortcuts**, each with an SF Symbol (`gearshape` and `command`) on a gray tile. VoiceOver reads the status item as one element, such as “Agents & Tools, Tools need an update”.
+
+| Last check | Sidebar line | Title of the status card |
+| --- | --- | --- |
+| None yet | Checking… | Checking hooks, tools, and logs… |
+| Could not run | Check failed | The health check could not run |
+| The tools wait for **Replace Tools** | Tools need an update | The installed tools don’t match this app |
+| Warnings | 1 problem, or 3 problems | The first warning |
+| No warnings | 2 agents connected, 1 agent connected, or No agents connected | Everything is connected, or No agents are connected |
+
+The rows with a problem (check failed, tools waiting, warnings) show the sidebar line in `needsYou` and an orange dot on the app icon in both places. A check that is running keeps the last result on screen until it returns.
+
+**Panes.** Each pane is a grouped `Form` with the system's colors and button styles. A pane has bold section headings, which VoiceOver reads as headers. Each row puts a label, with an optional secondary line, on the left and its control on the right. **Replace Tools** is the only prominent button.
+
+**General**
+
+- The update card shows the app icon and “Kanban 0.4.0 is up to date”, or “Kanban 0.4.1 is available” after a scheduled check found that version, then when Sparkle last checked. Before Sparkle has checked, the title is the version alone. **Check for Updates…** becomes **Install…** while an update waits. Kanban Dev has no updater, so its card shows its name and version only.
+- **Appearance** shows three window thumbnails: **Auto**, **Light**, and **Dark**. The chosen one has a ring in the system accent. The choice applies to the entire app immediately, including windows, sheets, menus, alerts, and glass. **Auto** (default, stored as `system`) follows macOS by clearing the application appearance override. **Light** sets Aqua and **Dark** sets Dark Aqua. The app stores the choice in its own defaults domain, so Kanban and Kanban Dev each remember their selection.
+- **Notifications** shows the permission under “Notify when a session needs you”. **Turn On…** appears only when Kanban never asked. Otherwise the button is **Open System Settings…**.
+- **Data** shows the data folder in monospace, truncated in the middle, with **Show in Finder**. The **Event log** row shows the total size of `events.jsonl`, `events.1.jsonl`, and every `events.archive-*.jsonl` archive ([#39](https://github.com/benny123tw/kanban/issues/39)), with the line “Older events are compacted and kept for 30 days.” A background read lists the data folder for the sizes, so the row needs no change to the core's health report.
+
+**Shortcuts.** The keymap editor (§4.11) starts with the hint “Click a shortcut to record a new one. Esc cancels, Delete clears.” Each group heading carries a scope note in secondary ink:
+
+| Heading | Note |
+| --- | --- |
+| Global | From any app |
+| Commands | While Kanban is active |
+| Board | Single keys while the board has focus |
+| Board and task detail | On the board and in a task |
+| Task detail | While a task is open |
+| Command palette | While the palette is open |
+
+The last card, “Reset all shortcuts”, has **Reset All…**. It asks before it restores every default.
+
+**Agents & Tools**
+
+- The status card shows the title from the table above, “Checked 2m ago”, and **Check Again**. When the check could not run, the card shows the error. When the tools wait for Replace Tools, the next row explains **Replace Tools** and lists the tools it could not replace. The card then lists the remaining warnings and the notes, each with its glyph.
+- **Agents** has one row per agent in the health report. Each row shows a glyph, the name, the config path, and the hook state with the last event. A blue dot means connected, a hollow circle means not set up, and an orange dot means the hooks need work. The last row, **Set Up Agents…**, opens the setup guide and is disabled while the guide is busy.
+- **Command-line tools** lists `kan`, `kanban-hook`, PATH, Logs, and Version as a label and a value. A tool that is missing, not executable, or not this app's copy, bad log lines, and a Version that waits for Replace Tools show in `needsYou`.
+
+**Search.** The **Search Settings** field in the sidebar finds setting rows by label and shortcuts by name or key, ignoring case and accents. A query replaces the pane with results grouped by pane in sidebar order, and no sidebar item stays selected. A shortcut result shows its keys. Choosing a result clears the search, opens the pane, and scrolls the row to the middle. With no match, the pane says “No settings match “query”.” Search lists only the rows that a pane shows at that moment. **Replace Tools** appears only while it is offered, and agent and tool rows appear only after a report.
 
 ### 4.9 Keyboard cursor on the board
 
@@ -683,7 +727,7 @@ keyBindings = {
 - An override that breaks a rule falls back to its default with no message. So do overrides that share a chord with each other, all together, so the result doesn't depend on the order of the stored entries.
 - A stored override keeps its chord over a default, and that default resolves to unbound. A new default must never take a chord the user already bound. For example, a user who bound ⌃⌥⌘K to New Task before Show board had it as its default keeps that binding, and Show board starts out unbound. The row shows **Reset**, which refuses with “⌃⌥⌘K is used by New Task.” and offers **Replace**. The unbound default isn't written on its own. The next change stores it as `none` with the rest of the map, which keeps the user's override and matches what Settings shows. A default restored by a fallback yields the same way.
 
-**Settings.** The section groups the actions under six headings, each in table order:
+**Settings.** The Shortcuts pane (§4.8) groups the actions under six headings, each in table order:
 
 | Heading | Actions |
 | --- | --- |
@@ -696,7 +740,7 @@ keyBindings = {
 
 The Board, Task detail, and Command palette headings match the shortcuts sheet (§4.9). The sheet shows the shared actions in both page groups. Settings lists each action once, because one binding serves both pages, and the shared heading says so.
 
-An editable row shows its binding in a recorder field, a **Clear** button, and a **Reset** button when the binding differs from the default. Open command palette has no default, so **Clear** does what **Reset** would and the row has no **Reset**. Board and task detail keys show as the sheet shows them: `j`, `gg`, `G`, and `?`. A key that types nothing visible shows its name, so a refusal reads “Space can’t be used as a shortcut.” A fixed row shows its keycap. **Reset All** restores every default. A change applies immediately in the menu bar, the board window, and the popover.
+An editable row shows its binding in a recorder field, or **Record** when it has none. **Clear** appears when the row has a binding, and **Reset** when the binding differs from the default. Both show only while the pointer is over the row or keyboard focus is in it, so Full Keyboard Access reaches them with Tab. VoiceOver reaches them as actions on the recorder field instead. Open command palette has no default, so **Clear** does what **Reset** would and the row has no **Reset**. Board and task detail keys show as the sheet shows them: `j`, `gg`, `G`, and `?`. A key that types nothing visible shows its name, so a refusal reads “Space can’t be used as a shortcut.” A fixed row shows its keycap. **Reset All…** asks, then restores every default. A change applies immediately in the menu bar, the board window, and the popover.
 
 - Click the field to record, and click it again to cancel. Only one row records at a time.
 - The next chord is bound, or the row says why it can't be. A row that refused a chord keeps recording, so the next chord can try again.
@@ -756,7 +800,7 @@ Kanban tries a refused chord again at these times:
 
 - when any binding changes, including **Replace**, **Clear**, and **Reset All**
 - when Kanban becomes active
-- when the Keyboard Shortcuts section appears in Settings, so the rows show the current result
+- when the Shortcuts pane opens in Settings, so the rows show the current result
 - when the keyboard layout changes, which registers every binding again
 
 Nothing polls. If the other app releases the chord while Kanban stays in the background, the hotkey starts working the next time Kanban becomes active.

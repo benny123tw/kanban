@@ -92,7 +92,7 @@ Kanban runs on Apple silicon Macs with macOS 26. It is ad-hoc signed and require
 4. On the first launch, the setup guide opens in the board window. It installs `kan` and `kanban-hook` into `~/.kanban/bin`, merges Kanban's hooks into the agents you pick, and asks for notification permission. Each of those happens only when you click its button. For Codex, trust the new hooks with `/hooks`. Reopen the guide any time with **Kanban › Set Up Agents…**.
 5. Put `~/.kanban/bin` on your PATH with the line the guide shows, so agents can run `kan`. Add the [agent convention](docs/DESIGN.md#6-intent--next-step-fields-what-pitwall-does-not-have) to `CLAUDE.md` / `AGENTS.md`.
 
-**Settings › Data** shows the data directory, and **Settings › Health** checks hooks, tools, and logs. The steps below use the default data directory, `~/Library/Application Support/kanban`; if Settings shows another, use that path instead.
+**Settings › General** shows the data directory, and **Settings › Agents & Tools** checks hooks, tools, and logs. The steps below use the default data directory, `~/Library/Application Support/kanban`; if Settings shows another, use that path instead.
 
 ### From source
 
@@ -118,9 +118,9 @@ cp target/release/kanban-hook target/release/kan ~/.kanban/bin/
    mkdir ~/kanban-backup-v0.1.0 && cp -Rp ~/.kanban/bin ~/kanban-backup-v0.1.0/bin && cp -Rp ~/Library/"Application Support"/kanban ~/kanban-backup-v0.1.0/data && echo backed up
    ```
 
-3. To upgrade from 0.1 to 0.2, install the new DMG as in [Install](#install) and replace the app in Applications. From 0.2 onward, reopen Kanban after the backup and choose **Kanban › Check for Updates…** or use **Check for Updates…** next to **Version** in Settings. Read the release notes and click **Install Update**. Kanban installs the update and relaunches. If macOS asks for Documents access again, allow it so Kanban can read the Git branch for sessions in that folder.
+3. To upgrade from 0.1 to 0.2, install the new DMG as in [Install](#install) and replace the app in Applications. From 0.2 onward, reopen Kanban after the backup and choose **Kanban › Check for Updates…** or use **Check for Updates…** in **Settings › General**. Read the release notes and click **Install Update**. Kanban installs the update and relaunches. If macOS asks for Documents access again, allow it so Kanban can read the Git branch for sessions in that folder.
 4. When the tools in `~/.kanban/bin` differ from the new app's copies:
-   - If both are still the pair Kanban last installed and the new app is newer (a higher version, or the same version with a higher build number), Kanban replaces them on its own. The Version row in **Settings › Health** then says they were updated automatically, and from which version.
+   - If both are still the pair Kanban last installed and the new app is newer (a higher version, or the same version with a higher build number), Kanban replaces them on its own. The Version row in **Settings › Agents & Tools** then says they were updated automatically, and from which version.
    - Otherwise, such as for tools copied by hand, Health shows **Replace Tools**, which overwrites both with the app's copies.
    - If neither tool is installed, use **Install** in **Kanban › Set Up Agents…**.
 5. If the release notes say a hook definition changed, trust the updated hook in Codex with `/hooks`.
@@ -139,17 +139,17 @@ Kanban never replaces tools with an older build on its own, so a rollback puts t
    cd ~/Library/"Application Support" && test ! -e kanban.newer && cp -Rp ~/kanban-backup-v0.1.0/data kanban.restore && mv kanban kanban.newer && mv kanban.restore kanban && echo restored
    ```
 
-4. Put back the previous tools: restore the backup, which keeps the newer tools in `~/.kanban/bin.newer`, or open the older app and choose **Replace Tools** in **Settings › Health**.
+4. Put back the previous tools: restore the backup, which keeps the newer tools in `~/.kanban/bin.newer`, or open the older app and choose **Replace Tools** in its Settings: **Settings › Health** up to 0.4, **Settings › Agents & Tools** after that.
 
    ```sh
    cd ~/.kanban && test ! -e bin.newer && cp -Rp ~/kanban-backup-v0.1.0/bin bin.restore && test -x bin.restore/kan -a -x bin.restore/kanban-hook && mv bin bin.newer && mv bin.restore bin && echo restored
    ```
 
-5. Open Kanban, start an agent session, and check that it appears on the board. If **Settings › Health** reports bad task lines, quit Kanban and restore the data backup as in step 3.
+5. Open Kanban, start an agent session, and check that it appears on the board. If the older app's Settings reports bad task lines, quit Kanban and restore the data backup as in step 3.
 
 ## Uninstall
 
-1. Before quitting Kanban, note in **Settings › Health** which agents are connected or need repair, and the config path of each, and in **Settings › Data**, the data directory. Then quit Kanban.
+1. Before quitting Kanban, note in **Settings › Agents & Tools** which agents are connected or need repair, and the config path of each, and in **Settings › General**, the data directory. Then quit Kanban.
 2. Remove the hooks from those agents. Run it from a terminal whose `HOME`, `CLAUDE_CONFIG_DIR`, and `CODEX_HOME` match those the setup guide used; the guide reads them from your login shell. Use the absolute path, since the tools are about to go.
 
    ```sh
