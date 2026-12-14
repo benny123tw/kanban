@@ -1,40 +1,76 @@
 import AppKit
 import SwiftUI
 
-struct ShortcutSettingsSection: View {
+struct ShortcutSettingsView: View {
+  struct KeyGroup {
+    let title: String
+    /// Where the group's keys work.
+    let note: String
+    let actions: [KeyAction]
+  }
+
   @Environment(Keymap.self) private var keymap
   @Environment(GlobalHotKeys.self) private var hotKeys: GlobalHotKeys?
   @State private var recorder = ShortcutRecorder()
+  @State private var confirmingReset = false
   @FocusState private var focusedRecorder: KeyAction?
 
-  static let groups: [(title: String, actions: [KeyAction])] = {
-    let scopes: [(String, Set<KeyScope>)] = [
-      ("Global", [.global]), ("Commands", [.app]), ("Board", [.board]), ("Board and task detail", [.board, .detail]),
-      ("Task detail", [.detail]), ("Command palette", [.palette]),
+  static let groups: [KeyGroup] = {
+    let scopes: [(String, String, Set<KeyScope>)] = [
+      ("Global", "From any app", [.global]),
+      ("Commands", "While Kanban is active", [.app]),
+      ("Board", "Single keys while the board has focus", [.board]),
+      ("Board and task detail", "On the board and in a task", [.board, .detail]),
+      ("Task detail", "While a task is open", [.detail]),
+      ("Command palette", "While the palette is open", [.palette]),
     ]
-    return scopes.map { title, scopes in (title, KeyAction.allCases.filter { $0.scopes == scopes }) }
+    return scopes.map { title, note, scopes in
+      KeyGroup(title: title, note: note, actions: KeyAction.allCases.filter { $0.scopes == scopes })
+    }
   }()
 
   var body: some View {
-    SettingsSection(title: "Keyboard Shortcuts") {
-      ForEach(Self.groups, id: \.title) { group in
-        groupHeading(group.title)
-        ForEach(group.actions, id: \.self) { action in
-          if action.isFixed { fixedRow(action) } else { row(action) }
+    Form {
+      ForEach(Array(Self.groups.enumerated()), id: \.element.title) { index, group in
+        Section {
+          ForEach(group.actions, id: \.self) { action in
+            row(action).id(SettingsRowID.shortcut(action))
+          }
+        } header: {
+          VStack(alignment: .leading, spacing: 14) {
+            if index == 0 {
+              Text("Click a shortcut to record a new one. Esc cancels, Delete clears.")
+                .font(.subheadline)
+                .fontWeight(.regular)
+                .foregroundStyle(.secondary)
+            }
+            HStack(alignment: .firstTextBaseline, spacing: 8) {
+              SettingsHeading(group.title)
+              Text(group.note).font(.subheadline).fontWeight(.regular).foregroundStyle(.secondary)
+            }
+          }
         }
       }
-      SettingsRow {
-        Text("Changes apply right away, in the menu bar and in every window.")
-          .font(Theme.Font.meta).foregroundStyle(Theme.inkSecondary)
-      } trailing: {
-        Button("Reset All") {
-          recorder = ShortcutRecorder()
-          keymap.resetAll()
-          AccessibilityNotification.Announcement("All shortcuts reset.").post()
+      Section {
+        LabeledContent {
+          Button("Reset All…") { confirmingReset = true }
+            .disabled(!keymap.isCustomized)
+        } label: {
+          Text("Reset all shortcuts")
+          Text("Every action goes back to its default key.")
         }
-        .buttonStyle(KanbanButtonStyle(kind: .secondary))
-        .disabled(!keymap.isCustomized)
+        .id(SettingsRowID.resetShortcuts)
       }
+    }
+    .formStyle(.grouped)
+    .confirmationDialog("Reset all shortcuts?", isPresented: $confirmingReset) {
+      Button("Reset All", role: .destructive) {
+        recorder = ShortcutRecorder()
+        keymap.resetAll()
+        AccessibilityNotification.Announcement("All shortcuts reset.").post()
+      }
+    } message: {
+      Text("Every action goes back to its default key.")
     }
     .onChange(of: focusedRecorder) { previous, current in
       if let recording = recorder.recording, previous == recording, current != recording { send(.disarm) }
@@ -50,95 +86,18 @@ struct ShortcutSettingsSection: View {
     }
   }
 
-  private func groupHeading(_ title: String) -> some View {
-    Text(title)
-      .font(Theme.Font.meta.weight(.semibold))
-      .foregroundStyle(Theme.inkSecondary)
-      .frame(maxWidth: .infinity, alignment: .leading)
-      .padding(.horizontal, 14)
-      .padding(.top, 14)
-      .padding(.bottom, 6)
-      .accessibilityAddTraits(.isHeader)
-  }
-
-  private func row(_ action: KeyAction) -> some View {
-    SettingsRow {
-      VStack(alignment: .leading, spacing: 6) {
-        Text(action.title)
-        if case .refused(action, let binding, let refusal, _) = recorder.state {
-          refusalLine(action, binding, refusal)
-        } else if let failure = hotKeys?.failures[action], let binding = keymap.binding(for: action) {
-          problem(failure.message(action.display(binding)), spoken: failure.message(action.spoken(binding)))
-        }
-      }
-    } trailing: {
-      HStack(spacing: 4) {
-        if let defaultBinding = action.defaultBinding, !keymap.isDefault(action) {
-          Button("Reset") {
-            send(.reset(action, refusal: keymap.refusal(for: defaultBinding.trigger, binding: action)))
-          }
-          .buttonStyle(KanbanButtonStyle(kind: .ghost, height: Theme.Metric.rowButtonHeight))
-          .accessibilityLabel("Reset \(action.title) to \(action.spoken(defaultBinding))")
-        }
-        Button("Clear") { send(.clear(action)) }
-          .buttonStyle(KanbanButtonStyle(kind: .ghost, height: Theme.Metric.rowButtonHeight))
-          .disabled(keymap.binding(for: action) == nil)
-          .accessibilityLabel("Clear \(action.title) shortcut")
-        recorderField(action)
-      }
+  @ViewBuilder private func row(_ action: KeyAction) -> some View {
+    if action.isFixed {
+      fixedRow(action)
+    } else {
+      ShortcutRow(action: action, recorder: recorder, focusedRecorder: $focusedRecorder, send: send, key: handle)
     }
-  }
-
-  private func recorderField(_ action: KeyAction) -> some View {
-    let recording = recorder.recording == action
-    let binding = keymap.binding(for: action)
-    return Button {
-      send(recording ? .cancel : .arm(action))
-    } label: {
-      Text(recording ? "Type shortcut" : keymap.display(action) ?? "None")
-        .foregroundStyle(recording || binding == nil ? Theme.inkTertiary : Theme.ink)
-        .frame(width: Theme.Metric.shortcutFieldWidth)
-    }
-    .buttonStyle(KanbanButtonStyle(kind: .secondary, height: Theme.Metric.rowButtonHeight))
-    .overlay {
-      if recording {
-        RoundedRectangle(cornerRadius: Theme.Metric.buttonRadius)
-          .strokeBorder(Theme.cardSelectionRing, lineWidth: 2)
-          .allowsHitTesting(false)
-      }
-    }
-    .focused($focusedRecorder, equals: action)
-    .background(ShortcutKeyMonitor(armed: recording, action: action, key: handle) { send(.disarm) })
-    .accessibilityLabel("\(action.title) shortcut")
-    .accessibilityValue(recording ? "Recording" : binding.map(action.spoken) ?? "None")
-    .accessibilityHint(
-      recording ? "Press the new shortcut. Escape cancels, Delete clears." : "Records a new shortcut.")
-  }
-
-  private func refusalLine(_ action: KeyAction, _ binding: KeyBinding, _ refusal: ChordRefusal) -> some View {
-    HStack(alignment: .firstTextBaseline, spacing: 8) {
-      problem(refusal.message(action.display(binding)), spoken: refusal.message(action.spoken(binding)))
-      if let other = refusal.replaceable {
-        Button("Replace") { send(.replace) }
-          .buttonStyle(KanbanButtonStyle(kind: .secondary, height: Theme.Metric.rowButtonHeight))
-          .accessibilityLabel("Replace: use \(action.spoken(binding)) for \(action.title) and clear \(other.title)")
-      }
-    }
-  }
-
-  private func problem(_ message: String, spoken: String) -> some View {
-    Text(message)
-      .font(Theme.Font.meta)
-      .foregroundStyle(Theme.blockedText)
-      .fixedSize(horizontal: false, vertical: true)
-      .accessibilityLabel(spoken)
   }
 
   private func fixedRow(_ action: KeyAction) -> some View {
     let chord = action.defaultChord
-    return SettingsRow {
-      Text(action.title)
-    } trailing: {
+    return HStack {
+      Text(action.title).frame(maxWidth: .infinity, alignment: .leading)
       Keycap(text: chord?.display ?? "")
         .frame(width: Theme.Metric.shortcutFieldWidth, height: Theme.Metric.rowButtonHeight)
         .help("This shortcut can’t be changed.")
@@ -158,6 +117,110 @@ struct ShortcutSettingsSection: View {
     // The announcement reads whether macOS took a captured chord, so recording has to end first.
     if recorder.recording == nil { hotKeys?.resume(from: keymap) }
     AccessibilityNotification.Announcement(outcome.announcement(hotKeys: hotKeys)).post()
+  }
+}
+
+/// Clear and Reset show while the pointer is over the row or keyboard focus is in it. VoiceOver
+/// reaches them as actions on the recorder field.
+private struct ShortcutRow: View {
+  private enum RowButton { case reset, clear }
+
+  let action: KeyAction
+  let recorder: ShortcutRecorder
+  let focusedRecorder: FocusState<KeyAction?>.Binding
+  let send: (ShortcutRecorder.Event) -> Void
+  let key: (RecorderKey) -> Void
+  @Environment(Keymap.self) private var keymap
+  @Environment(GlobalHotKeys.self) private var hotKeys: GlobalHotKeys?
+  @State private var hovering = false
+  @FocusState private var focusedButton: RowButton?
+
+  var body: some View {
+    let binding = keymap.binding(for: action)
+    let resetBinding = action.defaultBinding.flatMap { keymap.isDefault(action) ? nil : $0 }
+    let revealed = hovering || focusedButton != nil || focusedRecorder.wrappedValue == action
+    VStack(alignment: .leading, spacing: 6) {
+      HStack(spacing: 4) {
+        Text(action.title).frame(maxWidth: .infinity, alignment: .leading)
+        HStack(spacing: 4) {
+          if let resetBinding {
+            Button("Reset") { reset(to: resetBinding) }
+              .focused($focusedButton, equals: .reset)
+          }
+          if binding != nil {
+            Button("Clear") { send(.clear(action)) }
+              .focused($focusedButton, equals: .clear)
+          }
+        }
+        .buttonStyle(KanbanButtonStyle(kind: .ghost, height: Theme.Metric.rowButtonHeight))
+        .opacity(revealed ? 1 : 0)
+        .accessibilityHidden(true)
+        recorderField(binding)
+          .accessibilityActions {
+            if binding != nil {
+              Button("Clear \(action.title) shortcut") { send(.clear(action)) }
+            }
+            if let resetBinding {
+              Button("Reset \(action.title) to \(action.spoken(resetBinding))") { reset(to: resetBinding) }
+            }
+          }
+      }
+      if case .refused(action, let binding, let refusal, _) = recorder.state {
+        refusalLine(binding, refusal)
+      } else if let failure = hotKeys?.failures[action], let binding {
+        problem(failure.message(action.display(binding)), spoken: failure.message(action.spoken(binding)))
+      }
+    }
+    .contentShape(Rectangle())
+    .onHover { hovering = $0 }
+  }
+
+  private func reset(to binding: KeyBinding) {
+    send(.reset(action, refusal: keymap.refusal(for: binding.trigger, binding: action)))
+  }
+
+  private func recorderField(_ binding: KeyBinding?) -> some View {
+    let recording = recorder.recording == action
+    return Button {
+      send(recording ? .cancel : .arm(action))
+    } label: {
+      Text(recording ? "Type a shortcut…" : keymap.display(action) ?? "Record")
+        .foregroundStyle(recording || binding == nil ? Theme.inkTertiary : Theme.ink)
+        .frame(width: Theme.Metric.shortcutFieldWidth)
+    }
+    .buttonStyle(KanbanButtonStyle(kind: .secondary, height: Theme.Metric.rowButtonHeight))
+    .overlay {
+      if recording {
+        RoundedRectangle(cornerRadius: Theme.Metric.buttonRadius)
+          .strokeBorder(Theme.cardSelectionRing, lineWidth: 2)
+          .allowsHitTesting(false)
+      }
+    }
+    .focused(focusedRecorder, equals: action)
+    .background(ShortcutKeyMonitor(armed: recording, action: action, key: key) { send(.disarm) })
+    .accessibilityLabel("\(action.title) shortcut")
+    .accessibilityValue(recording ? "Recording" : binding.map(action.spoken) ?? "None")
+    .accessibilityHint(
+      recording ? "Press the new shortcut. Escape cancels, Delete clears." : "Records a new shortcut.")
+  }
+
+  private func refusalLine(_ binding: KeyBinding, _ refusal: ChordRefusal) -> some View {
+    HStack(alignment: .firstTextBaseline, spacing: 8) {
+      problem(refusal.message(action.display(binding)), spoken: refusal.message(action.spoken(binding)))
+      if let other = refusal.replaceable {
+        Button("Replace") { send(.replace) }
+          .buttonStyle(KanbanButtonStyle(kind: .secondary, height: Theme.Metric.rowButtonHeight))
+          .accessibilityLabel("Replace: use \(action.spoken(binding)) for \(action.title) and clear \(other.title)")
+      }
+    }
+  }
+
+  private func problem(_ message: String, spoken: String) -> some View {
+    Text(message)
+      .font(Theme.Font.meta)
+      .foregroundStyle(Theme.blockedText)
+      .fixedSize(horizontal: false, vertical: true)
+      .accessibilityLabel(spoken)
   }
 }
 

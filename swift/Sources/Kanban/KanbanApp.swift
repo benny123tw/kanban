@@ -82,7 +82,7 @@ private struct KanbanApp: App {
       .environment(appDelegate.hotKeys)
     }
     .defaultLaunchBehavior(.suppressed)
-    .defaultSize(width: Theme.Metric.settingsWidth, height: 760)
+    .defaultSize(Theme.Metric.settingsDefault)
     .windowResizability(.contentMinSize)
 
     // Suppressed so a future login-item launch can stay in the menu bar; user launches present it from the delegate.

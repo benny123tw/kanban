@@ -6,6 +6,14 @@ import Observation
 public enum AppAppearance: String, CaseIterable {
   case system, light, dark
 
+  var title: String {
+    switch self {
+    case .system: "Auto"
+    case .light: "Light"
+    case .dark: "Dark"
+    }
+  }
+
   public var appearanceName: NSAppearance.Name? {
     switch self {
     case .system: nil
@@ -30,6 +38,9 @@ public final class SettingsModel {
   public private(set) var replacing = false
   public private(set) var replaceErrors: [String] = []
   public private(set) var requestingNotifications = false
+  private(set) var checkedAt: Date?
+  /// The event log's size on disk, archives included. Nil until read, or when the data folder can't be listed.
+  private(set) var eventLogBytes: UInt64?
   public let dataDirectory: String
   public var appearance: AppAppearance {
     didSet {
@@ -38,7 +49,12 @@ public final class SettingsModel {
     }
   }
 
+  var history: PaneHistory {
+    didSet { defaults.set(history.current.rawValue, forKey: Self.paneKey) }
+  }
+
   static let appearanceKey = "appearance"
+  static let paneKey = "settingsPane"
   private let service: any SetupService
   private let defaults: UserDefaults
   private let applyAppearance: @MainActor (AppAppearance) -> Void
@@ -56,6 +72,7 @@ public final class SettingsModel {
     self.defaults = defaults
     self.applyAppearance = applyAppearance
     appearance = defaults.string(forKey: Self.appearanceKey).flatMap(AppAppearance.init(rawValue:)) ?? .system
+    history = PaneHistory(defaults.string(forKey: Self.paneKey).flatMap(SettingsPane.init(rawValue:)) ?? .general)
     applyAppearance(appearance)
   }
 
@@ -70,6 +87,21 @@ public final class SettingsModel {
     tools?.needsReplace == true
   }
 
+  var status: HealthStatus {
+    switch health {
+    case .checking: .checking
+    case .failed(let message): .failed(message)
+    case .ready(let report):
+      if offersReplace {
+        .toolsDiffer
+      } else if !warnings.isEmpty {
+        .problems(warnings)
+      } else {
+        .healthy(connectedAgents: report.agents.count { $0.hookState == .connected })
+      }
+    }
+  }
+
   /// Reads the report and the notification setting; it never asks for notification permission.
   public func refresh() async {
     generation += 1
@@ -79,9 +111,12 @@ public final class SettingsModel {
     async let health = service.healthReport(dataDirectory: dataDirectory)
     async let notifications = service.notificationAuthorization()
     async let tools = service.toolsSummary()
-    let (check, authorization, summary) = await (health, notifications, tools)
+    async let eventLog = EventLog.bytes(in: dataDirectory)
+    let (check, authorization, summary, eventLogBytes) = await (health, notifications, tools, eventLog)
     guard current == generation else { return }
     self.tools = summary
+    self.eventLogBytes = eventLogBytes
+    checkedAt = Date()
     switch check {
     case .report(let report): self.health = .ready(report)
     case .failed(let message): self.health = .failed(message)
@@ -137,5 +172,72 @@ public final class SettingsModel {
 
   private func findings(_ level: HealthLevel) -> [HealthFinding] {
     report?.findings.filter { $0.level == level } ?? []
+  }
+}
+
+/// What Agents & Tools says about the last health check, in the sidebar and atop its pane.
+enum HealthStatus: Equatable {
+  case checking
+  case failed(String)
+  /// The installed tools wait for Replace Tools.
+  case toolsDiffer
+  /// The report's warnings, never empty.
+  case problems([HealthFinding])
+  case healthy(connectedAgents: Int)
+
+  var sidebarLine: String {
+    switch self {
+    case .checking: "Checking…"
+    case .failed: "Check failed"
+    case .toolsDiffer: "Tools need an update"
+    case .problems(let warnings): warnings.count == 1 ? "1 problem" : "\(warnings.count) problems"
+    case .healthy(let connected):
+      switch connected {
+      case 0: "No agents connected"
+      case 1: "1 agent connected"
+      default: "\(connected) agents connected"
+      }
+    }
+  }
+
+  var isAlert: Bool {
+    switch self {
+    case .failed, .toolsDiffer, .problems: true
+    case .checking, .healthy: false
+    }
+  }
+
+  var title: String {
+    switch self {
+    case .checking: "Checking hooks, tools, and logs…"
+    case .failed: "The health check could not run"
+    case .toolsDiffer: "The installed tools don’t match this app"
+    case .problems(let warnings): warnings[0].message
+    case .healthy(let connected): connected == 0 ? "No agents are connected" : "Everything is connected"
+    }
+  }
+}
+
+enum EventLog {
+  /// The current and rotated logs and the archives that compaction writes. The names follow
+  /// kanban-core's `paths::EVENTS_FILE`, `paths::EVENTS_ROTATED_FILE`, and `archive::PREFIX`.
+  static func contains(_ fileName: String) -> Bool {
+    fileName == "events.jsonl" || fileName == "events.1.jsonl"
+      || (fileName.hasPrefix("events.archive-") && fileName.hasSuffix(".jsonl"))
+  }
+
+  /// Nil when the folder can't be listed.
+  static func bytes(in directory: String) async -> UInt64? {
+    await runBlocking {
+      let keys: Set<URLResourceKey> = [.isRegularFileKey, .fileSizeKey]
+      guard
+        let files = try? FileManager.default.contentsOfDirectory(
+          at: URL(fileURLWithPath: directory, isDirectory: true), includingPropertiesForKeys: Array(keys))
+      else { return nil }
+      return files.filter { contains($0.lastPathComponent) }.reduce(0) { total, file in
+        guard let values = try? file.resourceValues(forKeys: keys), values.isRegularFile == true else { return total }
+        return total + UInt64(values.fileSize ?? 0)
+      }
+    }
   }
 }

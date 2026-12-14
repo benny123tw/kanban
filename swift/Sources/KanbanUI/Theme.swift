@@ -123,7 +123,9 @@ public enum Theme {
     public static let setupButtonHeight: CGFloat = 32
     public static let setupFieldHeight: CGFloat = 36
     public static let setupFooterHeight: CGFloat = 64
-    public static let settingsWidth: CGFloat = 640
+    public static let settingsDefault = CGSize(width: 700, height: 600)
+    static let settingsMinimum = CGSize(width: 620, height: 420)
+    static let settingsSidebarWidth: CGFloat = 215
     static let shortcutFieldWidth: CGFloat = 96
     public static let paletteWidth: CGFloat = 560
     public static let paletteTopInset: CGFloat = 80
