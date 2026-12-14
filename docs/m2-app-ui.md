@@ -37,7 +37,9 @@ The app resolves colors from the application-wide appearance (§4.8). Light uses
 | `card` | `#141518` | `#FFFFFF` | Cards |
 | `cardHover` | `#18191D` | `#F8F8FA` | Card under the pointer |
 | `rowHover` | white 5% | black 5% | List rows and sidebar items under the pointer |
-| `rowSelected` | white 7% | black 7% | Current sidebar item and selected palette row |
+| `rowSelected` | white 7% | black 7% | Current sidebar item, and the selected palette row under Reduce Transparency |
+| `paletteRowSelected` | white 10% | black 10% | Selected palette row on glass |
+| `paletteScrim` | `#050506` at 38% | black 20% | Dims the board window behind the palette (§4.7) |
 | `popoverRowHover` | white 8% | black 8% | Popover row under the pointer |
 | `groupBand` | white 2.5% | black 2.5% | Group header fill |
 | `hairline` | white 6% | black 6% | Separators, toolbar and sidebar edges |
@@ -139,6 +141,8 @@ Use a 4 pt grid. Inner radius equals outer radius minus padding, with a 4 pt min
 | Buttons | height 28 (24 in rows), corner 6 |
 | Shortcut keycap | height 18, corner 4, 1 pt `keycapBorder`, `keycapFill`. On a primary button, use text only in `primaryKeycapInk` |
 | Popover row | corner 10 inside 6 pt popover padding |
+| Command palette | 640 pt wide, 104 pt below the window's top, corner 16 |
+| Palette row | 38 pt for a task, 36 pt for an action, corner 10 inside 6 pt padding |
 
 | Motion | Value |
 | --- | --- |
@@ -484,33 +488,51 @@ When any tasks are archived, Done ends with a quiet “N archived” line. **Sho
 
 ### 4.7 Command palette (0.2)
 
-**Go › Command Palette…** (⌘K) opens a palette 80 pt below the top of the board window, 560 pt wide and centered. ⌘K again closes it. The item is disabled while the setup guide, the New Task sheet, or a detail edit is open. From Settings or the popover, ⌘K first brings the board window forward ([#36](https://github.com/benny123tw/kanban/issues/36)).
+**Go › Command Palette…** (⌘K) opens a palette 104 pt below the top of the board window, 640 pt wide and centered. ⌘K again closes it. The item is disabled while the setup guide, the New Task sheet, or a detail edit is open. From Settings or the popover, ⌘K first brings the board window forward ([#36](https://github.com/benny123tw/kanban/issues/36)).
 
 On the board and in task detail, `/` opens the same palette while the focus gate in §4.9 is open.
 
-The palette is the board window's only glass layer (§1, principle 5): `glassEffect(.regular)` with a 12 pt corner. Under Reduce Transparency it is an opaque `card` with a `cardBorderStrong` hairline. A transparent layer covers the rest of the window, so a click outside closes the palette. The board is not dimmed. The palette fades in and grows from 97% scale over 120 ms. With Reduce Motion it only fades.
+The layout follows the v3 mockup, as decided on 2026-12-14 in [#127](https://github.com/benny123tw/kanban/issues/127).
 
-The search field reads “Search tasks and commands”. Below a hairline, up to 8 rows of 32 pt are visible, and the rest scroll. A task row shows the status glyph, the title, and the ID in `inkTertiary`. VoiceOver reads it as the title, the ID, and the status (§2.2). A command row shows its shortcut as a keycap on the right. The selected row uses `rowSelected`, and a hovered row uses `rowHover`. With no results, one line reads “No matches”.
+**Surface.** The palette is the board window's only glass layer (§1, principle 5): `glassEffect(.regular)` with a 16 pt corner. Under Reduce Transparency it is an opaque `card` with a `cardBorderStrong` hairline. A `paletteScrim` covers the rest of the window and dims the board. A click on the scrim closes the palette. The scrim fades with the palette. The palette fades in and grows from 97% scale over 120 ms. With Reduce Motion it only fades.
 
-| Entries, in this order | When |
-| --- | --- |
-| **Mark done** for an unfinished task, **Reopen** and **Archive** for a done task, or **Reopen** and **Unarchive** for an archived task | Only while the open detail can act (§9) and no edit is open |
-| **New Task** (⌘N), **Refresh** (⌘R), **Keyboard Shortcuts** | Always |
-| **Back** (⌘[), **Forward** (⌘]) | When there is a page to go to |
-| **Go to** each sidebar section (⌘1 to ⌘5) | Every section except the current one |
-| Every unfinished task in board order (§3.1), then every unarchived done task, newest first | Always, including the Done column's overflow |
+The board dims because it is out of reach while the palette is open. The board ignores its keys, swipes, and side buttons then (see below), and 0.2's undimmed board looked as if it still took them. The mockup dims the board with black at 38%, which dark mode uses. Light mode uses 20%, because 38% black turns the light `window` color `#FBFBFC` into a mid gray, about `#9C9C9C`.
 
-Matching ignores case and surrounding whitespace, and looks at the title and the task ID. The tiers, best first, are an exact ID (`kan-12` or `12` finds KAN-12), a title prefix, a word in the title that starts with the query, a substring of the title or the ID, and the query's characters in order. Within a tier, entries keep the order above. Entries that match nothing are dropped, and an empty query shows every entry.
+**Search row.** A 54 pt row holds a magnifier in `inkSecondary`, the field, and an `esc` keycap on the right. The field reads “Jump to a task or run an action…” in 15 pt. VoiceOver reads the field as “Search tasks and actions” and the palette as a group named “Command palette”.
 
-The search field keeps the keyboard, so bare J and K type into the query. Up and Down move the selection and stop at the ends. Tab and Shift-Tab move down and up and keep focus in the palette. While the search field has focus, ⌃J and ⌃N move down, and ⌃K and ⌃P move up. Holding these chords repeats the move. Control must be the only modifier, apart from Caps Lock. Each new query selects the first result.
+**List.** Below a hairline, the results appear in two sections, **Tasks** and then **Actions**. Each section starts with a 26 pt header in 11.5 pt medium `inkSecondary`, and the Actions header has 2 pt more above it. A section with no match is hidden, header included. Rows have 10 pt corners inside the list's 6 pt padding. The selected row uses `paletteRowSelected` on glass and `rowSelected` under Reduce Transparency. A hovered row uses `rowHover`.
+
+- A task row is 38 pt. It shows the status glyph, the ID in 12 pt `inkTertiary` with monospaced digits, the title in 13.5 pt `ink`, and the status name on the right in `inkTertiary`. The status name is the board's column name (§2.2): Needs you, Blocked, Working, Waiting for next, or Done. The ID column is 48 pt wide, or as wide as the longest ID in the list, so the titles line up and no ID is cut off. VoiceOver reads the row as the title, the ID, and the status. A row with a resume command also has a **Copy resume command** action for VoiceOver.
+- An action row is 36 pt. It shows the title in 13.5 pt `ink` and, on the right, a keycap with the action's binding from the keymap (§4.11). **Copy resume command** shows no ⌘Return keycap, because ⌘Return acts on the selected task row and not on this action.
+
+The list is at most 389 pt tall: the padding, both headers, and eight and a half task rows. The cut-off row shows that the list scrolls. With the inset, the search row, the 38 pt footer, and two hairlines, the tallest palette ends 13 pt above the bottom of the 960 × 600 minimum window. The mockup's 420 pt list would run 18 pt past it. With no results, one line reads “No tasks or actions match “query”.” in 13 pt `inkSecondary`.
+
+**Footer.** A 38 pt bar below a hairline shows key hints in 11.5 pt `inkTertiary`: `↑` `↓` move, `↩` open, and `⌘` `↩` copy resume command. Return is drawn as `↩`, as in the toolbar hints and Keyboard Shortcuts, where the mockup has `↵`. While the selected row has no resume command to copy, the last hint is at 50% opacity, as a disabled button is. The arrows always move, and the footer leaves out the default ⌃J and ⌃K. When `palette.up` or `palette.down` has a binding other than its default, the footer adds that binding as its own hint, “move up” or “move down”. A cleared binding adds nothing. The footer is hidden from VoiceOver, like the toolbar hints.
+
+| Section | Entries, in this order | When |
+| --- | --- | --- |
+| Tasks | Every unfinished task in board order (§3.1), then every unarchived done task, newest first | Always, including the Done column's overflow |
+| Actions | **Mark done** for an unfinished task, **Reopen** and **Archive** for a done task, or **Reopen** and **Unarchive** for an archived task | Only while the open detail can act (§9) and no edit is open |
+| Actions | **Copy resume command** | When the palette opens over a task with a resume command: the open detail's task, or the card selected on the board |
+| Actions | **New Task** (⌘N), **Refresh** (⌘R), **Keyboard Shortcuts** | Always |
+| Actions | **Back** (⌘[), **Forward** (⌘]) | When there is a page to go to |
+| Actions | **Go to** each sidebar section (⌘1 to ⌘5) | Every section except the current one |
+
+Tasks come first because the palette is mostly for jumping to a task, as its placeholder says. 0.2 listed commands first.
+
+Matching ignores case and surrounding whitespace, and looks at the title and the task ID. The tiers, best first, are an exact ID (`kan-12` or `12` finds KAN-12), a title prefix, a word in the title that starts with the query, a substring of the title or the ID, and the query's characters in order. Each section ranks its own matches. Within a tier, entries keep the order above. Tasks stay above actions whatever their tiers. Entries that match nothing are dropped, and an empty query shows every entry.
+
+The search field keeps the keyboard, so bare J and K type into the query. Up and Down move the selection and stop at the ends. Tab and Shift-Tab move down and up and keep focus in the palette. While the search field has focus, ⌃J and ⌃N move down, and ⌃K and ⌃P move up. Holding these chords repeats the move. Control must be the only modifier, apart from Caps Lock. Section headers are not rows, so every move skips them, and Down on the last task selects the first action. When the palette opens and after each change to the query, the first row is selected. That row is the first task when any task matches. A new query scrolls the list to its top, and a move to a section's first row scrolls that section's header into view too.
 
 In an offscreen macOS 26.5.1 test, AppKit's field editor interpreted ⌃J as `noop:`, ⌃K as `deleteToEndOfParagraph:`, ⌃N as `moveDown:`, and ⌃P as `moveUp:`. In the one-line field, ⌃K deleted from the caret to the end of the query, and ⌃N and ⌃P moved the caret to the end and start. An `.onKeyPress` handler directly on the focused search field consumes the four chords before AppKit can change the text or move the caret, even with no results. Giving up ⌃K's delete-to-end binding is a small cost in a one-line query. Other fields keep their Cocoa bindings.
 
-Return runs the selected entry, and a click runs the clicked one. The palette closes before the action runs. Esc closes only the palette and leaves an open detail in place. While the palette is open, the board's Esc, J, and K, swipes, and the mouse side buttons do nothing. Another shortcut that changes the page (⌘1 to ⌘5, ⌘[, ⌘]) or opens the New Task sheet also closes the palette. Keyboard focus then returns to the board root, as it does after the New Task sheet. When the sidebar's Unassigned title field is open, focus returns to that field instead (§4.9).
+Return runs the selected entry, and a click runs the clicked one. The palette closes before the action runs. ⌘Return on a task row with a resume command copies that command and closes the palette. The command is the one **Copy resume** copies on the task's row in the status lists (§4.6): the newest session's resume command, and none for a done task. On an action row, or a task row without a resume command, ⌘Return does nothing. **Copy resume command** in Actions copies the same way for the task the palette opened over. Both copies go through the pasteboard helper that every **Copy resume** button uses. ⌘Return is a fixed key, not a keymap action (§4.11). Return can't be recorded, and a palette binding needs ⌃, so a ⌘Return action would be the only one the recorder could never set.
+
+Esc closes only the palette and leaves an open detail in place. While the palette is open, the board's Esc, J, and K, swipes, and the mouse side buttons do nothing. Another shortcut that changes the page (⌘1 to ⌘5, ⌘[, ⌘]) or opens the New Task sheet also closes the palette. Keyboard focus then returns to the board root, as it does after the New Task sheet. When the sidebar's Unassigned title field is open, focus returns to that field instead (§4.9).
 
 Opening a task from the palette works like clicking its card: the Board shows the task's detail, and Back returns to the page the palette was opened on.
 
-All palette behavior lives in one table, one ranking function, and one action switch: `BoardModel.paletteEntries`, `PaletteSearch`, and `BoardModel.perform(_:)`. A new command is one entry and one case, and Swift tests cover the table and the ranking without a window.
+All palette behavior lives in one table, one ranking function, and one action switch: `BoardModel.paletteEntries`, `PaletteSearch`, and `BoardModel.perform(_:)`. `PaletteResults` groups the ranked entries into sections and moves the selection. A new action is one entry and one case, and Swift tests cover the table, the ranking, the sections, and the selection without a window. `PaletteWindowTests` hosts the palette in an offscreen window at the minimum size. It checks the width, the top inset, and the fit, and it sends ↓, Return, and ⌘Return to the search field.
 
 ### 4.8 Settings
 
@@ -609,7 +631,7 @@ The trailing toolbar shows `j` `k` move, `↩` open, and `?` keys on the board, 
 
 The root takes the keyboard back after many events, such as a task opened from a notification or the popover. While the Unassigned title field is open, the root skips these hand-backs, and Esc, J, and K in the detail also leave their keys to the field. Once the field closes, the root takes the keyboard back. When an overlay was opened over the title field, the field takes the keyboard back after the last overlay closes, with its text selected as on any focus. Setting the root's focus state to false would also take the keyboard from the field, so the root skips the hand-back entirely.
 
-**Keyboard Shortcuts** opens with `?` on the board or in detail, or with the always-available palette command. It uses the palette's width and placement, centered horizontally 80 pt below the top of the window. The panel fades over 120 ms, also under Reduce Motion. An opaque `card` fill, a `cardBorderStrong` hairline, and 12 pt corners keep the palette the window's only glass layer (§1). The sheet uses the palette's keycaps and groups the available bindings into Board, Task detail, Command palette, Anywhere in the window, and Anywhere on your Mac. The last group lists the bound global hotkeys (§4.11), and the sheet leaves it out when neither is bound. Each group reads the effective bindings from the keymap (§4.11) and leaves out cleared actions. Related actions share a row while their keys are the defaults. When any binding in that row changes, each bound action gets its own row. Fixed aliases remain visible.
+**Keyboard Shortcuts** opens with `?` on the board or in detail, or with the always-available palette action. It uses the palette's 640 pt width and 16 pt corners, centered horizontally, but sits 80 pt below the top of the window instead of the palette's 104 pt. With both global hotkeys bound, the sheet is 508 pt tall, and at 104 pt it would run 12 pt past the bottom of the 600 pt minimum window. `PaletteWindowTests` checks that it fits. The panel fades over 120 ms, also under Reduce Motion. An opaque `card` fill and a `cardBorderStrong` hairline keep the palette the window's only glass layer (§1). The sheet uses the palette's keycaps and groups the available bindings into Board, Task detail, Command palette, Anywhere in the window, and Anywhere on your Mac. The last group lists the bound global hotkeys (§4.11), and the sheet leaves it out when neither is bound. Each group reads the effective bindings from the keymap (§4.11) and leaves out cleared actions. Related actions share a row while their keys are the defaults. When any binding in that row changes, each bound action gets its own row. Fixed aliases remain visible.
 
 The sheet takes keyboard focus while open. Esc or the effective Toggle keyboard shortcuts binding, `?` by default, dismisses only the sheet, leaving the detail underneath in place. A click outside, a change of page (including ⌘1–⌘5 and ⌘[ / ⌘]), or opening the palette with ⌘K or the New Task sheet with ⌘N also dismisses it. Board and detail keys, swipes, and mouse side buttons are inactive while it covers the page. When the last overlay closes, focus returns as it does after dismissing the palette.
 
@@ -639,7 +661,7 @@ People can change, clear, or reset a shortcut that collides with another app or 
 - the sidebar, the toolbar, and the empty board's **New Task** button
 - the popover's buttons
 - help text and the held-⌘ badges (§4.10)
-- the palette's command keycaps (§4.7)
+- the palette's action keycaps and its footer's move hints (§4.7)
 - the board and detail toolbar hints and every group in Keyboard Shortcuts (§4.9)
 - the global hotkeys that Kanban registers with macOS
 
@@ -676,7 +698,7 @@ Bindings in overlapping scopes can't share a chord. For conflicts, `global` and 
 | `palette.down` | palette | ⌃J |
 | `palette.up` | palette | ⌃K |
 
-**Fixed keys.** Arrows, Return, Esc, Tab and Shift-Tab, the palette's ⌃N and ⌃P, text editing keys, Settings (⌘,), and the popover's Open Board (⌘O) never change. Settings and Open Board are table entries with the fixed flag, so the conflict check still counts them. The other fixed keys are handled in code. Arrows and Return still work when their corresponding board or palette actions are cleared. The palette's ⌃N and ⌃P still move selection.
+**Fixed keys.** Arrows, Return, Esc, Tab and Shift-Tab, the palette's ⌃N, ⌃P, and ⌘Return, text editing keys, Settings (⌘,), and the popover's Open Board (⌘O) never change. Settings and Open Board are table entries with the fixed flag, so the conflict check still counts them. The other fixed keys are handled in code. Arrows and Return still work when their corresponding board or palette actions are cleared. The palette's ⌃N and ⌃P still move selection.
 
 **Chords.** A chord is a base character and explicit modifiers. The base character is what the key types without Shift, so `G` is `g` with Shift. Caps Lock never takes part. In the board and detail, the typed character identifies slash and question mark on either a shifted or an unshifted layout. Slash normalizes to bare `/`, and question mark normalizes to `/` with Shift. Extra shortcut modifiers prevent this punctuation translation. The shortcuts sheet uses the same binding to dismiss itself.
 
