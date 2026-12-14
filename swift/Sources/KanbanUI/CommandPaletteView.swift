@@ -72,13 +72,18 @@ struct CommandPaletteView: View {
       .frame(height: Theme.Metric.paletteFieldHeight)
       Hairline()
       if results.rows.isEmpty {
-        Text("No tasks or actions match “\(query.trimmingCharacters(in: .whitespacesAndNewlines))”.")
-          .font(Theme.Font.emptyBody)
-          .foregroundStyle(Theme.inkSecondary)
-          .fixedSize(horizontal: false, vertical: true)
-          .padding(.horizontal, Theme.Metric.palettePadding + 12)
-          .padding(.vertical, Theme.Metric.palettePadding + 18)
-          .frame(maxWidth: .infinity, alignment: .leading)
+        HStack(spacing: 0) {
+          Text("No tasks or actions match “").fixedSize()
+          Text(query.trimmingCharacters(in: .whitespacesAndNewlines)).truncationMode(.tail)
+          Text("”.").fixedSize()
+        }
+        .lineLimit(1)
+        .font(Theme.Font.emptyBody)
+        .foregroundStyle(Theme.inkSecondary)
+        .accessibilityElement(children: .combine)
+        .padding(.horizontal, Theme.Metric.palettePadding + 12)
+        .padding(.vertical, Theme.Metric.palettePadding + 18)
+        .frame(maxWidth: .infinity, alignment: .leading)
       } else {
         list(results, selected: selected)
       }

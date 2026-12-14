@@ -83,12 +83,11 @@ import Testing
     (view as? View) ?? view.subviews.lazy.compactMap { first(type, in: $0) }.first
   }
 
-  /// The palette's surface is the innermost view that holds both its search field and its list.
+  /// The palette's surface is the outermost view inside the hosting view that holds its search field.
   /// The frame is in window coordinates, with the origin at the bottom left.
   private static func paletteFrame(in host: NSView) throws -> NSRect {
     let field = try #require(first(NSTextField.self, in: host))
-    let list = try #require(first(NSScrollView.self, in: host))
-    let surface = try #require(sequence(first: field, next: \.superview).first { list.isDescendant(of: $0) })
+    let surface = try #require(sequence(first: field, next: \.superview).first { $0.superview === host })
     return surface.convert(surface.bounds, to: nil)
   }
 
@@ -150,6 +149,18 @@ import Testing
       top = firstRowTop + CGFloat(section.entries.count) * rowHeight
     }
     return top...top
+  }
+
+  /// A long pasted query that matches nothing must not wrap the empty state and push the palette out
+  /// of the window.
+  @Test func anUnmatchedQueryKeepsTheEmptyStateToOneLine() async throws {
+    let hosted = try await host([task("KAN-1", .idle)])
+    defer { hosted.close() }
+    try hosted.press("zq", keyCode: 6)
+    let short = try Self.paletteFrame(in: hosted.host)
+
+    try hosted.press(String(repeating: "zq ", count: 1_000), keyCode: 6)
+    #expect(try Self.paletteFrame(in: hosted.host) == short)
   }
 
   /// Both global hotkeys bound makes the sheet's last group as tall as it gets.
