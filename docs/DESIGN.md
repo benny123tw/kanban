@@ -565,6 +565,7 @@ A recap never replaces the intent or the next step, and you cannot edit it. Kanb
 | `kan reopen <task>` | human | Reopen |
 | `kan archive <task>` | human | Archive a done task |
 | `kan archive --all-done` | human | Archive every unarchived done task and print the count |
+| `kan archive --done-before <duration>` | human | Archive every unarchived done task finished more than `<duration>` ago, written in whole days such as `7d`, and print the count. It skips a task unarchived since its latest `done` and writes `by: "user"`. It selects the same tasks as the app's automatic archive |
 | `kan unarchive <task>` | human | Return an archived task to Done |
 | `kan intent --task <task> <text>` / `--clear` | human | Replace the task's intent, or clear the edit (§6) |
 | `kan next --task <task> <text>` / `--clear` | human | Replace the task's next step until a later `NEXT:` line, or clear the edit (§6) |
@@ -597,7 +598,7 @@ For task and session commands, `--json` writes a result to stdout. Success inclu
 | `kan release --json` | `{ok, session}` |
 | `kan note / block / unblock / done --json` | `{ok, op, task, session}`. The `session` can be `null` when targeting a task directly with `--task`. |
 | `kan reopen / archive / unarchive <task> --json` | `{ok, task}` |
-| `kan archive --all-done --json` | `{ok, archived}`, with the count of tasks just archived |
+| `kan archive --all-done --json` or `kan archive --done-before <duration> --json` | `{ok, archived}`, with the count of tasks just archived |
 | `kan intent / next --task <task> --json` | `{ok, task, op, cleared}`. The `op` is `intent` or `next_step`. |
 | `kan doctor --json` | `{ok, data_dir, data_dir_exists, log_files[{name, bytes}], archive_count, archive_bytes, bad_event_lines, bad_task_lines, agents[{agent, config_path, hook_state, events_to_add, events_to_fix, error, last_event_ms}], tools[{name, path, present, executable, matches_app}], reference_tools, path{source, bin_on_path, kan}, findings[{level, code, message}]}`. `ok` is false when any finding is a `warning`, and the exit code is then 1. |
 
