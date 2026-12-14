@@ -6,9 +6,10 @@ import Testing
 @testable import KanbanUI
 
 /// The palette and the Keyboard Shortcuts sheet hosted in an offscreen window at the board window's
-/// minimum size.
+/// minimum size. Serialized, because a palette opening in another offscreen window can keep this one's
+/// search field from taking focus.
 @MainActor
-@Suite struct PaletteWindowTests {
+@Suite(.serialized) struct PaletteWindowTests {
   enum Layer {
     case palette, shortcuts
   }
@@ -21,22 +22,28 @@ import Testing
     let keymap: TemporaryKeymap
     let directory: URL
 
-    func settle(turns: Int = 10) {
+    /// Yields between turns: a test that holds the main actor for seconds starves other suites' tests.
+    func settle(turns: Int = 10) async {
       for _ in 0..<turns {
-        RunLoop.main.run(until: Date().addingTimeInterval(0.02))
-        window.layoutIfNeeded()
+        turn()
+        await Task.yield()
       }
     }
 
+    private func turn() {
+      RunLoop.main.run(until: Date().addingTimeInterval(0.02))
+      window.layoutIfNeeded()
+    }
+
     /// The window need not be key or on screen for `sendEvent` to reach the focused field.
-    func press(_ characters: String, keyCode: UInt16, _ modifiers: NSEvent.ModifierFlags = []) throws {
+    func press(_ characters: String, keyCode: UInt16, _ modifiers: NSEvent.ModifierFlags = []) async throws {
       let event = try #require(
         NSEvent.keyEvent(
           with: .keyDown, location: .zero, modifierFlags: modifiers, timestamp: ProcessInfo.processInfo.systemUptime,
           windowNumber: window.windowNumber, context: nil, characters: characters,
           charactersIgnoringModifiers: characters, isARepeat: false, keyCode: keyCode))
       window.sendEvent(event)
-      settle(turns: 2)
+      await settle(turns: 2)
     }
 
     func close() {
@@ -75,7 +82,12 @@ import Testing
     window.contentView = host
     let hosted = Hosted(
       window: window, host: host, model: model, copied: copied, keymap: keymap, directory: directory)
-    hosted.settle()
+    await hosted.settle()
+    if layer == .palette {
+      // The palette focuses its field in a later update.
+      for _ in 0..<100 where !(window.firstResponder is NSTextView) { await hosted.settle(turns: 1) }
+      try #require(window.firstResponder is NSTextView, "the search field never took focus")
+    }
     return hosted
   }
 
@@ -118,9 +130,9 @@ import Testing
     var selected = 0
     for move in moves {
       if move > 0 {
-        try hosted.press(down, keyCode: 125, [.function, .numericPad])
+        try await hosted.press(down, keyCode: 125, [.function, .numericPad])
       } else {
-        try hosted.press(up, keyCode: 126, [.function, .numericPad])
+        try await hosted.press(up, keyCode: 126, [.function, .numericPad])
       }
       selected += move
       let visible = list.documentVisibleRect
@@ -156,10 +168,10 @@ import Testing
   @Test func anUnmatchedQueryKeepsTheEmptyStateToOneLine() async throws {
     let hosted = try await host([task("KAN-1", .idle)])
     defer { hosted.close() }
-    try hosted.press("zq", keyCode: 6)
+    try await hosted.press("zq", keyCode: 6)
     let short = try Self.paletteFrame(in: hosted.host)
 
-    try hosted.press(String(repeating: "zq ", count: 1_000), keyCode: 6)
+    try await hosted.press(String(repeating: "zq ", count: 1_000), keyCode: 6)
     #expect(try Self.paletteFrame(in: hosted.host) == short)
   }
 
@@ -182,7 +194,7 @@ import Testing
     let keymap = hosted.keymap.keymap
     #expect(keymap.bind(KeyChord("p", [.control, .option, .command]), to: .globalCommandPalette) == nil)
     #expect(keymap.bind(KeyChord("j", [.control, .shift]), to: .paletteDown) == nil)
-    hosted.settle()
+    await hosted.settle()
 
     let groups = try #require(Self.first(NSScrollView.self, in: hosted.host), "the groups do not scroll")
     let shown = groups.convert(groups.bounds, to: nil)
@@ -219,13 +231,13 @@ import Testing
     for key in keys {
       switch key {
       case .down:
-        try hosted.press(String(UnicodeScalar(NSDownArrowFunctionKey)!), keyCode: 125, [.function, .numericPad])
-      case .returnKey: try hosted.press("\r", keyCode: 36)
-      case .commandReturn: try hosted.press("\r", keyCode: 36, .command)
+        try await hosted.press(String(UnicodeScalar(NSDownArrowFunctionKey)!), keyCode: 125, [.function, .numericPad])
+      case .returnKey: try await hosted.press("\r", keyCode: 36)
+      case .commandReturn: try await hosted.press("\r", keyCode: 36, .command)
       }
     }
     // The palette runs its action in a task, which needs the test to yield the main actor.
-    for _ in 0..<20 where hosted.model.paletteOpen { try await Task.sleep(for: .milliseconds(10)) }
+    for _ in 0..<100 where hosted.model.paletteOpen { try await Task.sleep(for: .milliseconds(10)) }
 
     let copied = hosted.copied.latest
     switch outcome {

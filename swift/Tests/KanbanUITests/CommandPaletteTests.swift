@@ -274,8 +274,8 @@ private final class ChangingLogs: @unchecked Sendable {
 
   init(_ task: TaskView) { board = task }
 
-  func update(board: TaskView, detail: TaskView, holdingTheDetail: Bool) {
-    lock.withLock { (self.board, detailRead, held) = (board, detail, holdingTheDetail) }
+  func update(board: TaskView, detail: TaskView, holdingTheNextRead: Bool) {
+    lock.withLock { (self.board, detailRead, held) = (board, detail, holdingTheNextRead) }
   }
 
   func release() { gate.signal() }
@@ -283,7 +283,10 @@ private final class ChangingLogs: @unchecked Sendable {
   func snapshot() -> BoardSnapshot { lock.withLock { KanbanUITests.snapshot(tasks: [board]) } }
 
   func detail() -> TaskDetail {
-    let (task, hold) = lock.withLock { (detailRead ?? board, held) }
+    let (task, hold) = lock.withLock {
+      defer { held = false }
+      return (detailRead ?? board, held)
+    }
     if hold { _ = gate.wait(timeout: .now() + 10) }
     return KanbanUITests.detail(task)
   }
@@ -313,7 +316,7 @@ private final class ChangingLogs: @unchecked Sendable {
       session("s2", last: 2, resume: "claude --resume s2"),
       session("s3", state: .needsInput, last: 3, resume: "claude --resume s3"),
       session("s4", state: .working, last: 4, resume: "codex resume s4")),
-    holdingTheDetail: true)
+    holdingTheNextRead: true)
   await model.refresh()
 
   let reading = model.goForward()
