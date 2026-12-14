@@ -311,7 +311,15 @@ All Rust calls run off the main actor. Errors surface as text near the control t
 | Create task from session | The row’s title becomes a text field prefilled with `session.title` and selected. Return calls `create_task_from_session(session_key, title)`; Escape cancels; an empty title disables Return. On success, refresh and select the new card. On `Conflict`, show “Already assigned to KAN-n” and refresh. On `NotFound`, show “This session no longer exists” and refresh. Otherwise show the error message. The message stays below the list, even when the list is now empty, until dismissed or the disclosure is toggled |
 | New Task (⌘N) | Opens a sheet on the board window with a title field, **Create** (primary), and **Cancel**. Create calls `create_task(title)`, which writes `by = "user"`. On success, refresh and select the new card. Both create actions first check that an explicit data directory still exists, so a mistyped `--data-dir` is never created. “On success, refresh” means a read that starts after the write: a read already running is followed by one more. From the popover, New Task opens the board window first |
 | Open Board (⌘O) | Opens and activates the board window |
-| Quit | Terminates the app |
+| Quit | Terminates the app once the task writes in flight finish (below) |
+
+**Quitting waits for task writes** ([#142](https://github.com/benny123tw/kanban/issues/142)). Every write the app makes to `tasks.jsonl` goes through one path in `BoardModel`: both create actions, assign, the detail's edits, **Done**, **Reopen**, **Archive**, **Unarchive**, **Archive all**, and the automatic archive (§4.8). Quitting waits until every write on that path has finished, then stops the live worker.
+
+- `tasks.lock` is a file that only its writer removes. A process that exits mid-write leaves the file behind. Every other writer, `kan` and the hooks included, then waits for the file. A writer gives up after 3 seconds, and the file counts as leftover only once it is 10 seconds old ([DESIGN §5.4](DESIGN.md#54-task-layer-new--taskrs)).
+- A write waits at most 3 seconds for a lock that another process holds. A write in flight delays quitting by at most those 3 seconds plus the write itself.
+- Once quitting begins, no new write starts. An action that would write returns without writing and without an error, because the window closes a moment later. Create and assign return the outcome `quitting`, and the New Task sheet stays as it is.
+- Reads take no lock, so quitting does not wait for them. The live worker rotates the event log under `events.lock`. Quitting stops the worker, and the stop waits for a rotation in progress.
+- A crash or a forced quit can still cut a write off and leave the last line of `tasks.jsonl` incomplete. Readers skip that line and count it as a bad line. The next write starts on a new line, so the cut line never joins a new op.
 
 ## 7. States
 
@@ -577,7 +585,7 @@ The rows with a problem (check failed, tools waiting, warnings) show the sidebar
 - A pass archives every done task that is not archived and whose `done_ms` is more than N days before now. A task finished exactly N days ago waits for the next pass. The clock is `done_ms`, never `updated_ms`, so a note added after the task was finished does not delay the archive.
 - A task that was unarchived after its latest `done` op stays on the board. The pass archives it again only after a later `done`, usually after **Reopen**. The order of the ops in `tasks.jsonl` decides “after”.
 - The Board holds the current number of days. A pass reads it once, right after it takes `tasks.lock`, and uses the setting that is current at that moment. Cancelling the wait in Swift cannot stop a pass that is already waiting for the lock inside kanban-core, so a change made while the pass waits applies to that pass. After a change to **Off**, it writes nothing. After a change to a longer threshold, it archives only the tasks that the new threshold covers. A change made after the pass took the lock applies from the next pass, so each pass acts as if it ran before that change.
-- Quitting waits for a pass in flight. `tasks.lock` is a file that only the writer removes, so a process that exits mid-write would leave it behind until it is 10 seconds old. After quit begins, no new pass starts.
+- A pass is a task write, so quitting waits for a pass in flight, and no new pass starts after quit begins (§6).
 - The pass appends the existing `archive` op with `by: "auto"` and no session, for every eligible task in one `tasks.jsonl` transaction. The task's activity names the actor **Kanban** (§9).
 - On the first launch after an upgrade, the default of 7 days archives every task finished more than 7 days ago in one pass.
 - A pass that fails shows no error. The next pass tries again. A pass never creates the data folder. When the folder is missing, `TaskStore::transact_existing` cannot take `tasks.lock`, and the pass archives nothing.

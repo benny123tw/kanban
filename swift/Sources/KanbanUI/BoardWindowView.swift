@@ -1248,6 +1248,7 @@ private struct NewTaskSheet: View {
       switch await model.createTask(title: title) {
       case .created, .assigned: dismiss()
       case .failed(let message): error = message
+      case .quitting: break
       }
       pending = false
     }

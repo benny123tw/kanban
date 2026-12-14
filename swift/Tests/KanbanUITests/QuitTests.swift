@@ -64,6 +64,28 @@ struct QuitTests {
     #expect(model.archiveDoneError == nil)
   }
 
+  @Test func noTaskWriteStartsOnceQuittingBegins() async throws {
+    let directory = try LiveFixture.makeDirectory()
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let tasks = directory.appendingPathComponent("tasks.jsonl")
+    let model = BoardModel(dataDirectory: directory.path, loadNow: false)
+    await model.refresh()
+    await model.open("KAN-7")
+    let ledger = try Data(contentsOf: tasks)
+
+    await model.shutdown()
+    #expect(await model.createTask(title: "After quit") == .quitting)
+    #expect(await model.createTask(fromSession: "codex:loose", title: "After quit") == .quitting)
+    #expect(await model.assign(session: "codex:loose", to: "KAN-6") == .quitting)
+    await model.archive(on: "KAN-7")
+    #expect(model.detailActionError == nil)
+    model.section = .done
+    await model.archiveAllDone(confirmed: try #require(model.archiveDoneConfirmation))
+    #expect(model.archiveDoneError == nil)
+    #expect(model.unassignedNotice == nil)
+    #expect(try Data(contentsOf: tasks) == ledger)
+  }
+
   /// A write the caller started is waiting for `lock`. Shutdown must outlast it, and the write must
   /// take and remove the lock before shutdown returns.
   private func shutDown(_ model: BoardModel, whileWritingBehind lock: HeldTasksLock) async throws {
