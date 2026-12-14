@@ -41,7 +41,6 @@ pub struct SessionView {
     /// When a turn last wrote a `NEXT:` line, even if a later turn cleared `next_step`
     pub next_marker_ms: Option<u64>,
     pub blocked_reason: Option<String>,
-    pub last_error: Option<String>,
     pub started_ms: u64,
     pub last_event_ms: u64,
     pub resume_command: Option<String>,
@@ -405,7 +404,6 @@ pub fn build_board(
             } else {
                 None
             },
-            last_error: s.last_error.clone(),
             started_ms: s.started_ms,
             last_event_ms: s.last_event_ms,
             resume_command: s.resume_command(),

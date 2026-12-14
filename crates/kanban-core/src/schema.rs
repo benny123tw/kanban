@@ -44,7 +44,7 @@ pub struct Detail {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub tool_name: Option<String>,
     /// `tool_input.description` (human-readable reason from Claude Bash / Codex PermissionRequest).
-    /// The `tool_input` object itself is not stored (DESIGN §4.1 point 4).
+    /// The `tool_input` object itself is not stored.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub tool_description: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]

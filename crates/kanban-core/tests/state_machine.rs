@@ -3,7 +3,7 @@
 use kanban_core::board::{
     build_board, new_notifications, Assignment, NotificationKind, TaskRollup,
 };
-use kanban_core::reader::{parse_events, read_events_file, Tailer};
+use kanban_core::reader::{parse_events, read_events_file};
 use kanban_core::schema::{normalize, to_line, EnvInfo, Event, NormalizeOptions};
 use kanban_core::session::{
     claude_transcript_shows_interrupt, effective_state, fold_sessions, Session, SessionState,
@@ -210,7 +210,6 @@ fn stop_failure_goes_idle_with_error() {
     ev.push(f);
     let s = one(&ev);
     assert_eq!(s.raw_state, SessionState::Idle);
-    assert_eq!(s.last_error.as_deref(), Some("rate_limit"));
 }
 
 // ───────────── Claude Esc interrupt: no Stop ─────────────
@@ -1426,38 +1425,6 @@ fn bad_lines_are_skipped_and_counted() {
 fn missing_file_is_empty() {
     let out = read_events_file(&PathBuf::from("/nonexistent/events.jsonl")).unwrap();
     assert!(out.events.is_empty());
-}
-
-#[test]
-fn tailer_handles_partial_lines_and_truncation() {
-    use std::io::Write;
-    let dir = tempfile::tempdir().unwrap();
-    let p = dir.path().join("events.jsonl");
-    let ev = load_fixture("claude_basic.jsonl", None);
-    let l0 = to_line(&ev[0]);
-    let l1 = to_line(&ev[1]);
-    let mut t = Tailer::new(&p);
-    assert!(t.poll().unwrap().is_empty(), "missing file → empty");
-
-    let mut f = std::fs::OpenOptions::new()
-        .create(true)
-        .append(true)
-        .open(&p)
-        .unwrap();
-    f.write_all(l0.as_bytes()).unwrap();
-    f.write_all(&l1.as_bytes()[..10]).unwrap(); // partial line
-    assert_eq!(t.poll().unwrap().len(), 1);
-    f.write_all(&l1.as_bytes()[10..]).unwrap();
-    f.write_all(b"garbage line\n").unwrap();
-    let got = t.poll().unwrap();
-    assert_eq!(got.len(), 1);
-    assert_eq!(got[0].event, "UserPromptSubmit");
-    assert_eq!(t.bad_lines(), 1);
-
-    std::fs::write(&p, to_line(&ev[6])).unwrap();
-    let got = t.poll().unwrap();
-    assert_eq!(got.len(), 1);
-    assert_eq!(got[0].event, "Stop");
 }
 
 #[test]

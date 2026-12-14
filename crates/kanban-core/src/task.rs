@@ -422,7 +422,7 @@ fn replay_task_log(log: &[u8]) -> TaskLedger {
     ledger
 }
 
-/// Open for append; new files are mode 0600 (DESIGN §11 privacy).
+/// Open for append; new files are mode 0600.
 pub fn open_append(path: &Path) -> io::Result<std::fs::File> {
     let mut o = OpenOptions::new();
     o.create(true).append(true);

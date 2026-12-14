@@ -5,11 +5,11 @@ use crate::{
     schema::Event,
     session::{self, Session},
 };
-use std::fs::{self, File};
-use std::io::{self, Read, Seek, SeekFrom};
+use std::fs;
+use std::io;
 #[cfg(unix)]
 use std::os::unix::fs::MetadataExt;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::time::SystemTime;
 
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -309,65 +309,6 @@ pub fn log_fingerprint(dir: &Path) -> Result<LogFingerprint, BoardError> {
     })
 }
 
-#[derive(Debug)]
-pub struct Tailer {
-    path: PathBuf,
-    offset: u64,
-    partial: Vec<u8>,
-    bad_lines: u64,
-}
-
-impl Tailer {
-    pub fn new(path: impl Into<PathBuf>) -> Self {
-        Tailer {
-            path: path.into(),
-            offset: 0,
-            partial: Vec::new(),
-            bad_lines: 0,
-        }
-    }
-
-    pub fn offset(&self) -> u64 {
-        self.offset
-    }
-
-    pub fn bad_lines(&self) -> u64 {
-        self.bad_lines
-    }
-
-    /// Read to EOF and return newly completed events.
-    pub fn poll(&mut self) -> Result<Vec<Event>, BoardError> {
-        let io_error = |source| BoardError::io(&self.path, source);
-        let mut f = match File::open(&self.path) {
-            Ok(f) => f,
-            Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
-            Err(source) => return Err(io_error(source)),
-        };
-        let rewind = f.metadata().map_err(io_error)?.len() < self.offset;
-        let offset = if rewind { 0 } else { self.offset };
-        f.seek(SeekFrom::Start(offset)).map_err(io_error)?;
-        let mut buf = Vec::new();
-        f.read_to_end(&mut buf).map_err(io_error)?;
-        if rewind {
-            self.partial.clear();
-        }
-        self.offset = offset + buf.len() as u64;
-        self.partial.extend_from_slice(&buf);
-
-        let mut events = Vec::new();
-        let last_nl = match self.partial.iter().rposition(|b| *b == b'\n') {
-            Some(i) => i,
-            None => return Ok(events),
-        };
-        let complete: Vec<u8> = self.partial.drain(..=last_nl).collect();
-        let text = String::from_utf8_lossy(&complete);
-        let parsed = parse_events(&text);
-        self.bad_lines += parsed.bad_lines;
-        events.extend(parsed.events);
-        Ok(events)
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -457,51 +398,8 @@ mod tests {
             assert_eq!(source.raw_os_error(), original.raw_os_error());
             assert!(error.to_string().contains(&*path.to_string_lossy()));
             assert!(matches!(error, BoardError::Io { path: actual, .. } if actual == path));
-
-            let error = Tailer::new(&path).poll().unwrap_err();
-            assert!(matches!(error, BoardError::Io { path: actual, .. } if actual == path));
             std::fs::remove_dir(path).unwrap();
         }
-    }
-
-    #[cfg(unix)]
-    #[test]
-    fn tailer_keeps_its_progress_after_a_failed_rewind() {
-        use std::io::Write;
-
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join(EVENTS_FILE);
-        let parked = dir.path().join("parked.jsonl");
-        std::fs::create_dir(&path).unwrap();
-        let directory_len = std::fs::metadata(&path).unwrap().len() as usize;
-        std::fs::remove_dir(&path).unwrap();
-
-        let first = r#"{"session_id":"first","event":"SessionStart"}"#;
-        let second = r#"{"session_id":"second","event":"Stop"}"#;
-        // A smaller directory opens on Unix and triggers a rewind before the read fails.
-        let initial = format!("{first}\n{}{}", " ".repeat(directory_len), &second[..10]);
-        std::fs::write(&path, &initial).unwrap();
-        let mut tailer = Tailer::new(&path);
-        assert_eq!(tailer.poll().unwrap()[0].session_id, "first");
-
-        std::fs::rename(&path, &parked).unwrap();
-        std::fs::create_dir(&path).unwrap();
-        assert!(std::fs::metadata(&path).unwrap().len() < tailer.offset());
-        assert!(tailer.poll().is_err());
-        assert_eq!(tailer.offset(), initial.len() as u64);
-
-        std::fs::remove_dir(&path).unwrap();
-        std::fs::rename(parked, &path).unwrap();
-        let mut file = std::fs::OpenOptions::new()
-            .append(true)
-            .open(&path)
-            .unwrap();
-        writeln!(file, "{}", &second[10..]).unwrap();
-
-        let events = tailer.poll().unwrap();
-        assert_eq!(events.len(), 1);
-        assert_eq!(events[0].session_id, "second");
-        assert_eq!(tailer.bad_lines(), 0);
     }
 
     #[test]
