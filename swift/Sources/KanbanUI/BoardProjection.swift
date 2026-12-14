@@ -217,8 +217,9 @@ public struct BoardProjection: Sendable {
   public let taskCount: Int
   public let skippedLines: UInt64
   /// Every done task, newest first. Cards for all of them are built only when asked for, so a
-  /// long archive does not slow every live publish; the Done column keeps only `doneLimit`.
-  private let doneTasks: [TaskView]
+  /// long Done list slows neither a live publish nor a palette keystroke. The Done column keeps
+  /// only `doneLimit`.
+  let doneTasks: [TaskView]
   private let archivedTasks: [TaskView]
   private let tasksByID: [[UInt8]: TaskView]
   private let columns: [BoardColumn: [TaskCard]]

@@ -59,11 +59,10 @@ public struct PaletteEntry: Identifiable, Hashable, Sendable {
     }
   }
 
-  static func task(_ card: TaskCard, resumeCommand: String?) -> Self {
+  static func task(_ id: String, title: String, status: StatusKind, resumeCommand: String?) -> Self {
     Self(
-      id: "task:\(card.id)", title: card.title,
-      kind: .task(id: card.id, status: card.column.status, resumeCommand: resumeCommand),
-      action: .openTask(card.id))
+      id: "task:\(id)", title: title, kind: .task(id: id, status: status, resumeCommand: resumeCommand),
+      action: .openTask(id))
   }
 
   static func command(_ id: String, _ title: String, keyAction: KeyAction? = nil, _ action: PaletteAction) -> Self {
@@ -156,11 +155,18 @@ extension Character {
 
 extension BoardModel {
   public var paletteEntries: [PaletteEntry] {
-    let cards = projection.map { $0.assignableTasks + $0.doneCards } ?? []
     let underPalette = taskUnderPalette
-    var entries = cards.map { card in
-      let resumeCommand = card.id == underPalette?.id ? underPalette?.resumeCommand : card.resumeCommand
-      return PaletteEntry.task(card, resumeCommand: resumeCommand)
+    func resumeCommand(_ taskID: String, _ own: String?) -> String? {
+      taskID == underPalette?.id ? underPalette?.resumeCommand : own
+    }
+    var entries = (projection?.assignableTasks ?? []).map { card in
+      PaletteEntry.task(
+        card.id, title: card.title, status: card.column.status,
+        resumeCommand: resumeCommand(card.id, card.resumeCommand))
+    }
+    entries += (projection?.doneTasks ?? []).map { task in
+      PaletteEntry.task(
+        task.id, title: task.title, status: .done, resumeCommand: resumeCommand(task.id, task.resumeCommand))
     }
     if draft == nil, canActOnDetail, let task = detail?.task {
       if task.status == .done {
