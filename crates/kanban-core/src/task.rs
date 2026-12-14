@@ -358,6 +358,28 @@ impl TaskStore {
     ) -> Result<T, BoardError> {
         std::fs::create_dir_all(&self.dir).map_err(|source| BoardError::io(&self.dir, source))?;
         let _lock = FileLock::acquire(&self.dir.join(TASKS_LOCK_FILE))?;
+        self.append_locked(f)
+    }
+
+    /// `transact` without creating a missing data directory. Then `f` does not run and the result is None.
+    pub fn transact_existing<T>(
+        &self,
+        f: impl FnOnce(&TaskLedger) -> Result<(Vec<TaskOp>, T), BoardError>,
+    ) -> Result<Option<T>, BoardError> {
+        let _lock = match FileLock::acquire(&self.dir.join(TASKS_LOCK_FILE)) {
+            Ok(lock) => lock,
+            Err(BoardError::Io { source, .. }) if source.kind() == io::ErrorKind::NotFound => {
+                return Ok(None)
+            }
+            Err(error) => return Err(error),
+        };
+        self.append_locked(f).map(Some)
+    }
+
+    fn append_locked<T>(
+        &self,
+        f: impl FnOnce(&TaskLedger) -> Result<(Vec<TaskOp>, T), BoardError>,
+    ) -> Result<T, BoardError> {
         let path = self.path();
         let (ledger, needs_separator) = {
             let log = read_task_log(&path)?;

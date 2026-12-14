@@ -799,12 +799,7 @@ public final class BoardModel {
 
   func archiveDone(olderThanDays days: UInt32) async {
     guard let board else { return }
-    let directory = dataDirectory
-    let archived = await runBlocking { () -> UInt64 in
-      // Rust creates a missing data folder on any write, and this pass runs without being asked.
-      guard (try? DataDirectory.require(directory)) != nil else { return 0 }
-      return (try? board.autoArchiveDone(olderThanDays: days)) ?? 0
-    }
+    let archived = await runBlocking { (try? board.autoArchiveDone(olderThanDays: days)) ?? 0 }
     if archived > 0 { await refresh() }
   }
 

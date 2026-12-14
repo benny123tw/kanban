@@ -578,7 +578,7 @@ The rows with a problem (check failed, tools waiting, warnings) show the sidebar
 - A task that was unarchived after its latest `done` op stays on the board. The pass archives it again only after a later `done`, usually after **Reopen**. The order of the ops in `tasks.jsonl` decides “after”.
 - The pass appends the existing `archive` op with `by: "auto"` and no session, for every eligible task in one `tasks.jsonl` transaction. The task's activity names the actor **Kanban** (§9).
 - On the first launch after an upgrade, the default of 7 days archives every task finished more than 7 days ago in one pass.
-- A pass that fails shows no error. The next pass tries again. A pass writes nothing when the data folder is missing, because any write through kanban-core creates the folder.
+- A pass that fails shows no error. The next pass tries again. A pass never creates the data folder. When the folder is missing, `TaskStore::transact_existing` cannot take `tasks.lock`, and the pass archives nothing.
 - `kan archive --done-before 7d` archives the same tasks from a terminal, with `by: "user"` ([DESIGN §7.6](DESIGN.md#76-cli-contract--kanban-cli-binary-kan)).
 
 **Shortcuts.** The keymap editor (§4.11) starts with the hint “Click a shortcut to record a new one. Esc cancels, Delete clears.” Each group heading carries a scope note in secondary ink:

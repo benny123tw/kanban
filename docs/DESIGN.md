@@ -565,7 +565,7 @@ A recap never replaces the intent or the next step, and you cannot edit it. Kanb
 | `kan reopen <task>` | human | Reopen |
 | `kan archive <task>` | human | Archive a done task |
 | `kan archive --all-done` | human | Archive every unarchived done task and print the count |
-| `kan archive --done-before <duration>` | human | Archive every unarchived done task finished more than `<duration>` ago, written in whole days such as `7d`, and print the count. It skips a task unarchived since its latest `done` and writes `by: "user"`. It selects the same tasks as the app's automatic archive |
+| `kan archive --done-before <duration>` | human | Archive every unarchived done task finished more than `<duration>` ago, written in whole days such as `7d`, and print the count. It skips a task unarchived since its latest `done` and writes `by: "user"`. It selects the same tasks as the app's automatic archive and never creates a missing data directory |
 | `kan unarchive <task>` | human | Return an archived task to Done |
 | `kan intent --task <task> <text>` / `--clear` | human | Replace the task's intent, or clear the edit (§6) |
 | `kan next --task <task> <text>` / `--clear` | human | Replace the task's next step until a later `NEXT:` line, or clear the edit (§6) |

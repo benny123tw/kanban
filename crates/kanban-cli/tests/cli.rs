@@ -254,6 +254,16 @@ fn archive_done_before_archives_tasks_finished_longer_ago_and_prints_the_count()
             (Some("KAN-2"), Some("user"), None)
         ]
     );
+
+    let missing = env.scratch.join("missing");
+    let (code, text, _) = ab(
+        &env,
+        cwd,
+        &["archive", "--done-before", "7d"],
+        &[("KANBAN_HOME", missing.to_str().unwrap())],
+    );
+    assert_eq!((code, text.trim()), (0, "Archived 0 done tasks."));
+    assert!(!missing.exists());
 }
 
 #[test]

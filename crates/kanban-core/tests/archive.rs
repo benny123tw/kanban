@@ -268,3 +268,13 @@ fn a_task_unarchived_since_it_was_finished_is_archived_again_only_after_it_is_fi
         [(20, "auto".to_owned(), None), (90, "user".to_owned(), None)]
     );
 }
+
+#[test]
+fn archive_done_before_leaves_a_missing_data_directory_missing() {
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path().join("missing");
+    let board = Kanban::open(&dir);
+
+    assert_eq!(board.archive_done_before(u64::MAX, "auto", 1).unwrap(), 0);
+    assert!(!dir.exists());
+}

@@ -539,14 +539,15 @@ impl Kanban {
     }
 
     /// Archive, under one ledger lock, every done task on the board finished before `cutoff_ms`.
-    /// A task unarchived since it was last finished stays until it is finished again.
+    /// A task unarchived since it was last finished stays until it is finished again. A missing
+    /// data directory is left missing, with nothing archived.
     pub fn archive_done_before(
         &self,
         cutoff_ms: u64,
         by: &str,
         now_ms: u64,
     ) -> Result<u64, BoardError> {
-        self.store().transact(|ledger| {
+        let archived = self.store().transact_existing(|ledger| {
             let ops = archive_ops(
                 ledger
                     .tasks
@@ -557,7 +558,8 @@ impl Kanban {
             );
             let count = ops.len() as u64;
             Ok((ops, count))
-        })
+        })?;
+        Ok(archived.unwrap_or(0))
     }
 }
 
