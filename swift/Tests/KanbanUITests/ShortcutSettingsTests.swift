@@ -35,9 +35,14 @@ private final class Recording {
 @MainActor
 @Suite struct ShortcutSettingsTests {
   @Test func settingsListsEveryActionOnceUnderTheSheetsHeadings() {
-    let groups = ShortcutSettingsSection.groups
+    let groups = ShortcutSettingsView.groups
     #expect(
       groups.map(\.title) == ["Global", "Commands", "Board", "Board and task detail", "Task detail", "Command palette"])
+    #expect(
+      groups.map(\.note) == [
+        "From any app", "While Kanban is active", "Single keys while the board has focus", "On the board and in a task",
+        "While a task is open", "While the palette is open",
+      ])
     #expect(
       groups.map(\.actions) == [
         [.globalShowBoard, .globalCommandPalette],
@@ -58,7 +63,7 @@ private final class Recording {
     let temporary = try TemporaryKeymap()
     defer { temporary.remove() }
     let keymap = temporary.keymap
-    let actions = ShortcutSettingsSection.groups.dropFirst(2).flatMap(\.actions)
+    let actions = ShortcutSettingsView.groups.dropFirst(2).flatMap(\.actions)
     #expect(
       actions.map { keymap.display($0) }
         == ["j", "k", "h", "l", "gg", "G", "o", "/", "?", "⌃D", "⌃U", "j", "k", "⌃J", "⌃K"])

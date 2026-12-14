@@ -7,6 +7,9 @@ public struct SettingsView: View {
   let setUpAgents: @MainActor () -> Void
   let setUpBusy: Bool
   let updateStatus: UpdateStatus?
+  @Environment(Keymap.self) private var keymap
+  @State private var query = ""
+  @State private var scrollTarget: SettingsRowID?
   @State private var onScreen = false
 
   public init(
@@ -22,28 +25,26 @@ public struct SettingsView: View {
   }
 
   public var body: some View {
-    ScrollView(.vertical) {
-      VStack(alignment: .leading, spacing: 28) {
-        header
-        appearanceSection
-        ShortcutSettingsSection()
-        healthSection
-        notificationsSection
-        dataSection
-        agentsSection
-      }
-      .padding(.horizontal, 32)
-      .padding(.vertical, 28)
-      .frame(maxWidth: .infinity, alignment: .leading)
+    NavigationSplitView(columnVisibility: .constant(.all)) {
+      // The width must be the sidebar's outermost modifier. Under `.toolbar(removing:)` the split
+      // view never sees it and falls back to a 140 pt sidebar.
+      SettingsSidebar(status: settings.status, selection: sidebarSelection)
+        .toolbar(removing: .sidebarToggle)
+        .navigationSplitViewColumnWidth(Theme.Metric.settingsSidebarWidth)
+    } detail: {
+      detail
+        .navigationTitle(searching ? "Search" : settings.history.current.title)
+        .toolbar { historyButtons }
     }
-    .frame(width: Theme.Metric.settingsWidth)
-    .frame(minHeight: 480)
-    .background(Theme.window)
-    .foregroundStyle(Theme.ink)
+    .searchable(text: $query, placement: .sidebar, prompt: "Search Settings")
+    .frame(minWidth: Theme.Metric.settingsMinimum.width, minHeight: Theme.Metric.settingsMinimum.height)
     .task { await settings.refresh() }
     .background(WindowVisibilityReader { onScreen = $0 })
+    // SwiftUI keeps a closed window's views alive, so `.task` above runs once and this reads again
+    // each time the window comes back on screen.
     .task(id: onScreen) {
       guard onScreen else { return }
+      await settings.rereadEventLog()
       while !Task.isCancelled {
         await settings.rereadNotifications()
         try? await Task.sleep(for: .seconds(2))
@@ -54,335 +55,191 @@ public struct SettingsView: View {
     }
   }
 
-  private var header: some View {
-    HStack(alignment: .firstTextBaseline) {
-      Text("Settings").font(Theme.Font.detailTitle)
-      Spacer()
-      Button(settings.checking ? "Checking…" : "Check Again") {
-        Task { await settings.refresh() }
-      }
-      .buttonStyle(KanbanButtonStyle(kind: .secondary))
-      .disabled(settings.checking || settings.replacing)
+  private var searching: Bool { !query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+
+  private var sidebarSelection: Binding<SettingsPane?> {
+    Binding {
+      searching ? nil : settings.history.current
+    } set: { pane in
+      guard let pane else { return }
+      query = ""
+      settings.history.visit(pane)
     }
   }
 
-  private var appearanceSection: some View {
-    SettingsSection(title: "Appearance") {
-      SettingsRow {
-        Picker("Appearance", selection: $settings.appearance) {
-          ForEach(AppAppearance.allCases, id: \.self) { appearance in
-            Text(appearance.rawValue.capitalized).tag(appearance)
-          }
+  @ViewBuilder private var detail: some View {
+    if searching {
+      SettingsSearchResults(
+        query: query,
+        groups: SettingsSearch.results(
+          query, in: SettingsSearch.entries(settings: settings, keymap: keymap, updateStatus: updateStatus))
+      ) { entry in
+        query = ""
+        settings.history.visit(entry.pane)
+        scrollTarget = entry.id
+      }
+    } else {
+      switch settings.history.current {
+      case .agentsAndTools:
+        AgentsToolsSettingsView(settings: settings, setUpBusy: setUpBusy, setUpAgents: setUpAgents)
+          .scrollsToSearchResult($scrollTarget)
+      case .general:
+        GeneralSettingsView(settings: settings, updateStatus: updateStatus)
+          .scrollsToSearchResult($scrollTarget)
+      case .shortcuts:
+        ShortcutSettingsView()
+          .scrollsToSearchResult($scrollTarget)
+      }
+    }
+  }
+
+  @ToolbarContentBuilder private var historyButtons: some ToolbarContent {
+    ToolbarItem(placement: .navigation) {
+      ControlGroup {
+        Button("Back", systemImage: "chevron.backward") {
+          query = ""
+          settings.history.goBack()
         }
-        .pickerStyle(.segmented)
-        .labelsHidden()
-        .fixedSize()
-      }
-    }
-  }
-
-  // MARK: Health
-
-  private var healthSection: some View {
-    SettingsSection(title: "Health") {
-      switch settings.health {
-      case .checking:
-        SettingsRow { Text("Checking hooks, tools, and logs…").foregroundStyle(Theme.inkSecondary) }
-      case .failed(let message):
-        SettingsRow {
-          VStack(alignment: .leading, spacing: 4) {
-            Text("The health check could not run.")
-            Text(message).font(Theme.Font.meta).foregroundStyle(Theme.inkSecondary).textSelection(.enabled)
-          }
+        .disabled(!settings.history.canGoBack)
+        Button("Forward", systemImage: "chevron.forward") {
+          query = ""
+          settings.history.goForward()
         }
-      case .ready(let report):
-        summary
-        if settings.offersReplace { replace }
-        if !settings.offersReplace, !settings.replaceErrors.isEmpty { replaceErrors }
-        details(report)
+        .disabled(!settings.history.canGoForward)
       }
-      if settings.tools != nil || updateStatus != nil {
-        SettingsVersionRow(tools: settings.tools, updateStatus: updateStatus)
-      }
-    }
-  }
-
-  @ViewBuilder private var summary: some View {
-    let warnings = settings.warnings
-    SettingsRow {
-      VStack(alignment: .leading, spacing: 10) {
-        if warnings.isEmpty {
-          Label {
-            Text("Hooks, tools, and logs look right.")
-          } icon: {
-            Image(systemName: "checkmark").foregroundStyle(Theme.inkSecondary)
-          }
-          .font(Theme.Font.title)
-        } else {
-          Text(warnings.count == 1 ? "1 problem" : "\(warnings.count) problems").font(Theme.Font.title)
-        }
-        ForEach(Array((warnings + settings.notes).enumerated()), id: \.offset) { _, finding in
-          FindingRow(finding: finding)
-        }
-      }
-    }
-  }
-
-  private var replace: some View {
-    SettingsRow {
-      VStack(alignment: .leading, spacing: 4) {
-        Text("Replace the installed tools with this app’s copies.")
-        Text("Overwrites kan and kanban-hook in ~/.kanban/bin and records them, so later versions of Kanban can update them on their own. Nothing else changes.")
-          .font(Theme.Font.meta).foregroundStyle(Theme.inkSecondary)
-        errorLines
-      }
-    } trailing: {
-      Button(settings.replacing ? "Replacing…" : "Replace Tools") {
-        Task { await settings.replaceTools() }
-      }
-      .buttonStyle(KanbanButtonStyle(kind: .primary))
-      .disabled(settings.replacing)
-    }
-  }
-
-  private var replaceErrors: some View {
-    SettingsRow {
-      VStack(alignment: .leading, spacing: 4) {
-        Text("Some tools were not replaced.")
-        errorLines
-      }
-    }
-  }
-
-  private var errorLines: some View {
-    ForEach(settings.replaceErrors, id: \.self) { error in
-      Text(error).font(Theme.Font.meta).foregroundStyle(Theme.blockedText)
-    }
-  }
-
-  @ViewBuilder private func details(_ report: HealthReport) -> some View {
-    let now = UInt64(Date().timeIntervalSince1970 * 1_000)
-    ForEach(report.agents, id: \.agent) { agent in
-      SettingsRow(label: agent.agent == .claude ? "Claude Code" : "Codex") {
-        VStack(alignment: .leading, spacing: 2) {
-          Text(Self.agentLine(agent, now: now))
-          Text(agent.configPath)
-            .font(Theme.Font.mono).foregroundStyle(Theme.inkTertiary).textSelection(.enabled)
-        }
-      }
-    }
-    ForEach(report.tools, id: \.name) { tool in
-      SettingsRow(label: tool.name) {
-        Text(Self.toolLine(tool)).foregroundStyle(Self.toolIsHealthy(tool) ? Theme.inkBody : Theme.needsYou)
-      }
-    }
-    SettingsRow(label: "PATH") {
-      Text(Self.pathLine(report.path, installed: report.tools.first { $0.name == "kan" }?.path))
-        .foregroundStyle(Theme.inkBody)
-    }
-    SettingsRow(label: "Logs") {
-      VStack(alignment: .leading, spacing: 2) {
-        Text(Self.logLine(report.logFiles))
-        if report.badEventLines + report.badTaskLines > 0 {
-          Text("\(report.badEventLines) bad event lines · \(report.badTaskLines) bad task lines")
-            .font(Theme.Font.meta).foregroundStyle(Theme.needsYou)
-        }
-      }
-    }
-  }
-
-  // MARK: Other sections
-
-  private var notificationsSection: some View {
-    SettingsSection(title: "Notifications") {
-      SettingsRow(label: "Status") {
-        Text(Self.notificationLine(settings.notifications)).foregroundStyle(Theme.inkBody)
-      } trailing: {
-        if settings.notifications == .notDetermined {
-          Button("Turn On…") { Task { await settings.turnOnNotifications() } }
-            .buttonStyle(KanbanButtonStyle(kind: .secondary))
-            .disabled(settings.requestingNotifications)
-        } else {
-          Button("Open System Settings") { settings.openNotificationSettings() }
-            .buttonStyle(KanbanButtonStyle(kind: .secondary))
-        }
-      }
-    }
-  }
-
-  private var dataSection: some View {
-    SettingsSection(title: "Data") {
-      SettingsRow(label: "Folder") {
-        Text(DetailProjection.abbreviatingHome(settings.dataDirectory))
-          .font(Theme.Font.mono).foregroundStyle(Theme.inkBody).textSelection(.enabled)
-          .lineLimit(1).truncationMode(.middle)
-          .help(settings.dataDirectory)
-      } trailing: {
-        Button("Show in Finder") { settings.revealDataDirectory() }
-          .buttonStyle(KanbanButtonStyle(kind: .secondary))
-          .disabled(settings.report?.dataDirExists != true)
-      }
-    }
-  }
-
-  private var agentsSection: some View {
-    SettingsSection(title: "Agents") {
-      SettingsRow {
-        Text("Connect Claude Code or Codex, or repair their hooks.").foregroundStyle(Theme.inkBody)
-      } trailing: {
-        Button("Set Up Agents…") { setUpAgents() }
-          .buttonStyle(KanbanButtonStyle(kind: .secondary))
-          .disabled(setUpBusy)
-      }
-    }
-  }
-
-  // MARK: Text
-
-  static func agentLine(_ agent: AgentHealth, now: UInt64) -> String {
-    let state =
-      switch agent.hookState {
-      case .connected: "Connected"
-      case .partial: "Needs repair"
-      case .notConnected: "Not connected"
-      case .notFound: "Not set up on this Mac"
-      case .invalid: "Configuration can’t be read"
-      }
-    guard agent.hookState != .notFound else { return state }
-    let last = agent.lastEventMs.map { DetailProjection.ago("last event", $0, now: now) } ?? "no events yet"
-    return "\(state) · \(last)"
-  }
-
-  static func toolIsHealthy(_ tool: ToolHealth) -> Bool {
-    tool.present && tool.executable && tool.matchesApp != false
-  }
-
-  static func toolLine(_ tool: ToolHealth) -> String {
-    if !tool.present { return "Missing" }
-    if !tool.executable { return "Not executable" }
-    switch tool.matchesApp {
-    case .some(true): return "Matches this app"
-    case .some(false): return "Differs from this app"
-    case nil: return "Installed"
-    }
-  }
-
-  static func pathLine(_ path: PathHealth?, installed: String?) -> String {
-    guard let path else { return "Couldn’t read your login shell’s PATH" }
-    guard let kan = path.kan else { return "kan isn’t on PATH in \(path.source)" }
-    if kan == installed { return "kan is on PATH in \(path.source)" }
-    return "\(kan) runs as kan in \(path.source)"
-  }
-
-  static func logLine(_ files: [LogFileSize]) -> String {
-    files.map { file in
-      file.bytes.map { "\(file.name) \(ByteCountFormatter.string(fromByteCount: Int64(clamping: $0), countStyle: .file))" }
-        ?? "\(file.name) none"
-    }
-    .joined(separator: " · ")
-  }
-
-  static func notificationLine(_ authorization: NotificationAuthorization?) -> String {
-    switch authorization {
-    case .on: "On"
-    case .off: "Off in System Settings"
-    case .notDetermined: "Not asked yet"
-    case nil: "Checking…"
+      .controlGroupStyle(.navigation)
     }
   }
 }
 
-private struct FindingRow: View {
-  let finding: HealthFinding
+private struct SettingsSidebar: View {
+  let status: HealthStatus
+  @Binding var selection: SettingsPane?
 
   var body: some View {
-    HStack(alignment: .firstTextBaseline, spacing: 10) {
-      StatusGlyph(finding.level == .warning ? .needsYou : .waiting)
-        .alignmentGuide(.firstTextBaseline) { $0[VerticalAlignment.center] + 4 }
-      Text(finding.message)
-        .font(Theme.Font.body)
-        .foregroundStyle(finding.level == .warning ? Theme.inkBody : Theme.inkSecondary)
-        .fixedSize(horizontal: false, vertical: true)
-        .textSelection(.enabled)
+    List(selection: $selection) {
+      Section {
+        HStack(spacing: 10) {
+          AppIcon(size: 30, alert: status.isAlert)
+          VStack(alignment: .leading, spacing: 1) {
+            Text(SettingsPane.agentsAndTools.title).fontWeight(.medium)
+            Text(status.sidebarLine)
+              .font(.subheadline)
+              .foregroundStyle(status.isAlert ? AnyShapeStyle(Theme.needsYou) : AnyShapeStyle(.secondary))
+          }
+        }
+        .padding(.vertical, 3)
+        .accessibilityElement(children: .combine)
+        .tag(SettingsPane.agentsAndTools)
+      }
+      Section {
+        paneRow(.general, symbol: "gearshape")
+        paneRow(.shortcuts, symbol: "command")
+      }
     }
-    .accessibilityElement(children: .combine)
-    .accessibilityLabel("\(finding.level == .warning ? "Problem" : "Note"): \(finding.message)")
+    .listStyle(.sidebar)
+  }
+
+  private func paneRow(_ pane: SettingsPane, symbol: String) -> some View {
+    Label {
+      Text(pane.title)
+    } icon: {
+      Image(systemName: symbol)
+        .font(.system(size: 11, weight: .semibold))
+        .foregroundStyle(.white)
+        .frame(width: 20, height: 20)
+        .background(Color(nsColor: .systemGray).gradient, in: RoundedRectangle(cornerRadius: 5))
+    }
+    .tag(pane)
   }
 }
 
-private struct SettingsVersionRow: View {
-  let tools: ToolsSummary?
-  let updateStatus: UpdateStatus?
+private struct SettingsSearchResults: View {
+  let query: String
+  let groups: [SettingsSearchGroup]
+  let open: (SettingsSearchEntry) -> Void
 
   var body: some View {
-    let availableVersion = updateStatus?.availableVersion
-    SettingsRow(label: "Version") {
-      VStack(alignment: .leading, spacing: 4) {
-        if let availableVersion {
-          Text("Kanban \(availableVersion) is available").foregroundStyle(Theme.ink)
-        }
-        if let tools {
-          Text(tools.line).foregroundStyle(tools.needsReplace ? Theme.needsYou : Theme.inkBody)
+    if groups.isEmpty {
+      Text("No settings match “\(query.trimmingCharacters(in: .whitespacesAndNewlines))”.")
+        .foregroundStyle(.secondary)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+    } else {
+      Form {
+        ForEach(groups) { group in
+          Section {
+            ForEach(group.entries) { entry in
+              Button {
+                open(entry)
+              } label: {
+                HStack(spacing: 6) {
+                  Text(entry.label).frame(maxWidth: .infinity, alignment: .leading)
+                  if let keys = entry.keys { Keycap(text: keys) }
+                  Image(systemName: "chevron.forward")
+                    .font(.footnote.weight(.semibold))
+                    .foregroundStyle(.tertiary)
+                }
+                .contentShape(Rectangle())
+              }
+              .buttonStyle(.plain)
+              .accessibilityLabel(entry.keys.map { "\(entry.label), \($0)" } ?? entry.label)
+              .accessibilityHint("Opens \(group.pane.title).")
+            }
+          } header: {
+            SettingsHeading(group.pane.title)
+          }
         }
       }
-    } trailing: {
-      if let updateStatus {
-        Button(availableVersion == nil ? "Check for Updates…" : "Install…", action: updateStatus.check)
-          .buttonStyle(KanbanButtonStyle(kind: .secondary))
-          .disabled(!updateStatus.canCheck)
-      }
+      .formStyle(.grouped)
     }
   }
 }
 
-struct SettingsSection<Content: View>: View {
+struct SettingsHeading: View {
   let title: String
-  @ViewBuilder let content: Content
+
+  init(_ title: String) { self.title = title }
 
   var body: some View {
-    VStack(alignment: .leading, spacing: 8) {
-      Text(title).font(Theme.Font.heading).foregroundStyle(Theme.inkSecondary)
-        .accessibilityAddTraits(.isHeader)
-      VStack(alignment: .leading, spacing: 0) {
-        Group(subviews: content) { rows in
-          ForEach(Array(rows.enumerated()), id: \.offset) { index, row in
-            if index > 0 { Hairline() }
-            row
-          }
+    Text(title).accessibilityAddTraits(.isHeader)
+  }
+}
+
+/// Kanban's own icon, which differs for Kanban Dev.
+struct AppIcon: View {
+  let size: CGFloat
+  var alert = false
+
+  var body: some View {
+    Image(nsImage: NSApplication.shared.applicationIconImage)
+      .resizable()
+      .frame(width: size, height: size)
+      .overlay(alignment: .bottomTrailing) {
+        if alert {
+          Circle()
+            .fill(Theme.needsYou)
+            .frame(width: size / 3, height: size / 3)
+            .padding(2)
+            .background(.background, in: Circle())
+            .offset(x: 2, y: 2)
         }
       }
-      .background(Theme.card, in: RoundedRectangle(cornerRadius: Theme.Metric.cardRadius))
-    }
+      .accessibilityHidden(true)
   }
 }
 
-struct SettingsRow<Content: View, Trailing: View>: View {
-  var label: String?
-  @ViewBuilder let content: Content
-  @ViewBuilder let trailing: Trailing
-
-  init(label: String? = nil, @ViewBuilder content: () -> Content, @ViewBuilder trailing: () -> Trailing) {
-    self.label = label
-    self.content = content()
-    self.trailing = trailing()
-  }
-
-  var body: some View {
-    HStack(alignment: .firstTextBaseline, spacing: 12) {
-      if let label {
-        Text(label).foregroundStyle(Theme.inkSecondary).frame(width: 104, alignment: .leading)
+extension View {
+  /// Scrolls to the row that a search result opened, once the pane shows it.
+  func scrollsToSearchResult(_ target: Binding<SettingsRowID?>) -> some View {
+    ScrollViewReader { proxy in
+      onChange(of: target.wrappedValue, initial: true) { _, row in
+        guard let row else { return }
+        // The pane lays out its rows after it appears, so the scroll waits a turn of the main queue.
+        DispatchQueue.main.async {
+          proxy.scrollTo(row, anchor: .center)
+          target.wrappedValue = nil
+        }
       }
-      content.frame(maxWidth: .infinity, alignment: .leading)
-      trailing
     }
-    .font(Theme.Font.body)
-    .padding(.horizontal, 14)
-    .padding(.vertical, 11)
-  }
-}
-
-extension SettingsRow where Trailing == EmptyView {
-  init(label: String? = nil, @ViewBuilder content: () -> Content) {
-    self.init(label: label, content: content) { EmptyView() }
   }
 }
