@@ -650,6 +650,40 @@ The sheet takes keyboard focus while open, under the same rule as the palette ab
 
 All four phases of the keyboard navigation design are complete. List-page cursors, count prefixes such as `3j`, single-key mutations, and undo were deferred. [Issue #100](https://github.com/benny123tw/kanban/issues/100)
 
+#### Keys with nothing to do
+
+AppKit plays the alert sound when a key reaches the end of the responder chain and nothing takes it. The board window takes the plain keys it has no use for, so they do nothing and make no sound. A plain key is one without ⌘, ⌃, or ⌥. Shift and Fn may be down.
+
+The board window's root takes such a key after its page keys and the `g` prefix, while the root holds keyboard focus. This covers unbound letters, digits, punctuation, and shifted keys. It also covers Space, Delete, Page Up and Page Down, Home and End, and function keys. Return and the arrows count too where they have nothing to act on: in a task detail, on the list pages, and under an overlay in the turn before the overlay takes the keyboard. A key typed in that turn is dropped and does not reach the palette's query. The palette and Keyboard Shortcuts take every plain key themselves once they hold the keyboard.
+
+Some keys always pass on:
+
+- Keys with ⌘, ⌃, or ⌥ go on to the menus, the global hotkeys (§4.11), and the system. AppKit offers ⌘ keys to the menus before any view sees them, and macOS takes a registered hotkey such as ⌃⌥⌘K before the app does. VoiceOver takes its ⌃⌥ keys before the app. A ⌘, ⌃, or ⌥ key that nothing uses still plays the alert sound, as in other Mac apps.
+- Tab and Shift-Tab go on to focus navigation. When an edit is open and the root holds the keyboard, Tab moves the keyboard into the edit's field. Full Keyboard Access moves between controls with them.
+- Esc goes on to the root's Esc handler. SwiftUI does not order two key handlers on the same view, so the fallback leaves Esc alone and cannot take it before that handler runs.
+- While a text view in the window holds the keyboard, every key goes on to it, and it behaves as standard AppKit text does. This covers the detail's edit field, the Unassigned title field, and selectable text in a detail. The root's key handlers see a field's keys before the field does, so the root checks the window's first responder rather than its own focus state.
+
+Settings and the menu bar popover have no key handling of their own apart from the shortcut recorder, so their controls behave as standard controls do. An armed recorder takes every key except Tab and plays no sound. It shows the reason a key is refused below the row, and VoiceOver announces it (§4.11).
+
+When nothing in the board window holds the keyboard, no key handler runs, and an unused key plays the alert sound. The root, an overlay, or an edit takes the keyboard back as described above.
+
+The table lists what each place does with a key it has no use for. `PaletteWindowTests` checks the board, task detail, Needs you, and opening-overlay rows. It also checks that ⌘, ⌃, and ⌥ keys pass the root by, that Tab reaches an open edit, and that the edit still gets typing.
+
+| Where | Keys | Alert sound |
+| --- | --- | --- |
+| Board, task detail, list pages | Unbound letters, digits, punctuation, and shifted keys, Space, Delete, Page Down, Home, F5. Return and arrows with nothing to act on. Esc with nothing to close. Tab and Shift-Tab | No |
+| Palette or Keyboard Shortcuts, in the turn before it takes the keyboard | Any plain key | No |
+| Palette search field | Every plain key, including Delete in an empty query | No |
+| Keyboard Shortcuts | Every plain key | No |
+| Detail edit field | Typing. Delete in an empty field. Arrows, Home, and Page Down at an edge. F5, Tab, Shift-Tab | No |
+| Board, task detail, Keyboard Shortcuts | ⌘ keys that no menu item uses. Unbound ⌃ and ⌥ keys | Yes |
+| Board window, nothing holding the keyboard | Unused plain keys | Yes |
+| Settings search field | Letters, Delete in an empty field, Esc, arrows, Return | No |
+| Settings sidebar | Letters, digits, Return, Delete, F5 | Yes |
+| Settings sidebar | Space, Esc, arrows at an end, Page Down | No |
+| Menu bar popover | Letters, arrows, Return, Space | Yes |
+| Menu bar popover | Esc, Tab | No |
+
 ### 4.10 Shortcut badges
 
 Hold ⌘ alone for 400 ms in the key board window to show badges. The delay prevents a flash during quick shortcuts such as ⌘C, ⌘K, and ⌘N. Releasing ⌘, pressing any other key, adding another modifier, losing the key window, or opening the command palette, New Task sheet, Keyboard Shortcuts, or setup guide starts hiding the badges immediately and cancels a pending show. If ⌘ is still down after any of these interruptions, release and press it again to start a new hold.
