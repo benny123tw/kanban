@@ -25,7 +25,18 @@ import Testing
   /// AppKit reports a window as key only while its app is active, and a test run never is.
   final class SwitchingWindow: NSWindow {
     private var key: Bool?
+    /// Key presses that went unhandled to the end of the responder chain, where AppKit plays the alert sound. The
+    /// window counts them instead of playing it.
+    private(set) var alertSounds = 0
     override var isKeyWindow: Bool { key ?? super.isKeyWindow }
+
+    override func noResponder(for eventSelector: Selector) {
+      if eventSelector == #selector(NSResponder.keyDown(with:)) {
+        alertSounds += 1
+      } else {
+        super.noResponder(for: eventSelector)
+      }
+    }
 
     /// Another app takes the keyboard, then Kanban takes it back.
     func switchAppsAndBack() async {
@@ -55,7 +66,7 @@ import Testing
     }
   }
 
-  @MainActor private struct Hosted {
+  @MainActor struct Hosted {
     let window: SwitchingWindow
     let host: NSView
     let model: BoardModel
@@ -142,15 +153,22 @@ import Testing
     }
   }
 
-  private func host(_ tasks: [TaskView] = [], showing layer: Layer = .palette) async throws -> Hosted {
+  /// With `fromLogs`, the board and its task details come from `LiveFixture`'s logs instead of `tasks`, so a detail
+  /// opens for editing.
+  func host(_ tasks: [TaskView] = [], showing layer: Layer = .palette, fromLogs: Bool = false) async throws -> Hosted {
     _ = NSApplication.shared
     let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
     try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+    if fromLogs { try LiveFixture.write(to: directory) }
     let board = Snapshots(snapshot(tasks: tasks))
     let copied = CopiedText()
     let model = BoardModel(
-      dataDirectory: directory.path, launchError: nil, loadNow: false, readSnapshot: { _ in board.snapshot },
-      readDetail: { _, taskID in throw BoardError.NotFound(message: taskID) }, copyText: copied.copy)
+      dataDirectory: directory.path, launchError: nil, loadNow: false,
+      readSnapshot: { fromLogs ? try $0.snapshot() : board.snapshot },
+      readDetail: { logs, taskID in
+        guard fromLogs else { throw BoardError.NotFound(message: taskID) }
+        return try logs.taskDetail(taskId: taskID)
+      }, copyText: copied.copy)
     await model.refresh()
     let keymap = try TemporaryKeymap()
     let window = SwitchingWindow(

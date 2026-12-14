@@ -1,0 +1,184 @@
+import AppKit
+import Testing
+
+@testable import KanbanUI
+
+/// Part of the serialized `PaletteWindowTests`, because these tests open the palette too.
+extension PaletteWindowTests {
+  struct TypedKey: Sendable, CustomTestStringConvertible {
+    let name: String
+    let characters: String
+    let keyCode: UInt16
+    var modifiers: NSEvent.ModifierFlags = []
+
+    var testDescription: String { name }
+
+    static let letter = TypedKey(name: "x", characters: "x", keyCode: 7)
+    static let digit = TypedKey(name: "5", characters: "5", keyCode: 23)
+    static let punctuation = TypedKey(name: ";", characters: ";", keyCode: 41)
+    static let shifted = TypedKey(name: "⇧X", characters: "X", keyCode: 7, modifiers: .shift)
+    static let space = TypedKey(name: "Space", characters: " ", keyCode: 49)
+    static let delete = TypedKey(name: "Delete", characters: "\u{7f}", keyCode: 51)
+    static let escape = TypedKey(name: "Esc", characters: "\u{1b}", keyCode: 53)
+    static let returnKey = TypedKey(name: "Return", characters: "\r", keyCode: 36)
+    static let tab = TypedKey(name: "Tab", characters: "\t", keyCode: 48)
+    static let pageDown = function("Page Down", NSPageDownFunctionKey, 121)
+    static let home = function("Home", NSHomeFunctionKey, 115)
+    static let f5 = function("F5", NSF5FunctionKey, 96)
+    static let up = arrow("↑", NSUpArrowFunctionKey, 126)
+    static let down = arrow("↓", NSDownArrowFunctionKey, 125)
+    static let left = arrow("←", NSLeftArrowFunctionKey, 123)
+    static let right = arrow("→", NSRightArrowFunctionKey, 124)
+
+    private static func function(_ name: String, _ character: Int, _ keyCode: UInt16) -> TypedKey {
+      TypedKey(name: name, characters: String(UnicodeScalar(character)!), keyCode: keyCode, modifiers: .function)
+    }
+
+    private static func arrow(_ name: String, _ character: Int, _ keyCode: UInt16) -> TypedKey {
+      TypedKey(
+        name: name, characters: String(UnicodeScalar(character)!), keyCode: keyCode,
+        modifiers: [.function, .numericPad])
+    }
+
+    /// Bound nowhere in the board window.
+    static let unbound = [letter, digit, punctuation, shifted, space, delete, pageDown, home, f5]
+  }
+
+  enum Surface: Sendable, CaseIterable {
+    case board, detail, needsYou
+
+    /// Keys with nothing to act on there, besides the unbound ones. On the board, Return with no card selected opens
+    /// nothing.
+    var idleKeys: [TypedKey] {
+      switch self {
+      case .board: TypedKey.unbound + [.escape, .returnKey]
+      case .detail: TypedKey.unbound + [.returnKey, .up, .down, .left, .right]
+      case .needsYou: TypedKey.unbound + [.escape, .returnKey, .up, .down]
+      }
+    }
+  }
+
+  @Test(arguments: Surface.allCases)
+  func keysWithNothingToDoPlayNoAlertSound(on surface: Surface) async throws {
+    let hosted = try await host(
+      [task("KAN-1", .idle), task("KAN-2", .idle)], showing: .board(openTask: surface == .detail ? "KAN-1" : nil))
+    defer { hosted.close() }
+    if surface == .needsYou { hosted.model.section = .needsYou }
+    await hosted.settle()
+    let page = hosted.model.page
+
+    for key in surface.idleKeys {
+      let alertSounds = hosted.window.alertSounds
+      try await hosted.press(key)
+      #expect(hosted.window.alertSounds == alertSounds, "\(key.name) played the alert sound")
+      #expect(hosted.model.page == page, "\(key.name) left the page")
+      #expect(!hosted.model.pagesCovered, "\(key.name) opened an overlay")
+    }
+  }
+
+  /// An overlay takes the keyboard in a later update than the one that opens it, so keys typed at once reach the
+  /// board root.
+  @Test(arguments: [Overlay.palette, .shortcuts])
+  func keysTheBoardGetsUnderAnOpeningOverlayPlayNoAlertSound(overlay: Overlay) async throws {
+    let hosted = try await host([task("KAN-1", .idle)], showing: .board(openTask: "KAN-1"))
+    defer { hosted.close() }
+    try hosted.sendOpenKey(for: overlay)
+    try #require(hosted.model.pagesCovered)
+    for key in [TypedKey.letter, .down, .returnKey] { try hosted.send(key) }
+    await hosted.settle()
+
+    #expect(hosted.window.alertSounds == 0)
+    #expect(hosted.model.pagesCovered)
+    #expect(hosted.model.openTaskID == "KAN-1")
+  }
+
+  /// AppKit offers ⌘ keys to the window's key equivalents and the main menu before any view sees the key press, and
+  /// the system takes global hotkeys first, so the board must not claim them as key equivalents. Keys with ⌃ or ⌥
+  /// go on past the board unhandled.
+  @Test func keysWithCommandControlOrOptionPassTheBoardBy() async throws {
+    let hosted = try await host([task("KAN-1", .idle)], showing: .board())
+    defer { hosted.close() }
+    let menuKeys = [
+      TypedKey(name: "⌘Q", characters: "q", keyCode: 12, modifiers: .command),
+      TypedKey(name: "⌘W", characters: "w", keyCode: 13, modifiers: .command),
+      TypedKey(name: "⌘,", characters: ",", keyCode: 43, modifiers: .command),
+      TypedKey(name: "⌘K", characters: "k", keyCode: 40, modifiers: .command),
+      TypedKey(name: "⌃⌥⌘K", characters: "k", keyCode: 40, modifiers: [.control, .option, .command]),
+    ]
+    for key in menuKeys {
+      #expect(try !hosted.host.performKeyEquivalent(with: hosted.event(key)), "the board took \(key.name)")
+    }
+    let newTask = TypedKey(name: "⌘N", characters: "n", keyCode: 45, modifiers: .command)
+    #expect(try hosted.host.performKeyEquivalent(with: hosted.event(newTask)))
+    #expect(hosted.model.newTaskRequested)
+    hosted.model.newTaskRequested = false
+    await hosted.settle()
+
+    let before = hosted.window.alertSounds
+    try await hosted.press(TypedKey(name: "⌃X", characters: "\u{18}", keyCode: 7, modifiers: .control))
+    try await hosted.press(TypedKey(name: "⌥X", characters: "≈", keyCode: 7, modifiers: .option))
+    #expect(hosted.window.alertSounds == before + 2)
+  }
+
+  /// The first Tab gives the board root the keyboard, which then keeps an x quiet, and the second Tab moves the
+  /// keyboard on to the edit's field.
+  @Test func tabMovesTheKeyboardFromTheBoardRootIntoAnOpenEdit() async throws {
+    let hosted = try await host(showing: .board(openTask: "KAN-5"), fromLogs: true)
+    defer { hosted.close() }
+    try #require(hosted.model.detail?.task.id == "KAN-5")
+    hosted.model.beginEditing(.nextStep)
+    try await hosted.waitForTheEditField()
+    await hosted.dropTheKeyboard()
+
+    try await hosted.press(.tab)
+    let alertSounds = hosted.window.alertSounds
+    try await hosted.press(.letter)
+    #expect(hosted.window.alertSounds == alertSounds)
+    try await hosted.press(.tab)
+    try await hosted.press(TypedKey(name: "q", characters: "q", keyCode: 12))
+    #expect(hosted.model.draft?.text == "q")
+  }
+
+  /// The board root sees keys typed into a field inside it, so the field must still get them.
+  @Test func anOpenEditStillGetsTypingAndItsEditingKeys() async throws {
+    let hosted = try await host(showing: .board(openTask: "KAN-5"), fromLogs: true)
+    defer { hosted.close() }
+    try #require(hosted.model.detail?.task.id == "KAN-5")
+    hosted.model.beginEditing(.nextStep)
+    try await hosted.waitForTheEditField()
+
+    // The field selects its text when it takes the keyboard, so the first key replaces it.
+    for key in [
+      TypedKey(name: "a", characters: "a", keyCode: 0), .space, .digit, .shifted, TypedKey(name: "j", characters: "j", keyCode: 38),
+      .delete,
+    ] {
+      try await hosted.press(key)
+    }
+    #expect(hosted.model.draft?.text == "a 5X")
+    #expect(hosted.model.openTaskID == "KAN-5")
+    #expect(hosted.window.alertSounds == 0)
+  }
+}
+
+extension PaletteWindowTests.Hosted {
+  func event(_ key: PaletteWindowTests.TypedKey) throws -> NSEvent {
+    try #require(
+      NSEvent.keyEvent(
+        with: .keyDown, location: .zero, modifierFlags: key.modifiers, timestamp: ProcessInfo.processInfo.systemUptime,
+        windowNumber: window.windowNumber, context: nil, characters: key.characters,
+        charactersIgnoringModifiers: key.characters, isARepeat: false, keyCode: key.keyCode))
+  }
+
+  func send(_ key: PaletteWindowTests.TypedKey) throws { window.sendEvent(try event(key)) }
+
+  func press(_ key: PaletteWindowTests.TypedKey) async throws {
+    try send(key)
+    await settle(turns: 2)
+  }
+
+  func waitForTheEditField() async throws {
+    // The edit focuses its field in a later update.
+    for _ in 0..<100 where !(window.firstResponder is NSTextView) { await settle(turns: 1) }
+    try #require(window.firstResponder is NSTextView, "the edit's field never took focus")
+  }
+}
