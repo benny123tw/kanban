@@ -766,23 +766,26 @@ struct UnassignedRow: View {
           .foregroundStyle(Theme.inkBody)
           .lineLimit(1)
       }
-      HStack(spacing: 6) {
-        if !editing {
-          Text(compact ? item.agent.name : "\(item.agent.name) · \(item.state) · \(RelativeTime.short(item.lastEventMs, now: model.nowMs))")
-            .font(Theme.Font.small)
-            .foregroundStyle(Theme.inkTertiary)
-            .lineLimit(1)
-        }
-        Spacer(minLength: 4)
-        if editing {
+      if editing {
+        HStack(spacing: 6) {
+          Spacer(minLength: 4)
           Button("Cancel") { editing = false }
             .buttonStyle(KanbanButtonStyle(kind: .ghost, height: 20))
           Button("Create", action: create)
             .buttonStyle(KanbanButtonStyle(kind: .secondary, height: 20))
             .disabled(title.trimmingCharacters(in: .whitespaces).isEmpty || claiming)
-        } else {
-          assignMenu
         }
+      } else {
+        HStack(spacing: 0) {
+          Text(compact ? item.agent.name : item.detail(now: model.nowMs))
+            .font(Theme.Font.small)
+            .foregroundStyle(Theme.inkTertiary)
+            .lineLimit(1)
+          Spacer(minLength: 0)
+          assignMenu
+          dismissButton
+        }
+        .padding(.trailing, -4)
       }
     }
     .padding(.vertical, 6)
@@ -827,6 +830,21 @@ struct UnassignedRow: View {
     .accessibilityLabel("Assign \(item.title) to a task")
   }
 
+  private var dismissButton: some View {
+    Button {
+      model.dismiss(sessions: [item.id])
+    } label: {
+      Image(systemName: "xmark")
+        .font(.system(size: 8.5, weight: .bold))
+        .foregroundStyle(Theme.inkTertiary)
+        .frame(width: Theme.Metric.historyIconWidth)
+    }
+    .buttonStyle(KanbanButtonStyle(kind: .ghost, height: 20))
+    .disabled(claiming)
+    .help("Dismiss this session without assigning it")
+    .accessibilityLabel("Dismiss \(item.title)")
+  }
+
   private var claiming: Bool { model.claimingSessions.contains(item.id) }
 
   private func assign(to taskID: String) {
@@ -838,6 +856,24 @@ struct UnassignedRow: View {
     guard !title.isEmpty, !claiming else { return }
     Task {
       if case .created = await model.createTask(fromSession: item.id, title: title) { editing = false }
+    }
+  }
+}
+
+struct DismissAllEndedButton: View {
+  let model: BoardModel
+
+  var body: some View {
+    let ended = model.projection?.endedUnassigned ?? []
+    if !ended.isEmpty {
+      Button {
+        model.dismiss(sessions: ended)
+      } label: {
+        Text("Dismiss All Ended").foregroundStyle(Theme.inkSecondary)
+      }
+      .buttonStyle(KanbanButtonStyle(kind: .ghost, height: 20))
+      .disabled(model.claimingSessions.isSuperset(of: ended))
+      .help("Dismiss every ended session in this list")
     }
   }
 }
@@ -875,28 +911,39 @@ private struct SessionDrag: ViewModifier {
   }
 }
 
-/// Stays until dismissed, even after the list empties.
-struct UnassignedNotice: View {
-  let text: String
-  let dismiss: () -> Void
+/// Stays until closed, even after the list empties.
+struct UnassignedNoticeRow: View {
+  let notice: UnassignedNotice
+  let model: BoardModel
 
   var body: some View {
     HStack(alignment: .firstTextBaseline, spacing: 6) {
-      Text(text)
-        .font(Theme.Font.small)
-        .foregroundStyle(Theme.blockedText)
-        .fixedSize(horizontal: false, vertical: true)
-      Spacer(minLength: 0)
-      Button(action: dismiss) {
+      switch notice {
+      case .failed(let message):
+        Text(message)
+          .foregroundStyle(Theme.blockedText)
+          .fixedSize(horizontal: false, vertical: true)
+        Spacer(minLength: 0)
+      case .dismissed(let sessionKeys):
+        Text("Dismissed \(sessionKeys.count) \(sessionKeys.count == 1 ? "session" : "sessions")")
+          .foregroundStyle(Theme.inkSecondary)
+          .lineLimit(1)
+        Spacer(minLength: 0)
+        Button("Undo") { model.undismiss(sessions: sessionKeys) }
+          .buttonStyle(KanbanButtonStyle(kind: .ghost, height: 20))
+      }
+      Button {
+        model.unassignedNotice = nil
+      } label: {
         Image(systemName: "xmark").font(.system(size: 8.5, weight: .bold))
       }
       .buttonStyle(.plain)
       .foregroundStyle(Theme.inkTertiary)
-      .accessibilityLabel("Dismiss")
+      .accessibilityLabel("Close")
     }
+    .font(Theme.Font.small)
     .padding(.trailing, 8)
     .padding(.vertical, 2)
-    .accessibilityElement(children: .combine)
   }
 }
 

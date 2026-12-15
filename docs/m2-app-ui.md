@@ -159,7 +159,7 @@ Use a 4 pt grid. Inner radius equals outer radius minus padding, with a 4 pt min
 | --- | --- | --- |
 | Primary | `primaryTop` fill (`primaryHover` on hover, `primaryBottom` pressed), 1 pt `primaryBorder`, label `primaryInk` | One per surface: New Task in the toolbar, Open Board in the popover |
 | Secondary | `secondaryFill` (`secondaryHover` on hover, `secondaryPressed` pressed), 1 pt `secondaryBorder`, label `inkBody` | Refresh, Copy resume, Cancel |
-| Ghost | Transparent at rest, `ghostHover` on hover, `ghostPressed` pressed | Assign in lists, Quit |
+| Ghost | Transparent at rest, `ghostHover` on hover, `ghostPressed` pressed | Assign, Dismiss, Dismiss All Ended, Restore, and Undo in lists, Quit |
 
 Buttons that have a shortcut show it as a keycap after the label.
 
@@ -234,6 +234,12 @@ Unfinished tasks whose rollup is `idle`, `stale`, or `open`, with a half-done se
 
 Rows show `session.title`, then “Agent · state · time” where state is one of working, needs input, idle, completed, or stale. Unassigned sessions are never counted in the header and never notify.
 
+You can dismiss a session you do not want to track ([DESIGN §5.6](DESIGN.md#56-notifications-and-the-unassigned-list-), [#157](https://github.com/benny123tw/kanban/issues/157)). It leaves the Unassigned list and its count, here and in the popover, and nothing is deleted.
+
+- Each row has a ghost **Dismiss** icon button (an `inkTertiary` ×) after **Assign**. It is always visible, so a row does not change on hover. The two buttons sit flush, and their own padding separates them, because the detail line needs the width in the 232 pt sidebar.
+- **Dismiss All Ended** is a ghost button above the first row, in `inkSecondary` so it stays quieter than the titles. It shows only while the expanded list holds an ended session. It dismisses the ended sessions on screen when you click it, not ones that end later.
+- Neither asks for confirmation, because both can be undone. A notice such as “Dismissed 161 sessions” appears with an **Undo** button. Undo restores exactly the sessions that were hidden. A session that a task came to own in the meantime is skipped and not counted.
+
 ### 3.7 Relative time
 
 | Age | Text |
@@ -259,7 +265,7 @@ From top to bottom:
 
 1. App mark (20 pt rounded square with three bars) and “Kanban”.
 2. Navigation: **Board** (⌘1) and **Needs you** (⌘2) with its count in `needsYou`. The current item uses `rowSelected` and `ink`.
-3. **Unassigned** disclosure with the session count, collapsed at launch. Expanded, it lists §3.6 rows, each with a ghost **Assign** menu (**New Task…**, then the open tasks; see DESIGN §9.0), followed by “Unassigned sessions never notify.” It is disabled at zero. Drag a row onto a card that is not Done to assign it. Only this list scrolls: navigation above it and the footer below it stay in the window.
+3. **Unassigned** disclosure with the session count, collapsed at launch. Expanded, it lists §3.6 rows, each with a ghost **Assign** menu (**New Task…**, then the open tasks; see DESIGN §9.0), followed by “Unassigned sessions never notify.” It is disabled at zero. Each row also has **Dismiss**, and **Dismiss All Ended** sits above the rows (§3.6). Drag a row onto a card that is not Done to assign it. Below it, a **Dismissed** disclosure appears only when there are dismissed sessions, also when Unassigned is empty. It is collapsed at launch and shows its count. Its rows have the title in `inkSecondary`, the same detail line, and a ghost **Restore** button. Only these two lists scroll: navigation above it and the footer below it stay in the window.
 4. Footer pinned to the bottom: the resolved data directory from `Board.data_dir()` in SF Mono 10.5, `inkTertiary`, selectable. When the snapshot skipped lines, add “N log lines skipped” above it.
 
 M2 has no other sidebar items. See [§12](#12-deferred-to-m3). M3 adds the status lists in §4.6. Holding ⌘ shows the section shortcuts beside their labels (§4.10).
@@ -291,12 +297,12 @@ Width 376 pt. Sections, top to bottom, separated by hairlines:
 2. **Needs you**: every attention task, at most 5, then “N more on the board”. Each row has the glyph, title, attention text, a line with ID · agent · time, and **Copy resume**. Clicking a row opens the board on that task’s detail.
 3. **Half-done**: §3.5 rows with a hollow glyph, title, “Next: …”, and ID · label · time.
 4. **Working**: at most 5 single-line rows with the working glyph, title, and time.
-5. **Unassigned**: collapsed disclosure with the count. Expanded rows show the title, agent, and a ghost **Assign** menu (**New Task…**, then the open tasks). Drag-to-assign is sidebar-only.
+5. **Unassigned**: collapsed disclosure with the count. Expanded rows show the title, agent, a ghost **Assign** menu (**New Task…**, then the open tasks), and **Dismiss**, with **Dismiss All Ended** above them (§3.6). Drag-to-assign and the Dismissed list are sidebar-only.
 6. **Footer**: **Open Board** (primary, ⌘O), **New Task** (secondary, ⌘N), then **Settings** (gear, ⌘,) and **Quit** (ghost).
 
 Sections with no rows are omitted, except Needs you, which shows “Nothing needs you.” The popover sizes to its sections, and they scroll only when the popover would exceed the screen height.
 
-Show the Unassigned notice outside the scrolling session list so it stays visible even after the list empties. The board sidebar follows the same rule.
+Show the Unassigned notice outside the scrolling session list so it stays visible even after the list empties. The board sidebar follows the same rule. The notice is either an error in `blockedText` or the result of a dismissal in `inkSecondary` with **Undo** (§3.6). There is one at a time, and both surfaces show the same one.
 
 Open Board, New Task, and row clicks present the board: set the regular activation policy, call `openWindow(id: "board")`, and then `NSApp.activate(ignoringOtherApps: true)`. The cooperative `NSApp.activate()` can leave the board behind the previous app right after the switch from the accessory policy.
 
@@ -309,11 +315,12 @@ All Rust calls run off the main actor. Errors surface as text near the control t
 | Refresh (⌘R) | Forces a new read alongside automatic updates. The button is disabled while the read runs. |
 | Copy resume | Puts the exact `resume_command` string on the pasteboard. The label changes to “Copied” for 1.5 s with the button width locked |
 | Create task from session | **New Task…** in the row’s ghost **Assign** menu, ahead of the open tasks. The row’s title becomes a text field prefilled with `session.title` and selected. Return calls `create_task_from_session(session_key, title)`; Escape cancels; an empty title disables Return. On success, refresh and select the new card. On `Conflict`, show “Already assigned to KAN-n” and refresh. On `NotFound`, show “This session no longer exists” and refresh. Otherwise show the error message. The message stays below the list, even when the list is now empty, until dismissed or the disclosure is toggled |
+| Dismiss, Dismiss All Ended, Undo, Restore | Call `dismiss_sessions` or `undismiss_sessions` with the rows' session keys, then refresh. The call returns the keys it changed; Undo passes those back. The sessions are reserved from the click until the refresh, as they are for create and assign, so one session never has two writes racing: its **Assign** menu and drag are off meanwhile, and a session that is being assigned is left out of a bulk dismissal. An error shows in the notice below the list. Each of these actions replaces the previous notice |
 | New Task (⌘N) | Opens a sheet on the board window with a title field, **Create** (primary), and **Cancel**. Create calls `create_task(title)`, which writes `by = "user"`. On success, refresh and select the new card. Both create actions first check that an explicit data directory still exists, so a mistyped `--data-dir` is never created. “On success, refresh” means a read that starts after the write: a read already running is followed by one more. From the popover, New Task opens the board window first |
 | Open Board (⌘O) | Opens and activates the board window |
 | Quit | Terminates the app once the task writes in flight finish, after at most 10 seconds (below) |
 
-**Quitting waits for task writes** ([#142](https://github.com/benny123tw/kanban/issues/142)). Every write the app makes to `tasks.jsonl` goes through one path in `BoardModel`: both create actions, assign, the detail's edits, **Done**, **Reopen**, **Archive**, **Unarchive**, **Archive all**, and the automatic archive (§4.8). Quitting waits until every write on that path has finished, or for at most 10 seconds, then stops the live worker.
+**Quitting waits for task writes** ([#142](https://github.com/benny123tw/kanban/issues/142)). Every write the app makes to `tasks.jsonl` goes through one path in `BoardModel`: both create actions, assign, dismiss and its undo, the detail's edits, **Done**, **Reopen**, **Archive**, **Unarchive**, **Archive all**, and the automatic archive (§4.8). Quitting waits until every write on that path has finished, or for at most 10 seconds, then stops the live worker.
 
 - `tasks.lock` is a file that only its writer removes. A process that exits mid-write leaves the file behind. Every other writer, `kan` and the hooks included, then waits for the file. A writer gives up after 3 seconds, and the file counts as leftover only once it is 10 seconds old ([DESIGN §5.4](DESIGN.md#54-task-layer-new--taskrs)).
 - Quitting waits at most 10 seconds, the age at which other writers treat `tasks.lock` as leftover. The app reads that age from kanban-core's `LOCK_STALE_AFTER` through `lock_stale_after_ms`, so the two cannot drift apart.
@@ -335,7 +342,7 @@ All Rust calls run off the main actor. Errors surface as text near the control t
 ## 8. Accessibility
 
 - Cards and rows are buttons. Their label reads ID, title, status, agents, session count, and age, for example “KAN-19, Task timeline projection in core, Working, Claude and Codex, 3 sessions, updated 12 seconds ago”.
-- Icon-only and repeated buttons carry a specific label, for example “Copy resume command for KAN-18”.
+- Icon-only and repeated buttons carry a specific label, for example “Copy resume command for KAN-18” or “Dismiss Review PR 154”.
 - Everything is reachable with the keyboard. Focus rings use the system style. The board's cards and the list pages' rows also have a keyboard cursor, which VoiceOver reads as selected (§4.9).
 - The held-⌘ badges are hidden from accessibility because VoiceOver already announces shortcuts. Under Reduce Motion the badges appear and disappear instantly (§4.10).
 - Each shortcut recorder in Settings (§4.11) is a button labeled with its action, such as “New Task shortcut”. Its value spells out the binding, such as “Shift Command T”. Board, list, and task detail keys read “J”, “Slash”, “Question mark”, or “G G” for the double tap. A cleared binding reads “None”, and a recorder that is recording reads “Recording”. VoiceOver announces the start of a recording, each refusal with its reason and whether Replace is available, and each result, such as “New Task set to Shift Command T.” **Clear** and **Reset** are actions on the recorder, because the row hides those buttons until the pointer or keyboard focus reaches it. They and **Replace** carry labels that name the action. Under Full Keyboard Access, Tab and Shift-Tab reach the field and its buttons, and Tab also ends a recording. A recording field has a 2 pt ring in the system accent.

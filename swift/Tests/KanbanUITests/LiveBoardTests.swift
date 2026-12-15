@@ -42,7 +42,7 @@ import Testing
 
   let duplicate = await model.createTask(fromSession: "codex:loose", title: "Again")
   #expect(duplicate == .failed("Already assigned to KAN-8"))
-  #expect(model.unassignedNotice == "Already assigned to KAN-8")
+  #expect(model.unassignedNotice == .failed("Already assigned to KAN-8"))
 
   let missing = await model.createTask(fromSession: "codex:nobody", title: "Ghost")
   #expect(missing == .failed("This session no longer exists"))
@@ -85,12 +85,13 @@ import Testing
   let plain = await model.createTask(title: "Lost")
   let fromSession = await model.createTask(fromSession: "codex:loose", title: "Lost")
 
-  guard case .failed(let message) = plain, case .failed = fromSession else {
+  guard case .failed(let message) = plain, case .failed(let sessionMessage) = fromSession else {
     Issue.record("expected failures, got \(plain) and \(fromSession)")
     return
   }
   #expect(message.hasPrefix("data directory does not exist"))
-  #expect(model.unassignedNotice?.hasPrefix("data directory does not exist") == true)
+  #expect(sessionMessage.hasPrefix("data directory does not exist"))
+  #expect(model.unassignedNotice == .failed(sessionMessage))
   #expect(!FileManager.default.fileExists(atPath: directory.path))
 }
 
@@ -165,5 +166,5 @@ private final class ReadGate: @unchecked Sendable {
 
   #expect(outcome == .failed("Already assigned to KAN-8"))
   #expect(model.projection?.unassigned.isEmpty == true)
-  #expect(model.unassignedNotice == "Already assigned to KAN-8")
+  #expect(model.unassignedNotice == .failed("Already assigned to KAN-8"))
 }

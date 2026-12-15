@@ -37,6 +37,13 @@ public enum ActionOutcome: Equatable, Sendable {
   case quitting
 }
 
+/// What the last action on an unassigned session reported.
+public enum UnassignedNotice: Equatable, Sendable {
+  case failed(String)
+  /// The sessions a dismissal hid, which Undo returns.
+  case dismissed([String])
+}
+
 struct ArchiveDoneConfirmation {
   let count: Int
 
@@ -82,6 +89,7 @@ public final class BoardModel {
   /// Each list page keeps its own selection while other pages show.
   private var listSelections: [ListPage: ListSelection] = [:]
   public var unassignedExpanded = false
+  public var dismissedExpanded = false
   public var newTaskRequested = false {
     didSet { if newTaskRequested { shortcutsOpen = false } }
   }
@@ -101,14 +109,14 @@ public final class BoardModel {
   var pagesCovered: Bool { newTaskRequested || paletteOpen || shortcutsOpen }
   /// The current page's main scroll view carries them out.
   private(set) var halfPagePresses = HalfPagePresses()
-  public var unassignedNotice: String?
+  public var unassignedNotice: UnassignedNotice?
   var showsArchivedTasks = false {
     didSet { resolveListSelections() }
   }
   private var isArchivingDone = false
   private(set) var archiveDoneError: String?
-  /// Sessions with a create or assign write in flight. Rows, menus, and drops share it, so one
-  /// session never has two claims racing.
+  /// Sessions with a create, assign, dismiss, or restore write in flight. Rows, menus, and drops
+  /// share it, so one session never has two writes racing.
   public private(set) var claimingSessions: Set<String> = []
   /// The session the board window is dragging. A drop names it, so plain text from another app
   /// cannot assign anything, and a row a refresh removed mid-drag still reports why it failed.
@@ -649,7 +657,7 @@ public final class BoardModel {
     else { return .quitting }
     let outcome = await finish(result)
     if case .failed(let message) = outcome {
-      unassignedNotice = message
+      unassignedNotice = .failed(message)
     }
     return outcome
   }
@@ -686,7 +694,7 @@ public final class BoardModel {
       return .assigned(taskID: taskID)
     case .failure(let error):
       if let error = error as? DirectoryUnavailable {
-        unassignedNotice = error.message
+        unassignedNotice = .failed(error.message)
         return .failed(error.message)
       }
       let message: String
@@ -695,10 +703,46 @@ public final class BoardModel {
       case .NotFound: message = "That session or task no longer exists"
       default: message = Self.message(for: error)
       }
-      unassignedNotice = message
+      unassignedNotice = .failed(message)
       // Every refusal means the board on screen is behind, such as a task finished elsewhere.
       await refresh()
       return .failed(message)
+    }
+  }
+
+  /// Hides sessions from the Unassigned list. The notice then offers Undo for the ones it hid.
+  @discardableResult
+  public func dismiss(sessions sessionKeys: [String]) -> Task<Void, Never> {
+    changeDismissal(of: sessionKeys, notice: UnassignedNotice.dismissed) {
+      try $0.dismissSessions(sessionKeys: $1)
+    }
+  }
+
+  @discardableResult
+  public func undismiss(sessions sessionKeys: [String]) -> Task<Void, Never> {
+    changeDismissal(of: sessionKeys, notice: nil) { try $0.undismissSessions(sessionKeys: $1) }
+  }
+
+  /// Reserves the sessions before the write's task starts, so nothing else can claim them in
+  /// between, and leaves out any that another write holds. The notice waits for the refresh: until
+  /// then the sessions are still reserved, and an Undo would skip them.
+  private func changeDismissal(
+    of sessionKeys: [String], notice: (([String]) -> UnassignedNotice)?,
+    _ write: @escaping @Sendable (Board, [String]) throws -> [String]
+  ) -> Task<Void, Never> {
+    let reserved = sessionKeys.filter { claimingSessions.insert($0).inserted }
+    return Task {
+      defer { claimingSessions.subtract(reserved) }
+      guard let board, !reserved.isEmpty else { return }
+      unassignedNotice = nil
+      guard let result = await writeLedger({ try write(board, reserved) }) else { return }
+      switch result {
+      case .success(let changed):
+        await refresh()
+        if let notice, !changed.isEmpty { unassignedNotice = notice(changed) }
+      case .failure(let error):
+        unassignedNotice = .failed((error as? DirectoryUnavailable)?.message ?? Self.message(for: error))
+      }
     }
   }
 

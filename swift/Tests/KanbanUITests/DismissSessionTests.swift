@@ -1,0 +1,111 @@
+import Foundation
+import KanbanBindings
+import Testing
+
+@testable import KanbanUI
+
+/// The live fixture plus two unassigned sessions that have ended.
+private func makeDirectory() throws -> URL {
+  let directory = try LiveFixture.makeDirectory()
+  let now = wallMs()
+  let events = ["done-1", "done-2"].flatMap { id in
+    ["SessionStart", "SessionEnd"].map { event in
+      #"{"ts_ms":\#(now - 60_000),"agent":"codex","session_id":"\#(id)","event":"\#(event)"}"# + "\n"
+    }
+  }
+  let handle = try FileHandle(forWritingTo: directory.appendingPathComponent("events.jsonl"))
+  defer { try? handle.close() }
+  try handle.seekToEnd()
+  try handle.write(contentsOf: Data(events.joined().utf8))
+  return directory
+}
+
+@MainActor
+private func readyModel(_ directory: URL) async -> BoardModel {
+  let model = BoardModel(dataDirectory: directory.path, loadNow: false)
+  await model.refresh()
+  return model
+}
+
+@MainActor
+private func keys(_ items: [UnassignedItem]?) -> Set<String> {
+  Set((items ?? []).map(\.id))
+}
+
+@MainActor
+@Test func dismissingASessionHidesItAndUndoBringsItBack() async throws {
+  let directory = try makeDirectory()
+  defer { try? FileManager.default.removeItem(at: directory) }
+  let model = await readyModel(directory)
+
+  await model.dismiss(sessions: ["codex:loose"]).value
+  #expect(keys(model.projection?.unassigned) == ["codex:done-1", "codex:done-2"])
+  #expect(keys(model.projection?.dismissed) == ["codex:loose"])
+  #expect(model.unassignedNotice == .dismissed(["codex:loose"]))
+  #expect(model.claimingSessions.isEmpty)
+  let line = try #require(
+    try String(contentsOf: directory.appendingPathComponent("tasks.jsonl"), encoding: .utf8)
+      .split(separator: "\n").last)
+  #expect(line.contains(#""op":"dismiss""#) && line.contains(#""by":"user""#))
+
+  await model.undismiss(sessions: ["codex:loose"]).value
+  #expect(keys(model.projection?.unassigned) == ["codex:loose", "codex:done-1", "codex:done-2"])
+  #expect(model.projection?.dismissed.isEmpty == true)
+  #expect(model.unassignedNotice == nil)
+}
+
+@MainActor
+@Test func dismissingTheEndedSessionsLeavesOpenOnesAndUndoTakesOnlyWhatWasHidden() async throws {
+  let directory = try makeDirectory()
+  defer { try? FileManager.default.removeItem(at: directory) }
+  let model = await readyModel(directory)
+  let onScreen = try #require(model.projection?.endedUnassigned)
+  #expect(Set(onScreen) == ["codex:done-1", "codex:done-2"])
+  // The board on screen is behind: an agent has claimed one of them.
+  _ = try Board(dataDir: directory.path).assignSession(sessionKey: "codex:done-2", taskId: "KAN-4")
+
+  await model.dismiss(sessions: onScreen).value
+
+  #expect(keys(model.projection?.unassigned) == ["codex:loose"])
+  #expect(keys(model.projection?.dismissed) == ["codex:done-1"])
+  #expect(model.unassignedNotice == .dismissed(["codex:done-1"]))
+  let task = try #require(try Board(dataDir: directory.path).snapshot().tasks.first { $0.id == "KAN-4" })
+  #expect(task.sessions.contains { $0.key == "codex:done-2" })
+}
+
+@MainActor
+@Test func aSessionIsNeverDismissedAndAssignedAtOnce() async throws {
+  let directory = try makeDirectory()
+  defer { try? FileManager.default.removeItem(at: directory) }
+  let model = await readyModel(directory)
+
+  #expect(model.startAssign(session: "codex:loose", to: "KAN-4"))
+  let dismissal = model.dismiss(sessions: ["codex:loose", "codex:done-1"])
+  #expect(!model.startAssign(session: "codex:done-1", to: "KAN-5"))
+  await dismissal.value
+  #expect(await eventually { model.claimingSessions.isEmpty })
+
+  #expect(keys(model.projection?.unassigned) == ["codex:done-2"])
+  #expect(keys(model.projection?.dismissed) == ["codex:done-1"])
+  let task = try #require(try Board(dataDir: directory.path).snapshot().tasks.first { $0.id == "KAN-4" })
+  #expect(task.sessions.contains { $0.key == "codex:loose" })
+}
+
+@MainActor
+@Test func aFailedDismissalOrUndoExplainsItselfAndFreesTheRow() async throws {
+  let directory = try makeDirectory()
+  let model = await readyModel(directory)
+  try FileManager.default.removeItem(at: directory)
+
+  for write in [model.dismiss(sessions:), model.undismiss(sessions:)] {
+    model.unassignedNotice = nil
+    await write(["codex:loose"]).value
+    guard case .failed(let message) = model.unassignedNotice else {
+      Issue.record("expected a failure, got \(String(describing: model.unassignedNotice))")
+      return
+    }
+    #expect(message.hasPrefix("data directory does not exist"))
+    #expect(model.claimingSessions.isEmpty)
+  }
+  #expect(!FileManager.default.fileExists(atPath: directory.path))
+}

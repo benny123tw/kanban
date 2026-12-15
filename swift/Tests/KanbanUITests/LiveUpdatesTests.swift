@@ -156,6 +156,26 @@ func liveModelFollowsAppendsToBothLogsWithoutARefresh() async throws {
 
 @MainActor
 @Test(.timeLimit(.minutes(1)))
+func liveDismissAndUndoShowTheirWritesWhenTheyReturn() async throws {
+  let (model, directory) = try await startLiveModel()
+  defer { try? FileManager.default.removeItem(at: directory) }
+
+  await model.dismiss(sessions: ["codex:loose"]).value
+  #expect(model.projection?.unassigned.isEmpty == true)
+  #expect(model.projection?.dismissed.map(\.id) == ["codex:loose"])
+  #expect(model.unassignedNotice == .dismissed(["codex:loose"]))
+
+  await model.undismiss(sessions: ["codex:loose"]).value
+  #expect(model.projection?.unassigned.map(\.id) == ["codex:loose"])
+  #expect(model.projection?.dismissed.isEmpty == true)
+
+  _ = try Board(dataDir: directory.path).dismissSessions(sessionKeys: ["codex:loose"])
+  #expect(await eventually { model.projection?.dismissed.map(\.id) == ["codex:loose"] })
+  await model.stopLive()
+}
+
+@MainActor
+@Test(.timeLimit(.minutes(1)))
 func liveCreateAndRefreshShowTheirWritesWhenTheyReturn() async throws {
   let (model, directory) = try await startLiveModel()
   defer { try? FileManager.default.removeItem(at: directory) }
@@ -168,7 +188,7 @@ func liveCreateAndRefreshShowTheirWritesWhenTheyReturn() async throws {
   #expect(await model.createTask(fromSession: "codex:loose", title: "Loose ends") == .created(taskID: "KAN-9"))
   #expect(model.projection?.unassigned.isEmpty == true)
   #expect(await model.createTask(fromSession: "codex:loose", title: "Again") == .failed("Already assigned to KAN-9"))
-  #expect(model.unassignedNotice == "Already assigned to KAN-9")
+  #expect(model.unassignedNotice == .failed("Already assigned to KAN-9"))
 
   let external = try Board(dataDir: directory.path).createTask(title: "Written by kan")
   await model.refresh()
