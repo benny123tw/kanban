@@ -1,9 +1,10 @@
+import KanbanBindings
 import SwiftUI
 
 struct TaskDetailView: View {
   let model: BoardModel
   let taskID: String
-  let page: DetailPage
+  let page: DetailPage<TaskDetail, TaskView>
   let now: UInt64
   let scroll: PageScroll
   /// False for history layers. A swipe preview may never commit, and an outgoing detail has
@@ -241,7 +242,7 @@ private struct SessionRowView: View {
         .frame(maxWidth: .infinity, alignment: .leading)
         .help(row.resumeCommand ?? "")
       if let command = row.resumeCommand {
-        CopyResumeButton(command: command, taskID: taskID, title: "Copy")
+        CopyResumeButton(command: command, subject: taskID, title: "Copy")
           .disabled(!canCopy)
       }
     }

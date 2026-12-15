@@ -280,21 +280,22 @@ import Testing
     let temporary = try TemporaryKeymap()
     defer { temporary.remove() }
     let keymap = temporary.keymap
-    func hints(detail: Bool) -> [String] {
-      PageKeyHints.rows(detail: detail, keymap: keymap).map { ([$0.title] + $0.keys).joined(separator: " ") }
+    func hints(_ page: Page) -> [String] {
+      PageKeyHints.rows(on: page, keymap: keymap).map { ([$0.title] + $0.keys).joined(separator: " ") }
     }
     func sheet(_ scope: KeyScope) -> [String] {
       KeyboardShortcutsView.pageRows(in: scope, keymap: keymap).map { ([$0.title] + $0.keys).joined(separator: " ") }
     }
-    #expect(hints(detail: false) == ["move j k", "open ↩", "keys ?"])
-    #expect(hints(detail: true) == ["close esc", "next task J K", "keys ?"])
+    #expect(hints(.board) == ["move j k", "open ↩", "keys ?"])
+    #expect(hints(.task("KAN-1")) == ["close esc", "next task J K", "keys ?"])
+    #expect(hints(.session("codex:s1")) == ["close esc", "next session J K", "keys ?"])
     #expect(sheet(.board) == [
       "Move between cards j k ↓ ↑", "Move between columns h l ← →", "First / last card gg G",
       "Scroll half a page down / up ⌃D ⌃U", "Open selected card ↩ o", "Open command palette /",
       "Toggle keyboard shortcuts ?",
     ])
     #expect(sheet(.detail) == [
-      "Next / previous task j k", "Scroll half a page down / up ⌃D ⌃U", "Close task detail esc",
+      "Next / previous task or session j k", "Scroll half a page down / up ⌃D ⌃U", "Close task or session esc",
       "Open command palette /", "Toggle keyboard shortcuts ?",
     ])
     #expect(sheet(.list) == [
@@ -310,15 +311,16 @@ import Testing
     keymap.clear(.detailNext)
     keymap.clear(.boardShortcuts)
     keymap.clear(.paletteUp)
-    #expect(hints(detail: false) == ["move down n", "move up k", "open ↩ i"])
-    #expect(hints(detail: true) == ["close esc", "previous task K"])
+    #expect(hints(.board) == ["move down n", "move up k", "open ↩ i"])
+    #expect(hints(.task("KAN-1")) == ["close esc", "previous task K"])
+    #expect(hints(.session("codex:s1")) == ["close esc", "previous session K"])
     #expect(sheet(.board) == [
       "Move down n", "Move up k", "Move between cards ↓ ↑", "Move between columns h l ← →",
       "First card ⌃A", "Last card G", "Scroll half a page down ⌃F", "Scroll half a page up ⌃U",
       "Open selected card ↩ i", "Open command palette /",
     ])
     #expect(sheet(.detail) == [
-      "Previous task k", "Scroll half a page down ⌃F", "Scroll half a page up ⌃U", "Close task detail esc",
+      "Previous task or session k", "Scroll half a page down ⌃F", "Scroll half a page up ⌃U", "Close task or session esc",
       "Open command palette /",
     ])
     #expect(sheet(.palette) == [

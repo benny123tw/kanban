@@ -5,6 +5,7 @@ import SwiftUI
 public enum Page: Hashable, Sendable {
   case board, needsYou, working, waiting, done
   case task(String)
+  case session(String)
 }
 
 extension Page {
@@ -15,7 +16,7 @@ extension Page {
     case .working: [.working]
     case .waiting: [.waiting]
     case .done: [.done]
-    case .task: [.detailMain, .detailProperties]
+    case .task, .session: [.detailMain, .detailProperties]
     }
   }
 }
@@ -104,6 +105,7 @@ public struct HistoryEntry {
   public var page: Page {
     switch openDetail {
     case .task(let taskID): return .task(taskID)
+    case .session(let key): return .session(key)
     case nil: break
     }
     switch section {
@@ -151,9 +153,10 @@ struct PageTurn {
   }
 }
 
-enum DetailPage: Equatable {
-  case loaded(TaskDetail)
-  case partial(TaskView)
+/// A detail page before and after its read. The snapshot's `Partial` stands in until then.
+enum DetailPage<Loaded, Partial> {
+  case loaded(Loaded)
+  case partial(Partial)
   case failed(String)
   case loading
 
@@ -161,6 +164,8 @@ enum DetailPage: Equatable {
     if case .failed(let message) = self { message } else { nil }
   }
 }
+
+extension DetailPage: Equatable where Loaded: Equatable, Partial: Equatable {}
 
 /// Where a page's scroll views start, and where they report their offsets while the page is the
 /// current one. A page drawn under a swipe starts at its saved offsets and reports nothing.

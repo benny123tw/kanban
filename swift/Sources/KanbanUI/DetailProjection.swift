@@ -111,34 +111,13 @@ public struct DetailProjection: Sendable {
     statusLabel = card.label ?? card.column.title
     blockedReason = task.blockedReason
 
-    nextStep = resume.nextStep.map { step in
-      let age = RelativeTime.ago(step.tsMs, now: now)
-      let source =
-        switch step.source {
-        case .sessionTurn:
-          "from \(step.agent.map { AgentBadge(agent: $0).name } ?? "the agent")’s last turn, \(age)"
-        case .latestNote:
-          "from the latest note, \(age)"
-        case .edited:
-          "edited \(age)"
-        }
-      return NextStepLine(text: step.text, source: source)
-    }
+    nextStep = resume.nextStep.map { NextStepLine($0, now: now) }
     nextStepEdited = resume.nextStep?.source == .edited
     intent = resume.intent.flatMap { $0.text.trimmingCharacters(in: .whitespacesAndNewlines).nilIfEmpty }
     intentSource = resume.intent.flatMap { intent in
       intent.source == .edited ? Self.ago("edited", intent.tsMs, now: now) : nil
     }
-    recap = resume.recap.map { recap in
-      let agent = Self.agentName(fromKey: recap.sessionKey) ?? "the agent"
-      let source =
-        switch recap.source {
-        case .claudeRecap: "from \(agent)"
-        case .codexThreadTitle: "\(agent) thread title"
-        }
-      let heading = recap.tsMs.map { Self.ago("Recap · \(source),", $0, now: now) } ?? "Recap · \(source)"
-      return RecapLine(text: recap.text, heading: heading)
-    }
+    recap = resume.recap.map { RecapLine($0, now: now) }
     isDone = task.status == .done
     isArchived = task.archivedMs != nil
 
@@ -156,22 +135,7 @@ public struct DetailProjection: Sendable {
     let dates = AbsoluteTime.Formatter(now: now, timeZone: timeZone)
     isLoadingActivity = timeline == nil
     let timeline = timeline ?? []
-    var seen: [ActivityRowID: Int] = [:]
-    let ids = timeline.map { entry in
-      let first = ActivityRowID(tsMs: entry.tsMs, sessionKey: entry.sessionKey, ordinal: 0)
-      defer { seen[first, default: 0] += 1 }
-      return ActivityRowID(tsMs: entry.tsMs, sessionKey: entry.sessionKey, ordinal: seen[first, default: 0])
-    }
-    activity = zip(ids, timeline).reversed().map { id, entry in
-      ActivityRow(
-        id: id,
-        marker: Self.marker(entry.kind),
-        who: Self.who(entry, agentNames: agentNames),
-        action: Self.action(entry),
-        text: Self.text(entry),
-        time: dates.short(entry.tsMs)
-      )
-    }
+    activity = Self.activity(timeline, agentNames: agentNames, dates: dates)
 
     branch = resume.branch
     worktree = resume.worktree.map(Self.abbreviatingHome)
@@ -186,6 +150,28 @@ public struct DetailProjection: Sendable {
       .map { Self.who($0, agentNames: agentNames) }
     created =
       dates.withTime(task.createdMs) + (creator.map { " by \($0 == "You" ? "you" : $0)" } ?? "")
+  }
+
+  /// Newest first.
+  static func activity(
+    _ timeline: [TimelineEntry], agentNames: [String: String], dates: AbsoluteTime.Formatter
+  ) -> [ActivityRow] {
+    var seen: [ActivityRowID: Int] = [:]
+    let ids = timeline.map { entry in
+      let first = ActivityRowID(tsMs: entry.tsMs, sessionKey: entry.sessionKey, ordinal: 0)
+      defer { seen[first, default: 0] += 1 }
+      return ActivityRowID(tsMs: entry.tsMs, sessionKey: entry.sessionKey, ordinal: seen[first, default: 0])
+    }
+    return zip(ids, timeline).reversed().map { id, entry in
+      ActivityRow(
+        id: id,
+        marker: marker(entry.kind),
+        who: who(entry, agentNames: agentNames),
+        action: action(entry),
+        text: text(entry),
+        time: dates.short(entry.tsMs)
+      )
+    }
   }
 
   static func status(_ state: SessionState) -> StatusKind {
@@ -242,9 +228,7 @@ public struct DetailProjection: Sendable {
       ?? entry.sessionKey.flatMap { agentNames[$0] ?? agentName(fromKey: $0) }
     switch entry.kind {
     case .sessionStarted, .sessionWorking, .sessionNeedsInput, .sessionIdle, .sessionEnded, .lastActivity:
-      let short = entry.sessionKey.map { String($0.split(separator: ":", maxSplits: 1).last ?? "").prefix(4) }
-      return [agent ?? "Session", short.map(String.init)].compactMap { $0 }.filter { !$0.isEmpty }
-        .joined(separator: " ")
+      return entry.sessionKey.map { sessionName($0, agent: agent) } ?? agent ?? "Session"
     default:
       switch entry.by {
       case "user": return "You"
@@ -269,6 +253,13 @@ public struct DetailProjection: Sendable {
     "\(prefix) \(RelativeTime.ago(ms, now: now))"
   }
 
+  /// "Claude 7f3a"
+  static func sessionName(_ key: String, agent: String? = nil) -> String {
+    let id = key.split(separator: ":", maxSplits: 1).last ?? ""
+    return [agent ?? agentName(fromKey: key) ?? "Session", String(id.prefix(4))].filter { !$0.isEmpty }
+      .joined(separator: " ")
+  }
+
   static func agentName(fromKey key: String) -> String? {
     key.split(separator: ":", maxSplits: 1).first.map { AgentBadge(agent: String($0)).name }
   }
@@ -276,6 +267,35 @@ public struct DetailProjection: Sendable {
   static func abbreviatingHome(_ path: String) -> String {
     let home = FileManager.default.homeDirectoryForCurrentUser.path
     return path == home || path.hasPrefix(home + "/") ? "~" + path.dropFirst(home.count) : path
+  }
+}
+
+extension DetailProjection.NextStepLine {
+  init(_ step: NextStep, now: UInt64) {
+    let age = RelativeTime.ago(step.tsMs, now: now)
+    let source =
+      switch step.source {
+      case .sessionTurn:
+        "from \(step.agent.map { AgentBadge(agent: $0).name } ?? "the agent")’s last turn, \(age)"
+      case .latestNote:
+        "from the latest note, \(age)"
+      case .edited:
+        "edited \(age)"
+      }
+    self.init(text: step.text, source: source)
+  }
+}
+
+extension DetailProjection.RecapLine {
+  init(_ recap: Recap, now: UInt64) {
+    let agent = DetailProjection.agentName(fromKey: recap.sessionKey) ?? "the agent"
+    let source =
+      switch recap.source {
+      case .claudeRecap: "from \(agent)"
+      case .codexThreadTitle: "\(agent) thread title"
+      }
+    let heading = recap.tsMs.map { DetailProjection.ago("Recap · \(source),", $0, now: now) } ?? "Recap · \(source)"
+    self.init(text: recap.text, heading: heading)
   }
 }
 
@@ -289,7 +309,7 @@ public enum AbsoluteTime {
     Formatter(now: now, timeZone: timeZone).withTime(ms)
   }
 
-  fileprivate struct Formatter {
+  struct Formatter {
     private let calendar: Calendar
     private let now: Date
     private let clock: DateFormatter

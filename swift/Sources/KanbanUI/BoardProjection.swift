@@ -196,6 +196,12 @@ public struct UnassignedItem: Identifiable, Hashable, Sendable {
   }
 }
 
+/// Where a session is: in one of the sidebar's two lists, or assigned to a task.
+enum SessionPlace: Hashable, Sendable {
+  case unassigned, dismissed
+  case task(String)
+}
+
 public struct BoardCounts: Hashable, Sendable {
   public var needsYou = 0
   public var blocked = 0
@@ -229,6 +235,8 @@ public struct BoardProjection: Sendable {
   let archivedTasks: [TaskView]
   private let tasksByID: [[UInt8]: TaskView]
   private let columns: [BoardColumn: [TaskCard]]
+  private let unassignedSessions: [SessionView]
+  private let dismissedSessions: [SessionView]
 
   public init(snapshot: BoardSnapshot) {
     nowMs = snapshot.nowMs
@@ -261,8 +269,10 @@ public struct BoardProjection: Sendable {
       unfinished.filter { $0.rollup == .needsYou }.map(Self.needsYouItem)
       + unfinished.filter { $0.rollup == .blocked }.map(Self.blockedItem)
     halfDone = Array(unfinished.compactMap(Self.halfDoneItem).prefix(Self.halfDoneLimit))
-    unassigned = snapshot.unassigned.newestFirst.map(Self.unassignedItem)
-    dismissed = snapshot.dismissed.newestFirst.map(Self.unassignedItem)
+    unassignedSessions = snapshot.unassigned.newestFirst
+    dismissedSessions = snapshot.dismissed.newestFirst
+    unassigned = unassignedSessions.map(Self.unassignedItem)
+    dismissed = dismissedSessions.map(Self.unassignedItem)
     openTaskCount = unfinished.count
 
     var counts = BoardCounts()
@@ -292,6 +302,14 @@ public struct BoardProjection: Sendable {
 
   func task(_ id: String) -> TaskView? {
     tasksByID[Self.taskKey(id)]
+  }
+
+  func session(_ key: String) -> (view: SessionView, place: SessionPlace)? {
+    func find(_ sessions: [SessionView], _ place: SessionPlace) -> (view: SessionView, place: SessionPlace)? {
+      sessions.first { $0.key == key }.map { ($0, place) }
+    }
+    return find(unassignedSessions, .unassigned) ?? find(dismissedSessions, .dismissed)
+      ?? tasksByID.values.lazy.compactMap { find($0.sessions, .task($0.id)) }.first
   }
 
   private static func taskKey(_ id: String) -> [UInt8] {

@@ -207,7 +207,7 @@ extension BoardModel {
     switch page {
     case .task(let taskID): detailReadThisVisit?.task ?? projection?.task(taskID)
     case .board: selectedTaskID.flatMap { projection?.task($0) }
-    case .needsYou, .working, .waiting, .done: nil
+    case .needsYou, .working, .waiting, .done, .session: nil
     }
   }
 

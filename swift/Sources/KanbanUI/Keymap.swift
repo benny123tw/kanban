@@ -7,7 +7,7 @@ public enum KeyScope: Hashable, Sendable {
   /// A system-wide hot key, which macOS takes before any app sees the key, Kanban included.
   case global
   case app
-  /// The board window's pages: the board, the four list pages below it in the sidebar, and a task's detail.
+  /// The board window's pages: the board, the four list pages below it in the sidebar, and a task's or session's detail.
   case board, list, detail
   /// The command palette's search field, which types bare keys.
   case palette
@@ -91,8 +91,8 @@ public enum KeyAction: String, CaseIterable, Sendable {
     case .boardShortcuts: ("Toggle keyboard shortcuts", [.board, .list, .detail], .chord(KeyChord("/", .shift)), false)
     case .boardHalfPageDown: ("Scroll half a page down", [.board, .list, .detail], .chord(KeyChord("d", .control)), false)
     case .boardHalfPageUp: ("Scroll half a page up", [.board, .list, .detail], .chord(KeyChord("u", .control)), false)
-    case .detailNext: ("Next task", [.detail], .chord(KeyChord("j", [])), false)
-    case .detailPrevious: ("Previous task", [.detail], .chord(KeyChord("k", [])), false)
+    case .detailNext: ("Next task or session", [.detail], .chord(KeyChord("j", [])), false)
+    case .detailPrevious: ("Previous task or session", [.detail], .chord(KeyChord("k", [])), false)
     case .paletteDown: ("Move selection down", [.palette], .chord(KeyChord("j", .control)), false)
     case .paletteUp: ("Move selection up", [.palette], .chord(KeyChord("k", .control)), false)
     }
@@ -152,7 +152,7 @@ extension Page {
     switch self {
     case .board: .board
     case .needsYou, .working, .waiting, .done: .list
-    case .task: .detail
+    case .task, .session: .detail
     }
   }
 }
@@ -193,7 +193,7 @@ public enum ChordRefusal: Equatable, Sendable {
     case .needsShortcutModifier: "Global shortcuts need Command, Option, or Control."
     case .needsCommand: "Shortcuts that work anywhere need the Command key."
     case .needsControl: "Palette shortcuts need Control, and may add Shift."
-    case .noCommand: "Board, list, and task detail shortcuts can’t use the Command key."
+    case .noCommand: "Board, list, task, and session shortcuts can’t use the Command key."
     case .unsupportedKey: "\(chord) can’t be used as a shortcut."
     case .keypadKey: "\(chord) on the keypad can’t be used as a shortcut."
     case .fnKey: "\(chord) with Fn can’t be used as a shortcut."

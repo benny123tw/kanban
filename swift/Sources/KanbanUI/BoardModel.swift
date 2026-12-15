@@ -128,9 +128,7 @@ public final class BoardModel {
   public var openTaskID: String? {
     if case .task(let taskID) = openDetail { taskID } else { nil }
   }
-  public var detail: TaskDetail? {
-    if case .task(let detail) = loadedDetail { detail } else { nil }
-  }
+  public var detail: TaskDetail? { loadedDetail?.taskDetail }
   public private(set) var detailError: String?
   public var draft: DetailDraft?
   /// Why the last edit, Done, Reopen, Archive, or Unarchive in the detail failed.
@@ -658,9 +656,16 @@ public final class BoardModel {
     guard claimingSessions.insert(sessionKey).inserted else { return .failed("Already being filed") }
     defer { claimingSessions.remove(sessionKey) }
     unassignedNotice = nil
+    let startedOn = navigation
+    let fromItsPage = openDetail == .session(sessionKey)
     guard
       let result = await writeLedger({ try board.createTaskFromSession(sessionKey: sessionKey, title: title) })
     else { return .quitting }
+    if fromItsPage, case .success(let taskID) = result {
+      await refresh()
+      await replacePage(ofSession: sessionKey, with: .task(taskID), ifStillOn: startedOn)
+      return .created(taskID: taskID)
+    }
     let outcome = await finish(result)
     if case .failed(let message) = outcome {
       unassignedNotice = .failed(message)
@@ -697,6 +702,7 @@ public final class BoardModel {
     case .success(let taskID):
       await refresh()
       if openDetail == nil, navigation == startedOn { select(taskID) }
+      await replacePage(ofSession: sessionKey, with: .task(taskID), ifStillOn: startedOn)
       return .assigned(taskID: taskID)
     case .failure(let error):
       if let error = error as? DirectoryUnavailable {
@@ -738,26 +744,60 @@ public final class BoardModel {
   }
 
   /// Reserves the sessions before the write's task starts, so nothing else can claim them in
-  /// between, and leaves out any that another write holds. The notice waits for the refresh: until
-  /// then the sessions are still reserved, and an Undo would skip them.
+  /// between, and leaves out any that another write holds.
   private func changeDismissal(
     of sessionKeys: [String], notice: (([String]) -> UnassignedNotice)?,
     _ write: @escaping @Sendable (Board, [String]) throws -> [String]
   ) -> Task<Void, Never> {
     let reserved = sessionKeys.filter { claimingSessions.insert($0).inserted }
+    let startedOn = navigation
+    let listed = projection?.unassigned.map(\.id) ?? []
     return Task {
-      defer { claimingSessions.subtract(reserved) }
-      guard let board, !reserved.isEmpty else { return }
-      unassignedNotice = nil
-      guard let result = await writeLedger({ try write(board, reserved) }) else { return }
-      switch result {
-      case .success(let changed):
-        await refresh()
-        if let notice, !changed.isEmpty { unassignedNotice = notice(changed) }
-      case .failure(let error):
-        unassignedNotice = .failed((error as? DirectoryUnavailable)?.message ?? Self.message(for: error))
-      }
+      let changed = await writeDismissal(of: reserved, write)
+      // An Undo skips sessions that are still reserved, so the notice waits until they are free.
+      guard let notice, !changed.isEmpty else { return }
+      unassignedNotice = notice(changed)
+      guard case .session(let key) = openDetail, changed.contains(key) else { return }
+      let next = unassignedSession(after: key, in: listed)
+      await replacePage(ofSession: key, with: next.map { .session($0) }, ifStillOn: startedOn)
     }
+  }
+
+  /// The session to show once `key` has left the Unassigned list: the one below it in `listed`, the list as it was,
+  /// else the one above it. Sessions that have left since are passed over.
+  private func unassignedSession(after key: String, in listed: [String]) -> String? {
+    let current = projection?.unassigned.map(\.id) ?? []
+    return listed.drop { $0 != key }.first(where: current.contains)
+      ?? listed.prefix { $0 != key }.last(where: current.contains)
+      ?? current.first
+  }
+
+  /// Returns the sessions the write changed, once the board shows it. `sessionKeys` are reserved until then.
+  private func writeDismissal(
+    of sessionKeys: [String], _ write: @escaping @Sendable (Board, [String]) throws -> [String]
+  ) async -> [String] {
+    defer { claimingSessions.subtract(sessionKeys) }
+    guard let board, !sessionKeys.isEmpty else { return [] }
+    unassignedNotice = nil
+    switch await writeLedger({ try write(board, sessionKeys) }) {
+    case .success(let changed)?:
+      await refresh()
+      return changed
+    case .failure(let error)?:
+      unassignedNotice = .failed((error as? DirectoryUnavailable)?.message ?? Self.message(for: error))
+      return []
+    case nil:
+      return []
+    }
+  }
+
+  /// Moves on from the page of a session that an action took off the Unassigned list, unless the user left the page
+  /// during the write. Nothing to show next closes it.
+  private func replacePage(
+    ofSession sessionKey: String, with next: DetailTarget?, ifStillOn visit: Int
+  ) async {
+    guard navigation == visit, openDetail == .session(sessionKey) else { return }
+    if let next { await moveDetail(to: next) } else { closeDetail() }
   }
 
   /// The drag payload for a session row. SwiftUI asks for it when the drag starts.
@@ -948,16 +988,22 @@ public final class BoardModel {
     }
   }
 
-  /// The detail opens over the page on screen, which Esc returns to.
   public func open(_ taskID: String) async {
-    // Before `navigate` records the page, so Back returns to it with the opened task selected.
-    if page == .board { selectedTaskID = taskID }
-    if let list = page.listPage, let selection = ListSelection(taskID, in: listRows(list)) {
-      listSelections[list] = selection
+    await open(.task(taskID))
+  }
+
+  /// The detail opens over the page on screen, which Esc returns to.
+  public func open(_ target: DetailTarget) async {
+    if case .task(let taskID) = target {
+      // Before `navigate` records the page, so Back returns to it with the opened task selected.
+      if page == .board { selectedTaskID = taskID }
+      if let list = page.listPage, let selection = ListSelection(taskID, in: listRows(list)) {
+        listSelections[list] = selection
+      }
     }
     navigate {
-      selectedTaskID = taskID
-      show(.task(taskID), cached: nil)
+      if case .task(let taskID) = target { selectedTaskID = taskID }
+      show(target, cached: nil)
     }
     await loadOpenDetail()
   }
@@ -1046,14 +1092,24 @@ public final class BoardModel {
     if !active { pageTurn = nil }
   }
 
-  func detailPage(for taskID: String, revealing: HistoryEntry? = nil) -> DetailPage {
+  func detailPage(for taskID: String, revealing: HistoryEntry? = nil) -> DetailPage<TaskDetail, TaskView> {
+    page(of: .task(taskID), revealing: revealing, partial: projection?.task(taskID), read: \.taskDetail)
+  }
+
+  func sessionPage(for key: String, revealing: HistoryEntry? = nil) -> DetailPage<SessionDetail, SessionView> {
+    page(of: .session(key), revealing: revealing, partial: projection?.session(key)?.view, read: \.sessionDetail)
+  }
+
+  private func page<Loaded, Partial>(
+    of target: DetailTarget, revealing: HistoryEntry?, partial: Partial?, read: (LoadedDetail) -> Loaded?
+  ) -> DetailPage<Loaded, Partial> {
     if let revealing {
-      if case .task(let cached) = revealing.detail { return .loaded(cached) }
-    } else if openTaskID == taskID {
-      if let detail { return .loaded(detail) }
+      if let cached = revealing.detail.flatMap(read) { return .loaded(cached) }
+    } else if openDetail == target {
+      if let loaded = loadedDetail.flatMap(read) { return .loaded(loaded) }
       if let detailError { return .failed(detailError) }
     }
-    return projection?.task(taskID).map(DetailPage.partial) ?? .loading
+    return partial.map(DetailPage.partial) ?? .loading
   }
 
   private func entry() -> HistoryEntry {
@@ -1158,12 +1214,20 @@ public final class BoardModel {
     await moveDetail(to: targets[index + offset])
   }
 
-  /// The details J and K walk, in the order the board draws them.
+  /// The details J and K walk, in the order the board or the sidebar draws them.
   private func neighbors(of target: DetailTarget) -> [DetailTarget] {
     switch target {
     case .task(let taskID):
       guard let projection, let column = projection.column(of: taskID) else { return [] }
       return projection.navigableCards(in: column).map { .task($0.id) }
+    case .session(let key):
+      let list =
+        switch projection?.session(key)?.place {
+        case .unassigned: projection?.unassigned
+        case .dismissed: projection?.dismissed
+        case .task, nil: nil as [UnassignedItem]?
+        }
+      return (list ?? []).map { .session($0.id) }
     }
   }
 
@@ -1178,8 +1242,8 @@ public final class BoardModel {
     await loadOpenDetail()
   }
 
-  /// Returns true when the detail puts the task in a different column than the board shows, that
-  /// is, the logs changed between the two reads and the board is behind.
+  /// Returns true when the detail puts the task or session in a different place than the board
+  /// shows, that is, the logs changed between the two reads and the board is behind.
   @discardableResult
   private func loadDetail() async -> Bool {
     guard let board, let target = openDetail, !isLive else { return false }
@@ -1219,7 +1283,7 @@ public final class BoardModel {
   }
 
   /// Live, the detail must come from the revision on screen. Pulled, the two reads can differ,
-  /// so only the column J and K navigate matters.
+  /// so only the place J and K navigate from matters.
   private var detailMatchesBoard: Bool {
     guard let openDetail else { return true }
     if isLive {
@@ -1230,12 +1294,15 @@ public final class BoardModel {
     case .task(let detail):
       let detailColumn = detail.task.archivedMs == nil ? BoardColumn(rollup: detail.task.rollup) : nil
       return projection?.column(of: detail.task.id) == detailColumn
+    case .session(let detail):
+      return projection?.session(detail.session.key)?.view.taskId == detail.session.taskId
     }
   }
 
   private var boardHasOpenDetail: Bool {
     switch openDetail {
     case .task(let taskID): projection?.task(taskID) != nil
+    case .session(let key): projection?.session(key) != nil
     case nil: false
     }
   }

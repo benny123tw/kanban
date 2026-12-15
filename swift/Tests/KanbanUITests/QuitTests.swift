@@ -6,7 +6,7 @@ import Testing
 
 /// `tasks.lock` held as another writer holds it, so a write the model starts waits inside
 /// kanban-core until the test releases it. kanban-core gives up after 3 seconds.
-private struct HeldTasksLock {
+struct HeldTasksLock {
   let url: URL
 
   init(in directory: URL) throws {

@@ -38,13 +38,13 @@ private final class Recording {
     let groups = ShortcutSettingsView.groups
     #expect(
       groups.map(\.title) == [
-        "Global", "Commands", "Board and lists", "Board", "Every page", "Task detail", "Command palette",
+        "Global", "Commands", "Board and lists", "Board", "Every page", "Task or session", "Command palette",
       ])
     #expect(
       groups.map(\.note) == [
         "From any app", "While Kanban is active", "Single keys on the board and the list pages",
-        "Single keys while the board has focus", "On the board, the lists, and in a task", "While a task is open",
-        "While the palette is open",
+        "Single keys while the board has focus", "On the board, the lists, and in a task or session",
+        "While a task or session is open", "While the palette is open",
       ])
     #expect(
       groups.map(\.actions) == [
@@ -207,7 +207,7 @@ private final class Recording {
       }
     }
     #expect(try line(keyEvent(kVK_ANSI_G, "g", []), for: .boardOpen) == "g is used by First card.")
-    #expect(try line(keyEvent(kVK_ANSI_J, "j", []), for: .detailPrevious) == "j is used by Next task.")
+    #expect(try line(keyEvent(kVK_ANSI_J, "j", []), for: .detailPrevious) == "j is used by Next task or session.")
   }
 
   @Test func paletteRowsTakeControlWithOptionalShiftAndLeaveTheFixedKeys() throws {
@@ -252,7 +252,7 @@ private final class Recording {
     #expect(keymap.bind(KeyChord("!", .command), to: .newTask) == nil)
 
     let recording = Recording(keymap)
-    let noCommand = "Board, list, and task detail shortcuts can’t use the Command key."
+    let noCommand = "Board, list, task, and session shortcuts can’t use the Command key."
     let shiftCommandOne = try keyEvent(kVK_ANSI_1, "!", [.shift, .command])
     #expect(recording.press(shiftCommandOne, for: .boardOpen)?.announcement == noCommand)
     #expect(try recording.press(keyEvent(kVK_ANSI_J, "j", .command), for: .detailNext)?.announcement == noCommand)

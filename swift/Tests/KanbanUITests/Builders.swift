@@ -61,13 +61,14 @@ func snapshot(
     dismissed: dismissed)
 }
 
-/// Adapts a read of one task to the model's, for a test that opens only tasks.
+/// Adapts a read of one task to the model's. Sessions are read from the logs.
 func taskReads(
   _ read: @escaping @Sendable (Board, String) throws -> TaskDetail
 ) -> @Sendable (Board, DetailTarget) throws -> LoadedDetail {
   { board, target in
     switch target {
     case .task(let taskID): .task(try read(board, taskID))
+    case .session: try board.detail(of: target)
     }
   }
 }
@@ -78,6 +79,7 @@ func taskReads(
   { board, target, revision in
     switch target {
     case .task(let taskID): .task(try read(board, taskID, revision))
+    case .session: try board.detail(of: target, at: revision)
     }
   }
 }

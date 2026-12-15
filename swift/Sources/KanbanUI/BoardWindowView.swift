@@ -456,6 +456,11 @@ private struct PageView: View, @MainActor Equatable {
         model: model, taskID: taskID, page: model.detailPage(for: taskID, revealing: revealing),
         now: model.nowMs, scroll: scroll, interactive: revealing == nil
       ) { Task { await model.refresh() } }
+    case .session(let key):
+      SessionDetailView(
+        model: model, sessionKey: key, page: model.sessionPage(for: key, revealing: revealing),
+        now: model.nowMs, scroll: scroll, interactive: revealing == nil
+      ) { Task { await model.refresh() } }
     }
   }
 }
@@ -511,13 +516,19 @@ private struct SidebarView: View {
         statusRow(.done, count: projection?.doneCount)
       }
 
-      ScrollView(.vertical) {
-        VStack(alignment: .leading, spacing: 8) {
-          UnassignedSection(model: model)
-          DismissedSection(model: model)
+      ScrollViewReader { proxy in
+        ScrollView(.vertical) {
+          VStack(alignment: .leading, spacing: 8) {
+            UnassignedSection(model: model)
+            DismissedSection(model: model)
+          }
+        }
+        .scrollIndicators(.automatic)
+        // J, K, and Dismiss on a session's page can open one whose row is out of view.
+        .onChange(of: model.openDetail) {
+          if case .session(let key) = model.openDetail { proxy.scrollTo(key) }
         }
       }
-      .scrollIndicators(.automatic)
       .frame(maxHeight: .infinity, alignment: .top)
 
       if let notice = model.unassignedNotice {
@@ -670,7 +681,9 @@ private struct UnassignedSection: View {
         DismissAllEndedButton(model: model)
           .padding(.leading, 17)
         ForEach(items) { item in
-          UnassignedRow(item: item, model: model)
+          UnassignedRow(item: item, model: model, selected: model.openDetail == .session(item.id)) {
+            Task { await model.open(.session(item.id)) }
+          }
         }
         Text("Unassigned sessions never notify.")
           .font(.system(size: 11))
@@ -694,7 +707,9 @@ private struct DismissedSection: View {
         }
         if model.dismissedExpanded {
           ForEach(items) { item in
-            DismissedRow(item: item, model: model)
+            DismissedRow(item: item, model: model, selected: model.openDetail == .session(item.id)) {
+              Task { await model.open(.session(item.id)) }
+            }
           }
         }
       }
@@ -702,43 +717,10 @@ private struct DismissedSection: View {
   }
 }
 
-private struct DismissedRow: View {
-  let item: UnassignedItem
-  let model: BoardModel
-  @State private var hovering = false
-
-  var body: some View {
-    VStack(alignment: .leading, spacing: 4) {
-      Text(item.title)
-        .font(.system(size: 12.5))
-        .foregroundStyle(Theme.inkSecondary)
-        .lineLimit(1)
-      HStack(spacing: 0) {
-        Text(item.detail(now: model.nowMs))
-          .font(Theme.Font.small)
-          .foregroundStyle(Theme.inkTertiary)
-          .lineLimit(1)
-        Spacer(minLength: 0)
-        Button("Restore") { model.undismiss(sessions: [item.id]) }
-          .buttonStyle(KanbanButtonStyle(kind: .ghost, height: 20))
-          .disabled(model.claimingSessions.contains(item.id))
-          .help("Return this session to Unassigned")
-          .accessibilityLabel("Restore \(item.title)")
-      }
-    }
-    .padding(.vertical, 6)
-    .padding(.leading, 25)
-    .padding(.trailing, 8)
-    .background(RoundedRectangle(cornerRadius: Theme.Metric.rowRadius).fill(hovering ? Theme.rowHover : .clear))
-    .contentShape(Rectangle())
-    .onHover { hovering = $0 }
-  }
-}
-
 private struct Breadcrumb: View {
   /// The page under the detail, which closing the detail returns to.
   let section: BoardSection
-  let taskID: String
+  let detail: DetailTarget
   let close: () -> Void
   @State private var hovering = false
 
@@ -750,19 +732,19 @@ private struct Breadcrumb: View {
         .onHover { hovering = $0 }
         .accessibilityLabel("Back to \(section.title)")
       Text("›").foregroundStyle(Theme.done)
-      Text(taskID).foregroundStyle(Theme.inkTertiary)
+      Text(detail.name).foregroundStyle(Theme.inkTertiary)
     }
     .font(.system(size: 13))
   }
 }
 
 struct PageKeyHints: View {
-  let detail: Bool
+  let page: Page
   @Environment(Keymap.self) private var keymap
 
   var body: some View {
     HStack(spacing: 14) {
-      ForEach(Self.rows(detail: detail, keymap: keymap), id: \.title) { row in
+      ForEach(Self.rows(on: page, keymap: keymap), id: \.title) { row in
         HStack(spacing: 6) {
           ForEach(row.keys, id: \.self) { Keycap(text: $0) }
           Text(row.title)
@@ -774,16 +756,26 @@ struct PageKeyHints: View {
     .accessibilityHidden(true)
   }
 
-  static func rows(detail: Bool, keymap: Keymap) -> [KeyboardShortcutsView.Row] {
-    func group(_ title: String, _ actions: [KeyAction]) -> [KeyboardShortcutsView.Row] {
-      KeyboardShortcutsView.rows(title, actions, keymap: keymap) {
-        keymap.display($0).map { detail ? $0.uppercased() : $0 }
+  static func rows(on page: Page, keymap: Keymap) -> [KeyboardShortcutsView.Row] {
+    let detail: String? =
+      switch page {
+      case .task: "task"
+      case .session: "session"
+      case .board, .needsYou, .working, .waiting, .done: nil
       }
-      .map { (title: $0.title.lowercased(), keys: $0.keys) }
+    func group(
+      _ name: String, _ actions: [KeyAction], title: (KeyAction) -> String = { $0.title.lowercased() }
+    ) -> [KeyboardShortcutsView.Row] {
+      KeyboardShortcutsView.rows(name, actions, keymap: keymap, title: title) {
+        keymap.display($0).map { detail == nil ? $0 : $0.uppercased() }
+      }
     }
     var rows: [KeyboardShortcutsView.Row]
-    if detail {
-      rows = [("close", ["esc"])] + group("next task", [.detailNext, .detailPrevious])
+    if let detail {
+      rows = [("close", ["esc"])]
+        + group("next \(detail)", [.detailNext, .detailPrevious]) {
+          "\($0 == .detailNext ? "next" : "previous") \(detail)"
+        }
     } else {
       let open = keymap.isDefault(.boardOpen) ? nil : keymap.display(.boardOpen)
       rows = group("move", [.boardCursorDown, .boardCursorUp]) + [("open", ["↩"] + (open.map { [$0] } ?? []))]
@@ -834,7 +826,8 @@ private struct HistoryButtons: View {
     case .working: BoardSection.working.title
     case .waiting: BoardSection.waiting.title
     case .done: BoardSection.done.title
-    case .task(let taskID): taskID
+    case .task(let taskID): DetailTarget.task(taskID).name
+    case .session(let key): DetailTarget.session(key).name
     }
   }
 }
@@ -848,16 +841,15 @@ private struct ToolbarView: View {
   var body: some View {
     HStack(spacing: 10) {
       HistoryButtons(model: model)
-      let taskID = model.openTaskID
-      if let taskID {
-        Breadcrumb(section: model.section, taskID: taskID) { model.closeDetail() }
+      if let detail = model.openDetail {
+        Breadcrumb(section: model.section, detail: detail) { model.closeDetail() }
       } else {
         Text(model.section.title).font(Theme.Font.heading)
         Text(subtitle).font(Theme.Font.meta).foregroundStyle(Theme.inkTertiary)
       }
       Spacer()
       if showsKeyHints {
-        PageKeyHints(detail: taskID != nil)
+        PageKeyHints(page: model.page)
           .padding(.trailing, 6)
       }
       if model.page == .done {

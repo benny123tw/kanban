@@ -128,11 +128,11 @@ public struct PopoverView: View {
             .padding(.vertical, 8)
         }
         ForEach(projection.attention.prefix(BoardProjection.popoverAttentionLimit)) { item in
-          PopoverAttentionRow(item: item, now: model.nowMs) { openBoard(selecting: item.id) }
+          PopoverAttentionRow(item: item, now: model.nowMs) { openBoard(showing: .task(item.id)) }
         }
         let more = projection.attention.count - BoardProjection.popoverAttentionLimit
         if more > 0 {
-          Button("\(more) more on the board") { openBoard(selecting: nil) }
+          Button("\(more) more on the board") { openBoard() }
             .buttonStyle(.plain)
             .font(Theme.Font.meta)
             .foregroundStyle(Theme.inkSecondary)
@@ -145,7 +145,7 @@ public struct PopoverView: View {
         Hairline()
         section("Half-done") {
           ForEach(projection.halfDone) { item in
-            PopoverHalfDoneRow(item: item, now: model.nowMs) { openBoard(selecting: item.id) }
+            PopoverHalfDoneRow(item: item, now: model.nowMs) { openBoard(showing: .task(item.id)) }
           }
         }
       }
@@ -155,7 +155,7 @@ public struct PopoverView: View {
         Hairline()
         section("Working") {
           ForEach(working) { card in
-            PopoverWorkingRow(card: card, now: model.nowMs) { openBoard(selecting: card.id) }
+            PopoverWorkingRow(card: card, now: model.nowMs) { openBoard(showing: .task(card.id)) }
           }
         }
       }
@@ -184,7 +184,7 @@ public struct PopoverView: View {
               .padding(.leading, 17)
               .padding(.bottom, 2)
             ForEach(projection.unassigned) { item in
-              UnassignedRow(item: item, model: model, compact: true)
+              UnassignedRow(item: item, model: model, compact: true) { openBoard(showing: .session(item.id)) }
             }
           }
         }
@@ -210,7 +210,7 @@ public struct PopoverView: View {
   private var footer: some View {
     HStack(spacing: 6) {
       Button {
-        openBoard(selecting: nil)
+        openBoard()
       } label: {
         ShortcutLabel(title: "Open Board", keys: keymap.display(.openBoard), onPrimary: true)
       }
@@ -218,7 +218,7 @@ public struct PopoverView: View {
       .keyboardShortcut(keymap.keyboardShortcut(for: .openBoard))
 
       Button {
-        openBoard(selecting: nil)
+        openBoard()
         model.newTaskRequested = true
       } label: {
         ShortcutLabel(title: "New Task", keys: keymap.display(.newTask))
@@ -242,8 +242,8 @@ public struct PopoverView: View {
     .padding(.vertical, 10)
   }
 
-  private func openBoard(selecting taskID: String?) {
-    if let taskID { Task { await model.open(taskID) } }
+  private func openBoard(showing detail: DetailTarget? = nil) {
+    if let detail { Task { await model.open(detail) } }
     presentBoard()
   }
 }
@@ -326,7 +326,7 @@ private struct PopoverAttentionRow: View {
       }
       .accessibilityLabel("\(item.id), \(item.title), \(item.status.name), \(item.text)")
       if let command = item.resumeCommand {
-        CopyResumeButton(command: command, taskID: item.id, height: 26)
+        CopyResumeButton(command: command, subject: item.id, height: 26)
           .padding(.trailing, 8)
       }
     }
