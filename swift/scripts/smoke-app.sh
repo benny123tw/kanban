@@ -66,6 +66,12 @@ expect_value "$info" CFBundleName "$bundle_name"
 expect_value "$info" LSMinimumSystemVersion 26.0
 expect_value "$info" LSUIElement true
 expect_value "$info" CFBundleIconFile AppIcon
+for name in Intro.m4a ThirdPartyNotices.txt; do
+    if ! cmp -s "Resources/$name" "$app/Contents/Resources/$name"; then
+        printf 'The bundle has no current %s.\n' "$name" >&2
+        exit 1
+    fi
+done
 
 temp=$(mktemp -d "${TMPDIR:-/tmp}/kanban-smoke.XXXXXXXX")
 trap 'rm -rf "$temp"' EXIT

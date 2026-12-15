@@ -35,6 +35,7 @@ for size in 16 32 128 256 512; do
     sips -z $((size * 2)) $((size * 2)) "$icon_source" --out "$iconset/icon_${size}x${size}@2x.png" > /dev/null
 done
 iconutil -c icns "$iconset" -o "$bundle/Contents/Resources/AppIcon.icns"
+install -m 644 Resources/Intro.m4a Resources/ThirdPartyNotices.txt "$bundle/Contents/Resources/"
 if [[ "$flavor" == dev ]]; then
     # The app recognizes this identifier and keeps to its own data, tools, and hooks (DevSandbox.swift).
     plutil -replace CFBundleIdentifier -string io.github.benny123tw.kanban.dev "$bundle/Contents/Info.plist"
