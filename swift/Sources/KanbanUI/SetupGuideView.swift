@@ -22,8 +22,11 @@ public struct SetupGuideView: View {
         }
         .scrollBounceBehavior(.basedOnSize)
       }
-      Hairline()
-      footer
+      VStack(spacing: 0) {
+        Hairline()
+        footer
+      }
+      .guideEntrance(\.chrome)
     }
     .background(Theme.window)
     .ignoresSafeArea(.container, edges: .top)
@@ -35,12 +38,14 @@ public struct SetupGuideView: View {
   private var header: some View {
     ZStack {
       SetupProgress(step: model.step)
+        .guideEntrance(\.chrome)
       HStack {
         Spacer()
         if model.showsSetUpLater {
           Button("Set Up Later") { model.setUpLater() }
             .buttonStyle(KanbanButtonStyle(kind: .ghost))
             .disabled(model.isBusy)
+            .guideEntrance(\.setUpLater)
         }
       }
     }

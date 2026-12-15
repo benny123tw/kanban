@@ -159,16 +159,34 @@ struct BoardMark: View {
     case outlined(Color)
   }
 
-  private static let barHeights: [CGFloat] = [9, 6, 3.5]
+  /// The bars of a mark drawn in some bounds.
+  struct Bars: Equatable {
+    fileprivate static let heights: [CGFloat] = [9, 6, 3.5]
+    fileprivate static let width: CGFloat = 2.6
+    fileprivate static let gap: CGFloat = 1.1
+
+    var rects: [CGRect]
+    var cornerRadius: CGFloat
+
+    init(in bounds: CGRect) {
+      let unit = bounds.width / (3 * Self.width + 2 * Self.gap)
+      rects = Self.heights.indices.map { index in
+        CGRect(
+          x: bounds.minX + CGFloat(index) * (Self.width + Self.gap) * unit, y: bounds.minY,
+          width: Self.width * unit, height: Self.heights[index] * unit)
+      }
+      cornerRadius = unit
+    }
+  }
 
   let size: CGFloat
   let style: Style
 
   var body: some View {
     let unit = size / 12
-    HStack(alignment: .top, spacing: 1.1 * unit) {
-      ForEach(Self.barHeights, id: \.self) { height in
-        bar(unit: unit).frame(width: 2.6 * unit, height: height * unit)
+    HStack(alignment: .top, spacing: Bars.gap * unit) {
+      ForEach(Bars.heights, id: \.self) { height in
+        bar(unit: unit).frame(width: Bars.width * unit, height: height * unit)
       }
     }
     .frame(height: 9 * unit, alignment: .top)
@@ -196,9 +214,22 @@ struct BoardMarkTile: View {
     RoundedRectangle(cornerRadius: radius)
       .fill(fill)
       .overlay(RoundedRectangle(cornerRadius: radius).strokeBorder(Theme.tileBorder))
-      .overlay { BoardMark(size: markSize, style: style) }
+      .overlay {
+        BoardMark(size: markSize, style: style)
+          .guideEntrance(\.mark)
+          .anchorPreference(key: BoardMarkBounds.self, value: .bounds) { $0 }
+      }
       .frame(width: size, height: size)
       .accessibilityHidden(true)
+  }
+}
+
+/// Where the mark in a `BoardMarkTile` is, so the intro's bars can land on the guide's.
+struct BoardMarkBounds: PreferenceKey {
+  static let defaultValue: Anchor<CGRect>? = nil
+
+  static func reduce(value: inout Anchor<CGRect>?, nextValue: () -> Anchor<CGRect>?) {
+    value = value ?? nextValue()
   }
 }
 
@@ -228,6 +259,26 @@ extension EnvironmentValues {
   @Entry var showsShortcutBadges = false
   /// Seconds the palette and Keyboard Shortcuts take to fade. Tests lengthen it to keep a closing overlay on screen.
   @Entry var overlayFade = Theme.Motion.hoverDuration
+  /// False where a whole screen is disabled while it comes in, so its buttons do not change when it is enabled.
+  @Entry var dimsDisabledButtons = true
+  @Entry var guideEntrance = GuideEntrance()
+}
+
+extension View {
+  func entrance(_ entrance: Entrance) -> some View {
+    opacity(entrance.opacity).offset(y: entrance.offset)
+  }
+
+  func guideEntrance(_ piece: KeyPath<GuideEntrance, Entrance>) -> some View {
+    modifier(GuideEntrancePiece(piece: piece))
+  }
+}
+
+private struct GuideEntrancePiece: ViewModifier {
+  let piece: KeyPath<GuideEntrance, Entrance>
+  @Environment(\.guideEntrance) private var guide
+
+  func body(content: Content) -> some View { content.entrance(guide[keyPath: piece]) }
 }
 
 struct ShortcutBadge: View {
@@ -266,6 +317,7 @@ private struct KanbanButtonBody: View {
   let height: CGFloat
   let configuration: ButtonStyleConfiguration
   @Environment(\.isEnabled) private var isEnabled
+  @Environment(\.dimsDisabledButtons) private var dimsDisabledButtons
   @State private var hovering = false
 
   var body: some View {
@@ -281,7 +333,7 @@ private struct KanbanButtonBody: View {
       .overlay(border.clipShape(shape))
       .contentShape(shape)
       .offset(y: configuration.isPressed ? 1 : 0)
-      .opacity(isEnabled ? 1 : 0.5)
+      .opacity(isEnabled || !dimsDisabledButtons ? 1 : 0.5)
       .onHover { hovering = $0 }
       .animation(Theme.Motion.hover, value: hovering)
   }
@@ -852,33 +904,43 @@ struct UnassignedNotice: View {
 /// would keep running after the window closes.
 struct WindowVisibilityReader: NSViewRepresentable {
   let onChange: @MainActor (Bool) -> Void
+  var onClose: @MainActor () -> Void = {}
 
   func makeNSView(context: Context) -> ReportingView {
     let view = ReportingView()
-    view.onChange = onChange
+    updateNSView(view, context: context)
     return view
   }
 
   func updateNSView(_ view: ReportingView, context: Context) {
     view.onChange = onChange
+    view.onClose = onClose
   }
 
   final class ReportingView: NSView {
     var onChange: (@MainActor (Bool) -> Void)?
-    private var visibilityObserver: NSObjectProtocol?
+    var onClose: (@MainActor () -> Void)?
+    private var observers: [NSObjectProtocol] = []
 
     override func hitTest(_ point: NSPoint) -> NSView? { nil }
 
     override func viewDidMoveToWindow() {
       super.viewDidMoveToWindow()
-      if let visibilityObserver { NotificationCenter.default.removeObserver(visibilityObserver) }
-      visibilityObserver = window.map { window in
-        NotificationCenter.default.addObserver(
-          forName: NSWindow.didChangeOcclusionStateNotification, object: window, queue: .main
-        ) { [weak self] _ in
-          MainActor.assumeIsolated { self?.report() }
-        }
-      }
+      observers.forEach(NotificationCenter.default.removeObserver)
+      observers = window.map { window in
+        [
+          NotificationCenter.default.addObserver(
+            forName: NSWindow.didChangeOcclusionStateNotification, object: window, queue: .main
+          ) { [weak self] _ in
+            MainActor.assumeIsolated { self?.report() }
+          },
+          NotificationCenter.default.addObserver(
+            forName: NSWindow.willCloseNotification, object: window, queue: .main
+          ) { [weak self] _ in
+            MainActor.assumeIsolated { self?.onClose?() }
+          },
+        ]
+      } ?? []
       // SwiftUI moves the view into its window during an update, when state must not change.
       DispatchQueue.main.async { [weak self] in self?.report() }
     }

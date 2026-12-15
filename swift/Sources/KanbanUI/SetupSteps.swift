@@ -8,11 +8,13 @@ struct SetupWelcomeStep: View {
     VStack(alignment: .leading, spacing: 24) {
       BoardMarkTile(
         size: 48, radius: 12, fill: Theme.markTile, markSize: 22, style: .filled(Theme.inkBody))
+        .guideEntrance(\.tile)
       SetupHeading(
         title: "Set up Kanban",
         lead: Text(
           "Kanban follows your Claude Code and Codex sessions through small hooks, and shows which tasks need you. Setup takes about a minute."
         ))
+        .guideEntrance(\.heading)
       SetupCard {
         row(1, Text("Install the \(setupCode("kan", size: 12.5, color: Theme.ink)) command and the hook"))
         Hairline()
@@ -20,9 +22,11 @@ struct SetupWelcomeStep: View {
         Hairline()
         row(3, Text("Turn on notifications"))
       }
+      .guideEntrance(\.card)
       Text("Nothing outside Kanban changes until you confirm it on the step that changes it.")
         .font(Theme.Font.body)
         .foregroundStyle(Theme.inkTertiary)
+        .guideEntrance(\.note)
     }
   }
 

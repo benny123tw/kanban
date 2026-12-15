@@ -102,4 +102,103 @@ struct SetupGateTests {
       #expect(!gate.isShowing)
     }
   }
+
+  private func gate(_ defaults: UserDefaults, player: FakeIntroPlayer? = nil) -> SetupGate {
+    SetupGate(defaults: defaults, makeIntroPlayer: { player }) {
+      SetupModel(service: FakeSetupService(), finish: $0)
+    }
+  }
+
+  /// Runs the intro on the clock until Get Started is there to press.
+  private func reachWelcome(_ intro: IntroModel) {
+    intro.tick(at: Date(timeIntervalSinceReferenceDate: 0))
+    intro.tick(at: Date(timeIntervalSinceReferenceDate: 9.2))
+  }
+
+  /// Launch arguments reach the defaults as strings, so "NO" must replay the intro.
+  @Test(arguments: [
+    (nil, nil, true), (nil, "NO", true), ("none", "NO", true), ("none", nil, true), (nil, "YES", false),
+    ("none", "YES", false), ("deferred", nil, false), ("completed", nil, false), ("completed", "NO", false),
+  ] as [(String?, String?, Bool)])
+  func onlyAFirstLaunchPlaysTheIntro(setupState: String?, introPlayed: String?, plays: Bool) async throws {
+    try await withDefaults { defaults in
+      defaults.set(setupState, forKey: "setupState")
+      defaults.set(introPlayed, forKey: "introPlayed")
+      let gate = gate(defaults)
+      gate.launch()
+      #expect((gate.intro != nil) == plays)
+    }
+  }
+
+  @Test func quittingBeforeTheWelcomeScreenPlaysTheIntroAgain() async throws {
+    try await withDefaults { defaults in
+      let first = gate(defaults)
+      first.launch()
+      let intro = try #require(first.intro)
+      intro.tick(at: Date(timeIntervalSinceReferenceDate: 0))
+      intro.tick(at: Date(timeIntervalSinceReferenceDate: 9))
+
+      let second = gate(defaults)
+      second.launch()
+      reachWelcome(try #require(second.intro))
+
+      let third = gate(defaults)
+      third.launch()
+      #expect(third.intro == nil)
+      #expect(third.isShowing, "setup is still unfinished")
+    }
+  }
+
+  @Test func skippingCountsAsHavingSeenTheIntro() async throws {
+    try await withDefaults { defaults in
+      let first = gate(defaults)
+      first.launch()
+      first.intro?.skip()
+      let second = gate(defaults)
+      second.launch()
+      #expect(second.intro == nil)
+      #expect(second.isShowing)
+    }
+  }
+
+  @Test func openingSetupEndsTheIntroAndNeverStartsOne() async throws {
+    try await withDefaults { defaults in
+      let player = FakeIntroPlayer()
+      let first = gate(defaults, player: player)
+      first.launch()
+      first.intro?.tick(at: Date(timeIntervalSinceReferenceDate: 0))
+      first.open()
+      #expect(first.intro == nil)
+      #expect(first.guide?.step == .welcome)
+      #expect(player.stops == [0.6])
+
+      let second = gate(defaults)
+      second.launch()
+      #expect(second.intro == nil)
+    }
+    try await withDefaults { defaults in
+      let gate = gate(defaults)
+      gate.open()
+      #expect(gate.isShowing)
+      #expect(gate.intro == nil)
+    }
+  }
+
+  @Test func settingUpLaterFromTheWelcomeScreenFadesTheMusicAndDefers() async throws {
+    try await withDefaults { defaults in
+      let player = FakeIntroPlayer()
+      let gate = gate(defaults, player: player)
+      gate.launch()
+      let intro = try #require(gate.intro)
+      intro.tick(at: Date(timeIntervalSinceReferenceDate: 0))
+      player.position = 9.2
+      intro.tick(at: Date(timeIntervalSinceReferenceDate: 9.2))
+      #expect(intro.phase == .waiting)
+
+      gate.guide?.setUpLater()
+      #expect(!gate.isShowing)
+      #expect(player.stops == [0.6])
+      #expect(defaults.string(forKey: "setupState") == "deferred")
+    }
+  }
 }

@@ -74,7 +74,7 @@ public final class SetupModel {
 
   public var primaryTitle: String {
     switch step {
-    case .welcome: return "Get Started"
+    case .welcome: return "Continue"
     case .tools: return toolsInstalled ? "Continue" : toolsNeedReplace ? "Replace Tools" : "Install"
     case .agents: return "Continue"
     case .review:

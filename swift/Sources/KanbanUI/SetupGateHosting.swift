@@ -12,7 +12,9 @@ public struct SetupRoot: View {
 
   public var body: some View {
     if let guide = setup.guide {
-      SetupGuideView(model: guide).id(ObjectIdentifier(guide))
+      SetupGuideView(model: guide)
+        .intro(setup.intro, over: guide)
+        .id(ObjectIdentifier(guide))
     } else {
       BoardWindowView(model: model)
     }

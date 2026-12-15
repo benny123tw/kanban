@@ -41,7 +41,7 @@ private struct KanbanApp: App {
     let notifications = sandbox == nil ? SystemNotifications() : .disabled()
     let model = Self.makeModel(notificationSink: notifications, sandbox: sandbox)
     let service = LiveSetupService(notifications: notifications, sandbox: sandbox)
-    let gate = SetupGate(defaults: .standard) { finish in
+    let gate = SetupGate(defaults: .standard, makeIntroPlayer: { IntroMusic() }) { finish in
       SetupModel(service: service, finish: finish)
     }
     _model = State(initialValue: model)
