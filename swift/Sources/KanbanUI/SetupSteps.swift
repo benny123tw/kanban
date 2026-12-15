@@ -69,9 +69,9 @@ struct SetupToolsStep: View {
         }
         .padding(.horizontal, 16)
         .frame(height: 40)
-        ForEach(model.tools) { tool in
+        ForEach(Array(model.tools.enumerated()), id: \.element.id) { index, tool in
           Hairline()
-          toolRow(tool)
+          toolRow(tool, delay: Double(index) * 0.08)
         }
       }
       if model.toolsNeedReplace {
@@ -87,7 +87,7 @@ struct SetupToolsStep: View {
     }
   }
 
-  private func toolRow(_ tool: ToolStatus) -> some View {
+  private func toolRow(_ tool: ToolStatus, delay: TimeInterval) -> some View {
     HStack(spacing: 14) {
       Text(tool.name)
         .font(.system(size: 13, design: .monospaced))
@@ -96,33 +96,53 @@ struct SetupToolsStep: View {
         .font(Theme.Font.setupBody)
         .foregroundStyle(Theme.inkSecondary)
       Spacer(minLength: 8)
-      switch tool.state {
-      case .installed:
-        HStack(spacing: 6) {
-          SetupCheckmark(size: 12)
-          Text("Installed")
+      HStack(spacing: 8) {
+        if isBeingInstalled(tool) {
+          Text(model.toolsNeedReplace ? "Replacing…" : "Installing…")
+            .font(Theme.Font.body)
+            .foregroundStyle(Theme.inkTertiary)
+        } else {
+          switch tool.state {
+          case .installed:
+            Text("Installed")
+              .font(Theme.Font.body)
+              .foregroundStyle(Theme.inkBody)
+          case .notInstalled:
+            Text("Not installed")
+              .font(Theme.Font.body)
+              .foregroundStyle(Theme.inkTertiary)
+          case .differs:
+            Text("Differs from the app")
+              .font(Theme.Font.body)
+              .foregroundStyle(Theme.needsYou)
+          case .failed(let message), .blocked(let message):
+            Text(message)
+              .font(Theme.Font.body)
+              .foregroundStyle(Theme.blockedText)
+              .lineLimit(2)
+              .multilineTextAlignment(.trailing)
+              .textSelection(.enabled)
+          }
         }
-        .font(Theme.Font.body)
-        .foregroundStyle(Theme.inkBody)
-      case .notInstalled:
-        Text(model.installingTools ? "Installing…" : "Not installed")
-          .font(Theme.Font.body)
-          .foregroundStyle(Theme.inkTertiary)
-      case .differs:
-        Text(model.installingTools ? "Replacing…" : "Differs from the app")
-          .font(Theme.Font.body)
-          .foregroundStyle(Theme.needsYou)
-      case .failed(let message), .blocked(let message):
-        Text(message)
-          .font(Theme.Font.body)
-          .foregroundStyle(Theme.blockedText)
-          .lineLimit(2)
-          .multilineTextAlignment(.trailing)
-          .textSelection(.enabled)
+        SetupMarkView(mark: mark(for: tool), delay: delay)
       }
     }
     .padding(.horizontal, 16)
     .padding(.vertical, 12)
+  }
+
+  private func isBeingInstalled(_ tool: ToolStatus) -> Bool {
+    model.installingTools && tool.state != .installed
+  }
+
+  private func mark(for tool: ToolStatus) -> SetupMark {
+    if isBeingInstalled(tool) { return .working }
+    return switch tool.state {
+    case .installed: .ok
+    case .notInstalled: .idle
+    case .differs: .attention
+    case .failed, .blocked: .failed
+    }
   }
 
   @ViewBuilder private var pathSection: some View {
@@ -148,10 +168,11 @@ struct SetupToolsStep: View {
           .background(Theme.sidebar, in: RoundedRectangle(cornerRadius: Theme.Metric.buttonRadius))
           .overlay(
             RoundedRectangle(cornerRadius: Theme.Metric.buttonRadius).strokeBorder(Theme.cardBorder))
-        SetupCopyButton(text: shell.pathLine, label: "Copy the PATH line")
+        CopyButton(
+          text: shell.pathLine, label: "Copy the PATH line", height: Theme.Metric.setupFieldHeight)
       }
       HStack(spacing: 8) {
-        pathDot.view
+        SetupMarkView(mark: pathMark)
         Text(pathStatus)
       }
       .font(Theme.Font.body)
@@ -160,11 +181,12 @@ struct SetupToolsStep: View {
     }
   }
 
-  private var pathDot: SetupDot {
+  private var pathMark: SetupMark {
     switch model.pathCheck {
     case .found: .ok
     case .missing: .attention
-    case .notChecked, .checking, .failed: .idle
+    case .checking: .working
+    case .notChecked, .failed: .idle
     }
   }
 
@@ -248,16 +270,11 @@ private struct SetupAgentPick: View {
   }
 
   @ViewBuilder private var checkbox: some View {
-    let shape = RoundedRectangle(cornerRadius: 4)
+    let checked = selected || agent.availability == .connected
     ZStack {
-      if selected || agent.availability == .connected {
-        shape.fill(Theme.ink)
-        Image(systemName: "checkmark")
-          .font(.system(size: 8.5, weight: .bold))
-          .foregroundStyle(Theme.primaryInk)
-      } else {
-        shape.strokeBorder(Theme.done, lineWidth: 1.5)
-      }
+      RoundedRectangle(cornerRadius: 4).strokeBorder(Theme.done, lineWidth: 1.5).opacity(checked ? 0 : 1)
+      DrawnCheck(
+        drawn: checked, size: 16, timing: .icon, cornerRadius: 4, fill: Theme.ink, check: Theme.primaryInk)
     }
     .frame(width: 16, height: 16)
     .accessibilityHidden(true)
@@ -372,9 +389,9 @@ private struct SetupChangeCard: View {
           .lineLimit(1)
           .truncationMode(.middle)
         Spacer(minLength: 8)
-        HStack(spacing: 7) {
-          state.dot.view
+        HStack(spacing: 8) {
           Text(state.label)
+          SetupMarkView(mark: state.mark)
         }
         .font(Theme.Font.body)
         .foregroundStyle(Theme.inkBody)
@@ -387,7 +404,7 @@ private struct SetupChangeCard: View {
         details
       }
       if installed, row.error == nil, row.agent == .codex {
-        SetupCallout(dot: .attention) {
+        SetupCallout(failed: false) {
           Text(
             "Codex runs hooks only after you trust them. In Codex, run \(setupCode("/hooks", size: 12, color: Theme.ink)), review the Kanban entries, and trust them."
           )
@@ -398,7 +415,7 @@ private struct SetupChangeCard: View {
         }
       }
       if let error = row.error {
-        SetupCallout(dot: .failed) {
+        SetupCallout(failed: true) {
           Text("Kanban left this file unchanged. Fix it, then try again.")
             .font(Theme.Font.setupBody)
             .foregroundStyle(Theme.inkBody)
@@ -416,9 +433,13 @@ private struct SetupChangeCard: View {
           }
           .buttonStyle(KanbanButtonStyle(kind: .secondary))
         }
+        .opacity(installing ? 0.5 : 1)
+        .animation(installing ? Theme.Motion.stale : nil, value: installing)
       }
     }
   }
+
+  private var installing: Bool { model.installingAgents.contains(row.agent) }
 
   private var details: some View {
     Grid(alignment: .topLeading, horizontalSpacing: 16, verticalSpacing: 8) {
@@ -450,7 +471,8 @@ private struct SetupChangeCard: View {
     Text(text).foregroundStyle(Theme.inkTertiary).frame(width: 56, alignment: .leading)
   }
 
-  private var state: (label: String, dot: SetupDot) {
+  private var state: (label: String, mark: SetupMark) {
+    if installing { return ("Installing…", .working) }
     if row.error != nil { return ("Not changed", .failed) }
     guard installed else { return ("Ready", .idle) }
     return row.agent == .codex && row.changed ? ("Needs trust", .attention) : ("Connected", .ok)
@@ -504,15 +526,7 @@ struct SetupNotifyStep: View {
           "Kanban posts a notification when a task is blocked or a session is waiting for your input. Anything already waiting when Kanban starts shows in the menu bar instead."
         ))
       SetupNotificationPreview().frame(maxWidth: .infinity)
-      switch model.notifications {
-      case .on:
-        HStack(spacing: 8) {
-          SetupCheckmark()
-          Text("Notifications are on.")
-        }
-        .font(Theme.Font.setupBody)
-        .foregroundStyle(Theme.inkBody)
-      case .off:
+      if model.notifications == .off {
         SetupCard {
           HStack(spacing: 12) {
             Text("Notifications are off. The menu bar still shows everything that needs you.")
@@ -526,8 +540,17 @@ struct SetupNotifyStep: View {
           .padding(.horizontal, 14)
           .padding(.vertical, 12)
         }
-      case .notDetermined:
-        EmptyView()
+      } else {
+        // Hidden rather than absent before the answer, so the check is there to be drawn when the answer is yes.
+        let on = model.notifications == .on
+        HStack(spacing: 8) {
+          SetupMarkView(mark: on ? .ok : .idle, animates: model.notificationsAsked)
+          Text("Notifications are on.")
+        }
+        .font(Theme.Font.setupBody)
+        .foregroundStyle(Theme.inkBody)
+        .opacity(on ? 1 : 0)
+        .accessibilityHidden(!on)
       }
     }
   }
@@ -563,9 +586,12 @@ private struct SetupNotificationPreview: View {
 
 struct SetupDoneStep: View {
   let model: SetupModel
+  @State private var arrived = false
 
   var body: some View {
     VStack(alignment: .leading, spacing: 24) {
+      DrawnCheck(drawn: arrived, size: 48, timing: .large, halo: true)
+        .onAppear { arrived = true }
       SetupHeading(
         title: "You’re set",
         lead: Text(
@@ -575,7 +601,7 @@ struct SetupDoneStep: View {
         ForEach(Array(model.summary.enumerated()), id: \.element.id) { index, row in
           if index > 0 { Hairline() }
           HStack(spacing: 12) {
-            mark(row.mark).frame(width: 14)
+            SetupMarkView(mark: mark(row.mark))
             Text(row.label).font(Theme.Font.setupRow)
             Spacer(minLength: 8)
             Text(row.note).font(Theme.Font.body).foregroundStyle(Theme.inkTertiary)
@@ -592,11 +618,11 @@ struct SetupDoneStep: View {
     }
   }
 
-  @ViewBuilder private func mark(_ mark: SummaryRow.Mark) -> some View {
+  private func mark(_ mark: SummaryRow.Mark) -> SetupMark {
     switch mark {
-    case .ok: SetupCheckmark()
-    case .todo: Circle().fill(Theme.needsYou).frame(width: 8, height: 8)
-    case .skipped: Capsule().fill(Theme.done).frame(width: 8, height: 1.5)
+    case .ok: .ok
+    case .todo: .attention
+    case .skipped: .skipped
     }
   }
 }

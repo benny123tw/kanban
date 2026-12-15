@@ -52,6 +52,8 @@ public enum Theme {
   public static let working = Color(light: 0x2169BD, dark: 0x4EA7FC)
   public static let waiting = Color(light: 0x676972, dark: 0x808189)
   public static let done = Color(light: 0x767781, dark: 0x63646A)
+  /// Something the user asked for worked: setup checks and Copied. It is not a task status.
+  public static let success = Color(light: 0x1D944F, dark: 0x2FA866)
 
   /// Setup guide: an agent card that is picked or hovered, and its picked outline.
   public static let pickSelected = Color(light: 0xEBEBF0, dark: 0x17181C)
@@ -126,6 +128,9 @@ public enum Theme {
     public static let windowDefault = CGSize(width: 1280, height: 800)
     public static let windowMinimum = CGSize(width: 960, height: 600)
     public static let setupColumnWidth: CGFloat = 560
+    /// Steps start where a step this tall would be centered, so titles keep their place from step to step.
+    static let setupStepHeight: CGFloat = 520
+    static let setupStepMinTopInset: CGFloat = 24
     public static let setupButtonHeight: CGFloat = 32
     public static let setupFieldHeight: CGFloat = 36
     public static let setupFooterHeight: CGFloat = 64
@@ -193,6 +198,12 @@ public enum Theme {
     public static let refreshTurn: Duration = .milliseconds(640)
     /// Waits shorter than this show no spinner.
     public static let loaderDelay: Duration = .milliseconds(300)
+    /// Dims what a running attempt is about to replace, once it has taken as long as `loaderDelay`.
+    static let stale = Animation.easeOut(duration: hoverDuration).delay(0.3)
+    /// A check's disc grows a little past its edge and settles.
+    static let checkFill = Animation.timingCurve(0.34, 1.56, 0.64, 1, duration: 0.36)
+    static let checkDraw = Animation.timingCurve(0.65, 0, 0.35, 1, duration: 0.26)
+    static let checkLeave = Animation.easeIn(duration: 0.14)
     public static let copiedFeedback: Duration = .milliseconds(1500)
   }
 

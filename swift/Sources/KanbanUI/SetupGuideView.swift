@@ -16,9 +16,12 @@ public struct SetupGuideView: View {
           step
             .frame(maxWidth: Theme.Metric.setupColumnWidth, alignment: .leading)
             .padding(.horizontal, 24)
-            .padding(.top, 24)
+            .padding(
+              .top,
+              max(Theme.Metric.setupStepMinTopInset, (viewport.size.height - Theme.Metric.setupStepHeight) / 2)
+            )
             .padding(.bottom, 40)
-            .frame(maxWidth: .infinity, minHeight: viewport.size.height)
+            .frame(maxWidth: .infinity)
         }
         .scrollBounceBehavior(.basedOnSize)
       }
@@ -171,75 +174,22 @@ struct SetupCard<Content: View>: View {
   }
 }
 
-enum SetupDot {
-  case idle, ok, attention, failed
-
-  @ViewBuilder var view: some View {
-    switch self {
-    case .idle: Circle().fill(Theme.done).frame(width: 8, height: 8)
-    case .ok: Circle().fill(Theme.ink).frame(width: 8, height: 8)
-    case .attention: Circle().fill(Theme.needsYou).frame(width: 8, height: 8)
-    case .failed: RoundedRectangle(cornerRadius: 2).fill(Theme.blocked).frame(width: 8, height: 8)
-    }
-  }
-}
-
-struct SetupCheckmark: View {
-  var size: CGFloat = 13
-  var color: Color = Theme.ink
-
-  var body: some View {
-    Image(systemName: "checkmark")
-      .font(.system(size: size * 0.8, weight: .semibold))
-      .foregroundStyle(color)
-      .frame(width: size, height: size)
-      .accessibilityHidden(true)
-  }
-}
-
 /// A tinted callout inside a card: orange for something to do, red for a failure.
 struct SetupCallout<Content: View>: View {
-  let dot: SetupDot
+  let failed: Bool
   @ViewBuilder let content: Content
 
   var body: some View {
     HStack(alignment: .top, spacing: 12) {
-      dot.view.padding(.top, 5)
+      SetupDot(failed: failed).padding(.top, 5).accessibilityHidden(true)
       VStack(alignment: .leading, spacing: 8) { content }
         .frame(maxWidth: .infinity, alignment: .leading)
     }
     .padding(.horizontal, 14)
     .padding(.vertical, 12)
     .background(
-      dot == .failed ? Theme.blocked.opacity(0.08) : Theme.needsYou.opacity(0.07),
+      failed ? Theme.blocked.opacity(0.08) : Theme.needsYou.opacity(0.07),
       in: RoundedRectangle(cornerRadius: Theme.Metric.rowRadius))
     .padding([.horizontal, .bottom], 10)
-  }
-}
-
-/// The copy button swaps its label to “Copied” without changing width.
-struct SetupCopyButton: View {
-  let text: String
-  let label: String
-  @State private var copied = false
-  @State private var reset: Task<Void, Never>?
-
-  var body: some View {
-    Button {
-      NSPasteboard.general.replaceContents(with: text)
-      copied = true
-      reset?.cancel()
-      reset = Task {
-        try? await Task.sleep(for: Theme.Motion.copiedFeedback)
-        if !Task.isCancelled { copied = false }
-      }
-    } label: {
-      ZStack {
-        Text("Copy").opacity(copied ? 0 : 1)
-        Text("Copied").opacity(copied ? 1 : 0)
-      }
-    }
-    .buttonStyle(KanbanButtonStyle(kind: .secondary, height: Theme.Metric.setupFieldHeight))
-    .accessibilityLabel(copied ? "Copied" : label)
   }
 }
