@@ -96,7 +96,7 @@ The app resolves colors from the application-wide appearance (§4.8). Light uses
 | `working` | `#4EA7FC` | `#2169BD` | Working glyph |
 | `waiting` | `#808189` | `#676972` | Waiting-for-next glyph |
 | `done` | `#63646A` | `#767781` | Done glyph |
-| `success` | `#2FA866` | `#1F9D55` | Setup checks and Copied, with a white check. Not a task status: Done stays gray |
+| `success` | `#2FA866` | `#1D944F` | Setup checks and Copied, with a white check. Not a task status: Done stays gray |
 
 ### 2.2 Status glyphs
 
@@ -523,7 +523,7 @@ A 48 pt check sits above the title, where Welcome has the app mark.
 **Checks.** A green disc with a white check marks what worked. Text switches at once and only the mark moves, because crossfading words looked like late text.
 - A check draws itself (§2.4) only when its result arrives while the step is on screen: an install, a hook, a PATH check, or permission Benny just gave. Anything already done when the step appears, on reopening the guide or after Back, shows its finished check.
 - `kanban-hook` starts 80 ms after `kan`.
-- Waiting shows a gray ring. Work in progress turns a green arc on that ring once it has taken 300 ms.
+- Waiting shows a gray ring. Work in progress, a retry included, turns a green arc on that ring once it has taken 300 ms.
 - Only the large check on Done has a halo. The rows under it are already settled.
 - Failures keep the red square and things left to do keep the orange dot. Neither gets a check or any motion.
 - The agent checkboxes on Agents use the same green.

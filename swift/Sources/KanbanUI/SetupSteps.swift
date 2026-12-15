@@ -97,39 +97,50 @@ struct SetupToolsStep: View {
         .foregroundStyle(Theme.inkSecondary)
       Spacer(minLength: 8)
       HStack(spacing: 8) {
-        switch tool.state {
-        case .installed:
-          Text("Installed")
-            .font(Theme.Font.body)
-            .foregroundStyle(Theme.inkBody)
-        case .notInstalled:
-          Text(model.installingTools ? "Installing…" : "Not installed")
+        if isBeingInstalled(tool) {
+          Text(model.toolsNeedReplace ? "Replacing…" : "Installing…")
             .font(Theme.Font.body)
             .foregroundStyle(Theme.inkTertiary)
-        case .differs:
-          Text(model.installingTools ? "Replacing…" : "Differs from the app")
-            .font(Theme.Font.body)
-            .foregroundStyle(Theme.needsYou)
-        case .failed(let message), .blocked(let message):
-          Text(message)
-            .font(Theme.Font.body)
-            .foregroundStyle(Theme.blockedText)
-            .lineLimit(2)
-            .multilineTextAlignment(.trailing)
-            .textSelection(.enabled)
+        } else {
+          switch tool.state {
+          case .installed:
+            Text("Installed")
+              .font(Theme.Font.body)
+              .foregroundStyle(Theme.inkBody)
+          case .notInstalled:
+            Text("Not installed")
+              .font(Theme.Font.body)
+              .foregroundStyle(Theme.inkTertiary)
+          case .differs:
+            Text("Differs from the app")
+              .font(Theme.Font.body)
+              .foregroundStyle(Theme.needsYou)
+          case .failed(let message), .blocked(let message):
+            Text(message)
+              .font(Theme.Font.body)
+              .foregroundStyle(Theme.blockedText)
+              .lineLimit(2)
+              .multilineTextAlignment(.trailing)
+              .textSelection(.enabled)
+          }
         }
-        SetupMarkView(mark: mark(for: tool.state), delay: delay)
+        SetupMarkView(mark: mark(for: tool), delay: delay)
       }
     }
     .padding(.horizontal, 16)
     .padding(.vertical, 12)
   }
 
-  private func mark(for state: ToolState) -> SetupMark {
-    switch state {
+  private func isBeingInstalled(_ tool: ToolStatus) -> Bool {
+    model.installingTools && tool.state != .installed
+  }
+
+  private func mark(for tool: ToolStatus) -> SetupMark {
+    if isBeingInstalled(tool) { return .working }
+    return switch tool.state {
     case .installed: .ok
-    case .notInstalled: model.installingTools ? .working : .idle
-    case .differs: model.installingTools ? .working : .attention
+    case .notInstalled: .idle
+    case .differs: .attention
     case .failed, .blocked: .failed
     }
   }
@@ -456,8 +467,9 @@ private struct SetupChangeCard: View {
   }
 
   private var state: (label: String, mark: SetupMark) {
+    if model.installingAgents.contains(row.agent) { return ("Installing…", .working) }
     if row.error != nil { return ("Not changed", .failed) }
-    guard installed else { return model.installingHooks ? ("Installing…", .working) : ("Ready", .idle) }
+    guard installed else { return ("Ready", .idle) }
     return row.agent == .codex && row.changed ? ("Needs trust", .attention) : ("Connected", .ok)
   }
 

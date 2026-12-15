@@ -15,6 +15,8 @@ final class FakeSetupService: SetupService {
   var nextToolStatuses: [ToolStatus]?
   var nextHookResults: [HookAgent: AgentSetup] = [:]
   var pausePathCheck = false
+  /// Runs while an install of tools or hooks is under way.
+  var duringInstall: (@MainActor () async throws -> Void)?
   private(set) var toolInstalls = 0
   private(set) var pathChecks = 0
   private(set) var hookInstalls: [[HookAgent]] = []
@@ -46,6 +48,7 @@ final class FakeSetupService: SetupService {
   func installTools(replace: Bool) async -> [ToolStatus] {
     toolInstalls += 1
     replaceRequests.append(replace)
+    await runDuringInstall()
     tools = nextToolStatuses ?? tools.map { ToolStatus(name: $0.name, state: .installed) }
     return tools
   }
@@ -76,7 +79,12 @@ final class FakeSetupService: SetupService {
 
   func installHooks(_ agents: [HookAgent]) async -> [AgentSetup] {
     hookInstalls.append(agents)
+    await runDuringInstall()
     return agents.map { nextHookResults[$0] ?? Self.agent($0, .connected, changed: true) }
+  }
+
+  private func runDuringInstall() async {
+    do { try await duringInstall?() } catch { Issue.record(error) }
   }
 
   var pauseNotificationRead = false
@@ -479,8 +487,11 @@ struct SetupModelTests {
     if retry {
       let claude = try #require(model.installResults?.first)
       service.nextHookResults.removeValue(forKey: .codex)
+      var installing: Set<HookAgent> = []
+      service.duringInstall = { installing = model.installingAgents }
       await model.retry(.claude)
       await model.retry(.codex)
+      #expect(installing == [.codex] && model.installingAgents.isEmpty)
       #expect(service.hookInstalls == [[.claude, .codex], [.codex]])
       #expect(model.installResults?.first == claude)
       #expect(model.installResults?.last?.error == nil)

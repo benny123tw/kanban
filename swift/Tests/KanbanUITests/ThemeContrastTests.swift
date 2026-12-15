@@ -33,6 +33,9 @@ func themeMeetsContrastTargets(scheme: ColorScheme) {
     #expect(ratio >= 3, "\(scheme) \(name) on card: \(ratio):1")
   }
 
+  let picked = contrast(
+    Theme.success.resolve(in: environment), Theme.pickSelected.resolve(in: environment))
+  #expect(picked >= 3, "\(scheme) success on a picked agent card: \(picked):1")
   let check = contrast(Color.white.resolve(in: environment), Theme.success.resolve(in: environment))
   #expect(check >= 3, "\(scheme) white check on success: \(check):1")
 }

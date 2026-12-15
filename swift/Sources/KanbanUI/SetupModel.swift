@@ -22,7 +22,7 @@ public final class SetupModel {
   public private(set) var agents: [AgentSetup] = []
   public private(set) var selected: Set<HookAgent> = []
   public private(set) var installResults: [AgentSetup]?
-  public private(set) var installingHooks = false
+  public private(set) var installingAgents: Set<HookAgent> = []
   public private(set) var notifications: NotificationAuthorization = .notDetermined
   public private(set) var notificationsAsked = false
   public var showsFragment = false
@@ -122,9 +122,11 @@ public final class SetupModel {
         self.step = .agents
       } else {
         installingTools = true
-        defer { installingTools = false }
         let replace = toolsNeedReplace
         let statuses = await service.installTools(replace: replace)
+        installingTools = false
+        loading = true
+        defer { loading = false }
         guard !finished else { return }
         tools = statuses
         replaceFailed = replace && statuses.contains { if case .failed = $0.state { true } else { false } }
@@ -217,7 +219,7 @@ public final class SetupModel {
   private var hasSelectableAgent: Bool { agents.contains { isSelectable($0.agent) } }
 
   public var isBusy: Bool {
-    loading || installingTools || installingHooks || requestingNotifications
+    loading || installingTools || !installingAgents.isEmpty || requestingNotifications
   }
 
   private var toolsInstalled: Bool { missingToolNames.isEmpty }
@@ -279,8 +281,8 @@ public final class SetupModel {
   private func install(_ candidates: [HookAgent]) async {
     let picked = candidates.filter { selected.contains($0) && isSelectable($0) }
     guard !isBusy, !finished, !picked.isEmpty else { return }
-    installingHooks = true
-    defer { installingHooks = false }
+    installingAgents = Set(picked)
+    defer { installingAgents = [] }
     let results = await service.installHooks(picked).filter { picked.contains($0.agent) }
     for result in results {
       hookResults[result.agent] = result

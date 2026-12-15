@@ -53,7 +53,7 @@ public enum Theme {
   public static let waiting = Color(light: 0x676972, dark: 0x808189)
   public static let done = Color(light: 0x767781, dark: 0x63646A)
   /// Something the user asked for worked: setup checks and Copied. It is not a task status.
-  public static let success = Color(light: 0x1F9D55, dark: 0x2FA866)
+  public static let success = Color(light: 0x1D944F, dark: 0x2FA866)
 
   /// Setup guide: an agent card that is picked or hovered, and its picked outline.
   public static let pickSelected = Color(light: 0xEBEBF0, dark: 0x17181C)

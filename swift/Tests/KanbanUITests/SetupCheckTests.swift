@@ -24,6 +24,15 @@ import Testing
     func checks() async throws -> Double { try await green().checks }
 
     func green() async throws -> (checks: Double, area: CGRect) {
+      try await count { red, green, blue in green > red + 60 && green > blue + 40 }
+    }
+
+    /// Error text, and the marks for failures.
+    func red() async throws -> Double {
+      try await count { red, green, blue in red > green + 60 && red > blue + 60 && green < blue + 40 }.checks
+    }
+
+    private func count(_ matches: (Int, Int, Int) -> Bool) async throws -> (checks: Double, area: CGRect) {
       await window.settle()
       let host = try #require(window.contentView)
       let picture = try #require(host.bitmapImageRepForCachingDisplay(in: host.bounds))
@@ -36,7 +45,7 @@ import Testing
       for row in 0..<picture.pixelsHigh {
         for column in 0..<picture.pixelsWide {
           let pixel = bytes + row * picture.bytesPerRow + column * 4 + first
-          if Int(pixel[1]) > Int(pixel[0]) + 60, Int(pixel[1]) > Int(pixel[2]) + 40 {
+          if matches(Int(pixel[0]), Int(pixel[1]), Int(pixel[2])) {
             count += 1
             area = area.union(CGRect(x: column, y: row, width: 1, height: 1))
           }
@@ -114,7 +123,8 @@ import Testing
     for speed in [0.001, 1000] {
       let hosted = await host(FakeSetupService(), speed: speed)
       defer { hosted.close() }
-      while hosted.model.installResults == nil { await hosted.primary() }
+      for _ in 0..<5 { await hosted.primary() }
+      #expect(hosted.model.installResults != nil)
       areas.append(try await hosted.green().area)
     }
     #expect(!areas[0].isNull && areas[1].insetBy(dx: -1, dy: -1).contains(areas[0]), "\(areas)")
@@ -189,6 +199,46 @@ import Testing
     #expect(try await hosted.checks() == 0)
   }
 
+  @Test func retryingToolsReplacesTheOldErrorWithProgress() async throws {
+    let service = FakeSetupService()
+    service.nextToolStatuses = ["kan", "kanban-hook"].map { ToolStatus(name: $0, state: .failed("disk full")) }
+    let hosted = await host(service, speed: 1000)
+    defer { hosted.close() }
+    for _ in 0..<2 { await hosted.primary() }
+    #expect(try await hosted.red() > 0.3)
+
+    var during: [Double] = []
+    service.nextToolStatuses = nil
+    service.duringInstall = {
+      try await Task.sleep(for: Theme.Motion.loaderDelay + .milliseconds(100))
+      during = [try await hosted.red(), try await hosted.checks()]
+    }
+    let before = try await hosted.checks()
+    await hosted.primary()
+    #expect(during.first == 0)
+    #expect(during.last ?? 0 > before, "the arcs are turning")
+    #expect(try await hosted.checks() > 2.5)
+  }
+
+  @Test func retryingHooksShowsProgressOnThatAgent() async throws {
+    let service = FakeSetupService()
+    service.nextHookResults[.codex] = FakeSetupService.agent(.codex, .invalid, error: "Invalid JSON")
+    let hosted = await host(service, speed: 1000)
+    defer { hosted.close() }
+    for _ in 0..<5 { await hosted.primary() }
+    let before = try await hosted.green()
+
+    var during: (checks: Double, area: CGRect)?
+    service.duringInstall = {
+      try await Task.sleep(for: Theme.Motion.loaderDelay + .milliseconds(100))
+      during = try await hosted.green()
+    }
+    await hosted.model.retry(.codex)
+    let retrying = try #require(during)
+    #expect(retrying.checks > before.checks && retrying.checks < before.checks + 0.8)
+    #expect(retrying.area.maxY > before.area.maxY + 40)
+  }
+
   @Test func reduceMotionFadesWholeChecksIn() async throws {
     let hosted = await host(FakeSetupService(), speed: 1000, reduceMotion: true)
     defer { hosted.close() }
@@ -203,7 +253,8 @@ import Testing
     service.agents = [FakeSetupService.agent(.claude, .connected), FakeSetupService.agent(.codex, .connected)]
     let hosted = await host(service)
     defer { hosted.close() }
-    while hosted.model.step != .done { await hosted.primary() }
+    for _ in 0..<4 { await hosted.primary() }
+    #expect(hosted.model.step == .done)
     let checks = try await hosted.checks()
     #expect(checks > 3.2 && checks < 5)
   }
