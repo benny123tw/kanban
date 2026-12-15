@@ -280,7 +280,7 @@ private func makeModel(_ reader: DetailReader) async throws -> (BoardModel, URL)
   let directory = try LiveFixture.makeDirectory()
   let model = BoardModel(
     dataDirectory: directory.path, launchError: nil, loadNow: false, readSnapshot: { try $0.snapshot() },
-    readDetail: reader.read)
+    readDetail: taskReads(reader.read))
   await model.refresh()
   return (model, directory)
 }
@@ -525,8 +525,7 @@ private func makeModel(_ reader: DetailReader) async throws -> (BoardModel, URL)
   // Freeze the board before the block to simulate a refresh that cannot catch up.
   let frozen = try Board(dataDir: directory.path).snapshot()
   let model = BoardModel(
-    dataDirectory: directory.path, launchError: nil, loadNow: false, readSnapshot: { _ in frozen },
-    readDetail: { try $0.taskDetail(taskId: $1) })
+    dataDirectory: directory.path, launchError: nil, loadNow: false, readSnapshot: { _ in frozen })
   await model.refresh()
   let waiting = try #require(model.projection?.cards(in: .waiting).map(\.id))
   let index = try #require(waiting.firstIndex(of: "KAN-5"))
@@ -586,8 +585,7 @@ private func makeDisagreeingModel() async throws -> (BoardModel, SnapshotGate, U
   let directory = try LiveFixture.makeDirectory()
   let gate = SnapshotGate(frozen: try Board(dataDir: directory.path).snapshot())
   let model = BoardModel(
-    dataDirectory: directory.path, launchError: nil, loadNow: false, readSnapshot: gate.read,
-    readDetail: { try $0.taskDetail(taskId: $1) })
+    dataDirectory: directory.path, launchError: nil, loadNow: false, readSnapshot: gate.read)
   await model.refresh()
   let handle = try FileHandle(forWritingTo: directory.appendingPathComponent("tasks.jsonl"))
   try handle.seekToEnd()

@@ -37,7 +37,7 @@ private func makeModel(
   let board = snapshot(tasks: tasks, archived: archived)
   let model = BoardModel(
     dataDirectory: directory.path, launchError: nil, loadNow: false, readSnapshot: { _ in board },
-    readDetail: { _, taskID in
+    readDetail: taskReads { _, taskID in
       guard let task = board.tasks.first(where: { $0.id == taskID }) else {
         throw BoardError.NotFound(message: "task \(taskID)")
       }
@@ -303,7 +303,7 @@ private final class ChangingLogs: @unchecked Sendable {
   defer { try? FileManager.default.removeItem(at: directory) }
   let model = BoardModel(
     dataDirectory: directory.path, launchError: nil, loadNow: false, readSnapshot: { _ in logs.snapshot() },
-    readDetail: { _, _ in logs.detail() })
+    readDetail: taskReads { _, _ in logs.detail() })
   await model.refresh()
   func copyAction() -> PaletteAction? { actions(model).first { $0.title == "Copy resume command" }?.action }
   func commandReturn(on taskID: String) -> PaletteAction? {
@@ -482,7 +482,7 @@ private let twelveDone = (1...12).map { number in
   let reopened = task("D-1", .idle, sessions: [session("r1", resume: "codex resume r1")])
   let model = BoardModel(
     dataDirectory: directory.path, launchError: nil, loadNow: false, readSnapshot: { _ in board },
-    readDetail: { _, taskID in
+    readDetail: taskReads { _, taskID in
       guard let task = taskID == "D-1" ? reopened : board.tasks.first(where: { $0.id == taskID }) else {
         throw BoardError.NotFound(message: "task \(taskID)")
       }

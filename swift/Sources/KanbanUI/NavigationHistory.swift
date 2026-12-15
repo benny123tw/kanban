@@ -24,8 +24,8 @@ extension Page {
 public enum ScrollKey: Hashable, Sendable {
   case board, columns, needsYou, working, waiting, done, detailMain, detailProperties
 
-  /// Detail offsets belong to one task; the board and the status lists keep theirs across pages.
-  var belongsToTask: Bool { self == .detailMain || self == .detailProperties }
+  /// Detail offsets belong to one detail; the board and the status lists keep theirs across pages.
+  var belongsToDetail: Bool { self == .detailMain || self == .detailProperties }
 
   /// Each page's main scroll view.
   var scrollsByHalfPage: Bool {
@@ -94,15 +94,18 @@ public struct TopRow: Equatable, Sendable {
 public struct HistoryEntry {
   /// The sidebar item, which an open detail covers.
   public let section: BoardSection
-  public let openTaskID: String?
+  public let openDetail: DetailTarget?
   public let selectedTaskID: String?
   /// The detail on screen when the page was left, drawn while a swipe reveals the page and
   /// until its detail loads again.
-  public let detail: TaskDetail?
+  public let detail: LoadedDetail?
   public let scroll: [ScrollKey: ScrollSpot]
 
   public var page: Page {
-    if let openTaskID { return .task(openTaskID) }
+    switch openDetail {
+    case .task(let taskID): return .task(taskID)
+    case nil: break
+    }
     switch section {
     case .board: return .board
     case .needsYou: return .needsYou

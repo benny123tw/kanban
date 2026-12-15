@@ -110,7 +110,7 @@ private func makeModel(_ board: PaletteWindowTests.Snapshots) async throws -> (B
   try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
   let model = BoardModel(
     dataDirectory: directory.path, launchError: nil, loadNow: false, readSnapshot: { _ in board.snapshot },
-    readDetail: { _, taskID in
+    readDetail: taskReads { _, taskID in
       guard let task = board.snapshot.tasks.first(where: { $0.id == taskID }) else {
         throw BoardError.NotFound(message: "task \(taskID)")
       }

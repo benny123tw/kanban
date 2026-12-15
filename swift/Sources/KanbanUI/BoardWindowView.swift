@@ -45,7 +45,7 @@ public struct BoardWindowView: View {
     .focusEffectDisabled()
     .focused($keysFocused)
     .onAppear { keysFocused = true }
-    .onChange(of: model.openTaskID) { reclaimKeys() }
+    .onChange(of: model.openDetail) { reclaimKeys() }
     .onChange(of: model.navigation) { dropSwipe() }
     // Covering the pages stops the reader's running swipe without a `.finished` report.
     .onChange(of: model.pagesCovered) {
@@ -114,7 +114,7 @@ public struct BoardWindowView: View {
     }
   }
 
-  private var detailOpen: Bool { model.openTaskID != nil }
+  private var detailOpen: Bool { model.openDetail != nil }
 
   private var keysTaken: Bool {
     swipe != nil || model.pagesCovered || unassignedTitleOpen

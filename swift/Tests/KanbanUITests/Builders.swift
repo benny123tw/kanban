@@ -1,6 +1,8 @@
 import Foundation
 import KanbanBindings
 
+@testable import KanbanUI
+
 func session(
   _ id: String,
   agent: String = "codex",
@@ -57,6 +59,27 @@ func snapshot(
   BoardSnapshot(
     nowMs: now, tasks: tasks, unassigned: unassigned, badEventLines: bad, badTaskLines: 0, archivedTasks: archived,
     dismissed: dismissed)
+}
+
+/// Adapts a read of one task to the model's, for a test that opens only tasks.
+func taskReads(
+  _ read: @escaping @Sendable (Board, String) throws -> TaskDetail
+) -> @Sendable (Board, DetailTarget) throws -> LoadedDetail {
+  { board, target in
+    switch target {
+    case .task(let taskID): .task(try read(board, taskID))
+    }
+  }
+}
+
+func taskReads(
+  _ read: @escaping @Sendable (Board, String, UInt64) throws -> TaskDetail
+) -> @Sendable (Board, DetailTarget, UInt64) throws -> LoadedDetail {
+  { board, target, revision in
+    switch target {
+    case .task(let taskID): .task(try read(board, taskID, revision))
+    }
+  }
 }
 
 /// Writes logs whose timestamps are relative to now, so working and needs-input sessions stay live.

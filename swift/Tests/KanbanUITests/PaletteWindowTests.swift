@@ -167,7 +167,7 @@ import Testing
     let model = BoardModel(
       dataDirectory: directory.path, launchError: nil, loadNow: false,
       readSnapshot: { fromLogs ? try $0.snapshot() : board.snapshot },
-      readDetail: { logs, taskID in
+      readDetail: taskReads { logs, taskID in
         guard fromLogs else { throw BoardError.NotFound(message: taskID) }
         return try logs.taskDetail(taskId: taskID)
       }, copyText: copied.copy)

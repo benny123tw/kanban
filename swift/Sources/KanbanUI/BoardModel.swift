@@ -122,8 +122,15 @@ public final class BoardModel {
   /// cannot assign anything, and a row a refresh removed mid-drag still reports why it failed.
   @ObservationIgnored private var draggedSession: String?
 
-  public private(set) var openTaskID: String?
-  public private(set) var detail: TaskDetail?
+  public private(set) var openDetail: DetailTarget?
+  /// The open detail's last read, or the copy history kept until it is read again.
+  private var loadedDetail: LoadedDetail?
+  public var openTaskID: String? {
+    if case .task(let taskID) = openDetail { taskID } else { nil }
+  }
+  public var detail: TaskDetail? {
+    if case .task(let detail) = loadedDetail { detail } else { nil }
+  }
   public private(set) var detailError: String?
   public var draft: DetailDraft?
   /// Why the last edit, Done, Reopen, Archive, or Unarchive in the detail failed.
@@ -147,8 +154,8 @@ public final class BoardModel {
   @ObservationIgnored private let board: Board?
   @ObservationIgnored private let explicitDirectory: String?
   @ObservationIgnored private let readSnapshot: @Sendable (Board) throws -> BoardSnapshot
-  @ObservationIgnored private let readDetail: @Sendable (Board, String) throws -> TaskDetail
-  @ObservationIgnored private let readLiveDetail: @Sendable (Board, String, UInt64) throws -> TaskDetail
+  @ObservationIgnored private let readDetail: @Sendable (Board, DetailTarget) throws -> LoadedDetail
+  @ObservationIgnored private let readLiveDetail: @Sendable (Board, DetailTarget, UInt64) throws -> LoadedDetail
   @ObservationIgnored private let stopBoard: @Sendable (Board) async -> Void
   @ObservationIgnored private let attentionNotifier: AttentionNotifier?
   @ObservationIgnored let copyText: @MainActor (String) -> Void
@@ -174,10 +181,10 @@ public final class BoardModel {
   /// `issue` holds a refresh timeout, which a later successful refresh clears. Read issues from
   /// the worker stay until the worker publishes again.
   @ObservationIgnored private var timeoutShown = false
-  @ObservationIgnored private var loadedDetail: DetailKey?
-  /// The task whose detail was read since it was opened. A page restored from history shows a
+  @ObservationIgnored private var loadedKey: DetailKey?
+  /// Whether the detail was read since it was opened. A page restored from history shows a
   /// cached copy until then, and edits must not act on it.
-  private var detailReadFor: String?
+  private var detailWasRead = false
   @ObservationIgnored private var liveDetailLoad: (key: DetailKey, generation: Int, task: Task<Void, Never>)?
   /// Pull reads wait for this, because a board that is still running serves its last publication.
   @ObservationIgnored private var nativeStop: Task<Void, Never>?
@@ -208,8 +215,7 @@ public final class BoardModel {
   ) {
     self.init(
       dataDirectory: dataDirectory, launchError: launchError, loadNow: loadNow && !live,
-      environment: environment, readSnapshot: { try $0.snapshot() },
-      readDetail: { try $0.taskDetail(taskId: $1) }, notificationSink: notificationSink)
+      environment: environment, readSnapshot: { try $0.snapshot() }, notificationSink: notificationSink)
     if live && loadNow && board != nil {
       Task { await self.startLive() }
     }
@@ -218,9 +224,9 @@ public final class BoardModel {
   init(
     dataDirectory: String?, launchError: String?, loadNow: Bool, environment: [String: String] = [:],
     readSnapshot: @escaping @Sendable (Board) throws -> BoardSnapshot,
-    readDetail: @escaping @Sendable (Board, String) throws -> TaskDetail = { try $0.taskDetail(taskId: $1) },
-    readLiveDetail: @escaping @Sendable (Board, String, UInt64) throws -> TaskDetail = {
-      try $0.taskDetailAt(taskId: $1, revision: $2)
+    readDetail: @escaping @Sendable (Board, DetailTarget) throws -> LoadedDetail = { try $0.detail(of: $1) },
+    readLiveDetail: @escaping @Sendable (Board, DetailTarget, UInt64) throws -> LoadedDetail = {
+      try $0.detail(of: $1, at: $2)
     },
     stopBoard: @escaping @Sendable (Board) async -> Void = { board in
       await runBlocking { board.stop() }
@@ -321,7 +327,7 @@ public final class BoardModel {
         apply(result)
         completedReads = generation
       }
-      if !isLive, openTaskID != nil, case .ready = phase, await loadDetail(), catchUps < 2 {
+      if !isLive, openDetail != nil, case .ready = phase, await loadDetail(), catchUps < 2 {
         // J and K use the board’s column, which must agree with the detail’s status.
         catchUps += 1
         requestedReads += 1
@@ -454,7 +460,7 @@ public final class BoardModel {
       timeoutShown = false
       apply(.success(snapshot))
       resumeWaiters(through: revision)
-      if openTaskID != nil {
+      if openDetail != nil {
         Task { await self.ensureLiveDetail() }
       }
     case .notification(let notification):
@@ -556,7 +562,7 @@ public final class BoardModel {
     epoch += 1
     detailGeneration += 1
     liveDetailLoad = nil
-    loadedDetail = nil
+    loadedKey = nil
   }
 
   private func stopWorker(after session: LiveSession) -> Task<Void, Never> {
@@ -589,10 +595,10 @@ public final class BoardModel {
   /// `reread` starts a new read even then: a recap comes from an agent's files, which can change
   /// without a new revision, and a refresh promises to show them.
   private func ensureLiveDetail(reread: Bool = false) async {
-    guard case .live(let session) = mode, let taskID = openTaskID, appliedRevision > 0 else { return }
-    let key = DetailKey(taskID: taskID, revision: appliedRevision)
+    guard case .live(let session) = mode, let openDetail, appliedRevision > 0 else { return }
+    let key = DetailKey(target: openDetail, revision: appliedRevision)
     if !reread {
-      if loadedDetail == key { return }
+      if loadedKey == key { return }
       if let load = liveDetailLoad, load.key == key, load.generation == detailGeneration {
         await load.task.value
         return
@@ -609,28 +615,28 @@ public final class BoardModel {
     guard let board else { return }
     let read = readLiveDetail
     let result = await runBlocking {
-      Result { try read(board, key.taskID, key.revision) }
+      Result { try read(board, key.target, key.revision) }
     }
     if liveDetailLoad?.generation == generation { liveDetailLoad = nil }
-    guard isCurrent(session), generation == detailGeneration, openTaskID == key.taskID,
+    guard isCurrent(session), generation == detailGeneration, openDetail == key.target,
       appliedRevision == key.revision
     else { return }
     switch result {
     case .success(let loaded):
-      detail = loaded
+      loadedDetail = loaded
       detailError = nil
-      detailReadFor = key.taskID
-      loadedDetail = key
+      detailWasRead = true
+      loadedKey = key
     case .failure(let error):
       switch error as? BoardError {
       case .Superseded?, .Unavailable?:
         // A newer snapshot, or the worker's final issue, is already queued and reloads or falls back.
         return
       default:
-        detail = nil
-        detailReadFor = nil
+        loadedDetail = nil
+        detailWasRead = false
         detailError = Self.message(for: error)
-        loadedDetail = key
+        loadedKey = key
       }
     }
   }
@@ -664,12 +670,12 @@ public final class BoardModel {
 
   /// Nil while the page shows the snapshot or a copy cached in history.
   var detailReadThisVisit: TaskDetail? {
-    guard let openTaskID, detailReadFor == openTaskID, detail?.task.id == openTaskID else { return nil }
+    guard detailWasRead, loadedDetail?.target == openDetail else { return nil }
     return detail
   }
 
   public var canActOnDetail: Bool {
-    openTaskID != nil && detailReadFor == openTaskID && !isSavingDetail
+    openTaskID != nil && detailWasRead && !isSavingDetail
   }
 
   /// Files an unassigned session, running or ended, under an open task. Failures also show in
@@ -690,7 +696,7 @@ public final class BoardModel {
     switch result {
     case .success(let taskID):
       await refresh()
-      if openTaskID == nil, navigation == startedOn { select(taskID) }
+      if openDetail == nil, navigation == startedOn { select(taskID) }
       return .assigned(taskID: taskID)
     case .failure(let error):
       if let error = error as? DirectoryUnavailable {
@@ -951,7 +957,7 @@ public final class BoardModel {
     }
     navigate {
       selectedTaskID = taskID
-      show(taskID, cached: nil)
+      show(.task(taskID), cached: nil)
     }
     await loadOpenDetail()
   }
@@ -1042,7 +1048,7 @@ public final class BoardModel {
 
   func detailPage(for taskID: String, revealing: HistoryEntry? = nil) -> DetailPage {
     if let revealing {
-      if let cached = revealing.detail { return .loaded(cached) }
+      if case .task(let cached) = revealing.detail { return .loaded(cached) }
     } else if openTaskID == taskID {
       if let detail { return .loaded(detail) }
       if let detailError { return .failed(detailError) }
@@ -1052,8 +1058,8 @@ public final class BoardModel {
 
   private func entry() -> HistoryEntry {
     HistoryEntry(
-      section: shownSection, openTaskID: openTaskID, selectedTaskID: selectedTaskID,
-      detail: detail?.task.id == openTaskID ? detail : nil, scroll: scroll)
+      section: shownSection, openDetail: openDetail, selectedTaskID: selectedTaskID,
+      detail: loadedDetail?.target == openDetail ? loadedDetail : nil, scroll: scroll)
   }
 
   /// Records the page `change` leaves, when it leaves one. Every page change also invalidates a
@@ -1066,7 +1072,7 @@ public final class BoardModel {
     backHistory.append(left)
     if backHistory.count > Self.historyLimit { backHistory.removeFirst() }
     forwardHistory.removeAll()
-    scroll = scroll.filter { !$0.key.belongsToTask }
+    scroll = scroll.filter { !$0.key.belongsToDetail }
   }
 
   private func restore(
@@ -1077,13 +1083,13 @@ public final class BoardModel {
     selectedTaskID = target.selectedTaskID
     // The destination returns to where it was left; every other page keeps its latest offsets.
     let restored = target.page.scrollKeys
-    scroll = scroll.filter { !$0.key.belongsToTask && !restored.contains($0.key) }
+    scroll = scroll.filter { !$0.key.belongsToDetail && !restored.contains($0.key) }
       .merging(target.scroll.filter { restored.contains($0.key) }) { _, saved in saved }
-    guard let taskID = target.openTaskID else {
+    guard let opened = target.openDetail else {
       hideDetail()
       return nil
     }
-    show(taskID, cached: target.detail)
+    show(opened, cached: target.detail)
     return Task { await loadOpenDetail() }
   }
 
@@ -1097,24 +1103,24 @@ public final class BoardModel {
     }
   }
 
-  private func show(_ taskID: String, cached: TaskDetail?) {
-    guard openTaskID != taskID else { return }
+  private func show(_ target: DetailTarget, cached: LoadedDetail?) {
+    guard openDetail != target else { return }
     endDetailEditing()
-    detailReadFor = nil
-    openTaskID = taskID
-    if detail?.task.id != taskID { detail = cached?.task.id == taskID ? cached : nil }
+    detailWasRead = false
+    openDetail = target
+    if loadedDetail?.target != target { loadedDetail = cached?.target == target ? cached : nil }
     detailError = nil
-    loadedDetail = nil
+    loadedKey = nil
   }
 
   private func hideDetail() {
     endDetailEditing()
-    detailReadFor = nil
+    detailWasRead = false
     detailGeneration += 1
-    openTaskID = nil
-    detail = nil
-    detailError = nil
+    openDetail = nil
     loadedDetail = nil
+    detailError = nil
+    loadedKey = nil
     liveDetailLoad = nil
   }
 
@@ -1122,7 +1128,7 @@ public final class BoardModel {
     if isLive {
       let visit = navigation
       await ensureLiveDetail()
-      guard !isLive, navigation == visit, !shuttingDown, detailReadFor == nil, detailError == nil
+      guard !isLive, navigation == visit, !shuttingDown, !detailWasRead, detailError == nil
       else { return }
     }
     if await loadDetail() { await refresh() }
@@ -1145,24 +1151,30 @@ public final class BoardModel {
       if !live { break }
     }
     // An edit or overlay can open while this press waits for a read.
-    guard draft == nil, !pagesCovered, detailMatchesBoard, let openTaskID, let projection,
-      let column = column(of: openTaskID)
+    guard draft == nil, !pagesCovered, detailMatchesBoard, let openDetail else { return }
+    let targets = neighbors(of: openDetail)
+    guard let index = targets.firstIndex(of: openDetail), targets.indices.contains(index + offset)
     else { return }
-    let cards = projection.navigableCards(in: column)
-    guard let index = cards.firstIndex(where: { $0.id == openTaskID }),
-      cards.indices.contains(index + offset)
-    else { return }
-    await moveDetail(to: cards[index + offset].id)
+    await moveDetail(to: targets[index + offset])
   }
 
-  /// J and K move within one visit to the detail, so they replace the open task instead of adding
+  /// The details J and K walk, in the order the board draws them.
+  private func neighbors(of target: DetailTarget) -> [DetailTarget] {
+    switch target {
+    case .task(let taskID):
+      guard let projection, let column = projection.column(of: taskID) else { return [] }
+      return projection.navigableCards(in: column).map { .task($0.id) }
+    }
+  }
+
+  /// J and K move within one visit to the detail, so they replace the open detail instead of adding
   /// a page, and leave the forward pages alone.
-  private func moveDetail(to taskID: String) async {
+  private func moveDetail(to target: DetailTarget) async {
     navigation += 1
     pageTurn = nil
-    selectedTaskID = taskID
-    show(taskID, cached: nil)
-    scroll = scroll.filter { !$0.key.belongsToTask }
+    if case .task(let taskID) = target { selectedTaskID = taskID }
+    show(target, cached: nil)
+    scroll = scroll.filter { !$0.key.belongsToDetail }
     await loadOpenDetail()
   }
 
@@ -1170,12 +1182,12 @@ public final class BoardModel {
   /// is, the logs changed between the two reads and the board is behind.
   @discardableResult
   private func loadDetail() async -> Bool {
-    guard let board, let taskID = openTaskID, !isLive else { return false }
+    guard let board, let target = openDetail, !isLive else { return false }
     detailGeneration += 1
     let generation = detailGeneration
     let readEpoch = epoch
     func isCurrentRead() -> Bool {
-      epoch == readEpoch && !isLive && generation == detailGeneration && openTaskID == taskID
+      epoch == readEpoch && !isLive && generation == detailGeneration && openDetail == target
     }
     if let nativeStop {
       await nativeStop.value
@@ -1188,19 +1200,19 @@ public final class BoardModel {
         if let directory {
           try DataDirectory.require(directory)
         }
-        return try read(board, taskID)
+        return try read(board, target)
       }
     }
     guard isCurrentRead() else { return false }
     switch result {
     case .success(let loaded):
-      detail = loaded
+      loadedDetail = loaded
       detailError = nil
-      detailReadFor = taskID
-      return projection?.task(taskID) != nil && !detailMatchesBoard
+      detailWasRead = true
+      return boardHasOpenDetail && !detailMatchesBoard
     case .failure(let error):
-      detail = nil
-      detailReadFor = nil
+      loadedDetail = nil
+      detailWasRead = false
       detailError = Self.message(for: error)
       return false
     }
@@ -1209,17 +1221,23 @@ public final class BoardModel {
   /// Live, the detail must come from the revision on screen. Pulled, the two reads can differ,
   /// so only the column J and K navigate matters.
   private var detailMatchesBoard: Bool {
-    guard let openTaskID else { return true }
+    guard let openDetail else { return true }
     if isLive {
-      return loadedDetail == DetailKey(taskID: openTaskID, revision: appliedRevision)
+      return loadedKey == DetailKey(target: openDetail, revision: appliedRevision)
     }
-    guard let detail, detail.task.id == openTaskID else { return true }
-    let detailColumn = detail.task.archivedMs == nil ? BoardColumn(rollup: detail.task.rollup) : nil
-    return column(of: openTaskID) == detailColumn
+    guard let loadedDetail, loadedDetail.target == openDetail else { return true }
+    switch loadedDetail {
+    case .task(let detail):
+      let detailColumn = detail.task.archivedMs == nil ? BoardColumn(rollup: detail.task.rollup) : nil
+      return projection?.column(of: detail.task.id) == detailColumn
+    }
   }
 
-  private func column(of taskID: String) -> BoardColumn? {
-    projection?.column(of: taskID)
+  private var boardHasOpenDetail: Bool {
+    switch openDetail {
+    case .task(let taskID): projection?.task(taskID) != nil
+    case nil: false
+    }
   }
 
   private func finish(_ result: Result<String, any Error>) async -> ActionOutcome {
