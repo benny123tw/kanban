@@ -579,6 +579,58 @@ fn a_state_change_that_leaves_the_card_unchanged_still_publishes_the_detail() {
 }
 
 #[test]
+fn a_live_session_detail_comes_from_the_revision_it_names() {
+    let directory = tempfile::tempdir().unwrap();
+    let dir = directory.path();
+    let now = kanban_core::now_ms();
+    let event = |name: &str, ts_ms: u64| {
+        format!(
+            r#"{{"agent":"codex","session_id":"loose","event":"{name}","ts_ms":{ts_ms},"detail":{{"tool_use_id":"call"}}}}"#
+        )
+    };
+    append(dir, EVENTS_FILE, &event("UserPromptSubmit", now - 10));
+    let board = board(dir);
+    assert_eq!(
+        board.session_detail_at("codex:loose".into(), 1),
+        Err(BoardError::Unavailable {
+            message: "the live board is not running".into()
+        })
+    );
+    let receive = start(&board, false);
+    let (first, before) = updated(&receive, |snap| !snap.unassigned.is_empty());
+    let detail = board
+        .session_detail_at("codex:loose".into(), first)
+        .unwrap();
+    assert_eq!(detail.session, before.unassigned[0]);
+    assert_eq!(board.session_detail("codex:loose".into()).unwrap(), detail);
+
+    append(dir, EVENTS_FILE, &event("PermissionRequest", now - 5));
+    let (revision, _) = updated(&receive, |snap| {
+        snap.unassigned[0].state == SessionState::NeedsInput
+    });
+    assert_eq!(
+        board.session_detail_at("codex:loose".into(), first),
+        Err(BoardError::Superseded { current: revision })
+    );
+    let kinds: Vec<_> = board
+        .session_detail_at("codex:loose".into(), revision)
+        .unwrap()
+        .timeline
+        .into_iter()
+        .map(|entry| entry.kind)
+        .collect();
+    assert_eq!(
+        kinds,
+        [
+            TimelineEntryKind::SessionStarted,
+            TimelineEntryKind::SessionWorking,
+            TimelineEntryKind::SessionNeedsInput,
+        ]
+    );
+    board.stop();
+}
+
+#[test]
 fn rotation_at_the_threshold_keeps_the_board_and_posts_no_notification() {
     let directory = tempfile::tempdir().unwrap();
     let dir = directory.path();

@@ -3,7 +3,7 @@ use std::fs;
 use kanban_core::{paths, Kanban};
 use kanban_ffi::{
     Assignment, Board, BoardError, BoardSnapshot, SessionState, TaskOpKind, TaskRollup, TaskStatus,
-    UniFfiTag,
+    TimelineEntryKind, UniFfiTag,
 };
 use uniffi::{Lift, Lower};
 
@@ -84,6 +84,56 @@ fn task_detail_matches_the_snapshot_and_returns_not_found_for_unknown_tasks() {
         board.task_detail("KAN-404".into()),
         Err(BoardError::NotFound {
             message: "task KAN-404".into(),
+        })
+    );
+}
+
+#[test]
+fn session_detail_matches_the_snapshot_whether_or_not_a_task_owns_the_session() {
+    let tmp = tempfile::tempdir().unwrap();
+    fs::write(
+        tmp.path().join(paths::TASKS_FILE),
+        r#"{"ts_ms":10,"op":"create","task":"KAN-1","text":"Fix login"}"#,
+    )
+    .unwrap();
+    fs::write(
+        tmp.path().join(paths::EVENTS_FILE),
+        r#"{"ts_ms":20,"agent":"codex","session_id":"loose","event":"SessionStart"}
+{"ts_ms":30,"agent":"codex","session_id":"loose","event":"UserPromptSubmit","detail":{"prompt":"Review the code"}}
+{"ts_ms":40,"agent":"codex","session_id":"loose","event":"Stop","detail":{"last_message":"NEXT: Write docs"}}"#,
+    )
+    .unwrap();
+    let board = Board::new(
+        Some(tmp.path().to_str().unwrap().into()),
+        Default::default(),
+    )
+    .unwrap();
+
+    let detail = board.session_detail("codex:loose".into()).unwrap();
+    assert_eq!(detail.session, board.snapshot().unwrap().unassigned[0]);
+    assert_eq!(detail.session.intent.as_deref(), Some("Review the code"));
+    assert_eq!(detail.next_step.unwrap().text, "Write docs");
+    let kinds: Vec<_> = detail.timeline.iter().map(|row| row.kind).collect();
+    assert_eq!(
+        kinds,
+        [
+            TimelineEntryKind::SessionStarted,
+            TimelineEntryKind::SessionWorking,
+            TimelineEntryKind::SessionIdle,
+        ]
+    );
+
+    board
+        .assign_session("codex:loose".into(), "KAN-1".into())
+        .unwrap();
+    let assigned = board.session_detail("codex:loose".into()).unwrap();
+    assert_eq!(assigned.session.task_id.as_deref(), Some("KAN-1"));
+    assert_eq!(assigned.timeline, detail.timeline);
+
+    assert_eq!(
+        board.session_detail("codex:gone".into()),
+        Err(BoardError::NotFound {
+            message: "session codex:gone".into(),
         })
     );
 }

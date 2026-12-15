@@ -291,3 +291,34 @@ impl From<core::TaskDetail> for TaskDetail {
         }
     }
 }
+
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct SessionDetail {
+    pub now_ms: u64,
+    pub session: SessionView,
+    pub dismissed: bool,
+    pub next_step: Option<NextStep>,
+    pub recap: Option<Recap>,
+    pub timeline: Vec<TimelineEntry>,
+}
+
+impl From<core::SessionDetail> for SessionDetail {
+    fn from(detail: core::SessionDetail) -> Self {
+        let core::SessionDetail {
+            now_ms,
+            session,
+            dismissed,
+            next_step,
+            recap,
+            timeline,
+        } = detail;
+        Self {
+            now_ms,
+            session: session.into(),
+            dismissed,
+            next_step: next_step.map(NextStep::from),
+            recap: recap.map(Recap::from),
+            timeline: timeline.into_iter().map(TimelineEntry::from).collect(),
+        }
+    }
+}

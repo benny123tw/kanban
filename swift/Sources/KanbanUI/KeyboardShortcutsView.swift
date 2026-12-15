@@ -72,7 +72,7 @@ struct KeyboardShortcutsView: View {
         group("Board and lists") {
           shortcuts(Self.pageRows(in: .board, keymap: keymap))
         }
-        group("Task detail") {
+        group("Task or session") {
           shortcuts(Self.pageRows(in: .detail, keymap: keymap))
         }
       }
@@ -135,7 +135,7 @@ struct KeyboardShortcutsView: View {
       }
       result += group("First / last card", [.boardFirst, .boardLast])
     case .detail:
-      result = group("Next / previous task", [.detailNext, .detailPrevious])
+      result = group("Next / previous task or session", [.detailNext, .detailPrevious])
     case .palette:
       return group("Move selection", [.paletteDown, .paletteUp], before: ["↓", "↑"]) + [
         ("Next / previous", ["⌃N", "⌃P", "Tab", "⇧Tab"]),
@@ -148,7 +148,7 @@ struct KeyboardShortcutsView: View {
     }
     result += group("Scroll half a page down / up", [.boardHalfPageDown, .boardHalfPageUp])
     if scope == .detail {
-      result.append(("Close task detail", ["esc"]))
+      result.append(("Close task or session", ["esc"]))
     } else {
       result += group("Open selected card", [.boardOpen], before: ["↩"])
     }
@@ -165,14 +165,14 @@ struct KeyboardShortcutsView: View {
 
   static func rows(
     _ title: String, _ actions: [KeyAction], keymap: Keymap, before: [String] = [], after: [String] = [],
-    display: ((KeyAction) -> String?)? = nil
+    title rowTitle: (KeyAction) -> String = { $0.title }, display: ((KeyAction) -> String?)? = nil
   ) -> [Row] {
     let display = display ?? keymap.display
     guard actions.count > 1, !actions.allSatisfy(keymap.isDefault) else {
       return [(title, before + actions.compactMap(display) + after)]
     }
     let fixed = before + after
-    let actionRows = actions.map { ($0.title, display($0).map { [$0] } ?? []) }
+    let actionRows = actions.map { (rowTitle($0), display($0).map { [$0] } ?? []) }
     return fixed.isEmpty ? actionRows : actionRows + [(title, fixed)]
   }
 

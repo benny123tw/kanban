@@ -19,7 +19,7 @@ extension Page {
     case .working: .working
     case .waiting: .waiting
     case .done: .done
-    case .board, .task: nil
+    case .board, .task, .session: nil
     }
   }
 }

@@ -410,7 +410,8 @@ extension NSPasteboard {
 /// Copies the exact resume command; the label swaps to “Copied” without changing width.
 struct CopyResumeButton: View {
   let command: String
-  let taskID: String
+  /// The task or session the command resumes.
+  let subject: String
   var height: CGFloat = Theme.Metric.rowButtonHeight
   var title = "Copy resume"
   @State private var copied = false
@@ -432,7 +433,7 @@ struct CopyResumeButton: View {
       }
     }
     .buttonStyle(KanbanButtonStyle(kind: .secondary, height: height))
-    .accessibilityLabel(copied ? "Copied" : "Copy resume command for \(taskID)")
+    .accessibilityLabel(copied ? "Copied" : "Copy resume command for \(subject)")
   }
 }
 
@@ -627,7 +628,7 @@ struct AttentionRow: View {
       )
       .accessibilityAddTraits(selected ? .isSelected : [])
       if let command = item.resumeCommand {
-        CopyResumeButton(command: command, taskID: item.id)
+        CopyResumeButton(command: command, subject: item.id)
       }
     }
     .padding(.horizontal, 10)
@@ -694,7 +695,7 @@ struct TaskListRow: View {
       .accessibilityLabel(accessibilityLabel)
       .accessibilityAddTraits(selected ? .isSelected : [])
       if let command = card.resumeCommand {
-        CopyResumeButton(command: command, taskID: card.id)
+        CopyResumeButton(command: command, subject: card.id)
       }
     }
     .padding(.horizontal, 10)
@@ -735,99 +736,91 @@ struct GroupHeader: View {
   }
 }
 
+/// A session's row in the sidebar or the popover. A click anywhere on it apart from its own buttons opens the
+/// session's page.
+private struct SessionRow<Content: View>: View {
+  let item: UnassignedItem
+  let model: BoardModel
+  let selected: Bool
+  /// Nil while the row edits a title, which takes the row's clicks.
+  let open: (() -> Void)?
+  @ViewBuilder let content: Content
+  @State private var hovering = false
+
+  var body: some View {
+    VStack(alignment: .leading, spacing: 4) { content }
+      .padding(.vertical, 6)
+      .padding(.leading, 25)
+      .padding(.trailing, 8)
+      .background {
+        let background = RoundedRectangle(cornerRadius: Theme.Metric.rowRadius)
+          .fill(selected ? Theme.rowSelected : hovering ? Theme.rowHover : .clear)
+          .contentShape(Rectangle())
+        if let open {
+          Button(action: open) { background }
+            .buttonStyle(.plain)
+            .accessibilityLabel(
+              "\(item.title), \(item.agent.name), \(item.state), active \(RelativeTime.spoken(item.lastEventMs, now: model.nowMs))"
+            )
+            .accessibilityAddTraits(selected ? .isSelected : [])
+            .accessibilitySortPriority(1)
+        } else {
+          background
+        }
+      }
+      .accessibilityElement(children: .contain)
+      .onHover { hovering = $0 }
+  }
+}
+
+private struct SessionRowText: View {
+  let text: String
+  let font: Font
+  let style: Color
+
+  /// The row's button behind the text takes its clicks and speaks for it.
+  var body: some View {
+    Text(text)
+      .font(font)
+      .foregroundStyle(style)
+      .lineLimit(1)
+      .allowsHitTesting(false)
+      .accessibilityHidden(true)
+  }
+}
+
 struct UnassignedRow: View {
   let item: UnassignedItem
   let model: BoardModel
   var compact = false
+  var selected = false
+  let open: () -> Void
   @State private var editing = false
-  @State private var title = ""
-  @FocusState private var focused: Bool
-  @State private var hovering = false
 
   var body: some View {
-    VStack(alignment: .leading, spacing: 4) {
+    SessionRow(item: item, model: model, selected: selected, open: editing ? nil : open) {
       if editing {
-        TextField("Task title", text: $title)
-          .textFieldStyle(.plain)
-          .font(Theme.Font.body)
-          .foregroundStyle(Theme.ink)
-          .padding(.horizontal, 8)
-          .frame(height: 26)
-          .background(RoundedRectangle(cornerRadius: Theme.Metric.rowRadius).fill(Theme.field))
-          .overlay(RoundedRectangle(cornerRadius: Theme.Metric.rowRadius).strokeBorder(Theme.cardBorderStrong))
-          .focused($focused)
-          .disabled(claiming)
-          .onSubmit(create)
-          .onExitCommand { editing = false }
-          .accessibilityLabel("Title for the new task from \(item.title)")
+        NewTaskTitleField(
+          sessionKey: item.id, sessionTitle: item.title, model: model, placement: compact ? .popover : .sidebar
+        ) { editing = false }
       } else {
-        Text(item.title)
-          .font(compact ? Theme.Font.body : .system(size: 12.5))
-          .foregroundStyle(Theme.inkBody)
-          .lineLimit(1)
-      }
-      if editing {
-        HStack(spacing: 6) {
-          Spacer(minLength: 4)
-          Button("Cancel") { editing = false }
-            .buttonStyle(KanbanButtonStyle(kind: .ghost, height: 20))
-          Button("Create", action: create)
-            .buttonStyle(KanbanButtonStyle(kind: .secondary, height: 20))
-            .disabled(title.trimmingCharacters(in: .whitespaces).isEmpty || claiming)
-        }
-      } else {
+        SessionRowText(
+          text: item.title, font: compact ? Theme.Font.body : .system(size: 12.5), style: Theme.inkBody)
         HStack(spacing: 0) {
-          Text(compact ? item.agent.name : item.detail(now: model.nowMs))
-            .font(Theme.Font.small)
-            .foregroundStyle(Theme.inkTertiary)
-            .lineLimit(1)
+          SessionRowText(
+            text: compact ? item.agent.name : item.detail(now: model.nowMs), font: Theme.Font.small,
+            style: Theme.inkTertiary)
           Spacer(minLength: 0)
-          assignMenu
+          AssignMenu(sessionKey: item.id, sessionTitle: item.title, model: model) { editing = true }
+            .buttonStyle(KanbanButtonStyle(kind: .ghost, height: 20))
+            .disabled(claiming)
+            .help(compact ? "Assign to a new or open task" : "Assign to a new or open task, or drag onto a card")
           dismissButton
         }
         .padding(.trailing, -4)
       }
     }
-    .padding(.vertical, 6)
-    .padding(.leading, 25)
-    .padding(.trailing, 8)
-    .background(RoundedRectangle(cornerRadius: Theme.Metric.rowRadius).fill(hovering ? Theme.rowHover : .clear))
-    .contentShape(Rectangle())
-    .onHover { hovering = $0 }
     .modifier(SessionDrag(item: item, model: model, enabled: !compact && !editing && !claiming))
-    .preference(key: UnassignedTitleEditing.self, value: editing)
-    // The board window's root leaves the keyboard alone while this field is open, so the field
-    // takes it back itself when the last overlay closes.
-    .onChange(of: model.pagesCovered) { _, covered in
-      if editing, !compact, !covered { focused = true }
-    }
-  }
-
-  private var assignMenu: some View {
-    let tasks = model.projection?.assignableTasks ?? []
-    return Menu {
-      Button("New Task…") {
-        title = item.title
-        editing = true
-        focused = true
-      }
-      if !tasks.isEmpty {
-        Section("Open tasks") {
-          ForEach(tasks) { task in
-            Button("\(task.id)  \(task.title)") { assign(to: task.id) }
-          }
-        }
-      }
-    } label: {
-      Text("Assign")
-    }
-    .menuStyle(.button)
-    .menuIndicator(.hidden)
-    .buttonStyle(KanbanButtonStyle(kind: .ghost, height: 20))
-    .fixedSize()
-    .disabled(claiming)
-    .help(compact ? "Assign to a new or open task" : "Assign to a new or open task, or drag onto a card")
-    .accessibilityLabel("Assign \(item.title) to a task")
   }
 
   private var dismissButton: some View {
@@ -846,16 +839,116 @@ struct UnassignedRow: View {
   }
 
   private var claiming: Bool { model.claimingSessions.contains(item.id) }
+}
 
-  private func assign(to taskID: String) {
-    model.startAssign(session: item.id, to: taskID)
+struct DismissedRow: View {
+  let item: UnassignedItem
+  let model: BoardModel
+  let selected: Bool
+  let open: () -> Void
+
+  var body: some View {
+    SessionRow(item: item, model: model, selected: selected, open: open) {
+      SessionRowText(text: item.title, font: .system(size: 12.5), style: Theme.inkSecondary)
+      HStack(spacing: 0) {
+        SessionRowText(text: item.detail(now: model.nowMs), font: Theme.Font.small, style: Theme.inkTertiary)
+        Spacer(minLength: 0)
+        Button("Restore") { model.undismiss(sessions: [item.id]) }
+          .buttonStyle(KanbanButtonStyle(kind: .ghost, height: 20))
+          .disabled(model.claimingSessions.contains(item.id))
+          .help("Return this session to Unassigned")
+          .accessibilityLabel("Restore \(item.title)")
+      }
+    }
   }
+}
+
+/// Assigns a session to an open task, or asks for a new task's title.
+struct AssignMenu: View {
+  let sessionKey: String
+  let sessionTitle: String
+  let model: BoardModel
+  let nameNewTask: () -> Void
+
+  var body: some View {
+    let tasks = model.projection?.assignableTasks ?? []
+    Menu("Assign") {
+      Button("New Task…", action: nameNewTask)
+      if !tasks.isEmpty {
+        Section("Open tasks") {
+          ForEach(tasks) { task in
+            Button("\(task.id)  \(task.title)") { model.startAssign(session: sessionKey, to: task.id) }
+          }
+        }
+      }
+    }
+    .menuStyle(.button)
+    .menuIndicator(.hidden)
+    .fixedSize()
+    .accessibilityLabel("Assign \(sessionTitle) to a task")
+  }
+}
+
+/// Names the task that a session starts. It closes once the task exists, and stays with its text after a failure.
+struct NewTaskTitleField: View {
+  enum Placement {
+    case sidebar, popover, page
+  }
+
+  let sessionKey: String
+  let sessionTitle: String
+  let model: BoardModel
+  let placement: Placement
+  let close: () -> Void
+  @State private var title = ""
+  @FocusState private var focused: Bool
+
+  var body: some View {
+    let onPage = placement == .page
+    let layout =
+      onPage
+      ? AnyLayout(HStackLayout(spacing: 8)) : AnyLayout(VStackLayout(alignment: .trailing, spacing: 4))
+    layout {
+      TextField("Task title", text: $title)
+        .textFieldStyle(.plain)
+        .font(Theme.Font.body)
+        .foregroundStyle(Theme.ink)
+        .padding(.horizontal, 8)
+        .frame(height: onPage ? Theme.Metric.buttonHeight : 26)
+        .background(RoundedRectangle(cornerRadius: Theme.Metric.rowRadius).fill(Theme.field))
+        .overlay(RoundedRectangle(cornerRadius: Theme.Metric.rowRadius).strokeBorder(Theme.cardBorderStrong))
+        .focused($focused)
+        .disabled(claiming)
+        .onSubmit(create)
+        .onExitCommand(perform: close)
+        .accessibilityLabel("Title for the new task from \(sessionTitle)")
+      HStack(spacing: 6) {
+        Button("Cancel", action: close)
+          .buttonStyle(KanbanButtonStyle(kind: .ghost, height: onPage ? Theme.Metric.buttonHeight : 20))
+        Button("Create", action: create)
+          .buttonStyle(KanbanButtonStyle(kind: .secondary, height: onPage ? Theme.Metric.buttonHeight : 20))
+          .disabled(title.trimmingCharacters(in: .whitespaces).isEmpty || claiming)
+      }
+    }
+    .onAppear {
+      title = sessionTitle
+      focused = true
+    }
+    .preference(key: UnassignedTitleEditing.self, value: true)
+    // The board window's root leaves the keyboard alone while this field is open, so the field
+    // takes it back itself when the last overlay closes. The overlays never cover the popover.
+    .onChange(of: model.pagesCovered) { _, covered in
+      if !covered, placement != .popover { focused = true }
+    }
+  }
+
+  private var claiming: Bool { model.claimingSessions.contains(sessionKey) }
 
   private func create() {
     let title = title.trimmingCharacters(in: .whitespacesAndNewlines)
     guard !title.isEmpty, !claiming else { return }
     Task {
-      if case .created = await model.createTask(fromSession: item.id, title: title) { editing = false }
+      if case .created = await model.createTask(fromSession: sessionKey, title: title) { close() }
     }
   }
 }
@@ -878,7 +971,7 @@ struct DismissAllEndedButton: View {
   }
 }
 
-/// The board window's root keeps its keys away while an Unassigned row's title field is open.
+/// The board window's root keeps its keys away while a session's title field is open, on its row or its page.
 struct UnassignedTitleEditing: PreferenceKey {
   static let defaultValue = false
 

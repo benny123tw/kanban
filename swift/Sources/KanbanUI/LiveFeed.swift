@@ -84,6 +84,6 @@ final class LiveLifetime: Sendable {
 }
 
 struct DetailKey: Equatable, Sendable {
-  let taskID: String
+  let target: DetailTarget
   let revision: UInt64
 }

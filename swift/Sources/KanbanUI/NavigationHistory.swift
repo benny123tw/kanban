@@ -5,6 +5,7 @@ import SwiftUI
 public enum Page: Hashable, Sendable {
   case board, needsYou, working, waiting, done
   case task(String)
+  case session(String)
 }
 
 extension Page {
@@ -15,7 +16,7 @@ extension Page {
     case .working: [.working]
     case .waiting: [.waiting]
     case .done: [.done]
-    case .task: [.detailMain, .detailProperties]
+    case .task, .session: [.detailMain, .detailProperties]
     }
   }
 }
@@ -24,8 +25,8 @@ extension Page {
 public enum ScrollKey: Hashable, Sendable {
   case board, columns, needsYou, working, waiting, done, detailMain, detailProperties
 
-  /// Detail offsets belong to one task; the board and the status lists keep theirs across pages.
-  var belongsToTask: Bool { self == .detailMain || self == .detailProperties }
+  /// Detail offsets belong to one detail; the board and the status lists keep theirs across pages.
+  var belongsToDetail: Bool { self == .detailMain || self == .detailProperties }
 
   /// Each page's main scroll view.
   var scrollsByHalfPage: Bool {
@@ -94,15 +95,19 @@ public struct TopRow: Equatable, Sendable {
 public struct HistoryEntry {
   /// The sidebar item, which an open detail covers.
   public let section: BoardSection
-  public let openTaskID: String?
+  public let openDetail: DetailTarget?
   public let selectedTaskID: String?
   /// The detail on screen when the page was left, drawn while a swipe reveals the page and
   /// until its detail loads again.
-  public let detail: TaskDetail?
+  public let detail: LoadedDetail?
   public let scroll: [ScrollKey: ScrollSpot]
 
   public var page: Page {
-    if let openTaskID { return .task(openTaskID) }
+    switch openDetail {
+    case .task(let taskID): return .task(taskID)
+    case .session(let key): return .session(key)
+    case nil: break
+    }
     switch section {
     case .board: return .board
     case .needsYou: return .needsYou
@@ -148,12 +153,19 @@ struct PageTurn {
   }
 }
 
-enum DetailPage: Equatable {
-  case loaded(TaskDetail)
-  case partial(TaskView)
+/// A detail page before and after its read. The snapshot's `Partial` stands in until then.
+enum DetailPage<Loaded, Partial> {
+  case loaded(Loaded)
+  case partial(Partial)
   case failed(String)
   case loading
+
+  var failure: String? {
+    if case .failed(let message) = self { message } else { nil }
+  }
 }
+
+extension DetailPage: Equatable where Loaded: Equatable, Partial: Equatable {}
 
 /// Where a page's scroll views start, and where they report their offsets while the page is the
 /// current one. A page drawn under a swipe starts at its saved offsets and reports nothing.

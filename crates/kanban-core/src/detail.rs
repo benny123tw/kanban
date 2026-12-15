@@ -133,6 +133,21 @@ pub struct TaskDetail {
     pub timeline: Vec<TimelineEntry>,
 }
 
+/// One session's page, whether or not a task owns the session, from one read of the logs.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct SessionDetail {
+    pub now_ms: u64,
+    pub session: SessionView,
+    /// Listed under Dismissed rather than Unassigned; false once a task has the session
+    pub dismissed: bool,
+    /// The session's own `NEXT:` line; None for a blank line or `NEXT: done`
+    pub next_step: Option<NextStep>,
+    /// From the agent's own files
+    pub recap: Option<Recap>,
+    /// The session's start, state changes, and end, oldest first
+    pub timeline: Vec<TimelineEntry>,
+}
+
 /// A hand edit wins over the first prompt.
 pub fn task_intent(task: &Task, sessions: &[SessionView]) -> Option<Intent> {
     if let Some(edit) = &task.intent_edit {
@@ -196,7 +211,7 @@ pub fn task_next_step(task: &Task, sessions: &[SessionView]) -> Option<NextStep>
 }
 
 /// None for a blank line or `NEXT: done`.
-fn session_next_step(s: &SessionView) -> Option<NextStep> {
+pub(crate) fn session_next_step(s: &SessionView) -> Option<NextStep> {
     let text = s.next_step.as_deref()?.trim();
     if text.is_empty() || text.eq_ignore_ascii_case("done") {
         return None;
@@ -356,10 +371,28 @@ pub fn task_timeline(
         .filter(|s| session_keys.contains(s.key.as_str()))
         .collect();
     related_sessions.sort_unstable_by(|a, b| a.key.cmp(&b.key));
+    timeline.extend(session_rows(&related_sessions, &session_views));
+
+    // Equal timestamps retain operation log order and keep a session start before its end.
+    timeline.sort_by_key(|row| row.ts_ms);
+    timeline
+}
+
+/// One session's own rows, without the task ops it wrote.
+pub fn session_timeline(view: &SessionView, sessions: &[Session]) -> Vec<TimelineEntry> {
+    let own: Vec<_> = sessions.iter().filter(|s| s.key == view.key).collect();
+    let mut timeline = session_rows(&own, &HashMap::from([(view.key.as_str(), view)]));
+    timeline.sort_by_key(|row| row.ts_ms);
+    timeline
+}
+
+/// Starts, then state changes in log order, then ends, so tied rows across sessions follow the log.
+fn session_rows(sessions: &[&Session], views: &HashMap<&str, &SessionView>) -> Vec<TimelineEntry> {
+    let mut rows = Vec::new();
     let mut transitions = Vec::new();
     let mut finishes = Vec::new();
-    for session in related_sessions {
-        let view = session_views.get(session.key.as_str());
+    for session in sessions {
+        let view = views.get(session.key.as_str());
         let start = TimelineEntry {
             ts_ms: session.started_ms,
             kind: TimelineEntryKind::SessionStarted,
@@ -368,7 +401,7 @@ pub fn task_timeline(
             agent: view.map(|s| s.agent.clone()),
             by: None,
         };
-        let rows: Vec<_> = session
+        let changes: Vec<_> = session
             .transitions
             .iter()
             .map(|t| {
@@ -387,7 +420,7 @@ pub fn task_timeline(
                 )
             })
             .collect();
-        let last_shown = rows.last().map_or(session.started_ms, |(_, t)| t.ts_ms);
+        let last_shown = changes.last().map_or(session.started_ms, |(_, t)| t.ts_ms);
         // A late hook can advance last activity past the recorded SessionEnd.
         let finish = if session.ended {
             Some((
@@ -403,16 +436,12 @@ pub fn task_timeline(
             kind,
             ..start.clone()
         });
-        timeline.push(start);
-        transitions.extend(rows);
+        rows.push(start);
+        transitions.extend(changes);
         finishes.extend(finish);
     }
-    // Starts, then state changes in log order, then ends, so tied rows across sessions follow the log.
     transitions.sort_by_key(|(order, _)| *order);
-    timeline.extend(transitions.into_iter().map(|(_, row)| row));
-    timeline.extend(finishes);
-
-    // Equal timestamps retain operation log order and keep a session start before its end.
-    timeline.sort_by_key(|row| row.ts_ms);
-    timeline
+    rows.extend(transitions.into_iter().map(|(_, row)| row));
+    rows.extend(finishes);
+    rows
 }

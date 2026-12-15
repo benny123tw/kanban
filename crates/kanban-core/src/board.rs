@@ -131,6 +131,10 @@ impl BoardSnapshot {
             .find(|t| t.id.eq_ignore_ascii_case(id))
     }
 
+    pub fn session(&self, key: &str) -> Option<&SessionView> {
+        self.all_sessions().find(|s| s.key == key)
+    }
+
     /// Notifications that should be showing now. Unassigned sessions are never included.
     pub fn notifications(&self) -> Vec<BoardNotification> {
         let mut out = Vec::new();

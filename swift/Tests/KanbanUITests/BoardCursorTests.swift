@@ -45,7 +45,7 @@ private func makeModel(_ reads: BoardReads = BoardReads()) async throws -> (Boar
   let snapshot = snapshot(tasks: board)
   let model = BoardModel(
     dataDirectory: directory.path, launchError: nil, loadNow: false, readSnapshot: { _ in try reads.read() },
-    readDetail: { _, taskID in
+    readDetail: taskReads { _, taskID in
       guard let task = snapshot.tasks.first(where: { $0.id == taskID }) else {
         throw BoardError.NotFound(message: "task \(taskID)")
       }

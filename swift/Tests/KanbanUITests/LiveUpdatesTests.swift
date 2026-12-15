@@ -124,7 +124,7 @@ private func startLiveModel(liveDetail: HeldLiveDetail? = nil) async throws -> (
     if let liveDetail {
       BoardModel(
         dataDirectory: directory.path, launchError: nil, loadNow: false, readSnapshot: { try $0.snapshot() },
-        readLiveDetail: liveDetail.read)
+        readLiveDetail: taskReads(liveDetail.read))
     } else {
       BoardModel(dataDirectory: directory.path, loadNow: false)
     }
@@ -479,8 +479,8 @@ func aLiveDetailReadFromAnEarlierVisitDoesNotStartAPullRead() async throws {
   defer { stop.release() }
   let model = BoardModel(
     dataDirectory: directory.path, launchError: nil, loadNow: false,
-    readSnapshot: { try $0.snapshot() }, readDetail: stop.readDetail,
-    readLiveDetail: live.read, stopBoard: stop.stop)
+    readSnapshot: { try $0.snapshot() }, readDetail: taskReads(stop.readDetail),
+    readLiveDetail: taskReads(live.read), stopBoard: stop.stop)
   await model.startLive()
   try #require(await eventually { model.phase == .ready }, "the first live snapshot never arrived")
 
@@ -544,7 +544,7 @@ func aPullDetailWaitsForTheWorkerToStopBeforeReading() async throws {
   defer { held.release() }
   let model = BoardModel(
     dataDirectory: directory.path, launchError: nil, loadNow: false, readSnapshot: { try $0.snapshot() },
-    readDetail: held.readDetail, stopBoard: held.stop)
+    readDetail: taskReads(held.readDetail), stopBoard: held.stop)
   await model.startLive()
   try #require(await eventually { model.phase == .ready }, "the first live snapshot never arrived")
   let observer = try #require(model.liveObserver)
