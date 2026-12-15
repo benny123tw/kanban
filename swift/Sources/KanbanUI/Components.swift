@@ -457,6 +457,7 @@ struct CopyButton: View {
           DrawnCheck(drawn: copied, size: 14, timing: .icon)
         }
         .frame(width: 14, height: 14)
+        .geometryGroup()
         ZStack(alignment: .leading) {
           Text(title).opacity(copied ? 0 : 1)
           Text("Copied").opacity(copied ? 1 : 0)

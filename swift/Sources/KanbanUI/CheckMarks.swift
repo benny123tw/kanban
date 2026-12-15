@@ -56,6 +56,8 @@ struct DrawnCheck: View {
     .frame(width: size, height: size)
     .opacity(drawn || !reduceMotion ? 1 : 0)
     .animation(reduceMotion && animates ? Theme.Motion.hover.speed(speed) : nil, value: drawn)
+    // Otherwise the pieces also animate to a new place when the row around them moves.
+    .geometryGroup()
     .accessibilityHidden(true)
   }
 
@@ -123,6 +125,7 @@ struct SetupMarkView: View {
       DrawnCheck(drawn: mark == .ok, size: 16, delay: delay, animates: animates)
     }
     .frame(width: 16, height: 16)
+    .geometryGroup()
     .accessibilityHidden(true)
   }
 }

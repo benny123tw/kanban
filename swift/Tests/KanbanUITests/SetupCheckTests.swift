@@ -21,7 +21,9 @@ import Testing
     }
 
     /// How much green the guide shows, in whole 16 pt checks.
-    func checks() async throws -> Double {
+    func checks() async throws -> Double { try await green().checks }
+
+    func green() async throws -> (checks: Double, area: CGRect) {
       await window.settle()
       let host = try #require(window.contentView)
       let picture = try #require(host.bitmapImageRepForCachingDisplay(in: host.bounds))
@@ -29,15 +31,22 @@ import Testing
       try #require(picture.bitsPerSample == 8 && picture.samplesPerPixel == 4 && !picture.isPlanar)
       let bytes = try #require(picture.bitmapData)
       let first = picture.bitmapFormat.contains(.alphaFirst) ? 1 : 0
-      var green = 0
+      var count = 0
+      var area = CGRect.null
       for row in 0..<picture.pixelsHigh {
         for column in 0..<picture.pixelsWide {
           let pixel = bytes + row * picture.bytesPerRow + column * 4 + first
-          if Int(pixel[1]) > Int(pixel[0]) + 60, Int(pixel[1]) > Int(pixel[2]) + 40 { green += 1 }
+          if Int(pixel[1]) > Int(pixel[0]) + 60, Int(pixel[1]) > Int(pixel[2]) + 40 {
+            count += 1
+            area = area.union(CGRect(x: column, y: row, width: 1, height: 1))
+          }
         }
       }
       let scale = Double(picture.pixelsWide) / host.bounds.width
-      return Double(green) / (scale * scale * 180)
+      return (
+        Double(count) / (scale * scale * 180),
+        area.applying(CGAffineTransform(scaleX: 1 / scale, y: 1 / scale))
+      )
     }
   }
 
@@ -97,6 +106,18 @@ import Testing
     #expect(try await hosted.checks() == 0)
     await hosted.primary()
     #expect(try await hosted.checks() > 2.5)
+  }
+
+  /// Installing hooks shortens the text above the cards, so they move up as the check starts.
+  @Test func aCheckIsDrawnInPlaceWhenItsRowMoves() async throws {
+    var areas: [CGRect] = []
+    for speed in [0.001, 1000] {
+      let hosted = await host(FakeSetupService(), speed: speed)
+      defer { hosted.close() }
+      while hosted.model.installResults == nil { await hosted.primary() }
+      areas.append(try await hosted.green().area)
+    }
+    #expect(!areas[0].isNull && areas[1].insetBy(dx: -1, dy: -1).contains(areas[0]), "\(areas)")
   }
 
   @Test func goingBackShowsFinishedChecksAtOnce() async throws {
