@@ -154,6 +154,8 @@ public enum Theme {
 
   public enum Font {
     public static let detailTitle = SwiftUI.Font.system(size: 22, weight: .semibold)
+    static let detailHeading = SwiftUI.Font.system(size: 12, weight: .medium)
+    static let propertyMono = SwiftUI.Font.system(size: 11.5, design: .monospaced)
     public static let title = SwiftUI.Font.system(size: 13, weight: .medium)
     public static let heading = SwiftUI.Font.system(size: 13, weight: .semibold)
     public static let emptyTitle = SwiftUI.Font.system(size: 14, weight: .semibold)

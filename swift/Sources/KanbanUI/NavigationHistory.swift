@@ -156,6 +156,10 @@ enum DetailPage: Equatable {
   case partial(TaskView)
   case failed(String)
   case loading
+
+  var failure: String? {
+    if case .failed(let message) = self { message } else { nil }
+  }
 }
 
 /// Where a page's scroll views start, and where they report their offsets while the page is the
