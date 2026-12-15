@@ -275,7 +275,7 @@ M2 has no other sidebar items. See [§12](#12-deferred-to-m3). M3 adds the statu
 
 ### 4.2 Toolbar
 
-On the leading edge, **Back** and **Forward** as ghost icon buttons (‹ ›, see §9.1). Then the title of the current view (“Board” or “Needs you”) and a subtitle in `inkTertiary` (“N open tasks” or “Agents waiting on you”). The trailing edge holds the key hints when available (§4.9), then **Refresh** (secondary, ⌘R) and **New Task** (primary, ⌘N). Refresh and New Task always show their keycaps. Back and Forward show theirs on a held ⌘ (§4.10).
+On the leading edge, **Back** and **Forward** as ghost icon buttons (‹ ›, see §9.1). Then the title of the current view (“Board” or “Needs you”) and a subtitle in `inkTertiary` (“N open tasks” or “Agents waiting on you”). The trailing edge holds the key hints when available (§4.9), then **Refresh** (secondary, ⌘R) and **New Task** (primary, ⌘N). When the window is too narrow to show every hint on one line, the toolbar shows none of them, so nothing wraps or is cut off. Refresh and New Task always show their keycaps. Back and Forward show theirs on a held ⌘ (§4.10).
 
 ### 4.3 Board view
 

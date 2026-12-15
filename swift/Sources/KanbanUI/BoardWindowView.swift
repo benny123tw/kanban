@@ -840,42 +840,19 @@ private struct ToolbarView: View {
 
   var body: some View {
     HStack(spacing: 10) {
-      HistoryButtons(model: model)
-      if let detail = model.openDetail {
-        Breadcrumb(section: model.section, detail: detail) { model.closeDetail() }
-      } else {
-        Text(model.section.title).font(Theme.Font.heading)
-        Text(subtitle).font(Theme.Font.meta).foregroundStyle(Theme.inkTertiary)
+      HStack(spacing: 10) {
+        HistoryButtons(model: model)
+        if let detail = model.openDetail {
+          Breadcrumb(section: model.section, detail: detail) { model.closeDetail() }
+        } else {
+          Text(model.section.title).font(Theme.Font.heading)
+          Text(subtitle).font(Theme.Font.meta).foregroundStyle(Theme.inkTertiary)
+        }
       }
-      Spacer()
-      if showsKeyHints {
-        PageKeyHints(page: model.page)
-          .padding(.trailing, 6)
-      }
-      if model.page == .done {
-        Button("Archive All Done…") { archiveConfirmation = model.archiveDoneConfirmation }
-          .buttonStyle(KanbanButtonStyle(kind: .secondary))
-          .disabled(model.archiveDoneConfirmation == nil)
-      }
-      Button {
-        Task { await model.refresh() }
-      } label: {
-        RefreshIcon(model: model)
-        ShortcutLabel(title: "Refresh", keys: keymap.display(.refresh))
-      }
-      .buttonStyle(KanbanButtonStyle(kind: .secondary))
-      .keyboardShortcut(keymap.keyboardShortcut(for: .refresh))
-      .help(keymap.help("Refresh", for: .refresh))
-      .disabled(model.isRefreshing)
-
-      Button {
-        model.newTaskRequested = true
-      } label: {
-        ShortcutLabel(title: "New Task", keys: keymap.display(.newTask), onPrimary: true)
-      }
-      .buttonStyle(KanbanButtonStyle(kind: .primary))
-      .keyboardShortcut(keymap.keyboardShortcut(for: .newTask))
-      .help(keymap.help("New Task", for: .newTask))
+      .fixedSize()
+      keyHints
+      HStack(spacing: 10) { actions }
+        .fixedSize()
     }
     .padding(.horizontal, 16)
     .frame(height: Theme.Metric.toolbarHeight)
@@ -891,6 +868,47 @@ private struct ToolbarView: View {
     } message: { _ in
       Text("You can unarchive them later.")
     }
+  }
+
+  private var keyHints: some View {
+    HStack(spacing: 0) {
+      Spacer(minLength: 0)
+      if showsKeyHints {
+        ViewThatFits(in: .horizontal) {
+          PageKeyHints(page: model.page)
+            .padding(.trailing, 6)
+          Color.clear.frame(width: 0, height: 0)
+        }
+        .layoutPriority(1)
+      }
+    }
+  }
+
+  @ViewBuilder private var actions: some View {
+    if model.page == .done {
+      Button("Archive All Done…") { archiveConfirmation = model.archiveDoneConfirmation }
+        .buttonStyle(KanbanButtonStyle(kind: .secondary))
+        .disabled(model.archiveDoneConfirmation == nil)
+    }
+    Button {
+      Task { await model.refresh() }
+    } label: {
+      RefreshIcon(model: model)
+      ShortcutLabel(title: "Refresh", keys: keymap.display(.refresh))
+    }
+    .buttonStyle(KanbanButtonStyle(kind: .secondary))
+    .keyboardShortcut(keymap.keyboardShortcut(for: .refresh))
+    .help(keymap.help("Refresh", for: .refresh))
+    .disabled(model.isRefreshing)
+
+    Button {
+      model.newTaskRequested = true
+    } label: {
+      ShortcutLabel(title: "New Task", keys: keymap.display(.newTask), onPrimary: true)
+    }
+    .buttonStyle(KanbanButtonStyle(kind: .primary))
+    .keyboardShortcut(keymap.keyboardShortcut(for: .newTask))
+    .help(keymap.help("New Task", for: .newTask))
   }
 
   private var subtitle: String {
