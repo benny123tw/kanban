@@ -51,6 +51,12 @@ struct IntroFrameTests {
   }
 
   @Test(arguments: zip([0, 1, 2], [8.333, 8.542, 8.75]))
+  func reduceMotionKeepsEachWordOnItsNote(word: Int, note: Double) {
+    #expect(frame(at: note, reduceMotion: true).words[word].opacity == 0)
+    #expect(frame(at: note + 0.05, reduceMotion: true).words[word].opacity > 0)
+  }
+
+  @Test(arguments: zip([0, 1, 2], [8.333, 8.542, 8.75]))
   func eachWordComesInOnItsNoteWithItsBar(word: Int, note: Double) {
     let before = frame(at: note - 0.01)
     let after = frame(at: note + 0.05)
@@ -136,7 +142,5 @@ struct IntroFrameTests {
     #expect(welcome.stillMark == 1)
     #expect(welcome.words == [Entrance(), Entrance(), Entrance()])
     #expect(frame(at: 7.5, reduceMotion: true).stillMark == 0)
-    #expect(frame(at: 8.333, reduceMotion: true).words[0].opacity == 0)
-    #expect(frame(at: 8.4, reduceMotion: true).words[0].opacity > 0)
   }
 }

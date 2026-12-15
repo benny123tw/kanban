@@ -136,6 +136,17 @@ struct IntroModelTests {
     #expect(run.intro.phase == .finished)
   }
 
+  @Test func skipStillFadesTheMusicAsTheWelcomeScreenComesIn() {
+    let run = Run()
+    run.play(to: 9.25)
+    #expect(run.intro.phase == .waiting)
+    run.intro.skip()
+    #expect(run.player?.stops == [0.6])
+    #expect(!run.intro.isAnimating)
+    #expect(run.intro.phase == .waiting)
+    #expect(run.seen == 1)
+  }
+
   @Test func skipWorksBeforeTheFirstTick() {
     let run = Run()
     run.intro.skip()

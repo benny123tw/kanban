@@ -80,10 +80,11 @@ final class IntroModel {
   }
 
   func skip() {
-    guard phase == .playing else { return }
+    // The button is still fading out when the welcome screen begins to wait.
+    guard phase == .playing || (phase == .waiting && isAnimating) else { return }
     player?.stop(fadingOver: Self.fadeDuration)
     advance(to: IntroScore.settled)
-    welcome()
+    if phase == .playing { welcome() }
   }
 
   func getStarted() {

@@ -142,12 +142,7 @@ struct IntroFrame: Equatable {
       if !reduceMotion { entrance.offset -= 12 * leaving }
       return entrance
     }
-    words = IntroScore.words.map { note in
-      greeting(
-        reduceMotion
-          ? progress(time, from: IntroScore.words[0], over: 0.5) : easeOut(progress(time, from: note, over: 0.4)),
-        from: 12)
-    }
+    words = IntroScore.words.map { greeting(easeOut(progress(time, from: $0, over: 0.4)), from: 12) }
     tagline = greeting(easeOut(progress(time, from: IntroScore.tagline, over: 0.6)), from: 8)
     let ready = easeOut(progress(time, from: IntroScore.ready, over: 0.6))
     start = .rising(ready * (1 - leaving), from: 8, still: reduceMotion)
