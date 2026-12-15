@@ -48,6 +48,10 @@ jobs:
         if: ${{ !cancelled() }}
         run: bash .github/scripts/test-publish-release.sh
 
+      - name: Test the Homebrew cask update script
+        if: ${{ !cancelled() }}
+        run: bash .github/scripts/test-update-cask.sh
+
   # rust-toolchain.toml selects a newer compiler; +1.85 checks the workspace floor.
   rust_msrv:
     name: Rust 1.85
@@ -116,6 +120,7 @@ jobs:
             case "$path" in
               swift/*|crates/kanban-ffi/*|crates/kanban-core/*|crates/kanban-cli/*|crates/kanban-hook/*|\
               crates/uniffi-bindgen/*|\
+              homebrew/*|.github/scripts/render-cask.sh|.github/scripts/check-cask.sh|\
               Cargo.toml|Cargo.lock|rust-toolchain.toml|.github/workflows/ci.yml)
                 echo 'mac_changed=true' >> "$GITHUB_OUTPUT"
                 exit 0
@@ -129,7 +134,7 @@ jobs:
     needs: mac_changes
     if: needs.mac_changes.outputs.mac_changed == 'true'
     runs-on: macos-26
-    timeout-minutes: 15
+    timeout-minutes: 20
 
     steps:
       - name: Check out source
@@ -165,3 +170,6 @@ jobs:
         env:
           KANBAN_BUILD_NUMBER: ${{ github.run_number }}
         run: make -C swift smoke
+
+      - name: Install and zap the Homebrew cask
+        run: bash .github/scripts/check-cask.sh swift/.build/Kanban-*.dmg
