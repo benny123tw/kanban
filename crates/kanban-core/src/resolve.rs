@@ -150,7 +150,7 @@ fn from_agent_env(
             continue;
         };
         let key = crate::schema::session_key(agent, id);
-        let view = snap.all_sessions().find(|s| s.key == key).cloned();
+        let view = snap.session(&key).cloned();
         cands.push(ResolvedSession { key, via, view });
     }
     match cands.len() {

@@ -21,8 +21,8 @@ pub use board::{
     SessionView, TaskRollup, TaskView,
 };
 pub use detail::{
-    Intent, IntentSource, LatestNote, NextStep, NextStepSource, ResumeContext, TaskDetail,
-    TimelineEntry, TimelineEntryKind,
+    Intent, IntentSource, LatestNote, NextStep, NextStepSource, ResumeContext, SessionDetail,
+    TaskDetail, TimelineEntry, TimelineEntryKind,
 };
 pub use error::BoardError;
 pub use git::{CommandGitResolver, GitInfo, GitResolver, NoGit, StaticGitResolver};
@@ -100,6 +100,25 @@ impl BoardLogs {
             },
             timeline: detail::task_timeline(&task.id, &self.ops, &self.sessions, snapshot),
             task,
+        })
+    }
+
+    pub fn session_detail(
+        &self,
+        snapshot: &BoardSnapshot,
+        session_key: &str,
+        recaps: &RecapPolicy,
+    ) -> Result<SessionDetail, BoardError> {
+        let session = snapshot
+            .session(session_key)
+            .cloned()
+            .ok_or_else(|| BoardError::NotFound(format!("session {session_key}")))?;
+        Ok(SessionDetail {
+            now_ms: snapshot.now_ms,
+            next_step: detail::session_next_step(&session),
+            recap: recap::session_recap(std::slice::from_ref(&session), &self.sessions, recaps),
+            timeline: detail::session_timeline(&session, &self.sessions),
+            session,
         })
     }
 }
@@ -249,6 +268,33 @@ impl Kanban {
         let logs = self.read_board_logs()?;
         let snapshot = self.project_board(&logs, now_ms, git, interrupt_probe);
         logs.task_detail(&snapshot, task_id, &self.recaps)
+    }
+
+    /// The detail for one session on the board, with or without a task, from one read of the logs.
+    /// Unknown keys are `NotFound`. Uses real git and the Claude transcript probe.
+    pub fn session_detail(
+        &self,
+        session_key: &str,
+        now_ms: u64,
+    ) -> Result<SessionDetail, BoardError> {
+        self.session_detail_with(
+            session_key,
+            now_ms,
+            &CommandGitResolver::new(),
+            &session::claude_transcript_shows_interrupt,
+        )
+    }
+
+    pub fn session_detail_with(
+        &self,
+        session_key: &str,
+        now_ms: u64,
+        git: &dyn GitResolver,
+        interrupt_probe: &dyn Fn(&str) -> bool,
+    ) -> Result<SessionDetail, BoardError> {
+        let logs = self.read_board_logs()?;
+        let snapshot = self.project_board(&logs, now_ms, git, interrupt_probe);
+        logs.session_detail(&snapshot, session_key, &self.recaps)
     }
 
     /// Create a task (human). Returns the new id.
