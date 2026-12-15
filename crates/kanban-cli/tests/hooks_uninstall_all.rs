@@ -359,10 +359,25 @@ fn a_failed_write_is_reported_with_what_changed() {
     assert!(codex.is_untouched());
 }
 
+/// The words of the command that deletes only Kanban's files from `~/.kanban/bin`.
+fn delete_tools_command(text: &str) -> Vec<&str> {
+    let start = text.find("cd ~/.kanban/bin && rm -f ").unwrap();
+    let mut words = Vec::new();
+    for line in text[start..].lines() {
+        words.extend(line.split_whitespace().filter(|word| *word != "\\"));
+        if !line.ends_with('\\') {
+            break;
+        }
+    }
+    words
+}
+
 #[test]
 fn a_login_shell_that_cannot_be_asked_changes_nothing() {
     let setup = Setup::new("exit 3");
     let claude = setup.install("claude", ".claude");
+    let in_readme = delete_tools_command(include_str!("../../../README.md"));
+    assert!(in_readme.contains(&"kan"));
     let [fails, missing] = ["sh", "missing"].map(|name| setup.path(name));
     let shells = [
         Path::new(""),
@@ -385,10 +400,10 @@ fn a_login_shell_that_cannot_be_asked_changes_nothing() {
             "CLAUDE_CONFIG_DIR",
             "CODEX_HOME",
             "kan hooks uninstall --agent",
-            "delete `~/.kanban/bin`",
         ] {
             assert!(error.contains(step), "{error}");
         }
+        assert_eq!(delete_tools_command(&error), in_readme);
 
         let json = run(&["uninstall", "--all", "--json"]);
         assert_eq!(json.status.code(), Some(1));

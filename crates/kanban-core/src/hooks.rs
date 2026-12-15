@@ -308,7 +308,11 @@ fn login_shell_advice(error: &io::Error) -> String {
 Nothing was changed, because a config that they name could be missed. To remove the hooks by hand:
   1. If you use CLAUDE_CONFIG_DIR or CODEX_HOME, set it in your terminal.
   2. Run `~/.kanban/bin/kan hooks uninstall --agent claude --agent codex`. Name only the agents you use.
-  3. Check that no agent config mentions `kanban-hook`, then delete `~/.kanban/bin`.
+  3. Check that no agent config mentions `kanban-hook`, then delete Kanban's tools and only those:
+     cd ~/.kanban/bin && rm -f kan kanban-hook .kanban-tools.json .kanban-tools.lock \
+         .kanban-tools.recovery.json kan.kanban-tmp kanban-hook.kanban-tmp \
+         kan.kanban-previous kanban-hook.kanban-previous \
+         .kanban-tools.json.kanban-tmp .kanban-tools.recovery.json.kanban-tmp
 If `brew uninstall --zap` ran this, run it again. It skips the hooks when `kan` is gone."
     )
 }
