@@ -298,6 +298,7 @@ The probe in `kan` differs from the app's in these ways:
 - **It sets `SHELL` to the shell it starts.** A startup file may branch on that variable, and `kan` can inherit another value.
 - **It has a session of its own.** `kan` usually has a terminal, and the app has none. An interactive zsh takes the terminal's foreground, even when `kan` runs in the background as it does under Homebrew, and then leaves it with a process group that no longer exists. A shell in a new session has no terminal to take.
 - **It hides `kan`'s own `CLAUDE_CONFIG_DIR` and `CODEX_HOME`.** `kan` already checks those directories. A startup file that sets a variable only when it is unset would otherwise not set its own value.
+- **It allows unset variables.** With `set -u` or `setopt nounset` in a startup file, the app's `"$CODEX_HOME"` fails when the variable is unset, and the app then uses the default directories. `kan` writes `"${CODEX_HOME-}"`, except for fish, which rejects that form and has no such option.
 - **It accepts output after the values.** A `~/.zlogout` runs after the probe's command and can print. The app then uses the default directories, but `--all` would have to stop.
 - **A timeout kills the shell's process group,** not only the shell, so the command that hung does not stay behind.
 

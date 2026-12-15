@@ -62,16 +62,21 @@ mod unix {
         let name = shell.display();
         let (output, mut captured) = unlinked_file()?;
 
+        let is = |name: &str| shell.file_name().is_some_and(|file| file == name);
         // Only an interactive zsh reads .zshrc.
-        let flags = if shell.file_name().is_some_and(|name| name == "zsh") {
-            "-lic"
-        } else {
-            "-lc"
+        let flags = if is("zsh") { "-lic" } else { "-lc" };
+        // A startup file can make `$NAME` an error when it is unset. fish has no such option, and rejects `${NAME-}`.
+        let expand = |name| {
+            if is("fish") {
+                format!("\"${name}\"")
+            } else {
+                format!("\"${{{name}-}}\"")
+            }
         };
         let mut command = Command::new(&shell);
         command
             .arg(flags)
-            .arg(print_command(names))
+            .arg(print_command(names.map(expand)))
             .env("SHELL", &shell)
             .stdin(Stdio::null())
             .stdout(output)
@@ -149,11 +154,10 @@ mod unix {
         Ok(OsStr::from_bytes(shell.to_bytes()).into())
     }
 
-    fn print_command<const N: usize>(names: [&str; N]) -> String {
+    fn print_command<const N: usize>(values: [String; N]) -> String {
         let marker = String::from_utf8_lossy(MARKER).replace('\0', "\\0");
         let formats = "%s\\0".repeat(N);
-        let values = names.map(|name| format!("\"${name}\"")).join(" ");
-        format!("printf '{marker}{formats}' {values}")
+        format!("printf '{marker}{formats}' {}", values.join(" "))
     }
 
     /// Startup and logout files can print before and after the values.

@@ -22,8 +22,12 @@ fn login_shell(dir: &Path, name: &str, startup: &str) -> LoginShell {
 }
 
 fn ask(startup: &str) -> io::Result<[String; 2]> {
+    ask_as("sh", startup)
+}
+
+fn ask_as(name: &str, startup: &str) -> io::Result<[String; 2]> {
     let dir = tempfile::tempdir().unwrap();
-    login_shell(dir.path(), "sh", startup)
+    login_shell(dir.path(), name, startup)
         .variables(["KANBAN_TEST_ONE", "KANBAN_TEST_TWO"])
         .map(|values| values.map(|value| value.into_string().unwrap()))
 }
@@ -69,6 +73,20 @@ fn only_zsh_is_interactive() {
             .unwrap();
         assert_eq!(value, flags, "{name}");
     }
+}
+
+#[test]
+fn unset_variables_are_empty_even_when_the_shell_rejects_them() {
+    for name in ["sh", "bash", "zsh"] {
+        let values = ask_as(name, "set -u; KANBAN_TEST_ONE=/one").unwrap();
+        assert_eq!(values, ["/one", ""], "{name}");
+    }
+    let rejects_braces_like_fish = "case $2 in *'${'*) exit 127 ;; esac; KANBAN_TEST_ONE=/one";
+    assert!(ask_as("bash", rejects_braces_like_fish).is_err());
+    assert_eq!(
+        ask_as("fish", rejects_braces_like_fish).unwrap(),
+        ["/one", ""]
+    );
 }
 
 #[test]
