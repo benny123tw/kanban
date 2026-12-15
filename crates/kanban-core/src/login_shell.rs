@@ -7,8 +7,9 @@ use std::time::Duration;
 
 #[derive(Debug)]
 pub struct LoginShell {
-    /// The value of `SHELL`.
-    pub path: Option<PathBuf>,
+    /// The value of `KANBAN_LOGIN_SHELL`. It replaces the shell in the account record, so that a test
+    /// or a manual check never runs the real startup files.
+    pub override_path: Option<PathBuf>,
     /// How long the startup files may take before the shell is killed.
     pub timeout: Duration,
 }
@@ -29,12 +30,14 @@ impl LoginShell {
 
 #[cfg(unix)]
 mod unix {
-    use std::ffi::OsString;
+    use std::ffi::{CStr, OsStr, OsString};
     use std::fs::{self, File, OpenOptions};
     use std::io::{self, Read, Seek, SeekFrom};
-    use std::os::unix::ffi::OsStringExt;
+    use std::mem::MaybeUninit;
+    use std::os::unix::ffi::{OsStrExt, OsStringExt};
     use std::os::unix::fs::OpenOptionsExt;
     use std::os::unix::process::CommandExt;
+    use std::path::PathBuf;
     use std::process::{Child, Command, ExitStatus, Stdio};
     use std::sync::atomic::{AtomicUsize, Ordering};
     use std::thread;
@@ -49,16 +52,13 @@ mod unix {
         login_shell: &LoginShell,
         names: [&str; N],
     ) -> io::Result<[OsString; N]> {
-        let shell = login_shell
-            .path
-            .as_deref()
-            .filter(|path| path.is_absolute())
-            .ok_or_else(|| {
-                io::Error::new(
-                    io::ErrorKind::InvalidInput,
-                    "SHELL is not set to an absolute path",
-                )
-            })?;
+        let (shell, problem) = match &login_shell.override_path {
+            Some(path) => (path.clone(), "KANBAN_LOGIN_SHELL must be an absolute path"),
+            None => (account_shell()?, "your account has no login shell"),
+        };
+        if !shell.is_absolute() {
+            return Err(io::Error::new(io::ErrorKind::InvalidInput, problem));
+        }
         let name = shell.display();
         let (output, mut captured) = unlinked_file()?;
 
@@ -68,10 +68,11 @@ mod unix {
         } else {
             "-lc"
         };
-        let mut command = Command::new(shell);
+        let mut command = Command::new(&shell);
         command
             .arg(flags)
             .arg(print_command(names))
+            .env("SHELL", &shell)
             .stdin(Stdio::null())
             .stdout(output)
             .stderr(Stdio::null());
@@ -113,6 +114,39 @@ mod unix {
                 format!("{name} did not print them"),
             )
         })
+    }
+
+    /// The shell the app's setup guide asks. `SHELL` can name another one, with other startup files.
+    fn account_shell() -> io::Result<PathBuf> {
+        let mut record = MaybeUninit::<libc::passwd>::uninit();
+        let mut found = std::ptr::null_mut();
+        let mut strings: Vec<libc::c_char> = vec![0; 1024];
+        loop {
+            // SAFETY: every pointer is valid for the call, and `strings` is as long as the length says.
+            let status = unsafe {
+                libc::getpwuid_r(
+                    libc::getuid(),
+                    record.as_mut_ptr(),
+                    strings.as_mut_ptr(),
+                    strings.len(),
+                    &mut found,
+                )
+            };
+            match status {
+                0 => break,
+                libc::EINTR => {}
+                libc::ERANGE if strings.len() < 1024 * 1024 => strings.resize(strings.len() * 2, 0),
+                code => return Err(io::Error::from_raw_os_error(code)),
+            }
+        }
+        // SAFETY: a found record is initialized, and its strings are in `strings`, which is still alive.
+        let shell = unsafe {
+            match found.as_ref() {
+                Some(record) if !record.pw_shell.is_null() => CStr::from_ptr(record.pw_shell),
+                _ => c"",
+            }
+        };
+        Ok(OsStr::from_bytes(shell.to_bytes()).into())
     }
 
     fn print_command<const N: usize>(names: [&str; N]) -> String {
@@ -174,6 +208,28 @@ mod unix {
                 return Ok(None);
             }
             thread::sleep(Duration::from_millis(10));
+        }
+    }
+    #[cfg(test)]
+    mod tests {
+        use super::*;
+
+        #[test]
+        fn the_account_record_names_the_shell() {
+            let (program, argument) = if cfg!(target_os = "macos") {
+                ("id", "-P".to_owned())
+            } else {
+                // SAFETY: getuid cannot fail.
+                ("getent", format!("passwd {}", unsafe { libc::getuid() }))
+            };
+            let output = Command::new(program)
+                .args(argument.split(' '))
+                .output()
+                .unwrap();
+            let record = String::from_utf8(output.stdout).unwrap();
+            let shell = record.trim_end().rsplit(':').next().unwrap();
+            assert!(shell.starts_with('/'), "{record}");
+            assert_eq!(account_shell().unwrap(), PathBuf::from(shell));
         }
     }
 }

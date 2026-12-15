@@ -16,7 +16,7 @@ fn login_shell(dir: &Path, name: &str, startup: &str) -> LoginShell {
     fs::write(dir.join("startup"), startup).unwrap();
     symlink(FAKE_SHELL, dir.join(name)).unwrap();
     LoginShell {
-        path: Some(dir.join(name)),
+        override_path: Some(dir.join(name)),
         timeout: Duration::from_secs(10),
     }
 }

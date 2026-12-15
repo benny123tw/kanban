@@ -430,7 +430,7 @@ fn cmd_hooks(command: HooksCommand, json: bool) -> Result<ExitCode, BoardError> 
             .collect(),
         HooksCommand::Uninstall { all: true, .. } => {
             let login_shell = LoginShell {
-                path: std::env::var_os("SHELL").map(PathBuf::from),
+                override_path: std::env::var_os("KANBAN_LOGIN_SHELL").map(PathBuf::from),
                 timeout: Duration::from_secs(10),
             };
             hooks::uninstall_all(&home, &login_shell, timestamp)?

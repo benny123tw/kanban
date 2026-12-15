@@ -36,7 +36,7 @@ impl Setup {
         command
             .arg("hooks")
             .env("HOME", self.dir.path())
-            .env("SHELL", self.path("sh"))
+            .env("KANBAN_LOGIN_SHELL", self.path("sh"))
             .env_remove("CLAUDE_CONFIG_DIR")
             .env_remove("CODEX_HOME");
         command
@@ -223,6 +223,28 @@ fn an_override_in_kans_environment_hides_no_other_config() {
 }
 
 #[test]
+fn a_misleading_shell_variable_is_neither_used_nor_passed_on() {
+    let setup =
+        Setup::new("if [ \"$SHELL\" = \"$0\" ]; then CLAUDE_CONFIG_DIR=\"$HOME/shell\"; fi");
+    let claude = setup.install("claude", "shell");
+    let decoy = setup.path("decoy");
+    fs::create_dir(&decoy).unwrap();
+    fs::write(decoy.join("startup"), "touch \"$HOME/decoy-ran\"").unwrap();
+    symlink(FAKE_SHELL, decoy.join("sh")).unwrap();
+
+    let output = setup
+        .kan()
+        .args(["uninstall", "--all"])
+        .env("SHELL", decoy.join("sh"))
+        .output()
+        .unwrap();
+
+    assert!(output.status.success());
+    assert!(!mentions_kanban(&fs::read(&claude.path).unwrap()));
+    assert!(!setup.path("decoy-ran").exists());
+}
+
+#[test]
 fn one_directory_under_several_names_is_handled_once() {
     for directory in [".claude", "link"] {
         let setup = Setup::new(&format!("CLAUDE_CONFIG_DIR=\"$HOME/{directory}/\""));
@@ -319,21 +341,17 @@ fn a_login_shell_that_cannot_be_asked_changes_nothing() {
     let claude = setup.install("claude", ".claude");
     let [fails, missing] = ["sh", "missing"].map(|name| setup.path(name));
     let shells = [
-        None,
-        Some(Path::new("")),
-        Some(Path::new("sh")),
-        Some(missing.as_path()),
-        Some(fails.as_path()),
-        Some(Path::new("/usr/bin/true")),
+        Path::new(""),
+        Path::new("sh"),
+        &missing,
+        &fails,
+        Path::new("/usr/bin/true"),
     ];
     for shell in shells {
         let run = |args: &[&str]| {
             let mut command = setup.kan();
-            match shell {
-                Some(shell) => command.env("SHELL", shell),
-                None => command.env_remove("SHELL"),
-            };
-            command.args(args).output().unwrap()
+            command.env("KANBAN_LOGIN_SHELL", shell).args(args);
+            command.output().unwrap()
         };
         let output = run(&["uninstall", "--all"]);
         assert_eq!(output.status.code(), Some(1), "{shell:?}");
