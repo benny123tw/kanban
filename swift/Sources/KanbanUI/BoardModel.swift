@@ -1295,7 +1295,7 @@ public final class BoardModel {
       let detailColumn = detail.task.archivedMs == nil ? BoardColumn(rollup: detail.task.rollup) : nil
       return projection?.column(of: detail.task.id) == detailColumn
     case .session(let detail):
-      return projection?.session(detail.session.key)?.view.taskId == detail.session.taskId
+      return projection?.session(detail.session.key)?.place == detail.place
     }
   }
 

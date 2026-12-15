@@ -138,6 +138,8 @@ pub struct TaskDetail {
 pub struct SessionDetail {
     pub now_ms: u64,
     pub session: SessionView,
+    /// Listed under Dismissed rather than Unassigned; false once a task has the session
+    pub dismissed: bool,
     /// The session's own `NEXT:` line; None for a blank line or `NEXT: done`
     pub next_step: Option<NextStep>,
     /// From the agent's own files

@@ -118,6 +118,7 @@ impl BoardLogs {
             next_step: detail::session_next_step(&session),
             recap: recap::session_recap(std::slice::from_ref(&session), &self.sessions, recaps),
             timeline: detail::session_timeline(&session, &self.sessions),
+            dismissed: snapshot.dismissed.iter().any(|s| s.key == session.key),
             session,
         })
     }

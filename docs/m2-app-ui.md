@@ -426,7 +426,7 @@ The page reads `session_detail`, or `session_detail_at` in live mode. Until the 
 | **Restore**, for a dismissed session | Stays on the page, which then offers **Dismiss** |
 | **Open KAN-n**, once a task has the session | Takes the place of the other actions and opens the task |
 
-- The task's detail, or the next session, takes the page's place without adding a page to the history. Back from it therefore goes to where the session was opened from, never to a page for a session that has moved. The same happens when the user assigns or dismisses the open session from its sidebar row or with **Dismiss All Ended**.
+- The task's detail, or the next session, takes the page's place without adding a page to the history. Back from it therefore goes to where the session was opened from, never to a page for a session that has moved. Closing the page after the last dismissal adds a page, as Escape does, so Back shows that session with **Restore**. The same replacement happens when the user assigns or dismisses the open session from its sidebar row or with **Dismiss All Ended**.
 - None of this happens once the user has left the page while the write was running, even if they came back to it. Whatever they opened stays.
 - When something else assigns the session, such as an agent running `kan claim`, the page stays and offers **Open KAN-n**. Replacing it would take away what the user is reading.
 - The actions are disabled while the title field is open and while a write for the session is in flight.

@@ -158,7 +158,13 @@ fn a_dismissed_session_still_has_a_detail() {
     let detail = read(&board, LOOSE);
     assert_eq!(detail.session.key, LOOSE);
     assert_eq!(detail.session.task_id, None);
+    assert!(detail.dismissed);
     assert_eq!(rows(&detail), LOOSE_ROWS);
+
+    board
+        .undismiss_sessions(&[LOOSE.into()], "user", 101)
+        .unwrap();
+    assert!(!read(&board, LOOSE).dismissed);
 }
 
 #[test]

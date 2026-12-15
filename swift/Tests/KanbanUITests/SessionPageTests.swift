@@ -245,6 +245,24 @@ func returningToThePageDuringADismissalDoesNotMoveItOn() async throws {
 }
 
 @MainActor
+@Test func openingASessionThatWasJustDismissedOrRestoredCatchesTheBoardUp() async throws {
+  let (model, directory) = try await readyModel()
+  defer { try? FileManager.default.removeItem(at: directory) }
+  let board = try Board(dataDir: directory.path)
+  _ = try board.dismissSessions(sessionKeys: [alpha])
+
+  await model.open(.session(alpha))
+  #expect(model.projection?.session(alpha)?.place == .dismissed)
+  await model.openNeighbor(1)
+  #expect(model.page == .session(alpha), "alpha is the only dismissed session")
+
+  model.closeDetail()
+  _ = try board.undismissSessions(sessionKeys: [alpha])
+  await model.open(.session(alpha))
+  #expect(model.projection?.session(alpha)?.place == .unassigned)
+}
+
+@MainActor
 @Test func aRefusedAssignmentStaysOnThePageAndSaysWhy() async throws {
   let (model, directory) = try await readyModel()
   defer { try? FileManager.default.removeItem(at: directory) }
@@ -273,6 +291,9 @@ func returningToThePageDuringADismissalDoesNotMoveItOn() async throws {
   await model.dismiss(sessions: [loose]).value
   #expect(model.page == .done)
   #expect(model.unassignedNotice == .dismissed([loose]))
+  await model.goBack()?.value
+  #expect(model.page == .session(loose), "closing the last one adds a page, as Escape does")
+  #expect(model.projection?.session(loose)?.place == .dismissed)
 }
 
 @MainActor

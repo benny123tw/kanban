@@ -35,6 +35,12 @@ public enum LoadedDetail: Equatable, Sendable {
   }
 }
 
+extension SessionDetail {
+  var place: SessionPlace {
+    session.taskId.map(SessionPlace.task) ?? (dismissed ? .dismissed : .unassigned)
+  }
+}
+
 extension Board {
   func detail(of target: DetailTarget) throws -> LoadedDetail {
     switch target {
