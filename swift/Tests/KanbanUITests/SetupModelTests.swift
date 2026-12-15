@@ -165,7 +165,7 @@ struct SetupModelTests {
     await model.load()
 
     #expect(model.step == .welcome)
-    #expect(model.primaryTitle == "Get Started")
+    #expect(model.primaryTitle == "Continue")
     #expect(model.primaryEnabled)
     #expect(model.skipTitle == nil)
     #expect(!model.showsBack)
