@@ -266,3 +266,27 @@ jobs:
           DIST: ${{ runner.temp }}/dist
           NOTES: ${{ runner.temp }}/notes/notes.md
         run: bash .github/scripts/publish-release.sh "$DIST" "$NOTES"
+
+  cask:
+    name: Update the Homebrew cask
+    needs: [build, publish]
+    if: needs.build.outputs.prerelease == 'false'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+
+    steps:
+      - name: Check out the cask and its scripts
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            .github/scripts
+            homebrew
+          sparse-checkout-cone-mode: false
+
+      - name: Commit the cask to the tap
+        env:
+          GH_TOKEN: ${{ secrets.HOMEBREW_TAP_TOKEN }}
+          TAP_REPO: benny123tw/homebrew-tap
+          VERSION: ${{ needs.build.outputs.version }}
+        run: bash .github/scripts/update-cask.sh
