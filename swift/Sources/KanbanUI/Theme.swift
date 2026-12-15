@@ -62,6 +62,10 @@ public enum Theme {
   public static let progressTodo = Color(light: 0xD9DAE0, dark: 0x2A2B30)
   public static let notificationPreview = Color(
     light: 0xF0F0F4, dark: 0x28292E, lightOpacity: 0.72, darkOpacity: 0.72)
+  /// The intro's lights: a low one under the board, and the one behind the mark with its ring.
+  static let introAmbient = Color(light: 0x6E96DC, dark: 0x6E96DC, lightOpacity: 0.16, darkOpacity: 0.16)
+  static let introGlow = Color(light: 0x6E96DC, dark: 0xE1E8F5, lightOpacity: 0.20, darkOpacity: 0.20)
+  static let introRing = Color(light: 0x6E96DC, dark: 0xE1E8F5)
   /// Claude's brand clay, used only for its mark.
   public static let claudeMark = Color(light: 0xD97757, dark: 0xD97757)
 
@@ -164,6 +168,8 @@ public enum Theme {
     public static let monoSmall = SwiftUI.Font.system(size: 10.5, design: .monospaced)
     public static let setupTitle = SwiftUI.Font.system(size: 24, weight: .semibold)
     public static let setupLead = SwiftUI.Font.system(size: 14)
+    static let introTitle = SwiftUI.Font.system(size: 44, weight: .semibold)
+    static let introTagline = SwiftUI.Font.system(size: 16)
     public static let setupName = SwiftUI.Font.system(size: 14, weight: .medium)
     public static let setupRow = SwiftUI.Font.system(size: 13.5)
     public static let setupBody = SwiftUI.Font.system(size: 13)
