@@ -20,7 +20,7 @@ use kanban_core::{now_ms, Kanban, RecapPolicy, TaskCommand, DAY_MS};
 
 pub use detail::{
     Intent, IntentSource, LatestNote, NextStep, NextStepSource, Recap, RecapSource, ResumeContext,
-    TaskDetail, TimelineEntry, TimelineEntryKind,
+    SessionDetail, TaskDetail, TimelineEntry, TimelineEntryKind,
 };
 pub use error::BoardError;
 pub use health::{
@@ -53,7 +53,7 @@ pub struct Board {
 #[uniffi::export]
 impl Board {
     /// Open an absolute directory. An omitted or empty path uses the core default.
-    /// `environment` is the app's: a task's detail then follows its `KANBAN_NO_TEXT` and
+    /// `environment` is the app's: a detail then follows its `KANBAN_NO_TEXT` and
     /// `CODEX_HOME` as `kan` does. Without it, the detail reads recaps with no Codex home.
     #[uniffi::constructor(default(environment))]
     pub fn new(
@@ -104,6 +104,15 @@ impl Board {
         Ok(self.kanban.task_detail(&task_id, now_ms())?.into())
     }
 
+    /// One session's view, next step, recap, and own timeline from one read, with or without a task.
+    /// Unknown keys are `NotFound`. Call off the UI thread.
+    pub fn session_detail(&self, session_key: String) -> Result<SessionDetail, BoardError> {
+        if let Some(current) = self.live.publication()? {
+            return current.session_detail(&session_key, self.kanban.recaps());
+        }
+        Ok(self.kanban.session_detail(&session_key, now_ms())?.into())
+    }
+
     pub fn start(&self, observer: Arc<dyn BoardObserver>) -> Result<(), BoardError> {
         self.live
             .start(self.kanban.dir(), self.explicit_directory, observer)
@@ -120,13 +129,19 @@ impl Board {
     }
 
     pub fn task_detail_at(&self, task_id: String, revision: u64) -> Result<TaskDetail, BoardError> {
-        let current = self.live.publication()?.ok_or_else(live::inactive)?;
-        if current.revision != revision {
-            return Err(BoardError::Superseded {
-                current: current.revision,
-            });
-        }
-        current.task_detail(&task_id, self.kanban.recaps())
+        self.live
+            .publication_at(revision)?
+            .task_detail(&task_id, self.kanban.recaps())
+    }
+
+    pub fn session_detail_at(
+        &self,
+        session_key: String,
+        revision: u64,
+    ) -> Result<SessionDetail, BoardError> {
+        self.live
+            .publication_at(revision)?
+            .session_detail(&session_key, self.kanban.recaps())
     }
 
     /// Create an unassigned task for the user and return its ID. Call off the UI thread.

@@ -15,7 +15,7 @@ use std::{
 
 use kanban_core::{BoardLogs, RecapPolicy};
 
-use crate::{BoardError, BoardIssue, BoardObserver, TaskDetail};
+use crate::{BoardError, BoardIssue, BoardObserver, SessionDetail, TaskDetail};
 
 type Refresh = SyncSender<Result<u64, BoardError>>;
 
@@ -123,9 +123,20 @@ impl Publication {
             .task_detail(&self.snapshot, task_id, recaps)?
             .into())
     }
+
+    pub(super) fn session_detail(
+        &self,
+        session_key: &str,
+        recaps: &RecapPolicy,
+    ) -> Result<SessionDetail, BoardError> {
+        Ok(self
+            .logs
+            .session_detail(&self.snapshot, session_key, recaps)?
+            .into())
+    }
 }
 
-pub(super) fn inactive() -> BoardError {
+fn inactive() -> BoardError {
     BoardError::Unavailable {
         message: "the live board is not running".into(),
     }
@@ -248,6 +259,17 @@ impl LiveBoard {
         current.map(Some).ok_or_else(|| BoardError::Unavailable {
             message: "the first live board snapshot is not ready".into(),
         })
+    }
+
+    /// The current publication, when it is still the one the caller has on screen.
+    pub(super) fn publication_at(&self, revision: u64) -> Result<Arc<Publication>, BoardError> {
+        let current = self.publication()?.ok_or_else(inactive)?;
+        if current.revision != revision {
+            return Err(BoardError::Superseded {
+                current: current.revision,
+            });
+        }
+        Ok(current)
     }
 }
 
