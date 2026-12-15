@@ -5,6 +5,7 @@ use clap::{error::ErrorKind, CommandFactory, Parser};
 use cli::{Cli, Command, HookAgent, HooksCommand};
 use kanban_core::health::{self, HealthOptions, HealthReport, Level};
 use kanban_core::hooks::{self, Agent, HookHome, HookReport};
+use kanban_core::login_shell::LoginShell;
 use kanban_core::resolve::{find_session, resolve_session, ResolvedSession, SessionEnv};
 use kanban_core::{
     now_ms, BoardError, BoardSnapshot, ClaimTarget, CommandGitResolver, GitResolver, IntentSource,
@@ -15,6 +16,7 @@ use serde_json::{json, Value};
 use std::io::{self, IsTerminal};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
+use std::time::Duration;
 
 fn main() -> ExitCode {
     let cli = Cli::parse();
@@ -410,6 +412,7 @@ fn cmd_hooks(command: HooksCommand, json: bool) -> Result<ExitCode, BoardError> 
     };
     let timestamp = now_ms();
     let preview = matches!(&command, HooksCommand::Install { dry_run: true, .. });
+    let uninstall_all = matches!(&command, HooksCommand::Uninstall { all: true, .. });
     let reports: Vec<HookReport> = match command {
         HooksCommand::Status => Agent::ALL
             .into_iter()
@@ -425,12 +428,20 @@ fn cmd_hooks(command: HooksCommand, json: bool) -> Result<ExitCode, BoardError> 
                 }
             })
             .collect(),
-        HooksCommand::Uninstall { agents } => agents
+        HooksCommand::Uninstall { all: true, .. } => {
+            let login_shell = LoginShell {
+                override_path: std::env::var_os("KANBAN_LOGIN_SHELL").map(PathBuf::from),
+                timeout: Duration::from_secs(10),
+            };
+            hooks::uninstall_all(&home, &login_shell, timestamp)?
+        }
+        HooksCommand::Uninstall { agents, .. } => agents
             .into_iter()
             .map(|agent| hooks::uninstall(&home, agent.into(), timestamp))
             .collect(),
     };
     let ok = reports.iter().all(|report| report.error.is_none());
+    let changed = reports.iter().any(|report| report.changed);
     if json {
         let agents: Vec<_> = reports
             .into_iter()
@@ -498,6 +509,16 @@ fn cmd_hooks(command: HooksCommand, json: bool) -> Result<ExitCode, BoardError> 
         }
         if let Some(usage) = usage {
             println!("Usage: {usage}");
+        }
+        if uninstall_all && !changed {
+            println!(
+                "{}",
+                if ok {
+                    "No Kanban hooks found; nothing changed."
+                } else {
+                    "Nothing changed. Fix the errors above, then run this again."
+                }
+            );
         }
     }
     Ok(if ok {

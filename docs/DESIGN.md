@@ -279,6 +279,29 @@ The Codex CLI `/hooks` browser uses the trimmed `statusMessage` as the handler t
 
 `kan hooks install --agent codex` merges missing groups into `~/.codex/hooks.json` and uses the same definitions when repairing timing. See [M2 hook installation](m2-plan.md#hook-installation).
 
+### 4.6 Removing every hook (`kan hooks uninstall --all`)
+
+`kan hooks uninstall --agent <agent>` edits the one config that `kan`'s own environment names. `--all` finds every Claude Code and Codex config that has Kanban's hooks and removes them there. It is for `brew uninstall --zap` ([#151](https://github.com/benny123tw/kanban/issues/151)), which deletes Kanban's tools next. A hook left behind would run a missing program on every event, so `--all` changes nothing and exits 1 unless it can check every place below.
+
+- **Where it looks.** For each agent: the directory that `CLAUDE_CONFIG_DIR` or `CODEX_HOME` names in `kan`'s environment, the one it names in the login shell, and the default (`~/.claude`, `~/.codex`). A relative value is ignored. One directory under several names, such as a symlink, is handled once. `--all` cannot find a directory that only a past session or a project's environment named.
+- **Why the login shell.** The setup guide installs to the directories that the login shell names. Homebrew clears its environment and keeps neither variable, so the zap script cannot pass them on.
+- **All checks come first.** `--all` reads every config before it changes any. A config that cannot be read or parsed stops the run. So does a missing directory whose path goes through a link to a missing target, because the config may be on a volume that is not mounted. The report names the path to fix. Any other missing directory, a missing config, and a config without Kanban's hooks are skipped. The `not_connected` state does not mean that a config has no Kanban hooks, because it also covers a handler with the wrong timing. `--all` removes that handler too.
+- **Removal is the same as with `--agent`.** Each config goes through `hooks::uninstall`, which makes the backup. If a write fails, the other configs are still changed, the report says which ones, and the exit code is 1. A second run removes what is left.
+- **Output.** The same as with `--agent`, but only for configs that changed or failed. An agent can appear more than once, with a different `file_path` each time.
+
+**Asking the login shell.** `kanban-core::login_shell` starts the shell in the account record, the one the setup guide asks. It passes `-lic` to zsh, which reads `.zshrc` only when interactive, and `-lc` to any other shell. The inherited `SHELL` is not used, because it can name a shell with other startup files, and the probe would then succeed without the directory that the guide installed to. The app has its own copy of this probe in `LiveSetupService.swift`. Both print the values between NUL bytes after a marker, so a startup file can print other text. Both write to a temporary file, because a background child of a startup file can hold a pipe open. `--all` stops and prints the steps to remove the hooks by hand when the account has no login shell, or when the shell fails, takes longer than 10 seconds, or gives no complete answer. tcsh always fails, because it rejects `-lc`. The steps delete only Kanban's files from `~/.kanban/bin`, with the same command as the README's uninstall steps, because the folder can also hold the user's own tools.
+
+`KANBAN_LOGIN_SHELL` replaces the account's shell, so that tests and manual checks never run the real startup files, as `KANBAN_SETUP_HOME` does for the app's home. Only `--all` reads it. If it is set to anything but an absolute path, `--all` changes nothing and exits 1.
+
+The probe in `kan` differs from the app's in these ways:
+
+- **It sets `SHELL` to the shell it starts.** A startup file may branch on that variable, and `kan` can inherit another value.
+- **It has a session of its own.** `kan` usually has a terminal, and the app has none. An interactive zsh takes the terminal's foreground, even when `kan` runs in the background as it does under Homebrew, and then leaves it with a process group that no longer exists. A shell in a new session has no terminal to take.
+- **It hides `kan`'s own `CLAUDE_CONFIG_DIR` and `CODEX_HOME`.** `kan` already checks those directories. A startup file that sets a variable only when it is unset would otherwise not set its own value.
+- **It allows unset variables.** With `set -u` or `setopt nounset` in a startup file, the app's `"$CODEX_HOME"` fails when the variable is unset, and the app then uses the default directories. `kan` writes `"${CODEX_HOME-}"`, except for fish, which rejects that form and has no such option.
+- **It accepts output after the values.** A `~/.zlogout` runs after the probe's command and can print. The app then uses the default directories, but `--all` would have to stop.
+- **A timeout kills the shell's process group,** not only the shell, so the command that hung does not stay behind.
+
 ---
 ## 5. Unified events, session state machine, and the task layer
 
@@ -585,6 +608,7 @@ A recap never replaces the intent or the next step, and you cannot edit it. Kanb
 | `kan intent --task <task> <text>` / `--clear` | human | Replace the task's intent, or clear the edit (§6) |
 | `kan next --task <task> <text>` / `--clear` | human | Replace the task's next step until a later `NEXT:` line, or clear the edit (§6) |
 | `kan whoami` | agent | Show the resolved session, how it was resolved, and the current task |
+| `kan hooks uninstall --agent <agent>` / `--all` | human | Remove Kanban's hooks from the agents named, or from every config that has them (§4.6). Exactly one of the two is required |
 | `kan doctor [--app <Kanban.app>]` | human | Check hooks, installed tools, PATH, and logs (§7.7). Exits 1 when a check warns |
 
 - Common flags: `--json`, `--session <agent:id>`, `--task <task>` (note / block / unblock / done can target a task directly; humans use this from a terminal; intent and next require it).
@@ -618,6 +642,7 @@ For task and session commands, `--json` writes a result to stdout. Success inclu
 | `kan dismiss <session>... --json` or `kan dismiss --ended --json` | `{ok, dismissed}`, with the keys of the sessions just hidden. `kan undismiss` takes the same keys. |
 | `kan undismiss <session>... --json` | `{ok, undismissed}`, with the keys of the sessions just returned |
 | `kan intent / next --task <task> --json` | `{ok, task, op, cleared}`. The `op` is `intent` or `next_step`. |
+| `kan hooks uninstall --agent <agent> --json` or `kan hooks uninstall --all --json` | `{ok, agents[{agent, file_path, state, events_to_add, events_to_fix, kept_count, backup_path, json_fragment, changed, error}]}`. `ok` is false when any entry has an `error`, and the exit code is then 1. With `--all`, `agents` holds only the configs that changed or failed, so it is empty when no hook was found. If the login shell cannot be asked, the result is `{ok: false, error}`. |
 | `kan doctor --json` | `{ok, data_dir, data_dir_exists, log_files[{name, bytes}], archive_count, archive_bytes, bad_event_lines, bad_task_lines, agents[{agent, config_path, hook_state, events_to_add, events_to_fix, error, last_event_ms}], tools[{name, path, present, executable, matches_app}], reference_tools, path{source, bin_on_path, kan}, findings[{level, code, message}]}`. `ok` is false when any finding is a `warning`, and the exit code is then 1. |
 
 `TaskView` fields: `id`, `title`, `status`, `rollup`, `blocked_reason`, `created_ms`, `updated_ms`, `done_ms`, `archived_ms`, `bindings[{repo_id, branch, bound_ms}]`, `activity[{op, session, text, ts_ms}]`, `sessions[SessionView]`, `intent{text, source, session_key, ts_ms}`, `next_step{text, source, session_key, agent, ts_ms}`. The intent `source` is `first_prompt` or `edited`. The next-step `source` is `session_turn`, `latest_note`, or `edited`.

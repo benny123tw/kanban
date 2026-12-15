@@ -1,3 +1,4 @@
+use std::collections::HashSet;
 use std::ffi::OsString;
 use std::fs::{self, OpenOptions, Permissions};
 use std::io::{self, Write};
@@ -10,6 +11,7 @@ use std::os::unix::fs::OpenOptionsExt;
 use serde::Serialize;
 use serde_json::{json, Map, Value};
 
+use crate::login_shell::LoginShell;
 use crate::BoardError;
 
 const KANBAN_BIN_PREFIX: &str = "$HOME/.kanban/bin/";
@@ -234,6 +236,85 @@ pub fn install(home: &HookHome, agent: Agent, timestamp_ms: u64) -> HookReport {
 
 pub fn uninstall(home: &HookHome, agent: Agent, timestamp_ms: u64) -> HookReport {
     report(home, agent, Action::Uninstall(timestamp_ms))
+}
+
+/// Uninstalls from every config either agent can use: the ones that `home` and the login shell name,
+/// and the defaults. Reports the configs that held hooks. Changes nothing if the login shell cannot
+/// be asked, or if a config cannot be read, in which case it reports only the unreadable ones.
+pub fn uninstall_all(
+    home: &HookHome,
+    login_shell: &LoginShell,
+    timestamp_ms: u64,
+) -> Result<Vec<HookReport>, BoardError> {
+    let [claude_config_dir, codex_home] = login_shell
+        .variables(["CLAUDE_CONFIG_DIR", "CODEX_HOME"])
+        .map_err(|error| BoardError::Unavailable(login_shell_advice(&error)))?;
+    let in_login_shell = HookHome {
+        home: home.home.clone(),
+        claude_config_dir: Some(claude_config_dir.into()),
+        codex_home: Some(codex_home.into()),
+    };
+    let default = HookHome {
+        home: home.home.clone(),
+        claude_config_dir: None,
+        codex_home: None,
+    };
+
+    let mut found = Vec::new();
+    let mut unreadable = Vec::new();
+    for agent in Agent::ALL {
+        let mut checked = HashSet::new();
+        for home in [home, &in_login_shell, &default] {
+            let directory = agent.config_dir(home);
+            let resolved = fs::canonicalize(&directory).unwrap_or_else(|_| directory.clone());
+            if !checked.insert(resolved) {
+                continue;
+            }
+            let mut report = status(home, agent);
+            if report.state == HookState::NotFound {
+                let Some(link) = dangling_link(&directory) else {
+                    continue;
+                };
+                report.error = Some(invalid_config(link, "link to a missing target").to_string());
+            }
+            if report.error.is_some() {
+                unreadable.push(report);
+            } else {
+                found.push((agent, home));
+            }
+        }
+    }
+    if !unreadable.is_empty() {
+        return Ok(unreadable);
+    }
+    Ok(found
+        .into_iter()
+        .map(|(agent, home)| uninstall(home, agent, timestamp_ms))
+        .filter(|report| report.changed || report.error.is_some())
+        .collect())
+}
+
+/// The link that keeps a missing path from resolving: the path itself or a directory above it.
+fn dangling_link(path: &Path) -> Option<&Path> {
+    // A path that ends in a slash names the link's target. `as_path` drops the slash.
+    let path = path.components().as_path();
+    path.ancestors()
+        .find(|ancestor| ancestor.is_symlink() && !ancestor.exists())
+}
+
+fn login_shell_advice(error: &io::Error) -> String {
+    format!(
+        "could not read CLAUDE_CONFIG_DIR and CODEX_HOME from your login shell: {error}
+Nothing was changed, because a config that they name could be missed. To remove the hooks by hand:
+  1. Run `~/.kanban/bin/kan hooks uninstall --agent claude --agent codex`. Name only the agents you use.
+  2. If you use CLAUDE_CONFIG_DIR or CODEX_HOME, run it once with them set and once with them unset.
+  3. Check that no agent config mentions `kanban-hook`, then delete Kanban's tools and only those:
+     cd ~/.kanban/bin && rm -f kan kanban-hook .kanban-tools.json .kanban-tools.lock \
+         .kanban-tools.recovery.json kan.kanban-tmp kanban-hook.kanban-tmp \
+         kan.kanban-previous kanban-hook.kanban-previous \
+         .kanban-tools.json.kanban-tmp .kanban-tools.recovery.json.kanban-tmp
+If `brew uninstall --zap` ran this, run it again. It skips the hooks when `kan` is gone."
+    )
 }
 
 #[derive(Clone, Copy)]
