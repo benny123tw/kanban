@@ -556,11 +556,11 @@ A recap never replaces the intent or the next step, and you cannot edit it. Kanb
 
 ### 7.6 CLI contract (🧪 `kanban-cli`, binary `kan`)
 
-`kan` is the **write interface** for agents (and a terminal convenience for you). Commands should be **short, predictable, and `--json`-able**. The full list is `kan whoami / claim / note / block / unblock / done / reopen / archive / unarchive / intent / next / new / list / show / release`, plus `kan hooks` and `kan doctor` for setup.
+`kan` is the **write interface** for agents (and a terminal convenience for you). Commands should be **short, predictable, and `--json`-able**. The full list is `kan whoami / claim / note / block / unblock / done / reopen / archive / unarchive / dismiss / undismiss / intent / next / new / list / show / release`, plus `kan hooks` and `kan doctor` for setup.
 
 | Command | Who | What it does |
 |---|---|---|
-| `kan list [--all]` | human / agent | Tasks and their sessions. `--all` includes unarchived Done tasks and unassigned details. |
+| `kan list [--all]` | human / agent | Tasks and their sessions. `--all` includes unarchived Done tasks, unassigned details, and dismissed sessions in their own section. Without it, one line counts the unassigned sessions and, after them, the dismissed ones. |
 | `kan list --archived` | human / agent | Archived tasks and their sessions |
 | `kan show <task>` | human / agent | Task details, session resume commands, activity |
 | `kan new <title> [--here]` | human | Open a task; `--here` binds the current git branch (default branches are not bound) |
@@ -576,12 +576,16 @@ A recap never replaces the intent or the next step, and you cannot edit it. Kanb
 | `kan archive --all-done` | human | Archive every unarchived done task and print the count |
 | `kan archive --done-before <duration>` | human | Archive every unarchived done task finished more than `<duration>` ago, written in whole days such as `7d`, and print the count. It skips a task unarchived since its latest `done` and writes `by: "user"`. It selects the same tasks as the app's automatic archive and never creates a missing data directory |
 | `kan unarchive <task>` | human | Return an archived task to Done |
+| `kan dismiss <session>...` | human | Hide unassigned sessions from the list (§5.6). Every session is checked before anything is written: an unknown name, an ambiguous prefix, or a session that a task owns is an error. A session already dismissed is not |
+| `kan dismiss --ended` | human | Hide every unassigned session that has ended and print the count |
+| `kan undismiss <session>...` | human | Return dismissed sessions to the unassigned list. A session that is not dismissed is left alone |
 | `kan intent --task <task> <text>` / `--clear` | human | Replace the task's intent, or clear the edit (§6) |
 | `kan next --task <task> <text>` / `--clear` | human | Replace the task's next step until a later `NEXT:` line, or clear the edit (§6) |
 | `kan whoami` | agent | Show the resolved session, how it was resolved, and the current task |
 | `kan doctor [--app <Kanban.app>]` | human | Check hooks, installed tools, PATH, and logs (§7.7). Exits 1 when a check warns |
 
 - Common flags: `--json`, `--session <agent:id>`, `--task <task>` (note / block / unblock / done can target a task directly; humans use this from a terminal; intent and next require it).
+- **`dismiss` and `undismiss` take sessions only as arguments**, in the forms `--session` accepts. They never resolve the current session, so an agent cannot hide itself by accident, and they refuse `--session` rather than ignore it. Both write `by: "user"`.
 - **“Current task”** = the task the current session is assigned to (claim or branch). If there is none, error and tell the caller to claim first.
 - **How the session is resolved** (`resolve.rs`):
   1. `--session` (full key, session id, or a unique prefix).
@@ -608,6 +612,8 @@ For task and session commands, `--json` writes a result to stdout. Success inclu
 | `kan note / block / unblock / done --json` | `{ok, op, task, session}`. The `session` can be `null` when targeting a task directly with `--task`. |
 | `kan reopen / archive / unarchive <task> --json` | `{ok, task}` |
 | `kan archive --all-done --json` or `kan archive --done-before <duration> --json` | `{ok, archived}`, with the count of tasks just archived |
+| `kan dismiss <session>... --json` or `kan dismiss --ended --json` | `{ok, dismissed}`, with the keys of the sessions just hidden. `kan undismiss` takes the same keys. |
+| `kan undismiss <session>... --json` | `{ok, undismissed}`, with the keys of the sessions just returned |
 | `kan intent / next --task <task> --json` | `{ok, task, op, cleared}`. The `op` is `intent` or `next_step`. |
 | `kan doctor --json` | `{ok, data_dir, data_dir_exists, log_files[{name, bytes}], archive_count, archive_bytes, bad_event_lines, bad_task_lines, agents[{agent, config_path, hook_state, events_to_add, events_to_fix, error, last_event_ms}], tools[{name, path, present, executable, matches_app}], reference_tools, path{source, bin_on_path, kan}, findings[{level, code, message}]}`. `ok` is false when any finding is a `warning`, and the exit code is then 1. |
 

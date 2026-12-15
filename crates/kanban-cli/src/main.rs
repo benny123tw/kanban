@@ -5,7 +5,7 @@ use clap::{error::ErrorKind, CommandFactory, Parser};
 use cli::{Cli, Command, HookAgent, HooksCommand};
 use kanban_core::health::{self, HealthOptions, HealthReport, Level};
 use kanban_core::hooks::{self, Agent, HookHome, HookReport};
-use kanban_core::resolve::{resolve_session, ResolvedSession, SessionEnv};
+use kanban_core::resolve::{find_session, resolve_session, ResolvedSession, SessionEnv};
 use kanban_core::{
     now_ms, BoardError, BoardSnapshot, ClaimTarget, CommandGitResolver, GitResolver, IntentSource,
     Kanban, NextStepSource, RecapPolicy, RecapSource, SessionState, SessionView, TaskCommand,
@@ -161,6 +161,9 @@ fn run(cli: Cli) -> Result<ExitCode, BoardError> {
         Command::Unarchive { task_id } => {
             cmd_user_task_op(&ctx, TaskCommand::Unarchive, task_id.as_deref())
         }
+        Command::Dismiss { ended: true, .. } => cmd_dismiss_ended(&ctx),
+        Command::Dismiss { sessions, .. } => cmd_dismiss(&ctx, &sessions),
+        Command::Undismiss { sessions } => cmd_undismiss(&ctx, &sessions),
         Command::Intent { text, clear } => {
             let text = edit_text(&text, clear, "intent text")?;
             cmd_edit(&ctx, "intent", TaskCommand::Intent(&text), text.is_empty())
@@ -652,11 +655,21 @@ fn cmd_list(ctx: &Ctx, all: bool, archived: bool) -> Result<(), BoardError> {
             }
         } else {
             let live = snap.unassigned.iter().filter(|s| !s.ended).count();
+            let dismissed = match snap.dismissed.len() {
+                0 => String::new(),
+                count => format!(" · {count} dismissed"),
+            };
             println!(
-                "▸ unassigned: {} session(s) ({} still open; --all to expand)",
+                "▸ unassigned: {} session(s) ({} still open; --all to expand){dismissed}",
                 snap.unassigned.len(),
                 live
             );
+        }
+    }
+    if !archived && all && !snap.dismissed.is_empty() {
+        println!("dismissed ({}):", snap.dismissed.len());
+        for s in &snap.dismissed {
+            println!("        · {}  {}", session_line(snap.now_ms, s), s.key);
         }
     }
     if snap.bad_event_lines + snap.bad_task_lines > 0 {
@@ -968,6 +981,107 @@ fn cmd_archive_done(ctx: &Ctx, older_than_days: Option<u64>) -> Result<(), Board
     } else {
         let unit = if count == 1 { "task" } else { "tasks" };
         println!("Archived {count} done {unit}.");
+    }
+    Ok(())
+}
+
+fn named_sessions(
+    ctx: &Ctx,
+    snap: &BoardSnapshot,
+    names: &[String],
+    missing: &str,
+) -> Result<Vec<SessionView>, BoardError> {
+    reject_session_flag(ctx)?;
+    if names.is_empty() {
+        return Err(BoardError::Invalid(missing.into()));
+    }
+    names.iter().map(|name| find_session(snap, name)).collect()
+}
+
+fn reject_session_flag(ctx: &Ctx) -> Result<(), BoardError> {
+    match ctx.session {
+        Some(_) => Err(BoardError::Invalid(
+            "name the session as an argument, not with --session".into(),
+        )),
+        None => Ok(()),
+    }
+}
+
+fn cmd_dismiss(ctx: &Ctx, names: &[String]) -> Result<(), BoardError> {
+    let snap = ctx.snapshot()?;
+    let sessions = named_sessions(ctx, &snap, names, "missing session, or --ended")?;
+    for session in &sessions {
+        if let Some(task_id) = &session.task_id {
+            return Err(BoardError::Conflict {
+                message: format!(
+                    "session {} belongs to {task_id}; only an unassigned session can be dismissed",
+                    session.key
+                ),
+                task_id: task_id.clone(),
+            });
+        }
+    }
+    let keys: Vec<String> = sessions.into_iter().map(|session| session.key).collect();
+    let dismissed = ctx
+        .board
+        .dismiss_sessions_with(&keys, "user", ctx.now, &ctx.git)?;
+    if ctx.json {
+        println!("{}", json!({"ok": true, "dismissed": dismissed}));
+        return Ok(());
+    }
+    for key in &keys {
+        if dismissed.contains(key) {
+            println!("{key} dismissed");
+        } else if snap.dismissed.iter().any(|session| &session.key == key) {
+            println!("{key} was already dismissed");
+        } else {
+            println!("{key} changed while it was being dismissed; check kan list");
+        }
+    }
+    Ok(())
+}
+
+fn cmd_dismiss_ended(ctx: &Ctx) -> Result<(), BoardError> {
+    reject_session_flag(ctx)?;
+    let keys: Vec<String> = ctx
+        .snapshot()?
+        .unassigned
+        .into_iter()
+        .filter(|session| session.ended)
+        .map(|session| session.key)
+        .collect();
+    let dismissed = ctx
+        .board
+        .dismiss_sessions_with(&keys, "user", ctx.now, &ctx.git)?;
+    if ctx.json {
+        println!("{}", json!({"ok": true, "dismissed": dismissed}));
+        return Ok(());
+    }
+    match dismissed.len() {
+        0 => println!("No ended unassigned sessions to dismiss."),
+        1 => println!("Dismissed 1 ended session (kan list --all to show)."),
+        count => println!("Dismissed {count} ended sessions (kan list --all to show)."),
+    }
+    Ok(())
+}
+
+fn cmd_undismiss(ctx: &Ctx, names: &[String]) -> Result<(), BoardError> {
+    let snap = ctx.snapshot()?;
+    let keys: Vec<String> = named_sessions(ctx, &snap, names, "missing session")?
+        .into_iter()
+        .map(|session| session.key)
+        .collect();
+    let undismissed = ctx.board.undismiss_sessions(&keys, "user", ctx.now)?;
+    if ctx.json {
+        println!("{}", json!({"ok": true, "undismissed": undismissed}));
+        return Ok(());
+    }
+    for key in &keys {
+        if undismissed.contains(key) {
+            println!("{key} undismissed");
+        } else {
+            println!("{key} was not dismissed");
+        }
     }
     Ok(())
 }

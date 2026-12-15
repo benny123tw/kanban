@@ -84,6 +84,16 @@ fn lookup(snap: &BoardSnapshot, needle: &str) -> Result<Option<SessionView>, Boa
     }
 }
 
+/// A session on the board, by the same names `--session` accepts: the full key, the session ID, or a
+/// unique prefix of either.
+pub fn find_session(snap: &BoardSnapshot, name: &str) -> Result<SessionView, BoardError> {
+    if name.trim().is_empty() {
+        return Err(BoardError::Invalid("session must not be empty".into()));
+    }
+    lookup(snap, name)?
+        .ok_or_else(|| BoardError::NotFound(format!("session '{name}' is not in the event log")))
+}
+
 fn explicit(
     snap: &BoardSnapshot,
     raw: &str,
