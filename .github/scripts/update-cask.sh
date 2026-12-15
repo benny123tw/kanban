@@ -51,7 +51,7 @@ if [[ -n "$blob" ]] && cmp -s "$temp/current.rb" "$temp/kanban.rb"; then
     echo "$TAP_REPO already has this cask for Kanban $VERSION."
     exit 0
 fi
-fields=(-f "message=build: update kanban to $VERSION" -f "content=$(base64 < "$temp/kanban.rb" | tr -d '\n')")
+fields=(-f "message=build(cask): update kanban to $VERSION" -f "content=$(base64 < "$temp/kanban.rb" | tr -d '\n')")
 if [[ -n "$blob" ]]; then
     fields+=(-f "sha=$blob")
 fi

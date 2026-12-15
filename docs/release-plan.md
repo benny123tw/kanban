@@ -64,7 +64,7 @@ The cask's source is [homebrew/kanban.rb](../homebrew/kanban.rb) in this reposit
 Homebrew quits Kanban, runs the zap's script, removes the app, and then moves the zap's files to the Trash (read in the source of Homebrew 7.0.21).
 
 1. **The script removes the hooks.** It runs `~/.kanban/bin/kan hooks uninstall --all` ([DESIGN §4.6](DESIGN.md#46-removing-every-hook-kan-hooks-uninstall---all)). The agents' hooks run `~/.kanban/bin/kanban-hook`, so deleting the tools first would leave each agent running a missing program on every event.
-2. **If the script fails, the zap stops.** The app, tools, and data stay, and `kan` says what to fix. Fix it and run the zap again. A `kan` from 0.5.0 or earlier does not know `--all`, so the zap stops there too. Replace the tools in **Settings › Agents & Tools** first.
+2. **If the script fails, the zap stops.** The app, tools, and data stay, and `kan` says what to fix. Homebrew before 7.0.10 removes the app before it runs the script, so there only the tools and data stay. Fix it and run the zap again. A `kan` from 0.5.0 or earlier does not know `--all`, so the zap stops there too. Replace the tools in **Settings › Agents & Tools** first.
 3. **If `kan` is already gone, the script does nothing.** The zap goes on, and the cask's caveats say to check the agent configs for `kanban-hook`.
 
 The zap then trashes these paths and nothing else:
@@ -104,7 +104,7 @@ Do this before you tag `v0.6.0`.
 
 After `v0.6.0` is published:
 
-1. Run `brew install --cask benny123tw/tap/kanban`. On a Mac that has Kanban from the DMG, add `--adopt`, or Homebrew stops because the app already exists.
+1. Run `brew install --cask benny123tw/tap/kanban`. On a Mac that has Kanban from the DMG, first update it to this version in the app, then add `--adopt`, or Homebrew stops because the app already exists. For a cask with `auto_updates`, `--adopt` does not compare versions, so it would record the new version and keep an older app.
 2. Run `brew audit --cask --strict --online benny123tw/tap/kanban`.
 3. Add the `brew` commands to the README's Install and Uninstall. They are not there yet, because the cask does not exist before that release.
 

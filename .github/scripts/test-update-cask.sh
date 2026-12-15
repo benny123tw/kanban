@@ -115,7 +115,7 @@ if TEST_TOKEN= run "no token" 1 0.6.0; then
 fi
 if run "first release" 0 0.6.0; then
     expect "first release" log '^curl https://github\.com/benny123tw/kanban/releases/download/v0\.6\.0/Kanban-0\.6\.0\.dmg$'
-    expect "first release" log '--method PUT repos/owner/homebrew-tap/contents/Casks/kanban\.rb -f message=build: update kanban to 0\.6\.0 -f --jq'
+    expect "first release" log '--method PUT repos/owner/homebrew-tap/contents/Casks/kanban\.rb -f message=build\(cask\): update kanban to 0\.6\.0 -f --jq'
     expect_commit "first release" 0.6.0
 fi
 if FAKE_GET_STATUS=401 run "bad token" 1 0.6.0; then
