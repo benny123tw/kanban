@@ -306,8 +306,8 @@ fn login_shell_advice(error: &io::Error) -> String {
     format!(
         "could not read CLAUDE_CONFIG_DIR and CODEX_HOME from your login shell: {error}
 Nothing was changed, because a config that they name could be missed. To remove the hooks by hand:
-  1. If you use CLAUDE_CONFIG_DIR or CODEX_HOME, set it in your terminal.
-  2. Run `~/.kanban/bin/kan hooks uninstall --agent claude --agent codex`. Name only the agents you use.
+  1. Run `~/.kanban/bin/kan hooks uninstall --agent claude --agent codex`. Name only the agents you use.
+  2. If you use CLAUDE_CONFIG_DIR or CODEX_HOME, run it once with them set and once with them unset.
   3. Check that no agent config mentions `kanban-hook`, then delete Kanban's tools and only those:
      cd ~/.kanban/bin && rm -f kan kanban-hook .kanban-tools.json .kanban-tools.lock \
          .kanban-tools.recovery.json kan.kanban-tmp kanban-hook.kanban-tmp \
