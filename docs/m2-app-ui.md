@@ -414,7 +414,7 @@ The copy comes from Rust, so the CLI and the app use the same wording. Each noti
 
 A full-window guide connects Kanban to the agents. It installs the command-line tools, merges Kanban's hooks into the agents Benny picks, and asks for notification permission. The approved mockup is canvas page “v4 Setup guide” (2026-12-08). The Rust installer behind it is `kanban-core::hooks`, shared with `kan hooks` ([m2-plan, Hook installation](m2-plan.md#hook-installation)).
 
-**When it shows.** The board window shows the guide in place of the board on the first launch. UserDefaults key `setupState` is `none` (absent), `deferred`, or `completed`. Set Up Later sets `deferred`, and Open Board on Done sets `completed`. Neither shows the guide again automatically. **Kanban › Set Up Agents…** (after About in the app menu) always opens the guide at Welcome, with every status read again. While the guide shows, the window has no sidebar or toolbar, the guide is not a history page, and Go › Back and Forward are disabled.
+**When it shows.** The board window shows the guide in place of the board on the first launch, after the [welcome intro](#111-welcome-intro). UserDefaults key `setupState` is `none` (absent), `deferred`, or `completed`. Set Up Later sets `deferred`, and Open Board on Done sets `completed`. Neither shows the guide again automatically. **Kanban › Set Up Agents…** (after About in the app menu) always opens the guide at Welcome, with every status read again. While the guide shows, the window has no sidebar or toolbar, the guide is not a history page, and Go › Back and Forward are disabled.
 
 **Layout.** One step at a time in a 560 pt column, centered vertically.
 - **Header**, 48 pt: progress dots centered (current 18 × 6 pt in ink, past 6 pt in tertiary ink, later 6 pt in `progressTodo`), and Set Up Later as a ghost button on the right on every step but Done.
@@ -423,7 +423,7 @@ A full-window guide connects Kanban to the agents. It installs the command-line 
 
 | Step | Content | Primary | Skip |
 | --- | --- | --- | --- |
-| Welcome | App mark, “Set up Kanban”, the three steps, “Nothing outside Kanban changes until you confirm it on the step that changes it.” | Get Started | |
+| Welcome | App mark, “Set up Kanban”, the three steps, “Nothing outside Kanban changes until you confirm it on the step that changes it.” | Continue | |
 | 1 Command-line tools | `~/.kanban/bin` with `kan` and `kanban-hook` and their state: Not installed, Installed, or Differs from the app. “Put kan on your PATH” with the line for the login shell and Copy, and the PATH check result | Install when neither tool is there; Replace Tools when a tool is not the app's copy or only one is there; then Continue | Skip |
 | 2 Agents | One card per agent: checkbox, mark, name, config path, note | Continue (disabled with nothing picked) | Skip for Now (goes to Notifications) |
 | 2 Review | One card per picked agent: state, Adds, Keeps, Backup; Show what Kanban adds | Install Hooks, then Continue | |
@@ -478,6 +478,46 @@ Show what Kanban adds discloses the exact JSON per agent. When some agents fail,
 - The trademarks belong to Anthropic and OpenAI. The marks only identify which agent a setting applies to.
 
 **Testing.** `SetupModel` takes a `SetupService` protocol, and tests use a fake. The live service honors `KANBAN_SETUP_HOME`, for manual checks against a scratch home. With it set, the service skips reading `CLAUDE_CONFIG_DIR` and `CODEX_HOME`, so a manual check never sees the real configs.
+
+### 11.1 Welcome intro
+
+The first time Kanban opens, about ten seconds of animation with music greet Benny before the guide. The approved mockup is canvas page “v6 Welcome intro” (2026-12-15, the On click ending), and the decisions are recorded in [#148](https://github.com/benny123tw/kanban/issues/148).
+
+**When it plays.** Only when `setupState` is absent or `none` and the UserDefaults key `introPlayed` is not set.
+- `introPlayed` is set when the welcome screen is ready or the intro is skipped. `setupState` alone is not enough, because it is written only when setup ends: quitting halfway through the guide would play the intro again.
+- Quitting before the welcome screen plays it again from the start. Closing the window stops the music, and reopening it starts over. Closing it on the welcome screen fades the music, and the screen is still there on reopening.
+- Upgrades, **Kanban › Set Up Agents…**, and Settings never play it.
+
+**What happens.** The times are the music's, at 96 bpm.
+
+| Time | Picture | Music |
+| --- | --- | --- |
+| 0 to 2.5 s | A low light rises; Working, Needs you, and Done fade in one after another | Pad |
+| 2.5, 3.75, 5.0 s | A sample card drops into each column, whose edge flashes its color | Marimba F♯, A, D |
+| 7.5 s | The cards fade, and the columns fold into the three bars of the board mark, in their colors | Strike, piano, harp run |
+| 8.33, 8.54, 8.75 s | “Welcome”, “to”, “Kanban” appear, and one bar glows with each | Last three harp notes |
+| 8.95 s | “Know when your agents need you.” | |
+| 9.2 s | Get Started appears, Set Up Later replaces Skip, and the screen waits | Tail, to 17.5 s |
+| Get Started + 1.3 s | The bars shrink into the guide's app mark and turn to its ink, and the guide's Welcome step assembles around them | |
+
+- **Waits for Get Started.** The screen never moves on by itself, so nobody loses the welcome by looking away. The guide's own first button says Continue, so the same label does not appear twice in a row.
+- **Skip** or Esc goes to the welcome screen, not into the guide, and fades the music out.
+- **Sound plays, with no mute button.** It plays once and follows the Mac's volume keys.
+- **Reduce Motion:** nothing moves or scales, and everything still appears on the same beats.
+- **Layout.** The stage is 1280 × 800, centered, and scales down for smaller windows but never up. The real guide sits underneath, and the bars end on the bounds its app mark reports, so they land on it at any window size.
+- **Colors** are the theme's, so the intro follows the light appearance, which the mockup does not show. The Done bar uses tertiary ink, because `done` is too faint for a solid bar.
+
+**Music.** “Dawn” ships as a rendered file, `swift/Resources/Intro.m4a`. The app never runs Walzer. The score is `swift/Resources/Intro.music.js`, and a change to its cue times must also change the animation's.
+- The animation follows the player's position, so it stays on the beat when the audio starts late. If the file is missing, fails, or stops advancing, a clock takes over and the intro runs silently. It never blocks setup.
+- The recording contains MIT-licensed sounds, so the bundle carries `ThirdPartyNotices.txt`. It holds the notices that apply to the recording and Sparkle's license, not Walzer's full notices file, which mostly covers packages Kanban does not ship.
+
+**Replay, for testing.** There is no menu item. macOS lets launch arguments override saved defaults for one run. Quit Kanban first, because it stays in the menu bar:
+
+```bash
+open -b io.github.benny123tw.kanban --args -setupState none -introPlayed NO
+```
+
+Kanban Dev takes the same arguments with `io.github.benny123tw.kanban.dev`.
 
 ### 4.6 Status lists (M3)
 
