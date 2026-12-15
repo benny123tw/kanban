@@ -597,6 +597,7 @@ fn cmd_list(ctx: &Ctx, all: bool, archived: bool) -> Result<(), BoardError> {
             "now_ms": snap.now_ms,
             "tasks": tasks,
             "unassigned": if archived { &[][..] } else { &snap.unassigned },
+            "dismissed": if archived { &[][..] } else { &snap.dismissed },
             "notifications": if archived { Vec::new() } else { snap.notifications() },
             "bad_event_lines": snap.bad_event_lines,
             "bad_task_lines": snap.bad_task_lines,

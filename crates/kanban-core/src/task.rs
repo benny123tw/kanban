@@ -28,6 +28,10 @@ pub enum TaskOpKind {
     Intent,
     /// Replaces the derived next step until a later `NEXT:` line; no text restores it
     NextStep,
+    /// Hides `session` from the unassigned list. Names no task.
+    Dismiss,
+    /// Returns a dismissed `session` to the unassigned list. Names no task.
+    Undismiss,
 }
 
 /// One line of `tasks.jsonl`. Fields are optional depending on the op.
@@ -37,7 +41,7 @@ pub struct TaskOp {
     pub v: u32,
     pub ts_ms: u64,
     pub op: TaskOpKind,
-    /// Task id (optional for release)
+    /// Task id (optional for release, absent for dismiss and undismiss)
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub task: Option<String>,
     /// Session key that performed the op, "claude:<id>"; None when a human ran it from a terminal
@@ -134,6 +138,8 @@ pub struct TaskLedger {
     /// Per session, every explicit claim (`Some(task id)`) and release (`None`) with its time, in order. Lets a
     /// `/clear` handoff read the old session's claim as it was at the handoff, unaffected by later ops.
     pub history: HashMap<String, Vec<(u64, Option<String>)>>,
+    /// Sessions hidden from the unassigned list. A task's ownership, by claim or branch, comes first.
+    pub dismissed: HashSet<String>,
     pub bad_lines: u64,
 }
 
@@ -234,6 +240,16 @@ pub fn fold_tasks(ops: &[TaskOp]) -> TaskLedger {
             }
             continue;
         }
+        if matches!(op.op, TaskOpKind::Dismiss | TaskOpKind::Undismiss) {
+            if let Some(s) = &op.session {
+                if op.op == TaskOpKind::Dismiss {
+                    ledger.dismissed.insert(s.clone());
+                } else {
+                    ledger.dismissed.remove(s);
+                }
+            }
+            continue;
+        }
         let Some(i) = key.and_then(|k| index.get(&k).copied()) else {
             continue;
         };
@@ -247,6 +263,7 @@ pub fn fold_tasks(ops: &[TaskOp]) -> TaskLedger {
                 if let Some(s) = &op.session {
                     ledger.claims.insert(s.clone(), task.id.clone());
                     ledger.released.remove(s);
+                    ledger.dismissed.remove(s);
                     ledger
                         .history
                         .entry(s.clone())
@@ -282,7 +299,10 @@ pub fn fold_tasks(ops: &[TaskOp]) -> TaskLedger {
             TaskOpKind::Unarchive => task.archived_ms = None,
             TaskOpKind::Intent => task.intent_edit = task_edit(op),
             TaskOpKind::NextStep => task.next_step_edit = task_edit(op),
-            TaskOpKind::Create | TaskOpKind::Release => unreachable!(),
+            TaskOpKind::Create
+            | TaskOpKind::Release
+            | TaskOpKind::Dismiss
+            | TaskOpKind::Undismiss => unreachable!(),
         }
         task.activity.push(TaskNote {
             ts_ms: op.ts_ms,

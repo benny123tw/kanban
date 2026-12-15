@@ -217,6 +217,36 @@ fn replacement_rotation_and_a_partial_line_converge() {
 }
 
 #[test]
+fn a_dismissal_and_its_undo_are_published() {
+    let directory = tempfile::tempdir().unwrap();
+    let dir = directory.path();
+    let now = kanban_core::now_ms();
+    append(
+        dir,
+        EVENTS_FILE,
+        &format!(
+            r#"{{"agent":"codex","session_id":"scratch","event":"SessionStart","ts_ms":{now}}}"#
+        ),
+    );
+    let board = board(dir);
+    let receive = start(&board, false);
+    let (first, _) = updated(&receive, |s| s.unassigned.len() == 1);
+
+    let keys = board
+        .dismiss_sessions(vec!["codex:scratch".into()])
+        .unwrap();
+    let (hidden, snapshot) = updated(&receive, |s| s.unassigned.is_empty());
+    assert!(hidden > first);
+    assert_eq!(snapshot.dismissed[0].key, "codex:scratch");
+
+    board.undismiss_sessions(keys).unwrap();
+    let (restored, snapshot) = updated(&receive, |s| s.dismissed.is_empty());
+    assert!(restored > hidden);
+    assert_eq!(snapshot.unassigned[0].key, "codex:scratch");
+    board.stop();
+}
+
+#[test]
 fn a_failed_refresh_reports_before_return_and_keeps_the_last_good_snapshot() {
     let directory = tempfile::tempdir().unwrap();
     let dir = directory.path();

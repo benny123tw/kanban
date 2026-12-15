@@ -283,6 +283,35 @@ fn assign_session_moves_an_unassigned_session_onto_a_task_and_returns_typed_erro
 }
 
 #[test]
+fn dismissed_sessions_cross_the_bindings_and_undo_takes_the_returned_keys() {
+    let tmp = tempfile::tempdir().unwrap();
+    mixed_board::write(tmp.path());
+    let board = Board::new(
+        Some(tmp.path().to_str().unwrap().into()),
+        Default::default(),
+    )
+    .unwrap();
+    let original = board.snapshot().unwrap().unassigned;
+
+    let hidden = board
+        .dismiss_sessions(vec!["claude:work".into(), "codex:scratch".into()])
+        .unwrap();
+    assert_eq!(hidden, ["codex:scratch"], "a task owns claude:work");
+    let snapshot = board.snapshot().unwrap();
+    assert!(snapshot.unassigned.is_empty());
+    assert_eq!(snapshot.dismissed, original);
+    let mut bytes = Vec::new();
+    <BoardSnapshot as Lower<UniFfiTag>>::write(snapshot.clone(), &mut bytes);
+    let decoded = <BoardSnapshot as Lift<UniFfiTag>>::try_read(&mut bytes.as_slice()).unwrap();
+    assert_eq!(decoded, snapshot);
+
+    assert_eq!(board.undismiss_sessions(hidden.clone()), Ok(hidden));
+    let snapshot = board.snapshot().unwrap();
+    assert_eq!(snapshot.unassigned, original);
+    assert!(snapshot.dismissed.is_empty());
+}
+
+#[test]
 fn edits_done_and_reopen_write_user_ops_and_show_on_the_task() {
     let tmp = tempfile::tempdir().unwrap();
     let board = Board::new(
