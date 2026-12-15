@@ -159,16 +159,34 @@ struct BoardMark: View {
     case outlined(Color)
   }
 
-  private static let barHeights: [CGFloat] = [9, 6, 3.5]
+  /// The bars of a mark drawn in some bounds.
+  struct Bars: Equatable {
+    fileprivate static let heights: [CGFloat] = [9, 6, 3.5]
+    fileprivate static let width: CGFloat = 2.6
+    fileprivate static let gap: CGFloat = 1.1
+
+    var rects: [CGRect]
+    var cornerRadius: CGFloat
+
+    init(in bounds: CGRect) {
+      let unit = bounds.width / (3 * Self.width + 2 * Self.gap)
+      rects = Self.heights.indices.map { index in
+        CGRect(
+          x: bounds.minX + CGFloat(index) * (Self.width + Self.gap) * unit, y: bounds.minY,
+          width: Self.width * unit, height: Self.heights[index] * unit)
+      }
+      cornerRadius = unit
+    }
+  }
 
   let size: CGFloat
   let style: Style
 
   var body: some View {
     let unit = size / 12
-    HStack(alignment: .top, spacing: 1.1 * unit) {
-      ForEach(Self.barHeights, id: \.self) { height in
-        bar(unit: unit).frame(width: 2.6 * unit, height: height * unit)
+    HStack(alignment: .top, spacing: Bars.gap * unit) {
+      ForEach(Bars.heights, id: \.self) { height in
+        bar(unit: unit).frame(width: Bars.width * unit, height: height * unit)
       }
     }
     .frame(height: 9 * unit, alignment: .top)
