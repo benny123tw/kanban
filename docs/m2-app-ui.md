@@ -523,7 +523,7 @@ A 48 pt check sits above the title, where Welcome has the app mark.
 **Checks.** A green disc with a white check marks what worked. Text switches at once and only the mark moves, because crossfading words looked like late text.
 - A check draws itself (§2.4) only when its result arrives while the step is on screen: an install, a hook, a PATH check, or permission Benny just gave. Anything already done when the step appears, on reopening the guide or after Back, shows its finished check.
 - `kanban-hook` starts 80 ms after `kan`.
-- Waiting shows a gray ring. Work in progress, a retry included, turns a green arc on that ring once it has taken 300 ms.
+- Waiting shows a gray ring. Work in progress, a retry included, turns a green arc on that ring once it has taken 300 ms. The error callout on Review dims at the same point. It keeps its place, so a quick retry does not make the card jump.
 - Only the large check on Done has a halo. The rows under it are already settled.
 - Failures keep the red square and things left to do keep the orange dot. Neither gets a check or any motion.
 - The agent checkboxes on Agents use the same green.

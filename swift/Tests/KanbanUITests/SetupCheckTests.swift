@@ -27,9 +27,9 @@ import Testing
       try await count { red, green, blue in green > red + 60 && green > blue + 40 }
     }
 
-    /// Error text, and the marks for failures.
+    /// Error text, and the marks for failures, unless they are dimmed.
     func red() async throws -> Double {
-      try await count { red, green, blue in red > green + 60 && red > blue + 60 && green < blue + 40 }.checks
+      try await count { red, green, blue in red > green + 90 && red > blue + 90 && green < blue + 40 }.checks
     }
 
     private func count(_ matches: (Int, Int, Int) -> Bool) async throws -> (checks: Double, area: CGRect) {
@@ -227,16 +227,21 @@ import Testing
     defer { hosted.close() }
     for _ in 0..<5 { await hosted.primary() }
     let before = try await hosted.green()
+    let error = try await hosted.red()
 
     var during: (checks: Double, area: CGRect)?
+    var oldError: Double?
     service.duringInstall = {
-      try await Task.sleep(for: Theme.Motion.loaderDelay + .milliseconds(100))
+      try await Task.sleep(for: Theme.Motion.loaderDelay + .milliseconds(300))
       during = try await hosted.green()
+      oldError = try await hosted.red()
     }
     await hosted.model.retry(.codex)
     let retrying = try #require(during)
     #expect(retrying.checks > before.checks && retrying.checks < before.checks + 0.8)
     #expect(retrying.area.maxY > before.area.maxY + 40)
+    // Each red mark is about a third of a check: the one in the header goes, and the one in the callout dims.
+    #expect(oldError ?? error < error - 0.6)
   }
 
   @Test func reduceMotionFadesWholeChecksIn() async throws {

@@ -432,9 +432,13 @@ private struct SetupChangeCard: View {
           }
           .buttonStyle(KanbanButtonStyle(kind: .secondary))
         }
+        .opacity(installing ? 0.5 : 1)
+        .animation(installing ? Theme.Motion.stale : nil, value: installing)
       }
     }
   }
+
+  private var installing: Bool { model.installingAgents.contains(row.agent) }
 
   private var details: some View {
     Grid(alignment: .topLeading, horizontalSpacing: 16, verticalSpacing: 8) {
@@ -467,7 +471,7 @@ private struct SetupChangeCard: View {
   }
 
   private var state: (label: String, mark: SetupMark) {
-    if model.installingAgents.contains(row.agent) { return ("Installing…", .working) }
+    if installing { return ("Installing…", .working) }
     if row.error != nil { return ("Not changed", .failed) }
     guard installed else { return ("Ready", .idle) }
     return row.agent == .codex && row.changed ? ("Needs trust", .attention) : ("Connected", .ok)

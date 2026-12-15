@@ -198,6 +198,8 @@ public enum Theme {
     public static let refreshTurn: Duration = .milliseconds(640)
     /// Waits shorter than this show no spinner.
     public static let loaderDelay: Duration = .milliseconds(300)
+    /// Dims what a running attempt is about to replace, once it has taken as long as `loaderDelay`.
+    static let stale = Animation.easeOut(duration: hoverDuration).delay(0.3)
     /// A check's disc grows a little past its edge and settles.
     static let checkFill = Animation.timingCurve(0.34, 1.56, 0.64, 1, duration: 0.36)
     static let checkDraw = Animation.timingCurve(0.65, 0, 0.35, 1, duration: 0.26)

@@ -111,7 +111,7 @@ struct SetupMarkView: View {
   var body: some View {
     ZStack {
       Circle()
-        .strokeBorder(Theme.done.opacity(0.65), lineWidth: Self.ringWidth)
+        .strokeBorder(Theme.done, lineWidth: Self.ringWidth)
         .opacity(mark == .idle || mark == .working ? 1 : 0)
         .animation(
           mark == .ok && animates && !reduceMotion ? .easeOut(duration: 0.28).delay(delay).speed(speed) : nil,
