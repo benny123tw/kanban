@@ -307,16 +307,40 @@ fn a_config_that_cannot_be_read_leaves_every_config_alone() {
 }
 
 #[test]
-fn a_link_to_a_missing_directory_leaves_every_config_alone() {
-    let setup = Setup::new("");
+fn a_dangling_link_in_a_config_path_leaves_every_config_alone() {
+    for directory in [
+        "link",
+        "link/",
+        "link/claude",
+        "link/claude/",
+        "chain/claude",
+    ] {
+        let setup = Setup::new(&format!("CLAUDE_CONFIG_DIR=\"$HOME/{directory}\""));
+        let codex = setup.install("codex", ".codex");
+        symlink(setup.path("unmounted"), setup.path("link")).unwrap();
+        symlink(setup.path("link"), setup.path("chain")).unwrap();
+
+        let output = setup.uninstall_all();
+
+        assert_eq!(output.status.code(), Some(1), "{directory}");
+        let link = setup.path(directory.split('/').next().unwrap());
+        let error = format!("{}: link to a missing target", link.display());
+        assert!(stdout(&output).contains(&error), "{directory}");
+        assert!(codex.is_untouched());
+    }
+}
+
+#[test]
+fn a_missing_directory_below_a_working_link_is_skipped() {
+    let setup = Setup::new("CLAUDE_CONFIG_DIR=\"$HOME/link/missing/\"");
     let codex = setup.install("codex", ".codex");
-    symlink(setup.path("unmounted"), setup.path(".claude")).unwrap();
+    fs::create_dir(setup.path("mounted")).unwrap();
+    symlink(setup.path("mounted"), setup.path("link")).unwrap();
 
-    let output = setup.uninstall_all();
+    let result = setup.uninstall_all_json();
 
-    assert_eq!(output.status.code(), Some(1));
-    assert!(stdout(&output).contains(setup.path(".claude").to_str().unwrap()));
-    assert!(codex.is_untouched());
+    assert_eq!(result["agents"].as_array().unwrap().len(), 1);
+    assert!(codex.is_removed(&result["agents"][0]));
 }
 
 #[test]

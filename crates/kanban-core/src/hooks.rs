@@ -272,11 +272,10 @@ pub fn uninstall_all(
             }
             let mut report = status(home, agent);
             if report.state == HookState::NotFound {
-                if !directory.is_symlink() {
+                let Some(link) = dangling_link(&directory) else {
                     continue;
-                }
-                let error = invalid_config(&directory, "links to a missing directory");
-                report.error = Some(error.to_string());
+                };
+                report.error = Some(invalid_config(link, "link to a missing target").to_string());
             }
             if report.error.is_some() {
                 unreadable.push(report);
@@ -293,6 +292,14 @@ pub fn uninstall_all(
         .map(|(agent, home)| uninstall(home, agent, timestamp_ms))
         .filter(|report| report.changed || report.error.is_some())
         .collect())
+}
+
+/// The link that keeps a missing path from resolving: the path itself or a directory above it.
+fn dangling_link(path: &Path) -> Option<&Path> {
+    // A path that ends in a slash names the link's target. `as_path` drops the slash.
+    let path = path.components().as_path();
+    path.ancestors()
+        .find(|ancestor| ancestor.is_symlink() && !ancestor.exists())
 }
 
 fn login_shell_advice(error: &io::Error) -> String {
