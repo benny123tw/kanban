@@ -450,6 +450,8 @@ Priority order:
 - Claiming or assigning the session clears the dismissal. Releasing it later returns it to the unassigned list.
 - The session that follows a `/clear` has a new key, so it is not dismissed.
 - **Ownership is decided under `tasks.lock`.** `dismiss_sessions` reads the event logs and resolves Git for the named sessions first. Under the lock it applies the §5.5 rules to the current ledger and skips any session that a task owns by a claim, an inherited claim, or a branch. A claim that lands first wins, and a later claim clears the dismissal. It does not fingerprint the event logs and retry, as `assign_session` does. A claim built on old events would put a session on the wrong task, but a dismissal built on old events has no effect while a task owns the session.
+- **A bulk dismissal checks again that each session has ended.** `dismiss_ended_sessions` takes the keys that the caller picked from a snapshot. Under the lock it reads the event logs again and skips a session that has resumed. Without the check, that session would stay hidden while it works. `dismiss_sessions` has no such check, because you can dismiss a running session on purpose.
+- Undo always clears the dismissal, even when a task has come to own the session by its branch. The session stays under the task, and returns to the unassigned list once the task is done.
 - One call takes any number of sessions and writes all its ops in one append. A session that needs no change gets no op.
 
 ---
@@ -539,7 +541,7 @@ A recap never replaces the intent or the next step, and you cannot edit it. Kanb
 
 - Snapshots use owned data for the UniFFI adapter. The Rust `TaskCommand` borrows note text and block reasons. The persisted `TaskOp` owns its data.
 - Main records: `SessionView` (key, agent, cwd, repo, worktree, branch, state, half_done, title, intent, next_step, blocked_reason, resume_command, task_id, assignment, notifiable, …), `TaskView` (id, title, status, rollup, bindings, activity, sessions), `BoardSnapshot` (tasks, unassigned, dismissed, bad-line counts), `BoardNotification` (deliberately not named `Notification`, to avoid clashing with Swift Foundation).
-- main entry point `Kanban`: `open(dir)`, `snapshot(now)`, `create_task`, `claim`, `release`, `task_op`, `dismiss_sessions`, `undismiss_sessions`. All `&self`.
+- main entry point `Kanban`: `open(dir)`, `snapshot(now)`, `create_task`, `claim`, `release`, `task_op`, `dismiss_sessions`, `dismiss_ended_sessions`, `undismiss_sessions`. All `&self`.
 - `BoardError::Io` carries the failed path and the original `std::io::Error`. The UniFFI adapter maps core errors to its own error type.
 - `Kanban::snapshot` creates a `CommandGitResolver` per read. The resolver's `RefCell` cache stays local to the call, so the UniFFI `Board` can be shared across threads.
 
@@ -560,7 +562,7 @@ A recap never replaces the intent or the next step, and you cannot edit it. Kanb
 
 | Command | Who | What it does |
 |---|---|---|
-| `kan list [--all]` | human / agent | Tasks and their sessions. `--all` includes unarchived Done tasks, unassigned details, and dismissed sessions in their own section. Without it, one line counts the unassigned sessions and, after them, the dismissed ones. |
+| `kan list [--all]` | human / agent | Tasks and their sessions. `--all` includes unarchived Done tasks, unassigned details, and dismissed sessions in their own section. Without it, one line counts the unassigned sessions and, after them, the dismissed ones. The line also shows when every one of them is dismissed. |
 | `kan list --archived` | human / agent | Archived tasks and their sessions |
 | `kan show <task>` | human / agent | Task details, session resume commands, activity |
 | `kan new <title> [--here]` | human | Open a task; `--here` binds the current git branch (default branches are not bound) |
@@ -576,7 +578,7 @@ A recap never replaces the intent or the next step, and you cannot edit it. Kanb
 | `kan archive --all-done` | human | Archive every unarchived done task and print the count |
 | `kan archive --done-before <duration>` | human | Archive every unarchived done task finished more than `<duration>` ago, written in whole days such as `7d`, and print the count. It skips a task unarchived since its latest `done` and writes `by: "user"`. It selects the same tasks as the app's automatic archive and never creates a missing data directory |
 | `kan unarchive <task>` | human | Return an archived task to Done |
-| `kan dismiss <session>...` | human | Hide unassigned sessions from the list (§5.6). Every session is checked before anything is written: an unknown name, an ambiguous prefix, or a session that a task owns is an error. A session already dismissed is not |
+| `kan dismiss <session>...` | human | Hide unassigned sessions from the list (§5.6). Every session is checked before anything is written: an unknown name, an ambiguous prefix, or a session that a task owns is an error. A session already dismissed is not. If an agent claims one of them during the command, that one is reported and left alone, and the others are still hidden |
 | `kan dismiss --ended` | human | Hide every unassigned session that has ended and print the count |
 | `kan undismiss <session>...` | human | Return dismissed sessions to the unassigned list. A session that is not dismissed is left alone |
 | `kan intent --task <task> <text>` / `--clear` | human | Replace the task's intent, or clear the edit (§6) |
@@ -585,7 +587,7 @@ A recap never replaces the intent or the next step, and you cannot edit it. Kanb
 | `kan doctor [--app <Kanban.app>]` | human | Check hooks, installed tools, PATH, and logs (§7.7). Exits 1 when a check warns |
 
 - Common flags: `--json`, `--session <agent:id>`, `--task <task>` (note / block / unblock / done can target a task directly; humans use this from a terminal; intent and next require it).
-- **`dismiss` and `undismiss` take sessions only as arguments**, in the forms `--session` accepts. They never resolve the current session, so an agent cannot hide itself by accident, and they refuse `--session` rather than ignore it. Both write `by: "user"`.
+- **`dismiss` and `undismiss` take sessions only as arguments**, in the forms `--session` accepts. They never resolve the current session, so an agent cannot hide itself by accident, and they refuse `--session` and `--task` rather than ignore them. Both write `by: "user"`.
 - **“Current task”** = the task the current session is assigned to (claim or branch). If there is none, error and tell the caller to claim first.
 - **How the session is resolved** (`resolve.rs`):
   1. `--session` (full key, session id, or a unique prefix).
@@ -670,7 +672,7 @@ The adapter uses typed records and enums. Use `kan list --json` to inspect the c
 - `create_task_from_session(session_key, title) -> Result<String, BoardError>` creates a task and claims it for the selected session. It checks for existing assignment under the task lock. An assigned session returns `Conflict` with its task ID, and repeatedly changing event logs return `Unavailable`.
 - 🧪 (M3) `health_report(home, claude_config_dir, codex_home, data_dir, app_tools, path, path_source) -> Result<HealthReport, BoardError>` is a free function over `health::report` (§7.7). Relative paths return `Invalid`; everything else becomes a finding.
 - 🧪 (M3) `assign_session(session_key, task_id) -> Result<String, BoardError>` claims an existing task for a session that is still unassigned. It shares those checks and the stamp after a `/clear`, and attaches the session's Git info, so a feature branch binds as with `kan claim`. Git is resolved outside `tasks.lock`. An ended session is accepted, so finished work can be filed. An already-assigned session returns `Conflict`. A done task returns `Invalid`. An unknown session or task returns `NotFound`. None of these refusals, nor exhausted retries, writes anything. An I/O error during the append itself can still leave the claim in the ledger, as with every ledger write.
-- 🧪 `dismiss_sessions(session_keys) -> Result<Vec<String>, BoardError>` and `undismiss_sessions(session_keys) -> Result<Vec<String>, BoardError>` hide unassigned sessions and return them (§5.6). Each returns the keys it changed. A key that needs no change, or that a task owns, is skipped without an error. Undo passes the returned keys to the other call. `BoardSnapshot.dismissed` lists the hidden sessions.
+- 🧪 `dismiss_sessions(session_keys) -> Result<Vec<String>, BoardError>` and `undismiss_sessions(session_keys) -> Result<Vec<String>, BoardError>` hide unassigned sessions and return them (§5.6). Each returns the keys it changed. A key that needs no change is skipped without an error, and `dismiss_sessions` also skips one that a task owns. `dismiss_ended_sessions(session_keys)` does the same for a bulk dismissal and also skips a session that has resumed. Undo passes the returned keys to the other call. `BoardSnapshot.dismissed` lists the hidden sessions.
 
 ### 8.3 Swift integration
 

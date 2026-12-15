@@ -718,6 +718,14 @@ public final class BoardModel {
     }
   }
 
+  /// `dismiss` for the ended sessions on screen. One that has resumed since stays in the list.
+  @discardableResult
+  public func dismissEnded(sessions sessionKeys: [String]) -> Task<Void, Never> {
+    changeDismissal(of: sessionKeys, notice: UnassignedNotice.dismissed) {
+      try $0.dismissEndedSessions(sessionKeys: $1)
+    }
+  }
+
   @discardableResult
   public func undismiss(sessions sessionKeys: [String]) -> Task<Void, Never> {
     changeDismissal(of: sessionKeys, notice: nil) { try $0.undismissSessions(sessionKeys: $1) }

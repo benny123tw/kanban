@@ -867,7 +867,7 @@ struct DismissAllEndedButton: View {
     let ended = model.projection?.endedUnassigned ?? []
     if !ended.isEmpty {
       Button {
-        model.dismiss(sessions: ended)
+        model.dismissEnded(sessions: ended)
       } label: {
         Text("Dismiss All Ended").foregroundStyle(Theme.inkSecondary)
       }

@@ -647,30 +647,30 @@ fn cmd_list(ctx: &Ctx, all: bool, archived: bool) -> Result<(), BoardError> {
             println!("done: {} task(s) (--all to show)", done.len());
         }
     }
-    if !archived && !snap.unassigned.is_empty() {
-        if all {
+    if !archived && all {
+        if !snap.unassigned.is_empty() {
             println!("unassigned ({}, no notifications):", snap.unassigned.len());
-            for s in &snap.unassigned {
-                println!("        · {}  {}", session_line(snap.now_ms, s), s.key);
-            }
-        } else {
-            let live = snap.unassigned.iter().filter(|s| !s.ended).count();
-            let dismissed = match snap.dismissed.len() {
-                0 => String::new(),
-                count => format!(" · {count} dismissed"),
-            };
-            println!(
-                "▸ unassigned: {} session(s) ({} still open; --all to expand){dismissed}",
-                snap.unassigned.len(),
-                live
-            );
         }
-    }
-    if !archived && all && !snap.dismissed.is_empty() {
-        println!("dismissed ({}):", snap.dismissed.len());
+        for s in &snap.unassigned {
+            println!("        · {}  {}", session_line(snap.now_ms, s), s.key);
+        }
+        if !snap.dismissed.is_empty() {
+            println!("dismissed ({}):", snap.dismissed.len());
+        }
         for s in &snap.dismissed {
             println!("        · {}  {}", session_line(snap.now_ms, s), s.key);
         }
+    } else if !archived && snap.unassigned.len() + snap.dismissed.len() > 0 {
+        let live = snap.unassigned.iter().filter(|s| !s.ended).count();
+        let dismissed = match snap.dismissed.len() {
+            0 => String::new(),
+            count => format!(" · {count} dismissed"),
+        };
+        println!(
+            "▸ unassigned: {} session(s) ({} still open; --all to expand){dismissed}",
+            snap.unassigned.len(),
+            live
+        );
     }
     if snap.bad_event_lines + snap.bad_task_lines > 0 {
         println!(
@@ -991,20 +991,25 @@ fn named_sessions(
     names: &[String],
     missing: &str,
 ) -> Result<Vec<SessionView>, BoardError> {
-    reject_session_flag(ctx)?;
+    reject_target_flags(ctx)?;
     if names.is_empty() {
         return Err(BoardError::Invalid(missing.into()));
     }
     names.iter().map(|name| find_session(snap, name)).collect()
 }
 
-fn reject_session_flag(ctx: &Ctx) -> Result<(), BoardError> {
-    match ctx.session {
-        Some(_) => Err(BoardError::Invalid(
+fn reject_target_flags(ctx: &Ctx) -> Result<(), BoardError> {
+    if ctx.session.is_some() {
+        return Err(BoardError::Invalid(
             "name the session as an argument, not with --session".into(),
-        )),
-        None => Ok(()),
+        ));
     }
+    if ctx.task.is_some() {
+        return Err(BoardError::Invalid(
+            "--task cannot be used here; these commands take sessions without a task".into(),
+        ));
+    }
+    Ok(())
 }
 
 fn cmd_dismiss(ctx: &Ctx, names: &[String]) -> Result<(), BoardError> {
@@ -1042,7 +1047,7 @@ fn cmd_dismiss(ctx: &Ctx, names: &[String]) -> Result<(), BoardError> {
 }
 
 fn cmd_dismiss_ended(ctx: &Ctx) -> Result<(), BoardError> {
-    reject_session_flag(ctx)?;
+    reject_target_flags(ctx)?;
     let keys: Vec<String> = ctx
         .snapshot()?
         .unassigned
@@ -1052,7 +1057,7 @@ fn cmd_dismiss_ended(ctx: &Ctx) -> Result<(), BoardError> {
         .collect();
     let dismissed = ctx
         .board
-        .dismiss_sessions_with(&keys, "user", ctx.now, &ctx.git)?;
+        .dismiss_ended_sessions_with(&keys, "user", ctx.now, &ctx.git)?;
     if ctx.json {
         println!("{}", json!({"ok": true, "dismissed": dismissed}));
         return Ok(());

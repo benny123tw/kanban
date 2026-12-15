@@ -464,6 +464,38 @@ impl Kanban {
         now_ms: u64,
         git: &dyn GitResolver,
     ) -> Result<Vec<String>, BoardError> {
+        self.dismiss_checked(session_keys, by, now_ms, git, false)
+    }
+
+    /// `dismiss_sessions` for keys picked because their sessions had ended. A session that resumed
+    /// since then is skipped too: a dismissal would keep it hidden while it works.
+    pub fn dismiss_ended_sessions(
+        &self,
+        session_keys: &[String],
+        by: &str,
+        now_ms: u64,
+    ) -> Result<Vec<String>, BoardError> {
+        self.dismiss_ended_sessions_with(session_keys, by, now_ms, &CommandGitResolver::new())
+    }
+
+    pub fn dismiss_ended_sessions_with(
+        &self,
+        session_keys: &[String],
+        by: &str,
+        now_ms: u64,
+        git: &dyn GitResolver,
+    ) -> Result<Vec<String>, BoardError> {
+        self.dismiss_checked(session_keys, by, now_ms, git, true)
+    }
+
+    fn dismiss_checked(
+        &self,
+        session_keys: &[String],
+        by: &str,
+        now_ms: u64,
+        git: &dyn GitResolver,
+        only_ended: bool,
+    ) -> Result<Vec<String>, BoardError> {
         let sessions = reader::read_all_events(&self.dir)?.fold_sessions();
         let by_key: HashMap<_, _> = sessions.iter().map(|s| (s.key.as_str(), s)).collect();
         let mut seen = HashSet::new();
@@ -477,11 +509,18 @@ impl Kanban {
         }
         let handoffs = clear_handoffs(&sessions);
         self.store().transact(|ledger| {
+            // Git lookups and the wait for the lock can take long enough for a session to resume.
+            let resumed = if only_ended {
+                self.running_sessions(&seen, now_ms)?
+            } else {
+                HashSet::new()
+            };
             let assignments = AssignmentLookup::new(ledger);
             let keys: Vec<String> = known
                 .iter()
                 .filter(|(key, git)| {
                     !ledger.dismissed.contains(*key)
+                        && !resumed.contains(*key)
                         && assignments
                             .resolve(key, git.as_ref(), &handoffs)
                             .0
@@ -491,6 +530,25 @@ impl Kanban {
                 .collect();
             Ok((session_ops(TaskOpKind::Dismiss, &keys, by, now_ms), keys))
         })
+    }
+
+    fn running_sessions(
+        &self,
+        session_keys: &HashSet<&str>,
+        now_ms: u64,
+    ) -> Result<HashSet<String>, BoardError> {
+        let mut sessions = reader::read_all_events(&self.dir)?.fold_sessions();
+        sessions.retain(|session| {
+            session_keys.contains(session.key.as_str())
+                && !session::effective_state_and_ended(
+                    session,
+                    now_ms,
+                    &self.cfg,
+                    &session::claude_transcript_shows_interrupt,
+                )
+                .1
+        });
+        Ok(sessions.into_iter().map(|session| session.key).collect())
     }
 
     /// Return dismissed sessions to the unassigned list. Returns the keys it restored, in the given

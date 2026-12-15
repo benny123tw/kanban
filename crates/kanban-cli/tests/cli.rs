@@ -985,6 +985,14 @@ fn dismiss_hides_named_sessions_and_undismiss_returns_them() {
     assert!(unassigned.contains("codex:done") && !unassigned.contains("claude:s3"));
     assert!(dismissed.contains("claude:s3") && dismissed.contains("codex:s2"));
 
+    ab_json(&env, cwd, &["dismiss", "s1", "done", "codex:done-2"]);
+    let (_, plain, _) = ab(&env, cwd, &["list"], &[]);
+    assert!(
+        plain.contains("unassigned: 0 session(s) (0 still open; --all to expand) · 5 dismissed"),
+        "{plain}"
+    );
+    ab_json(&env, cwd, &["undismiss", "s1", "done", "codex:done-2"]);
+
     let log = std::fs::read(env.home.join("tasks.jsonl")).unwrap();
     let (code, out, _) = ab(&env, cwd, &["dismiss", "s3"], &[]);
     assert_eq!(
@@ -1082,6 +1090,18 @@ fn dismiss_checks_every_session_before_it_writes() {
             &["not with --session"],
         ),
         (&["dismiss", "--session", "s1"], &["not with --session"]),
+        (
+            &["dismiss", "--ended", "--task", "KAN-1"],
+            &["--task cannot be used here"],
+        ),
+        (
+            &["--task", "KAN-1", "dismiss", "s1"],
+            &["--task cannot be used here"],
+        ),
+        (
+            &["undismiss", "s1", "--task", "KAN-1"],
+            &["--task cannot be used here"],
+        ),
         (&["undismiss", "nope"], &["'nope' is not in the event log"]),
     ] {
         let result = ab_json(&env, cwd, args);

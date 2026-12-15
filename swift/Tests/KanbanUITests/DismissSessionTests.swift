@@ -10,14 +10,18 @@ private func makeDirectory() throws -> URL {
   let now = wallMs()
   let events = ["done-1", "done-2"].flatMap { id in
     ["SessionStart", "SessionEnd"].map { event in
-      #"{"ts_ms":\#(now - 60_000),"agent":"codex","session_id":"\#(id)","event":"\#(event)"}"# + "\n"
+      #"{"ts_ms":\#(now - 60_000),"agent":"codex","session_id":"\#(id)","event":"\#(event)"}"#
     }
   }
+  try append(events, to: directory)
+  return directory
+}
+
+private func append(_ events: [String], to directory: URL) throws {
   let handle = try FileHandle(forWritingTo: directory.appendingPathComponent("events.jsonl"))
   defer { try? handle.close() }
   try handle.seekToEnd()
-  try handle.write(contentsOf: Data(events.joined().utf8))
-  return directory
+  try handle.write(contentsOf: Data(events.map { $0 + "\n" }.joined().utf8))
 }
 
 @MainActor
@@ -64,13 +68,27 @@ private func keys(_ items: [UnassignedItem]?) -> Set<String> {
   // The board on screen is behind: an agent has claimed one of them.
   _ = try Board(dataDir: directory.path).assignSession(sessionKey: "codex:done-2", taskId: "KAN-4")
 
-  await model.dismiss(sessions: onScreen).value
+  await model.dismissEnded(sessions: onScreen).value
 
   #expect(keys(model.projection?.unassigned) == ["codex:loose"])
   #expect(keys(model.projection?.dismissed) == ["codex:done-1"])
   #expect(model.unassignedNotice == .dismissed(["codex:done-1"]))
   let task = try #require(try Board(dataDir: directory.path).snapshot().tasks.first { $0.id == "KAN-4" })
   #expect(task.sessions.contains { $0.key == "codex:done-2" })
+}
+
+@MainActor
+@Test func dismissingTheEndedSessionsSkipsOneThatResumed() async throws {
+  let directory = try makeDirectory()
+  defer { try? FileManager.default.removeItem(at: directory) }
+  let model = await readyModel(directory)
+  let onScreen = try #require(model.projection?.endedUnassigned)
+  try append([#"{"ts_ms":\#(wallMs()),"agent":"codex","session_id":"done-2","event":"UserPromptSubmit"}"#], to: directory)
+
+  await model.dismissEnded(sessions: onScreen).value
+
+  #expect(keys(model.projection?.unassigned) == ["codex:loose", "codex:done-2"])
+  #expect(model.unassignedNotice == .dismissed(["codex:done-1"]))
 }
 
 @MainActor
@@ -97,7 +115,7 @@ private func keys(_ items: [UnassignedItem]?) -> Set<String> {
   let model = await readyModel(directory)
   try FileManager.default.removeItem(at: directory)
 
-  for write in [model.dismiss(sessions:), model.undismiss(sessions:)] {
+  for write in [model.dismiss(sessions:), model.dismissEnded(sessions:), model.undismiss(sessions:)] {
     model.unassignedNotice = nil
     await write(["codex:loose"]).value
     guard case .failed(let message) = model.unassignedNotice else {

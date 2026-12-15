@@ -127,6 +127,40 @@ fn new_activity_does_not_bring_a_dismissed_session_back() {
 }
 
 #[test]
+fn dismissing_ended_sessions_skips_one_that_resumed_after_it_was_picked() {
+    let (_dir, board) = board(&[
+        event("review", "SessionStart", "/tmp/review", 10),
+        event("review", "SessionEnd", "/tmp/review", 20),
+        event("resumed", "SessionStart", "/tmp/resumed", 10),
+        event("resumed", "SessionEnd", "/tmp/resumed", 20),
+    ]);
+    let picked: Vec<String> = snapshot(&board, &NoGit)
+        .unassigned
+        .into_iter()
+        .filter(|session| session.ended)
+        .map(|session| session.key)
+        .collect();
+    assert_eq!(picked.len(), 2);
+    let resume = Racing(|| {
+        append(
+            &board,
+            &[event("resumed", "UserPromptSubmit", "/tmp/resumed", 90)],
+        );
+    });
+
+    let hidden = board
+        .dismiss_ended_sessions_with(&picked, "user", 100, &resume)
+        .unwrap();
+
+    assert_eq!(hidden, [REVIEW]);
+    assert_eq!(
+        listed(&snapshot(&board, &NoGit).unassigned),
+        ["codex:resumed"]
+    );
+    assert_eq!(dismiss(&board, &["codex:resumed"]), ["codex:resumed"]);
+}
+
+#[test]
 fn claiming_clears_the_dismissal_even_after_a_release() {
     for assign in [false, true] {
         let (_dir, board) = two_sessions();
@@ -234,7 +268,7 @@ fn the_session_after_a_clear_is_not_dismissed() {
     assert_eq!(listed(&snap.dismissed), [SCRATCH]);
 }
 
-/// Runs a write once, while the dismissal resolves Git and before it takes the ledger lock.
+/// Runs a write while the dismissal resolves Git, before it takes the ledger lock.
 struct Racing<F: Fn()>(F);
 
 impl<F: Fn()> GitResolver for Racing<F> {
