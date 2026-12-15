@@ -1,4 +1,4 @@
-use clap::{Parser, Subcommand, ValueEnum};
+use clap::{ArgGroup, Parser, Subcommand, ValueEnum};
 use kanban_core::hooks::Agent;
 use std::path::PathBuf;
 
@@ -192,10 +192,18 @@ pub(crate) enum HooksCommand {
         dry_run: bool,
     },
     /// Remove Kanban hooks from the selected agents
+    #[command(group = ArgGroup::new("target").required(true))]
     Uninstall {
         /// Agent to configure, repeatable
-        #[arg(long = "agent", value_name = "AGENT", required = true)]
+        #[arg(long = "agent", value_name = "AGENT", group = "target")]
         agents: Vec<HookAgent>,
+        /// Remove the hooks from every Claude Code and Codex config that has them
+        ///
+        /// Besides the default directories, kan looks where CLAUDE_CONFIG_DIR and CODEX_HOME point,
+        /// both in its own environment and in your login shell. If it cannot read a config or ask the
+        /// login shell, it changes nothing and exits 1.
+        #[arg(long, group = "target")]
+        all: bool,
     },
 }
 
