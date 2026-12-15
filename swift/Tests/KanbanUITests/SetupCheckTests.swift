@@ -170,8 +170,8 @@ import Testing
     #expect(tools.contains(try await hosted.checks()), "the PATH check just ran, so it draws")
 
     await hosted.primary()
-    #expect(model.step == .agents)
-    #expect(try await hosted.checks() > 1.6)
+    #expect(model.step == .agents && model.selected == [.claude, .codex])
+    #expect(try await hosted.checks() == 0, "picking an agent is a choice, not a result")
     model.skip()
     await hosted.window.settle()
     #expect(model.step == .notify && model.notifications == .on)

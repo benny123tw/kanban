@@ -526,7 +526,7 @@ A 48 pt check sits above the title, where Welcome has the app mark.
 - Waiting shows a gray ring. Work in progress, a retry included, turns a green arc on that ring once it has taken 300 ms. The error callout on Review dims at the same point. It keeps its place, so a quick retry does not make the card jump.
 - Only the large check on Done has a halo. The rows under it are already settled.
 - Failures keep the red square and things left to do keep the orange dot. Neither gets a check or any motion.
-- The agent checkboxes on Agents use the same green.
+- The checkboxes on Agents are `ink` with a `primaryInk` check, because picking an agent is a choice and nothing has happened yet. Green always means something worked. They draw the same way when picked.
 - Under Reduce Motion, checks fade in whole over 120 ms and there is no halo.
 
 **Agent marks.** Claude Code and Codex are identified by their marks, drawn bare at 20 pt on Agents and 14 pt on Review.

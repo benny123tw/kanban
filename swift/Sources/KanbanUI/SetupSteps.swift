@@ -273,7 +273,8 @@ private struct SetupAgentPick: View {
     let checked = selected || agent.availability == .connected
     ZStack {
       RoundedRectangle(cornerRadius: 4).strokeBorder(Theme.done, lineWidth: 1.5).opacity(checked ? 0 : 1)
-      DrawnCheck(drawn: checked, size: 16, timing: .icon, cornerRadius: 4)
+      DrawnCheck(
+        drawn: checked, size: 16, timing: .icon, cornerRadius: 4, fill: Theme.ink, check: Theme.primaryInk)
     }
     .frame(width: 16, height: 16)
     .accessibilityHidden(true)

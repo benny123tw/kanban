@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// A green disc with a white check. It draws itself when `drawn` turns true, and stays still when it is already drawn
+/// A filled disc with a check, green unless told otherwise. It draws itself when `drawn` turns true, and stays still when it is already drawn
 /// as it first appears.
 struct DrawnCheck: View {
   /// Seconds from the start: the ring closes around the edge, the disc fills it, then the check is drawn.
@@ -24,6 +24,8 @@ struct DrawnCheck: View {
   var halo = false
   /// The disc is a circle without one.
   var cornerRadius: CGFloat?
+  var fill = Theme.success
+  var check = Color.white
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
   @Environment(\.checkSpeed) private var speed
 
@@ -45,12 +47,12 @@ struct DrawnCheck: View {
           .animation(motion(.easeOut(duration: ring), after: 0), value: drawn)
       }
       RoundedRectangle(cornerRadius: cornerRadius ?? size / 2)
-        .fill(Theme.success)
+        .fill(fill)
         .scaleEffect(drawn ? 1 : 0)
         .animation(motion(Theme.Motion.checkFill, after: timing.disc, leaving: Theme.Motion.checkLeave), value: drawn)
       CheckShape()
         .trim(from: 0, to: drawn ? 1 : 0)
-        .stroke(.white, style: StrokeStyle(lineWidth: size * timing.weight, lineCap: .round, lineJoin: .round))
+        .stroke(check, style: StrokeStyle(lineWidth: size * timing.weight, lineCap: .round, lineJoin: .round))
         .animation(motion(Theme.Motion.checkDraw, after: timing.check), value: drawn)
     }
     .frame(width: size, height: size)
