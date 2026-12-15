@@ -26,12 +26,15 @@ func themeMeetsContrastTargets(scheme: ColorScheme) {
 
   let glyphs: [(String, Color)] = [
     ("needsYou", Theme.needsYou), ("blocked", Theme.blocked), ("working", Theme.working),
-    ("waiting", Theme.waiting), ("done", Theme.done),
+    ("waiting", Theme.waiting), ("done", Theme.done), ("success", Theme.success),
   ]
   for (name, token) in glyphs {
     let ratio = contrast(token.resolve(in: environment), card)
     #expect(ratio >= 3, "\(scheme) \(name) on card: \(ratio):1")
   }
+
+  let check = contrast(Color.white.resolve(in: environment), Theme.success.resolve(in: environment))
+  #expect(check >= 3, "\(scheme) white check on success: \(check):1")
 }
 
 @Test func selectionRingIsTheSystemAccent() {

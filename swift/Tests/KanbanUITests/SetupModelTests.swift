@@ -254,6 +254,24 @@ struct SetupModelTests {
     #expect(service.toolInstalls == 0)
   }
 
+  @Test func checkingThePathAgainKeepsTheLastGoodResultUntilTheNewOneArrives() async {
+    let service = FakeSetupService()
+    service.tools = service.tools.map { ToolStatus(name: $0.name, state: .installed) }
+    let model = SetupModel(service: service) { _ in }
+    await model.primary()
+    await model.primary()
+    #expect(model.step == .agents && model.pathCheck == .found)
+
+    service.pausePathCheck = true
+    model.back()
+    await service.waitForPathCheck()
+    #expect(model.pathCheck == .found)
+    service.resolvePathCheck(.missing)
+    while model.pathCheck == .found { await Task.yield() }
+    #expect(model.pathCheck == .missing)
+    #expect(service.pathChecks == 2)
+  }
+
   @Test(arguments: [
     [ToolState.differs, .installed], [.installed, .notInstalled], [.differs, .differs],
   ])

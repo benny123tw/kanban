@@ -96,6 +96,7 @@ The app resolves colors from the application-wide appearance (§4.8). Light uses
 | `working` | `#4EA7FC` | `#2169BD` | Working glyph |
 | `waiting` | `#808189` | `#676972` | Waiting-for-next glyph |
 | `done` | `#63646A` | `#767781` | Done glyph |
+| `success` | `#2FA866` | `#1F9D55` | Setup checks and Copied, with a white check. Not a task status: Done stays gray |
 
 ### 2.2 Status glyphs
 
@@ -151,6 +152,8 @@ Use a 4 pt grid. Inner radius equals outer radius minus padding, with a 4 pt min
 | Disclosure chevron | 200 ms ease-in-out |
 | Half-page scroll (⌃D, ⌃U) | 150 ms ease-out |
 | Button press | moves 1 pt down |
+| Setup check | the ring closes around the edge in 280 ms, the disc fills it from 180 ms and settles past its size, and the check is drawn from 280 ms, done at 540 ms |
+| Copied | the icon shrinks away in 140 ms as a green check takes its place. The title switches at once |
 | Refresh | the button’s own icon spins; label and width stay fixed. No spin for waits under 300 ms; once shown, at least one full turn |
 | Reduce Motion | no rotation or movement; keep opacity changes |
 
@@ -317,7 +320,7 @@ All Rust calls run off the main actor. Errors surface as text near the control t
 | --- | --- |
 | Refresh (⌘R) | Forces a new read alongside automatic updates. The button is disabled while the read runs. |
 | Open a session | Clicking a row in the sidebar's Unassigned or Dismissed list, or in the popover's Unassigned list, shows the session's page (§9.2) over the page on screen |
-| Copy resume | Puts the exact `resume_command` string on the pasteboard. The label changes to “Copied” for 1.5 s with the button width locked |
+| Copy resume | Puts the exact `resume_command` string on the pasteboard. The icon turns into a green check and the label into “Copied” for 1.5 s, with the button width locked |
 | Create task from session | **New Task…** in the row’s ghost **Assign** menu, ahead of the open tasks. The row’s title becomes a text field prefilled with `session.title` and selected. Return calls `create_task_from_session(session_key, title)`; Escape cancels; an empty title disables Return. On success, refresh and select the new card. On `Conflict`, show “Already assigned to KAN-n” and refresh. On `NotFound`, show “This session no longer exists” and refresh. Otherwise show the error message. The message stays below the list, even when the list is now empty, until dismissed or the disclosure is toggled. **New Task…** on the session's page opens the same field there, and success shows the new task in place of the page (§9.2) |
 | Assign to a task | An open task in a row's **Assign** menu or the session page's, or a drop on its card, calls `assign_session(session_key, task_id)`. On success, refresh and select the card unless a detail is open. If the open page is that session's, show the task in its place (§9.2). An error shows in the notice below the list |
 | Dismiss, Dismiss All Ended, Undo, Restore | Call `dismiss_sessions`, `dismiss_ended_sessions`, or `undismiss_sessions` with the rows' session keys, then refresh. The call returns the keys it changed; Undo passes those back. The sessions are reserved from the click until the refresh, as they are for create and assign, so one session never has two writes racing: its **Assign** menu and drag are off meanwhile, and a session that is being assigned is left out of a bulk dismissal. An error shows in the notice below the list. Each of these actions replaces the previous notice. When a dismissal takes the open session off the list, its page moves on to the next one (§9.2) |
@@ -459,7 +462,7 @@ A full-window guide connects Kanban to the agents. It installs the command-line 
 
 **When it shows.** The board window shows the guide in place of the board on the first launch, after the [welcome intro](#111-welcome-intro). UserDefaults key `setupState` is `none` (absent), `deferred`, or `completed`. Set Up Later sets `deferred`, and Open Board on Done sets `completed`. Neither shows the guide again automatically. **Kanban › Set Up Agents…** (after About in the app menu) always opens the guide at Welcome, with every status read again. While the guide shows, the window has no sidebar or toolbar, the guide is not a history page, and Go › Back and Forward are disabled.
 
-**Layout.** One step at a time in a 560 pt column, centered vertically.
+**Layout.** One step at a time in a 560 pt column. Every step starts at the same height, where a 520 pt step would be centered and at least 24 pt below the header, so titles don't jump between steps.
 - **Header**, 48 pt: progress dots centered (current 18 × 6 pt in ink, past 6 pt in tertiary ink, later 6 pt in `progressTodo`), and Set Up Later as a ghost button on the right on every step but Done.
 - **Footer**, 64 pt, under a hairline: Back (secondary) on the left on every step but Welcome and Done; on the right, the step's skip action (ghost) and its primary button with ⏎. Buttons are 32 pt.
 - Titles are 24 pt semibold, with leads at 14 pt in secondary ink.
@@ -479,9 +482,10 @@ A full-window guide connects Kanban to the agents. It installs the command-line 
   - zsh: `export PATH="$HOME/.kanban/bin:$PATH"` in `~/.zshrc`
   - bash: the same line in `~/.bash_profile`
 - The result line:
-  - “Found kan on the PATH of your login shell”, with an ink dot.
+  - “Found kan on the PATH of your login shell”, with a check.
   - Not on the PATH yet, with an orange dot.
-  - “Couldn't check your login shell”, with a gray dot, on a timeout.
+  - “Couldn't check your login shell”, with a gray ring, on a timeout.
+- Coming back to the step checks again. A check that already passed stays until the new result says otherwise.
 
 **Agents.** Cards for Claude Code and Codex always show. The note and whether the card can be picked come from the installer's state:
 
@@ -496,9 +500,9 @@ A full-window guide connects Kanban to the agents. It installs the command-line 
 The config path is `$CLAUDE_CONFIG_DIR` or `~/.claude` for Claude Code, and `$CODEX_HOME` or `~/.codex` for Codex. An app opened from Finder does not inherit the shell's environment, so the app reads those two variables from the same login-shell probe and uses them only when they are absolute paths.
 
 **Review.** Each card's header shows a state:
-- Before installing: Ready, with a gray dot.
+- Before installing: Ready, with a gray ring.
 - After installing:
-  - Claude Code shows Connected, with an ink dot.
+  - Claude Code shows Connected, with a check.
   - Codex shows Needs trust, with an orange dot and the `/hooks` callout. Codex runs hooks only after Benny trusts them there.
   - An agent that failed shows Not changed, with a red square, the installer's error, Show in Finder, and Try Again.
 - Adds counts the events, and names any whose timing is fixed.
@@ -513,6 +517,17 @@ Show what Kanban adds discloses the exact JSON per agent. When some agents fail,
 - A check means done.
 - An orange dot means something is left to do, such as “Trust the hooks with /hooks”.
 - A short gray dash means skipped or not changed.
+
+A 48 pt check sits above the title, where Welcome has the app mark.
+
+**Checks.** A green disc with a white check marks what worked. Text switches at once and only the mark moves, because crossfading words looked like late text.
+- A check draws itself (§2.4) only when its result arrives while the step is on screen: an install, a hook, a PATH check, or permission Benny just gave. Anything already done when the step appears, on reopening the guide or after Back, shows its finished check.
+- `kanban-hook` starts 80 ms after `kan`.
+- Waiting shows a gray ring. Work in progress turns a green arc on that ring once it has taken 300 ms.
+- Only the large check on Done has a halo. The rows under it are already settled.
+- Failures keep the red square and things left to do keep the orange dot. Neither gets a check or any motion.
+- The agent checkboxes on Agents use the same green.
+- Under Reduce Motion, checks fade in whole over 120 ms and there is no halo.
 
 **Agent marks.** Claude Code and Codex are identified by their marks, drawn bare at 20 pt on Agents and 14 pt on Review.
 - The shapes come from Simple Icons v16.40.0 (CC0): the Claude mark, and the OpenAI mark for Codex.

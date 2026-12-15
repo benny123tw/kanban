@@ -1,0 +1,189 @@
+import AppKit
+import SwiftUI
+import Testing
+
+@testable import KanbanUI
+
+/// The setup guide in an offscreen window, with its checks slowed until one takes minutes. A check that draws itself
+/// is then still missing long after its step appeared, and one that was already there is complete.
+@MainActor
+@Suite(.serialized) struct SetupCheckTests {
+  @MainActor struct Hosted {
+    let window: NSWindow
+    let model: SetupModel
+
+    func close() { window.close() }
+
+    /// Presses the primary button, as a person would, after the guide has drawn the last change.
+    func primary() async {
+      await model.primary()
+      await window.settle(turns: 4)
+    }
+
+    /// How much green the guide shows, in whole 16 pt checks.
+    func checks() async throws -> Double {
+      await window.settle()
+      let host = try #require(window.contentView)
+      let picture = try #require(host.bitmapImageRepForCachingDisplay(in: host.bounds))
+      host.cacheDisplay(in: host.bounds, to: picture)
+      try #require(picture.bitsPerSample == 8 && picture.samplesPerPixel == 4 && !picture.isPlanar)
+      let bytes = try #require(picture.bitmapData)
+      let first = picture.bitmapFormat.contains(.alphaFirst) ? 1 : 0
+      var green = 0
+      for row in 0..<picture.pixelsHigh {
+        for column in 0..<picture.pixelsWide {
+          let pixel = bytes + row * picture.bytesPerRow + column * 4 + first
+          if Int(pixel[1]) > Int(pixel[0]) + 60, Int(pixel[1]) > Int(pixel[2]) + 40 { green += 1 }
+        }
+      }
+      let scale = Double(picture.pixelsWide) / host.bounds.width
+      return Double(green) / (scale * scale * 180)
+    }
+  }
+
+  private func host(_ service: FakeSetupService, speed: Double = 0.001, reduceMotion: Bool = false) async -> Hosted {
+    _ = NSApplication.shared
+    let model = SetupModel(service: service) { _ in }
+    let window = NSWindow(
+      contentRect: NSRect(origin: .zero, size: Theme.Metric.windowDefault), styleMask: [.titled], backing: .buffered,
+      defer: false)
+    window.isReleasedWhenClosed = false
+    window.appearance = NSAppearance(named: .darkAqua)
+    let root = SetupGuideView(model: model)
+      .environment(\.checkSpeed, speed)
+      .environment(\._accessibilityReduceMotion, reduceMotion)
+    let host = NSHostingView(rootView: root)
+    host.sizingOptions = []
+    window.contentView = host
+    await window.settle()
+    return Hosted(window: window, model: model)
+  }
+
+  private func installedService() -> FakeSetupService {
+    let service = FakeSetupService()
+    service.tools = service.tools.map { ToolStatus(name: $0.name, state: .installed) }
+    service.authorization = .on
+    return service
+  }
+
+  @Test func eachNewResultDrawsItsCheck() async throws {
+    let hosted = await host(FakeSetupService())
+    defer { hosted.close() }
+    let model = hosted.model
+
+    await hosted.primary()
+    #expect(model.step == .tools)
+    await hosted.primary()
+    #expect(model.tools.map(\.state) == [.installed, .installed] && model.pathCheck == .found)
+    #expect(try await hosted.checks() < 0.5)
+
+    await hosted.primary()
+    await hosted.primary()
+    #expect(model.step == .review)
+    await hosted.primary()
+    #expect(model.installResults != nil)
+    #expect(try await hosted.checks() < 0.5)
+
+    await hosted.primary()
+    await hosted.primary()
+    #expect(model.step == .notify && model.notifications == .on)
+    #expect(try await hosted.checks() < 0.5)
+  }
+
+  @Test func theChecksEndUpComplete() async throws {
+    let hosted = await host(FakeSetupService(), speed: 1000)
+    defer { hosted.close() }
+    await hosted.primary()
+    #expect(try await hosted.checks() == 0)
+    await hosted.primary()
+    #expect(try await hosted.checks() > 2.5)
+  }
+
+  @Test func goingBackShowsFinishedChecksAtOnce() async throws {
+    let service = FakeSetupService()
+    let hosted = await host(service)
+    defer { hosted.close() }
+    let model = hosted.model
+    for _ in 0..<3 { await hosted.primary() }
+    #expect(model.step == .agents)
+    await hosted.window.settle()
+
+    model.back()
+    #expect(model.step == .tools)
+    #expect(try await hosted.checks() > 2.5)
+
+    for _ in 0..<5 { await hosted.primary() }
+    #expect(model.step == .notify && model.notifications == .on)
+    service.authorization = .on
+    model.back()
+    #expect(model.step == .review)
+    #expect(try await hosted.checks() > 0.8)
+    await hosted.primary()
+    #expect(model.step == .notify)
+    #expect(try await hosted.checks() > 0.8)
+  }
+
+  @Test func whatWasAlreadySetUpDoesNotDrawItselfAgain() async throws {
+    let service = installedService()
+    service.pausePathCheck = true
+    let hosted = await host(service)
+    defer { hosted.close() }
+    let model = hosted.model
+
+    let entering = Task { await model.primary() }
+    await service.waitForPathCheck()
+    let tools = 1.6..<2.5
+    #expect(tools.contains(try await hosted.checks()))
+    service.resolvePathCheck(.found)
+    await entering.value
+    #expect(tools.contains(try await hosted.checks()), "the PATH check just ran, so it draws")
+
+    await hosted.primary()
+    #expect(model.step == .agents)
+    #expect(try await hosted.checks() > 1.6)
+    model.skip()
+    await hosted.window.settle()
+    #expect(model.step == .notify && model.notifications == .on)
+    #expect(try await hosted.checks() > 0.8)
+  }
+
+  @Test func failuresAndUnansweredStepsGetNoCheck() async throws {
+    let service = FakeSetupService()
+    service.nextToolStatuses = ["kan", "kanban-hook"].map { ToolStatus(name: $0, state: .failed("disk full")) }
+    service.requestedAuthorization = .off
+    let hosted = await host(service, speed: 1000)
+    defer { hosted.close() }
+    let model = hosted.model
+    await hosted.primary()
+    await hosted.primary()
+    service.nextToolStatuses = nil
+    model.skip()
+    #expect(model.step == .agents)
+    model.skip()
+    await hosted.window.settle()
+    #expect(model.step == .notify)
+    #expect(try await hosted.checks() == 0)
+    await hosted.primary()
+    #expect(model.notifications == .off)
+    #expect(try await hosted.checks() == 0)
+  }
+
+  @Test func reduceMotionFadesWholeChecksIn() async throws {
+    let hosted = await host(FakeSetupService(), speed: 1000, reduceMotion: true)
+    defer { hosted.close() }
+    await hosted.primary()
+    await hosted.primary()
+    #expect(try await hosted.checks() > 2.5)
+  }
+
+  /// The large check is drawn on arrival, above rows that are already settled.
+  @Test func doneDrawsOnlyTheLargeCheck() async throws {
+    let service = installedService()
+    service.agents = [FakeSetupService.agent(.claude, .connected), FakeSetupService.agent(.codex, .connected)]
+    let hosted = await host(service)
+    defer { hosted.close() }
+    while hosted.model.step != .done { await hosted.primary() }
+    let checks = try await hosted.checks()
+    #expect(checks > 3.2 && checks < 5)
+  }
+}

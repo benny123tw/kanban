@@ -30,6 +30,7 @@ public final class SetupModel {
   private let service: any SetupService
   private let finish: @MainActor (SetupOutcome) -> Void
   private var loading = false
+  private var checkingPath = false
   private var loaded = false
   private var finished = false
   private var requestingNotifications = false
@@ -256,8 +257,11 @@ public final class SetupModel {
   }
 
   private func checkInstalledToolsPath() async {
-    guard !finished, step == .tools, toolsInstalled, pathCheck != .checking else { return }
-    pathCheck = .checking
+    guard !finished, step == .tools, toolsInstalled, !checkingPath else { return }
+    checkingPath = true
+    defer { checkingPath = false }
+    // A check that already passed keeps its result until a new one says otherwise.
+    if pathCheck != .found { pathCheck = .checking }
     pathCheck = await service.checkPath()
   }
 

@@ -42,10 +42,23 @@ struct WorkingGlyph: View {
 /// Turns in Core Animation's render server. SwiftUI keeps a closed window's views alive, and a per-frame SwiftUI
 /// timeline relayouts its hosting view on every frame, even while the window is closed.
 struct WorkingSpinner: NSViewRepresentable {
+  struct Arc {
+    let side: CGFloat
+    let diameter: CGFloat
+    let lineWidth: CGFloat
+    /// The part of the circle that is drawn.
+    let sweep: CGFloat
+
+    static let glyph = Arc(side: 10, diameter: 7, lineWidth: 2, sweep: 0.75)
+    static let setupMark = Arc(
+      side: 16, diameter: 16 - SetupMarkView.ringWidth, lineWidth: SetupMarkView.ringWidth, sweep: 0.28)
+  }
+
   let color: NSColor
   let spins: Bool
+  var arc = Arc.glyph
 
-  func makeNSView(context: Context) -> SpinnerView { SpinnerView() }
+  func makeNSView(context: Context) -> SpinnerView { SpinnerView(shape: arc) }
 
   func updateNSView(_ view: SpinnerView, context: Context) {
     view.update(color: color, spins: spins)
@@ -53,29 +66,34 @@ struct WorkingSpinner: NSViewRepresentable {
 
   final class SpinnerView: NSView {
     static let animationKey = "spin"
+    private let shape: Arc
     private let arc = CAShapeLayer()
     private var strokeColor: NSColor = .clear
     private var spins = false
     private var visibilityObserver: NSObjectProtocol?
     var isWindowVisible: (NSWindow) -> Bool = { $0.occlusionState.contains(.visible) }
 
-    override init(frame: NSRect) {
+    init(frame: NSRect = .zero, shape: Arc = .glyph) {
+      self.shape = shape
       super.init(frame: frame)
       wantsLayer = true
       arc.fillColor = nil
-      arc.lineWidth = 2
+      arc.lineWidth = shape.lineWidth
       // Unflipped layer space, so clockwise here is clockwise on screen.
       let path = CGMutablePath()
-      path.addArc(center: CGPoint(x: 3.5, y: 3.5), radius: 3.5, startAngle: 0, endAngle: -1.5 * .pi, clockwise: true)
+      let radius = shape.diameter / 2
+      path.addArc(
+        center: CGPoint(x: radius, y: radius), radius: radius, startAngle: 0, endAngle: -2 * .pi * shape.sweep,
+        clockwise: true)
       arc.path = path
-      arc.bounds = CGRect(x: 0, y: 0, width: 7, height: 7)
+      arc.bounds = CGRect(x: 0, y: 0, width: shape.diameter, height: shape.diameter)
       layer?.addSublayer(arc)
     }
 
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
 
-    override var intrinsicContentSize: NSSize { NSSize(width: 10, height: 10) }
+    override var intrinsicContentSize: NSSize { NSSize(width: shape.side, height: shape.side) }
 
     // An AppKit view would take the click from the SwiftUI button the glyph sits in.
     override func hitTest(_ point: NSPoint) -> NSView? { nil }
@@ -262,6 +280,8 @@ extension EnvironmentValues {
   /// False where a whole screen is disabled while it comes in, so its buttons do not change when it is enabled.
   @Entry var dimsDisabledButtons = true
   @Entry var guideEntrance = GuideEntrance()
+  /// Tests slow the checks down to catch them part-drawn.
+  @Entry var checkSpeed = 1.0
 }
 
 extension View {
@@ -407,19 +427,19 @@ extension NSPasteboard {
   }
 }
 
-/// Copies the exact resume command; the label swaps to “Copied” without changing width.
-struct CopyResumeButton: View {
-  let command: String
-  /// The task or session the command resumes.
-  let subject: String
+/// Copies `text`. The icon turns into a check and the title into “Copied”, without changing width.
+struct CopyButton: View {
+  let text: String
+  let label: String
+  var title = "Copy"
   var height: CGFloat = Theme.Metric.rowButtonHeight
-  var title = "Copy resume"
   @State private var copied = false
   @State private var reset: Task<Void, Never>?
+  @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
   var body: some View {
     Button {
-      NSPasteboard.general.replaceContents(with: command)
+      NSPasteboard.general.replaceContents(with: text)
       copied = true
       reset?.cancel()
       reset = Task {
@@ -427,13 +447,37 @@ struct CopyResumeButton: View {
         if !Task.isCancelled { copied = false }
       }
     } label: {
-      ZStack {
-        Text(title).opacity(copied ? 0 : 1)
-        Text("Copied").opacity(copied ? 1 : 0)
+      HStack(spacing: 5) {
+        ZStack {
+          Image(systemName: "square.on.square")
+            .font(.system(size: 10.5, weight: .medium))
+            .scaleEffect(copied && !reduceMotion ? 0.3 : 1)
+            .opacity(copied ? 0 : 1)
+            .animation(copied ? Theme.Motion.checkLeave : Theme.Motion.hover, value: copied)
+          DrawnCheck(drawn: copied, size: 14, timing: .icon)
+        }
+        .frame(width: 14, height: 14)
+        ZStack(alignment: .leading) {
+          Text(title).opacity(copied ? 0 : 1)
+          Text("Copied").opacity(copied ? 1 : 0)
+        }
       }
     }
     .buttonStyle(KanbanButtonStyle(kind: .secondary, height: height))
-    .accessibilityLabel(copied ? "Copied" : "Copy resume command for \(subject)")
+    .accessibilityLabel(copied ? "Copied" : label)
+  }
+}
+
+/// Copies the exact resume command.
+struct CopyResumeButton: View {
+  let command: String
+  /// The task or session the command resumes.
+  let subject: String
+  var height: CGFloat = Theme.Metric.rowButtonHeight
+  var title = "Copy resume"
+
+  var body: some View {
+    CopyButton(text: command, label: "Copy resume command for \(subject)", title: title, height: height)
   }
 }
 
