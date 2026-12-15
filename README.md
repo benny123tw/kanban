@@ -157,6 +157,12 @@ Kanban never replaces tools with an older build on its own, so a rollback puts t
    ~/.kanban/bin/kan hooks status
    ```
 
+   In versions after 0.5.0, `kan` can find the configs itself, including those that only your login shell names. Run this instead of the first command. If it cannot check every config, it changes nothing and says what to do.
+
+   ```sh
+   ~/.kanban/bin/kan hooks uninstall --all
+   ```
+
    `status` should say `not_connected` for each agent, at the same config paths Settings showed. Make sure that none of those files mentions `kanban-hook` any more before going on: a hook left behind would run a deleted program. Only Kanban's handlers are removed, and a config is backed up before it changes.
 3. Move `/Applications/Kanban.app` to the Trash.
 4. Delete Kanban's tools and only those. Leave the rest of `~/.kanban` alone.
