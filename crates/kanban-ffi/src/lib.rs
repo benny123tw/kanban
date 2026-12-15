@@ -205,6 +205,33 @@ impl Board {
     ) -> Result<String, BoardError> {
         Ok(self.kanban.assign_session(&session_key, &task_id)?)
     }
+
+    /// Hide sessions that no task owns from the unassigned list. Returns the keys it hid, which undo
+    /// passes to `undismiss_sessions`. Keys it could not hide are skipped. Call off the UI thread.
+    pub fn dismiss_sessions(&self, session_keys: Vec<String>) -> Result<Vec<String>, BoardError> {
+        Ok(self
+            .kanban
+            .dismiss_sessions(&session_keys, "user", now_ms())?)
+    }
+
+    /// `dismiss_sessions` for keys picked because their sessions had ended. It also skips a session
+    /// that has resumed since. Call off the UI thread.
+    pub fn dismiss_ended_sessions(
+        &self,
+        session_keys: Vec<String>,
+    ) -> Result<Vec<String>, BoardError> {
+        Ok(self
+            .kanban
+            .dismiss_ended_sessions(&session_keys, "user", now_ms())?)
+    }
+
+    /// Return dismissed sessions to the unassigned list. Returns the keys it restored. Call off the
+    /// UI thread.
+    pub fn undismiss_sessions(&self, session_keys: Vec<String>) -> Result<Vec<String>, BoardError> {
+        Ok(self
+            .kanban
+            .undismiss_sessions(&session_keys, "user", now_ms())?)
+    }
 }
 
 /// Past this age, the next writer removes `tasks.lock` as one that a writer left when it exited.

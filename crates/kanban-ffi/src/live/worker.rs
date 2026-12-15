@@ -311,6 +311,7 @@ fn same_board(left: &BoardSnapshot, right: &BoardSnapshot) -> bool {
     left.tasks == right.tasks
         && left.archived_tasks == right.archived_tasks
         && left.unassigned == right.unassigned
+        && left.dismissed == right.dismissed
         && left.bad_event_lines == right.bad_event_lines
         && left.bad_task_lines == right.bad_task_lines
 }

@@ -13,6 +13,9 @@ pub struct BoardSnapshot {
     pub notification_ids: Vec<String>,
     #[uniffi(default)]
     pub archived_tasks: Vec<TaskView>,
+    /// Sessions hidden from `unassigned`
+    #[uniffi(default)]
+    pub dismissed: Vec<SessionView>,
 }
 
 impl From<core::BoardSnapshot> for BoardSnapshot {
@@ -23,6 +26,7 @@ impl From<core::BoardSnapshot> for BoardSnapshot {
             tasks,
             archived_tasks,
             unassigned,
+            dismissed,
             bad_event_lines,
             bad_task_lines,
         } = snapshot;
@@ -31,6 +35,7 @@ impl From<core::BoardSnapshot> for BoardSnapshot {
             tasks: tasks.into_iter().map(TaskView::from).collect(),
             archived_tasks: archived_tasks.into_iter().map(TaskView::from).collect(),
             unassigned: unassigned.into_iter().map(SessionView::from).collect(),
+            dismissed: dismissed.into_iter().map(SessionView::from).collect(),
             bad_event_lines,
             bad_task_lines,
             notification_ids,
@@ -317,6 +322,8 @@ pub enum TaskOpKind {
     Unarchive,
     Intent,
     NextStep,
+    Dismiss,
+    Undismiss,
 }
 
 impl From<task::TaskOpKind> for TaskOpKind {
@@ -334,6 +341,8 @@ impl From<task::TaskOpKind> for TaskOpKind {
             task::TaskOpKind::Unarchive => Self::Unarchive,
             task::TaskOpKind::Intent => Self::Intent,
             task::TaskOpKind::NextStep => Self::NextStep,
+            task::TaskOpKind::Dismiss => Self::Dismiss,
+            task::TaskOpKind::Undismiss => Self::Undismiss,
         }
     }
 }

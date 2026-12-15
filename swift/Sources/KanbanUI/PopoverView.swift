@@ -94,7 +94,7 @@ public struct PopoverView: View {
       .scrollBounceBehavior(.basedOnSize)
       .frame(height: min(contentHeight, maxContentHeight))
       if let notice = model.unassignedNotice {
-        UnassignedNotice(text: notice) { model.unassignedNotice = nil }
+        UnassignedNoticeRow(notice: notice, model: model)
           .padding(.horizontal, 16)
           .padding(.bottom, 8)
       }
@@ -180,6 +180,9 @@ public struct PopoverView: View {
           .accessibilityLabel("Unassigned, \(projection.unassigned.count) sessions")
           .accessibilityValue(model.unassignedExpanded ? "expanded" : "collapsed")
           if model.unassignedExpanded {
+            DismissAllEndedButton(model: model)
+              .padding(.leading, 17)
+              .padding(.bottom, 2)
             ForEach(projection.unassigned) { item in
               UnassignedRow(item: item, model: model, compact: true)
             }

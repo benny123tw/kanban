@@ -43,14 +43,14 @@ import Testing
     return
   }
   #expect(message.contains("KAN-7 is done"))
-  #expect(model.unassignedNotice == message)
+  #expect(model.unassignedNotice == .failed(message))
 
   #expect(await model.assign(session: "codex:loose", to: "KAN-99") == .failed("That session or task no longer exists"))
   #expect(try Data(contentsOf: log) == before)
 
   #expect(await model.assign(session: "codex:loose", to: "KAN-4") == .assigned(taskID: "KAN-4"))
   #expect(await model.assign(session: "codex:loose", to: "KAN-5") == .failed("Already assigned to KAN-4"))
-  #expect(model.unassignedNotice == "Already assigned to KAN-4")
+  #expect(model.unassignedNotice == .failed("Already assigned to KAN-4"))
 }
 
 @MainActor

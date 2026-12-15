@@ -393,7 +393,7 @@ A **task** is the unit of the board. A task may have many sessions (Claude and C
  "repo_id":"/Users/benny/src/app/.git","worktree":"/Users/benny/src/app-login","branch":"feature/login"}
 ```
 
-Replaying these `v: 1` operations yields tasks and the claim map.
+Replaying these `v: 1` operations yields tasks, the claim map, and the dismissed sessions.
 
 | `op` | Effect |
 | --- | --- |
@@ -405,11 +405,12 @@ Replaying these `v: 1` operations yields tasks and the claim map.
 | `archive` | Set `archived_ms` on a done task. An open or blocked task must be marked done first. The app's automatic archive writes `by: "auto"` ([m2-app-ui §4.8](m2-app-ui.md#48-settings)). |
 | `unarchive` | Clear `archived_ms`, returning the task to Done. |
 | `intent` / `next_step` | Set or clear your edit to the task's intent or next step |
+| `dismiss` / `undismiss` | Hide a `session` from the unassigned list, or return it (§5.6). These name no `task`, so they add no task activity. A `claim` for the session also clears its dismissal. |
 
 - 💡 **Why not a JSON file or SQLite:** append-only never overwrites old data; several agents writing at once only need a short file lock; easy to debug (`tail -f`); tests can construct logs directly. Add a SQLite snapshot later if volume requires it (§7.1).
 - Every write is taken under `tasks.lock` (`O_EXCL` create as a lock, standard library only; a lock older than 10 seconds is treated as leftover and removed).
 - A duplicate create of the same id keeps the first; ops that refer to a missing task are ignored; bad lines are skipped and counted (🧪).
-- 🧪 **Version skew (M3).** A `kan` older than the `intent` and `next_step` ops counts those lines as bad lines and skips them, so it shows the derived intent and next step. It still writes its own ops, and a newer `kan` reads the mixed log. Checked on 2026-12-09 by running the `kan` from before the ops against a ledger with them. The health report (M3 PR 6) surfaces the skew.
+- 🧪 **Version skew (M3).** A `kan` older than the `intent` and `next_step` ops counts those lines as bad lines and skips them, so it shows the derived intent and next step. It still writes its own ops, and a newer `kan` reads the mixed log. Checked on 2026-12-09 by running the `kan` from before the ops against a ledger with them. The health report (M3 PR 6) surfaces the skew. A `kan` or app older than `dismiss` and `undismiss` treats them the same way: it counts each line as a bad line and lists the dismissed sessions as unassigned. Nothing is lost, and a newer version reading the same log hides them again.
 
 ### 5.5 Session → task assignment (🧪 `board.rs`)
 
@@ -422,7 +423,7 @@ Priority order:
    - 💡 **Only `main` is a default branch and it is never bound** (Benny, §13 decision 4; `master`, `develop`, `dev`, `trunk` bind like any other branch), otherwise every session on main would collapse into one task.
    - 💡 After a task is `done`, its bindings no longer apply. A new session on that branch goes back to unassigned (already-claimed sessions stay under the finished task as history).
    - ⚠️ Branch is the branch **at the moment the board is computed**, not the branch the session started on. If the session switches branch mid-flight, it moves with it.
-3. **Unassigned.** Everything else.
+3. **Unassigned.** Everything else. A session you dismissed is listed separately (§5.6). Steps 1 and 2 come first, so a dismissal never hides a session that a task owns.
 
 **`/clear` continuity (✅ M0).** `/clear` ends the old Claude session with `SessionEnd` reason `clear` and starts a **new** `session_id` with `SessionStart` source `clear`. Without special handling the work would fall out from under its task. Rule (🧪 tested, `board::clear_handoffs`):
 
@@ -441,6 +442,17 @@ Priority order:
 - **Unassigned sessions never notify**, even if they are in needs_input (🧪 tested). Sessions under a completed task also do not notify.
 - `new_notifications(prev, next)` returns only newly appeared notifications; recomputing the same state does not repeat them (🧪). The notification id (`needs-input:<session>`, `task-blocked:<task>`) is the `UNUserNotificationCenter` identifier, so duplicates can merge.
 - The unassigned list is **collapsed by default** in both the CLI and the UI, showing only “unassigned: N sessions”. Expand with `kan list --all` or by opening it in the UI.
+
+**Dismissed sessions (🧪).** You can hide an unassigned session that you do not want to track, such as a scratch session or a finished review, and you can undo it. Dismissing writes a `dismiss` op and deletes nothing.
+
+- `BoardSnapshot.dismissed` is a list of its own rather than a flag on `SessionView`. Every reader of `unassigned` then leaves dismissed sessions out without a filter. `all_sessions()` includes them, so a command run from a dismissed session still resolves it and `kan claim` works there.
+- A dismissed session stays dismissed when it becomes active again. Unassigned sessions never notify, so hiding one misses nothing.
+- Claiming or assigning the session clears the dismissal. Releasing it later returns it to the unassigned list.
+- The session that follows a `/clear` has a new key, so it is not dismissed.
+- **Ownership is decided under `tasks.lock`.** `dismiss_sessions` reads the event logs and resolves Git for the named sessions first. Under the lock it applies the §5.5 rules to the current ledger and skips any session that a task owns by a claim, an inherited claim, or a branch. A claim that lands first wins, and a later claim clears the dismissal. It does not fingerprint the event logs and retry, as `assign_session` does. A claim built on old events would put a session on the wrong task, but a dismissal built on old events has no effect while a task owns the session.
+- **A bulk dismissal checks again that each session has ended.** `dismiss_ended_sessions` takes the keys that the caller picked from a snapshot. Under the lock it reads the event logs again and skips a session that has resumed. Without the check, that session would stay hidden while it works. `dismiss_sessions` has no such check, because you can dismiss a running session on purpose.
+- Undo always clears the dismissal, even when a task has come to own the session by its branch. The session stays under the task, and returns to the unassigned list once the task is done.
+- One call takes any number of sessions and writes all its ops in one append. A session that needs no change gets no op.
 
 ---
 
@@ -528,8 +540,8 @@ A recap never replaces the intent or the next step, and you cannot edit it. Kanb
 ### 7.3 Key types
 
 - Snapshots use owned data for the UniFFI adapter. The Rust `TaskCommand` borrows note text and block reasons. The persisted `TaskOp` owns its data.
-- Main records: `SessionView` (key, agent, cwd, repo, worktree, branch, state, half_done, title, intent, next_step, blocked_reason, resume_command, task_id, assignment, notifiable, …), `TaskView` (id, title, status, rollup, bindings, activity, sessions), `BoardSnapshot` (tasks, unassigned, bad-line counts), `BoardNotification` (deliberately not named `Notification`, to avoid clashing with Swift Foundation).
-- main entry point `Kanban`: `open(dir)`, `snapshot(now)`, `create_task`, `claim`, `release`, `task_op`. All `&self`.
+- Main records: `SessionView` (key, agent, cwd, repo, worktree, branch, state, half_done, title, intent, next_step, blocked_reason, resume_command, task_id, assignment, notifiable, …), `TaskView` (id, title, status, rollup, bindings, activity, sessions), `BoardSnapshot` (tasks, unassigned, dismissed, bad-line counts), `BoardNotification` (deliberately not named `Notification`, to avoid clashing with Swift Foundation).
+- main entry point `Kanban`: `open(dir)`, `snapshot(now)`, `create_task`, `claim`, `release`, `task_op`, `dismiss_sessions`, `dismiss_ended_sessions`, `undismiss_sessions`. All `&self`.
 - `BoardError::Io` carries the failed path and the original `std::io::Error`. The UniFFI adapter maps core errors to its own error type.
 - `Kanban::snapshot` creates a `CommandGitResolver` per read. The resolver's `RefCell` cache stays local to the call, so the UniFFI `Board` can be shared across threads.
 
@@ -546,11 +558,11 @@ A recap never replaces the intent or the next step, and you cannot edit it. Kanb
 
 ### 7.6 CLI contract (🧪 `kanban-cli`, binary `kan`)
 
-`kan` is the **write interface** for agents (and a terminal convenience for you). Commands should be **short, predictable, and `--json`-able**. The full list is `kan whoami / claim / note / block / unblock / done / reopen / archive / unarchive / intent / next / new / list / show / release`, plus `kan hooks` and `kan doctor` for setup.
+`kan` is the **write interface** for agents (and a terminal convenience for you). Commands should be **short, predictable, and `--json`-able**. The full list is `kan whoami / claim / note / block / unblock / done / reopen / archive / unarchive / dismiss / undismiss / intent / next / new / list / show / release`, plus `kan hooks` and `kan doctor` for setup.
 
 | Command | Who | What it does |
 |---|---|---|
-| `kan list [--all]` | human / agent | Tasks and their sessions. `--all` includes unarchived Done tasks and unassigned details. |
+| `kan list [--all]` | human / agent | Tasks and their sessions. `--all` includes unarchived Done tasks, unassigned details, and dismissed sessions in their own section. Without it, one line counts the unassigned sessions and, after them, the dismissed ones. The line also shows when every one of them is dismissed. |
 | `kan list --archived` | human / agent | Archived tasks and their sessions |
 | `kan show <task>` | human / agent | Task details, session resume commands, activity |
 | `kan new <title> [--here]` | human | Open a task; `--here` binds the current git branch (default branches are not bound) |
@@ -566,12 +578,16 @@ A recap never replaces the intent or the next step, and you cannot edit it. Kanb
 | `kan archive --all-done` | human | Archive every unarchived done task and print the count |
 | `kan archive --done-before <duration>` | human | Archive every unarchived done task finished more than `<duration>` ago, written in whole days such as `7d`, and print the count. It skips a task unarchived since its latest `done` and writes `by: "user"`. It selects the same tasks as the app's automatic archive and never creates a missing data directory |
 | `kan unarchive <task>` | human | Return an archived task to Done |
+| `kan dismiss <session>...` | human | Hide unassigned sessions from the list (§5.6). Every session is checked before anything is written: an unknown name, an ambiguous prefix, or a session that a task owns is an error. A session already dismissed is not. If an agent claims one of them during the command, that one is reported and left alone, and the others are still hidden |
+| `kan dismiss --ended` | human | Hide every unassigned session that has ended and print the count |
+| `kan undismiss <session>...` | human | Return dismissed sessions to the unassigned list. A session that is not dismissed is left alone |
 | `kan intent --task <task> <text>` / `--clear` | human | Replace the task's intent, or clear the edit (§6) |
 | `kan next --task <task> <text>` / `--clear` | human | Replace the task's next step until a later `NEXT:` line, or clear the edit (§6) |
 | `kan whoami` | agent | Show the resolved session, how it was resolved, and the current task |
 | `kan doctor [--app <Kanban.app>]` | human | Check hooks, installed tools, PATH, and logs (§7.7). Exits 1 when a check warns |
 
 - Common flags: `--json`, `--session <agent:id>`, `--task <task>` (note / block / unblock / done can target a task directly; humans use this from a terminal; intent and next require it).
+- **`dismiss` and `undismiss` take sessions only as arguments**, in the forms `--session` accepts. They never resolve the current session, so an agent cannot hide itself by accident, and they refuse `--session` and `--task` rather than ignore them. Both write `by: "user"`.
 - **“Current task”** = the task the current session is assigned to (claim or branch). If there is none, error and tell the caller to claim first.
 - **How the session is resolved** (`resolve.rs`):
   1. `--session` (full key, session id, or a unique prefix).
@@ -589,7 +605,7 @@ For task and session commands, `--json` writes a result to stdout. Success inclu
 
 | Command | JSON on success |
 |---|---|
-| `kan list --json [--all]` or `kan list --archived --json` | `{ok, now_ms, tasks: [TaskView], unassigned: [SessionView], notifications: [BoardNotification], bad_event_lines, bad_task_lines}`. `--all` includes unarchived Done tasks. `--archived` returns archived tasks and empty `unassigned` and `notifications` arrays. |
+| `kan list --json [--all]` or `kan list --archived --json` | `{ok, now_ms, tasks: [TaskView], unassigned: [SessionView], dismissed: [SessionView], notifications: [BoardNotification], bad_event_lines, bad_task_lines}`. `--all` includes unarchived Done tasks. `dismissed` holds the sessions hidden from `unassigned`. `--archived` returns archived tasks and empty `unassigned`, `dismissed`, and `notifications` arrays. |
 | `kan show <task> --json` | `{ok, task: TaskView, resume: ResumeContext, timeline: [TimelineEntry]}` |
 | `kan whoami --json` | `{ok, session, via, task, in_log, assignment}`. The `session` is a session key, `via` is `--session`, `KANBAN_SESSION`, `CLAUDE_CODE_SESSION_ID`, `CODEX_SESSION_ID`, or `cwd`, and `in_log` is a boolean. The `task` ID and `assignment` can be `null`. |
 | `kan new <title> --json` | `{ok, task, title}` |
@@ -598,6 +614,8 @@ For task and session commands, `--json` writes a result to stdout. Success inclu
 | `kan note / block / unblock / done --json` | `{ok, op, task, session}`. The `session` can be `null` when targeting a task directly with `--task`. |
 | `kan reopen / archive / unarchive <task> --json` | `{ok, task}` |
 | `kan archive --all-done --json` or `kan archive --done-before <duration> --json` | `{ok, archived}`, with the count of tasks just archived |
+| `kan dismiss <session>... --json` or `kan dismiss --ended --json` | `{ok, dismissed}`, with the keys of the sessions just hidden. `kan undismiss` takes the same keys. |
+| `kan undismiss <session>... --json` | `{ok, undismissed}`, with the keys of the sessions just returned |
 | `kan intent / next --task <task> --json` | `{ok, task, op, cleared}`. The `op` is `intent` or `next_step`. |
 | `kan doctor --json` | `{ok, data_dir, data_dir_exists, log_files[{name, bytes}], archive_count, archive_bytes, bad_event_lines, bad_task_lines, agents[{agent, config_path, hook_state, events_to_add, events_to_fix, error, last_event_ms}], tools[{name, path, present, executable, matches_app}], reference_tools, path{source, bin_on_path, kan}, findings[{level, code, message}]}`. `ok` is false when any finding is a `warning`, and the exit code is then 1. |
 
@@ -654,6 +672,7 @@ The adapter uses typed records and enums. Use `kan list --json` to inspect the c
 - `create_task_from_session(session_key, title) -> Result<String, BoardError>` creates a task and claims it for the selected session. It checks for existing assignment under the task lock. An assigned session returns `Conflict` with its task ID, and repeatedly changing event logs return `Unavailable`.
 - 🧪 (M3) `health_report(home, claude_config_dir, codex_home, data_dir, app_tools, path, path_source) -> Result<HealthReport, BoardError>` is a free function over `health::report` (§7.7). Relative paths return `Invalid`; everything else becomes a finding.
 - 🧪 (M3) `assign_session(session_key, task_id) -> Result<String, BoardError>` claims an existing task for a session that is still unassigned. It shares those checks and the stamp after a `/clear`, and attaches the session's Git info, so a feature branch binds as with `kan claim`. Git is resolved outside `tasks.lock`. An ended session is accepted, so finished work can be filed. An already-assigned session returns `Conflict`. A done task returns `Invalid`. An unknown session or task returns `NotFound`. None of these refusals, nor exhausted retries, writes anything. An I/O error during the append itself can still leave the claim in the ledger, as with every ledger write.
+- 🧪 `dismiss_sessions(session_keys) -> Result<Vec<String>, BoardError>` and `undismiss_sessions(session_keys) -> Result<Vec<String>, BoardError>` hide unassigned sessions and return them (§5.6). Each returns the keys it changed. A key that needs no change is skipped without an error, and `dismiss_sessions` also skips one that a task owns. `dismiss_ended_sessions(session_keys)` does the same for a bulk dismissal and also skips a session that has resumed. Undo passes the returned keys to the other call. `BoardSnapshot.dismissed` lists the hidden sessions.
 
 ### 8.3 Swift integration
 
@@ -670,7 +689,7 @@ The desktop app is the human-readable half of the product. These five views are 
 1. **Task board with columns.** One card = one task. Columns follow `TaskRollup`: **Needs you / Blocked / Working / Waiting for next / Done**. A card shows id (`KAN-n`), title, the number of sessions, agent badges (Claude / Codex), branch, and "updated N ago". 🧪 (M3) The sidebar also opens Working, Waiting for next (grouped Idle, Stale, Open), and Done (every done task, grouped by day) as filtered lists with the same facts on one line each; Back and Forward restore them. See [M2 app UI §4.6](m2-app-ui.md#46-status-lists-m3).
 2. **Per-task timeline.** Opening a card shows one time-ordered list merging: notes (`note`), blocks / unblocks, claims / releases / done / reopen, intent and next-step edits (from `activity`), and **sessions** (a session's start, each change between working, needs input, and idle, and its end or last activity). 💡 A small core projection `task_timeline(task) -> Vec<TimelineEntry>` does the merge so the CLI (`kan show`) and the app show the same thing. State changes come from the session fold, which records one on `Session.transitions` whenever the folded state changes while the session is live. They stay out of `SessionView`, so live board publishes do not grow; the live worker still publishes when only the transitions change, because it compares folded sessions as well as the board. Stale and transcript-inferred idle are derived at read time and never become rows. A last-activity row appears only when it is later than the last state change.
 3. **"Needs you" attention.** A pinned list at the top of the popover and the window: tasks whose rollup is `needs_you` or `blocked`, showing `blocked_reason` or the pending `PermissionRequest` text, with "copy resume command" and "open task". This is the same set that notifies (§5.6).
-4. **Unassigned list (collapsed).** "Unassigned: N sessions" sits in a collapsed section. Expanding it lists sessions with no task. M2 lets you create a task from a session. 🧪 (M3) Drag a session from the board window's sidebar onto any card that is not Done to assign it with `assign_session`; the card shows a blue border while it would accept the drop. Each row's ghost **Assign** menu does the same from the keyboard or VoiceOver: **New Task…** (the M2 create-from-session field), then the open tasks in board order. One menu replaces the separate Create task button, because the sidebar row is too narrow for both and the session line. A drop accepts only the session this window started dragging, so text dragged in from another app is ignored, and a row a refresh removed mid-drag still reports its refusal. While the title of a new task is typed, the row hides its session line so Cancel and Create fit. A session with a create or assign in flight cannot be dragged or chosen again until it returns. Success selects the card unless a detail is open. A refusal (already assigned, done task, gone) shows in the Unassigned notice. **No notifications** come from this list.
+4. **Unassigned list (collapsed).** "Unassigned: N sessions" sits in a collapsed section. Expanding it lists sessions with no task. M2 lets you create a task from a session. 🧪 (M3) Drag a session from the board window's sidebar onto any card that is not Done to assign it with `assign_session`; the card shows a blue border while it would accept the drop. Each row's ghost **Assign** menu does the same from the keyboard or VoiceOver: **New Task…** (the M2 create-from-session field), then the open tasks in board order. One menu replaces the separate Create task button, because the sidebar row is too narrow for both and the session line. A drop accepts only the session this window started dragging, so text dragged in from another app is ignored, and a row a refresh removed mid-drag still reports its refusal. While the title of a new task is typed, the row hides its session line so Cancel and Create fit. A session with a create, assign, or dismiss in flight cannot be dragged or chosen again until it returns. Success selects the card unless a detail is open. A refusal (already assigned, done task, gone) shows in the Unassigned notice. Each row also has a **Dismiss** button, and **Dismiss All Ended** hides the ended sessions on screen (§5.6). Both show a notice with **Undo** instead of asking first. The board window's sidebar lists dismissed sessions in a collapsed **Dismissed** section, where **Restore** returns one. The count here leaves them out. **No notifications** come from this list.
 5. **Resume-context view.** The view you open when you come back to a task. It shows: **intent** (what you set out to do), the **last note**, the **next step** (your edit, `NEXT:` line, or last note; §6), the **branch / worktree**, and the **sessions** under the task (agent, state, last active, `resume_command`) with one-click copy of the resume command. This is the "what was I in the middle of" answer in one screen. 🧪 (M3) Edit replaces the intent or next step in place, and Clear edit drops your edit; Return saves, Esc cancels only the edit, and J/K do not switch tasks while an edit is open. The draft lives in `BoardModel`, so live refreshes of the same task keep it, and moving to another task drops it. Saving the text already shown writes nothing, so opening and saving an agent's next step does not make it yours. Mark done and Reopen sit beside the title and write the same `done` and `reopen` ops as `kan`.
 6. 🧪 **(M3) Settings.** A separate window, opened with ⌘, from the app menu or the gear in the popover footer, also when only the menu bar item is showing. A sidebar switches between three panes, laid out as in macOS System Settings ([M2 app UI §4.8](m2-app-ui.md#48-settings)):
    - **Agents & Tools:** the §7.7 report. A status card leads with the first problem, or says everything is connected, then lists the other warnings and the notes. One row per agent, tool, PATH, and logs follows. When a tool is missing, unusable, or not this app's copy, **Replace Tools** copies the bundled `kan` and `kanban-hook` into `~/.kanban/bin` and records the pair (D11, [release plan D1](release-plan.md#decisions-for-benny)). It runs only on that click, and the report is read again afterwards. A **Version** row says which build installed the tools, what launch replaced, and why a pair waits for Replace Tools. **Set Up Agents…** opens the setup guide. The sidebar item shows the check's result, in orange when something needs attention.

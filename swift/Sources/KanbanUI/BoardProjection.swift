@@ -182,13 +182,18 @@ public struct HalfDoneItem: Identifiable, Hashable, Sendable {
 }
 
 public struct UnassignedItem: Identifiable, Hashable, Sendable {
-  /// The session key passed to `createTaskFromSession` and `assignSession`.
+  /// The session key passed to `createTaskFromSession`, `assignSession`, and `dismissSessions`.
   public let id: String
   public let title: String
   public let agent: AgentBadge
   public let state: String
+  public let ended: Bool
   public let folder: String
   public let lastEventMs: UInt64
+
+  func detail(now: UInt64) -> String {
+    "\(agent.name) · \(state) · \(RelativeTime.short(lastEventMs, now: now))"
+  }
 }
 
 public struct BoardCounts: Hashable, Sendable {
@@ -212,6 +217,7 @@ public struct BoardProjection: Sendable {
   public let attention: [AttentionItem]
   public let halfDone: [HalfDoneItem]
   public let unassigned: [UnassignedItem]
+  public let dismissed: [UnassignedItem]
   public let counts: BoardCounts
   public let openTaskCount: Int
   public let taskCount: Int
@@ -256,6 +262,7 @@ public struct BoardProjection: Sendable {
       + unfinished.filter { $0.rollup == .blocked }.map(Self.blockedItem)
     halfDone = Array(unfinished.compactMap(Self.halfDoneItem).prefix(Self.halfDoneLimit))
     unassigned = snapshot.unassigned.newestFirst.map(Self.unassignedItem)
+    dismissed = snapshot.dismissed.newestFirst.map(Self.unassignedItem)
     openTaskCount = unfinished.count
 
     var counts = BoardCounts()
@@ -273,6 +280,10 @@ public struct BoardProjection: Sendable {
   /// An empty board, shown while the first snapshot loads.
   public static func empty(now: UInt64) -> Self {
     Self(snapshot: BoardSnapshot(nowMs: now, tasks: [], unassigned: [], badEventLines: 0, badTaskLines: 0))
+  }
+
+  var endedUnassigned: [String] {
+    unassigned.filter(\.ended).map(\.id)
   }
 
   public func cards(in column: BoardColumn) -> [TaskCard] {
@@ -408,6 +419,7 @@ public struct BoardProjection: Sendable {
       title: session.title,
       agent: AgentBadge(agent: session.agent),
       state: session.state.word,
+      ended: session.ended,
       folder: URL(fileURLWithPath: session.cwd).lastPathComponent,
       lastEventMs: session.lastEventMs
     )

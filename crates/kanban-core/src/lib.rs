@@ -32,6 +32,7 @@ pub use schema::{Agent, Event, Kind};
 pub use session::{SessionState, StateConfig};
 pub use task::{Task, TaskEdit, TaskOp, TaskOpKind, TaskStatus, TaskStore};
 
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -441,6 +442,135 @@ impl Kanban {
         })
     }
 
+    /// Hide sessions that no task owns from the unassigned list. Returns the keys it hid, in the
+    /// given order. A key that is unknown, already dismissed, or owned by a task is skipped.
+    pub fn dismiss_sessions(
+        &self,
+        session_keys: &[String],
+        by: &str,
+        now_ms: u64,
+    ) -> Result<Vec<String>, BoardError> {
+        self.dismiss_sessions_with(session_keys, by, now_ms, &CommandGitResolver::new())
+    }
+
+    /// Git is resolved outside `tasks.lock`, then ownership is checked against the locked ledger, so
+    /// a claim that lands first wins. Events are not fingerprinted as a claim needs: the board
+    /// resolves ownership before it looks at a dismissal, so an event this read missed can only
+    /// make the dismissal have no effect.
+    pub fn dismiss_sessions_with(
+        &self,
+        session_keys: &[String],
+        by: &str,
+        now_ms: u64,
+        git: &dyn GitResolver,
+    ) -> Result<Vec<String>, BoardError> {
+        self.dismiss_checked(session_keys, by, now_ms, git, false)
+    }
+
+    /// `dismiss_sessions` for keys picked because their sessions had ended. A session that resumed
+    /// since then is skipped too: a dismissal would keep it hidden while it works.
+    pub fn dismiss_ended_sessions(
+        &self,
+        session_keys: &[String],
+        by: &str,
+        now_ms: u64,
+    ) -> Result<Vec<String>, BoardError> {
+        self.dismiss_ended_sessions_with(session_keys, by, now_ms, &CommandGitResolver::new())
+    }
+
+    pub fn dismiss_ended_sessions_with(
+        &self,
+        session_keys: &[String],
+        by: &str,
+        now_ms: u64,
+        git: &dyn GitResolver,
+    ) -> Result<Vec<String>, BoardError> {
+        self.dismiss_checked(session_keys, by, now_ms, git, true)
+    }
+
+    fn dismiss_checked(
+        &self,
+        session_keys: &[String],
+        by: &str,
+        now_ms: u64,
+        git: &dyn GitResolver,
+        only_ended: bool,
+    ) -> Result<Vec<String>, BoardError> {
+        let sessions = reader::read_all_events(&self.dir)?.fold_sessions();
+        let by_key: HashMap<_, _> = sessions.iter().map(|s| (s.key.as_str(), s)).collect();
+        let mut seen = HashSet::new();
+        let known: Vec<_> = session_keys
+            .iter()
+            .filter(|key| seen.insert(key.as_str()))
+            .filter_map(|key| Some((key, git.resolve(&by_key.get(key.as_str())?.cwd))))
+            .collect();
+        if known.is_empty() {
+            return Ok(Vec::new());
+        }
+        let handoffs = clear_handoffs(&sessions);
+        self.store().transact(|ledger| {
+            // Git lookups and the wait for the lock can take long enough for a session to resume.
+            let resumed = if only_ended {
+                self.running_sessions(&seen, now_ms)?
+            } else {
+                HashSet::new()
+            };
+            let assignments = AssignmentLookup::new(ledger);
+            let keys: Vec<String> = known
+                .iter()
+                .filter(|(key, git)| {
+                    !ledger.dismissed.contains(*key)
+                        && !resumed.contains(*key)
+                        && assignments
+                            .resolve(key, git.as_ref(), &handoffs)
+                            .0
+                            .is_none()
+                })
+                .map(|(key, _)| (*key).clone())
+                .collect();
+            Ok((session_ops(TaskOpKind::Dismiss, &keys, by, now_ms), keys))
+        })
+    }
+
+    fn running_sessions(
+        &self,
+        session_keys: &HashSet<&str>,
+        now_ms: u64,
+    ) -> Result<HashSet<String>, BoardError> {
+        let mut sessions = reader::read_all_events(&self.dir)?.fold_sessions();
+        sessions.retain(|session| {
+            session_keys.contains(session.key.as_str())
+                && !session::effective_state_and_ended(
+                    session,
+                    now_ms,
+                    &self.cfg,
+                    &session::claude_transcript_shows_interrupt,
+                )
+                .1
+        });
+        Ok(sessions.into_iter().map(|session| session.key).collect())
+    }
+
+    /// Return dismissed sessions to the unassigned list. Returns the keys it restored, in the given
+    /// order. A key that is not dismissed is skipped.
+    pub fn undismiss_sessions(
+        &self,
+        session_keys: &[String],
+        by: &str,
+        now_ms: u64,
+    ) -> Result<Vec<String>, BoardError> {
+        let restored = self.store().transact_existing(|ledger| {
+            let mut seen = HashSet::new();
+            let keys: Vec<String> = session_keys
+                .iter()
+                .filter(|key| ledger.dismissed.contains(*key) && seen.insert(key.as_str()))
+                .cloned()
+                .collect();
+            Ok((session_ops(TaskOpKind::Undismiss, &keys, by, now_ms), keys))
+        })?;
+        Ok(restored.unwrap_or_default())
+    }
+
     /// Update an existing task. Returns its canonical ID. Intent and next-step edits are yours only,
     /// so they must come from the user without a session.
     pub fn task_op(
@@ -573,6 +703,18 @@ fn archive_ops<'a>(tasks: impl Iterator<Item = &'a Task>, by: &str, now_ms: u64)
         .map(|task| {
             let mut op = TaskOp::new(TaskOpKind::Archive, now_ms);
             op.task = Some(task.id.clone());
+            op.by = Some(by.to_owned());
+            op
+        })
+        .collect()
+}
+
+fn session_ops(kind: TaskOpKind, session_keys: &[String], by: &str, now_ms: u64) -> Vec<TaskOp> {
+    session_keys
+        .iter()
+        .map(|key| {
+            let mut op = TaskOp::new(kind, now_ms);
+            op.session = Some(key.clone());
             op.by = Some(by.to_owned());
             op
         })

@@ -149,6 +149,23 @@ import Testing
   #expect(projection.counts.attention == 0)
 }
 
+@Test func dismissedSessionsStayOutOfTheUnassignedListAndItsEndedOnes() {
+  let projection = BoardProjection(
+    snapshot: snapshot(
+      tasks: [],
+      unassigned: [
+        session("open", last: 5), session("ended", state: .completed, last: 4, ended: true),
+        session("newest", state: .completed, last: 6, ended: true),
+      ],
+      dismissed: [
+        session("old", state: .completed, last: 1, ended: true), session("revived", state: .working, last: 2),
+      ]))
+
+  #expect(projection.unassigned.map(\.id) == ["codex:newest", "codex:open", "codex:ended"])
+  #expect(projection.endedUnassigned == ["codex:newest", "codex:ended"])
+  #expect(projection.dismissed.map(\.id) == ["codex:revived", "codex:old"])
+}
+
 @Test func relativeTimeFollowsTheSpecBuckets() {
   let now: UInt64 = 10_000_000_000
   let ago = { (seconds: UInt64) in now - seconds * 1_000 }

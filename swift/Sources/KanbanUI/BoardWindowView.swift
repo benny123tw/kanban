@@ -512,13 +512,16 @@ private struct SidebarView: View {
       }
 
       ScrollView(.vertical) {
-        UnassignedSection(model: model)
+        VStack(alignment: .leading, spacing: 8) {
+          UnassignedSection(model: model)
+          DismissedSection(model: model)
+        }
       }
       .scrollIndicators(.automatic)
       .frame(maxHeight: .infinity, alignment: .top)
 
       if let notice = model.unassignedNotice {
-        UnassignedNotice(text: notice) { model.unassignedNotice = nil }
+        UnassignedNoticeRow(notice: notice, model: model)
           .padding(.leading, 8)
       }
 
@@ -622,40 +625,53 @@ private struct NavRow<Glyph: View>: View {
   }
 }
 
+private struct SessionDisclosure: View {
+  let title: String
+  let count: Int
+  let expanded: Bool
+  let toggle: () -> Void
+
+  var body: some View {
+    Button {
+      withAnimation(Theme.Motion.disclosure, toggle)
+    } label: {
+      HStack(spacing: 8) {
+        Image(systemName: "chevron.right")
+          .font(.system(size: 8.5, weight: .bold))
+          .rotationEffect(.degrees(expanded ? 90 : 0))
+        Text(title).font(.system(size: 12, weight: .medium))
+        Spacer()
+        Text("\(count)").font(Theme.Font.meta).monospacedDigit()
+      }
+      .foregroundStyle(Theme.inkTertiary)
+      .padding(.horizontal, 8)
+      .frame(height: Theme.Metric.navRowHeight)
+      .contentShape(Rectangle())
+    }
+    .buttonStyle(.plain)
+    .disabled(count == 0)
+    .accessibilityLabel("\(title), \(count) sessions")
+    .accessibilityValue(expanded ? "expanded" : "collapsed")
+  }
+}
+
 private struct UnassignedSection: View {
-  @Bindable var model: BoardModel
+  let model: BoardModel
 
   var body: some View {
     let items = model.projection?.unassigned ?? []
+    let expanded = model.unassignedExpanded && !items.isEmpty
     VStack(alignment: .leading, spacing: 2) {
-      Button {
+      SessionDisclosure(title: "Unassigned", count: items.count, expanded: expanded) {
         model.unassignedNotice = nil
-        withAnimation(Theme.Motion.disclosure) { model.unassignedExpanded.toggle() }
-      } label: {
-        HStack(spacing: 8) {
-          Image(systemName: "chevron.right")
-            .font(.system(size: 8.5, weight: .bold))
-            .rotationEffect(.degrees(model.unassignedExpanded ? 90 : 0))
-          Text("Unassigned").font(.system(size: 12, weight: .medium))
-          Spacer()
-          Text("\(items.count)").font(Theme.Font.meta).monospacedDigit()
-        }
-        .foregroundStyle(Theme.inkTertiary)
-        .padding(.horizontal, 8)
-        .frame(height: Theme.Metric.navRowHeight)
-        .contentShape(Rectangle())
+        model.unassignedExpanded.toggle()
       }
-      .buttonStyle(.plain)
-      .disabled(items.isEmpty)
-      .accessibilityLabel("Unassigned, \(items.count) sessions")
-      .accessibilityValue(model.unassignedExpanded ? "expanded" : "collapsed")
-
-      if model.unassignedExpanded && !items.isEmpty {
+      if expanded {
+        DismissAllEndedButton(model: model)
+          .padding(.leading, 17)
         ForEach(items) { item in
           UnassignedRow(item: item, model: model)
         }
-      }
-      if model.unassignedExpanded && !items.isEmpty {
         Text("Unassigned sessions never notify.")
           .font(.system(size: 11))
           .foregroundStyle(Theme.inkTertiary)
@@ -663,6 +679,59 @@ private struct UnassignedSection: View {
           .padding(.top, 4)
       }
     }
+  }
+}
+
+private struct DismissedSection: View {
+  let model: BoardModel
+
+  var body: some View {
+    let items = model.projection?.dismissed ?? []
+    if !items.isEmpty {
+      VStack(alignment: .leading, spacing: 2) {
+        SessionDisclosure(title: "Dismissed", count: items.count, expanded: model.dismissedExpanded) {
+          model.dismissedExpanded.toggle()
+        }
+        if model.dismissedExpanded {
+          ForEach(items) { item in
+            DismissedRow(item: item, model: model)
+          }
+        }
+      }
+    }
+  }
+}
+
+private struct DismissedRow: View {
+  let item: UnassignedItem
+  let model: BoardModel
+  @State private var hovering = false
+
+  var body: some View {
+    VStack(alignment: .leading, spacing: 4) {
+      Text(item.title)
+        .font(.system(size: 12.5))
+        .foregroundStyle(Theme.inkSecondary)
+        .lineLimit(1)
+      HStack(spacing: 0) {
+        Text(item.detail(now: model.nowMs))
+          .font(Theme.Font.small)
+          .foregroundStyle(Theme.inkTertiary)
+          .lineLimit(1)
+        Spacer(minLength: 0)
+        Button("Restore") { model.undismiss(sessions: [item.id]) }
+          .buttonStyle(KanbanButtonStyle(kind: .ghost, height: 20))
+          .disabled(model.claimingSessions.contains(item.id))
+          .help("Return this session to Unassigned")
+          .accessibilityLabel("Restore \(item.title)")
+      }
+    }
+    .padding(.vertical, 6)
+    .padding(.leading, 25)
+    .padding(.trailing, 8)
+    .background(RoundedRectangle(cornerRadius: Theme.Metric.rowRadius).fill(hovering ? Theme.rowHover : .clear))
+    .contentShape(Rectangle())
+    .onHover { hovering = $0 }
   }
 }
 

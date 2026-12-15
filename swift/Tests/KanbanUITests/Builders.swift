@@ -12,11 +12,12 @@ func session(
   halfDone: Bool = false,
   next: String? = nil,
   cwd: String? = nil,
+  ended: Bool = false,
   task: String? = nil
 ) -> SessionView {
   SessionView(
     key: "\(agent):\(id)", agent: agent, sessionId: id, cwd: cwd ?? "/tmp/\(id)", repo: nil, repoId: nil,
-    worktree: nil, branch: branch, state: state, ended: false, halfDone: halfDone, title: "Session \(id)",
+    worktree: nil, branch: branch, state: state, ended: ended, halfDone: halfDone, title: "Session \(id)",
     intent: nil, nextStep: next, blockedReason: blocked, startedMs: 0, lastEventMs: last,
     resumeCommand: resume, taskId: task, assignment: task == nil ? .unassigned : .claimed,
     notifiable: task != nil
@@ -51,10 +52,11 @@ func task(
 
 func snapshot(
   now: UInt64 = 1_000_000_000, tasks: [TaskView], archived: [TaskView] = [], unassigned: [SessionView] = [],
-  bad: UInt64 = 0
+  dismissed: [SessionView] = [], bad: UInt64 = 0
 ) -> BoardSnapshot {
   BoardSnapshot(
-    nowMs: now, tasks: tasks, unassigned: unassigned, badEventLines: bad, badTaskLines: 0, archivedTasks: archived)
+    nowMs: now, tasks: tasks, unassigned: unassigned, badEventLines: bad, badTaskLines: 0, archivedTasks: archived,
+    dismissed: dismissed)
 }
 
 /// Writes logs whose timestamps are relative to now, so working and needs-input sessions stay live.

@@ -929,6 +929,202 @@ fn plain_list_collapses_unassigned() {
     assert!(out.contains("just a quick question"), "{out}");
 }
 
+/// The seed plus `codex:done` and `codex:done-2`, which ended in scratch.
+fn seed_with_ended(env: &Env) {
+    seed(env);
+    let t = now() - 30_000;
+    for id in ["done", "done-2"] {
+        for (event, ts) in [("SessionStart", t), ("SessionEnd", t + 1000)] {
+            hook(
+                env,
+                "codex",
+                json!({"session_id": id, "cwd": env.scratch.to_str().unwrap(), "hook_event_name": event}),
+                ts,
+            );
+        }
+    }
+}
+
+fn session_keys(list: &Value, field: &str) -> Vec<String> {
+    let mut keys: Vec<String> = list[field]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|session| session["key"].as_str().unwrap().to_owned())
+        .collect();
+    keys.sort();
+    keys
+}
+
+#[test]
+fn dismiss_hides_named_sessions_and_undismiss_returns_them() {
+    let env = setup();
+    seed_with_ended(&env);
+    let cwd = &env.scratch;
+
+    let (code, out, err) = ab(&env, cwd, &["dismiss", "s3", "codex:s2"], &[]);
+    assert_eq!(code, 0, "{err}");
+    assert_eq!(out, "claude:s3 dismissed\ncodex:s2 dismissed\n");
+    let list = ab_json(&env, cwd, &["list"]);
+    assert_eq!(session_keys(&list, "dismissed"), ["claude:s3", "codex:s2"]);
+    assert_eq!(
+        session_keys(&list, "unassigned"),
+        ["claude:s1", "codex:done", "codex:done-2"]
+    );
+    let archived = ab_json(&env, cwd, &["list", "--archived"]);
+    assert_eq!(archived["dismissed"], json!([]));
+
+    let (_, plain, _) = ab(&env, cwd, &["list"], &[]);
+    assert!(
+        plain.contains("unassigned: 3 session(s) (1 still open; --all to expand) · 2 dismissed"),
+        "{plain}"
+    );
+    assert!(!plain.contains("claude:s3"), "{plain}");
+    let (_, all, _) = ab(&env, cwd, &["list", "--all"], &[]);
+    let (unassigned, dismissed) = all.split_once("dismissed (2):").expect(&all);
+    assert!(unassigned.contains("codex:done") && !unassigned.contains("claude:s3"));
+    assert!(dismissed.contains("claude:s3") && dismissed.contains("codex:s2"));
+
+    ab_json(&env, cwd, &["dismiss", "s1", "done", "codex:done-2"]);
+    let (_, plain, _) = ab(&env, cwd, &["list"], &[]);
+    assert!(
+        plain.contains("unassigned: 0 session(s) (0 still open; --all to expand) · 5 dismissed"),
+        "{plain}"
+    );
+    ab_json(&env, cwd, &["undismiss", "s1", "done", "codex:done-2"]);
+
+    let log = std::fs::read(env.home.join("tasks.jsonl")).unwrap();
+    let (code, out, _) = ab(&env, cwd, &["dismiss", "s3"], &[]);
+    assert_eq!(
+        (code, out.as_str()),
+        (0, "claude:s3 was already dismissed\n")
+    );
+    let (code, out, _) = ab(&env, cwd, &["undismiss", "done-2"], &[]);
+    assert_eq!(
+        (code, out.as_str()),
+        (0, "codex:done-2 was not dismissed\n")
+    );
+    assert_eq!(std::fs::read(env.home.join("tasks.jsonl")).unwrap(), log);
+
+    let restored = ab_json(&env, cwd, &["undismiss", "s3", "done"]);
+    assert_eq!(restored, json!({"ok": true, "undismissed": ["claude:s3"]}));
+    let list = ab_json(&env, cwd, &["list"]);
+    assert_eq!(session_keys(&list, "dismissed"), ["codex:s2"]);
+    assert!(session_keys(&list, "unassigned").contains(&"claude:s3".to_owned()));
+}
+
+#[test]
+fn dismiss_ended_takes_only_ended_sessions_without_a_task() {
+    let env = setup();
+    seed_with_ended(&env);
+    let cwd = &env.scratch;
+    ab_json(
+        &env,
+        cwd,
+        &["claim", "--new", "Keep this", "--session", "codex:done-2"],
+    );
+
+    assert_eq!(
+        ab_json(&env, cwd, &["dismiss", "--ended"]),
+        json!({"ok": true, "dismissed": ["codex:done"]})
+    );
+    let list = ab_json(&env, cwd, &["list"]);
+    assert_eq!(list["tasks"][0]["sessions"][0]["key"], "codex:done-2");
+    assert_eq!(
+        session_keys(&list, "unassigned"),
+        ["claude:s1", "claude:s3", "codex:s2"]
+    );
+
+    let log = std::fs::read(env.home.join("tasks.jsonl")).unwrap();
+    let (code, out, _) = ab(&env, cwd, &["dismiss", "--ended"], &[]);
+    assert_eq!(
+        (code, out.as_str()),
+        (0, "No ended unassigned sessions to dismiss.\n")
+    );
+    assert_eq!(std::fs::read(env.home.join("tasks.jsonl")).unwrap(), log);
+
+    ab_json(&env, cwd, &["undismiss", "codex:done"]);
+    let (_, out, _) = ab(&env, cwd, &["dismiss", "--ended"], &[]);
+    assert_eq!(out, "Dismissed 1 ended session (kan list --all to show).\n");
+}
+
+#[test]
+fn an_agent_can_claim_from_a_dismissed_session() {
+    let env = setup();
+    seed(&env);
+    ab_json(&env, &env.scratch, &["dismiss", "claude:s3"]);
+
+    let claimed = ab_json(&env, &env.scratch, &["claim", "--new", "Follow up"]);
+    assert_eq!(claimed["session"], "claude:s3", "found by its folder");
+    let list = ab_json(&env, &env.scratch, &["list"]);
+    assert_eq!(list["dismissed"], json!([]));
+    assert_eq!(list["tasks"][0]["sessions"][0]["key"], "claude:s3");
+}
+
+#[test]
+fn dismiss_checks_every_session_before_it_writes() {
+    let env = setup();
+    seed_with_ended(&env);
+    let cwd = &env.scratch;
+    ab_json(&env, cwd, &["claim", "--new", "Taken", "--session", "s3"]);
+    let tasks = env.home.join("tasks.jsonl");
+    let before = std::fs::read(&tasks).unwrap();
+
+    for (args, messages) in [
+        (
+            &["dismiss", "s1", "nope"][..],
+            &["'nope' is not in the event log"][..],
+        ),
+        (
+            &["dismiss", "s1", "codex:nope"],
+            &["'codex:nope' is not in the event log"],
+        ),
+        (
+            &["dismiss", "s1", "don"],
+            &["multiple sessions", "codex:done-2"],
+        ),
+        (&["dismiss", "s1", "s3"], &["claude:s3 belongs to KAN-1"]),
+        (&["dismiss", "s1", ""], &["session must not be empty"]),
+        (
+            &["dismiss", "--ended", "--session", "s1"],
+            &["not with --session"],
+        ),
+        (&["dismiss", "--session", "s1"], &["not with --session"]),
+        (
+            &["dismiss", "--ended", "--task", "KAN-1"],
+            &["--task cannot be used here"],
+        ),
+        (
+            &["--task", "KAN-1", "dismiss", "s1"],
+            &["--task cannot be used here"],
+        ),
+        (
+            &["undismiss", "s1", "--task", "KAN-1"],
+            &["--task cannot be used here"],
+        ),
+        (&["undismiss", "nope"], &["'nope' is not in the event log"]),
+    ] {
+        let result = ab_json(&env, cwd, args);
+        assert_eq!(result["ok"], false, "{args:?}: {result}");
+        let error = result["error"].as_str().unwrap();
+        for message in messages {
+            assert!(error.contains(message), "{args:?}: {error}");
+        }
+    }
+    for vars in [
+        &[("CLAUDE_CODE_SESSION_ID", "s1")][..],
+        &[("KANBAN_SESSION", "claude:s1")],
+    ] {
+        let (code, _, err) = ab(&env, &env.wt, &["dismiss"], vars);
+        assert_eq!(code, 1);
+        assert!(err.contains("missing session, or --ended"), "{err}");
+    }
+    let (code, _, err) = ab(&env, cwd, &["dismiss", "s1", "--ended"], &[]);
+    assert_eq!(code, 2);
+    assert!(err.contains("cannot be used with"), "{err}");
+    assert_eq!(std::fs::read(&tasks).unwrap(), before);
+}
+
 #[test]
 fn default_list_and_alias_accept_list_options() {
     let env = setup();
@@ -1100,6 +1296,8 @@ fn missing_operands_keep_the_existing_json_errors() {
         ("note", "missing note text"),
         ("block", "missing block reason"),
         ("claim", "missing task id, or --new \"title\""),
+        ("dismiss", "missing session, or --ended"),
+        ("undismiss", "missing session"),
     ] {
         for args in [[command, "--json"], ["--json", command]] {
             let (code, out, err) = ab(&env, &env.repo, &args, &[]);

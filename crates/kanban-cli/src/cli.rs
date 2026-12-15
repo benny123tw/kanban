@@ -30,7 +30,7 @@ pub(crate) struct Cli {
     #[arg(long, global = true, value_name = "TASK", overrides_with = "task")]
     pub task: Option<String>,
 
-    /// Include completed tasks and unassigned session details when listing tasks
+    /// Include completed tasks and unassigned and dismissed session details when listing tasks
     #[arg(short, long)]
     pub all: bool,
 
@@ -44,7 +44,7 @@ pub(crate) enum Command {
     /// List tasks and their sessions
     #[command(visible_alias = "ls")]
     List {
-        /// Include completed tasks and unassigned session details
+        /// Include completed tasks and unassigned and dismissed session details
         #[arg(short, long)]
         all: bool,
         /// List only archived tasks
@@ -115,6 +115,26 @@ pub(crate) enum Command {
     Unarchive {
         #[arg(value_name = "TASK")]
         task_id: Option<String>,
+    },
+    /// Hide unassigned sessions from the list without assigning them
+    ///
+    /// Name each session by its key, ID, or a unique prefix. kan never picks the current session
+    /// here. Claiming a dismissed session or running kan undismiss brings it back.
+    #[command(
+        override_usage = "kan dismiss [OPTIONS] <SESSION>...\n       kan dismiss [OPTIONS] --ended"
+    )]
+    Dismiss {
+        #[arg(value_name = "SESSION", conflicts_with = "ended")]
+        sessions: Vec<String>,
+        /// Dismiss every unassigned session that has ended
+        #[arg(long)]
+        ended: bool,
+    },
+    /// Return dismissed sessions to the unassigned list
+    #[command(override_usage = "kan undismiss [OPTIONS] <SESSION>...")]
+    Undismiss {
+        #[arg(value_name = "SESSION")]
+        sessions: Vec<String>,
     },
     /// Set a task's intent, or clear the edit to show the first prompt again
     #[command(

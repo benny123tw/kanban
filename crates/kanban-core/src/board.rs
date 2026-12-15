@@ -107,6 +107,9 @@ pub struct BoardSnapshot {
     #[serde(default)]
     pub archived_tasks: Vec<TaskView>,
     pub unassigned: Vec<SessionView>,
+    /// Sessions that no task owns and the user hid from `unassigned`
+    #[serde(default)]
+    pub dismissed: Vec<SessionView>,
     pub bad_event_lines: u64,
     pub bad_task_lines: u64,
 }
@@ -117,7 +120,8 @@ impl BoardSnapshot {
             .iter()
             .chain(&self.archived_tasks)
             .flat_map(|t| t.sessions.iter())
-            .chain(self.unassigned.iter())
+            .chain(&self.unassigned)
+            .chain(&self.dismissed)
     }
 
     pub fn task(&self, id: &str) -> Option<&TaskView> {
@@ -300,7 +304,7 @@ fn effective_claim<'a>(
     claim_as_of(predecessor, *ended_at, ledger, handoffs, handoffs.len())
 }
 
-/// Shared assignment rules for the board projection and checked task creation.
+/// Shared assignment rules for the board projection, checked task creation, and dismissal.
 pub(crate) struct AssignmentLookup<'a> {
     ledger: &'a TaskLedger,
     task_index: HashMap<String, usize>,
@@ -374,6 +378,7 @@ pub fn build_board(
     let assignments = AssignmentLookup::new(ledger);
     let mut per_task: Vec<Vec<SessionView>> = vec![Vec::new(); ledger.tasks.len()];
     let mut unassigned = Vec::new();
+    let mut dismissed = Vec::new();
 
     for s in sessions {
         let gi = git.resolve(&s.cwd);
@@ -413,6 +418,7 @@ pub fn build_board(
         };
         match task_idx {
             Some(i) => per_task[i].push(view),
+            None if ledger.dismissed.contains(&s.key) => dismissed.push(view),
             None => unassigned.push(view),
         }
     }
@@ -452,13 +458,16 @@ pub fn build_board(
             .then(b.updated_ms.cmp(&a.updated_ms))
     });
     archived_tasks.sort_by(|a, b| b.archived_ms.cmp(&a.archived_ms).then(a.id.cmp(&b.id)));
-    unassigned.sort_by_key(|session| std::cmp::Reverse(session.last_event_ms));
+    for sessions in [&mut unassigned, &mut dismissed] {
+        sessions.sort_by_key(|session| std::cmp::Reverse(session.last_event_ms));
+    }
 
     BoardSnapshot {
         now_ms,
         tasks,
         archived_tasks,
         unassigned,
+        dismissed,
         bad_event_lines: 0,
         bad_task_lines: ledger.bad_lines,
     }

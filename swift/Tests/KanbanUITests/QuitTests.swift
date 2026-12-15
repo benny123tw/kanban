@@ -64,6 +64,23 @@ struct QuitTests {
     #expect(model.archiveDoneError == nil)
   }
 
+  @Test func quittingWaitsForADismissalInFlightAndLeavesNoLock() async throws {
+    let directory = try LiveFixture.makeDirectory()
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let model = BoardModel(dataDirectory: directory.path, loadNow: false)
+    await model.refresh()
+    model.unassignedNotice = .failed("An earlier failure")
+    let lock = try HeldTasksLock(in: directory)
+
+    let dismissal = model.dismiss(sessions: ["codex:loose"])
+    #expect(await eventually { model.unassignedNotice == nil }, "the write clears it as it starts")
+    try await shutDown(model, whileWritingBehind: lock)
+
+    #expect(try Board(dataDir: directory.path).snapshot().dismissed.map(\.key) == ["codex:loose"])
+    await dismissal.value
+    #expect(model.claimingSessions.isEmpty)
+  }
+
   @Test func quittingStopsWaitingForAWriteAtTheLimit() async throws {
     let directory = try LiveFixture.makeDirectory()
     defer { try? FileManager.default.removeItem(at: directory) }
@@ -99,6 +116,7 @@ struct QuitTests {
     #expect(await model.createTask(title: "After quit") == .quitting)
     #expect(await model.createTask(fromSession: "codex:loose", title: "After quit") == .quitting)
     #expect(await model.assign(session: "codex:loose", to: "KAN-6") == .quitting)
+    await model.dismiss(sessions: ["codex:loose"]).value
     await model.archive(on: "KAN-7")
     #expect(model.detailActionError == nil)
     model.section = .done
