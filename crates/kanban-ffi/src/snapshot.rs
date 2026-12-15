@@ -108,7 +108,6 @@ pub struct SessionView {
     pub session_id: String,
     pub cwd: String,
     pub repo: Option<String>,
-    pub repo_id: Option<String>,
     pub worktree: Option<String>,
     pub branch: Option<String>,
     pub state: SessionState,
@@ -123,7 +122,6 @@ pub struct SessionView {
     pub resume_command: Option<String>,
     pub task_id: Option<String>,
     pub assignment: Assignment,
-    pub notifiable: bool,
 }
 
 impl From<core::SessionView> for SessionView {
@@ -134,7 +132,7 @@ impl From<core::SessionView> for SessionView {
             session_id,
             cwd,
             repo,
-            repo_id,
+            repo_id: _,
             worktree,
             branch,
             state,
@@ -152,7 +150,7 @@ impl From<core::SessionView> for SessionView {
             resume_command,
             task_id,
             assignment,
-            notifiable,
+            notifiable: _,
         } = view;
         Self {
             key,
@@ -160,7 +158,6 @@ impl From<core::SessionView> for SessionView {
             session_id,
             cwd,
             repo,
-            repo_id,
             worktree,
             branch,
             state: state.into(),
@@ -175,14 +172,12 @@ impl From<core::SessionView> for SessionView {
             resume_command,
             task_id,
             assignment: assignment.into(),
-            notifiable,
         }
     }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
 pub struct TaskBinding {
-    pub repo_id: String,
     pub branch: String,
     pub bound_ms: u64,
 }
@@ -190,15 +185,11 @@ pub struct TaskBinding {
 impl From<task::Binding> for TaskBinding {
     fn from(binding: task::Binding) -> Self {
         let task::Binding {
-            repo_id,
+            repo_id: _,
             branch,
             bound_ms,
         } = binding;
-        Self {
-            repo_id,
-            branch,
-            bound_ms,
-        }
+        Self { branch, bound_ms }
     }
 }
 

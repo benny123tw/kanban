@@ -46,7 +46,6 @@ pub struct ToolHealth {
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
 pub struct PathHealth {
     pub source: String,
-    pub bin_on_path: bool,
     pub kan: Option<String>,
 }
 
@@ -161,7 +160,6 @@ impl From<core::HealthReport> for HealthReport {
                 .collect(),
             path: report.path.map(|path| PathHealth {
                 source: path.source,
-                bin_on_path: path.bin_on_path,
                 kan: path.kan.as_deref().map(text),
             }),
             findings: report

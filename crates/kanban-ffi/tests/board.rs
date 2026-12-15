@@ -188,13 +188,11 @@ fn snapshot_preserves_the_core_board_projection() {
         assigned.resume_command.as_deref(),
         Some("claude --resume work")
     );
-    assert!(assigned.notifiable);
 
     let unassigned = &snapshot.unassigned[0];
     assert_eq!(unassigned.key, "codex:scratch");
     assert_eq!(unassigned.assignment, Assignment::Unassigned);
     assert_eq!(unassigned.task_id, None);
-    assert!(!unassigned.notifiable);
 }
 
 #[test]

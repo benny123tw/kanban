@@ -59,8 +59,8 @@ import Testing
       task(
         "KAN-1", .open,
         bindings: [
-          TaskBinding(repoId: "r", branch: "first", boundMs: 1),
-          TaskBinding(repoId: "r", branch: "second", boundMs: 2),
+          TaskBinding(branch: "first", boundMs: 1),
+          TaskBinding(branch: "second", boundMs: 2),
         ])
     ])
   ).cards(in: .waiting)[0]
