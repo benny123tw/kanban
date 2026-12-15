@@ -89,7 +89,7 @@ Kanban runs on Apple silicon Macs with macOS 26. It is ad-hoc signed and require
    3. In the warning that follows, choose **Open Anyway** (or **Open**) and confirm with your password or Touch ID.
 
    A new copy from a browser download can need this again, even of a version you approved before. A `gh release download` adds no quarantine, so the app should open directly.
-4. On the first launch, the setup guide opens in the board window. It installs `kan` and `kanban-hook` into `~/.kanban/bin`, merges Kanban's hooks into the agents you pick, and asks for notification permission. Each of those happens only when you click its button. For Codex, trust the new hooks with `/hooks`. Reopen the guide any time with **Kanban › Set Up Agents…**.
+4. On the first launch, the welcome intro plays first, then the setup guide opens in the board window. It installs `kan` and `kanban-hook` into `~/.kanban/bin`, merges Kanban's hooks into the agents you pick, and asks for notification permission. Each of those happens only when you click its button. For Codex, trust the new hooks with `/hooks`. Reopen the guide any time with **Kanban › Set Up Agents…**.
 5. Put `~/.kanban/bin` on your PATH with the line the guide shows, so agents can run `kan`. Add the [agent convention](docs/DESIGN.md#6-intent--next-step-fields-what-pitwall-does-not-have) to `CLAUDE.md` / `AGENTS.md`.
 
 **Settings › General** shows the data directory, and **Settings › Agents & Tools** checks hooks, tools, and logs. The steps below use the default data directory, `~/Library/Application Support/kanban`; if Settings shows another, use that path instead.
