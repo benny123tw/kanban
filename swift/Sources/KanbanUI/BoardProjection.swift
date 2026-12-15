@@ -188,7 +188,6 @@ public struct UnassignedItem: Identifiable, Hashable, Sendable {
   public let agent: AgentBadge
   public let state: String
   public let ended: Bool
-  public let folder: String
   public let lastEventMs: UInt64
 
   func detail(now: UInt64) -> String {
@@ -438,7 +437,6 @@ public struct BoardProjection: Sendable {
       agent: AgentBadge(agent: session.agent),
       state: session.state.word,
       ended: session.ended,
-      folder: URL(fileURLWithPath: session.cwd).lastPathComponent,
       lastEventMs: session.lastEventMs
     )
   }
