@@ -16,7 +16,7 @@ Benny installs Kanban from a DMG by dragging it into Applications, and upgrades 
 | A GitHub Release with the DMG and notes from the commits since the previous tag, published when a version tag is pushed. The release check runs on a candidate, and the release is tagged on the same commit once it passes | Benny, 2026-12-10; published on push since 2026-12-12 ([D5](#decisions-for-benny)) |
 | README install, upgrade, rollback, and uninstall steps | [README](../README.md#install) |
 
-A Developer ID, notarization, a Homebrew cask, and an Intel build remain deferred. The other open issues ([#49](https://github.com/benny123tw/kanban/issues/49), [#59](https://github.com/benny123tw/kanban/issues/59)–[#61](https://github.com/benny123tw/kanban/issues/61)) can land before or after 0.1.0 and do not block it. [Automatic updates](#automatic-updates-in-02) are the first change for 0.2.
+A Developer ID, notarization, and an Intel build remain deferred. The [Homebrew cask](#homebrew-cask), also deferred from 0.1.0, starts with 0.6.0. The other open issues ([#49](https://github.com/benny123tw/kanban/issues/49), [#59](https://github.com/benny123tw/kanban/issues/59)–[#61](https://github.com/benny123tw/kanban/issues/61)) can land before or after 0.1.0 and do not block it. [Automatic updates](#automatic-updates-in-02) are the first change for 0.2.
 
 ## Facts that shape the plan
 
@@ -43,6 +43,84 @@ The feed is `https://github.com/benny123tw/kanban/releases/latest/download/appca
 On macOS 26.5.1, Sparkle's headless CLI updated ad-hoc signed release-flavor bundles with the isolated identifier `io.github.benny123tw.kanban.sparkle-proto`. Both copies reported version 0.1.1, with build numbers 1 and 2. The CLI fetched the appcast and release-format DMG over loopback HTTP. With the wrong Ed25519 key, Sparkle returned signing error 4005 and the installed build stayed at 1. With the key embedded in both bundles, the CLI installed build 2 at build 1's path. `codesign --verify --strict --deep` validated the app, helpers, and embedded framework. `xattr` found no `com.apple.quarantine` on the updated bundle or its contents.
 
 For these ad-hoc builds, the archive's EdDSA signature against the installed copy's public key establishes trust. Sparkle also checks that the replacement's code signature is valid and preserves the requirement for a signed bundle. The prototype exercised the install without launching either app. Gatekeeper behavior on the first launch after an update from Applications still needs the release-candidate walkthrough. [Sparkle update validator](https://github.com/sparkle-project/Sparkle/blob/2.10.1/Sparkle/SUUpdateValidator.m)
+
+## Homebrew cask
+
+From 0.6.0, `brew install --cask benny123tw/tap/kanban` installs the latest stable release ([#151](https://github.com/benny123tw/kanban/issues/151)). 0.6.0 is the first release whose `kan` has `hooks uninstall --all`, which the cask's zap needs.
+
+The cask's source is [homebrew/kanban.rb](../homebrew/kanban.rb) in this repository, so a change to its zap is reviewed with the code that the zap depends on. After each stable release, the release workflow writes the whole file to `Casks/kanban.rb` in the public repository `benny123tw/homebrew-tap`. The next release overwrites a change made there.
+
+### Why the cask looks as it does
+
+- **An own tap,** not `homebrew/cask` ([D6](#decisions-for-benny)).
+- **The quarantine flag stays.** Homebrew quarantines the app, so the first launch needs **Open Anyway**, as after a browser download. A `postflight` that clears the flag would skip Gatekeeper for everyone who installs from the tap. Homebrew has also removed its own `--no-quarantine` option.
+- **No `binary` stanza.** The app installs `kan` in `~/.kanban/bin` and keeps it in step with itself, and the hooks run the tools there. A second `kan` from Homebrew could be another build.
+- **`auto_updates true`.** Sparkle updates the app in place, so `brew upgrade` leaves it alone without `--greedy`.
+- **`livecheck` reads only the short version.** By default, Homebrew joins the appcast's version and build number, such as `0.5.0,18001`, which never equals the cask's version.
+- **`brew uninstall` removes only the app.** The tools, hooks, data, and preferences stay.
+
+### What `brew uninstall --zap` does
+
+Homebrew quits Kanban, runs the zap's script, removes the app, and then moves the zap's files to the Trash (read in the source of Homebrew 7.0.21).
+
+1. **The script removes the hooks.** It runs `~/.kanban/bin/kan hooks uninstall --all` ([DESIGN §4.6](DESIGN.md#46-removing-every-hook-kan-hooks-uninstall---all)). The agents' hooks run `~/.kanban/bin/kanban-hook`, so deleting the tools first would leave each agent running a missing program on every event.
+2. **If the script fails, the zap stops.** The app, tools, and data stay, and `kan` says what to fix. Fix it and run the zap again. A `kan` from 0.5.0 or earlier does not know `--all`, so the zap stops there too. Replace the tools in **Settings › Agents & Tools** first.
+3. **If `kan` is already gone, the script does nothing.** The zap goes on, and the cask's caveats say to check the agent configs for `kanban-hook`.
+
+The zap then trashes these paths and nothing else:
+
+| Path | What creates it |
+| --- | --- |
+| `~/Library/Application Support/kanban` | The default data directory. The zap leaves a directory that `KANBAN_HOME` names |
+| Kanban's own files in `~/.kanban/bin` | [tools.rs](../crates/kanban-core/src/tools.rs). The list is the one in the README's [Uninstall](../README.md#uninstall) step 4, and CI compares the two. The folder and everything else under `~/.kanban` stay |
+| `~/Library/Preferences/io.github.benny123tw.kanban.plist` | The app's and Sparkle's `UserDefaults` |
+| `~/Library/Caches/io.github.benny123tw.kanban` | Sparkle's downloads (`SPULocalCacheDirectory`) and the URL cache |
+| `~/Library/HTTPStorages/io.github.benny123tw.kanban` and `io.github.benny123tw.kanban.binarycookies` next to it | macOS, for the `NSURLSession` that Sparkle downloads with |
+
+The `~/Library` paths come from the app's code and the source of Sparkle 2.10.1, and all of them exist on a Mac that runs the released app. That Mac has no saved state, `WebKit`, `Cookies`, `Logs`, or `LaunchAgents` entry for Kanban, so the cask names none.
+
+### How the cask is updated and checked
+
+The `cask` job in [release.yml](../.github/workflows/release.yml) runs after the publish job, and only for a stable tag. [update-cask.sh](../.github/scripts/update-cask.sh) downloads the DMG from the URL in the cask, checks it against the published SHA-256, and commits the cask to the tap's default branch. It makes no commit if the tap already has the same cask or a newer version. If the tap changes between the read and the write, GitHub refuses the write. The job alone gets `HOMEBREW_TAP_TOKEN`. If it fails, the run is red but the release stays published.
+
+CI has two checks:
+
+- [test-update-cask.sh](../.github/scripts/test-update-cask.sh) runs the script against a stand-in `gh` and `curl` on every change.
+- [check-cask.sh](../.github/scripts/check-cask.sh) runs in the Mac job with the real `brew` and the DMG just built. It runs `brew style` and the offline `brew audit --strict`, then installs, uninstalls, and zaps the cask. The zap cases are hooks in both default directories and in one that only the login shell names, a config that does not parse, and a missing `kan`. The script writes to the real home directory, so it refuses to run anywhere but on a GitHub-hosted runner.
+
+`brew audit --online` needs the published DMG and appcast, so it runs by hand after a release. CI does not open the app, so it covers neither **Open Anyway** nor quitting a running Kanban.
+
+### Set up the tap once
+
+Do this before you tag `v0.6.0`.
+
+1. Create the public repository `benny123tw/homebrew-tap`. Select **Add a README file**, so that it has a default branch.
+2. Create a [fine-grained personal access token](https://github.com/settings/personal-access-tokens/new). Under **Repository access**, choose **Only select repositories** and `homebrew-tap`. Under **Permissions**, give **Contents** the access **Read and write**. Note the day it expires.
+3. Save the token as an Actions secret of `benny123tw/kanban`. The command asks for the value.
+
+   ```sh
+   gh secret set HOMEBREW_TAP_TOKEN -R benny123tw/kanban
+   ```
+
+After `v0.6.0` is published:
+
+1. Run `brew install --cask benny123tw/tap/kanban`. On a Mac that has Kanban from the DMG, add `--adopt`, or Homebrew stops because the app already exists.
+2. Run `brew audit --cask --strict --online benny123tw/tap/kanban`.
+3. Add the `brew` commands to the README's Install and Uninstall. They are not there yet, because the cask does not exist before that release.
+
+### If the cask job fails
+
+The job's error names the cause.
+
+| Error | Fix |
+| --- | --- |
+| The `HOMEBREW_TAP_TOKEN` secret is missing | Create the token and the secret as above |
+| Cannot read the tap | The token has probably expired. Create a new one and replace the secret |
+| GitHub refused the commit | Check that the tap exists and that the token has **Contents** read and write on it. If another release wrote the cask at the same moment, rerun the job |
+| Cannot download the DMG, or it does not match its SHA-256 | Check the files of the GitHub release |
+| Cannot read the version of the cask in the tap | Someone changed the file by hand. Restore its `version` line |
+
+Then choose **Re-run failed jobs** on the release run. **Re-run all jobs** does not work, because the publish job refuses a release that is already published. Without a rerun, the next stable release updates the cask.
 
 ## PR sequence
 
@@ -152,6 +230,7 @@ Notes:
 | A new ad-hoc signature at each release makes macOS forget a privacy grant | PR 9 tests an Allow across an upgrade. A lost grant passes only if re-granting restores the binding and the README says so. |
 | A release is published that was never installed | Candidates are prereleases, so nothing points people at them as the latest. PR 9's checks run on a candidate, and `v0.1.0` is tagged on that commit only after they pass. A broken release is fixed with a new tag, since the workflow never changes a published one |
 | The release workflow can write to the repository | Only the publish job gets `contents: write`; no push; tag ruleset; `--verify-tag` |
+| The release workflow can write to the Homebrew tap | The token can write only the contents of `benny123tw/homebrew-tap`, and only the cask job gets it. The job runs only for a stable tag |
 | A rollback leaves the newer tools active, or runs an older `kan` over ops it does not know | README rollback restores the `~/.kanban/bin` backup and, when needed, the data backup |
 
 ## Decisions for Benny
@@ -163,3 +242,4 @@ Notes:
 | D3 | App icon in 0.1.0 | **A.** Yes, PR 5. **B.** Later. | A. |
 | D4 | Architecture | **A.** Apple silicon only. **B.** Universal. | A. The only user is on Apple silicon, the smoke test already requires arm64, and universal doubles the Rust build. |
 | D5 | When a release becomes public, and where its notes come from (2026-12-12) | **A.** Publish when the tag is pushed, with notes from git-cliff over the conventional commit titles since the previous tag. **B.** Keep drafts that Benny publishes after the release check (the 2026-12-10 plan). **C.** changelogithub instead of git-cliff. | A. Benny found the drafts and their one-line notes too plain. C creates and edits the release itself with a token, so it would run in the job that can write and compete with the publish script; git-cliff only writes Markdown, in a job that reads. |
+| D6 | Homebrew (2026-12-14) | **A.** An own tap, `benny123tw/homebrew-tap`. **B.** A Developer ID and notarization, then the official `homebrew/cask`. | A. `homebrew/cask` accepts only apps that pass Gatekeeper, and notarizing costs USD 99 a year. It also wants better-known projects than Kanban is now, so notarizing alone would not get Kanban in. If B follows, a `tap_migrations.json` in the tap moves existing installs. See [Homebrew cask](#homebrew-cask). |
