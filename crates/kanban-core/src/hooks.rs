@@ -1,16 +1,17 @@
 use std::collections::HashSet;
 use std::ffi::OsString;
-use std::fs::{self, OpenOptions, Permissions};
-use std::io::{self, Write};
+use std::fs;
+use std::io;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicUsize, Ordering};
 
-#[cfg(unix)]
-use std::os::unix::fs::OpenOptionsExt;
-
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{json, Map, Value};
 
+use crate::config_file::{
+    config_target, dangling_link, invalid_config, next_backup_path, read_file, sidecar,
+    FileContents, FileEdit, STAGED_SUFFIX,
+};
+use crate::instructions::{InstructionsReport, RecordedInstructions};
 use crate::login_shell::LoginShell;
 use crate::BoardError;
 
@@ -34,7 +35,7 @@ impl HookHome {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Agent {
     Claude,
@@ -238,14 +239,21 @@ pub fn uninstall(home: &HookHome, agent: Agent, timestamp_ms: u64) -> HookReport
     report(home, agent, Action::Uninstall(timestamp_ms))
 }
 
-/// Uninstalls from every config either agent can use: the ones that `home` and the login shell name,
-/// and the defaults. Reports the configs that held hooks. Changes nothing if the login shell cannot
-/// be asked, or if a config cannot be read, in which case it reports only the unreadable ones.
+#[derive(Debug)]
+pub struct UninstallAllReport {
+    pub hooks: Vec<HookReport>,
+    pub instructions: Vec<InstructionsReport>,
+}
+
+/// Uninstalls the hooks from every config either agent can use: the ones that `home` and the login shell
+/// name, and the defaults. Then removes the agent instructions that Kanban has a record of. Reports the
+/// configs that held hooks and every recorded file. Changes nothing if the login shell or the record cannot
+/// be read, or if a file cannot be checked, in which case it reports only those files.
 pub fn uninstall_all(
     home: &HookHome,
     login_shell: &LoginShell,
     timestamp_ms: u64,
-) -> Result<Vec<HookReport>, BoardError> {
+) -> Result<UninstallAllReport, BoardError> {
     let [claude_config_dir, codex_home] = login_shell
         .variables(["CLAUDE_CONFIG_DIR", "CODEX_HOME"])
         .map_err(|error| BoardError::Unavailable(login_shell_advice(&error)))?;
@@ -272,10 +280,12 @@ pub fn uninstall_all(
             }
             let mut report = status(home, agent);
             if report.state == HookState::NotFound {
-                let Some(link) = dangling_link(&directory) else {
-                    continue;
+                let error = match dangling_link(&directory) {
+                    Ok(None) => continue,
+                    Ok(Some(link)) => invalid_config(link, "link to a missing target"),
+                    Err(error) => error,
                 };
-                report.error = Some(invalid_config(link, "link to a missing target").to_string());
+                report.error = Some(error.to_string());
             }
             if report.error.is_some() {
                 unreadable.push(report);
@@ -284,22 +294,27 @@ pub fn uninstall_all(
             }
         }
     }
-    if !unreadable.is_empty() {
-        return Ok(unreadable);
+    let mut recorded = RecordedInstructions::open(home)?;
+    let blocked = recorded
+        .as_ref()
+        .map_or_else(Vec::new, RecordedInstructions::blocked);
+    if !unreadable.is_empty() || !blocked.is_empty() {
+        return Ok(UninstallAllReport {
+            hooks: unreadable,
+            instructions: blocked,
+        });
     }
-    Ok(found
-        .into_iter()
-        .map(|(agent, home)| uninstall(home, agent, timestamp_ms))
-        .filter(|report| report.changed || report.error.is_some())
-        .collect())
-}
-
-/// The link that keeps a missing path from resolving: the path itself or a directory above it.
-fn dangling_link(path: &Path) -> Option<&Path> {
-    // A path that ends in a slash names the link's target. `as_path` drops the slash.
-    let path = path.components().as_path();
-    path.ancestors()
-        .find(|ancestor| ancestor.is_symlink() && !ancestor.exists())
+    if let Some(recorded) = &mut recorded {
+        recorded.clean_up()?;
+    }
+    Ok(UninstallAllReport {
+        hooks: found
+            .into_iter()
+            .map(|(agent, home)| uninstall(home, agent, timestamp_ms))
+            .filter(|report| report.changed || report.error.is_some())
+            .collect(),
+        instructions: recorded.map_or_else(Vec::new, |recorded| recorded.uninstall(timestamp_ms)),
+    })
 }
 
 fn login_shell_advice(error: &io::Error) -> String {
@@ -308,7 +323,8 @@ fn login_shell_advice(error: &io::Error) -> String {
 Nothing was changed, because a config that they name could be missed. To remove the hooks by hand:
   1. Run `~/.kanban/bin/kan hooks uninstall --agent claude --agent codex`. Name only the agents you use.
   2. If you use CLAUDE_CONFIG_DIR or CODEX_HOME, run it once with them set and once with them unset.
-  3. Check that no agent config mentions `kanban-hook`, then delete Kanban's tools and only those:
+  3. Run `~/.kanban/bin/kan instructions uninstall --all`.
+  4. Check that no agent config mentions `kanban-hook`, then delete Kanban's tools and only those:
      cd ~/.kanban/bin && rm -f kan kanban-hook .kanban-tools.json .kanban-tools.lock \
          .kanban-tools.recovery.json kan.kanban-tmp kanban-hook.kanban-tmp \
          kan.kanban-previous kanban-hook.kanban-previous \
@@ -497,10 +513,6 @@ fn process_config(report: &mut HookReport, action: Action) -> Result<(), BoardEr
     Ok(())
 }
 
-fn invalid_config(path: &Path, message: impl std::fmt::Display) -> BoardError {
-    BoardError::Invalid(format!("{}: {message}", path.display()))
-}
-
 fn parse_config(path: &Path, bytes: &[u8]) -> Result<Map<String, Value>, BoardError> {
     let value = serde_json::from_slice(bytes).map_err(|error| invalid_config(path, error))?;
     let Value::Object(document) = value else {
@@ -593,37 +605,6 @@ fn remove_handlers(document: &mut Map<String, Value>, agent: Agent) -> bool {
     changed
 }
 
-fn config_target(path: &Path) -> Result<PathBuf, BoardError> {
-    match fs::symlink_metadata(path) {
-        Ok(metadata) if metadata.is_symlink() => {
-            fs::canonicalize(path).map_err(|error| BoardError::io(path, error))
-        }
-        Ok(_) => Ok(path.into()),
-        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(path.into()),
-        Err(error) => Err(BoardError::io(path, error)),
-    }
-}
-
-#[derive(PartialEq, Eq)]
-struct FileContents {
-    bytes: Vec<u8>,
-    permissions: Permissions,
-}
-
-fn read_file(path: &Path) -> Result<Option<FileContents>, BoardError> {
-    let metadata = match fs::metadata(path) {
-        Ok(metadata) if metadata.is_file() => metadata,
-        Ok(_) => return Err(invalid_config(path, "expected a regular file")),
-        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
-        Err(error) => return Err(BoardError::io(path, error)),
-    };
-    let bytes = fs::read(path).map_err(|error| BoardError::io(path, error))?;
-    Ok(Some(FileContents {
-        bytes,
-        permissions: metadata.permissions(),
-    }))
-}
-
 fn write_config(
     report: &mut HookReport,
     target: &Path,
@@ -636,143 +617,16 @@ fn write_config(
         serde_json::to_vec_pretty(document).map_err(|error| invalid_config(path, error))?;
     bytes.push(b'\n');
     parse_config(path, &bytes)?;
-
-    // Exclusive staging serializes Kanban writers. Re-read before replacement to detect external edits.
-    let permissions = original.map(|file| file.permissions.clone());
-    let staged = StagedFile::write(sidecar(target, ".kanban-tmp"), &bytes, permissions)?;
-    let ensure_original = || {
-        if config_target(path)? != target || read_file(target)?.as_ref() != original {
-            return Err(BoardError::Unavailable(format!(
-                "{} changed during the hook edit; retry the command",
-                path.display()
-            )));
-        }
-        Ok(())
+    let edit = FileEdit {
+        path,
+        target,
+        original,
+        resolve: config_target,
+        timestamp_ms,
     };
-    ensure_original()?;
-    if let Some(original) = original {
-        let backup = next_backup_path(path, timestamp_ms)?;
-        static BACKUP_SEQUENCE: AtomicUsize = AtomicUsize::new(0);
-        let sequence = BACKUP_SEQUENCE.fetch_add(1, Ordering::Relaxed);
-        let temporary = sidecar(&backup, &format!(".tmp-{}-{sequence}", std::process::id()));
-        let copy = StagedFile::write(
-            temporary,
-            &original.bytes,
-            Some(original.permissions.clone()),
-        )?;
-        fs::hard_link(copy.path(), &backup).map_err(|error| BoardError::io(&backup, error))?;
-        report.backup_path = Some(backup);
-        ensure_original()?;
-    }
-    staged.rename(target)?;
+    // Every hook edit stages under this name, and creating the file fails if it exists, so only one runs at a time.
+    let staged = sidecar(target, STAGED_SUFFIX);
+    edit.write(staged, &bytes, &mut report.backup_path)?;
     report.changed = true;
     Ok(())
-}
-
-pub(crate) fn sidecar(path: &Path, suffix: &str) -> PathBuf {
-    let mut name = OsString::from(path.file_name().unwrap());
-    name.push(suffix);
-    path.with_file_name(name)
-}
-
-fn next_backup_path(path: &Path, timestamp_ms: u64) -> Result<PathBuf, BoardError> {
-    let mut seconds = timestamp_ms / 1000;
-    loop {
-        let suffix = utc_suffix(seconds)
-            .ok_or_else(|| invalid_config(path, "backup timestamp exceeds year 9999"))?;
-        let backup = sidecar(path, &format!(".kanban-backup-{suffix}"));
-        match fs::symlink_metadata(&backup) {
-            Ok(_) => seconds += 1,
-            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(backup),
-            Err(error) => return Err(BoardError::io(backup, error)),
-        }
-    }
-}
-
-fn utc_suffix(seconds: u64) -> Option<String> {
-    let mut days = seconds / 86_400;
-    let mut year = 1970;
-    let month_days = |year| {
-        [
-            31,
-            if leap_year(year) { 29 } else { 28 },
-            31,
-            30,
-            31,
-            30,
-            31,
-            31,
-            30,
-            31,
-            30,
-            31,
-        ]
-    };
-    while year <= 9999 {
-        for (month, length) in month_days(year).into_iter().enumerate() {
-            if days < length {
-                let day = days + 1;
-                let month = month + 1;
-                let hour = seconds / 3600 % 24;
-                let minute = seconds / 60 % 60;
-                let second = seconds % 60;
-                return Some(format!(
-                    "{year:04}{month:02}{day:02}-{hour:02}{minute:02}{second:02}"
-                ));
-            }
-            days -= length;
-        }
-        year += 1;
-    }
-    None
-}
-
-fn leap_year(year: u32) -> bool {
-    year % 4 == 0 && (year % 100 != 0 || year % 400 == 0)
-}
-
-struct StagedFile(Option<PathBuf>);
-
-impl StagedFile {
-    fn write(
-        path: PathBuf,
-        bytes: &[u8],
-        permissions: Option<Permissions>,
-    ) -> Result<Self, BoardError> {
-        let mut options = OpenOptions::new();
-        options.write(true).create_new(true);
-        #[cfg(unix)]
-        options.mode(0o600);
-        let mut file = options
-            .open(&path)
-            .map_err(|error| BoardError::io(&path, error))?;
-        let staged = Self(Some(path));
-        file.write_all(bytes)
-            .map_err(|error| BoardError::io(staged.path(), error))?;
-        if let Some(permissions) = permissions {
-            file.set_permissions(permissions)
-                .map_err(|error| BoardError::io(staged.path(), error))?;
-        }
-        file.sync_all()
-            .map_err(|error| BoardError::io(staged.path(), error))?;
-        Ok(staged)
-    }
-
-    fn path(&self) -> &Path {
-        self.0.as_deref().unwrap()
-    }
-
-    fn rename(mut self, destination: &Path) -> Result<(), BoardError> {
-        fs::rename(self.path(), destination).map_err(|error| BoardError::io(destination, error))?;
-        self.0 = None;
-        Ok(())
-    }
-}
-
-impl Drop for StagedFile {
-    fn drop(&mut self) {
-        if let Some(path) = &self.0 {
-            let _ = fs::remove_file(path);
-        }
-    }
 }

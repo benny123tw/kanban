@@ -51,7 +51,9 @@ cask "kanban" do
     macOS blocks the first launch, because Kanban is not notarized. Open Kanban once,
     then choose Open Anyway in System Settings > Privacy & Security.
 
-    `brew uninstall --zap` uses ~/.kanban/bin/kan to remove Kanban's hooks from your
-    agents. If you deleted kan by hand, check the agent configs for `kanban-hook`.
+    `brew uninstall --zap` uses ~/.kanban/bin/kan to remove Kanban's hooks and
+    instructions from your agents. If you deleted kan by hand, check the agent configs
+    for `kanban-hook`. If ~/.kanban/instructions.json exists, it lists the files with
+    Kanban's instructions. Delete only Kanban's text from them.
   EOS
 end

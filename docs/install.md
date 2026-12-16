@@ -51,11 +51,84 @@ A new quarantined copy can need this again, even of a version you approved befor
 1. On the first launch, the welcome intro plays first, then the setup guide opens in the board window. It installs `kan` and `kanban-hook` into `~/.kanban/bin`, merges Kanban's hooks into the agents you pick, and asks for notification permission. Each of those happens only when you click its button. Reopen the guide any time with **Kanban › Set Up Agents…**.
 2. For Codex, trust the new hooks with `/hooks`. Codex skips a hook until you trust it.
 3. Put `~/.kanban/bin` on your PATH with the line the guide shows, so agents can run `kan`.
-4. Add the [agent convention](DESIGN.md#6-intent--next-step-fields-what-pitwall-does-not-have) to `CLAUDE.md` and `AGENTS.md`. It tells agents when to claim a task, leave a note, and ask for help.
+4. Add the [agent instructions](#agent-instructions), which tell agents when to claim a task, ask for help, and finish. Name only the agents you use. This needs a version after 0.6.0; until then, paste [the text](../crates/kanban-core/src/instructions/template.md) into `~/.claude/CLAUDE.md` and `~/.codex/AGENTS.md` yourself.
+
+   ```sh
+   ~/.kanban/bin/kan instructions install --agent claude --agent codex
+   ```
 
 **Settings › General** shows the data directory. **Settings › Agents & Tools** checks hooks, tools, and logs.
 
 Opening the app, or choosing **Open Board** (⌘O) from its menu bar icon, shows the board window and puts Kanban in the Dock and Cmd-Tab. Closing the window removes those entries and leaves the menu bar item, which shows what needs you. The board, open task detail, and menu bar follow changes to the logs automatically. **Refresh** (⌘R) rereads them at once.
+
+## Agent instructions
+
+The hooks record what your agents do. The instructions tell the agents how to use the board themselves. [This is the text](../crates/kanban-core/src/instructions/template.md). Both agents get the same one, and it applies to all your projects. `kan instructions` needs a version after 0.6.0; until then, paste the text into `~/.claude/CLAUDE.md` and `~/.codex/AGENTS.md` yourself.
+
+| Agent | Where Kanban puts it |
+|---|---|
+| Claude Code | A file of its own, `~/.claude/rules/kanban.md` |
+| Codex | A block at the end of `~/.codex/AGENTS.md`, between `<!-- kanban:begin -->` and `<!-- kanban:end -->` |
+
+`CLAUDE_CONFIG_DIR` and `CODEX_HOME` replace `~/.claude` and `~/.codex`.
+
+```sh
+~/.kanban/bin/kan instructions install --agent claude --agent codex --dry-run   # show the diff
+~/.kanban/bin/kan instructions install --agent claude --agent codex
+~/.kanban/bin/kan instructions status
+```
+
+Start a new agent session afterwards, so that the agent reads the text.
+
+Kanban backs up an existing file before it changes it, as `<file>.kanban-backup-YYYYMMDD-HHMMSS` in the same folder. It makes no backup when an uninstall deletes a file that holds only Kanban's own text. It records each text it adds in `~/.kanban/instructions.json`, and later updates or removes only text that still matches the record. If you change the text, Kanban leaves your version alone.
+
+`kan` prints a warning in these cases. It installs the text anyway and never changes the other file:
+
+- **You already tell the agent to use `kan claim`,** for example because you pasted the convention from an earlier README. Delete your copy, or the agent gets both.
+- **Codex has an `AGENTS.override.md` with text in it.** Codex then does not read `AGENTS.md`, so it does not see Kanban's block.
+
+If you pasted Kanban's current text exactly, `kan` refuses to touch it, because it has no record of adding it. Add `--adopt` to let Kanban take it over. The [command reference](cli.md#tell-agents-how-to-use-the-board) lists every state.
+
+### Let agents write to the board without asking (optional)
+
+Agents may ask for your approval before they run `kan`. Kanban never changes an agent's permission settings, so add these rules yourself if you want them. They allow only the commands that the instructions use to write to the board.
+
+**Codex.** Its default `workspace-write` sandbox blocks writes to the board, so `claim`, `new`, `block`, `unblock`, and `done` need approval. `whoami` and `show` work without it. Add this to `~/.codex/rules/default.rules`, with your own home directory in `paths`, and restart Codex:
+
+```python
+host_executable(name = "kan", paths = ["/Users/you/.kanban/bin/kan"])
+prefix_rule(pattern = ["kan", "claim"], decision = "allow")
+prefix_rule(pattern = ["kan", "new"], decision = "allow")
+prefix_rule(pattern = ["kan", "block"], decision = "allow")
+prefix_rule(pattern = ["kan", "unblock"], decision = "allow")
+prefix_rule(pattern = ["kan", "done"], decision = "allow")
+```
+
+Keep the `host_executable` line. Without it, the rules also allow any other program named `kan` that is run by its absolute path. A plain `kan` still runs whichever `kan` comes first on your PATH. To check the file, run this, which should print `"decision":"allow"`:
+
+```sh
+codex execpolicy check --resolve-host-executables --rules ~/.codex/rules/default.rules -- ~/.kanban/bin/kan claim KAN-1
+```
+
+OpenAI documents the [rules file](https://learn.chatgpt.com/docs/agent-configuration/rules) and [`host_executable`](https://github.com/openai/codex/blob/main/codex-rs/execpolicy/README.md).
+
+**Claude Code.** Merge these [permission rules](https://code.claude.com/docs/en/permissions) into `~/.claude/settings.json`:
+
+```json
+{
+  "permissions": {
+    "allow": [
+      "Bash(kan claim *)",
+      "Bash(kan new *)",
+      "Bash(kan block *)",
+      "Bash(kan unblock *)",
+      "Bash(kan done *)"
+    ]
+  }
+}
+```
+
+A rule matches the command as Claude writes it, so these do not cover `~/.kanban/bin/kan claim`. If Claude also asks about `kan whoami` and `kan show`, add a rule for each in the same form.
 
 ## Build from source
 
@@ -70,7 +143,7 @@ cp target/release/kanban-hook target/release/kan ~/.kanban/bin/
 ~/.kanban/bin/kan doctor                                                 # check hooks, tools, PATH, and logs
 ```
 
-Then put `~/.kanban/bin` on your PATH and, for Codex, trust the hooks with `/hooks`.
+Then put `~/.kanban/bin` on your PATH, add the [agent instructions](#agent-instructions) and, for Codex, trust the hooks with `/hooks`.
 
 `kan hooks install` writes only the agents you name, so name only the ones you use. In a terminal, run it without `--agent` to pick them from a list. It reads `HOME`, `CLAUDE_CONFIG_DIR`, and `CODEX_HOME` from its environment.
 
@@ -97,14 +170,15 @@ A backup lets you [roll back](#roll-back), so make one before you install an upd
    - Otherwise, such as for tools copied by hand, the pane shows **Replace Tools**, which overwrites both with the app's copies.
    - If neither tool is installed, use **Install** in **Kanban › Set Up Agents…**.
 5. If the release notes say a hook definition changed, trust the updated hook in Codex with `/hooks`.
+6. Run `kan instructions status`. If it says `update_available`, run `kan instructions install --agent <agent>` for that agent.
 
-Replacing the tools leaves the agent configs and Codex's trust alone.
+Replacing the tools leaves the agent configs, the agent instructions, and Codex's trust alone.
 
 ## Roll back
 
 Kanban never replaces tools with an older build on its own, so a rollback puts the tools back by hand. In the commands, `vX.Y.Z` is the version you go back to, whose tag is in the name of your backup folder. The commands stop without changing anything if the backup is missing or an earlier rollback left a `.newer` folder. Move that folder away first.
 
-1. Quit Kanban and stop agent sessions.
+1. Quit Kanban and stop agent sessions. `kan` 0.6.0 and earlier cannot manage the agent instructions. If you go back to one of those and want the instructions gone, run `~/.kanban/bin/kan instructions uninstall --all` now.
 2. Download and check the previous version's DMG as in [Install from the DMG](#install-from-the-dmg). Replace the app in Applications and leave it closed while you restore the backup.
 3. If the newer version's notes say it added a task operation, restore the data backup. Activity recorded after the backup is lost. The newer logs stay in `kanban.newer`.
 
@@ -124,7 +198,7 @@ Kanban never replaces tools with an older build on its own, so a rollback puts t
 
 ### With Homebrew
 
-This command removes only the app. The hooks, tools, tasks, and preferences stay, and the hooks keep recording your sessions.
+This command removes only the app. The hooks, agent instructions, tools, tasks, and preferences stay, and the hooks keep recording your sessions.
 
 ```sh
 brew uninstall --cask kanban
@@ -145,24 +219,24 @@ Then add `--zap` while the cask is still installed:
 brew uninstall --zap --cask kanban
 ```
 
-1. Homebrew quits Kanban and runs `kan hooks uninstall --all`, which removes Kanban's hooks and backs up each config it changes. If it cannot check a config, the zap stops before it deletes the tools and data. `kan` says what to fix. Fix it and run the command again.
+1. Homebrew quits Kanban and runs `kan hooks uninstall --all`, which removes Kanban's hooks and [agent instructions](#agent-instructions). It backs up each file it changes, except one that it deletes because only Kanban's instructions were in it. Instructions that you changed stay, and `kan` prints their path. If it cannot check a file, the zap stops before it deletes the tools and data. `kan` says what to fix. Fix it and run the command again.
 2. Homebrew removes the app and moves Kanban's tools, data, preferences, and caches to the Trash. It leaves everything else in `~/.kanban`, the config backups, and a data directory that `KANBAN_HOME` names.
 
-If you already deleted `kan`, the zap skips the hooks. Check your agent configs for `kanban-hook` and remove what you find.
+If you already deleted `kan`, the zap skips the hooks and the instructions. Check your agent configs for `kanban-hook` and remove what you find. Then [delete the instructions by hand](#instructions-without-kan).
 
-Afterwards, undo your PATH change and remove the agent convention, as in [step 5 below](#by-hand).
+Afterwards, undo your PATH change and your permission rules, as in [step 5 below](#by-hand).
 
 ### By hand
 
 1. Before quitting Kanban, note in **Settings › Agents & Tools** which agents are connected or need repair, and the config path of each, and in **Settings › General**, the data directory. Then quit Kanban.
-2. Remove the hooks. `--all` covers the [configs listed below](#configs-that---all-checks). If it cannot check one of them, it changes nothing and says what to do. Remove the hooks from any other config as described there. Use the absolute path, since the tools are about to go.
+2. Remove the hooks and the [agent instructions](#agent-instructions). For the hooks, `--all` covers the [configs listed below](#configs-that---all-checks). Remove the hooks from any other config as described there. For the instructions, it covers every file that Kanban added them to. Instructions that you changed stay, and `kan` prints their path. If `kan` cannot check a file, it changes nothing and says what to do. Use the absolute path, since the tools are about to go.
 
    ```sh
    ~/.kanban/bin/kan hooks uninstall --all
    ~/.kanban/bin/kan hooks status
    ```
 
-   `kan` 0.5.0 and earlier has no `--all`. Name the agents from step 1 instead:
+   `kan` 0.5.0 and earlier has no `--all`, and no instructions to remove. Name the agents from step 1 instead:
 
    ```sh
    ~/.kanban/bin/kan hooks uninstall --agent claude --agent codex
@@ -170,7 +244,7 @@ Afterwards, undo your PATH change and remove the agent convention, as in [step 5
 
    Run `status` and the `--agent` form from a terminal whose `HOME`, `CLAUDE_CONFIG_DIR`, and `CODEX_HOME` match those the setup guide used. The guide reads them from your login shell.
 
-   `status` should say `not_connected` for each agent, at the same config paths Settings showed. Make sure that none of those files mentions `kanban-hook` any more before you go on. A hook left behind would run a deleted program. Only Kanban's handlers are removed, and a config is backed up before it changes.
+   `status` should say `not_connected` for each agent, at the same config paths Settings showed. Make sure that none of those files mentions `kanban-hook` any more before you go on. A hook left behind would run a deleted program. Only Kanban's handlers and instructions are removed. A file is backed up before it changes, unless it is deleted because only Kanban's instructions were in it.
 3. Move `/Applications/Kanban.app` to the Trash.
 4. Delete Kanban's tools and only those. Leave the rest of `~/.kanban` alone.
 
@@ -180,7 +254,7 @@ Afterwards, undo your PATH change and remove the agent convention, as in [step 5
        .kanban-tools.json.kanban-tmp .kanban-tools.recovery.json.kanban-tmp
    ```
 
-5. Remove `~/.kanban/bin` from your PATH, and the agent convention from `CLAUDE.md` and `AGENTS.md`. In zsh or bash, delete the line from `~/.zshrc` or `~/.bash_profile`. In fish, delete the `fish_add_path` line from `config.fish`. `fish_add_path` also stores the entry in `fish_user_paths`, usually as a universal variable. `set --show fish_user_paths` says which. For a universal one, run `set -U fish_user_paths (string match -v ~/.kanban/bin $fish_user_paths)`.
+5. Remove `~/.kanban/bin` from your PATH. Also remove any [permission rules](#let-agents-write-to-the-board-without-asking-optional) that you added for `kan`, and any text about `kan` that you wrote or pasted in `CLAUDE.md` or `AGENTS.md` yourself. In zsh or bash, delete the line from `~/.zshrc` or `~/.bash_profile`. In fish, delete the `fish_add_path` line from `config.fish`. `fish_add_path` also stores the entry in `fish_user_paths`, usually as a universal variable. `set --show fish_user_paths` says which. For a universal one, run `set -U fish_user_paths (string match -v ~/.kanban/bin $fish_user_paths)`.
 6. Kanban's preferences stay, so a reinstall skips the guide. To start fresh, run `defaults delete io.github.benny123tw.kanban`.
 
 **Delete your tasks and logs (optional).** As a separate step, after backing it up, delete the data directory. If you pointed Kanban at a folder that holds other files, delete only `tasks.jsonl`, `events.jsonl`, `events.1.jsonl`, and the `events.archive-*.jsonl` segments.
@@ -189,9 +263,19 @@ Afterwards, undo your PATH change and remove the agent convention, as in [step 5
 rm -rf ~/Library/"Application Support"/kanban
 ```
 
+### Instructions without `kan`
+
+If `kan` is gone, its record tells you what to remove. Open `~/.kanban/instructions.json`. If it does not exist, Kanban has no instructions on this Mac, and a `kanban.md` or a block that you find is your own.
+
+Each entry names one file in `path`, also when you use `CLAUDE_CONFIG_DIR` or `CODEX_HOME`. Delete only Kanban's text there:
+
+1. For `claude`, run `shasum -a 256` on the file. If the result equals the entry's `sha256`, or the `sha256` under `replacing` if the entry has one, the file is Kanban's, so delete it. If not, the file has changed since Kanban wrote it, so keep what is yours.
+2. For `codex`, delete the block from `<!-- kanban:begin -->` to `<!-- kanban:end -->`, and keep anything that you wrote inside it. The rest of the file is yours.
+3. Delete `~/.kanban/instructions.json`.
+
 ### Configs that `--all` checks
 
-`kan hooks uninstall --all` looks for each agent's config in three places:
+`kan hooks uninstall --all` finds the agent instructions through Kanban's own record. It looks for the hooks in each agent's config in three places:
 
 - the default directory, `~/.claude` or `~/.codex`
 - the directory that `CLAUDE_CONFIG_DIR` or `CODEX_HOME` names where you run `kan`

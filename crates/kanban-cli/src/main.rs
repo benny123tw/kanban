@@ -1,4 +1,5 @@
 mod cli;
+mod instructions;
 mod picker;
 
 use clap::{error::ErrorKind, CommandFactory, Parser};
@@ -59,7 +60,9 @@ fn main() -> ExitCode {
             if json {
                 println!("{}", json!({"ok": false, "error": e.to_string()}));
             } else {
-                eprintln!("kan: {e}");
+                let message = e.to_string();
+                let lines: Vec<_> = message.lines().map(terminal_line).collect();
+                eprintln!("kan: {}", lines.join("\n"));
             }
             ExitCode::from(1)
         }
@@ -109,6 +112,9 @@ fn run(cli: Cli) -> Result<ExitCode, BoardError> {
     });
     match command {
         Command::Hooks { command } => return cmd_hooks(command, cli.json),
+        Command::Instructions { command } => {
+            return instructions::run(&hook_home("instructions")?, command, cli.json)
+        }
         Command::Doctor { app } => return cmd_doctor(app, cli.json),
         _ => {}
     }
@@ -180,7 +186,9 @@ fn run(cli: Cli) -> Result<ExitCode, BoardError> {
             )
         }
         Command::Whoami => cmd_whoami(&ctx),
-        Command::Hooks { .. } | Command::Doctor { .. } => unreachable!(),
+        Command::Hooks { .. } | Command::Instructions { .. } | Command::Doctor { .. } => {
+            unreachable!()
+        }
     }
     .map(|()| ExitCode::SUCCESS)
 }
@@ -413,6 +421,7 @@ fn cmd_hooks(command: HooksCommand, json: bool) -> Result<ExitCode, BoardError> 
     let timestamp = now_ms();
     let preview = matches!(&command, HooksCommand::Install { dry_run: true, .. });
     let uninstall_all = matches!(&command, HooksCommand::Uninstall { all: true, .. });
+    let mut instruction_reports = Vec::new();
     let reports: Vec<HookReport> = match command {
         HooksCommand::Status => Agent::ALL
             .into_iter()
@@ -433,15 +442,22 @@ fn cmd_hooks(command: HooksCommand, json: bool) -> Result<ExitCode, BoardError> 
                 override_path: std::env::var_os("KANBAN_LOGIN_SHELL").map(PathBuf::from),
                 timeout: Duration::from_secs(10),
             };
-            hooks::uninstall_all(&home, &login_shell, timestamp)?
+            let removed = hooks::uninstall_all(&home, &login_shell, timestamp)?;
+            instruction_reports = removed.instructions;
+            removed.hooks
         }
         HooksCommand::Uninstall { agents, .. } => agents
             .into_iter()
             .map(|agent| hooks::uninstall(&home, agent.into(), timestamp))
             .collect(),
     };
-    let ok = reports.iter().all(|report| report.error.is_none());
-    let changed = reports.iter().any(|report| report.changed);
+    let ok = reports.iter().all(|report| report.error.is_none())
+        && instruction_reports
+            .iter()
+            .all(|report| report.error.is_none());
+    let changed = reports.iter().any(|report| report.changed)
+        || instruction_reports.iter().any(|report| report.changed);
+    let found = !reports.is_empty() || !instruction_reports.is_empty();
     if json {
         let agents: Vec<_> = reports
             .into_iter()
@@ -463,6 +479,12 @@ fn cmd_hooks(command: HooksCommand, json: bool) -> Result<ExitCode, BoardError> 
         let mut result = json!({"ok": ok, "agents": agents});
         if let Some(usage) = usage {
             result["usage"] = json!(usage);
+        }
+        if !instruction_reports.is_empty() {
+            result["instructions"] = instruction_reports
+                .iter()
+                .map(instructions::to_json)
+                .collect();
         }
         println!("{result}");
     } else {
@@ -510,15 +532,13 @@ fn cmd_hooks(command: HooksCommand, json: bool) -> Result<ExitCode, BoardError> 
         if let Some(usage) = usage {
             println!("Usage: {usage}");
         }
-        if uninstall_all && !changed {
-            println!(
-                "{}",
-                if ok {
-                    "No Kanban hooks found; nothing changed."
-                } else {
-                    "Nothing changed. Fix the errors above, then run this again."
-                }
-            );
+        for report in &instruction_reports {
+            instructions::print(report, false);
+        }
+        if uninstall_all && !found {
+            println!("No Kanban hooks found; nothing changed.");
+        } else if uninstall_all && !ok && !changed {
+            println!("Nothing changed. Fix the errors above, then run this again.");
         }
     }
     Ok(if ok {

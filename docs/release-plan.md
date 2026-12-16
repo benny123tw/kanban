@@ -63,16 +63,16 @@ The cask's source is [homebrew/kanban.rb](../homebrew/kanban.rb) in this reposit
 
 Homebrew quits Kanban, runs the zap's script, removes the app, and then moves the zap's files to the Trash (read in the source of Homebrew 7.0.21).
 
-1. **The script removes the hooks.** It runs `~/.kanban/bin/kan hooks uninstall --all` ([DESIGN §4.6](DESIGN.md#46-removing-every-hook-kan-hooks-uninstall---all)). The agents' hooks run `~/.kanban/bin/kanban-hook`, so deleting the tools first would leave each agent running a missing program on every event.
+1. **The script removes the hooks and the agent instructions.** It runs `~/.kanban/bin/kan hooks uninstall --all` ([DESIGN §4.6](DESIGN.md#46-removing-every-hook-kan-hooks-uninstall---all)). The agents' hooks run `~/.kanban/bin/kanban-hook`, so deleting the tools first would leave each agent running a missing program on every event.
 2. **If the script fails, the zap stops.** The app, tools, and data stay, and `kan` says what to fix. Homebrew before 7.0.10 removes the app before it runs the script, so there only the tools and data stay. Fix it and run the zap again. A `kan` from 0.5.0 or earlier does not know `--all`, so the zap stops there too. Replace the tools in **Settings › Agents & Tools** first.
-3. **If `kan` is already gone, the script does nothing.** The zap goes on, and the cask's caveats say to check the agent configs for `kanban-hook`.
+3. **If `kan` is already gone, the script does nothing.** The zap goes on, and the cask's caveats say what to remove by hand.
 
 The zap then trashes these paths and nothing else:
 
 | Path | What creates it |
 | --- | --- |
 | `~/Library/Application Support/kanban` | The default data directory. The zap leaves a directory that `KANBAN_HOME` names |
-| Kanban's own files in `~/.kanban/bin` | [tools.rs](../crates/kanban-core/src/tools.rs). The list is the one in step 4 of [uninstalling by hand](install.md#by-hand), and CI compares the two. The folder and everything else under `~/.kanban` stay |
+| Kanban's own files in `~/.kanban/bin` | [tools.rs](../crates/kanban-core/src/tools.rs). The list is the one in step 4 of [uninstalling by hand](install.md#by-hand), and CI compares the two. The folder and everything else under `~/.kanban` stay. `kan` deletes its record of the instructions, `~/.kanban/instructions.json`, with the last entry, so the cask does not list it |
 | `~/Library/Preferences/io.github.benny123tw.kanban.plist` | The app's and Sparkle's `UserDefaults` |
 | `~/Library/Caches/io.github.benny123tw.kanban` | Sparkle's downloads (`SPULocalCacheDirectory`) and the URL cache |
 | `~/Library/HTTPStorages/io.github.benny123tw.kanban` and `io.github.benny123tw.kanban.binarycookies` next to it | macOS, for the `NSURLSession` that Sparkle downloads with |
@@ -86,7 +86,7 @@ The `cask` job in [release.yml](../.github/workflows/release.yml) runs after the
 CI has two checks:
 
 - [test-update-cask.sh](../.github/scripts/test-update-cask.sh) runs the script against a stand-in `gh` and `curl` on every change.
-- [check-cask.sh](../.github/scripts/check-cask.sh) runs in the Mac job with the real `brew` and the DMG just built. It runs `brew style` and the offline `brew audit --strict`, then installs, uninstalls, and zaps the cask. The zap cases are hooks in both default directories and in one that only the login shell names, a config that does not parse, and a missing `kan`. The script writes to the real home directory, so it refuses to run anywhere but on a GitHub-hosted runner.
+- [check-cask.sh](../.github/scripts/check-cask.sh) runs in the Mac job with the real `brew` and the DMG just built. It runs `brew style` and the offline `brew audit --strict`, then installs, uninstalls, and zaps the cask. The zap cases are hooks in both default directories and in one that only the login shell names, the agent instructions, a config that does not parse, and a missing `kan`. The script writes to the real home directory, so it refuses to run anywhere but on a GitHub-hosted runner.
 
 `brew audit --online` needs the published DMG and appcast, so it runs by hand after a release. CI does not open the app, so it covers neither **Open Anyway** nor quitting a running Kanban.
 

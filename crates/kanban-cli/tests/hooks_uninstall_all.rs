@@ -106,7 +106,9 @@ impl Config {
             .unwrap()
             .filter(|entry| {
                 let name = entry.as_ref().unwrap().file_name();
-                name.to_str().unwrap().contains(".kanban-backup-")
+                let config = self.path.file_name().unwrap().to_str().unwrap();
+                let backups = format!("{config}.kanban-backup-");
+                name.to_str().unwrap().starts_with(&backups)
             })
             .count()
     }
@@ -359,6 +361,124 @@ fn a_failed_write_is_reported_with_what_changed() {
     assert!(codex.is_untouched());
 }
 
+fn install_instructions(setup: &Setup) -> [PathBuf; 2] {
+    let files = [".claude/rules/kanban.md", ".codex/AGENTS.md"].map(|file| setup.path(file));
+    let output = Command::new(env!("CARGO_BIN_EXE_kan"))
+        .args(["instructions", "install", "--agent", "claude"])
+        .args(["--agent", "codex"])
+        .env("HOME", setup.dir.path())
+        .env_remove("CLAUDE_CONFIG_DIR")
+        .env_remove("CODEX_HOME")
+        .output()
+        .unwrap();
+    assert!(output.status.success());
+    assert!(files.iter().all(|file| file.exists()));
+    files
+}
+
+#[test]
+fn recorded_instructions_go_with_the_hooks() {
+    let setup = Setup::new("");
+    let claude = setup.install("claude", ".claude");
+    let codex = setup.install("codex", ".codex");
+    let files = install_instructions(&setup);
+
+    let result = setup.uninstall_all_json();
+
+    assert_eq!(result["ok"], true);
+    assert!(claude.is_removed(&result["agents"][0]));
+    assert!(codex.is_removed(&result["agents"][1]));
+    for (file, report) in files.iter().zip(result["instructions"].as_array().unwrap()) {
+        assert_eq!(report["file_path"], file.to_str().unwrap());
+        assert_eq!(report["state"], "not_added");
+        assert_eq!(report["changed"], true);
+        assert!(!file.exists());
+    }
+    assert_eq!(fs::read_dir(setup.path(".kanban")).unwrap().count(), 0);
+    assert_eq!(
+        setup.uninstall_all_json(),
+        json!({"ok": true, "agents": []})
+    );
+}
+
+#[test]
+fn edited_instructions_stay_and_do_not_fail_the_run() {
+    let setup = Setup::new("");
+    setup.install("claude", ".claude");
+    setup.install("codex", ".codex");
+    let [rule, _] = install_instructions(&setup);
+    fs::write(&rule, "my version").unwrap();
+
+    let output = setup.uninstall_all();
+
+    assert!(output.status.success());
+    let text = stdout(&output);
+    let line = format!("claude edited  {}", rule.display());
+    assert!(text.lines().any(|printed| printed == line), "{text}");
+    assert_eq!(fs::read_to_string(&rule).unwrap(), "my version");
+    assert!(!setup.path(".kanban/instructions.json").exists());
+}
+
+#[test]
+fn instructions_that_cannot_be_checked_leave_every_hook_alone() {
+    for (problem, named) in [
+        ("unreadable", "AGENTS.md"),
+        ("dangling link", "AGENTS.md"),
+        ("damaged record", "instructions.json"),
+        ("blocked record", "instructions.json.kanban-tmp"),
+    ] {
+        let setup = Setup::new("");
+        let claude = setup.install("claude", ".claude");
+        let codex = setup.install("codex", ".codex");
+        let [rule, agents_file] = install_instructions(&setup);
+        match problem {
+            "unreadable" => {
+                fs::remove_file(&agents_file).unwrap();
+                fs::create_dir(&agents_file).unwrap();
+            }
+            "dangling link" => {
+                fs::remove_file(&agents_file).unwrap();
+                symlink(setup.path("missing"), &agents_file).unwrap();
+            }
+            "damaged record" => {
+                fs::write(setup.path(".kanban/instructions.json"), "{").unwrap();
+            }
+            _ => fs::create_dir(setup.path(".kanban/instructions.json.kanban-tmp")).unwrap(),
+        }
+        let record = fs::read(setup.path(".kanban/instructions.json")).unwrap();
+
+        let result = setup.uninstall_all_json();
+
+        assert_eq!(result["ok"], false);
+        assert!(result.to_string().contains(named), "{result}");
+        assert!(claude.is_untouched());
+        assert!(codex.is_untouched());
+        assert!(rule.exists());
+        let after = fs::read(setup.path(".kanban/instructions.json")).unwrap();
+        assert_eq!(after, record);
+    }
+}
+
+#[test]
+fn a_hook_config_that_cannot_be_read_leaves_the_instructions_alone() {
+    let setup = Setup::new("");
+    let codex = setup.install("codex", ".codex");
+    fs::create_dir(setup.path(".claude")).unwrap();
+    let files = install_instructions(&setup);
+    let before = files.each_ref().map(|file| fs::read(file).unwrap());
+    fs::write(setup.path(".claude/settings.json"), "{").unwrap();
+
+    let output = setup.uninstall_all();
+
+    assert_eq!(output.status.code(), Some(1));
+    assert!(
+        stdout(&output).ends_with("Nothing changed. Fix the errors above, then run this again.\n")
+    );
+    assert!(codex.is_untouched());
+    assert_eq!(files.each_ref().map(|file| fs::read(file).unwrap()), before);
+    assert!(setup.path(".kanban/instructions.json").exists());
+}
+
 /// The words of the command that deletes only Kanban's files from `~/.kanban/bin`.
 fn delete_tools_command(text: &str) -> Vec<&str> {
     let start = text.find("cd ~/.kanban/bin && rm -f ").unwrap();
@@ -400,6 +520,7 @@ fn a_login_shell_that_cannot_be_asked_changes_nothing() {
             "CLAUDE_CONFIG_DIR",
             "CODEX_HOME",
             "kan hooks uninstall --agent",
+            "kan instructions uninstall --all",
         ] {
             assert!(error.contains(step), "{error}");
         }
