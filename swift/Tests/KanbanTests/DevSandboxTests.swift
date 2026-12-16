@@ -92,11 +92,14 @@ private struct Scratch {
   try scratch.make(scratch.sandbox.setupHome.appendingPathComponent(".claude"))
   FileManager.default.createFile(
     atPath: scratch.sandbox.setupHome.appendingPathComponent(".claude/settings.json").path, contents: Data("{}".utf8))
+  let notes = scratch.sandbox.setupHome.appendingPathComponent("notes.md")
+  FileManager.default.createFile(atPath: notes.path, contents: Data())
+  try scratch.link(scratch.sandbox.setupHome.appendingPathComponent(".claude/rules/notes.md"), to: notes)
 
   try scratch.sandbox.checkSetupDestinations()
 }
 
-@Test(arguments: [".claude", ".codex", ".kanban", ".kanban/bin"])
+@Test(arguments: [".claude", ".claude/rules", ".codex", ".kanban", ".kanban/bin"])
 func setupRefusesADirectoryThatLinksOutside(_ relative: String) throws {
   let scratch = try Scratch()
   defer { scratch.remove() }
@@ -107,7 +110,11 @@ func setupRefusesADirectoryThatLinksOutside(_ relative: String) throws {
   #expect(throws: DevSandboxError.self) { try scratch.sandbox.checkSetupDestinations() }
 }
 
-@Test(arguments: [".claude/settings.json", ".codex/hooks.json", ".kanban/bin/kan", ".kanban/bin/kanban-hook"])
+@Test(arguments: [
+  ".claude/settings.json", ".claude/CLAUDE.md", ".claude/rules/kanban.md", ".claude/rules/mine.md",
+  ".codex/hooks.json", ".codex/AGENTS.md", ".codex/AGENTS.override.md", ".kanban/instructions.json",
+  ".kanban/bin/kan", ".kanban/bin/kanban-hook",
+])
 func setupRefusesAFileThatLinksOutside(_ relative: String) throws {
   let scratch = try Scratch()
   defer { scratch.remove() }
@@ -115,6 +122,17 @@ func setupRefusesAFileThatLinksOutside(_ relative: String) throws {
   try scratch.make(real.deletingLastPathComponent())
   FileManager.default.createFile(atPath: real.path, contents: Data())
   try scratch.link(scratch.sandbox.setupHome.appendingPathComponent(relative), to: real)
+
+  #expect(throws: DevSandboxError.self) { try scratch.sandbox.checkSetupDestinations() }
+}
+
+/// The file does not exist yet, so only its name gives the link away.
+@Test(arguments: [".claude/rules/kanban.md", ".codex/AGENTS.md", ".kanban/instructions.json"])
+func setupRefusesALinkToAMissingFileOutside(_ relative: String) throws {
+  let scratch = try Scratch()
+  defer { scratch.remove() }
+  try scratch.link(
+    scratch.sandbox.setupHome.appendingPathComponent(relative), to: scratch.home.appendingPathComponent(relative))
 
   #expect(throws: DevSandboxError.self) { try scratch.sandbox.checkSetupDestinations() }
 }

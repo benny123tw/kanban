@@ -26,8 +26,10 @@ struct DevSandbox {
   static let boardFiles = [
     "events.jsonl", "events.1.jsonl", ".events.archive.tmp", "tasks.jsonl", "tasks.lock", "events.lock", "raw-events.jsonl",
   ]
+  /// Everything setup writes, and what it reads for a warning.
   static let setupFiles = [
-    ".claude/settings.json", ".codex/hooks.json", ".kanban/bin/kan", ".kanban/bin/kanban-hook",
+    ".claude/settings.json", ".claude/CLAUDE.md", ".claude/rules/kanban.md", ".codex/hooks.json", ".codex/AGENTS.md",
+    ".codex/AGENTS.override.md", ".kanban/instructions.json", ".kanban/bin/kan", ".kanban/bin/kanban-hook",
   ]
 
   static func forThisBuild() -> DevSandbox? {
@@ -76,7 +78,7 @@ struct DevSandbox {
     try requirePinnedRoot()
     try requireInsideRoot(setupHome)
     try FileManager.default.createDirectory(at: setupHome, withIntermediateDirectories: true)
-    for relative in ["", ".kanban", ".kanban/bin", ".claude", ".codex"] {
+    for relative in ["", ".kanban", ".kanban/bin", ".claude", ".claude/rules", ".codex"] {
       let directory = relative.isEmpty ? setupHome : setupHome.appendingPathComponent(relative)
       try requireInsideRoot(directory)
       for entry in try entries(of: directory) {
