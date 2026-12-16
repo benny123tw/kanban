@@ -1,3 +1,4 @@
+use crate::now_ms;
 use std::cell::RefCell;
 use std::collections::{BTreeMap, HashMap};
 use std::ffi::OsString;
@@ -5,7 +6,9 @@ use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
-use std::sync::Mutex;
+use std::sync::{mpsc, Mutex};
+use std::thread;
+use std::time::Duration;
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct GitInfo {
@@ -39,6 +42,12 @@ pub fn is_default_branch(branch: &str) -> bool {
 
 pub trait GitResolver {
     fn resolve(&self, cwd: &str) -> Option<GitInfo>;
+
+    /// Like `resolve`, for a session with a Git record from `recorded_ms`, if it has one. The record
+    /// beats an answer cached before it and an answer whose branch could not be read, so neither counts.
+    fn resolve_over(&self, cwd: &str, _recorded_ms: Option<u64>) -> Option<GitInfo> {
+        self.resolve(cwd)
+    }
 }
 
 #[derive(Debug, Default, Clone)]
@@ -261,7 +270,8 @@ pub(crate) fn resolve_links(path: &Path) -> PathBuf {
 /// Calls real `git` (`GIT_OPTIONAL_LOCKS=0`, no lock grabbing). Cached by cwd within the same instance.
 #[derive(Default)]
 pub struct CommandGitResolver {
-    cache: RefCell<HashMap<String, Option<GitInfo>>>,
+    /// Each lookup with the time it started.
+    cache: RefCell<HashMap<String, (u64, Found)>>,
 }
 
 impl CommandGitResolver {
@@ -270,13 +280,27 @@ impl CommandGitResolver {
     }
 }
 
-fn git(cwd: &str, args: &[&str]) -> Option<String> {
-    run_git(cwd, args).ok()
+/// Variables that make git use another repository than the one `-C` names. Git sets them for its own
+/// hooks, and an agent that such a hook starts passes them on.
+const REPOSITORY_ENV: [&str; 4] = [
+    "GIT_DIR",
+    "GIT_WORK_TREE",
+    "GIT_COMMON_DIR",
+    "GIT_OBJECT_DIRECTORY",
+];
+
+struct GitFailure {
+    /// None when git did not run, or a signal ended it.
+    code: Option<i32>,
+    stderr: String,
 }
 
-/// Ok with stdout, or Err with stderr when git ran and failed.
-fn run_git(cwd: &str, args: &[&str]) -> Result<String, String> {
-    let out = Command::new("git")
+fn run_git(cwd: &str, args: &[&str]) -> Result<String, GitFailure> {
+    let mut command = Command::new("git");
+    for name in REPOSITORY_ENV {
+        command.env_remove(name);
+    }
+    let out = command
         .arg("-C")
         .arg(cwd)
         .args(args)
@@ -284,30 +308,81 @@ fn run_git(cwd: &str, args: &[&str]) -> Result<String, String> {
         .env("LC_ALL", "C")
         .stdin(Stdio::null())
         .output()
-        .map_err(|error| error.to_string())?;
+        .map_err(|error| GitFailure {
+            code: None,
+            stderr: error.to_string(),
+        })?;
     if !out.status.success() {
-        return Err(String::from_utf8_lossy(&out.stderr).to_string());
+        return Err(GitFailure {
+            code: out.status.code(),
+            stderr: String::from_utf8_lossy(&out.stderr).to_string(),
+        });
     }
     Ok(String::from_utf8_lossy(&out.stdout).to_string())
 }
 
-pub fn worktree_root(cwd: &str) -> Option<String> {
+/// Abandons `work` after `timeout`, because git and even a `stat` can hang on a volume that does not
+/// answer.
+fn within<T: Send + 'static>(
+    timeout: Duration,
+    work: impl FnOnce() -> Option<T> + Send + 'static,
+) -> Option<T> {
+    let (send, receive) = mpsc::sync_channel(1);
+    thread::Builder::new()
+        .spawn(move || {
+            let _ = send.send(work());
+        })
+        .ok()?;
+    receive.recv_timeout(timeout).ok()?
+}
+
+/// The lookup of [`CommandGitResolver`], without an answer whose branch could not be read.
+pub fn resolve_within(cwd: &str, timeout: Duration) -> Option<GitInfo> {
+    let cwd = cwd.to_owned();
+    within(timeout, move || lookup(&cwd).complete())
+}
+
+pub fn worktree_root_within(cwd: &str, timeout: Duration) -> Option<String> {
     if cwd.is_empty() {
         return None;
     }
-    git(cwd, &["rev-parse", "--show-toplevel"])
-        .map(|out| out.strip_suffix('\n').unwrap_or(&out).to_owned())
+    let cwd = cwd.to_owned();
+    within(timeout, move || {
+        let out = run_git(&cwd, &["rev-parse", "--show-toplevel"]).ok()?;
+        Some(out.strip_suffix('\n').unwrap_or(&out).to_owned())
+    })
 }
 
 /// One lookup: the repository, worktree, and branch, and the permission failure that cost any of them.
-fn lookup(cwd: &str) -> (Option<GitInfo>, Option<AccessFailure>) {
+#[derive(Default)]
+struct Found {
+    info: Option<GitInfo>,
+    /// Whether an absent branch in `info` means a detached HEAD. Otherwise git could not read it.
+    branch_known: bool,
+    failure: Option<AccessFailure>,
+}
+
+impl Found {
+    fn failed(failure: Option<AccessFailure>) -> Self {
+        Found {
+            failure,
+            ..Found::default()
+        }
+    }
+
+    fn complete(&self) -> Option<GitInfo> {
+        self.info.clone().filter(|_| self.branch_known)
+    }
+}
+
+fn lookup(cwd: &str) -> Found {
     if cwd.is_empty() {
-        return (None, None);
+        return Found::default();
     }
     match fs::metadata(cwd) {
         Ok(metadata) if metadata.is_dir() => {}
-        Ok(_) => return (None, None),
-        Err(error) => return (None, denial(cwd, Path::new(cwd), &error)),
+        Ok(_) => return Found::default(),
+        Err(error) => return Found::failed(denial(cwd, Path::new(cwd), &error)),
     }
     let out = match run_git(
         cwd,
@@ -320,14 +395,14 @@ fn lookup(cwd: &str) -> (Option<GitInfo>, Option<AccessFailure>) {
         ],
     ) {
         Ok(out) => out,
-        Err(stderr) => {
-            let failure = access_failure_in(cwd, &stderr).or_else(|| probe_metadata(cwd, None));
-            return (None, failure);
+        Err(error) => {
+            let failure = access_failure_in(cwd, &error.stderr);
+            return Found::failed(failure.or_else(|| probe_metadata(cwd, None)));
         }
     };
     let mut lines = out.lines();
     let (Some(common), Some(top)) = (lines.next(), lines.next()) else {
-        return (None, None);
+        return Found::default();
     };
     let common = common.trim().to_string();
     let top = top.trim().to_string();
@@ -335,39 +410,58 @@ fn lookup(cwd: &str) -> (Option<GitInfo>, Option<AccessFailure>) {
         .next()
         .map(|dir| PathBuf::from(dir.trim()))
         .unwrap_or_else(|| PathBuf::from(&common));
-    // symbolic-ref works on a branch with no commits yet; fails → None when detached
-    let (branch, failure) = match run_git(cwd, &["symbolic-ref", "--short", "-q", "HEAD"]) {
+    // symbolic-ref works on a branch with no commits yet
+    let (branch, detached, failure) = match run_git(cwd, &["symbolic-ref", "--short", "-q", "HEAD"])
+    {
         Ok(branch) => (
             Some(branch.trim().to_string()).filter(|b| !b.is_empty()),
+            false,
             None,
         ),
-        Err(stderr) => {
-            let failure = access_failure_in(cwd, &stderr)
+        Err(error) => {
+            // With `-q`, git exits with 1 and prints nothing for a detached HEAD and for nothing else.
+            let detached = error.code == Some(1) && error.stderr.is_empty();
+            let failure = access_failure_in(cwd, &error.stderr)
                 .or_else(|| probe_metadata(cwd, Some((&git_dir, Path::new(&common)))));
-            (None, failure)
+            (None, detached, failure)
         }
     };
     let repo_id = fs::canonicalize(&common)
         .map(|p| p.to_string_lossy().to_string())
         .unwrap_or(common);
-    let info = GitInfo {
-        repo_id,
-        worktree: top,
-        branch,
-    };
-    (Some(info), failure)
+    Found {
+        branch_known: branch.is_some() || detached,
+        info: Some(GitInfo {
+            repo_id,
+            worktree: top,
+            branch,
+        }),
+        failure,
+    }
 }
 
 impl GitResolver for CommandGitResolver {
     fn resolve(&self, cwd: &str) -> Option<GitInfo> {
-        if let Some(hit) = self.cache.borrow().get(cwd) {
-            return hit.clone();
+        self.resolve_over(cwd, None)
+    }
+
+    fn resolve_over(&self, cwd: &str, recorded_ms: Option<u64>) -> Option<GitInfo> {
+        let answer = |found: &Found| match recorded_ms {
+            Some(_) => found.complete(),
+            None => found.info.clone(),
+        };
+        if let Some((at_ms, found)) = self.cache.borrow().get(cwd) {
+            if recorded_ms.is_none_or(|recorded_ms| *at_ms >= recorded_ms) {
+                return answer(found);
+            }
         }
-        let (info, failure) = lookup(cwd);
-        record_access(cwd, failure);
+        let started = now_ms();
+        let found = lookup(cwd);
+        record_access(cwd, found.failure.clone());
+        let info = answer(&found);
         self.cache
             .borrow_mut()
-            .insert(cwd.to_string(), info.clone());
+            .insert(cwd.to_string(), (started, found));
         info
     }
 }

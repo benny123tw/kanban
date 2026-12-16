@@ -280,7 +280,8 @@ fn compact(
     for (index, event) in events
         .iter()
         .enumerate()
-        .filter(|(_, event)| event.ts_ms < cutoff)
+        // Nothing but the session's Git record depends on a Git line, so each one stays and splits no run.
+        .filter(|(_, event)| event.ts_ms < cutoff && !event.is_git_line())
     {
         sessions
             .entry(event.session_key())

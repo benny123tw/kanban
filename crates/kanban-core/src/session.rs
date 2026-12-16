@@ -1,3 +1,4 @@
+use crate::git::GitInfo;
 use crate::schema::{Agent, Event, Kind};
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
@@ -38,6 +39,9 @@ pub struct Session {
     pub agent: Agent,
     pub session_id: String,
     pub cwd: String,
+    pub recorded_git: Option<RecordedGit>,
+    /// The last turn has no Git record from its own end.
+    pub turn_end_unrecorded: bool,
     pub transcript_path: Option<String>,
     pub started_ms: u64,
     pub last_event_ms: u64,
@@ -87,6 +91,12 @@ pub struct Session {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RecordedGit {
+    pub ts_ms: u64,
+    pub info: GitInfo,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct StateTransition {
     pub ts_ms: u64,
     /// Position in the log when folded together with the other sessions.
@@ -128,6 +138,8 @@ impl Session {
             agent: ev.agent(),
             session_id: ev.session_id.clone(),
             cwd: ev.cwd.clone(),
+            recorded_git: None,
+            turn_end_unrecorded: false,
             transcript_path: None,
             started_ms: ev.ts_ms,
             last_event_ms: ev.ts_ms,
@@ -156,6 +168,38 @@ impl Session {
             transitions: Vec::new(),
             shown_state: SessionState::Idle,
         }
+    }
+
+    fn record_git(&mut self, ts_ms: u64, kind: Kind, info: GitInfo) {
+        let fallback = kind == Kind::SessionEnd;
+        if fallback && !self.turn_end_unrecorded && self.recorded_git.is_some() {
+            return;
+        }
+        if fallback || matches!(kind, Kind::TurnEnd | Kind::TurnError | Kind::Interrupted) {
+            self.turn_end_unrecorded = false;
+        }
+        self.recorded_git = Some(RecordedGit { ts_ms, info });
+    }
+
+    /// The repository, worktree, and branch the session belongs to, by the rule in docs/DESIGN.md §5.5.
+    /// `resolve` has the contract of [`crate::GitResolver::resolve_over`].
+    pub(crate) fn git_info(
+        &self,
+        ended: bool,
+        resolve: impl FnOnce(&str, Option<u64>) -> Option<GitInfo>,
+    ) -> Option<GitInfo> {
+        let Some(recorded) = &self.recorded_git else {
+            return resolve(&self.cwd, None);
+        };
+        let turn_open = self.turn_end_unrecorded
+            || matches!(
+                self.raw_state,
+                SessionState::Working | SessionState::NeedsInput
+            );
+        let live = (turn_open && !ended)
+            .then(|| resolve(&self.cwd, Some(recorded.ts_ms)))
+            .flatten();
+        Some(live.unwrap_or_else(|| recorded.info.clone()))
     }
 
     pub fn resume_command(&self) -> Option<String> {
@@ -200,6 +244,10 @@ fn apply_event(s: &mut Session, ev: &Event, event_order: Option<usize>) {
                 s.raw_state = SessionState::Idle;
                 s.blocked_reason = None;
                 s.in_flight_tools.clear();
+                // Claude compacts in the middle of a turn, which goes on afterwards.
+                if ev.detail.source.as_deref() != Some("compact") {
+                    s.turn_end_unrecorded = false;
+                }
             }
             s.ended = false;
             s.end_reason = None;
@@ -353,6 +401,9 @@ fn apply_event(s: &mut Session, ev: &Event, event_order: Option<usize>) {
     if s.ended || s.raw_state != SessionState::NeedsInput {
         s.pending_tool = None;
         s.pending_turn = None;
+    }
+    if !s.ended && s.raw_state != SessionState::Idle {
+        s.turn_end_unrecorded = true;
     }
     record_transition(s, ev.ts_ms, event_order);
 }
@@ -510,6 +561,13 @@ pub(crate) fn fold_with_positions(
     let mut keys: Vec<String> = Vec::new();
     for (i, ev) in order {
         let key = ev.session_key();
+        if ev.is_git_line() {
+            // Expiry can remove the events of a session and leave its last Git line in the next archive.
+            if let (Some(s), Some((kind, info))) = (map.get_mut(&key), ev.recorded_git()) {
+                s.record_git(ev.ts_ms, kind, info);
+            }
+            continue;
+        }
         let s = map.entry(key.clone()).or_insert_with(|| {
             keys.push(key.clone());
             Session::new(ev)

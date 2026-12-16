@@ -1,3 +1,4 @@
+use crate::git::GitInfo;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
@@ -10,6 +11,10 @@ pub const PROMPT_CHARS: usize = 200;
 /// Retain the end of the last assistant message, where the agent writes `NEXT:`.
 pub const LAST_MESSAGE_CHARS: usize = 600;
 pub const SHORT_CHARS: usize = 300;
+
+/// Event name of a Git line. The hook writes one after an agent event, to record where the session
+/// was at that event (docs/DESIGN.md §4.2).
+pub const GIT_INFO_EVENT: &str = "KanbanGitInfo";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -87,9 +92,18 @@ pub struct Event {
     pub event: String,
     pub session_id: String,
     pub cwd: String,
-    /// Worktree root resolved by the hook for a `/clear` boundary.
+    /// Only in a Git line: the raw name of the event it belongs to.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub for_event: Option<String>,
+    /// Only in a Git line: `GitInfo::repo_id`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub repo_id: Option<String>,
+    /// `GitInfo::worktree` in a Git line, or the worktree root at a `/clear` boundary.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub worktree: Option<String>,
+    /// Only in a Git line, where an absent branch means a detached HEAD.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub branch: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub transcript_path: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -131,7 +145,11 @@ impl Event {
     }
 
     pub fn kind(&self) -> Kind {
-        match self.event.as_str() {
+        self.kind_of(&self.event)
+    }
+
+    fn kind_of(&self, name: &str) -> Kind {
+        match name {
             "SessionStart" => Kind::SessionStart,
             "UserPromptSubmit" => Kind::Prompt,
             // Codex signals pending tool approval via PermissionRequest. Claude can also send a Notification.
@@ -148,6 +166,41 @@ impl Event {
             "SessionEnd" => Kind::SessionEnd,
             _ => Kind::Ignored,
         }
+    }
+
+    pub fn is_git_line(&self) -> bool {
+        self.event == GIT_INFO_EVENT
+    }
+
+    /// The Git line for this event. It repeats the time, so replay puts it next to its event however
+    /// late it was written.
+    pub fn git_line(&self, info: GitInfo) -> Event {
+        Event {
+            v: self.v,
+            ts_ms: self.ts_ms,
+            agent: self.agent.clone(),
+            event: GIT_INFO_EVENT.into(),
+            session_id: self.session_id.clone(),
+            cwd: self.cwd.clone(),
+            for_event: Some(self.event.clone()),
+            repo_id: Some(info.repo_id),
+            worktree: Some(info.worktree),
+            branch: info.branch,
+            ..Event::default()
+        }
+    }
+
+    /// The content of a Git line: the kind of the event it belongs to, and the Git info.
+    pub fn recorded_git(&self) -> Option<(Kind, GitInfo)> {
+        if !self.is_git_line() {
+            return None;
+        }
+        let info = GitInfo {
+            repo_id: self.repo_id.clone()?,
+            worktree: self.worktree.clone()?,
+            branch: self.branch.clone(),
+        };
+        Some((self.kind_of(self.for_event.as_deref()?), info))
     }
 
     pub fn is_usable(&self) -> bool {
@@ -213,7 +266,10 @@ pub fn normalize(
         event: s(p, "hook_event_name").unwrap_or("unknown").to_string(),
         session_id: s(p, "session_id").unwrap_or("").to_string(),
         cwd: s(p, "cwd").unwrap_or("").to_string(),
+        for_event: None,
+        repo_id: None,
         worktree: None,
+        branch: None,
         transcript_path: s(p, "transcript_path").map(str::to_string),
         turn_id: s(p, "turn_id").map(str::to_string),
         detail: Detail {

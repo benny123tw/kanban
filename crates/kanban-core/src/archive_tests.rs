@@ -251,7 +251,7 @@ fn equivalent_across_permissions_clear_caps_subagents_and_late_generations() {
             "claude:new",
             "Must inherit",
             || NOW,
-            |_| None,
+            |_, _| None,
             reader::event_log_fingerprint,
         );
         assert!(matches!(result, Err(BoardError::Conflict { task_id, .. }) if task_id == "KAN-1"));
@@ -529,6 +529,70 @@ fn spanning_sessions_keep_runs_with_overlap_turn_ids_or_unsuperseded_metadata() 
         reader::read_all_events(root).unwrap().fold_sessions(),
         crate::session::fold_sessions(&[&earlier[..], &middle, &latest].concat())
     );
+}
+
+#[test]
+fn compaction_keeps_git_lines_and_still_drops_the_tools_between_them() {
+    let (raw, compacted) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let home = tempfile::tempdir().unwrap();
+    let base = NOW - 8 * H;
+    let recorded = |id: &str, name: &str, ts: u64, branch: &str| {
+        let event = event(id, name, ts);
+        let line = event.git_line(crate::GitInfo {
+            repo_id: "/work/app/.git".into(),
+            worktree: "/work/app".into(),
+            branch: Some(branch.into()),
+        });
+        [event, line]
+    };
+    let earlier = [
+        recorded("spanning", "UserPromptSubmit", base, "feature/a"),
+        recorded("spanning", "Stop", base + 1, "feature/a"),
+    ]
+    .concat();
+    let mut later = Vec::new();
+    for id in ["spanning", "new"] {
+        later.extend(recorded(id, "UserPromptSubmit", base + 2, "feature/a"));
+        later.push(tool(id, "PreToolUse", base + 3, id));
+        later.push(tool(id, "PostToolUse", base + 4, id));
+        later.extend(recorded(id, "Stop", base + 5, "feature/b"));
+    }
+    let latest = [event("latest", "Stop", NOW)];
+    log(
+        raw.path(),
+        EVENTS_ROTATED_FILE,
+        &[&earlier[..], &later].concat(),
+    );
+    log(raw.path(), EVENTS_FILE, &latest);
+    let root = compacted.path();
+    log(root, EVENTS_ROTATED_FILE, &earlier);
+    log(root, EVENTS_FILE, &later);
+    rotate(root, NOW);
+    log(root, EVENTS_FILE, &latest);
+    rotate(root, NOW);
+
+    let segment = archive::list(root).unwrap()[1].read(root).unwrap();
+    let kept: Vec<_> = segment
+        .rows
+        .iter()
+        .map(|row| row.2.event.as_str())
+        .collect();
+    let turn = ["UserPromptSubmit", "KanbanGitInfo", "Stop", "KanbanGitInfo"];
+    assert_eq!(kept, [turn, turn].concat());
+
+    assert_equivalent(raw.path(), root, home.path());
+    let sessions = reader::read_all_events(root).unwrap().fold_sessions();
+    for id in ["spanning", "new"] {
+        let session = sessions.iter().find(|s| s.session_id == id).unwrap();
+        let branch = session
+            .recorded_git
+            .as_ref()
+            .unwrap()
+            .info
+            .branch
+            .as_deref();
+        assert_eq!(branch, Some("feature/b"), "{id}");
+    }
 }
 
 #[test]

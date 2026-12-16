@@ -1,7 +1,7 @@
 use kanban_core::task::parse_task_ops;
 use kanban_core::{
-    Assignment, BoardSnapshot, ClaimTarget, GitInfo, GitResolver, Kanban, NoGit, SessionState,
-    SessionView, StaticGitResolver, TaskCommand, TaskOpKind,
+    Assignment, BoardSnapshot, ClaimTarget, Event, GitInfo, GitResolver, Kanban, NoGit,
+    SessionState, SessionView, StaticGitResolver, TaskCommand, TaskOpKind,
 };
 use serde_json::{json, Value};
 use std::fs;
@@ -216,6 +216,48 @@ fn a_session_a_task_owns_cannot_be_dismissed() {
 
     assert!(hidden.is_empty(), "{hidden:?}");
     assert_eq!(log(&board), before);
+}
+
+#[test]
+fn a_finished_turn_is_dismissed_by_its_recorded_branch() {
+    for (folder_branch, expected) in [
+        ("feature/login", &["codex:free"][..]),
+        ("main", &["codex:free", "codex:working"]),
+    ] {
+        let on = |branch: &str| GitInfo {
+            repo_id: "/work/app/.git".into(),
+            worktree: "/work/app".into(),
+            branch: Some(branch.into()),
+        };
+        let recorded = |id: &str, name: &str, branch: &str| {
+            let event: Event = serde_json::from_value(event(id, name, "/work/app", 10)).unwrap();
+            [json!(event), json!(event.git_line(on(branch)))]
+        };
+        let (_dir, board) = board(
+            &[
+                recorded("owned", "Stop", "feature/login"),
+                recorded("free", "Stop", "main"),
+                recorded("working", "UserPromptSubmit", "main"),
+            ]
+            .concat(),
+        );
+        let login = on("feature/login");
+        board
+            .create_task("Login", "user", Some(&login), 20)
+            .unwrap();
+
+        let folder = StaticGitResolver::default().with(
+            "/work/app",
+            "/work/app/.git",
+            "/work/app",
+            Some(folder_branch),
+        );
+        let sessions = keys(&["codex:owned", "codex:free", "codex:working"]);
+        let hidden = board
+            .dismiss_sessions_with(&sessions, "user", 100, &folder)
+            .unwrap();
+        assert_eq!(hidden, expected, "the folder is on {folder_branch}");
+    }
 }
 
 #[test]
