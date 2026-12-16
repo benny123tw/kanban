@@ -17,7 +17,7 @@ public struct AgentWorkflow: Equatable, Sendable {
 }
 
 extension AgentInstructions {
-  var isInstalled: Bool { state == .added || state == .updateAvailable }
+  var isInstalled: Bool { installed != nil }
   var status: InstructionsStatus { InstructionsStatus(self) }
 }
 
@@ -83,8 +83,7 @@ extension InstructionsChangeKind {
 public final class AgentWorkflowModel {
   enum Outcome: Equatable {
     case installed(InstructionsChangeKind, backup: String?)
-    /// `kept` says why the text is still in the file.
-    case removed(backup: String?, kept: String?)
+    case removed(backup: String?)
     case failed(String, backup: String?)
   }
 
@@ -136,10 +135,12 @@ public final class AgentWorkflowModel {
     }
   }
 
-  func remove(_ agent: HookAgent) async {
-    await change([agent]) {
-      let result = await service.uninstallInstructions(agent)
-      finish(agent, result, as: .removed(backup: result.backupPath, kept: result.kept))
+  /// Removes the text as `agent` shows it, so a file that changed or moved since the user confirmed stays.
+  func remove(_ agent: AgentInstructions) async {
+    guard let installed = agent.installed else { return }
+    await change([agent.agent]) {
+      let result = await service.uninstallInstructions(agent.agent, installed)
+      finish(agent.agent, result, as: .removed(backup: result.backupPath))
     }
   }
 

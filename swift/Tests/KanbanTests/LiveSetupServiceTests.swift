@@ -98,44 +98,103 @@ func invalidSetupHomeDisablesToolAndHookOperations(_ home: String) async {
   #expect(workflow.agents.map(\.state) == [.invalid, .invalid] && workflow.agents.map(\.message) == [message, message])
   let change = InstructionsChange(kind: .add, text: "", diff: "", backupPath: nil, token: "", timestampMs: 0)
   #expect(await service.installInstructions(.codex, change).error == message)
-  #expect(await service.uninstallInstructions(.codex).error == message)
+  #expect(await service.uninstallInstructions(.codex, InstalledInstructions(text: "", token: "")).error == message)
+}
+
+/// A temporary home with Codex in it, and an app whose tools are two text files.
+@MainActor
+private struct CodexHome {
+  let root: URL
+  let service: LiveSetupService
+  var home: URL { root.appendingPathComponent("home") }
+  var agentsFile: URL { home.appendingPathComponent(".codex/AGENTS.md") }
+  var kan: URL { home.appendingPathComponent(".kanban/bin/kan") }
+
+  init(agentsFile text: String) async throws {
+    let files = FileManager.default
+    root = files.temporaryDirectory.resolvingSymlinksInPath().appendingPathComponent("instructions-\(UUID())")
+    let helpers = root.appendingPathComponent("Helpers")
+    try files.createDirectory(at: helpers, withIntermediateDirectories: true)
+    for tool in ["kan", "kanban-hook"] {
+      let data = Data("the app's \(tool)".utf8)
+      let path = helpers.appendingPathComponent(tool).path
+      #expect(files.createFile(atPath: path, contents: data, attributes: [.posixPermissions: 0o755]))
+    }
+    service = setupService(home: root.appendingPathComponent("home").path, sourceDir: helpers.path)
+    try files.createDirectory(at: agentsFile.deletingLastPathComponent(), withIntermediateDirectories: true)
+    try write(text)
+  }
+
+  func write(_ text: String) throws { try text.write(to: agentsFile, atomically: true, encoding: .utf8) }
+  func read() throws -> String { try String(contentsOf: agentsFile, encoding: .utf8) }
+  func codex() async -> AgentInstructions { await service.agentWorkflow().agents[1] }
+  func remove() { try? FileManager.default.removeItem(at: root) }
 }
 
 @MainActor
 @Test func instructionsAreAppliedAsPreviewedAndRemovedAgain() async throws {
-  let files = FileManager.default
-  let home = files.temporaryDirectory.resolvingSymlinksInPath().appendingPathComponent("instructions-\(UUID())")
-  defer { try? files.removeItem(at: home) }
-  let agentsFile = home.appendingPathComponent(".codex/AGENTS.md")
-  try files.createDirectory(at: agentsFile.deletingLastPathComponent(), withIntermediateDirectories: true)
   let mine = "# Mine\n"
-  try mine.write(to: agentsFile, atomically: true, encoding: .utf8)
-  let service = setupService(home: home.path)
+  let setup = try await CodexHome(agentsFile: mine)
+  defer { setup.remove() }
+  let service = setup.service
 
-  var workflow = await service.agentWorkflow()
-  #expect(!workflow.toolsAreCurrent)
-  #expect(workflow.kanPath.hasSuffix("/.kanban/bin/kan") && workflow.kanPath.hasPrefix("/"))
+  #expect(await !service.agentWorkflow().toolsAreCurrent)
+  #expect(await service.installTools(replace: false).map(\.state) == [.installed, .installed])
+  let workflow = await service.agentWorkflow()
+  #expect(workflow.toolsAreCurrent)
+  #expect(workflow.kanPath == setup.kan.path)
   #expect(workflow.agents.map(\.state) == [.notFound, .notAdded])
   #expect(workflow.agents[1].filePath == "~/.codex/AGENTS.md")
   let stale = try #require(workflow.agents[1].change)
   #expect(stale.backupPath?.hasPrefix("~/.codex/AGENTS.md.kanban-backup-") == true)
 
   let edited = mine + "More\n"
-  try edited.write(to: agentsFile, atomically: true, encoding: .utf8)
+  try setup.write(edited)
   let refused = await service.installInstructions(.codex, stale)
   #expect(refused.error?.contains("~/.codex/AGENTS.md") == true)
-  #expect(try String(contentsOf: agentsFile, encoding: .utf8) == edited)
+  #expect(try setup.read() == edited)
 
-  workflow = await service.agentWorkflow()
-  let fresh = try #require(workflow.agents[1].change)
+  let fresh = try #require(await setup.codex().change)
   let installed = await service.installInstructions(.codex, fresh)
-  #expect(installed == InstructionsResult(backupPath: fresh.backupPath, kept: nil, error: nil))
-  #expect(try String(contentsOf: agentsFile, encoding: .utf8).hasPrefix(edited))
-  #expect(await service.agentWorkflow().agents[1].state == .added)
+  #expect(installed == InstructionsResult(backupPath: fresh.backupPath, error: nil))
+  #expect(try setup.read().hasPrefix(edited))
+  let added = await setup.codex()
+  #expect(added.state == .added && added.installed?.text == fresh.text)
 
-  let removed = await service.uninstallInstructions(.codex)
-  #expect(removed.error == nil && removed.kept == nil)
-  #expect(try String(contentsOf: agentsFile, encoding: .utf8) == edited)
+  try FileManager.default.removeItem(at: setup.kan)
+  try setup.write(setup.read() + "Even more\n")
+  let outdated = await service.uninstallInstructions(.codex, try #require(added.installed))
+  #expect(outdated.error?.contains("~/.codex/AGENTS.md") == true)
+  #expect(await setup.codex().state == .added)
+
+  let confirmed = try #require(await setup.codex().installed)
+  #expect(await service.uninstallInstructions(.codex, confirmed).error == nil)
+  #expect(try setup.read() == edited + "Even more\n")
+}
+
+@MainActor
+@Test(arguments: [InstructionsChangeKind.add, .adopt], [nil, "another kan"])
+func toolsThatChangedSinceThePreviewStopAnInstall(_ kind: InstructionsChangeKind, _ other: String?) async throws {
+  let setup = try await CodexHome(agentsFile: "# Mine\n")
+  defer { setup.remove() }
+  let service = setup.service
+  _ = await service.installTools(replace: false)
+  if kind == .adopt { try setup.write(#require(await setup.codex().change).text) }
+  let before = try setup.read()
+  let change = try #require(await setup.codex().change)
+  #expect(change.kind == kind)
+
+  try FileManager.default.removeItem(at: setup.kan)
+  try other?.write(to: setup.kan, atomically: true, encoding: .utf8)
+  let refused = await service.installInstructions(.codex, change)
+  #expect(refused == InstructionsResult(backupPath: nil, error: LiveSetupService.otherToolsMessage))
+  #expect(try setup.read() == before)
+  let record = setup.home.appendingPathComponent(".kanban/instructions.json").path
+  #expect(!FileManager.default.fileExists(atPath: record))
+
+  _ = await service.installTools(replace: true)
+  #expect(await service.installInstructions(.codex, change).error == nil)
+  #expect(await setup.codex().state == .added)
 }
 
 @MainActor
@@ -160,11 +219,11 @@ func invalidSetupHomeDisablesToolAndHookOperations(_ home: String) async {
 }
 
 @MainActor
-private func setupService(home: String) -> LiveSetupService {
+private func setupService(home: String, sourceDir: String = "/nonexistent") -> LiveSetupService {
   LiveSetupService(
     notifications: SystemNotifications(
       readStatus: { .notDetermined }, requestPermission: {}, delivery: AuthorizedDelivery { _ in }),
-    environment: ["KANBAN_SETUP_HOME": home])
+    environment: ["KANBAN_SETUP_HOME": home], sourceDir: sourceDir)
 }
 
 @Test func theProbeReadsAnyNumberOfVariablesAfterTheLastMarker() {

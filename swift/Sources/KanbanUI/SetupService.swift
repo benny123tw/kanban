@@ -121,9 +121,11 @@ public protocol SetupService: Sendable {
   func installHooks(_ agents: [HookAgent]) async -> [AgentSetup]
   /// Each agent's instructions and the change that Kanban could make. Writes nothing.
   func agentWorkflow() async -> AgentWorkflow
-  /// Applies `change` exactly as `agentWorkflow` returned it, or writes nothing and returns an error.
+  /// Applies `change` exactly as `agentWorkflow` returned it. If it no longer holds, or the installed tools are not
+  /// this app's, this writes nothing and returns an error.
   func installInstructions(_ agent: HookAgent, _ change: InstructionsChange) async -> InstructionsResult
-  func uninstallInstructions(_ agent: HookAgent) async -> InstructionsResult
+  /// Removes `installed` exactly as `agentWorkflow` returned it, or writes nothing and returns an error.
+  func uninstallInstructions(_ agent: HookAgent, _ installed: InstalledInstructions) async -> InstructionsResult
   func notificationAuthorization() async -> NotificationAuthorization
   func requestNotifications() async -> NotificationAuthorization
   /// The core health report for `dataDirectory`, with the login shell's PATH.

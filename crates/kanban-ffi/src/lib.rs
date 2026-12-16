@@ -29,8 +29,8 @@ pub use health::{
     LogFileSize, PathHealth, ToolHealth,
 };
 pub use instructions::{
-    install_instructions, instructions_status, instructions_template, uninstall_instructions,
-    AgentInstructions, InstructionsChange, InstructionsChangeKind, InstructionsResult,
+    install_instructions, instructions_status, uninstall_instructions, AgentInstructions,
+    InstalledInstructions, InstructionsChange, InstructionsChangeKind, InstructionsResult,
     InstructionsState, InstructionsWarning,
 };
 pub use observer::{BoardIssue, BoardNotification, BoardObserver, NotificationKind, ObserverError};

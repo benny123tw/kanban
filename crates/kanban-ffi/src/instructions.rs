@@ -61,6 +61,14 @@ pub struct InstructionsChange {
     pub timestamp_ms: u64,
 }
 
+/// Kanban's unchanged text in the agent's file. `uninstall_instructions` removes exactly this one or nothing.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct InstalledInstructions {
+    /// A newer Kanban can have installed it, so it is not always the text that this one would add.
+    pub text: String,
+    pub token: String,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
 pub struct InstructionsWarning {
     /// Another file keeps the agent from loading the instructions.
@@ -79,6 +87,8 @@ pub struct AgentInstructions {
     /// Why Kanban leaves the text alone or cannot read it, and what the user can do.
     pub message: Option<String>,
     pub warnings: Vec<InstructionsWarning>,
+    /// `None` when the state is neither `Added` nor `UpdateAvailable`.
+    pub installed: Option<InstalledInstructions>,
     /// `None` when there is nothing to change, or nothing that Kanban may change.
     pub change: Option<InstructionsChange>,
 }
@@ -86,6 +96,10 @@ pub struct AgentInstructions {
 impl AgentInstructions {
     fn new(report: core::InstructionsReport, timestamp_ms: u64) -> Self {
         let backup_path = report.backup_path.map(display);
+        let installed = report
+            .installed_text
+            .zip(report.token.clone())
+            .map(|(text, token)| InstalledInstructions { text, token });
         let change = match (report.change, report.token, &report.error) {
             (Some(change), Some(token), None) => Some(InstructionsChange {
                 kind: change.kind.into(),
@@ -111,6 +125,7 @@ impl AgentInstructions {
                     message: warning.message,
                 })
                 .collect(),
+            installed,
             change,
         }
     }
@@ -120,8 +135,6 @@ impl AgentInstructions {
 pub struct InstructionsResult {
     /// Can be there together with an `error`, when the write failed after the backup.
     pub backup_path: Option<String>,
-    /// Why a removal left text in the file.
-    pub kept: Option<String>,
     pub error: Option<String>,
 }
 
@@ -129,7 +142,6 @@ impl From<core::InstructionsReport> for InstructionsResult {
     fn from(report: core::InstructionsReport) -> Self {
         Self {
             backup_path: report.backup_path.map(display),
-            kept: report.reason.filter(|_| report.error.is_none()),
             error: report.error,
         }
     }
@@ -168,21 +180,18 @@ pub fn install_instructions(
     Ok(core::install(&home, request(agent.into(), timestamp_ms), &token).into())
 }
 
+/// Removes the text that `instructions_status` returned as `installed`. `token` is the one in it. If the file, its
+/// location, or Kanban's record changed since, this writes nothing and the result has an error.
 #[uniffi::export]
 pub fn uninstall_instructions(
     home: String,
     claude_config_dir: Option<String>,
     codex_home: Option<String>,
     agent: HookAgent,
+    token: String,
 ) -> Result<InstructionsResult, BoardError> {
     let home = hook_home(&home, claude_config_dir.as_deref(), codex_home.as_deref())?;
-    Ok(core::uninstall(&home, agent.into(), now_ms()).into())
-}
-
-/// The text that both agents get.
-#[uniffi::export]
-pub fn instructions_template() -> String {
-    core::TEMPLATE.to_owned()
+    Ok(core::uninstall_confirmed(&home, request(agent.into(), now_ms()), &token).into())
 }
 
 /// Always offers adoption, because the preview names it and the token ties the install to that name.

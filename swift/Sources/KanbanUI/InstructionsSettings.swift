@@ -53,7 +53,8 @@ struct InstructionsSheet: View {
   /// Fits over a Settings window at its minimum size.
   static let size = CGSize(width: 540, height: 380)
   @Environment(\.dismiss) private var dismiss
-  @State private var confirmsRemoval = false
+  /// What the removal dialog names. The sheet can show a newer reading by the time the user answers.
+  @State private var removing: AgentInstructions?
 
   var body: some View {
     let outcome = workflow.outcomes[agent.agent]
@@ -78,8 +79,8 @@ struct InstructionsSheet: View {
           InstructionsNotes(agent: agent, outcome: outcome, inset: 0)
           if let change = agent.change {
             InstructionsPreview(agent: agent, change: change, textHeight: nil)
-          } else if agent.isInstalled {
-            installed
+          } else if let installed = agent.installed {
+            details(installed)
           }
         }
         .padding(16)
@@ -91,12 +92,17 @@ struct InstructionsSheet: View {
     }
     .frame(width: Self.size.width, height: Self.size.height)
     .confirmationDialog(
-      "Remove Kanban’s instructions for \(agent.agent.displayName)?", isPresented: $confirmsRemoval
-    ) {
-      Button("Remove", role: .destructive) { Task { await workflow.remove(agent.agent) } }
-    } message: {
-      Text(Self.removal(of: agent))
+      "Remove Kanban’s instructions for \(agent.agent.displayName)?",
+      isPresented: confirmsRemoval, presenting: removing
+    ) { confirmed in
+      Button("Remove", role: .destructive) { Task { await workflow.remove(confirmed) } }
+    } message: { confirmed in
+      Text(Self.removal(of: confirmed))
     }
+  }
+
+  private var confirmsRemoval: Binding<Bool> {
+    Binding(get: { removing != nil }, set: { if !$0 { removing = nil } })
   }
 
   private var header: some View {
@@ -116,7 +122,7 @@ struct InstructionsSheet: View {
     }
   }
 
-  @ViewBuilder private var installed: some View {
+  @ViewBuilder private func details(_ installed: InstalledInstructions) -> some View {
     VStack(alignment: .leading, spacing: 8) {
       Text(
         agent.status == .notLoaded
@@ -126,8 +132,7 @@ struct InstructionsSheet: View {
       .font(Theme.Font.setupBody)
       .fixedSize(horizontal: false, vertical: true)
       InstructionsText(
-        lines: InstructionsChange.lines(of: instructionsTemplate()).map { .init(mark: .none, text: $0) },
-        maxHeight: nil)
+        lines: InstructionsChange.lines(of: installed.text).map { .init(mark: .none, text: $0) }, maxHeight: nil)
     }
     if let status = workflow.status {
       PermissionRulesDisclosure(agents: [agent], kanPath: status.kanPath)
@@ -137,7 +142,7 @@ struct InstructionsSheet: View {
   private var footer: some View {
     HStack {
       if agent.isInstalled {
-        Button("Remove…", role: .destructive) { confirmsRemoval = true }.disabled(workflow.isBusy)
+        Button("Remove…", role: .destructive) { removing = agent }.disabled(workflow.isBusy)
       }
       Spacer()
       if let kind = agent.change?.kind {
@@ -163,8 +168,7 @@ struct InstructionsSheet: View {
         case .adopt: "Adopted."
         }
       return [what, backup.map { "The backup is \($0)." }].compactMap { $0 }.joined(separator: " ")
-    case .removed(_, .some(let kept)): return kept
-    case .removed(let backup, nil):
+    case .removed(let backup):
       return ["Removed.", backup.map { "The backup is \($0)." }].compactMap { $0 }.joined(separator: " ")
     case .failed: return nil
     }

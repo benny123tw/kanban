@@ -88,7 +88,7 @@ final class FakeSetupService: SetupService {
   var nextInstructionErrors: [HookAgent: String] = [:]
   private(set) var workflowReads = 0
   private(set) var instructionInstalls: [(agent: HookAgent, token: String, timestampMs: UInt64)] = []
-  private(set) var instructionRemovals: [HookAgent] = []
+  private(set) var instructionRemovals: [(agent: HookAgent, token: String)] = []
 
   /// `change` is the one a real preview offers in `state`, unless it is given.
   static func instructions(
@@ -102,8 +102,10 @@ final class FakeSetupService: SetupService {
       default: kind
       }
     let path = agent == .claude ? "~/.claude/rules/kanban.md" : "~/.codex/AGENTS.md"
+    let isInstalled = state == .added || state == .updateAvailable
     return AgentInstructions(
       agent: agent, filePath: path, resolvedPath: path, state: state, message: message, warnings: warnings,
+      installed: isInstalled ? InstalledInstructions(text: "## Kanban\n", token: token) : nil,
       change: offered.map {
         InstructionsChange(
           kind: $0, text: "## Kanban\n", diff: "", backupPath: nil, token: token, timestampMs: 1_765_000_000_000)
@@ -123,8 +125,8 @@ final class FakeSetupService: SetupService {
     return changeInstructions(agent, to: .added)
   }
 
-  func uninstallInstructions(_ agent: HookAgent) async -> InstructionsResult {
-    instructionRemovals.append(agent)
+  func uninstallInstructions(_ agent: HookAgent, _ installed: InstalledInstructions) async -> InstructionsResult {
+    instructionRemovals.append((agent, installed.token))
     return changeInstructions(agent, to: .notAdded)
   }
 
@@ -133,7 +135,7 @@ final class FakeSetupService: SetupService {
     if error == nil, let index = workflow.firstIndex(where: { $0.agent == agent }) {
       workflow[index] = Self.instructions(agent, state)
     }
-    return InstructionsResult(backupPath: nil, kept: nil, error: error)
+    return InstructionsResult(backupPath: nil, error: error)
   }
 
   private func runDuringInstall() async {

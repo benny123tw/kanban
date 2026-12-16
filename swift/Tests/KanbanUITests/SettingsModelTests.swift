@@ -349,9 +349,9 @@ struct SettingsModelTests {
     #expect(workflow.outcomes == [.codex: .installed(kind, backup: nil)])
     #expect(workflow.status?.agents.map(\.status) == [.notAdded, .added])
 
-    await workflow.remove(.codex)
-    #expect(service.instructionRemovals == [.codex])
-    #expect(workflow.outcomes == [.codex: .removed(backup: nil, kept: nil)])
+    await workflow.remove(try #require(workflow.status?.agents.last))
+    #expect(service.instructionRemovals.map(\.agent) == [.codex])
+    #expect(workflow.outcomes == [.codex: .removed(backup: nil)])
     #expect(workflow.status?.agents.map(\.status) == [.notAdded, .notAdded])
   }
 
@@ -360,19 +360,38 @@ struct SettingsModelTests {
     service.workflow[0] = FakeSetupService.instructions(.claude, .added)
     service.nextInstructionErrors[.claude] = "permission denied"
     let workflow = SettingsModel(service: service, dataDirectory: "/fixture/data").workflow
-    await workflow.remove(.claude)
+    await workflow.remove(service.workflow[0])
     #expect(workflow.outcomes == [.claude: .failed("permission denied", backup: nil)])
     #expect(workflow.status?.agents.first?.status == .added)
     workflow.forgetOutcome(of: .claude)
     #expect(workflow.outcomes.isEmpty)
   }
 
+  /// The sheet can show another profile by the time the user answers the dialog.
+  @Test func aRemovalStaysWithTheTextThatTheUserConfirmed() async throws {
+    let service = FakeSetupService()
+    service.workflow[1] = FakeSetupService.instructions(.codex, .added, token: "confirmed")
+    let workflow = SettingsModel(service: service, dataDirectory: "/fixture/data").workflow
+    await workflow.read()
+    let confirmed = try #require(workflow.status?.agents.last)
+
+    service.workflow[1] = FakeSetupService.instructions(.codex, .added, token: "another profile")
+    await workflow.read()
+    service.nextInstructionErrors[.codex] = "changed since the preview"
+    await workflow.remove(confirmed)
+    #expect(service.instructionRemovals.map(\.token) == ["confirmed"])
+    #expect(workflow.outcomes == [.codex: .failed("changed since the preview", backup: nil)])
+    #expect(workflow.status?.agents.last?.installed?.token == "another profile")
+
+    await workflow.remove(FakeSetupService.instructions(.claude, .edited))
+    #expect(service.instructionRemovals.count == 1)
+  }
+
   @Test func theSheetSaysWhatHappenedAndWhatRemovingDoes() {
     #expect(InstructionsSheet.result(.installed(.add, backup: nil)) == "Added.")
     #expect(InstructionsSheet.result(.installed(.update, backup: "~/b")) == "Updated. The backup is ~/b.")
     #expect(InstructionsSheet.result(.installed(.adopt, backup: nil)) == "Adopted.")
-    #expect(InstructionsSheet.result(.removed(backup: "~/b", kept: nil)) == "Removed. The backup is ~/b.")
-    #expect(InstructionsSheet.result(.removed(backup: nil, kept: "You changed it")) == "You changed it")
+    #expect(InstructionsSheet.result(.removed(backup: "~/b")) == "Removed. The backup is ~/b.")
     #expect(InstructionsSheet.result(.failed("no", backup: nil)) == nil)
 
     let claude = InstructionsSheet.removal(of: FakeSetupService.instructions(.claude, .added))

@@ -581,11 +581,12 @@ One file under two paths is one entry. If both agents' paths lead to one file, t
 | Cannot be checked, read, or written | 1 | Kept |
 | Is behind a link to a missing target, or the path leads elsewhere now | 1 | Kept |
 
-**In the app.** The setup guide has an optional step for the instructions, and Settings has a row per agent ([M2 app UI §11](m2-app-ui.md#11-setup-guide-pr-8b), [§4.8](m2-app-ui.md#48-settings)). `kanban-ffi` exposes `instructions_status`, `install_instructions`, `uninstall_instructions`, and `instructions_template`.
+**In the app.** The setup guide has an optional step for the instructions, and Settings has a row per agent ([M2 app UI §11](m2-app-ui.md#11-setup-guide-pr-8b), [§4.8](m2-app-ui.md#48-settings)). `kanban-ffi` exposes `instructions_status`, `install_instructions`, and `uninstall_instructions`.
 
-- `instructions_status` returns the state and the change together, so the app shows exactly one reading. The app passes the token and timestamp of that change back to `install_instructions`, which writes that change or nothing. Reading never writes.
+- `instructions_status` returns the state, the installed text, and the change together, so the app shows exactly one reading. The app passes the token of that reading back to `install_instructions` or `uninstall_instructions`, which does what the app showed or nothing. Reading never writes.
+- The installed text comes from the file and not from the app's template, because a newer Kanban can have written it.
 - The app always asks for adoption as a possible change and names it in the preview. `kan` needs `--adopt`, because a command has no preview to confirm.
-- Adding and updating wait until `~/.kanban/bin` has this app's tools. Removing does not, because the app's own core does it.
+- Adding, updating, and adopting wait until `~/.kanban/bin` has this app's tools. The app checks the tools again right before it writes, because they can change while a preview is open. Removing does not wait, because the app's own core does it.
 - Nothing is added, restored, or updated at launch. A new text in a later version shows as **Update available** until you choose it.
 
 **Permissions stay yours.** Codex's default sandbox blocks writes to the board, so an agent may ask before it runs `kan claim`. Kanban never edits an agent's permission settings. The [install guide](install.md#let-agents-write-to-the-board-without-asking-optional) has optional rules.

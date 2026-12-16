@@ -35,9 +35,11 @@ final class LiveSetupService: SetupService {
   init(
     notifications: SystemNotifications,
     environment: [String: String] = ProcessInfo.processInfo.environment,
-    sandbox: DevSandbox? = nil
+    sandbox: DevSandbox? = nil,
+    sourceDir: String = Bundle.main.bundleURL.appendingPathComponent("Contents/Helpers").path
   ) {
     self.sandbox = sandbox
+    self.sourceDir = sourceDir
     if let sandbox {
       isolatedHome = true
       home = sandbox.setupHome.path
@@ -51,7 +53,6 @@ final class LiveSetupService: SetupService {
       isolatedHome = false
       home = FileManager.default.homeDirectoryForCurrentUser.path
     }
-    sourceDir = Bundle.main.bundleURL.appendingPathComponent("Contents/Helpers").path
     self.environment = environment
     self.notifications = notifications
     let bundle = Self.bundleVersion(Bundle.main.infoDictionary ?? [:])
@@ -169,6 +170,9 @@ final class LiveSetupService: SetupService {
     let info = Bundle.main.infoDictionary
     return info?["CFBundleDisplayName"] as? String ?? info?["CFBundleName"] as? String ?? "Kanban"
   }
+
+  static let otherToolsMessage =
+    "~/.kanban/bin no longer has this app’s kan and kanban-hook, so nothing was written."
 
   static let linkedFolderMessage =
     "~/.kanban or ~/.kanban/bin is a link, so Kanban does not install or update the tools through it."
@@ -290,34 +294,37 @@ final class LiveSetupService: SetupService {
   }
 
   func installInstructions(_ agent: HookAgent, _ change: InstructionsChange) async -> InstructionsResult {
-    await changeInstructions { home, overrides in
-      try KanbanBindings.installInstructions(
+    _ = await launchUpdate.value
+    return await changeInstructions { [self] home, overrides in
+      guard try assessTools(sourceDir: sourceDir, home: home, bundle: bundle).state == .current else {
+        return InstructionsResult(backupPath: nil, error: Self.otherToolsMessage)
+      }
+      return try KanbanBindings.installInstructions(
         home: home, claudeConfigDir: overrides.claude, codexHome: overrides.codex, agent: agent, token: change.token,
         timestampMs: change.timestampMs)
     }
   }
 
-  func uninstallInstructions(_ agent: HookAgent) async -> InstructionsResult {
+  func uninstallInstructions(_ agent: HookAgent, _ installed: InstalledInstructions) async -> InstructionsResult {
     await changeInstructions { home, overrides in
       try KanbanBindings.uninstallInstructions(
-        home: home, claudeConfigDir: overrides.claude, codexHome: overrides.codex, agent: agent)
+        home: home, claudeConfigDir: overrides.claude, codexHome: overrides.codex, agent: agent, token: installed.token)
     }
   }
 
   private func changeInstructions(
     _ change: @escaping @Sendable (String, ConfigOverrides) throws -> InstructionsResult
   ) async -> InstructionsResult {
-    guard let home else { return InstructionsResult(backupPath: nil, kept: nil, error: Self.invalidHomeMessage) }
+    guard let home else { return InstructionsResult(backupPath: nil, error: Self.invalidHomeMessage) }
     return await runBlocking { [self] in
       do {
         try sandbox?.checkSetupDestinations()
         let result = try change(home, configOverrides(home: home))
         return InstructionsResult(
           backupPath: result.backupPath.map { Self.displayPath($0, home: home) },
-          kept: result.kept.map { Self.shorteningHome(in: $0, home: home) },
           error: result.error.map { Self.shorteningHome(in: $0, home: home) })
       } catch {
-        return InstructionsResult(backupPath: nil, kept: nil, error: BoardModel.message(for: error))
+        return InstructionsResult(backupPath: nil, error: BoardModel.message(for: error))
       }
     }
   }
@@ -584,7 +591,8 @@ final class LiveSetupService: SetupService {
 
   private static func unreadableInstructions(_ agent: HookAgent, path: String, message: String) -> AgentInstructions {
     AgentInstructions(
-      agent: agent, filePath: path, resolvedPath: nil, state: .invalid, message: message, warnings: [], change: nil)
+      agent: agent, filePath: path, resolvedPath: nil, state: .invalid, message: message, warnings: [],
+      installed: nil, change: nil)
   }
 
   private static func invalidHomeAgent(_ agent: HookAgent) -> AgentSetup {

@@ -1,9 +1,10 @@
 use std::{fs, path::PathBuf};
 
+use kanban_core::instructions::TEMPLATE;
 use kanban_ffi::{
-    install_instructions, instructions_status, instructions_template, uninstall_instructions,
-    AgentInstructions, BoardError, HookAgent, InstructionsChange, InstructionsChangeKind,
-    InstructionsResult, InstructionsState,
+    install_instructions, instructions_status, uninstall_instructions, AgentInstructions,
+    BoardError, HookAgent, InstructionsChange, InstructionsChangeKind, InstructionsResult,
+    InstructionsState,
 };
 use tempfile::TempDir;
 
@@ -63,13 +64,13 @@ impl Home {
     }
 
     fn uninstall(&self, agent: HookAgent) -> InstructionsResult {
-        uninstall_instructions(self.arg(), None, None, agent).unwrap()
+        let token = self.status(agent).installed.unwrap().token;
+        uninstall_instructions(self.arg(), None, None, agent, token).unwrap()
     }
 }
 
 const DONE: InstructionsResult = InstructionsResult {
     backup_path: None,
-    kept: None,
     error: None,
 };
 
@@ -81,7 +82,7 @@ fn a_preview_writes_nothing_and_its_install_writes_what_it_showed() {
         let status = home.status(agent);
         assert_eq!(status.state, InstructionsState::NotAdded);
         assert_eq!(status.file_path, home.file(agent).to_str().unwrap());
-        assert_eq!(status.message, None);
+        assert_eq!((status.message, status.installed), (None, None));
         assert_eq!(status.change.unwrap().kind, InstructionsChangeKind::Add);
     }
     assert!(!home.file(HookAgent::Claude).exists());
@@ -89,7 +90,7 @@ fn a_preview_writes_nothing_and_its_install_writes_what_it_showed() {
     assert!(!home.path(".kanban").exists());
 
     let rule = home.change(HookAgent::Claude);
-    assert_eq!(rule.text, instructions_template());
+    assert_eq!(rule.text, TEMPLATE);
     assert_eq!(rule.backup_path, None);
     assert_eq!(home.install(HookAgent::Claude, &rule), DONE);
     assert_eq!(home.read(HookAgent::Claude), rule.text);
@@ -102,7 +103,7 @@ fn a_preview_writes_nothing_and_its_install_writes_what_it_showed() {
     assert_eq!(installed.error, None);
     assert_eq!(installed.backup_path, block.backup_path);
     assert_eq!(
-        fs::read_to_string(block.backup_path.unwrap()).unwrap(),
+        fs::read_to_string(block.backup_path.as_ref().unwrap()).unwrap(),
         "# Mine\n"
     );
     assert_eq!(
@@ -114,6 +115,12 @@ fn a_preview_writes_nothing_and_its_install_writes_what_it_showed() {
         let status = home.status(agent);
         assert_eq!(status.state, InstructionsState::Added);
         assert_eq!(status.change, None);
+        let added = if agent == HookAgent::Claude {
+            &rule
+        } else {
+            &block
+        };
+        assert_eq!(status.installed.unwrap().text, added.text);
     }
 }
 
@@ -158,26 +165,61 @@ fn uninstall_removes_one_agents_text_and_keeps_the_rest() {
     );
 
     let removed = home.uninstall(HookAgent::Codex);
-    assert_eq!((removed.kept, removed.error), (None, None));
+    assert_eq!(removed.error, None);
     assert!(PathBuf::from(removed.backup_path.unwrap()).is_file());
     assert_eq!(home.read(HookAgent::Codex), "# Mine\n");
 }
 
 #[test]
-fn uninstall_says_why_it_kept_text_the_user_changed() {
+fn uninstall_refuses_text_the_user_changed_since() {
     let home = Home::new();
     let change = home.change(HookAgent::Claude);
     home.install(HookAgent::Claude, &change);
+    let shown = home.status(HookAgent::Claude).installed.unwrap();
     home.write(HookAgent::Claude, "Mine now\n");
+
+    let refused =
+        uninstall_instructions(home.arg(), None, None, HookAgent::Claude, shown.token).unwrap();
+    assert!(refused.error.unwrap().contains("changed since the preview"));
+    assert_eq!(home.read(HookAgent::Claude), "Mine now\n");
+
     let status = home.status(HookAgent::Claude);
     assert_eq!(status.state, InstructionsState::Edited);
-    assert_eq!(status.change, None);
+    assert_eq!((status.change, status.installed), (None, None));
     assert!(status.message.unwrap().contains("keeps your version"));
+}
 
-    let kept = home.uninstall(HookAgent::Claude);
-    assert!(kept.kept.unwrap().contains("it stays there"));
-    assert_eq!(kept.error, None);
-    assert_eq!(home.read(HookAgent::Claude), "Mine now\n");
+#[test]
+fn uninstall_refuses_another_profile_than_the_one_shown() {
+    let home = Home::new();
+    let directories = ["shown", "other"].map(|directory| {
+        fs::create_dir(home.path(directory)).unwrap();
+        Some(home.path(directory).to_str().unwrap().to_owned())
+    });
+    let status = |codex_home: &Option<String>| {
+        let mut statuses = instructions_status(home.arg(), None, codex_home.clone()).unwrap();
+        statuses.remove(1)
+    };
+    for directory in &directories {
+        let change = status(directory).change.unwrap();
+        let (token, time) = (change.token, change.timestamp_ms);
+        let codex_home = directory.clone();
+        let installed =
+            install_instructions(home.arg(), None, codex_home, HookAgent::Codex, token, time);
+        assert_eq!(installed.unwrap(), DONE);
+    }
+    let [shown, other] = directories;
+    let token = status(&shown).installed.unwrap().token;
+    let uninstall = |codex_home: &Option<String>| {
+        let (codex_home, token) = (codex_home.clone(), token.clone());
+        uninstall_instructions(home.arg(), None, codex_home, HookAgent::Codex, token).unwrap()
+    };
+
+    assert!(uninstall(&other).error.is_some());
+    assert_eq!(status(&other).state, InstructionsState::Added);
+    assert_eq!(uninstall(&shown), DONE);
+    assert_eq!(status(&shown).state, InstructionsState::NotAdded);
+    assert_eq!(status(&other).state, InstructionsState::Added);
 }
 
 #[test]
@@ -196,7 +238,7 @@ fn a_conflict_has_a_reason_and_nothing_to_install() {
 #[test]
 fn adoption_is_previewed_and_leaves_the_file_as_it_is() {
     let home = Home::new();
-    home.write(HookAgent::Claude, &instructions_template());
+    home.write(HookAgent::Claude, TEMPLATE);
     let status = home.status(HookAgent::Claude);
     assert_eq!(status.state, InstructionsState::Conflict);
     let change = status.change.unwrap();
@@ -204,7 +246,7 @@ fn adoption_is_previewed_and_leaves_the_file_as_it_is() {
     assert_eq!((change.diff.as_str(), &change.backup_path), ("", &None));
 
     assert_eq!(home.install(HookAgent::Claude, &change), DONE);
-    assert_eq!(home.read(HookAgent::Claude), instructions_template());
+    assert_eq!(home.read(HookAgent::Claude), TEMPLATE);
     assert_eq!(
         home.status(HookAgent::Claude).state,
         InstructionsState::Added
@@ -215,7 +257,7 @@ fn adoption_is_previewed_and_leaves_the_file_as_it_is() {
 fn a_preview_to_add_cannot_adopt_text_that_appeared_since() {
     let home = Home::new();
     let add = home.change(HookAgent::Claude);
-    home.write(HookAgent::Claude, &instructions_template());
+    home.write(HookAgent::Claude, TEMPLATE);
 
     assert!(home.install(HookAgent::Claude, &add).error.is_some());
     assert!(!home.path(".kanban").exists());
