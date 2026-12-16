@@ -548,6 +548,8 @@ Kanban writes the new text to a staged file next to the agent's file, then renam
 
 The app also asks before it removes the text, and names the file. `uninstall_confirmed` takes the same token, so nothing is removed if the file or `CODEX_HOME` changed after the question. `kan instructions uninstall` does not ask, so it needs no token.
 
+Before each change, the app asks the login shell for `CLAUDE_CONFIG_DIR` and `CODEX_HOME` again, so the token is checked against the file that they name now. When the shell does not answer within 10 s, the app uses the directories from the reading that it showed. The change can then still go only to the file that the user saw, and refusing would leave everyone whose shell never answers without a way to change anything.
+
 **Every other byte stays.** The code works on bytes, so a byte order mark, CRLF, a missing last line break, and invalid UTF-8 survive. An install followed by an uninstall gives back the original file.
 
 - The block takes the line endings of the file's first line. An update keeps those of the installed block.

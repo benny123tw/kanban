@@ -1,6 +1,7 @@
 import Foundation
 import KanbanBindings
 import KanbanUI
+import Synchronization
 import Testing
 
 @testable import Kanban
@@ -101,11 +102,17 @@ func invalidSetupHomeDisablesToolAndHookOperations(_ home: String) async {
   #expect(await service.uninstallInstructions(.codex, InstalledInstructions(text: "", token: "")).error == message)
 }
 
+/// What the login shell answers, or nil when it does not.
+private final class LoginShellAnswer: Sendable {
+  let overrides = Mutex<LiveSetupService.ConfigOverrides?>(.init())
+}
+
 /// A temporary home with Codex in it, and an app whose tools are two text files.
 @MainActor
 private struct CodexHome {
   let root: URL
   let service: LiveSetupService
+  let loginShell = LoginShellAnswer()
   var home: URL { root.appendingPathComponent("home") }
   var agentsFile: URL { home.appendingPathComponent(".codex/AGENTS.md") }
   var kan: URL { home.appendingPathComponent(".kanban/bin/kan") }
@@ -120,7 +127,9 @@ private struct CodexHome {
       let path = helpers.appendingPathComponent(tool).path
       #expect(files.createFile(atPath: path, contents: data, attributes: [.posixPermissions: 0o755]))
     }
-    service = setupService(home: root.appendingPathComponent("home").path, sourceDir: helpers.path)
+    service = setupService(home: root.appendingPathComponent("home").path, sourceDir: helpers.path) {
+      [loginShell] in loginShell.overrides.withLock { $0 }
+    }
     try files.createDirectory(at: agentsFile.deletingLastPathComponent(), withIntermediateDirectories: true)
     try write(text)
   }
@@ -198,6 +207,57 @@ func toolsThatChangedSinceThePreviewStopAnInstall(_ kind: InstructionsChangeKind
 }
 
 @MainActor
+@Test(arguments: [InstructionsChangeKind.add, .adopt, nil])
+func aCodexHomeThatChangedSinceTheReadingStopsTheChange(_ kind: InstructionsChangeKind?) async throws {
+  let mine = "# Mine\n"
+  let setup = try await CodexHome(agentsFile: mine)
+  defer { setup.remove() }
+  let service = setup.service
+  _ = await service.installTools(replace: false)
+  let added = try #require(await setup.codex().change)
+  if kind == .adopt { try setup.write(added.text) }
+  if kind == nil { #expect(await service.installInstructions(.codex, added).error == nil) }
+  let shown = await setup.codex()
+  #expect(shown.change?.kind == kind)
+  let before = try setup.read()
+
+  let work = setup.home.appendingPathComponent("work")
+  try FileManager.default.createDirectory(at: work, withIntermediateDirectories: false)
+  let workFile = work.appendingPathComponent("AGENTS.md")
+  try mine.write(to: workFile, atomically: true, encoding: .utf8)
+  setup.loginShell.overrides.withLock { $0 = .init(codex: work.path) }
+  let refused =
+    if let change = shown.change {
+      await service.installInstructions(.codex, change)
+    } else {
+      await service.uninstallInstructions(.codex, try #require(shown.installed))
+    }
+  #expect(refused.error != nil && refused.backupPath == nil)
+  #expect(try setup.read() == before)
+  #expect(try String(contentsOf: workFile, encoding: .utf8) == mine)
+
+  let current = await setup.codex()
+  #expect(current.filePath == "~/work/AGENTS.md" && current.state == .notAdded)
+  #expect(await service.installInstructions(.codex, try #require(current.change)).error == nil)
+  #expect(try setup.read() == before)
+}
+
+@MainActor
+@Test func aLoginShellThatDoesNotAnswerLeavesTheFileThatTheAppShowed() async throws {
+  let setup = try await CodexHome(agentsFile: "# Mine\n")
+  defer { setup.remove() }
+  let service = setup.service
+  _ = await service.installTools(replace: false)
+  setup.loginShell.overrides.withLock { $0 = .init(codex: setup.home.appendingPathComponent(".codex").path) }
+  let change = try #require(await setup.codex().change)
+
+  setup.loginShell.overrides.withLock { $0 = nil }
+  #expect(await service.installInstructions(.codex, change).error == nil)
+  #expect(await service.uninstallInstructions(.codex, try #require(await setup.codex().installed)).error == nil)
+  #expect(try setup.read() == "# Mine\n")
+}
+
+@MainActor
 @Test func absoluteSetupHomeUsesTheStandardizedDirectory() async throws {
   let files = FileManager.default
   let root = files.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
@@ -219,11 +279,14 @@ func toolsThatChangedSinceThePreviewStopAnInstall(_ kind: InstructionsChangeKind
 }
 
 @MainActor
-private func setupService(home: String, sourceDir: String = "/nonexistent") -> LiveSetupService {
+private func setupService(
+  home: String, sourceDir: String = "/nonexistent",
+  overridesProbe: (@Sendable () -> LiveSetupService.ConfigOverrides?)? = nil
+) -> LiveSetupService {
   LiveSetupService(
     notifications: SystemNotifications(
       readStatus: { .notDetermined }, requestPermission: {}, delivery: AuthorizedDelivery { _ in }),
-    environment: ["KANBAN_SETUP_HOME": home], sourceDir: sourceDir)
+    environment: ["KANBAN_SETUP_HOME": home], sourceDir: sourceDir, overridesProbe: overridesProbe)
 }
 
 @Test func theProbeReadsAnyNumberOfVariablesAfterTheLastMarker() {

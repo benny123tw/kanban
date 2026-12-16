@@ -28,6 +28,7 @@ final class LiveSetupService: SetupService {
   private let environment: [String: String]
   private let notifications: SystemNotifications
   private let cachedOverrides = Mutex<ConfigOverrides?>(nil)
+  private let overridesProbe: (@Sendable () -> ConfigOverrides?)?
   private let bundle: BundleVersion?
   /// Every tool read and write waits for this, so nothing sees the pair while launch replaces it.
   private let launchUpdate: Task<ToolsLaunch?, Never>
@@ -36,10 +37,12 @@ final class LiveSetupService: SetupService {
     notifications: SystemNotifications,
     environment: [String: String] = ProcessInfo.processInfo.environment,
     sandbox: DevSandbox? = nil,
-    sourceDir: String = Bundle.main.bundleURL.appendingPathComponent("Contents/Helpers").path
+    sourceDir: String = Bundle.main.bundleURL.appendingPathComponent("Contents/Helpers").path,
+    overridesProbe: (@Sendable () -> ConfigOverrides?)? = nil
   ) {
     self.sandbox = sandbox
     self.sourceDir = sourceDir
+    self.overridesProbe = overridesProbe
     if let sandbox {
       isolatedHome = true
       home = sandbox.setupHome.path
@@ -317,9 +320,10 @@ final class LiveSetupService: SetupService {
   ) async -> InstructionsResult {
     guard let home else { return InstructionsResult(backupPath: nil, error: Self.invalidHomeMessage) }
     return await runBlocking { [self] in
+      let overrides = currentConfigOverrides(home: home)
       do {
         try sandbox?.checkSetupDestinations()
-        let result = try change(home, configOverrides(home: home))
+        let result = try change(home, overrides)
         return InstructionsResult(
           backupPath: result.backupPath.map { Self.displayPath($0, home: home) },
           error: result.error.map { Self.shorteningHome(in: $0, home: home) })
@@ -468,8 +472,7 @@ final class LiveSetupService: SetupService {
   }
 
   private func configOverrides(home: String) -> ConfigOverrides {
-    guard !isolatedHome else { return ConfigOverrides() }
-    return cachedOverrides.withLock { cached in
+    cachedOverrides.withLock { cached in
       if let cached { return cached }
       guard let overrides = probeConfigOverrides(home: home) else { return ConfigOverrides() }
       cached = overrides
@@ -477,8 +480,19 @@ final class LiveSetupService: SetupService {
     }
   }
 
-  private func probeConfigOverrides(home: String) -> ConfigOverrides? {
-    probeVariables(["CLAUDE_CONFIG_DIR", "CODEX_HOME"], home: home).map {
+  /// What the login shell says now, or the profile that the app showed when the shell does not answer.
+  private func currentConfigOverrides(home: String) -> ConfigOverrides {
+    guard let overrides = probeConfigOverrides(home: home, timeout: .seconds(10)) else {
+      return cachedOverrides.withLock { $0 } ?? ConfigOverrides()
+    }
+    cachedOverrides.withLock { $0 = overrides }
+    return overrides
+  }
+
+  private func probeConfigOverrides(home: String, timeout: DispatchTimeInterval = .seconds(3)) -> ConfigOverrides? {
+    if let overridesProbe { return overridesProbe() }
+    if isolatedHome { return ConfigOverrides() }
+    return probeVariables(["CLAUDE_CONFIG_DIR", "CODEX_HOME"], home: home, timeout: timeout).map {
       ConfigOverrides(claude: Self.absolutePath($0[0]), codex: Self.absolutePath($0[1]))
     }
   }
