@@ -40,16 +40,17 @@ Kanban 每天自动检查一次更新，经你确认后才会安装。[安装指
 ## 快速开始
 
 1. 按设置向导给出的那一行，把 `~/.kanban/bin` 加入 PATH。如果使用 Codex，还需要在 `/hooks` 中信任新的 hook。
-2. 让 Agent 使用看板。设置向导的“Agent workflow”步骤会先显示要为 Claude Code 或 Codex 添加的内容，确认后才会写入。0.6.0 还没有这一步，在下个版本发布之前，请自行把[这段内容](crates/kanban-core/src/instructions/template.md)粘贴到 `~/.claude/CLAUDE.md` 和 `~/.codex/AGENTS.md`。
-3. 新建一个任务并启动 Agent。它在工作过程中会运行这些命令，其中的 `KAN-1` 请换成 `kan new` 输出的编号：
+2. 让 Agent 使用看板。设置向导的“Agent workflow”步骤会先显示要为 Claude Code 或 Codex 添加的内容，确认后才会写入。0.6.0 还没有这一步。在下个版本发布之前，请自行处理：使用 Claude Code 时，把[这个文件](crates/kanban-core/src/instructions/template.md)保存为 `~/.claude/rules/kanban.md`；使用 Codex 时，把文件内容添加到 `~/.codex/AGENTS.md`。
+3. 新建一个任务，再把编号告诉 Agent，例如“处理 KAN-1”。其余命令由 Agent 在工作过程中自行运行。请把 `KAN-1` 换成 `kan new` 输出的编号：
 
    ```sh
-   kan new "Fix login page redirect"        # 你或 Agent 创建 KAN-1
-   kan claim KAN-1                          # 当前会话认领任务
-   kan note "The redirect is in the auth middleware"
-   kan block "Need the staging API key"     # 你会收到通知
-   kan done
+   kan new "Fix login page redirect"                    # 你创建 KAN-1
+   kan claim KAN-1                                      # Agent 的会话认领任务
+   kan block --task KAN-1 "Need the staging API key"    # 你会收到通知
+   kan done --task KAN-1                                # Agent 完成任务
    ```
+
+   只有在你或项目说明要求时，Agent 才会在看板上跟踪工作。
 
 在 `main` 以外的分支上认领任务后，后续在该分支上启动的会话会自动归入这个任务，无需再次认领。在终端里运行 `kan`，也可以查看看板。
 

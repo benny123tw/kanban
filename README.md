@@ -40,16 +40,17 @@ Kanban checks for updates once a day and installs them when you agree. The [inst
 ## Quick start
 
 1. Put `~/.kanban/bin` on your PATH with the line the setup guide shows. In Codex, trust the new hooks with `/hooks`.
-2. Tell your agents to use the board. The setup guide's **Agent workflow** step shows the text it adds for Claude Code or Codex, and adds it once you confirm. Version 0.6.0 does not have this step yet, so until the next version, paste [the text](crates/kanban-core/src/instructions/template.md) into `~/.claude/CLAUDE.md` and `~/.codex/AGENTS.md` yourself.
-3. Open a task and start an agent. These are the commands it runs as it works. Use the ID that `kan new` prints in place of `KAN-1`:
+2. Tell your agents to use the board. The setup guide's **Agent workflow** step shows the text it adds for Claude Code or Codex, and adds it once you confirm. Version 0.6.0 does not have this step yet. Until the next version, save [this file](crates/kanban-core/src/instructions/template.md) as `~/.claude/rules/kanban.md` for Claude Code, and add its text to `~/.codex/AGENTS.md` for Codex.
+3. Create a task and give its ID to an agent, for example with "Work on KAN-1". The agent runs the other commands itself as it works. Use the ID that `kan new` prints in place of `KAN-1`:
 
    ```sh
-   kan new "Fix login page redirect"        # you or the agent opens KAN-1
-   kan claim KAN-1                          # this session works on it
-   kan note "The redirect is in the auth middleware"
-   kan block "Need the staging API key"     # you get a notification
-   kan done
+   kan new "Fix login page redirect"                    # you create KAN-1
+   kan claim KAN-1                                      # the agent's session works on it
+   kan block --task KAN-1 "Need the staging API key"    # you get a notification
+   kan done --task KAN-1                                # the agent finished the task
    ```
+
+   Agents track work on the board only when you or the project's instructions ask for it.
 
 After a claim on any branch except `main`, later sessions on that branch join the task without a claim. Run `kan` to see the board in your terminal.
 
