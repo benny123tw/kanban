@@ -10,7 +10,7 @@ Each step can ship on its own, in this order.
 
 1. **Record what the later steps read.** Nothing recorded too late can be recovered, so this comes first.
    - Keep the repository, worktree and branch of a session as they were at the time. Today Kanban asks Git about the session's folder each time it builds the board. An old session loses its repository when its worktree is deleted, and shows a branch that was checked out later.
-   - Add `kan note` to the [agent instructions](DESIGN.md#61-agent-instructions-kan-instructions), for decisions and their reasons. They do not mention it today, so a handoff would have little to copy. Adding it before the instructions are first released saves an update.
+   - Done: the [agent instructions](DESIGN.md#61-agent-instructions-kan-instructions) tell agents to run `kan note` for decisions and their reasons, so a handoff has them to copy.
 2. **Copy Handoff.** Give a fresh Claude Code or Codex session enough context to continue. Copy the goal, progress, decisions and reasons, branch and worktree, blockers, and next step. This builds on the [resume-context view](DESIGN.md#90-what-the-desktop-app-must-show-required). Include issue and pull request links as M5 and M6 make them available.
 3. **Catch Up.** Use the local event log and task timeline to show what changed since you last looked. Lead with tasks that need a response, then show what finished and what is still running. Each entry opens the task that explains it, or the session's page when no task has the session.
    - Kanban remembers what you have seen for each task. Opening a task marks it as seen, and **Mark All as Seen** clears the rest. A glance at the menu bar popover changes nothing.
