@@ -145,7 +145,11 @@ func archiveName(_ sequence: Int) -> String {
     #expect(found("events", in: entries) == [.general: ["Event log"]])
     #expect(found("done tasks", in: entries) == [.general: ["Archive done tasks"]])
     #expect(found("automatically", in: entries) == [.general: ["Archive done tasks"]])
-    #expect(found("códex", in: entries) == [.agentsAndTools: ["Codex"]])
+    #expect(found("códex", in: entries) == [.agentsAndTools: ["Codex", "Agent workflow for Codex"]])
+    let workflow = ["Agent workflow for Claude Code", "Agent workflow for Codex"]
+    for query in ["workflow", "instructions", "not added"] {
+      #expect(found(query, in: entries) == [.agentsAndTools: workflow])
+    }
     #expect(SettingsSearch.results("palette", in: entries).map(\.pane) == [.shortcuts])
     #expect(SettingsSearch.results("version", in: entries).map(\.pane) == [.agentsAndTools, .general])
     #expect(SettingsSearch.results("  ", in: entries).isEmpty)
@@ -183,7 +187,7 @@ func archiveName(_ sequence: Int) -> String {
     #expect(found("replace", in: waiting) == [.agentsAndTools: ["Replace Tools"]])
 
     let failed = await searchEntries(health: .failed("no report"), keymap: keymap)
-    #expect(found("codex", in: failed).isEmpty)
+    #expect(found("codex", in: failed) == [.agentsAndTools: ["Agent workflow for Codex"]])
     #expect(found("kanban-hook", in: failed).isEmpty)
     #expect(found("set up", in: failed) == [.agentsAndTools: ["Set up agents"]])
 

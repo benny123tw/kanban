@@ -294,6 +294,93 @@ struct SettingsModelTests {
     #expect(AgentsToolsSettingsView.logLine(health.logFiles) == "events.jsonl 2 KB · events.1.jsonl none")
   }
 
+  @Test func eachStateOfTheInstructionsHasItsOwnWords() {
+    let shadowed = InstructionsWarning(notLoaded: true, message: "AGENTS.override.md is not empty")
+    let duplicate = InstructionsWarning(notLoaded: false, message: "CLAUDE.md also has `kan claim`")
+    let cases: [(AgentInstructions, String, problem: Bool)] = [
+      (FakeSetupService.instructions(.codex, .notFound), "Not set up on this Mac", false),
+      (FakeSetupService.instructions(.codex, .notAdded), "Not added", false),
+      (FakeSetupService.instructions(.codex, .notAdded, warnings: [shadowed]), "Not added", false),
+      (FakeSetupService.instructions(.codex, .added), "Added", false),
+      (FakeSetupService.instructions(.codex, .added, warnings: [duplicate]), "Added", false),
+      (FakeSetupService.instructions(.codex, .added, warnings: [shadowed]), "Not loaded", true),
+      (FakeSetupService.instructions(.codex, .updateAvailable), "Update available", false),
+      (FakeSetupService.instructions(.codex, .updateAvailable, warnings: [shadowed]), "Not loaded", true),
+      (FakeSetupService.instructions(.codex, .edited), "Edited by you", false),
+      (FakeSetupService.instructions(.codex, .conflict), "Needs review", true),
+      (FakeSetupService.instructions(.codex, .conflict, change: .adopt), "Added by you", false),
+      (FakeSetupService.instructions(.codex, .invalid), "Can’t read", true),
+    ]
+    for (agent, label, problem) in cases {
+      #expect(agent.status.label == label)
+      #expect(agent.status.isProblem == problem, "\(label)")
+    }
+  }
+
+  @Test func instructionsAreReadWithEachCheckAndNeverChangeItsResult() async {
+    let service = FakeSetupService()
+    service.health = .report(report())
+    let settings = SettingsModel(service: service, dataDirectory: "/fixture/data")
+    await settings.refresh()
+    let line = settings.status.sidebarLine
+    #expect(settings.workflow.status?.agents.map(\.status) == [.notAdded, .notAdded])
+
+    service.workflow[0] = FakeSetupService.instructions(.claude, .invalid, message: "not UTF-8")
+    service.workflow[1] = FakeSetupService.instructions(.codex, .updateAvailable)
+    await settings.refresh()
+    #expect(settings.workflow.status?.agents.map(\.status) == [.unreadable, .updateAvailable])
+    #expect(settings.status.sidebarLine == line && !settings.status.isAlert)
+    #expect(service.instructionInstalls.isEmpty && service.instructionRemovals.isEmpty)
+  }
+
+  @Test(arguments: [InstructionsChangeKind.add, .update, .adopt])
+  func aRowAppliesItsChangeAndCanBeRemovedAgain(_ kind: InstructionsChangeKind) async throws {
+    let service = FakeSetupService()
+    service.tools = service.tools.map { ToolStatus(name: $0.name, state: .installed) }
+    let state: InstructionsState = kind == .add ? .notAdded : kind == .update ? .updateAvailable : .conflict
+    service.workflow[1] = FakeSetupService.instructions(.codex, state, change: .adopt, token: "shown")
+    let workflow = SettingsModel(service: service, dataDirectory: "/fixture/data").workflow
+    await workflow.read()
+    let shown = try #require(workflow.changeable.last)
+    #expect(shown.change?.kind == kind)
+
+    await workflow.apply([shown])
+    #expect(service.instructionInstalls.map(\.agent) == [.codex] && service.instructionInstalls.map(\.token) == ["shown"])
+    #expect(workflow.outcomes == [.codex: .installed(kind, backup: nil)])
+    #expect(workflow.status?.agents.map(\.status) == [.notAdded, .added])
+
+    await workflow.remove(.codex)
+    #expect(service.instructionRemovals == [.codex])
+    #expect(workflow.outcomes == [.codex: .removed(backup: nil, kept: nil)])
+    #expect(workflow.status?.agents.map(\.status) == [.notAdded, .notAdded])
+  }
+
+  @Test func aFailedRemovalKeepsTheTextAndSaysWhy() async {
+    let service = FakeSetupService()
+    service.workflow[0] = FakeSetupService.instructions(.claude, .added)
+    service.nextInstructionErrors[.claude] = "permission denied"
+    let workflow = SettingsModel(service: service, dataDirectory: "/fixture/data").workflow
+    await workflow.remove(.claude)
+    #expect(workflow.outcomes == [.claude: .failed("permission denied", backup: nil)])
+    #expect(workflow.status?.agents.first?.status == .added)
+    workflow.forgetOutcome(of: .claude)
+    #expect(workflow.outcomes.isEmpty)
+  }
+
+  @Test func theSheetSaysWhatHappenedAndWhatRemovingDoes() {
+    #expect(InstructionsSheet.result(.installed(.add, backup: nil)) == "Added.")
+    #expect(InstructionsSheet.result(.installed(.update, backup: "~/b")) == "Updated. The backup is ~/b.")
+    #expect(InstructionsSheet.result(.installed(.adopt, backup: nil)) == "Adopted.")
+    #expect(InstructionsSheet.result(.removed(backup: "~/b", kept: nil)) == "Removed. The backup is ~/b.")
+    #expect(InstructionsSheet.result(.removed(backup: nil, kept: "You changed it")) == "You changed it")
+    #expect(InstructionsSheet.result(.failed("no", backup: nil)) == nil)
+
+    let claude = InstructionsSheet.removal(of: FakeSetupService.instructions(.claude, .added))
+    #expect(claude.contains("deletes ~/.claude/rules/kanban.md") && claude.contains("no backup"))
+    let codex = InstructionsSheet.removal(of: FakeSetupService.instructions(.codex, .added))
+    #expect(codex.contains("its block from ~/.codex/AGENTS.md") && codex.contains("saves a backup"))
+  }
+
   @Test func rereadingNotificationsFollowsSystemSettingsWithoutACheck() async {
     let service = FakeSetupService()
     service.health = .report(report())

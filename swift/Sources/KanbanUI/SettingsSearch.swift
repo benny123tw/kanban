@@ -5,7 +5,7 @@ import KanbanBindings
 enum SettingsRowID: Hashable {
   case updates, appearance, notifications, autoArchive, dataFolder, eventLog
   case shortcut(KeyAction), resetShortcuts
-  case healthCheck, replaceTools, agent(HookAgent), setUpAgents, tool(String), path, logs, toolsVersion
+  case healthCheck, replaceTools, agent(HookAgent), setUpAgents, instructions(HookAgent), tool(String), path, logs, toolsVersion
 }
 
 struct SettingsSearchEntry: Equatable, Identifiable {
@@ -63,6 +63,11 @@ enum SettingsSearch {
     }
     agentsAndTools.append(
       SettingsSearchEntry(id: .setUpAgents, pane: .agentsAndTools, label: "Set up agents", terms: ["Hooks"]))
+    agentsAndTools += (settings.workflow.status?.agents ?? []).map { agent in
+      SettingsSearchEntry(
+        id: .instructions(agent.agent), pane: .agentsAndTools,
+        label: "Agent workflow for \(agent.agent.displayName)", terms: ["Instructions", agent.status.label])
+    }
     if let report {
       agentsAndTools += report.tools.map { tool in
         SettingsSearchEntry(id: .tool(tool.name), pane: .agentsAndTools, label: tool.name)

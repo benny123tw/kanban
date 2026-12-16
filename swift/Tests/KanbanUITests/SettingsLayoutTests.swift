@@ -1,4 +1,5 @@
 import AppKit
+import KanbanBindings
 import SwiftUI
 import Testing
 
@@ -50,6 +51,32 @@ import Testing
     defer { hosted.window.close() }
 
     #expect(hosted.sidebarWidth == Theme.Metric.settingsSidebarWidth)
+  }
+
+  /// The row and the sheet at the smallest window, with a path that cannot fit and a text that has to scroll.
+  @Test(arguments: [NSAppearance.Name.aqua, .darkAqua])
+  func theAgentWorkflowFitsTheSmallestWindow(_ appearance: NSAppearance.Name) async throws {
+    let service = FakeSetupService()
+    let shadowed = InstructionsWarning(notLoaded: true, message: "~/.codex/AGENTS.override.md is not empty")
+    var agent = FakeSetupService.instructions(.codex, .updateAvailable, warnings: [shadowed])
+    agent.filePath = "~/Library/Application Support/a folder with a long name/and another one/.codex/AGENTS.md"
+    agent.change?.text = (1...60).map { "- Rule \($0) that is long enough to wrap in the sheet, with `kan claim <ID>`." }
+      .joined(separator: "\n")
+    service.workflow = [agent]
+    let workflow = AgentWorkflowModel(service: service)
+    await workflow.read()
+
+    let pane = Theme.Metric.settingsMinimum.width - Theme.Metric.settingsSidebarWidth
+    let row = NSHostingView(rootView: InstructionsRow(agent: agent, workflow: workflow).frame(width: pane - 40))
+    row.appearance = NSAppearance(named: appearance)
+    #expect(row.fittingSize.width == pane - 40)
+    #expect(row.fittingSize.height < 50)
+
+    let sheet = NSHostingView(rootView: InstructionsSheet(agent: agent, workflow: workflow))
+    sheet.appearance = NSAppearance(named: appearance)
+    #expect(sheet.fittingSize == InstructionsSheet.size)
+    #expect(sheet.fittingSize.width <= Theme.Metric.settingsMinimum.width)
+    #expect(sheet.fittingSize.height <= Theme.Metric.settingsMinimum.height)
   }
 
   /// Windows saved before #128 restore a narrower sidebar through the split view's autosave.
