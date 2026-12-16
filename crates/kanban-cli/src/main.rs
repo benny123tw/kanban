@@ -1,4 +1,5 @@
 mod cli;
+mod instructions;
 mod picker;
 
 use clap::{error::ErrorKind, CommandFactory, Parser};
@@ -109,6 +110,9 @@ fn run(cli: Cli) -> Result<ExitCode, BoardError> {
     });
     match command {
         Command::Hooks { command } => return cmd_hooks(command, cli.json),
+        Command::Instructions { command } => {
+            return instructions::run(&hook_home("instructions")?, command, cli.json)
+        }
         Command::Doctor { app } => return cmd_doctor(app, cli.json),
         _ => {}
     }
@@ -180,7 +184,9 @@ fn run(cli: Cli) -> Result<ExitCode, BoardError> {
             )
         }
         Command::Whoami => cmd_whoami(&ctx),
-        Command::Hooks { .. } | Command::Doctor { .. } => unreachable!(),
+        Command::Hooks { .. } | Command::Instructions { .. } | Command::Doctor { .. } => {
+            unreachable!()
+        }
     }
     .map(|()| ExitCode::SUCCESS)
 }

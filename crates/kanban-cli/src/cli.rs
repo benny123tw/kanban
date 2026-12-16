@@ -173,6 +173,11 @@ pub(crate) enum Command {
         #[command(subcommand)]
         command: HooksCommand,
     },
+    /// Inspect or configure the text that tells agents how to use the board
+    Instructions {
+        #[command(subcommand)]
+        command: InstructionsCommand,
+    },
 }
 
 #[derive(Subcommand)]
@@ -202,6 +207,40 @@ pub(crate) enum HooksCommand {
         /// Besides the default directories, kan looks where CLAUDE_CONFIG_DIR and CODEX_HOME point,
         /// both in its own environment and in your login shell. If it cannot read a config or ask the
         /// login shell, it changes nothing and exits 1.
+        #[arg(long, group = "target")]
+        all: bool,
+    },
+}
+
+#[derive(Subcommand)]
+pub(crate) enum InstructionsCommand {
+    /// Show whether each agent has Kanban's instructions
+    Status,
+    /// Add or update Kanban's instructions for the selected agents
+    ///
+    /// Claude Code gets its own rule file, rules/kanban.md. Codex gets one marked block at the end of
+    /// AGENTS.md. Both apply to all your projects. Text that you changed, and text that Kanban has no
+    /// record of adding, stays as it is, and kan exits 1.
+    Install {
+        /// Agent to configure, repeatable
+        #[arg(long = "agent", value_name = "AGENT", required = true)]
+        agents: Vec<HookAgent>,
+        /// Show what would change
+        #[arg(long)]
+        dry_run: bool,
+        /// Take over a copy of the current text that Kanban has no record of adding
+        #[arg(long)]
+        adopt: bool,
+    },
+    /// Remove Kanban's instructions
+    ///
+    /// Text that you changed stays. kan prints its path and no longer tracks it.
+    #[command(group = ArgGroup::new("target").required(true))]
+    Uninstall {
+        /// Agent to configure, repeatable
+        #[arg(long = "agent", value_name = "AGENT", group = "target")]
+        agents: Vec<HookAgent>,
+        /// Remove the instructions from every file where Kanban has a record of adding them
         #[arg(long, group = "target")]
         all: bool,
     },
