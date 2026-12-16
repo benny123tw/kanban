@@ -588,6 +588,9 @@ fn an_unowned_copy_changes_hands_only_through_adoption() {
     let inputs = [
         (Agent::Claude, TEMPLATE.to_owned()),
         (Agent::Claude, TEMPLATE.replace('\n', "\r\n")),
+        (Agent::Claude, TEMPLATE.trim_end().to_owned()),
+        (Agent::Claude, format!("{TEMPLATE}\n")),
+        (Agent::Claude, TEMPLATE.trim_end().replace('\n', "\r\n")),
         (Agent::Codex, format!("mine\n\n{}\n", codex_block())),
         (
             Agent::Codex,
@@ -658,13 +661,35 @@ fn text_that_the_user_brought_up_to_date_can_be_adopted() {
 }
 
 #[test]
+fn an_adopted_copy_without_its_final_line_break_is_updated_whole() {
+    let setup = Setup::with_agents();
+    let rule = setup.file(Agent::Claude);
+    fs::create_dir_all(rule.parent().unwrap()).unwrap();
+    fs::write(&rule, TEMPLATE.trim_end()).unwrap();
+    assert_eq!(setup.try_install(Agent::Claude, true).error, None);
+    assert_nothing_changed(&setup.install(Agent::Claude));
+
+    setup.make_older(Agent::Claude);
+    assert_eq!(
+        setup.state(Agent::Claude),
+        InstructionsState::UpdateAvailable
+    );
+    assert!(setup.install(Agent::Claude).changed);
+    assert_eq!(setup.bytes(Agent::Claude), TEMPLATE.as_bytes());
+}
+
+#[test]
 fn a_different_unowned_copy_is_a_conflict_even_with_adopt() {
-    for agent in Agent::ALL {
+    let copies = [
+        (Agent::Claude, "my own rule\n".to_owned()),
+        (Agent::Claude, String::new()),
+        (Agent::Claude, format!("{TEMPLATE}\n\n")),
+        (Agent::Claude, format!("{TEMPLATE} ")),
+        (Agent::Codex, format!("{BEGIN}\nmy own rule\n{END}\n")),
+        (Agent::Codex, format!("{BEGIN}\n{TEMPLATE}\n{END}\n")),
+    ];
+    for (agent, theirs) in copies {
         let setup = Setup::with_agents();
-        let theirs = match agent {
-            Agent::Claude => "my own rule\n".to_owned(),
-            Agent::Codex => format!("{BEGIN}\nmy own rule\n{END}\n"),
-        };
         fs::create_dir_all(setup.file(agent).parent().unwrap()).unwrap();
         fs::write(setup.file(agent), &theirs).unwrap();
         for adopt in [false, true] {

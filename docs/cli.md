@@ -66,7 +66,7 @@ kan instructions uninstall (--agent <AGENT>... | --all)
 | `invalid` | The file or Kanban's record cannot be read | Fails |
 
 - `--dry-run` prints the diff, the backup path, and any warnings. It changes nothing.
-- `--adopt` takes over text that equals Kanban's current text but has no matching record, such as a copy you pasted. The file stays as it is.
+- `--adopt` takes over text that equals Kanban's current text but has no matching record, such as a `rules/kanban.md` that you saved yourself. One final line break more or less in that file does not matter. The file stays as it is.
 - `uninstall --agent` uses the config directory that `CLAUDE_CONFIG_DIR` or `CODEX_HOME` names. `uninstall --all` covers every file that Kanban has a record of.
 - `uninstall` keeps text that you changed and prints its path. Kanban then no longer tracks it.
 

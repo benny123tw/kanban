@@ -89,7 +89,7 @@ The app and `kan` show a warning in these cases. They add the text anyway and ne
 - **You already tell the agent to use `kan claim`,** for example because you pasted the convention from an earlier README. Delete your copy, or the agent gets both.
 - **Codex has an `AGENTS.override.md` with text in it.** Codex then does not read `AGENTS.md`, so it does not see Kanban's block.
 
-If the file already has exactly the text that Kanban would add, Kanban leaves it alone, because it has no record of adding it. Choose **Adopt Instructions** in the app, or add `--adopt`, to let Kanban update and remove it from then on. The [command reference](cli.md#tell-agents-how-to-use-the-board) lists every state.
+If the file already has the text that Kanban would add, such as a `rules/kanban.md` that you saved yourself, Kanban leaves it alone, because it has no record of adding it. One line break more or less at the end of `rules/kanban.md` does not matter. Choose **Adopt Instructions** in the app, or add `--adopt`, to let Kanban update and remove it from then on. The [command reference](cli.md#tell-agents-how-to-use-the-board) lists every state.
 
 ### Let agents write to the board without asking (optional)
 
