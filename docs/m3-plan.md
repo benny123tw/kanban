@@ -12,7 +12,7 @@ M3 makes the app usable day to day without dropping to `kan`. Benny can see what
 | Manual intent and next-step edits as ops in `tasks.jsonl` | DESIGN §10 |
 | Mark Done and Reopen from task detail | Added in review: the app can create tasks but only `kan` can close them |
 | Drag an unassigned session onto a task, plus a keyboard Assign action | DESIGN §10, §9.0 |
-| One health report behind `kan doctor` and a Settings page | DESIGN §10, [§7.6](DESIGN.md#76-cli-kan) |
+| One health report behind `kan doctor` and a Settings page | DESIGN §10, [§7.6](DESIGN.md#76-cli-contract--kanban-cli-binary-kan) |
 | Sidebar views for Working, Waiting for next, and Done | [M2 app UI §12](m2-app-ui.md#12-deferred-to-m3) |
 | Rotation of `events.jsonl` at 10 MB, keeping two generations, once PR 9's numbers allow ([D4](#decisions-for-benny)) | DESIGN §10, risks table |
 

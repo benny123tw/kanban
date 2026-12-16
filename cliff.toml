@@ -14,7 +14,7 @@ body = """
 {% endfor %}
 ### 📥 Install
 
-For Apple silicon Macs on macOS 26. Check the download against `Kanban-{{ number }}.dmg.sha256`, then follow the [install steps](https://github.com/benny123tw/kanban#install).
+For Apple silicon Macs on macOS 26. Check the download against `Kanban-{{ number }}.dmg.sha256`, then follow the [install steps](https://github.com/benny123tw/kanban/blob/main/docs/install.md#install-from-the-dmg).
 {% if previous.version %}
 **Full changelog:** [{{ previous.version }}...{{ version }}](https://github.com/benny123tw/kanban/compare/{{ previous.version }}...{{ version }})
 {%- endif %}
