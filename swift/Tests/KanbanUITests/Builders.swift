@@ -18,11 +18,10 @@ func session(
   task: String? = nil
 ) -> SessionView {
   SessionView(
-    key: "\(agent):\(id)", agent: agent, sessionId: id, cwd: cwd ?? "/tmp/\(id)", repo: nil, repoId: nil,
+    key: "\(agent):\(id)", agent: agent, sessionId: id, cwd: cwd ?? "/tmp/\(id)", repo: nil,
     worktree: nil, branch: branch, state: state, ended: ended, halfDone: halfDone, title: "Session \(id)",
     intent: nil, nextStep: next, blockedReason: blocked, startedMs: 0, lastEventMs: last,
-    resumeCommand: resume, taskId: task, assignment: task == nil ? .unassigned : .claimed,
-    notifiable: task != nil
+    resumeCommand: resume, taskId: task, assignment: task == nil ? .unassigned : .claimed
   )
 }
 

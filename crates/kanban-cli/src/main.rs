@@ -940,7 +940,7 @@ fn task_op_verb(command: TaskCommand<'_>) -> &'static str {
     }
 }
 
-/// Intent and next step are yours to edit (M3 D2), so an agent shell is refused and the op names no session.
+/// Intent and next step are yours to edit, so an agent shell is refused and the op names no session.
 fn cmd_edit(
     ctx: &Ctx,
     field: &str,

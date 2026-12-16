@@ -26,7 +26,7 @@ func report(
     badEventLines: 0, badTaskLines: 0,
     agents: agents,
     tools: tools,
-    path: PathHealth(source: "your login shell (fish)", binOnPath: true, kan: "/fixture/.kanban/bin/kan"),
+    path: PathHealth(source: "your login shell (fish)", kan: "/fixture/.kanban/bin/kan"),
     findings: findings)
 }
 
@@ -284,11 +284,11 @@ struct SettingsModelTests {
       AgentsToolsSettingsView.pathLine(health.path, installed: installed) == "kan is on PATH in your login shell (fish)")
     #expect(
       AgentsToolsSettingsView.pathLine(
-        PathHealth(source: "your login shell (fish)", binOnPath: true, kan: "/opt/old/.kanban/bin/kan"),
+        PathHealth(source: "your login shell (fish)", kan: "/opt/old/.kanban/bin/kan"),
         installed: installed) == "/opt/old/.kanban/bin/kan runs as kan in your login shell (fish)")
     #expect(
       AgentsToolsSettingsView.pathLine(
-        PathHealth(source: "your login shell (zsh)", binOnPath: false, kan: nil), installed: installed)
+        PathHealth(source: "your login shell (zsh)", kan: nil), installed: installed)
         == "kan isn’t on PATH in your login shell (zsh)")
     #expect(AgentsToolsSettingsView.pathLine(nil, installed: installed) == "Couldn’t read your login shell’s PATH")
     #expect(AgentsToolsSettingsView.logLine(health.logFiles) == "events.jsonl 2 KB · events.1.jsonl none")

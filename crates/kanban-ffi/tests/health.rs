@@ -52,7 +52,6 @@ fn the_report_compares_tools_with_the_app_and_labels_the_path() {
     assert_eq!(report.tools[0].matches_app, Some(false));
     assert_eq!(report.tools[1].matches_app, Some(true));
     let path = report.path.as_ref().unwrap();
-    assert!(path.bin_on_path);
     assert_eq!(path.source, "your login shell (fish)");
     assert_eq!(report.findings[0].level, HealthLevel::Warning);
     assert_round_trip(report);
