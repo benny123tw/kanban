@@ -2,6 +2,7 @@ use kanban_core::hooks::{Agent, HookHome};
 use kanban_core::instructions::{self, ChangeKind, InstallRequest, InstructionsReport};
 use kanban_core::{now_ms, BoardError};
 use serde_json::{json, Value};
+use std::path::Path;
 use std::process::ExitCode;
 
 use crate::cli::InstructionsCommand;
@@ -85,15 +86,16 @@ pub(crate) fn to_json(report: &InstructionsReport) -> Value {
 }
 
 pub(crate) fn print(report: &InstructionsReport, preview: bool) {
+    let shown = |path: &Path| terminal_line(&path.display().to_string());
     println!(
         "{} {}  {}",
         report.agent.as_str(),
         report.state.as_str(),
-        report.file_path.display()
+        shown(&report.file_path)
     );
     if let Some(resolved) = &report.resolved_path {
         if *resolved != report.file_path {
-            println!("  leads to {}", resolved.display());
+            println!("  leads to {}", shown(resolved));
         }
     }
     if let Some(change) = report.change.as_ref().filter(|_| report.error.is_none()) {
@@ -119,14 +121,14 @@ pub(crate) fn print(report: &InstructionsReport, preview: bool) {
         } else {
             "backup"
         };
-        println!("  {label} {}", backup.display());
+        println!("  {label} {}", shown(backup));
     }
     for warning in &report.warnings {
-        println!("  warning {}", warning.message);
+        println!("  warning {}", terminal_line(&warning.message));
     }
     match (&report.error, &report.reason) {
-        (Some(error), _) => println!("  error {error}"),
-        (None, Some(reason)) => println!("  note {reason}"),
+        (Some(error), _) => println!("  error {}", terminal_line(error)),
+        (None, Some(reason)) => println!("  note {}", terminal_line(reason)),
         (None, None) => {}
     }
     if report.adoptable {

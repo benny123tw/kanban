@@ -60,7 +60,9 @@ fn main() -> ExitCode {
             if json {
                 println!("{}", json!({"ok": false, "error": e.to_string()}));
             } else {
-                eprintln!("kan: {e}");
+                let message = e.to_string();
+                let lines: Vec<_> = message.lines().map(terminal_line).collect();
+                eprintln!("kan: {}", lines.join("\n"));
             }
             ExitCode::from(1)
         }

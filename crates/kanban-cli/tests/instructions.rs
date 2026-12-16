@@ -196,6 +196,53 @@ fn a_user_file_cannot_drive_the_terminal_through_the_preview() {
 }
 
 #[test]
+fn file_names_and_messages_cannot_drive_the_terminal() {
+    const CLEAR: &str = "\u{1b}[2J";
+    let mut setup = Setup::new();
+    let home = setup.home.join(CLEAR);
+    fs::create_dir(&home).unwrap();
+    setup.home = home;
+    fs::create_dir_all(setup.home.join(".claude/rules")).unwrap();
+    fs::create_dir(setup.home.join(".codex")).unwrap();
+    fs::write(setup.home.join(".claude/rules/other.md"), "kan claim").unwrap();
+    let target = setup.home.join("target.md");
+    fs::write(&target, "mine\n").unwrap();
+    symlink(&target, setup.codex()).unwrap();
+
+    let assert_escaped = |args: &str, labels: &[&str]| {
+        let output = setup.kan(args);
+        for text in [output.stdout, output.stderr] {
+            let text = String::from_utf8(text).unwrap();
+            assert!(!text.contains('\u{1b}'), "{args}: {text:?}");
+        }
+        let text = String::from_utf8(setup.kan(args).stdout).unwrap();
+        for label in labels {
+            let line = text.lines().find(|line| line.starts_with(label));
+            let line = line.unwrap_or_else(|| panic!("{args}: no {label} in {text}"));
+            assert!(line.contains("\\u{1b}[2J"), "{line}");
+        }
+    };
+    assert_escaped("status", &["claude", "  leads to", "  warning"]);
+    assert_escaped(
+        "install --agent codex --dry-run",
+        &["codex", "  would back up to"],
+    );
+    setup.text("install --agent claude --agent codex", 0);
+    fs::write(setup.claude(), "my version\n").unwrap();
+    assert_escaped("status", &["  note"]);
+    assert_escaped("install --agent claude", &["  error"]);
+    let status = setup.json("status");
+    assert_eq!(
+        status["agents"][1]["resolved_path"],
+        target.to_str().unwrap()
+    );
+
+    let record = setup.home.join(".kanban/instructions.json");
+    fs::write(record, "{").unwrap();
+    assert_escaped("uninstall --all", &[]);
+}
+
+#[test]
 fn a_damaged_record_fails_every_command() {
     let setup = Setup::new();
     setup.text("install --agent claude", 0);
