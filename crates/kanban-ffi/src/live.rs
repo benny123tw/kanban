@@ -13,11 +13,11 @@ use std::{
     time::{Duration, Instant},
 };
 
-use kanban_core::{BoardLogs, RecapPolicy};
+use kanban_core::SeenStore;
 
-use crate::{BoardError, BoardIssue, BoardObserver, SessionDetail, TaskDetail};
+use crate::{reading::Reading, BoardError, BoardIssue, BoardObserver};
 
-type Refresh = SyncSender<Result<u64, BoardError>>;
+type Waiter = SyncSender<Result<u64, BoardError>>;
 
 #[derive(Default)]
 pub(super) struct LiveBoard {
@@ -45,7 +45,8 @@ struct Requests {
     files_changed: bool,
     rescan: bool,
     watch_lost: bool,
-    refreshes: Vec<Refresh>,
+    refreshes: Vec<Waiter>,
+    reprojections: Vec<Waiter>,
 }
 
 impl Requests {
@@ -55,6 +56,7 @@ impl Requests {
             || self.rescan
             || self.watch_lost
             || !self.refreshes.is_empty()
+            || !self.reprojections.is_empty()
     }
 }
 
@@ -102,38 +104,14 @@ impl Drop for WorkerExit {
         let mut requests = self.0.requests.lock().unwrap();
         requests.exited = true;
         requests.refreshes.clear();
+        requests.reprojections.clear();
         self.0.wake.notify_all();
     }
 }
 
 pub(super) struct Publication {
     pub(super) revision: u64,
-    pub(super) snapshot: kanban_core::BoardSnapshot,
-    logs: Arc<BoardLogs>,
-}
-
-impl Publication {
-    pub(super) fn task_detail(
-        &self,
-        task_id: &str,
-        recaps: &RecapPolicy,
-    ) -> Result<TaskDetail, BoardError> {
-        Ok(self
-            .logs
-            .task_detail(&self.snapshot, task_id, recaps)?
-            .into())
-    }
-
-    pub(super) fn session_detail(
-        &self,
-        session_key: &str,
-        recaps: &RecapPolicy,
-    ) -> Result<SessionDetail, BoardError> {
-        Ok(self
-            .logs
-            .session_detail(&self.snapshot, session_key, recaps)?
-            .into())
-    }
+    pub(super) reading: Reading,
 }
 
 fn inactive() -> BoardError {
@@ -147,6 +125,7 @@ impl LiveBoard {
         &self,
         directory: &Path,
         explicit_directory: bool,
+        seen: Arc<SeenStore>,
         observer: Arc<dyn BoardObserver>,
     ) -> Result<(), BoardError> {
         let mut subscription = self.subscription.lock().unwrap();
@@ -179,7 +158,14 @@ impl LiveBoard {
                     let _exit = WorkerExit(shared.clone());
                     let observer = observer;
                     let outcome = panic::catch_unwind(AssertUnwindSafe(|| {
-                        worker::run(path, explicit_directory, &shared, &revision, &*observer);
+                        worker::run(
+                            path,
+                            explicit_directory,
+                            &seen,
+                            &shared,
+                            &revision,
+                            &*observer,
+                        );
                     }));
                     if outcome.is_err() && !shared.stopped() {
                         worker::report(
@@ -226,6 +212,18 @@ impl LiveBoard {
     }
 
     pub(super) fn refresh(&self) -> Result<u64, BoardError> {
+        self.request(|requests| &mut requests.refreshes)
+    }
+
+    /// Projects the board again without rereading the logs or the Git metadata that a refresh rechecks.
+    pub(super) fn reproject(&self) -> Result<u64, BoardError> {
+        self.request(|requests| &mut requests.reprojections)
+    }
+
+    fn request(
+        &self,
+        waiters: impl FnOnce(&mut Requests) -> &mut Vec<Waiter>,
+    ) -> Result<u64, BoardError> {
         let (send, receive) = mpsc::sync_channel(1);
         {
             let subscription = self.subscription.lock().unwrap();
@@ -234,7 +232,7 @@ impl LiveBoard {
             if requests.stopped || requests.exited || active.worker_id == thread::current().id() {
                 return Err(inactive());
             }
-            requests.refreshes.push(send);
+            waiters(&mut requests).push(send);
             active.shared.wake.notify_one();
         }
         receive

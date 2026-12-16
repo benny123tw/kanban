@@ -1,6 +1,7 @@
 use kanban_core::detail as core;
 use kanban_core::recap;
 
+use crate::catch_up::{seen_marks, SeenMark};
 use crate::snapshot::{SessionView, TaskView};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
@@ -274,10 +275,13 @@ pub struct TaskDetail {
     pub resume: ResumeContext,
     pub timeline: Vec<TimelineEntry>,
     pub handoff: String,
+    /// What marks this much of the task as seen. Empty when nothing in it is new.
+    #[uniffi(default)]
+    pub unseen: Vec<SeenMark>,
 }
 
-impl From<core::TaskDetail> for TaskDetail {
-    fn from(detail: core::TaskDetail) -> Self {
+impl TaskDetail {
+    pub(crate) fn new(detail: core::TaskDetail, unseen: Vec<kanban_core::SeenMark>) -> Self {
         let core::TaskDetail {
             now_ms,
             task,
@@ -291,6 +295,7 @@ impl From<core::TaskDetail> for TaskDetail {
             resume: resume.into(),
             timeline: timeline.into_iter().map(TimelineEntry::from).collect(),
             handoff,
+            unseen: seen_marks(unseen),
         }
     }
 }
@@ -303,10 +308,13 @@ pub struct SessionDetail {
     pub next_step: Option<NextStep>,
     pub recap: Option<Recap>,
     pub timeline: Vec<TimelineEntry>,
+    /// What marks this much of the session as seen. Empty when nothing in it is new.
+    #[uniffi(default)]
+    pub unseen: Vec<SeenMark>,
 }
 
-impl From<core::SessionDetail> for SessionDetail {
-    fn from(detail: core::SessionDetail) -> Self {
+impl SessionDetail {
+    pub(crate) fn new(detail: core::SessionDetail, unseen: Vec<kanban_core::SeenMark>) -> Self {
         let core::SessionDetail {
             now_ms,
             session,
@@ -322,6 +330,7 @@ impl From<core::SessionDetail> for SessionDetail {
             next_step: next_step.map(NextStep::from),
             recap: recap.map(Recap::from),
             timeline: timeline.into_iter().map(TimelineEntry::from).collect(),
+            unseen: seen_marks(unseen),
         }
     }
 }

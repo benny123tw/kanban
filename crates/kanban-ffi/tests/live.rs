@@ -247,6 +247,55 @@ fn a_dismissal_and_its_undo_are_published() {
 }
 
 #[test]
+fn a_mark_is_published_in_a_later_revision_and_stays_in_every_one_after_it() {
+    let directory = tempfile::tempdir().unwrap();
+    let dir = directory.path();
+    append(dir, TASKS_FILE, TASK);
+    append(
+        dir,
+        TASKS_FILE,
+        r#"{"ts_ms":1,"op":"claim","task":"KAN-1","session":"codex:work"}"#,
+    );
+    let board = board(dir);
+    let receive = start(&board, false);
+    updated(&receive, |s| !s.tasks.is_empty());
+
+    let later = kanban_core::now_ms() + 1_000;
+    let event = |name: &str, ts_ms: u64| {
+        format!(
+            r#"{{"agent":"codex","session_id":"work","event":"{name}","ts_ms":{ts_ms},"detail":{{"tool_name":"Bash"}}}}"#
+        )
+    };
+    append(dir, EVENTS_FILE, &event("UserPromptSubmit", later));
+    let (working, shown) = updated(&receive, |s| !s.catch_up.is_empty());
+    let detail = board.task_detail_at("KAN-1".into(), working).unwrap();
+    assert_eq!(detail.unseen, shown.catch_up[0].marks);
+
+    let marked = board.mark_seen(detail.unseen).unwrap().unwrap();
+    assert!(marked > working);
+    let (revision, snapshot) = updated(&receive, |_| true);
+    assert_eq!(revision, marked);
+    assert!(snapshot.catch_up.is_empty());
+    let detail = board.task_detail_at("KAN-1".into(), marked).unwrap();
+    assert!(detail.unseen.is_empty());
+    assert_eq!(
+        board.mark_seen(shown.catch_up[0].marks.clone()),
+        Ok(Some(marked)),
+        "a mark that changes nothing publishes nothing"
+    );
+    assert!(receive.try_recv().is_err());
+
+    append(dir, EVENTS_FILE, &event("PostToolUse", later + 1));
+    let (_, snapshot) = updated(&receive, |s| {
+        s.tasks[0].sessions[0].last_event_ms == later + 1
+    });
+    assert!(snapshot.catch_up.is_empty());
+    append(dir, EVENTS_FILE, &event("Stop", later + 2));
+    updated(&receive, |s| s.catch_up.len() == 1);
+    board.stop();
+}
+
+#[test]
 fn a_failed_refresh_reports_before_return_and_keeps_the_last_good_snapshot() {
     let directory = tempfile::tempdir().unwrap();
     let dir = directory.path();

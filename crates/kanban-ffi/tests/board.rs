@@ -156,7 +156,12 @@ fn snapshot_preserves_the_core_board_projection() {
 
     let snapshot = board.snapshot().unwrap();
     let core = Kanban::open(dir).snapshot(snapshot.now_ms).unwrap();
-    assert_eq!(snapshot, core.into());
+    assert!(!snapshot.catch_up.is_empty());
+    let projection = BoardSnapshot {
+        catch_up: Vec::new(),
+        ..snapshot.clone()
+    };
+    assert_eq!(projection, core.into());
 
     let mut bytes = Vec::new();
     <BoardSnapshot as Lower<UniFfiTag>>::write(snapshot.clone(), &mut bytes);
@@ -487,4 +492,59 @@ fn a_pass_waiting_for_the_ledger_lock_follows_the_threshold_set_meanwhile() {
     assert!(ops
         .iter()
         .all(|op| op.op != kanban_core::TaskOpKind::Archive));
+}
+
+#[test]
+fn without_live_updates_a_mark_is_in_the_next_read() {
+    let tmp = tempfile::tempdir().unwrap();
+    let board = Board::new(
+        Some(tmp.path().to_str().unwrap().into()),
+        Default::default(),
+    )
+    .unwrap();
+    assert!(board.snapshot().unwrap().catch_up.is_empty());
+
+    let kanban = Kanban::open(tmp.path());
+    let later = kanban_core::now_ms() + 1_000;
+    let id = kanban
+        .create_task("From an agent", "agent", None, later)
+        .unwrap();
+    fs::write(
+        tmp.path().join(paths::EVENTS_FILE),
+        format!(
+            r#"{{"ts_ms":{later},"agent":"codex","session_id":"loose","event":"UserPromptSubmit"}}"#
+        ),
+    )
+    .unwrap();
+
+    let entries = board.snapshot().unwrap().catch_up;
+    assert_eq!(entries.len(), 2);
+    let task = board.task_detail(id.clone()).unwrap();
+    assert_eq!(task.unseen, entries[1].marks);
+    let session = board.session_detail("codex:loose".into()).unwrap();
+    assert_eq!(session.unseen, entries[0].marks);
+
+    assert_eq!(board.mark_seen(task.unseen), Ok(None));
+    assert_eq!(board.snapshot().unwrap().catch_up, entries[..1]);
+    assert!(board.task_detail(id).unwrap().unseen.is_empty());
+    assert_eq!(board.mark_seen(session.unseen), Ok(None));
+    assert!(board.snapshot().unwrap().catch_up.is_empty());
+}
+
+#[test]
+fn a_seen_file_from_a_newer_version_makes_catch_up_unavailable_and_nothing_else() {
+    let tmp = tempfile::tempdir().unwrap();
+    let board = Board::new(
+        Some(tmp.path().to_str().unwrap().into()),
+        Default::default(),
+    )
+    .unwrap();
+    let id = board.create_task("Title".into()).unwrap();
+    assert!(!board.snapshot().unwrap().catch_up_unavailable);
+
+    fs::write(tmp.path().join(paths::SEEN_FILE), r#"{"version":2}"#).unwrap();
+    let snapshot = board.snapshot().unwrap();
+    assert!(snapshot.catch_up_unavailable);
+    assert_eq!(snapshot.tasks[0].id, id);
+    assert!(board.task_detail(id).unwrap().unseen.is_empty());
 }

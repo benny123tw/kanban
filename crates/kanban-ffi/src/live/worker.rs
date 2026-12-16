@@ -13,12 +13,13 @@ use kanban_core::{
     reader::{log_fingerprint, LogFingerprint},
     rotate::{rotate_events, ROTATE_BYTES},
     session::{claude_transcript_shows_interrupt, SessionState},
-    BoardLogs, BoardSnapshot, CommandGitResolver, Kanban,
+    BoardLogs, BoardSnapshot, CommandGitResolver, Kanban, SeenStore,
 };
 
 use super::{watch::DirectoryWatch, Publication, Shared};
 use crate::{
-    BoardError, BoardIssue, BoardNotification, BoardObserver, NotificationKind, ObserverError,
+    reading::Reading, BoardError, BoardIssue, BoardNotification, BoardObserver, NotificationKind,
+    ObserverError,
 };
 
 const DEBOUNCE: Duration = Duration::from_millis(150);
@@ -35,6 +36,7 @@ struct Replay {
 
 struct Worker<'a> {
     kanban: Kanban,
+    seen: &'a SeenStore,
     observer: &'a dyn BoardObserver,
     shared: &'a Arc<Shared>,
     revision: &'a AtomicU64,
@@ -51,12 +53,14 @@ struct Worker<'a> {
 pub(super) fn run(
     path: PathBuf,
     explicit_directory: bool,
+    seen: &SeenStore,
     shared: &Arc<Shared>,
     revision: &AtomicU64,
     observer: &dyn BoardObserver,
 ) {
     Worker {
         kanban: Kanban::open(path.clone()),
+        seen,
         observer,
         shared,
         revision,
@@ -84,6 +88,7 @@ impl Worker<'_> {
         let mut project_at = now + REPROJECT;
         let mut read_at = Some(now);
         let mut force = false;
+        let mut reprojection_requested = false;
         let mut waiters = Vec::new();
 
         loop {
@@ -105,6 +110,8 @@ impl Worker<'_> {
                 waiters.append(&mut requests.refreshes);
                 read_at = Some(now);
             }
+            reprojection_requested |= !requests.reprojections.is_empty();
+            waiters.append(&mut requests.reprojections);
 
             let poll = now >= poll_at;
             if poll {
@@ -115,7 +122,10 @@ impl Worker<'_> {
             if git_expired {
                 self.reset_git(now);
             }
-            let reproject = now >= project_at || git_expired || (poll && self.waiting_for_claude());
+            let reproject = reprojection_requested
+                || now >= project_at
+                || git_expired
+                || (poll && self.waiting_for_claude());
             let read = read_at.is_some_and(|at| now >= at);
             if !(read || poll || reproject) {
                 continue;
@@ -147,6 +157,7 @@ impl Worker<'_> {
                 let _ = waiter.send(result.clone());
             }
             force = false;
+            reprojection_requested = false;
         }
     }
 
@@ -160,6 +171,7 @@ impl Worker<'_> {
         let current = self.shared.latest.lock().unwrap().clone();
         current.is_some_and(|current| {
             current
+                .reading
                 .snapshot
                 .tasks
                 .iter()
@@ -226,14 +238,18 @@ impl Worker<'_> {
             &claude_transcript_shows_interrupt,
         );
 
+        let reading = Reading::new(snapshot, logs.clone(), self.seen);
+
         let unchanged = previous.as_ref().is_some_and(|current| {
-            same_board(&current.snapshot, &snapshot)
+            let current = &current.reading;
+            same_board(&current.snapshot, &reading.snapshot)
                 && (Arc::ptr_eq(&current.logs, &logs) || current.logs.same_detail_inputs(&logs))
+                && current.same_catch_up(&reading)
         });
         let revision = if unchanged && !recovering {
             previous.as_ref().unwrap().revision
         } else {
-            self.publish(previous.as_deref(), snapshot, logs.clone())
+            self.publish(previous.as_deref(), reading)
         };
         self.dropped_history = false;
         self.replay = Some(Replay { fingerprint, logs });
@@ -241,31 +257,21 @@ impl Worker<'_> {
         Ok(Some(revision))
     }
 
-    fn publish(
-        &self,
-        previous: Option<&Publication>,
-        snapshot: BoardSnapshot,
-        logs: Arc<BoardLogs>,
-    ) -> u64 {
+    fn publish(&self, previous: Option<&Publication>, reading: Reading) -> u64 {
         let revision = self.revision.fetch_add(1, Ordering::Relaxed) + 1;
+        let snapshot = &reading.snapshot;
+        let previous = previous.map(|current| &current.reading.snapshot);
         let mut notifications = previous
-            .map(|current| new_notifications(Some(&current.snapshot), &snapshot))
+            .map(|previous| new_notifications(Some(previous), snapshot))
             .unwrap_or_default();
-        if let (true, Some(current)) = (self.dropped_history, previous) {
-            notifications.retain(|n| has_new_evidence(n, current.snapshot.now_ms, &snapshot));
+        if let (true, Some(previous)) = (self.dropped_history, previous) {
+            notifications.retain(|n| has_new_evidence(n, previous.now_ms, snapshot));
         }
-        let value = Arc::new(Publication {
-            revision,
-            snapshot,
-            logs,
-        });
+        let value = Arc::new(Publication { revision, reading });
         *self.shared.latest.lock().unwrap() = Some(value.clone());
 
         if !self.shared.stopped() {
-            callback(
-                self.observer
-                    .on_change(revision, value.snapshot.clone().into()),
-            );
+            callback(self.observer.on_change(revision, value.reading.board()));
         }
         for notification in notifications {
             if self.shared.stopped() {

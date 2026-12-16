@@ -1,9 +1,11 @@
+mod catch_up;
 mod detail;
 mod error;
 mod health;
 mod instructions;
 mod live;
 mod observer;
+mod reading;
 mod setup;
 mod snapshot;
 
@@ -17,8 +19,11 @@ use std::{
     },
 };
 
-use kanban_core::{now_ms, task::BY_AUTO, Kanban, RecapPolicy, TaskCommand, DAY_MS};
+use kanban_core::{now_ms, task::BY_AUTO, Kanban, RecapPolicy, SeenStore, TaskCommand, DAY_MS};
 
+pub use catch_up::{
+    CatchUpChange, CatchUpChangeKind, CatchUpEntry, CatchUpGroup, SeenMark, SeenSubject,
+};
 pub use detail::{
     Intent, IntentSource, LatestNote, NextStep, NextStepSource, Recap, RecapSource, ResumeContext,
     SessionDetail, TaskDetail, TimelineEntry, TimelineEntryKind,
@@ -45,12 +50,15 @@ pub use snapshot::{
     TaskRollup, TaskStatus, TaskView,
 };
 
+use reading::Reading;
+
 uniffi::setup_scaffolding!();
 
 /// Uses the same local logs as `kan`.
 #[derive(uniffi::Object)]
 pub struct Board {
     kanban: Kanban,
+    seen: Arc<SeenStore>,
     explicit_directory: bool,
     live: live::LiveBoard,
     auto_archive_days: AtomicU32,
@@ -81,6 +89,7 @@ impl Board {
             environment.get(name).map(OsString::from)
         }));
         Ok(Arc::new(Self {
+            seen: Arc::new(SeenStore::new(kanban.dir())),
             kanban,
             explicit_directory,
             live: live::LiveBoard::default(),
@@ -96,32 +105,39 @@ impl Board {
     /// Read on demand or return the current live publication. Call off the UI thread.
     pub fn snapshot(&self) -> Result<BoardSnapshot, BoardError> {
         if let Some(current) = self.live.publication()? {
-            return Ok(current.snapshot.clone().into());
+            return Ok(current.reading.board());
         }
-        Ok(self.kanban.snapshot(now_ms())?.into())
+        Ok(self.read()?.board())
     }
 
     /// One task's view, resume context, and timeline from one read. Unknown IDs are `NotFound`.
     /// Call off the UI thread.
     pub fn task_detail(&self, task_id: String) -> Result<TaskDetail, BoardError> {
         if let Some(current) = self.live.publication()? {
-            return current.task_detail(&task_id, self.kanban.recaps());
+            return current.reading.task_detail(&task_id, self.kanban.recaps());
         }
-        Ok(self.kanban.task_detail(&task_id, now_ms())?.into())
+        self.read()?.task_detail(&task_id, self.kanban.recaps())
     }
 
     /// One session's view, next step, recap, and own timeline from one read, with or without a task.
     /// Unknown keys are `NotFound`. Call off the UI thread.
     pub fn session_detail(&self, session_key: String) -> Result<SessionDetail, BoardError> {
         if let Some(current) = self.live.publication()? {
-            return current.session_detail(&session_key, self.kanban.recaps());
+            return current
+                .reading
+                .session_detail(&session_key, self.kanban.recaps());
         }
-        Ok(self.kanban.session_detail(&session_key, now_ms())?.into())
+        self.read()?
+            .session_detail(&session_key, self.kanban.recaps())
     }
 
     pub fn start(&self, observer: Arc<dyn BoardObserver>) -> Result<(), BoardError> {
-        self.live
-            .start(self.kanban.dir(), self.explicit_directory, observer)
+        self.live.start(
+            self.kanban.dir(),
+            self.explicit_directory,
+            self.seen.clone(),
+            observer,
+        )
     }
 
     /// Wait for in-flight callbacks and watcher teardown. Call off the UI thread.
@@ -137,6 +153,7 @@ impl Board {
     pub fn task_detail_at(&self, task_id: String, revision: u64) -> Result<TaskDetail, BoardError> {
         self.live
             .publication_at(revision)?
+            .reading
             .task_detail(&task_id, self.kanban.recaps())
     }
 
@@ -147,7 +164,21 @@ impl Board {
     ) -> Result<SessionDetail, BoardError> {
         self.live
             .publication_at(revision)?
+            .reading
             .session_detail(&session_key, self.kanban.recaps())
+    }
+
+    /// Marks what the user has seen, through the newest change that was on screen: the `marks` of a Catch Up entry
+    /// or the `unseen` of a detail. Returns the revision without it while the board is live, and None when the
+    /// caller has to read the board again. Call off the UI thread.
+    pub fn mark_seen(&self, marks: Vec<SeenMark>) -> Result<Option<u64>, BoardError> {
+        let marks: Vec<_> = marks.into_iter().map(Into::into).collect();
+        let logs = match self.live.publication() {
+            Ok(Some(current)) => current.reading.logs.clone(),
+            _ => Arc::new(self.kanban.read_board_logs()?),
+        };
+        self.seen.mark(&marks, &logs, now_ms())?;
+        Ok(self.live.reproject().ok())
     }
 
     /// Create an unassigned task for the user and return its ID. Call off the UI thread.
@@ -262,6 +293,10 @@ pub fn lock_stale_after_ms() -> u64 {
 }
 
 impl Board {
+    fn read(&self) -> Result<Reading, BoardError> {
+        Reading::on_demand(&self.kanban, &self.seen)
+    }
+
     fn user_op(&self, command: TaskCommand<'_>, task_id: &str) -> Result<String, BoardError> {
         Ok(self
             .kanban
