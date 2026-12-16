@@ -40,14 +40,7 @@ Kanban checks for updates once a day and installs them when you agree. The [inst
 ## Quick start
 
 1. Put `~/.kanban/bin` on your PATH with the line the setup guide shows. In Codex, trust the new hooks with `/hooks`.
-2. Tell your agents to use the board. Add these lines to `~/.claude/CLAUDE.md` and `~/.codex/AGENTS.md`, or use the [full convention](docs/DESIGN.md#6-intent--next-step-fields-what-pitwall-does-not-have), which also makes them leave a next step.
-
-   ```markdown
-   - Track work with `kan`. Before you start, run `kan whoami`. If it shows no task, run `kan claim <id>` or `kan claim --new "<title>"`.
-   - Run `kan note "<finding>"` as you learn things, and `kan block "<reason>"` when you need a human.
-   - Run `kan done` when the task is finished.
-   ```
-
+2. Tell your agents to use the board. The setup guide's **Agent workflow** step shows the text it adds for Claude Code or Codex, and adds it once you confirm. Version 0.6.0 does not have this step yet, so until the next version, paste [the text](crates/kanban-core/src/instructions/template.md) into `~/.claude/CLAUDE.md` and `~/.codex/AGENTS.md` yourself.
 3. Open a task and start an agent. These are the commands it runs as it works. Use the ID that `kan new` prints in place of `KAN-1`:
 
    ```sh

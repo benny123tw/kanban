@@ -48,22 +48,22 @@ A new quarantined copy can need this again, even of a version you approved befor
 
 ## Set up your agents
 
-1. On the first launch, the welcome intro plays first, then the setup guide opens in the board window. It installs `kan` and `kanban-hook` into `~/.kanban/bin`, merges Kanban's hooks into the agents you pick, and asks for notification permission. Each of those happens only when you click its button. Reopen the guide any time with **Kanban › Set Up Agents…**.
+1. On the first launch, the welcome intro plays first, then the setup guide opens in the board window. It installs `kan` and `kanban-hook` into `~/.kanban/bin`, merges Kanban's hooks into the agents you pick, offers to add the [agent instructions](#agent-instructions), and asks for notification permission. Each of those happens only when you click its button. Reopen the guide any time with **Kanban › Set Up Agents…**.
 2. For Codex, trust the new hooks with `/hooks`. Codex skips a hook until you trust it.
 3. Put `~/.kanban/bin` on your PATH with the line the guide shows, so agents can run `kan`.
-4. Add the [agent instructions](#agent-instructions), which tell agents when to claim a task, ask for help, and finish. Name only the agents you use. This needs a version after 0.6.0; until then, paste [the text](../crates/kanban-core/src/instructions/template.md) into `~/.claude/CLAUDE.md` and `~/.codex/AGENTS.md` yourself.
+4. If you skipped the guide's **Agent workflow** step, add the [agent instructions](#agent-instructions) later in **Settings › Agents & Tools** or with the command below. They tell agents when to claim a task, ask for help, and finish. Name only the agents you use. This needs a version after 0.6.0; until then, paste [the text](../crates/kanban-core/src/instructions/template.md) into `~/.claude/CLAUDE.md` and `~/.codex/AGENTS.md` yourself.
 
    ```sh
    ~/.kanban/bin/kan instructions install --agent claude --agent codex
    ```
 
-**Settings › General** shows the data directory. **Settings › Agents & Tools** checks hooks, tools, and logs.
+**Settings › General** shows the data directory. **Settings › Agents & Tools** checks hooks, tools, and logs, and shows whether each agent has the instructions.
 
 Opening the app, or choosing **Open Board** (⌘O) from its menu bar icon, shows the board window and puts Kanban in the Dock and Cmd-Tab. Closing the window removes those entries and leaves the menu bar item, which shows what needs you. The board, open task detail, and menu bar follow changes to the logs automatically. **Refresh** (⌘R) rereads them at once.
 
 ## Agent instructions
 
-The hooks record what your agents do. The instructions tell the agents how to use the board themselves. [This is the text](../crates/kanban-core/src/instructions/template.md). Both agents get the same one, and it applies to all your projects. `kan instructions` needs a version after 0.6.0; until then, paste the text into `~/.claude/CLAUDE.md` and `~/.codex/AGENTS.md` yourself.
+The hooks record what your agents do. The instructions tell the agents how to use the board themselves. [This is the text](../crates/kanban-core/src/instructions/template.md). Both agents get the same one, and it applies to all your projects. Adding it from the app or with `kan instructions` needs a version after 0.6.0; until then, paste the text into `~/.claude/CLAUDE.md` and `~/.codex/AGENTS.md` yourself.
 
 | Agent | Where Kanban puts it |
 |---|---|
@@ -71,6 +71,8 @@ The hooks record what your agents do. The instructions tell the agents how to us
 | Codex | A block at the end of `~/.codex/AGENTS.md`, between `<!-- kanban:begin -->` and `<!-- kanban:end -->` |
 
 `CLAUDE_CONFIG_DIR` and `CODEX_HOME` replace `~/.claude` and `~/.codex`.
+
+The setup guide's **Agent workflow** step adds the text. **Settings › Agents & Tools** shows its state for each agent, and adds, updates, or removes it. Both show the exact change first, and both need the app's own `kan` in `~/.kanban/bin` before they add or update anything. You can do the same in a terminal:
 
 ```sh
 ~/.kanban/bin/kan instructions install --agent claude --agent codex --dry-run   # show the diff
@@ -82,16 +84,16 @@ Start a new agent session afterwards, so that the agent reads the text.
 
 Kanban backs up an existing file before it changes it, as `<file>.kanban-backup-YYYYMMDD-HHMMSS` in the same folder. It makes no backup when an uninstall deletes a file that holds only Kanban's own text. It records each text it adds in `~/.kanban/instructions.json`, and later updates or removes only text that still matches the record. If you change the text, Kanban leaves your version alone.
 
-`kan` prints a warning in these cases. It installs the text anyway and never changes the other file:
+The app and `kan` show a warning in these cases. They add the text anyway and never change the other file:
 
 - **You already tell the agent to use `kan claim`,** for example because you pasted the convention from an earlier README. Delete your copy, or the agent gets both.
 - **Codex has an `AGENTS.override.md` with text in it.** Codex then does not read `AGENTS.md`, so it does not see Kanban's block.
 
-If you pasted Kanban's current text exactly, `kan` refuses to touch it, because it has no record of adding it. Add `--adopt` to let Kanban take it over. The [command reference](cli.md#tell-agents-how-to-use-the-board) lists every state.
+If the file already has exactly the text that Kanban would add, Kanban leaves it alone, because it has no record of adding it. Choose **Adopt Instructions** in the app, or add `--adopt`, to let Kanban update and remove it from then on. The [command reference](cli.md#tell-agents-how-to-use-the-board) lists every state.
 
 ### Let agents write to the board without asking (optional)
 
-Agents may ask for your approval before they run `kan`. Kanban never changes an agent's permission settings, so add these rules yourself if you want them. They allow only the commands that the instructions use to write to the board.
+Agents may ask for your approval before they run `kan`. Kanban never changes an agent's permission settings, so add these rules yourself if you want them. The app shows the same rules to copy once the instructions are added, with your own path filled in. They allow only the commands that the instructions use to write to the board.
 
 **Codex.** Its default `workspace-write` sandbox blocks writes to the board, so `claim`, `new`, `block`, `unblock`, and `done` need approval. `whoami` and `show` work without it. Add this to `~/.codex/rules/default.rules`, with your own home directory in `paths`, and restart Codex:
 

@@ -40,14 +40,7 @@ Kanban 每天自动检查一次更新，经你确认后才会安装。[安装指
 ## 快速开始
 
 1. 按设置向导给出的那一行，把 `~/.kanban/bin` 加入 PATH。如果使用 Codex，还需要在 `/hooks` 中信任新的 hook。
-2. 让 Agent 使用看板。把下面几行加到 `~/.claude/CLAUDE.md` 和 `~/.codex/AGENTS.md`；也可以使用[完整约定](docs/DESIGN.md#6-intent--next-step-fields-what-pitwall-does-not-have)，它还会要求 Agent 写明下一步。
-
-   ```markdown
-   - Track work with `kan`. Before you start, run `kan whoami`. If it shows no task, run `kan claim <id>` or `kan claim --new "<title>"`.
-   - Run `kan note "<finding>"` as you learn things, and `kan block "<reason>"` when you need a human.
-   - Run `kan done` when the task is finished.
-   ```
-
+2. 让 Agent 使用看板。设置向导的“Agent workflow”步骤会先显示要为 Claude Code 或 Codex 添加的内容，确认后才会写入。0.6.0 还没有这一步，在下个版本发布之前，请自行把[这段内容](crates/kanban-core/src/instructions/template.md)粘贴到 `~/.claude/CLAUDE.md` 和 `~/.codex/AGENTS.md`。
 3. 新建一个任务并启动 Agent。它在工作过程中会运行这些命令，其中的 `KAN-1` 请换成 `kan new` 输出的编号：
 
    ```sh
