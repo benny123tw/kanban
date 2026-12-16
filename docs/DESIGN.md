@@ -281,13 +281,14 @@ The Codex CLI `/hooks` browser uses the trimmed `statusMessage` as the handler t
 
 ### 4.6 Removing every hook (`kan hooks uninstall --all`)
 
-`kan hooks uninstall --agent <agent>` edits the one config that `kan`'s own environment names. `--all` finds every Claude Code and Codex config that has Kanban's hooks and removes them there. It is for `brew uninstall --zap` ([#151](https://github.com/benny123tw/kanban/issues/151)), which deletes Kanban's tools next. A hook left behind would run a missing program on every event, so `--all` changes nothing and exits 1 unless it can check every place below.
+`kan hooks uninstall --agent <agent>` edits the one config that `kan`'s own environment names. `--all` finds every Claude Code and Codex config that has Kanban's hooks and removes them there. It also removes the agent instructions that Kanban has a record of (§6.1). It is for `brew uninstall --zap` ([#151](https://github.com/benny123tw/kanban/issues/151)), which deletes Kanban's tools next. A hook left behind would run a missing program on every event, so `--all` changes nothing and exits 1 unless it can check every place below.
 
 - **Where it looks.** For each agent: the directory that `CLAUDE_CONFIG_DIR` or `CODEX_HOME` names in `kan`'s environment, the one it names in the login shell, and the default (`~/.claude`, `~/.codex`). A relative value is ignored. One directory under several names, such as a symlink, is handled once. `--all` cannot find a directory that only a past session or a project's environment named.
 - **Why the login shell.** The setup guide installs to the directories that the login shell names. Homebrew clears its environment and keeps neither variable, so the zap script cannot pass them on.
-- **All checks come first.** `--all` reads every config before it changes any. A config that cannot be read or parsed stops the run. So does a missing directory whose path goes through a link to a missing target, because the config may be on a volume that is not mounted. The report names the path to fix. Any other missing directory, a missing config, and a config without Kanban's hooks are skipped. The `not_connected` state does not mean that a config has no Kanban hooks, because it also covers a handler with the wrong timing. `--all` removes that handler too.
+- **All checks come first.** `--all` reads every config, the record of the instructions, and every file in that record before it changes any. A config that cannot be read or parsed stops the run. So does a missing directory whose path goes through a link to a missing target, because the config may be on a volume that is not mounted. The report names the path to fix. Any other missing directory, a missing config, and a config without Kanban's hooks are skipped. The `not_connected` state does not mean that a config has no Kanban hooks, because it also covers a handler with the wrong timing. `--all` removes that handler too.
 - **Removal is the same as with `--agent`.** Each config goes through `hooks::uninstall`, which makes the backup. If a write fails, the other configs are still changed, the report says which ones, and the exit code is 1. A second run removes what is left.
-- **Output.** The same as with `--agent`, but only for configs that changed or failed. An agent can appear more than once, with a different `file_path` each time.
+- **The hooks go first, then the instructions.** Instructions without hooks only name commands that are about to go. A hook without its program fails on every event.
+- **Output.** The same as with `--agent`, but only for configs that changed or failed. An agent can appear more than once, with a different `file_path` each time. The instructions follow, one entry for each recorded file.
 
 **Asking the login shell.** `kanban-core::login_shell` starts the shell in the account record, the one the setup guide asks. It passes `-lic` to zsh, which reads `.zshrc` only when interactive, and `-lc` to any other shell. The inherited `SHELL` is not used, because it can name a shell with other startup files, and the probe would then succeed without the directory that the guide installed to. The app has its own copy of this probe in `LiveSetupService.swift`. Both print the values between NUL bytes after a marker, so a startup file can print other text. Both write to a temporary file, because a background child of a startup file can hold a pipe open. `--all` stops and prints the steps to remove the hooks by hand when the account has no login shell, or when the shell fails, takes longer than 10 seconds, or gives no complete answer. tcsh always fails, because it rejects `-lc`. The steps delete only Kanban's files from `~/.kanban/bin`, with the same command as the [uninstall steps](install.md#by-hand), because the folder can also hold the user's own tools.
 
@@ -508,17 +509,7 @@ A recap never replaces the intent or the next step, and you cannot edit it. Kanb
 
 **1) Task notes (new).** Agents call `kan note "<text>"` to record progress, findings, or a next step on the **task**. That outlives a session (sessions come and go; the task does not). Manual intent and next-step edits are ops in `tasks.jsonl` (see "Your edits" above), not a separate `annotations.json`.
 
-**2) `NEXT:` and the CLI convention.** Add this to `~/.claude/CLAUDE.md` and `~/.codex/AGENTS.md` (💡 draft; you decide whether to put it there):
-
-```markdown
-## kanban
-- Before starting work: `kan whoami`. If there is no task, `kan claim <task id>`,
-  or `kan claim --new "one-line title"`.
-- On an important finding or a change of direction: `kan note "<one sentence>"`.
-- When stuck and you need a human: `kan block "<what you need>"`, then stop and ask.
-- When the task is actually done: `kan done`.
-- Before ending a turn, always finish with: NEXT: <one sentence, what to do next; if everything is done, write NEXT: done>
-```
+**2) `NEXT:` and the CLI convention.** Agents learn both from [one short text](../crates/kanban-core/src/instructions/template.md), which `kan instructions install` adds for Claude Code and Codex (§6.1).
 
 - The core takes the last `NEXT:` / `下一步：` line in `last_message`.
 - ✅ `Stop.last_assistant_message` (Claude and Codex both have it) is designed for this; no need to parse the transcript.
@@ -530,6 +521,62 @@ A recap never replaces the intent or the next step, and you cannot edit it. Kanb
 - 💡 Limit: at most once per session every N minutes, and only when `NEXT:` is missing.
 - ⚠️ I have not looked up the exact `claude -p` or `codex exec` flags or billing. Check before implementing.
 - 💡 Privacy: a summary sends conversation text to a model, so it must be explicit opt-in.
+
+### 6.1 Agent instructions (`kan instructions`)
+
+`kanban-core::instructions` installs the text from §6 for Claude Code and Codex ([#158](https://github.com/benny123tw/kanban/issues/158)). Without it, an agent uses the board only when you ask it to. [cli.md](cli.md#tell-agents-how-to-use-the-board) lists the states.
+
+**The text.** Both agents get the same [template](../crates/kanban-core/src/instructions/template.md), compiled into `kan`. It applies to every project, so it tells the agent to track work only when you or the project asks for it. A test runs every command in the template against the real `kan`. `TEMPLATE_REVISION` goes up with every change to the text. A `kan` that finds its own untouched text from a newer revision reports `added` and leaves it, so an older build never puts an older text back.
+
+**Why a rule and not a skill.** The agent loads a skill when it decides that the skill applies. The agent has to know when to claim a task before it can decide that, so the text must be there from the start of every session. It is short for the same reason.
+
+**Where it goes.** Claude Code loads every `.md` file in `~/.claude/rules/`, so Kanban has a file there, `kanban.md`, and never edits `CLAUDE.md`. Codex has no such folder for text. It reads one `AGENTS.md`, so Kanban adds one block at the end, between two HTML comments. A missing config directory means the agent is not set up, and Kanban does not create it.
+
+**The record decides what is Kanban's, not the text.** `~/.kanban/instructions.json` has one entry for each agent and file: the path, the file it resolved to, the SHA-256 of the exact text, the template revision, the line breaks that Kanban added around a Codex block, and whether Kanban created the file. Kanban changes or deletes only text whose hash is in the record. Matching the content instead would claim a copy that you pasted yourself, and would need every earlier text in `kan` to recognize an older one.
+
+- A record that cannot be read, or that has an unknown version, stops every command. Taking it for an empty record would turn Kanban's own text into text that it must not touch.
+- The record goes when its last entry goes. Released casks delete only the files they list, and this file is not among them. For the same reason the lock is on the `~/.kanban` directory itself, with no lock file.
+- **Adoption.** `--adopt` records text that equals the current template. It changes nothing in the file and makes no backup. The line breaks around an adopted block are yours, so Kanban claims none of them. An uninstall later deletes an adopted `rules/kanban.md`, because the whole file is the text.
+- **Text that you changed** stays, in an update and in an uninstall. An uninstall also drops its entry. Otherwise the record would outlive Kanban, and a zap could never finish the cleanup. If you put the text in yourself after that, it counts as yours.
+
+**A write that stops halfway.** Kanban first saves the record with the new hash, then changes the agent's file. During an update the entry also keeps the old hash, under `replacing`, so either text in the file is known to be Kanban's. The next command finishes the update or removes the text. If the first install stops between the two steps, the entry describes text that is not there, which counts as `not_added`. If the write itself fails, Kanban restores the earlier record.
+
+**The preview binds the write.** `plan_install` returns the diff, the backup path, the warnings, and a token. The token is a hash of the resolved path, the file's bytes, the record entry, and the new text. `install` takes the token, works all of it out again under the lock, and writes nothing if the token differs. `kan` does both in one command. The app can show the preview and install later.
+
+**Every other byte stays.** The code works on bytes, so a byte order mark, CRLF, a missing last line break, and invalid UTF-8 survive. An install followed by an uninstall gives back the original file.
+
+- The block takes the line endings of the file's first line. An update keeps those of the installed block.
+- Kanban adds line breaks so that one blank line comes before the block, and records them. An uninstall removes them only if they are still what it would add there, so line breaks that you added later stay. It leaves one line break if two of your lines would otherwise become one.
+- If Kanban created the file and nothing else is in it, an uninstall deletes the file. The `rules/` folder stays.
+- Before each change to an existing file, Kanban makes the same backup as for hooks. The name ends in the time, not in `.md`, because Claude Code would load it as another rule.
+
+**Markers.** The block must have exactly one begin marker, followed by exactly one end marker. Anything else is a `conflict`. Markers in a fenced code block count too. Telling them apart needs a Markdown parser, and a wrong answer would delete your text.
+
+**Links.** Dotfile managers link config files, so Kanban follows a link and reports both paths.
+
+| What is a link | Result |
+|---|---|
+| `AGENTS.md` | Kanban edits the file it leads to. The link and its place stay. The backup goes next to the link |
+| The config directory, or `rules/` | Allowed |
+| `rules/kanban.md` | `conflict`. Kanban owns that whole file, so a link means that something else manages it |
+| A link to a missing target | `conflict`. The target may be on a volume that is not mounted |
+| A path that now leads to another file than the record says | `conflict`. The text may still be in the old file |
+
+One file under two paths is one entry. If both agents' paths lead to one file, the second agent gets a `conflict`.
+
+**Warnings do not block an install.** `AGENTS.override.md` with text in it makes Codex skip `AGENTS.md`. Any `kan claim` in `CLAUDE.md`, in another rule, or in `AGENTS.md` outside the block means that the agent may get two sets of instructions. Kanban names the file and never edits it.
+
+**Why `kan hooks uninstall --all` also removes the instructions.** The casks of released versions run exactly that command in their zap. A separate command would leave the text behind for everyone whose installed cask does not know it. `kan instructions uninstall --all` does the same for the instructions alone and does not ask the login shell, because the record has the paths. These are the results for both commands:
+
+| The recorded file | Exit code | Entry |
+|---|---|---|
+| Has Kanban's text, unchanged: the text is removed | 0 | Removed |
+| Has text that you changed: it stays, and its path is printed | 0 | Removed |
+| Has no Kanban text, or is gone | 0 | Removed |
+| Cannot be read or written | 1 | Kept |
+| Is behind a link to a missing target, or the path leads elsewhere now | 1 | Kept |
+
+**Permissions stay yours.** Codex's default sandbox blocks writes to the board, so an agent may ask before it runs `kan claim`. Kanban never edits an agent's permission settings. The [install guide](install.md#let-agents-write-to-the-board-without-asking-optional) has optional rules.
 
 ---
 ## 7. Rust core structure
@@ -582,7 +629,7 @@ A recap never replaces the intent or the next step, and you cannot edit it. Kanb
 
 ### 7.6 CLI contract (🧪 `kanban-cli`, binary `kan`)
 
-`kan` is the **write interface** for agents (and a terminal convenience for you). Commands should be **short, predictable, and `--json`-able**. The full list is `kan whoami / claim / note / block / unblock / done / reopen / archive / unarchive / dismiss / undismiss / intent / next / new / list / show / release`, plus `kan hooks` and `kan doctor` for setup.
+`kan` is the **write interface** for agents (and a terminal convenience for you). Commands should be **short, predictable, and `--json`-able**. The full list is `kan whoami / claim / note / block / unblock / done / reopen / archive / unarchive / dismiss / undismiss / intent / next / new / list / show / release`, plus `kan hooks`, `kan instructions`, and `kan doctor` for setup.
 
 | Command | Who | What it does |
 |---|---|---|
@@ -608,7 +655,10 @@ A recap never replaces the intent or the next step, and you cannot edit it. Kanb
 | `kan intent --task <task> <text>` / `--clear` | human | Replace the task's intent, or clear the edit (§6) |
 | `kan next --task <task> <text>` / `--clear` | human | Replace the task's next step until a later `NEXT:` line, or clear the edit (§6) |
 | `kan whoami` | agent | Show the resolved session, how it was resolved, and the current task |
-| `kan hooks uninstall --agent <agent>` / `--all` | human | Remove Kanban's hooks from the agents named, or from every config that has them (§4.6). Exactly one of the two is required |
+| `kan hooks uninstall --agent <agent>` / `--all` | human | Remove Kanban's hooks from the agents named, or from every config that has them, together with the agent instructions (§4.6). Exactly one of the two is required |
+| `kan instructions status` | human | Show whether each agent has Kanban's instructions (§6.1) |
+| `kan instructions install --agent <agent> [--dry-run] [--adopt]` | human | Add or update the instructions. Text that is already current is left alone with exit code 0. Text that you changed, or that Kanban has no record of, is left alone with exit code 1 |
+| `kan instructions uninstall --agent <agent>` / `--all` | human | Remove the instructions from the agents named, or from every recorded file. Exactly one of the two is required |
 | `kan doctor [--app <Kanban.app>]` | human | Check hooks, installed tools, PATH, and logs (§7.7). Exits 1 when a check warns |
 
 - Common flags: `--json`, `--session <agent:id>`, `--task <task>` (note / block / unblock / done can target a task directly; humans use this from a terminal; intent and next require it).
@@ -642,7 +692,8 @@ For task and session commands, `--json` writes a result to stdout. Success inclu
 | `kan dismiss <session>... --json` or `kan dismiss --ended --json` | `{ok, dismissed}`, with the keys of the sessions just hidden. `kan undismiss` takes the same keys. |
 | `kan undismiss <session>... --json` | `{ok, undismissed}`, with the keys of the sessions just returned |
 | `kan intent / next --task <task> --json` | `{ok, task, op, cleared}`. The `op` is `intent` or `next_step`. |
-| `kan hooks uninstall --agent <agent> --json` or `kan hooks uninstall --all --json` | `{ok, agents[{agent, file_path, state, events_to_add, events_to_fix, kept_count, backup_path, json_fragment, changed, error}]}`. `ok` is false when any entry has an `error`, and the exit code is then 1. With `--all`, `agents` holds only the configs that changed or failed, so it is empty when no hook was found. If the login shell cannot be asked, the result is `{ok: false, error}`. |
+| `kan hooks uninstall --agent <agent> --json` or `kan hooks uninstall --all --json` | `{ok, agents[{agent, file_path, state, events_to_add, events_to_fix, kept_count, backup_path, json_fragment, changed, error}]}`. `ok` is false when any entry has an `error`, and the exit code is then 1. With `--all`, `agents` holds only the configs that changed or failed, so it is empty when no hook was found. With `--all`, `instructions` holds one entry for each recorded file, in the shape of the next row. It is left out when there is none. If a file cannot be checked, both arrays hold only such files. If the login shell cannot be asked or the record of the instructions cannot be read, the result is `{ok: false, error}`. |
+| `kan instructions status / install / uninstall --json` | `{ok, agents[{agent, file_path, resolved_path, state, reason, adoptable, warnings[{kind, path, message}], change{kind, text, diff}, backup_path, changed, error}]}`. `ok` is false when any entry has an `error`, and the exit code is then 1. `change` is what an install changed or, with `--dry-run`, would change. Its `kind` is `add`, `update`, or `adopt`. A warning's `kind` is `not_loaded`, `other_instructions`, or `not_checked`. If `uninstall --all` cannot read the record, the result is `{ok: false, error}`. |
 | `kan doctor --json` | `{ok, data_dir, data_dir_exists, log_files[{name, bytes}], archive_count, archive_bytes, bad_event_lines, bad_task_lines, agents[{agent, config_path, hook_state, events_to_add, events_to_fix, error, last_event_ms}], tools[{name, path, present, executable, matches_app}], reference_tools, path{source, bin_on_path, kan}, findings[{level, code, message}]}`. `ok` is false when any finding is a `warning`, and the exit code is then 1. |
 
 `TaskView` fields: `id`, `title`, `status`, `rollup`, `blocked_reason`, `created_ms`, `updated_ms`, `done_ms`, `archived_ms`, `bindings[{repo_id, branch, bound_ms}]`, `activity[{op, session, text, ts_ms}]`, `sessions[SessionView]`, `intent{text, source, session_key, ts_ms}`, `next_step{text, source, session_key, agent, ts_ms}`. The intent `source` is `first_prompt` or `edited`. The next-step `source` is `session_turn`, `latest_note`, or `edited`.

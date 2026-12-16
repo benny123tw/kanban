@@ -22,6 +22,7 @@ kan dismiss <session>...    hide unassigned sessions (--ended hides every ended 
 kan undismiss <session>...  return them to the unassigned list
 kan whoami                  which session, which task
 kan hooks <command>         status, install, or uninstall of the agent hooks
+kan instructions <command>  status, install, or uninstall of the agent instructions
 kan doctor                  check hooks, installed tools, PATH, and logs
 kan --version               print the CLI version (also -V or kan version)
 
@@ -41,6 +42,35 @@ Find archived tasks with `kan list --archived` and restore them to Done with `ka
 Use `kan dismiss <session>`, or `kan dismiss --ended` for every unassigned session that has ended. Dismissing deletes nothing, and a dismissed session stays hidden when it becomes active again.
 
 Find dismissed sessions with `kan list --all` and bring them back with `kan undismiss <session>`. Claiming a dismissed session also brings it back.
+
+## Tell agents how to use the board
+
+`kan instructions` manages a short text that tells Claude Code and Codex when to claim, block, and finish a task. The [install guide](install.md#agent-instructions) covers what it writes and where.
+
+```
+kan instructions status
+kan instructions install --agent <AGENT>... [--dry-run] [--adopt]
+kan instructions uninstall (--agent <AGENT>... | --all)
+```
+
+`<AGENT>` is `claude` or `codex`. Repeat `--agent` to name both.
+
+| State | Meaning | What `install` does |
+|---|---|---|
+| `not_found` | The agent has no config directory | Fails. It never creates the directory |
+| `not_added` | The text is not there | Adds it |
+| `added` | Kanban's text is there | Nothing |
+| `update_available` | Kanban's text is there, but this `kan` has a newer one | Replaces it |
+| `edited` | Kanban added the text and you changed it | Fails and keeps your version |
+| `conflict` | Kanban has no record of adding the text, or cannot tell which file or text is its own | Fails and says why |
+| `invalid` | The file or Kanban's record cannot be read | Fails |
+
+- `--dry-run` prints the diff, the backup path, and any warnings. It changes nothing.
+- `--adopt` takes over text that equals Kanban's current text but has no matching record, such as a copy you pasted. The file stays as it is.
+- `uninstall --agent` uses the config directory that `CLAUDE_CONFIG_DIR` or `CODEX_HOME` names. `uninstall --all` covers every file that Kanban has a record of.
+- `uninstall` keeps text that you changed and prints its path. Kanban then no longer tracks it.
+
+A command that fails for one agent still handles the others, and exits 1.
 
 ## How `kan` finds the current session
 
