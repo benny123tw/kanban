@@ -1087,7 +1087,7 @@ It sits below Done in the sidebar, so ⌘1 to ⌘5 keep their pages, with the nu
 
 Empty groups are hidden. In each group, tasks come before sessions, and the newest change comes first.
 
-**Rows.** A row has the status glyph, the ID, the title in 13 medium, and the age of the newest change. A session without a task shows its agent's avatar in place of the ID. Below the title are up to three lines in 12.5 pt `inkSecondary`, newest first, one for each session and one for each change of the task. Then come “N more changes” when there are more, and “Next: …” for a finished task, by the rule of the other lists (§4.6). A next step that core took from the newest note is left out, because the note is a change of its own. The title and each line stay on one line and are cut off with an ellipsis. The row is as tall as its lines, with 10 pt above and below.
+**Rows.** A row has the status glyph, the ID, the title in 13 medium, and the age of the newest change. A session without a task shows its agent's avatar in place of the ID. Below the title are the newest three lines in 12.5 pt `inkSecondary`, newest first, one for each session and one for each change of the task. Then comes “N more changes” when there are more. A fourth change is shown itself, because “1 more change” would take the same room. A finished task ends with “Next: …”, by the rule of the other lists (§4.6). A next step that core took from the newest note is left out, because the note is a change of its own. The title and each line stay on one line and are cut off with an ellipsis. The row is as tall as its lines, with 10 pt above and below.
 
 | What happened | Line |
 | --- | --- |
