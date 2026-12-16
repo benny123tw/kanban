@@ -307,6 +307,8 @@ fn a_turn_that_goes_on_after_a_compaction_was_not_stopped() {
         ["Other claude:a: TurnStopped claude"],
         "the compaction made the session idle, but the end cut off its turn"
     );
+    let ended = &board.at(4).snapshot.unassigned[0];
+    assert!(ended.half_done, "its state agrees: {:?}", ended.state);
 }
 
 #[test]
@@ -376,6 +378,12 @@ fn another_question_while_one_is_open_is_news_and_a_reminder_is_not() {
     assert!(
         visited_rows(9).is_empty(),
         "the same words, and no call to tell them apart"
+    );
+    board.event_with(9, key, "Notification", reminder);
+    call(9, "PermissionRequest", "Write", None, None);
+    assert!(
+        visited_rows(9).is_empty(),
+        "the same words after a reminder with words of its own"
     );
 
     let form = json!({ "detail": { "notification_type": "elicitation_dialog", "message": "Pick a region" } });

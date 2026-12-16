@@ -67,6 +67,8 @@ pub struct Session {
     pub next_marker_ms: Option<u64>,
     pub last_turn_ended_with_question: bool,
     pub blocked_reason: Option<String>,
+    /// The `blocked_reason` of the request itself, which a reminder of it replaces there.
+    question: Option<String>,
     pub event_count: u64,
     /// At least one turn ran. `transitions` cannot tell when the log starts with the end of a turn,
     /// because the session was idle before and after it.
@@ -182,6 +184,7 @@ impl Session {
             next_marker_ms: None,
             last_turn_ended_with_question: false,
             blocked_reason: None,
+            question: None,
             event_count: 0,
             had_turn: false,
             ended_turns: HashSet::new(),
@@ -318,6 +321,9 @@ fn apply_event(s: &mut Session, ev: &Event, event_order: Option<usize>) {
         Kind::Blocked => {
             let pending = pending_tool_of(s, ev);
             asks_again = repeats_question(s, ev, pending.as_deref());
+            if !asks_again {
+                s.question = Some(blocked_reason(ev));
+            }
             // An identified live turn is evidence of a resume, even before the lifecycle hooks arrive.
             s.ended = false;
             s.end_reason = None;
@@ -405,7 +411,12 @@ fn apply_event(s: &mut Session, ev: &Event, event_order: Option<usize>) {
                 s.clear_ends.push(ClearMark::of(s, ev, event_order));
             }
             if !s.ended {
-                s.state_before_end = Some(s.raw_state);
+                let compacted = before.turn_open && s.raw_state == SessionState::Idle;
+                s.state_before_end = Some(if compacted {
+                    SessionState::Working
+                } else {
+                    s.raw_state
+                });
             }
             s.ended = true;
             s.end_reason = ev.detail.reason.clone();
@@ -488,7 +499,7 @@ fn repeats_question(s: &Session, ev: &Event, tool: Option<&str>) -> bool {
         // Claude's reminder of a permission request has neither the request's tool nor its text.
         _ => {
             ev.detail.notification_type.as_deref() == Some("permission_prompt")
-                || s.blocked_reason.as_deref() == Some(blocked_reason(ev).as_str())
+                || s.question.as_deref() == Some(blocked_reason(ev).as_str())
         }
     }
 }
