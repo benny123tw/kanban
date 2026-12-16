@@ -361,7 +361,7 @@ struct SettingsModelTests {
     service.nextInstructionErrors[.claude] = "permission denied"
     let workflow = SettingsModel(service: service, dataDirectory: "/fixture/data").workflow
     await workflow.remove(service.workflow[0])
-    #expect(workflow.outcomes == [.claude: .failed("permission denied", backup: nil)])
+    #expect(workflow.outcomes == [.claude: .failed("permission denied", backup: nil, removing: true)])
     #expect(workflow.status?.agents.first?.status == .added)
     workflow.forgetOutcome(of: .claude)
     #expect(workflow.outcomes.isEmpty)
@@ -380,7 +380,7 @@ struct SettingsModelTests {
     service.nextInstructionErrors[.codex] = "changed since the preview"
     await workflow.remove(confirmed)
     #expect(service.instructionRemovals.map(\.token) == ["confirmed"])
-    #expect(workflow.outcomes == [.codex: .failed("changed since the preview", backup: nil)])
+    #expect(workflow.outcomes == [.codex: .failed("changed since the preview", backup: nil, removing: true)])
     #expect(workflow.status?.agents.last?.installed?.token == "another profile")
 
     await workflow.remove(FakeSetupService.instructions(.claude, .edited))

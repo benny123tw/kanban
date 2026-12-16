@@ -84,7 +84,14 @@ public final class AgentWorkflowModel {
   enum Outcome: Equatable {
     case installed(InstructionsChangeKind, backup: String?)
     case removed(backup: String?)
-    case failed(String, backup: String?)
+    case failed(String, backup: String?, removing: Bool = false)
+
+    var isRemoval: Bool {
+      switch self {
+      case .removed, .failed(_, _, removing: true): true
+      case .installed, .failed: false
+      }
+    }
   }
 
   /// The agents whose files are being changed.
@@ -154,6 +161,7 @@ public final class AgentWorkflowModel {
   }
 
   private func finish(_ agent: HookAgent, _ result: InstructionsResult, as success: Outcome) {
-    outcomes[agent] = result.error.map { .failed($0, backup: result.backupPath) } ?? success
+    outcomes[agent] =
+      result.error.map { .failed($0, backup: result.backupPath, removing: success.isRemoval) } ?? success
   }
 }

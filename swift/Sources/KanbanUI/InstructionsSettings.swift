@@ -56,7 +56,20 @@ struct InstructionsSheet: View {
   /// What the removal dialog names. The sheet can show a newer reading by the time the user answers.
   @State private var removing: AgentInstructions?
 
+  /// The sheet stays open after a removal, and its default button must not add the text back.
+  var shown: AgentInstructions {
+    var shown = agent
+    let outcome = workflow.outcomes[agent.agent]
+    if outcome?.isRemoval == true { shown.change = nil }
+    if case .removed = outcome {
+      shown.installed = nil
+      shown.warnings = []
+    }
+    return shown
+  }
+
   var body: some View {
+    let shown = shown
     let outcome = workflow.outcomes[agent.agent]
     VStack(spacing: 0) {
       header.padding(16)
@@ -66,7 +79,7 @@ struct InstructionsSheet: View {
           if let result = outcome.flatMap(Self.result) {
             Text(result).font(Theme.Font.setupBody).fixedSize(horizontal: false, vertical: true)
           }
-          if workflow.waitsForTools, agent.change != nil {
+          if workflow.waitsForTools, shown.change != nil {
             SetupCallout(failed: false, inset: 0) {
               Text(
                 "The instructions tell agents to run `kan`, and `~/.kanban/bin` does not have this app’s tools yet. Install or replace them first, then come back."
@@ -76,10 +89,10 @@ struct InstructionsSheet: View {
               .fixedSize(horizontal: false, vertical: true)
             }
           }
-          InstructionsNotes(agent: agent, outcome: outcome, inset: 0)
-          if let change = agent.change {
-            InstructionsPreview(agent: agent, change: change, textHeight: nil)
-          } else if let installed = agent.installed {
+          InstructionsNotes(agent: shown, outcome: outcome, inset: 0)
+          if let change = shown.change {
+            InstructionsPreview(agent: shown, change: change, textHeight: nil)
+          } else if let installed = shown.installed {
             details(installed)
           }
         }
@@ -88,7 +101,7 @@ struct InstructionsSheet: View {
       }
       .scrollBounceBehavior(.basedOnSize)
       Hairline()
-      footer.padding(16)
+      footer(shown).padding(16)
     }
     .frame(width: Self.size.width, height: Self.size.height)
     .confirmationDialog(
@@ -139,7 +152,7 @@ struct InstructionsSheet: View {
     }
   }
 
-  private var footer: some View {
+  private func footer(_ agent: AgentInstructions) -> some View {
     HStack {
       if agent.isInstalled {
         Button("Remove…", role: .destructive) { removing = agent }.disabled(workflow.isBusy)

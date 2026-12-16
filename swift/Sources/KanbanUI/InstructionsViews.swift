@@ -151,7 +151,7 @@ struct InstructionsNotes: View {
   var inset: CGFloat = 10
 
   var body: some View {
-    if case .failed(let error, let backup) = outcome {
+    if case .failed(let error, let backup, _) = outcome {
       SetupCallout(failed: true, inset: inset) {
         text("Kanban could not finish this change." + (agent.change == nil ? "" : " The preview is up to date again."))
         detail(error)
