@@ -43,12 +43,12 @@ Kanban 每天會檢查一次更新，你同意後才會安裝。完整步驟、D
 2. 告訴 agent 要使用看板。把下面幾行加進 `~/.claude/CLAUDE.md` 和 `~/.codex/AGENTS.md`。也可以改用[完整版的說明](docs/DESIGN.md#6-intent--next-step-fields-what-pitwall-does-not-have)，它還會要求 agent 留下「下一步」。
 
    ```markdown
-   - Track work with `kan`. Before you start, run `kan claim <id>` or `kan claim --new "<title>"`.
+   - Track work with `kan`. Before you start, run `kan whoami`. If it shows no task, run `kan claim <id>` or `kan claim --new "<title>"`.
    - Run `kan note "<finding>"` as you learn things, and `kan block "<reason>"` when you need a human.
    - Run `kan done` when the task is finished.
    ```
 
-3. 開一個任務，然後啟動 agent。它工作時會執行這些指令：
+3. 開一個任務，然後啟動 agent。它工作時會執行這些指令，其中的 `KAN-1` 請換成 `kan new` 顯示的編號：
 
    ```sh
    kan new "Fix login page redirect"        # 你或 agent 建立 KAN-1

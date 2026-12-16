@@ -133,26 +133,29 @@ brew uninstall --cask kanban
 > [!WARNING]
 > `--zap` deletes your task data. Homebrew moves every task and all recorded activity in the default data directory to the Trash. To keep them, first copy `~/Library/Application Support/kanban` somewhere else.
 
-To remove everything instead, add `--zap` while the cask is still installed:
+To remove everything instead, check these first:
+
+- **Configs in other places.** The zap finds hooks in the [configs that `--all` checks](#configs-that---all-checks). Remove the hooks from any other config yourself, while `kan` is still there.
+- **`kan` 0.5.0 or earlier.** It does not know `--all`, so the zap stops. Choose **Replace Tools** in **Settings › Agents & Tools** first.
+- **Homebrew before 7.0.10.** It removes the app before it checks the hooks, so if the check fails you can no longer open Kanban. Run `brew update` first.
+
+Then add `--zap` while the cask is still installed:
 
 ```sh
 brew uninstall --zap --cask kanban
 ```
 
-1. Homebrew quits Kanban and runs `kan hooks uninstall --all`, which removes Kanban's hooks from every Claude Code and Codex config that has them and backs up each config it changes. If it cannot check a config, the zap stops before it deletes the tools and data. `kan` says what to fix. Fix it and run the command again.
+1. Homebrew quits Kanban and runs `kan hooks uninstall --all`, which removes Kanban's hooks and backs up each config it changes. If it cannot check a config, the zap stops before it deletes the tools and data. `kan` says what to fix. Fix it and run the command again.
 2. Homebrew removes the app and moves Kanban's tools, data, preferences, and caches to the Trash. It leaves everything else in `~/.kanban`, the config backups, and a data directory that `KANBAN_HOME` names.
 
-Two versions of `kan` need another step:
-
-- **0.5.0 or earlier.** It does not know `--all`, so the zap stops. Choose **Replace Tools** in **Settings › Agents & Tools** first.
-- **Already deleted.** The zap skips the hooks. Check your agent configs for `kanban-hook` and remove what you find.
+If you already deleted `kan`, the zap skips the hooks. Check your agent configs for `kanban-hook` and remove what you find.
 
 Afterwards, undo your PATH change and remove the agent convention, as in [step 5 below](#by-hand).
 
 ### By hand
 
 1. Before quitting Kanban, note in **Settings › Agents & Tools** which agents are connected or need repair, and the config path of each, and in **Settings › General**, the data directory. Then quit Kanban.
-2. Remove the hooks. `--all` finds every config that has them, including those that only your login shell names. If it cannot check every config, it changes nothing and says what to do. Use the absolute path, since the tools are about to go.
+2. Remove the hooks. `--all` covers the [configs listed below](#configs-that---all-checks). If it cannot check one of them, it changes nothing and says what to do. Remove the hooks from any other config as described there. Use the absolute path, since the tools are about to go.
 
    ```sh
    ~/.kanban/bin/kan hooks uninstall --all
@@ -184,6 +187,24 @@ Afterwards, undo your PATH change and remove the agent convention, as in [step 5
 
 ```sh
 rm -rf ~/Library/"Application Support"/kanban
+```
+
+### Configs that `--all` checks
+
+`kan hooks uninstall --all` looks for each agent's config in three places:
+
+- the default directory, `~/.claude` or `~/.codex`
+- the directory that `CLAUDE_CONFIG_DIR` or `CODEX_HOME` names where you run `kan`
+- the directory that the same variable names in your login shell
+
+It cannot know about a directory that you set only for one project or used in the past. For each of those, run the matching command with your path before you delete `kan`:
+
+```sh
+CLAUDE_CONFIG_DIR=/path/to/claude ~/.kanban/bin/kan hooks uninstall --agent claude
+```
+
+```sh
+CODEX_HOME=/path/to/codex ~/.kanban/bin/kan hooks uninstall --agent codex
 ```
 
 ## Data directory

@@ -43,12 +43,12 @@ Kanban checks for updates once a day and installs them when you agree. The [inst
 2. Tell your agents to use the board. Add these lines to `~/.claude/CLAUDE.md` and `~/.codex/AGENTS.md`, or use the [full convention](docs/DESIGN.md#6-intent--next-step-fields-what-pitwall-does-not-have), which also makes them leave a next step.
 
    ```markdown
-   - Track work with `kan`. Before you start, run `kan claim <id>` or `kan claim --new "<title>"`.
+   - Track work with `kan`. Before you start, run `kan whoami`. If it shows no task, run `kan claim <id>` or `kan claim --new "<title>"`.
    - Run `kan note "<finding>"` as you learn things, and `kan block "<reason>"` when you need a human.
    - Run `kan done` when the task is finished.
    ```
 
-3. Open a task and start an agent. These are the commands it runs as it works:
+3. Open a task and start an agent. These are the commands it runs as it works. Use the ID that `kan new` prints in place of `KAN-1`:
 
    ```sh
    kan new "Fix login page redirect"        # you or the agent opens KAN-1
