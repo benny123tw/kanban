@@ -244,6 +244,10 @@ fn apply_event(s: &mut Session, ev: &Event, event_order: Option<usize>) {
                 s.raw_state = SessionState::Idle;
                 s.blocked_reason = None;
                 s.in_flight_tools.clear();
+                // Claude compacts in the middle of a turn, which goes on afterwards.
+                if ev.detail.source.as_deref() != Some("compact") {
+                    s.turn_end_unrecorded = false;
+                }
             }
             s.ended = false;
             s.end_reason = None;
@@ -256,7 +260,6 @@ fn apply_event(s: &mut Session, ev: &Event, event_order: Option<usize>) {
             }
         }
         Kind::Prompt => {
-            s.turn_end_unrecorded = true;
             // A Claude background task or subagent can report back with a synthetic prompt after Stop.
             s.ended = false;
             s.end_reason = None;
@@ -398,6 +401,9 @@ fn apply_event(s: &mut Session, ev: &Event, event_order: Option<usize>) {
     if s.ended || s.raw_state != SessionState::NeedsInput {
         s.pending_tool = None;
         s.pending_turn = None;
+    }
+    if !s.ended && s.raw_state != SessionState::Idle {
+        s.turn_end_unrecorded = true;
     }
     record_transition(s, ev.ts_ms, event_order);
 }

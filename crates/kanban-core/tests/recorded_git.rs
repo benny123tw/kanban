@@ -1,6 +1,7 @@
 //! Which repository, worktree, and branch a session shows and is assigned by, once the hook records them.
 
 use kanban_core::board::{build_board, clear_handoffs};
+use kanban_core::resolve::{resolve_session, SessionEnv};
 use kanban_core::schema::Event;
 use kanban_core::session::fold_sessions;
 use kanban_core::task::{fold_tasks, TaskLedger, TaskOp, TaskOpKind};
@@ -262,6 +263,49 @@ fn a_session_end_counts_only_when_the_last_turn_has_no_record_of_its_end() {
         }
         assert_eq!(place(&view(&events, &NoLookup)), expected, "{case}");
     }
+}
+
+#[test]
+fn a_turn_known_only_from_its_approval_request_is_open_until_its_end_is_recorded() {
+    let [stop, stop_git] = recorded("s", "Stop", T0, Some("feature/a"));
+    let approval = event("s", "PermissionRequest", T0 + 1);
+    let unrecorded_stop = event("s", "Stop", T0 + 2);
+    let mut events = vec![stop, stop_git, approval, unrecorded_stop];
+    assert_eq!(place(&view(&events, &folder_on("feature/b"))), B);
+    events.extend(recorded("s", "SessionEnd", T0 + 3, Some("feature/b")));
+    assert_eq!(place(&view(&events, &NoLookup)), B);
+}
+
+#[test]
+fn a_restarted_session_stays_on_the_branch_of_its_start() {
+    let after = |source: &str| {
+        let [mut start, start_git] = recorded("s", "SessionStart", T0 + 2, Some("feature/a"));
+        start.detail.source = Some(source.into());
+        let mut events = recorded("s", "UserPromptSubmit", T0, Some("feature/b")).to_vec();
+        events.extend([start, start_git]);
+        view(&events, &folder_on("feature/b"))
+    };
+    assert_eq!(place(&after("resume")), A);
+    assert_eq!(place(&after("compact")), B, "the turn goes on");
+}
+
+#[test]
+fn the_folder_finds_only_sessions_that_are_in_it_now() {
+    let mut events = recorded("s", "Stop", T0, Some("feature/a")).to_vec();
+    let found = |events: &[Event]| {
+        let git = folder_on("feature/a");
+        let sessions = fold_sessions(events);
+        let cfg = StateConfig::default();
+        let board = build_board(&sessions, &ledger(REPO), &git, T0 + MIN, &cfg, &|_| false);
+        resolve_session(&board, None, &SessionEnv::default(), CWD, &git).map(|found| found.key)
+    };
+    assert_eq!(found(&events).unwrap(), "claude:s");
+
+    let mut moved = event("s", "UserPromptSubmit", T0 + 1);
+    moved.cwd = "/elsewhere".into();
+    events.push(moved);
+    assert_eq!(place(&view(&events, &folder_on("feature/a"))), A);
+    assert!(found(&events).is_err());
 }
 
 #[test]

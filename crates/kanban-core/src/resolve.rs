@@ -187,11 +187,13 @@ pub fn resolve_session(
         return Ok(r);
     }
     let here = git.resolve(cwd);
+    // `s.worktree` can be a past record, and a session that has left that worktree does not match it.
     let matches = |s: &SessionView| -> bool {
-        match (&here, &s.worktree) {
-            (Some(h), Some(w)) => &h.worktree == w,
-            (Some(_), None) => false,
-            (None, _) => {
+        match &here {
+            Some(here) => git
+                .resolve(&s.cwd)
+                .is_some_and(|now| now.worktree == here.worktree),
+            None => {
                 let base = s.cwd.trim_end_matches('/');
                 !base.is_empty() && (cwd == base || cwd.starts_with(&format!("{base}/")))
             }
