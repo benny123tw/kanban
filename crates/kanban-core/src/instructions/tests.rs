@@ -62,7 +62,7 @@ fn staged_record(home: &HookHome) -> PathBuf {
 /// A crash while a file is staged leaves the staged copy behind. Returns the copy of the agent's file.
 fn leave_staged_files(home: &HookHome) -> PathBuf {
     let staged = record::read(&home.home).unwrap()[0].staged_path().unwrap();
-    assert_ne!(staged.extension().unwrap(), "md");
+    assert!(staged.extension().is_none_or(|extension| extension != "md"));
     for path in [&staged, &staged_record(home)] {
         fs::write(path, "unfinished").unwrap();
     }

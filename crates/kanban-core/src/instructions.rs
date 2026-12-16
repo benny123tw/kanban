@@ -125,6 +125,15 @@ pub struct InstructionsReport {
     pub error: Option<String>,
 }
 
+impl InstructionsReport {
+    /// Call this as soon as the state holds, because a later step can still fail.
+    fn reached(&mut self, state: InstructionsState) {
+        self.state = state;
+        self.reason = None;
+        self.adoptable = false;
+    }
+}
+
 #[derive(Debug, Clone, Copy)]
 pub struct InstallRequest {
     pub agent: Agent,
@@ -718,24 +727,26 @@ impl Inspection {
         timestamp_ms: u64,
         report: &mut InstructionsReport,
     ) -> Result<(), BoardError> {
+        let added = InstructionsState::Added;
         if plan.kind != ChangeKind::Adopt {
-            self.write(store, &plan.entry, &plan.file, timestamp_ms, report)?;
+            self.write(store, &plan.entry, &plan.file, added, timestamp_ms, report)?;
         }
-        report.state = InstructionsState::Added;
-        report.reason = None;
-        report.adoptable = false;
         store.put(Entry {
             replacing: None,
             ..plan.entry
-        })
+        })?;
+        report.reached(added);
+        Ok(())
     }
 
-    /// Replaces the agent's file. Saves `entry` first, so that the record always covers what is on the disk.
+    /// Replaces the agent's file, which brings it to `state`. Saves `entry` first, so that the record always covers
+    /// what is on the disk.
     fn write(
         &self,
         store: &mut Store,
         entry: &Entry,
         bytes: &[u8],
+        state: InstructionsState,
         timestamp_ms: u64,
         report: &mut InstructionsReport,
     ) -> Result<(), BoardError> {
@@ -758,6 +769,7 @@ impl Inspection {
             return Err(error);
         }
         report.changed = true;
+        report.reached(state);
         checkpoint(Step::Written);
         sync_directory(target.parent().unwrap())
     }
@@ -783,10 +795,15 @@ impl Inspection {
 
     /// Removes the staged file that an interrupted write left. The record names it, so no other file can go.
     fn discard_staged(&self) -> Result<(), BoardError> {
-        match self.entry.as_ref().and_then(Entry::staged_path) {
-            Some(staged) => remove_if_present(&staged),
-            None => Ok(()),
+        let Some(staged) = self.entry.as_ref().and_then(Entry::staged_path) else {
+            return Ok(());
+        };
+        if entry_at(&staged)?.is_some() {
+            remove_if_present(&staged)?;
+            // The record drops the name next, and then nothing could identify the file if it came back.
+            sync_directory(staged.parent().unwrap())?;
         }
+        Ok(())
     }
 
     /// Why an uninstall must keep the record and change nothing here.
@@ -852,17 +869,17 @@ impl Inspection {
             &copy.separator_before,
             &copy.separator_after,
         );
+        let not_added = InstructionsState::NotAdded;
         // A rule file is Kanban's text and nothing else, even if Kanban adopted it.
         if rest.is_empty() && (copy.created_file || self.agent == Agent::Claude) {
             self.edit(resolved, Some(original), timestamp_ms).delete()?;
             report.changed = true;
+            report.reached(not_added);
             checkpoint(Step::Written);
-            sync_directory(resolved.parent().unwrap())?;
+            sync_directory(resolved.parent().unwrap())
         } else {
-            self.write(store, entry, &rest, timestamp_ms, report)?;
+            self.write(store, entry, &rest, not_added, timestamp_ms, report)
         }
-        report.state = InstructionsState::NotAdded;
-        Ok(())
     }
 
     fn edit<'a>(

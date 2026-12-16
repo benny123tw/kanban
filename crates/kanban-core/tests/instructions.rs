@@ -964,10 +964,13 @@ fn staged_files_of_another_process_are_left_alone() {
         let setup = Setup::with_agents();
         let file = setup.file(agent);
         fs::create_dir_all(file.parent().unwrap()).unwrap();
-        let others = [".kanban-tmp", ".kanban-tmp-1"].map(|suffix| {
-            let name = file.file_name().unwrap().to_str().unwrap();
-            file.with_file_name(format!("{name}{suffix}"))
-        });
+        let name = file.file_name().unwrap().to_str().unwrap();
+        let others = [
+            format!("{name}.kanban-tmp"),
+            ".kanban-tmp".into(),
+            ".kanban-tmp-1".into(),
+        ]
+        .map(|other| file.with_file_name(other));
         for other in &others {
             fs::write(other, "theirs").unwrap();
         }
@@ -990,6 +993,76 @@ fn staged_files_of_another_process_are_left_alone() {
         fs::write(&file, edited.replace("Kanban", "Board")).unwrap();
         assert_eq!(setup.uninstall(agent).error, None);
         assert_kept();
+    }
+}
+
+#[test]
+fn a_linked_file_can_have_the_longest_name_the_file_system_allows() {
+    let setup = Setup::with_agents();
+    let target = setup.root.join(format!("{}.md", "a".repeat(252)));
+    fs::write(&target, "mine\n").unwrap();
+    symlink(&target, setup.file(Agent::Codex)).unwrap();
+    setup.install(Agent::Codex);
+    setup.make_older(Agent::Codex);
+    setup.install(Agent::Codex);
+    assert_eq!(setup.uninstall(Agent::Codex).error, None);
+    assert_eq!(fs::read_to_string(&target).unwrap(), "mine\n");
+}
+
+#[test]
+fn an_install_that_cannot_save_the_record_reports_no_change() {
+    for adopt in [false, true] {
+        let setup = Setup::with_agents();
+        if adopt {
+            fs::create_dir(setup.root.join(".claude/rules")).unwrap();
+            fs::write(setup.file(Agent::Claude), TEMPLATE).unwrap();
+        }
+        fs::create_dir_all(setup.root.join(".kanban/instructions.json.kanban-tmp")).unwrap();
+        let failed = setup.try_install(Agent::Claude, adopt);
+        assert!(failed.error.is_some());
+        assert!(!failed.changed);
+        let now = setup.status(Agent::Claude);
+        assert_eq!(
+            (failed.state, failed.adoptable, failed.reason),
+            (now.state, now.adoptable, now.reason)
+        );
+        assert_eq!(failed.adoptable, adopt);
+    }
+}
+
+#[test]
+fn a_failure_after_the_change_still_reports_the_new_state() {
+    for agent in Agent::ALL {
+        let setup = Setup::with_codex_file(b"mine\n");
+        let directory = setup.file(agent).parent().unwrap().to_owned();
+        fs::create_dir_all(&directory).unwrap();
+        // Files in the folder can change, but the folder itself cannot be opened to sync it.
+        let without_sync = |command: &dyn Fn() -> InstructionsReport| {
+            fs::set_permissions(&directory, Permissions::from_mode(0o300)).unwrap();
+            let report = command();
+            fs::set_permissions(&directory, Permissions::from_mode(0o700)).unwrap();
+            report
+        };
+
+        let install = || setup.try_install(agent, false);
+        let uninstall = || setup.uninstall(agent);
+        let commands: [(&dyn Fn() -> _, _); 2] = [
+            (&install, InstructionsState::Added),
+            (&uninstall, InstructionsState::NotAdded),
+        ];
+        for (command, state) in commands {
+            let report = without_sync(command);
+            assert!(report.error.is_some());
+            assert!(report.changed);
+            assert_eq!(report.state, state);
+            assert_eq!(setup.state(agent), state);
+            assert!(setup.record_path().exists());
+
+            let repeat = command();
+            assert_eq!((repeat.error, repeat.changed), (None, false));
+            assert_eq!(repeat.state, state);
+        }
+        assert!(!setup.record_path().exists());
     }
 }
 
@@ -1125,6 +1198,7 @@ fn an_unreadable_record_is_an_error_and_never_an_empty_one() {
         "[]",
         "{\"version\":1}",
         "{\"version\":2,\"entries\":[]}",
+        "{\"version\":1,\"entries\":[{\"agent\":\"codex\",\"path\":\"/x/AGENTS.md\",\"resolved_path\":\"x/AGENTS.md\",\"sha256\":\"\",\"revision\":1,\"separator_before\":\"\",\"separator_after\":\"\",\"created_file\":true,\"staged\":1}]}",
         "{\"version\":1,\"entries\":[{\"agent\":\"codex\",\"path\":\"/etc/passwd\",\"resolved_path\":\"/etc/passwd\",\"sha256\":\"\",\"revision\":1,\"separator_before\":\"\",\"separator_after\":\"\",\"created_file\":true}]}",
     ];
     for record in records {

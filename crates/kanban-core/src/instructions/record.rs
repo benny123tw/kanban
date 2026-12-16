@@ -57,13 +57,14 @@ impl Entry {
             .find(|copy| copy.sha256 == sha256)
     }
 
-    /// The file that an unfinished write creates before it replaces `resolved_path`.
+    /// The file that an unfinished write creates before it replaces `resolved_path`. Its name leaves out the
+    /// target's, which can already be as long as the file system allows.
     pub(super) fn staged_path(&self) -> Option<PathBuf> {
         let id = self.staged?;
-        Some(sidecar(
-            &self.resolved_path,
-            &format!("{STAGED_SUFFIX}-{id}"),
-        ))
+        Some(
+            self.resolved_path
+                .with_file_name(format!("{STAGED_SUFFIX}-{id}")),
+        )
     }
 
     pub(super) fn is_for(&self, other: &Entry) -> bool {
@@ -127,9 +128,9 @@ fn parse(path: &Path, bytes: &[u8]) -> Result<Vec<Entry>, BoardError> {
             let path = entry.path.display();
             return Err(damaged(&format!("{path} is not a path for {agent}")));
         }
-        if entry.resolved_path.file_name().is_none() {
+        if !entry.resolved_path.is_absolute() || entry.resolved_path.file_name().is_none() {
             let path = entry.resolved_path.display();
-            return Err(damaged(&format!("{path} is not a file")));
+            return Err(damaged(&format!("{path} is not the full path of a file")));
         }
     }
     Ok(record.entries)

@@ -269,7 +269,7 @@ If `kan` is gone, its record tells you what to remove. Open `~/.kanban/instructi
 
 Each entry names one file in `path`, also when you use `CLAUDE_CONFIG_DIR` or `CODEX_HOME`. Delete only Kanban's text there:
 
-1. For `claude`, run `shasum -a 256` on the file. If the result equals the entry's `sha256`, the file is Kanban's, so delete it. If not, the file has changed since Kanban wrote it, so keep what is yours.
+1. For `claude`, run `shasum -a 256` on the file. If the result equals the entry's `sha256`, or the `sha256` under `replacing` if the entry has one, the file is Kanban's, so delete it. If not, the file has changed since Kanban wrote it, so keep what is yours.
 2. For `codex`, delete the block from `<!-- kanban:begin -->` to `<!-- kanban:end -->`, and keep anything that you wrote inside it. The rest of the file is yours.
 3. Delete `~/.kanban/instructions.json`.
 
