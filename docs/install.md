@@ -65,7 +65,7 @@ Opening the app, or choosing **Open Board** (⌘O) from its menu bar icon, shows
 
 The hooks record what your agents do. The instructions tell the agents how to use the board themselves. [This is the text](../crates/kanban-core/src/instructions/template.md). Both agents get the same one, and it applies to all your projects. Adding it from the app or with `kan instructions` needs a version after 0.6.0. Until then, copy the raw file and add the text yourself:
 
-- **Claude Code:** save it as `~/.claude/rules/kanban.md`, with nothing else in the file. After the upgrade, Kanban can adopt the file.
+- **Claude Code:** save it as `~/.claude/rules/kanban.md`, with nothing else in the file. After the upgrade, Kanban can adopt the file. If it reports a conflict, the text has changed since you copied it: delete the file, then let Kanban add it.
 - **Codex:** add it to `~/.codex/AGENTS.md`. After the upgrade, delete your copy, then let Kanban add its block.
 
 | Agent | Where Kanban puts it |
