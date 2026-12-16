@@ -69,10 +69,9 @@ extension CatchUpRow {
     self.status = entry.group == .needsYou && status != .blocked ? .needsYou : status
     self.agent = agent
     changedMs = entry.changedMs
-    let more = entry.moreChanges
     lines =
       entry.changes.map(Self.line)
-      + (more == 0 ? [] : ["\(more) more \(more == 1 ? "change" : "changes")"])
+      + (entry.moreChanges == 0 ? [] : ["\(entry.moreChanges) more changes"])
       + [nextStep].compactMap(\.self)
     marks = entry.marks
   }

@@ -18,6 +18,8 @@ import Testing
     /// scroll jumps to its target: an offscreen window may never run the scroll's animation.
     case board(
       openTask: String? = nil, overlayFade: TimeInterval = Theme.Motion.hoverDuration, reduceMotion: Bool = false)
+    /// What the app's board window holds: the setup guide while the gate shows one, otherwise the board.
+    case setupRoot(SetupGate)
   }
 
   enum Overlay: Sendable {
@@ -205,6 +207,8 @@ import Testing
         reduceMotion
         ? AnyView(BoardWindowView(model: model).environment(\._accessibilityReduceMotion, true))
         : AnyView(BoardWindowView(model: model))
+    case .setupRoot(let gate):
+      root = AnyView(SetupRoot(model: model, setup: gate))
     }
     let host = NSHostingView(rootView: root.environment(keymap.keymap).environment(\.overlayFade, overlayFade))
     host.sizingOptions = []

@@ -67,7 +67,7 @@ import Testing
 
   let finished = task("KAN-1", .idle, next: next(.sessionTurn))
   #expect(try lines(finished, .finished, more: 2) == [turnEnded, "2 more changes", "Next: Ship it"])
-  #expect(try lines(finished, .finished, more: 1) == [turnEnded, "1 more change", "Next: Ship it"])
+  #expect(try lines(finished, .finished) == [turnEnded, "Next: Ship it"])
   #expect(try lines(finished, .working) == [turnEnded], "the next step is for a finished task")
   #expect(try lines(task("KAN-1", .idle, next: next(.latestNote)), .finished) == [turnEnded], "a note is a change")
   #expect(try lines(task("KAN-1", .done, next: next(.sessionTurn)), .finished) == [turnEnded])
@@ -111,6 +111,7 @@ private struct Away {
     } else {
       await model.refresh()
     }
+    model.setPagePresentationActive(true)
     #expect(rows == Self.everything)
   }
 
@@ -232,15 +233,15 @@ struct CatchUpModelTests {
     await away.close()
   }
 
-  /// SwiftUI keeps the page of a closed window alive, and the model keeps reading its detail.
+  /// The model opens and reads a detail whether or not the window shows the pages.
   @Test(arguments: [false, true])
-  func aClosedWindowShowsNothing(live: Bool) async throws {
+  func aPageIsSeenOnlyWhileTheWindowShowsThePages(live: Bool) async throws {
     let away = try await Away(live: live)
     let model = away.model
     await model.open("KAN-5")
     try await away.note("On screen", on: "KAN-5")
-    model.boardWindowClosed()
-    #expect(await eventually { away.lines(of: .task("KAN-5")) == nil }, "closing the window leaves the page")
+    model.setPagePresentationActive(false)
+    #expect(await eventually { away.lines(of: .task("KAN-5")) == nil }, "the user leaves the page with the pages")
 
     try await away.note("Behind a closed window", on: "KAN-5")
     await model.open("KAN-6")
@@ -248,7 +249,7 @@ struct CatchUpModelTests {
     #expect(away.lines(of: .task("KAN-5"))?.first == "Noted: Behind a closed window")
     #expect(away.lines(of: .task("KAN-6")) != nil)
 
-    model.boardWindowShown()
+    model.setPagePresentationActive(true)
     #expect(await eventually { away.lines(of: .task("KAN-6")) == nil })
     #expect(away.lines(of: .task("KAN-5")) != nil)
     await away.close()
@@ -368,31 +369,66 @@ struct CatchUpModelTests {
 
 /// Part of the serialized `PaletteWindowTests`, because these tests host the board window.
 extension PaletteWindowTests {
-  @Test func closingTheBoardWindowLeavesThePageUntilItShowsAgain() async throws {
-    let hosted = try await host(showing: .board(), fromLogs: true)
+  enum Cover: CaseIterable {
+    case closedWindow, setupGuide
+  }
+
+  /// A notification can open a detail at any time, also when the window has nothing to show it in.
+  @Test(arguments: Cover.allCases)
+  func aPageOpenedWhereNobodySeesItIsNewUntilItShows(_ cover: Cover) async throws {
+    let defaults = try TemporaryDefaults()
+    defer { defaults.remove() }
+    let gate = SetupGate(defaults: defaults.defaults) { SetupModel(service: FakeSetupService(), finish: $0) }
+    let hosted = try await host(showing: .setupRoot(gate), fromLogs: true)
     defer { hosted.close() }
     let model = hosted.model
     try Data(#"{"version":1,"baseline_ms":0,"tasks":{},"sessions":{}}"#.utf8)
       .write(to: hosted.directory.appendingPathComponent("seen.json"))
     await model.refresh()
     func isNew(_ taskID: String) -> Bool { model.projection?.catchUpRows.contains { $0.id == .task(taskID) } == true }
+    hosted.window.reportShown()
     await model.open("KAN-5")
     #expect(await eventually { !isNew("KAN-5") })
     await hosted.settle()
 
-    hosted.window.close()
+    switch cover {
+    case .closedWindow: hosted.window.close()
+    case .setupGuide: gate.open()
+    }
+    await hosted.settle()
     try append(blockLine("KAN-5"), to: hosted.directory.appendingPathComponent("tasks.jsonl"))
     await model.refresh()
     #expect(isNew("KAN-5"))
     await model.open("KAN-6")
     try? await Task.sleep(for: .milliseconds(200))
     await model.refresh()
-    #expect(isNew("KAN-5"), "the change came while the window was closed")
-    #expect(isNew("KAN-6"), "nobody saw the page open in the closed window")
+    #expect(isNew("KAN-5"), "the change came while the page was not on screen")
+    #expect(isNew("KAN-6"), "nobody saw this page open")
 
-    hosted.window.reportShown()
+    switch cover {
+    case .closedWindow: hosted.window.reportShown()
+    case .setupGuide: try #require(gate.guide).setUpLater()
+    }
     #expect(await eventually { !isNew("KAN-6") })
     #expect(isNew("KAN-5"))
+  }
+
+  /// Pages can also arrive in a window that is not on screen, such as when a failed read recovers.
+  @Test func pagesThatArriveInAHiddenWindowAreNotSeen() async throws {
+    let defaults = try TemporaryDefaults()
+    defer { defaults.remove() }
+    let gate = SetupGate(defaults: defaults.defaults) { SetupModel(service: FakeSetupService(), finish: $0) }
+    gate.open()
+    let hosted = try await host(showing: .setupRoot(gate), fromLogs: true)
+    defer { hosted.close() }
+    try Data(#"{"version":1,"baseline_ms":0,"tasks":{},"sessions":{}}"#.utf8)
+      .write(to: hosted.directory.appendingPathComponent("seen.json"))
+    await hosted.model.open("KAN-6")
+    try #require(gate.guide).setUpLater()
+    await hosted.settle()
+    try? await Task.sleep(for: .milliseconds(200))
+    await hosted.model.refresh()
+    #expect(hosted.model.projection?.catchUpRows.contains { $0.id == .task("KAN-6") } == true)
   }
 
   @Test func catchUpScrollsLikeTheOtherLists() async throws {

@@ -163,6 +163,8 @@ public final class BoardModel {
   @ObservationIgnored private var requestedReads = 0
   /// Refreshes leave this unchanged so they can serve a pending J or K press.
   private(set) var navigation = 0
+  /// Whether the board window shows the pages. A closed window does not, and neither does one where the setup guide or
+  /// a failure takes their place, although the model still opens and reads details then.
   @ObservationIgnored private var presentsPages = false
   @ObservationIgnored private var completedReads = 0
   @ObservationIgnored private var reader: Task<Void, Never>?
@@ -185,7 +187,6 @@ public final class BoardModel {
   private var detailWasRead = false
   /// Whether this visit to the open detail already marked what it showed as seen.
   @ObservationIgnored private var visitMarked = false
-  @ObservationIgnored private var boardWindowIsClosed = false
   private(set) var markSeenError: String?
   @ObservationIgnored private var liveDetailLoad: (key: DetailKey, generation: Int, task: Task<Void, Never>)?
   /// Pull reads wait for this, because a board that is still running serves its last publication.
@@ -1098,8 +1099,14 @@ public final class BoardModel {
   }
 
   func setPagePresentationActive(_ active: Bool) {
-    presentsPages = active
-    if !active { pageTurn = nil }
+    if active {
+      presentsPages = true
+      markVisit()
+    } else {
+      leaveDetail()
+      presentsPages = false
+      pageTurn = nil
+    }
   }
 
   func detailPage(for taskID: String, revealing: HistoryEntry? = nil) -> DetailPage<TaskDetail, TaskView> {
@@ -1194,10 +1201,9 @@ public final class BoardModel {
 
   // MARK: Seen
 
-  /// The marks of the detail on screen, once it was read in this visit. A closed window shows none, although its
-  /// detail keeps following the logs.
+  /// The marks of the detail on screen, once it was read in this visit.
   private var marksOnScreen: [SeenMark]? {
-    guard !boardWindowIsClosed, detailWasRead, let loadedDetail, loadedDetail.target == openDetail else { return nil }
+    guard presentsPages, detailWasRead, let loadedDetail, loadedDetail.target == openDetail else { return nil }
     return loadedDetail.unseen
   }
 
@@ -1212,16 +1218,6 @@ public final class BoardModel {
   private func leaveDetail() {
     if let marks = marksOnScreen { Task { await markSeen(marks) } }
     visitMarked = false
-  }
-
-  func boardWindowClosed() {
-    leaveDetail()
-    boardWindowIsClosed = true
-  }
-
-  func boardWindowShown() {
-    boardWindowIsClosed = false
-    markVisit()
   }
 
   /// Returns once the board shows it.

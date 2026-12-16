@@ -40,9 +40,6 @@ public struct BoardWindowView: View {
     .foregroundStyle(Theme.ink)
     .frame(minWidth: Theme.Metric.windowMinimum.width, minHeight: Theme.Metric.windowMinimum.height)
     .background(WindowReference.Reader(reference: boardWindow))
-    .background(
-      WindowVisibilityReader(
-        onChange: { if $0 { model.boardWindowShown() } }, onClose: { model.boardWindowClosed() }))
     // The root retains keyboard focus as Esc, J, or K replaces the detail.
     .focusable()
     .focusEffectDisabled()
@@ -260,7 +257,12 @@ public struct BoardWindowView: View {
       }
       transaction.addAnimationCompletion { model.finishPageTurn(pendingTurn.id) }
     }
-    .onAppear { model.setPagePresentationActive(true) }
+    // SwiftUI keeps a closed window's pages, so they do not disappear, and can add pages to a window that is closed.
+    .background(
+      WindowVisibilityReader(
+        onChange: { if $0 { model.setPagePresentationActive(true) } },
+        onClose: { model.setPagePresentationActive(false) })
+    )
     .onDisappear { model.setPagePresentationActive(false) }
     .clipped()
     .onGeometryChange(for: CGFloat.self) {
