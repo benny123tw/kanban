@@ -780,7 +780,7 @@ fn git_info_takes_nothing_from_an_event_near_the_line_cap() {
     let home = root.join("data");
     let repo = repository(&root, &"long".repeat(50));
     let cwd = repo.to_str().unwrap();
-    let transcript = "/t".repeat(3_700);
+    let transcript = "/t".repeat((7_750 - cwd.len()) / 2);
     let detail = serde_json::json!({"transcript_path": transcript});
     let (line, git_line) = record(&home, &repo, "Stop", detail, &[]);
     assert!(line.to_string().len() + 2 * cwd.len() > 8 * 1024);
