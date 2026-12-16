@@ -65,7 +65,7 @@ Opening the app, or choosing **Open Board** (⌘O) from its menu bar icon, shows
 
 The hooks record what your agents do. The instructions tell the agents how to use the board themselves. [This is the text](../crates/kanban-core/src/instructions/template.md). Both agents get the same one, and it applies to all your projects. Adding it from the app or with `kan instructions` needs a version after 0.6.0. Until then, copy the raw file and add the text yourself:
 
-- **Claude Code:** save it as `~/.claude/rules/kanban.md`, with nothing else in the file. After the upgrade, Kanban can adopt the file.
+- **Claude Code:** save it as `~/.claude/rules/kanban.md`, with nothing else in the file. After the upgrade, Kanban can adopt the file. If it reports a conflict, the text has changed since you copied it: delete the file, then let Kanban add it.
 - **Codex:** add it to `~/.codex/AGENTS.md`. After the upgrade, delete your copy, then let Kanban add its block.
 
 | Agent | Where Kanban puts it |
@@ -98,12 +98,13 @@ If the file already has the text that Kanban would add, such as a `rules/kanban.
 
 Agents may ask for your approval before they run `kan`. Kanban never changes an agent's permission settings, so add these rules yourself if you want them. The app shows the same rules to copy once the instructions are added, with your own path filled in. They allow only the commands that the instructions use to write to the board.
 
-**Codex.** Its default `workspace-write` sandbox blocks writes to the board, so `claim`, `new`, `block`, `unblock`, and `done` need approval. `whoami` and `show` work without it. Add this to `~/.codex/rules/default.rules`, with your own home directory in `paths`, and restart Codex:
+**Codex.** Its default `workspace-write` sandbox blocks writes to the board, so `claim`, `new`, `note`, `block`, `unblock`, and `done` need approval. `whoami` and `show` work without it. Add this to `~/.codex/rules/default.rules`, with your own home directory in `paths`, and restart Codex:
 
 ```python
 host_executable(name = "kan", paths = ["/Users/you/.kanban/bin/kan"])
 prefix_rule(pattern = ["kan", "claim"], decision = "allow")
 prefix_rule(pattern = ["kan", "new"], decision = "allow")
+prefix_rule(pattern = ["kan", "note"], decision = "allow")
 prefix_rule(pattern = ["kan", "block"], decision = "allow")
 prefix_rule(pattern = ["kan", "unblock"], decision = "allow")
 prefix_rule(pattern = ["kan", "done"], decision = "allow")
@@ -125,6 +126,7 @@ OpenAI documents the [rules file](https://learn.chatgpt.com/docs/agent-configura
     "allow": [
       "Bash(kan claim *)",
       "Bash(kan new *)",
+      "Bash(kan note *)",
       "Bash(kan block *)",
       "Bash(kan unblock *)",
       "Bash(kan done *)"

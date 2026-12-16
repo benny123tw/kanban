@@ -318,6 +318,6 @@ fn every_command_in_the_template_works() {
     let names: Vec<_> = commands.iter().map(|args| args[0].as_str()).collect();
     assert_eq!(
         names,
-        ["whoami", "show", "claim", "claim", "new", "block", "unblock", "done"]
+        ["whoami", "show", "claim", "claim", "new", "note", "block", "unblock", "done"]
     );
 }

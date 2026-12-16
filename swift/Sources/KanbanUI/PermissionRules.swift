@@ -3,7 +3,7 @@ import KanbanBindings
 
 /// The optional rules in docs/install.md that let an agent write to the board without asking. Kanban only shows them.
 enum PermissionRules {
-  private static let commands = ["claim", "new", "block", "unblock", "done"]
+  private static let commands = ["claim", "new", "note", "block", "unblock", "done"]
 
   static func text(for agent: HookAgent, kanPath: String) -> String {
     switch agent {

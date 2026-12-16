@@ -6,6 +6,7 @@
 - Run `kan claim <ID>` for the matching unfinished task unless this session already claims it.
 - For new tracked work, run `kan claim --new "<title>"` once and remember the returned ID.
 - For a follow-up you are only recording, run `kan new "<title>"` without claiming it.
+- Run `kan note --task <ID> "<what and why>"` for a decision or finding that a later session needs. Skip routine progress.
 - If you cannot continue without a person, run `kan block --task <ID> "<what you need>"`, then ask.
 - Run `kan unblock --task <ID>` when that blocker is resolved.
 - If you stop with work unfinished, end with `NEXT: <one sentence>` unless a specific output format was requested.
