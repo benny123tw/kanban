@@ -174,10 +174,48 @@ struct SetupWorkflowTests {
     #expect(model.primaryTitle == "Continue", "the last rows stay until the new ones are there")
     await service.waitForToolRead(2)
     #expect(model.primaryTitle == title && model.primaryEnabled)
+    #expect(model.pathCheck == (found == .installed ? .found : .notChecked))
     guard found != .installed else { return }
     await model.primary()
     #expect(service.replaceRequests == [found == .differs])
     #expect(model.primaryTitle == "Continue")
+  }
+
+  @Test func aPressOnContinueDoesNotReplaceToolsThatTurnOutToDiffer() async {
+    let service = service()
+    let model = SetupModel(service: service) { _ in }
+    await model.primary()
+    await model.primary()
+    service.tools = service.tools.map { ToolStatus(name: $0.name, state: .differs) }
+    model.back()
+    let shown = model.primaryAction
+    #expect(model.primaryTitle == "Continue")
+    await service.waitForToolRead(2)
+    #expect(model.primaryTitle == "Replace Tools")
+
+    await model.primary(shown)
+    #expect(service.replaceRequests.isEmpty && model.step == .tools)
+    await model.primary()
+    #expect(service.replaceRequests == [true])
+  }
+
+  @Test func aPathCheckFromBeforeTheToolsWentAwayDoesNotCount() async {
+    let service = service()
+    let model = SetupModel(service: service) { _ in }
+    await model.primary()
+    await model.primary()
+    service.pausePathCheck = true
+    model.back()
+    await service.waitForPathCheck()
+    await model.primary()
+    service.tools = service.tools.map { ToolStatus(name: $0.name, state: .notInstalled) }
+    model.back()
+    await service.waitForToolRead(3)
+    #expect(model.pathCheck == .notChecked)
+
+    service.resolvePathCheck(.found)
+    for _ in 0..<10 { await Task.yield() }
+    #expect(model.pathCheck == .notChecked)
   }
 
   @Test func goingBackForgetsAFailedReplacement() async {
@@ -317,8 +355,9 @@ struct SetupWorkflowTests {
     let service = service()
     let model = await atWorkflow(service)
     model.toggleWorkflow(.claude)
-    let first = Task { await model.primary(from: .workflow) }
-    let second = Task { await model.primary(from: .workflow) }
+    let shown = model.primaryAction
+    let first = Task { await model.primary(shown) }
+    let second = Task { await model.primary(shown) }
     await first.value
     await second.value
     #expect(service.instructionInstalls.count == 1)

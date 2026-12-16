@@ -486,7 +486,7 @@ A full-window guide connects Kanban to the agents. It installs the command-line 
   - “Found kan on the PATH of your login shell”, with a check.
   - Not on the PATH yet, with an orange dot.
   - “Couldn't check your login shell”, with a gray ring, on a timeout.
-- Coming back to the step reads the tools and checks the PATH again, so it offers Install or Replace Tools when the tools changed since. A result that already passed stays until the new one says otherwise.
+- Coming back to the step reads the tools and checks the PATH again, so it offers Install or Replace Tools when the tools changed since. A result that already passed stays until the new one says otherwise, or until the tools are no longer installed. The primary button does only what it said when it was drawn, so a press on Continue never replaces tools that the new reading finds to differ.
 
 **Agents.** Cards for Claude Code and Codex always show. The note and whether the card can be picked come from the installer's state:
 

@@ -446,8 +446,9 @@ struct SetupModelTests {
     let model = SetupModel(service: service) { _ in }
     await toolsSkipped(model)
 
-    let first = Task { await model.primary(from: .agents) }
-    let second = Task { await model.primary(from: .agents) }
+    let shown = model.primaryAction
+    let first = Task { await model.primary(shown) }
+    let second = Task { await model.primary(shown) }
     await first.value
     await second.value
 

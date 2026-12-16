@@ -3,6 +3,12 @@ import Observation
 
 public enum SetupOutcome: Equatable, Sendable { case completed, deferred }
 
+/// What the primary button offered when it was drawn.
+public struct PrimaryAction: Equatable, Sendable {
+  let step: SetupStep
+  let title: String
+}
+
 public struct SummaryRow: Equatable, Sendable, Identifiable {
   public enum Mark: Sendable { case ok, todo, skipped }
   public let label: String
@@ -97,6 +103,8 @@ public final class SetupModel {
     }
   }
 
+  public var primaryAction: PrimaryAction { PrimaryAction(step: step, title: primaryTitle) }
+
   public var primaryEnabled: Bool {
     !isBusy && !finished && (step != .agents || !selected.isEmpty || !hasSelectableAgent)
       && (step != .tools || !toolsBlocked) && (step != .workflow || !workflowIsOpen || !workflowPicked.isEmpty)
@@ -116,12 +124,13 @@ public final class SetupModel {
   public var showsSetUpLater: Bool { step != .done }
 
   public func primary() async {
-    await primary(from: step)
+    await primary(primaryAction)
   }
 
-  public func primary(from step: SetupStep) async {
-    guard self.step == step, primaryEnabled else { return }
-    switch step {
+  /// Does what the button said, or nothing if it offers something else by now.
+  public func primary(_ shown: PrimaryAction) async {
+    guard shown == primaryAction, primaryEnabled else { return }
+    switch shown.step {
     case .welcome:
       await load()
       guard !finished, self.step == .welcome else { return }
@@ -146,13 +155,13 @@ public final class SetupModel {
       }
     case .agents:
       if selected.isEmpty {
-        await enterWorkflow(from: step).value
+        await enterWorkflow(from: shown.step).value
       } else {
         self.step = .review
       }
     case .review:
       if installResults != nil {
-        await enterWorkflow(from: step).value
+        await enterWorkflow(from: shown.step).value
       } else {
         await install(agents.map(\.agent))
       }
@@ -300,7 +309,9 @@ public final class SetupModel {
   private func rereadTools() async {
     let reading = toolsReading.start()
     let rows = await service.toolStatus()
-    if toolsReading.show(rows, from: reading) { replaceFailed = false }
+    guard toolsReading.show(rows, from: reading) else { return }
+    replaceFailed = false
+    if !toolsInstalled { pathCheck = .notChecked }
   }
 
   private func checkInstalledToolsPath() async {
@@ -309,7 +320,8 @@ public final class SetupModel {
     defer { checkingPath = false }
     // A check that already passed keeps its result until a new one says otherwise.
     if pathCheck != .found { pathCheck = .checking }
-    pathCheck = await service.checkPath()
+    let result = await service.checkPath()
+    pathCheck = toolsInstalled ? result : .notChecked
   }
 
   /// The agents that the user picked, as their cards show them. An agent that can no longer change drops out.

@@ -69,7 +69,9 @@ public struct SetupGuideView: View {
   }
 
   private var footer: some View {
-    HStack(spacing: 8) {
+    // Read here and not in the button's action: the model can change between the drawing and the press.
+    let action = model.primaryAction
+    return HStack(spacing: 8) {
       if model.showsBack {
         Button("Back") { model.back() }
           .buttonStyle(KanbanButtonStyle(kind: .secondary, height: Theme.Metric.setupButtonHeight))
@@ -82,11 +84,9 @@ public struct SetupGuideView: View {
           .disabled(model.isBusy)
       }
       Button {
-        // Captured now: a second press queued before the step changes must not act on the next step.
-        let step = model.step
-        Task { await model.primary(from: step) }
+        Task { await model.primary(action) }
       } label: {
-        ShortcutLabel(title: model.primaryTitle, keys: "⏎", onPrimary: true)
+        ShortcutLabel(title: action.title, keys: "⏎", onPrimary: true)
       }
       .buttonStyle(KanbanButtonStyle(kind: .primary, height: Theme.Metric.setupButtonHeight))
       .keyboardShortcut(.defaultAction)
