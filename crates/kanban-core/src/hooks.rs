@@ -11,6 +11,7 @@ use crate::config_file::{
     config_target, dangling_link, invalid_config, next_backup_path, read_file, FileContents,
     FileEdit,
 };
+use crate::instructions::{InstructionsReport, RecordedInstructions};
 use crate::login_shell::LoginShell;
 use crate::BoardError;
 
@@ -238,14 +239,21 @@ pub fn uninstall(home: &HookHome, agent: Agent, timestamp_ms: u64) -> HookReport
     report(home, agent, Action::Uninstall(timestamp_ms))
 }
 
-/// Uninstalls from every config either agent can use: the ones that `home` and the login shell name,
-/// and the defaults. Reports the configs that held hooks. Changes nothing if the login shell cannot
-/// be asked, or if a config cannot be read, in which case it reports only the unreadable ones.
+#[derive(Debug)]
+pub struct UninstallAllReport {
+    pub hooks: Vec<HookReport>,
+    pub instructions: Vec<InstructionsReport>,
+}
+
+/// Uninstalls the hooks from every config either agent can use: the ones that `home` and the login shell
+/// name, and the defaults. Then removes the agent instructions that Kanban has a record of. Reports the
+/// configs that held hooks and every recorded file. Changes nothing if the login shell or the record cannot
+/// be read, or if a file cannot be checked, in which case it reports only those files.
 pub fn uninstall_all(
     home: &HookHome,
     login_shell: &LoginShell,
     timestamp_ms: u64,
-) -> Result<Vec<HookReport>, BoardError> {
+) -> Result<UninstallAllReport, BoardError> {
     let [claude_config_dir, codex_home] = login_shell
         .variables(["CLAUDE_CONFIG_DIR", "CODEX_HOME"])
         .map_err(|error| BoardError::Unavailable(login_shell_advice(&error)))?;
@@ -284,14 +292,24 @@ pub fn uninstall_all(
             }
         }
     }
-    if !unreadable.is_empty() {
-        return Ok(unreadable);
+    let recorded = RecordedInstructions::open(home)?;
+    let blocked = recorded
+        .as_ref()
+        .map_or_else(Vec::new, RecordedInstructions::blocked);
+    if !unreadable.is_empty() || !blocked.is_empty() {
+        return Ok(UninstallAllReport {
+            hooks: unreadable,
+            instructions: blocked,
+        });
     }
-    Ok(found
-        .into_iter()
-        .map(|(agent, home)| uninstall(home, agent, timestamp_ms))
-        .filter(|report| report.changed || report.error.is_some())
-        .collect())
+    Ok(UninstallAllReport {
+        hooks: found
+            .into_iter()
+            .map(|(agent, home)| uninstall(home, agent, timestamp_ms))
+            .filter(|report| report.changed || report.error.is_some())
+            .collect(),
+        instructions: recorded.map_or_else(Vec::new, |recorded| recorded.uninstall(timestamp_ms)),
+    })
 }
 
 fn login_shell_advice(error: &io::Error) -> String {
@@ -300,7 +318,8 @@ fn login_shell_advice(error: &io::Error) -> String {
 Nothing was changed, because a config that they name could be missed. To remove the hooks by hand:
   1. Run `~/.kanban/bin/kan hooks uninstall --agent claude --agent codex`. Name only the agents you use.
   2. If you use CLAUDE_CONFIG_DIR or CODEX_HOME, run it once with them set and once with them unset.
-  3. Check that no agent config mentions `kanban-hook`, then delete Kanban's tools and only those:
+  3. Run `~/.kanban/bin/kan instructions uninstall --all`.
+  4. Check that no agent config mentions `kanban-hook`, then delete Kanban's tools and only those:
      cd ~/.kanban/bin && rm -f kan kanban-hook .kanban-tools.json .kanban-tools.lock \
          .kanban-tools.recovery.json kan.kanban-tmp kanban-hook.kanban-tmp \
          kan.kanban-previous kanban-hook.kanban-previous \

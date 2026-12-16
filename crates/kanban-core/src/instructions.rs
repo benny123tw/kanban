@@ -223,6 +223,18 @@ impl RecordedInstructions {
         Ok(Store::open_existing(&home.home)?.map(Self))
     }
 
+    /// Reports only the files that an uninstall could not check.
+    pub(crate) fn blocked(&self) -> Vec<InstructionsReport> {
+        self.inspections()
+            .filter_map(|inspection| {
+                let error = inspection.uninstall_blocker()?;
+                let mut report = inspection.report();
+                report.error = Some(error);
+                Some(report)
+            })
+            .collect()
+    }
+
     pub(crate) fn uninstall(mut self, timestamp_ms: u64) -> Vec<InstructionsReport> {
         let inspections: Vec<_> = self.inspections().collect();
         if inspections.is_empty() {

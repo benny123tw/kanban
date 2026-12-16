@@ -202,11 +202,13 @@ pub(crate) enum HooksCommand {
         /// Agent to configure, repeatable
         #[arg(long = "agent", value_name = "AGENT", group = "target")]
         agents: Vec<HookAgent>,
-        /// Remove the hooks from every Claude Code and Codex config that has them
+        /// Remove the hooks from every Claude Code and Codex config that has them, and Kanban's
+        /// instructions from every file where it added them
         ///
-        /// Besides the default directories, kan looks where CLAUDE_CONFIG_DIR and CODEX_HOME point,
-        /// both in its own environment and in your login shell. If it cannot read a config or ask the
-        /// login shell, it changes nothing and exits 1.
+        /// For the hooks, kan looks in the default directories and where CLAUDE_CONFIG_DIR and
+        /// CODEX_HOME point, both in its own environment and in your login shell. For the
+        /// instructions, it uses its own record. If it cannot check a file or ask the login shell, it
+        /// changes nothing and exits 1. Instructions that you changed stay, and kan prints their path.
         #[arg(long, group = "target")]
         all: bool,
     },
