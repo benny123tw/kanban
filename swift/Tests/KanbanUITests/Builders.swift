@@ -53,11 +53,23 @@ func task(
 
 func snapshot(
   now: UInt64 = 1_000_000_000, tasks: [TaskView], archived: [TaskView] = [], unassigned: [SessionView] = [],
-  dismissed: [SessionView] = [], bad: UInt64 = 0
+  dismissed: [SessionView] = [], bad: UInt64 = 0, catchUp: [CatchUpEntry] = []
 ) -> BoardSnapshot {
   BoardSnapshot(
     nowMs: now, tasks: tasks, unassigned: unassigned, badEventLines: bad, badTaskLines: 0, archivedTasks: archived,
-    dismissed: dismissed)
+    dismissed: dismissed, catchUp: catchUp)
+}
+
+func catchUpEntry(
+  _ subject: SeenSubject, _ group: CatchUpGroup, changed: UInt64 = 1, _ changes: [CatchUpChange] = [], more: UInt64 = 0
+) -> CatchUpEntry {
+  CatchUpEntry(
+    subject: subject, group: group, changedMs: changed, changes: changes, moreChanges: more,
+    marks: [SeenMark(subject: subject, throughMs: changed)])
+}
+
+func catchUpChange(_ kind: CatchUpChangeKind, _ text: String? = nil, agent: String? = "claude") -> CatchUpChange {
+  CatchUpChange(tsMs: 1, kind: kind, text: text, agent: agent)
 }
 
 /// Adapts a read of one task to the model's. Sessions are read from the logs.

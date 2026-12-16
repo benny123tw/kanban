@@ -4,7 +4,7 @@ import KanbanBindings
 import Observation
 
 public enum BoardSection: CaseIterable, Hashable, Sendable {
-  case board, needsYou, working, waiting, done
+  case board, needsYou, working, waiting, done, catchUp
 }
 
 public enum DetailField: Hashable, Sendable {
@@ -163,6 +163,8 @@ public final class BoardModel {
   @ObservationIgnored private var requestedReads = 0
   /// Refreshes leave this unchanged so they can serve a pending J or K press.
   private(set) var navigation = 0
+  /// Whether the board window shows the pages. A closed window does not, and neither does one where the setup guide or
+  /// a failure takes their place, although the model still opens and reads details then.
   @ObservationIgnored private var presentsPages = false
   @ObservationIgnored private var completedReads = 0
   @ObservationIgnored private var reader: Task<Void, Never>?
@@ -183,6 +185,9 @@ public final class BoardModel {
   /// Whether the detail was read since it was opened. A page restored from history shows a
   /// cached copy until then, and edits must not act on it.
   private var detailWasRead = false
+  /// Whether this visit to the open detail already marked what it showed as seen.
+  @ObservationIgnored private var visitMarked = false
+  private(set) var markSeenError: String?
   @ObservationIgnored private var liveDetailLoad: (key: DetailKey, generation: Int, task: Task<Void, Never>)?
   /// Pull reads wait for this, because a board that is still running serves its last publication.
   @ObservationIgnored private var nativeStop: Task<Void, Never>?
@@ -411,9 +416,9 @@ public final class BoardModel {
     await stopLive()
   }
 
-  /// Every write to `tasks.jsonl` goes through here. Shutdown waits for each one this starts,
-  /// because `tasks.lock` is a file only its writer removes. Nil once shutdown has begun, when
-  /// nothing is written.
+  /// Every write to the data directory goes through here. Shutdown waits for each one this starts,
+  /// because `tasks.lock` and the new `seen.json` before its rename are files only their writer
+  /// removes. Nil once shutdown has begun, when nothing is written.
   private func writeLedger<T: Sendable>(
     _ write: @escaping @Sendable () throws -> T
   ) async -> Result<T, any Error>? {
@@ -625,6 +630,7 @@ public final class BoardModel {
       detailError = nil
       detailWasRead = true
       loadedKey = key
+      markVisit()
     case .failure(let error):
       switch error as? BoardError {
       case .Superseded?, .Unavailable?:
@@ -998,25 +1004,26 @@ public final class BoardModel {
 
   /// The detail opens over the page on screen, which Esc returns to.
   public func open(_ target: DetailTarget) async {
-    if case .task(let taskID) = target {
-      // Before `navigate` records the page, so Back returns to it with the opened task selected.
-      if page == .board { selectedTaskID = taskID }
-      if let list = page.listPage, let selection = ListSelection(taskID, in: listRows(list)) {
-        listSelections[list] = selection
-      }
+    // Before `navigate` records the page, so Back returns to it with the opened row selected.
+    if case .task(let taskID) = target, page == .board { selectedTaskID = taskID }
+    if let list = page.listPage, let selection = ListSelection(target, in: listRows(list)) {
+      listSelections[list] = selection
     }
+    // Opening the detail that is already open, as from a notification, is a visit too.
+    visitMarked = false
     navigate {
       if case .task(let taskID) = target { selectedTaskID = taskID }
       show(target, cached: nil)
     }
     await loadOpenDetail()
+    markVisit()
   }
 
   public func closeDetail() {
     navigate { hideDetail() }
   }
 
-  func listSelection(on list: ListPage) -> String? { listSelections[list]?.taskID }
+  func listSelection(on list: ListPage) -> DetailTarget? { listSelections[list]?.target }
 
   /// Sets the selection directly: `select` navigates, and a cursor move adds no history page.
   func moveCursor(_ move: CursorMove) {
@@ -1032,25 +1039,25 @@ public final class BoardModel {
   }
 
   func openCursor() async {
-    guard !pagesCovered, let taskID = cursorTask else { return }
-    await open(taskID)
+    guard !pagesCovered, let target = cursorTarget else { return }
+    await open(target)
   }
 
-  /// The task Return opens: the page's selection, while the page draws it.
-  private var cursorTask: String? {
+  /// What Return opens: the page's selection, while the page draws it.
+  private var cursorTarget: DetailTarget? {
     if let list = page.listPage {
-      guard let taskID = listSelections[list]?.taskID, listRows(list).contains(taskID) else { return nil }
-      return taskID
+      guard let target = listSelections[list]?.target, listRows(list).contains(target) else { return nil }
+      return target
     }
     guard page == .board, let selectedTaskID, shownBoard?.drawsCard(selectedTaskID) == true else { return nil }
-    return selectedTaskID
+    return .task(selectedTaskID)
   }
 
-  private func listRows(_ list: ListPage) -> [String] {
+  private func listRows(_ list: ListPage) -> [DetailTarget] {
     projection?.listOrder(list, showingArchived: showsArchivedTasks) ?? []
   }
 
-  /// A selected task that left its list hands the selection to the row that took its place.
+  /// A selected row that left its list hands the selection to the row that took its place.
   private func resolveListSelections() {
     var resolved: [ListPage: ListSelection] = [:]
     for (list, selection) in listSelections {
@@ -1092,8 +1099,14 @@ public final class BoardModel {
   }
 
   func setPagePresentationActive(_ active: Bool) {
-    presentsPages = active
-    if !active { pageTurn = nil }
+    if active {
+      presentsPages = true
+      markVisit()
+    } else {
+      leaveDetail()
+      presentsPages = false
+      pageTurn = nil
+    }
   }
 
   func detailPage(for taskID: String, revealing: HistoryEntry? = nil) -> DetailPage<TaskDetail, TaskView> {
@@ -1165,6 +1178,7 @@ public final class BoardModel {
 
   private func show(_ target: DetailTarget, cached: LoadedDetail?) {
     guard openDetail != target else { return }
+    leaveDetail()
     endDetailEditing()
     detailWasRead = false
     openDetail = target
@@ -1174,6 +1188,7 @@ public final class BoardModel {
   }
 
   private func hideDetail() {
+    leaveDetail()
     endDetailEditing()
     detailWasRead = false
     detailGeneration += 1
@@ -1182,6 +1197,39 @@ public final class BoardModel {
     detailError = nil
     loadedKey = nil
     liveDetailLoad = nil
+  }
+
+  // MARK: Seen
+
+  /// The marks of the detail on screen, once it was read in this visit.
+  private var marksOnScreen: [SeenMark]? {
+    guard presentsPages, detailWasRead, let loadedDetail, loadedDetail.target == openDetail else { return nil }
+    return loadedDetail.unseen
+  }
+
+  /// Marks what the open detail shows, once per visit. Later reads mark nothing until the user leaves, who may have
+  /// walked away from the open page.
+  private func markVisit() {
+    guard !visitMarked, let marks = marksOnScreen else { return }
+    visitMarked = true
+    Task { await markSeen(marks) }
+  }
+
+  private func leaveDetail() {
+    if let marks = marksOnScreen { Task { await markSeen(marks) } }
+    visitMarked = false
+  }
+
+  /// Returns once the board shows it.
+  func markSeen(_ marks: [SeenMark]) async {
+    guard let board, !marks.isEmpty, let result = await writeLedger({ try board.markSeen(marks: marks) }) else { return }
+    switch result {
+    case .success(let revision):
+      markSeenError = nil
+      if let revision, isLive { await waitForRevision(revision) } else { await refresh() }
+    case .failure(let error):
+      markSeenError = (error as? DirectoryUnavailable)?.message ?? Self.message(for: error)
+    }
   }
 
   private func loadOpenDetail() async {
@@ -1277,6 +1325,7 @@ public final class BoardModel {
       loadedDetail = loaded
       detailError = nil
       detailWasRead = true
+      markVisit()
       return boardHasOpenDetail && !detailMatchesBoard
     case .failure(let error):
       loadedDetail = nil

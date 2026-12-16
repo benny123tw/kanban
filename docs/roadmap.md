@@ -14,8 +14,8 @@ Each step can ship on its own, in this order.
 2. **Copy Handoff.** Give a fresh Claude Code or Codex session enough context to continue.
    - Done: **Copy handoff** in the task detail and the command palette, and `kan handoff`, give [one text](DESIGN.md#90-what-the-desktop-app-must-show-required) with the goal, blockers, progress, decisions and reasons, next step, branch and worktree. It ends with the first steps for the new session, such as `kan claim`.
    - Include issue and pull request links as M5 and M6 make them available.
-3. **Catch Up.** Use the local event log and task timeline to show what changed since you last looked. Lead with tasks that need a response, then show what finished and what is still running. Each entry opens the task that explains it, or the session's page when no task has the session.
-   - Kanban remembers what you have seen for each task. Opening a task marks it as seen, and **Mark All as Seen** clears the rest. A glance at the menu bar popover changes nothing.
+3. **Catch Up.** Show what changed since you last looked.
+   - Done: the [Catch Up page](DESIGN.md#90-what-the-desktop-app-must-show-required) leads with what needs a response, then shows what finished, what is still running, and other changes. Each row opens the task that explains it, or the session's page when no task has the session. Kanban [remembers what you have seen](DESIGN.md#71-storage) for each task. Opening a task marks it as seen, and **Mark All as Seen** clears the rest. A glance at the menu bar popover changes nothing.
    - Old session activity can [expire after 30 days](DESIGN.md#71-storage). Task notes stay.
 4. **Pin and snooze.** Pin an important task, or snooze its reminder until a chosen time.
 5. **Projects.** Group related repositories into a project, mark favorite projects, and filter the board by project or repository. Keep **Needs you** available across all projects. Extend ⌘K search to repository and branch names.

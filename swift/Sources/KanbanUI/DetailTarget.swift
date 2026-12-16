@@ -26,6 +26,13 @@ public enum LoadedDetail: Equatable, Sendable {
     }
   }
 
+  var unseen: [SeenMark] {
+    switch self {
+    case .task(let detail): detail.unseen
+    case .session(let detail): detail.unseen
+    }
+  }
+
   var taskDetail: TaskDetail? {
     if case .task(let detail) = self { detail } else { nil }
   }

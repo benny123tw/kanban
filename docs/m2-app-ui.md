@@ -274,7 +274,7 @@ From top to bottom:
 3. **Unassigned** disclosure with the session count, collapsed at launch. Expanded, it lists §3.6 rows, each with a ghost **Assign** menu (**New Task…**, then the open tasks; see DESIGN §9.0), followed by “Unassigned sessions never notify.” It is disabled at zero. Each row also has **Dismiss**, and **Dismiss All Ended** sits above the rows (§3.6). Click a row to open the session's page, or drag it onto a card that is not Done to assign it. The list scrolls to the row of the open session when J, K, or **Dismiss** on the page moves to one out of view. Below it, a **Dismissed** disclosure appears only when there are dismissed sessions, also when Unassigned is empty. It is collapsed at launch and shows its count. Its rows have the title in `inkSecondary`, the same detail line, and a ghost **Restore** button, and open the session's page too. Only these two lists scroll: navigation above it and the footer below it stay in the window.
 4. Footer pinned to the bottom: the resolved data directory from `Board.data_dir()` in SF Mono 10.5, `inkTertiary`, selectable. When the snapshot skipped lines, add “N log lines skipped” above it.
 
-M2 has no other sidebar items. See [§12](#12-deferred-to-m3). M3 adds the status lists in §4.6. Holding ⌘ shows the section shortcuts beside their labels (§4.10).
+M2 has no other sidebar items. See [§12](#12-deferred-to-m3). M3 adds the status lists in §4.6, and M4 adds **Catch Up** below them (§4.12). Holding ⌘ shows the section shortcuts beside their labels (§4.10).
 
 ### 4.2 Toolbar
 
@@ -327,13 +327,15 @@ All Rust calls run off the main actor. Errors surface as text near the control t
 | Dismiss, Dismiss All Ended, Undo, Restore | Call `dismiss_sessions`, `dismiss_ended_sessions`, or `undismiss_sessions` with the rows' session keys, then refresh. The call returns the keys it changed; Undo passes those back. The sessions are reserved from the click until the refresh, as they are for create and assign, so one session never has two writes racing: its **Assign** menu and drag are off meanwhile, and a session that is being assigned is left out of a bulk dismissal. An error shows in the notice below the list. Each of these actions replaces the previous notice. When a dismissal takes the open session off the list, its page moves on to the next one (§9.2) |
 | New Task (⌘N) | Opens a sheet on the board window with a title field, **Create** (primary), and **Cancel**. Create calls `create_task(title)`, which writes `by = "user"`. On success, refresh and select the new card. Both create actions first check that an explicit data directory still exists, so a mistyped `--data-dir` is never created. “On success, refresh” means a read that starts after the write: a read already running is followed by one more. From the popover, New Task opens the board window first |
 | Open Board (⌘O) | Opens and activates the board window |
+| Mark All as Seen | Marks the rows of **Catch Up** that are on screen (§4.12). An error shows above the rows |
 | Quit | Terminates the app once the task writes in flight finish, after at most 10 seconds (below) |
 
-**Quitting waits for task writes** ([#142](https://github.com/benny123tw/kanban/issues/142)). Every write the app makes to `tasks.jsonl` goes through one path in `BoardModel`: both create actions, assign, dismiss and its undo, the detail's edits, **Done**, **Reopen**, **Archive**, **Unarchive**, **Archive all**, and the automatic archive (§4.8). Quitting waits until every write on that path has finished, or for at most 10 seconds, then stops the live worker.
+**Quitting waits for task writes** ([#142](https://github.com/benny123tw/kanban/issues/142)). Every write the app makes to `tasks.jsonl` goes through one path in `BoardModel`: both create actions, assign, dismiss and its undo, the detail's edits, **Done**, **Reopen**, **Archive**, **Unarchive**, **Archive all**, and the automatic archive (§4.8). What you have seen (§4.12) takes the same path to `seen.json`. Quitting waits until every write on that path has finished, or for at most 10 seconds, then stops the live worker.
 
 - `tasks.lock` is a file that only its writer removes. A process that exits mid-write leaves the file behind. Every other writer, `kan` and the hooks included, then waits for the file. A writer gives up after 3 seconds, and the file counts as leftover only once it is 10 seconds old ([DESIGN §5.4](DESIGN.md#54-task-layer-new--taskrs)).
 - Quitting waits at most 10 seconds, the age at which other writers treat `tasks.lock` as leftover. The app reads that age from kanban-core's `LOCK_STALE_AFTER` through `lock_stale_after_ms`, so the two cannot drift apart.
 - A write holds the lock only while it reads `tasks.jsonl` and appends, which takes milliseconds. It waits at most 3 seconds for a lock that another process holds. A write still running after 10 seconds is almost always stuck before it takes the lock: assign and create from session look up Git first, and that lookup has no timeout. Quitting then leaves no lock behind. In the rare case that the write holds the lock when quitting goes ahead, the lock it leaves delays other writers by at most 10 seconds.
+- A write to `seen.json` takes no lock, but a write that is cut off can leave `seen.json.kanban-tmp` behind. The next one removes it.
 - Once quitting begins, no new write starts. An action that would write returns without writing and without an error, because the window closes a moment later. Create and assign return the outcome `quitting`, and the New Task sheet stays as it is.
 - Reads take no lock, so quitting does not wait for them. The live worker rotates the event log under `events.lock`. Quitting stops the worker, and the stop waits for a rotation in progress.
 - A crash or a forced quit can still cut a write off and leave the last line of `tasks.jsonl` incomplete. Readers skip that line and count it as a bad line. The next write starts on a new line, so the cut line never joins a new op.
@@ -351,6 +353,7 @@ All Rust calls run off the main actor. Errors surface as text near the control t
 ## 8. Accessibility
 
 - Cards and rows are buttons. Their label reads ID, title, status, agents, session count, and age, for example “KAN-19, Task timeline projection in core, Working, Claude and Codex, 3 sessions, updated 12 seconds ago”.
+- A Catch Up row reads its ID or agent, title, status, each of its lines, and the age of the change, for example “KAN-19, Task timeline projection in core, Needs you, Claude is waiting: Install browsers, 2 more changes, changed 3 hours ago”.
 - Icon-only and repeated buttons carry a specific label, for example “Copy resume command for KAN-18” or “Dismiss Review PR 154”.
 - A session's row is a group. Its first element is the button that opens the page, whose label reads title, agent, state, and age, for example “Review PR 154, Codex, idle, active 5 minutes ago”. The row's own buttons follow. The open session's button reads as selected.
 - Everything is reachable with the keyboard. Focus rings use the system style. The board's cards and the list pages' rows also have a keyboard cursor, which VoiceOver reads as selected (§4.9).
@@ -635,9 +638,10 @@ The list is at most 389 pt tall: the padding, both headers, and eight and a half
 | Actions | **Mark done** for an unfinished task, **Reopen** and **Archive** for a done task, or **Reopen** and **Unarchive** for an archived task | Only while the open detail can act (§9) and no edit is open |
 | Actions | **Copy handoff** | Only while the open detail can act (§9). An open edit does not remove it |
 | Actions | **Copy resume command** | When the palette opens over a task with a resume command: the open detail's task, or the card selected on the board |
+| Actions | **Mark All as Seen** | While Catch Up is on screen and has rows (§4.12) |
 | Actions | **New Task** (⌘N), **Refresh** (⌘R), **Keyboard Shortcuts** | Always |
 | Actions | **Back** (⌘[), **Forward** (⌘]) | When there is a page to go to |
-| Actions | **Go to** each sidebar section (⌘1 to ⌘5) | Every section except the one on screen. With a detail open, every section, because Go to the section under the detail closes the detail |
+| Actions | **Go to** each sidebar section (⌘1 to ⌘6) | Every section except the one on screen. With a detail open, every section, because Go to the section under the detail closes the detail |
 
 Tasks come first because the palette is mostly for jumping to a task, as its placeholder says. 0.2 listed commands first.
 
@@ -802,7 +806,7 @@ All four phases of the keyboard navigation design are complete. Count prefixes s
 
 #### List pages
 
-Needs you, Working, Waiting for next, and Done each keep a selected row, which the keyboard moves. The list keys are the board's actions with the list scope added (§4.11), so a rebinding applies on both.
+Needs you, Working, Waiting for next, Done, and Catch Up each keep a selected row, which the keyboard moves. A row is a task, or on Catch Up also a session. The list keys are the board's actions with the list scope added (§4.11), so a rebinding applies on both.
 
 | Key | Behavior on a list page |
 | --- | --- |
@@ -873,7 +877,7 @@ The table lists what each place does with a key it has no use for. `PaletteWindo
 
 Hold ⌘ alone for 400 ms in the key board window to show badges. The delay prevents a flash during quick shortcuts such as ⌘C, ⌘K, and ⌘N. Releasing ⌘, pressing any other key, adding another modifier, losing the key window, or opening the command palette, New Task sheet, Keyboard Shortcuts, or setup guide starts hiding the badges immediately and cancels a pending show. If ⌘ is still down after any of these interruptions, release and press it again to start a new hold.
 
-The sidebar badges label **Board**, **Needs you**, **Working**, **Waiting for next**, and **Done** with ⌘1 through ⌘5, including the selected item. The toolbar badges label **Back** (⌘[) and **Forward** (⌘]). **Refresh** and **New Task** already show ⌘R and ⌘N in their labels, so they get no second badge. The command palette has no opening button, and **Archive All Done…** has no shortcut. Badges are scoped to the board window because the menu bar popover's shortcuts are local to its buttons.
+The sidebar badges label **Board**, **Needs you**, **Working**, **Waiting for next**, **Done**, and **Catch Up** with ⌘1 through ⌘6, including the selected item. The toolbar badges label **Back** (⌘[) and **Forward** (⌘]). **Refresh** and **New Task** already show ⌘R and ⌘N in their labels, so they get no second badge. The command palette has no opening button, and **Archive All Done…** and **Mark All as Seen** have no shortcut. Badges are scoped to the board window because the menu bar popover's shortcuts are local to its buttons.
 
 Badges reuse the palette's `Keycap` and overlay the controls to prevent layout shift. Sidebar badges sit near the trailing edge, clear of the labels and counts. History badges sit below their chevrons. Disabled buttons dim the badge with the rest of the button. Badges fade in and out over 120 ms using `Theme.Motion.hover`. With Reduce Motion they switch instantly.
 
@@ -903,7 +907,7 @@ A cleared action has no key equivalent and shows no keycap or badge. Views get t
 | --- | --- | --- |
 | `global` | Every app, through a system-wide hotkey | Needs ⌘, ⌥, or ⌃ |
 | `app` | Menu commands and window controls | Needs ⌘ |
-| `board`, `list`, `detail` | Behind the focus gate in §4.9: the board, the four list pages, and a task's detail or a session's page | May use bare keys, never ⌘ |
+| `board`, `list`, `detail` | Behind the focus gate in §4.9: the board, the five list pages, and a task's detail or a session's page | May use bare keys, never ⌘ |
 | `palette` | The palette's search field | ⌃, optionally with ⇧, never ⌥ |
 
 Page keys leave ⌘ to the menus. AppKit offers a ⌘ key to the menu bar before the board sees it, and matches a menu item by the character the key types with Shift as well as by the chord. A board key such as ⇧⌘1 would therefore be lost to New Task bound to ⌘! on a layout where `!` is unshifted. Every `app` action and every menu item in `KeyChord.usedByMenu` needs ⌘. The Window menu items without ⌘ need Fn, and the board drops keys pressed with Fn. A board or detail key without ⌘ can't reach a menu, so the recorder needs no check against the menus' effective keys. None of the defaults uses ⌘.
@@ -1067,6 +1071,41 @@ Nothing polls. If the other app releases the chord while Kanban stays in the bac
 **Shortcuts sheet.** The sheet lists the app's window commands, so it also lists the bound global actions, under Anywhere on your Mac (§4.9). It shows the effective binding even when macOS refused it. Settings shows the reason.
 
 **Tests.** `GlobalHotKeys` keeps the registration state and talks to macOS through `HotKeyRegistrar`, so Swift tests drive refusals and retries with a fake. One test uses the Carbon registrar. It registers ⌃⌥⇧⌘J, checks that a second exclusive registration fails, and sends itself a `kEventHotKeyPressed` event. It runs only where a probe registration of that chord succeeds, and it shows as skipped elsewhere. A sandboxed session refused every hotkey with `eventInternalErr` (-9868), and another app may hold the chord. The probe calls Carbon directly, so a fault in the registrar still fails the test. CI's `mac` job runs it through `make -C swift test` on the macOS runner, and the log says whether it ran or was skipped. Layout tests read layouts that ship with macOS, such as Brazilian ABNT2, ABC – AZERTY, and Dvorak – QWERTY ⌘, by ID without selecting them, and skip where the session can't read input sources. No test presses a real key, because posting key events needs Accessibility permission.
+
+### 4.12 Catch Up (M4)
+
+**Catch Up** (⌘6) names every task and unassigned session that changed since you last looked at it. [DESIGN §9.0](DESIGN.md#90-what-the-desktop-app-must-show-required), item 7, has the rules for what counts, how rows are grouped, and when something becomes seen. This section has the page.
+
+It sits below Done in the sidebar, so ⌘1 to ⌘5 keep their pages, with the number of its rows in `inkTertiary` when it is not zero. Its glyph is `clock.arrow.circlepath` in `inkNav`, because color stands for status only. The page has the layout of the status lists (§4.6) with the toolbar subtitle “Since you last looked”. The subtitle is short because **Mark All as Seen** also has to fit in the toolbar at the minimum window width.
+
+| Group | Glyph | Rows |
+| --- | --- | --- |
+| Needs you | Needs you | Tasks and sessions that wait for you, and blocked tasks |
+| Finished | Done | Tasks that are done, and tasks and sessions whose last turn ended |
+| Still working | Working | Tasks and sessions with a turn in progress |
+| Other changes | None | The rest, such as an open task with a new note, or a turn that was stopped |
+
+Empty groups are hidden. In each group, tasks come before sessions, and the newest change comes first.
+
+**Rows.** A row has the status glyph, the ID, the title in 13 medium, and the age of the newest change. A session without a task shows its agent's avatar in place of the ID. Below the title are the newest three lines in 12.5 pt `inkSecondary`, newest first, one for each session and one for each change of the task. Then comes “N more changes” when there are more. A fourth change is shown itself, because “1 more change” would take the same room. A finished task ends with “Next: …”, by the rule of the other lists (§4.6). A next step that core took from the newest note is left out, because the note is a change of its own. The title and each line stay on one line and are cut off with an ellipsis. The row is as tall as its lines, with 10 pt above and below.
+
+| What happened | Line |
+| --- | --- |
+| A session waits for you | “Claude is waiting: Install browsers”, or “Claude is waiting for your input” without a reason |
+| A turn ended | “Claude finished its turn” |
+| A turn failed, was interrupted, or was cut off | “Claude stopped before its turn ended” |
+| A session works | “Claude started working” |
+| A note | “Claude noted: …” |
+| Blocked, unblocked | “Claude blocked it: …”, “Claude unblocked it” |
+| Done, reopened, created | “Claude marked it done”, “Claude reopened it”, “Claude created the task” |
+
+A change of a task without an agent drops the name: “Noted: …”, “Blocked: …”, “Marked done”.
+
+**Reading the page.** Clicking a row opens the task, or the session's page (§9.2), and the row leaves the list. The row below then has the selection, so Return, Esc, and Return again walk through the page. J and K in the detail still walk the board column, as from any list (§4.9). A footnote reads “A row leaves once you open its task or session. What you change yourself is not listed.”
+
+**Mark All as Seen** is a secondary button in the toolbar and an action in the command palette (§4.7). It covers exactly the rows that were on screen at the click. A change that arrives later stays. It does not ask first and has no undo. With no rows it is disabled.
+
+With no rows, the page reads “You’re all caught up.” When `seen.json` cannot be read, it reads “Kanban can’t tell what is new. It could not read seen.json in its data directory, or a newer version of Kanban wrote it.” A mark that could not be saved shows its error above the rows in `blockedText`, and the rows stay.
 
 ## 12. Deferred to M3
 

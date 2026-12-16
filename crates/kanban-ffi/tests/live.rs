@@ -9,7 +9,7 @@ use std::{
 use kanban_core::paths::{EVENTS_FILE, EVENTS_ROTATED_FILE, TASKS_FILE};
 use kanban_ffi::{
     Board, BoardError, BoardIssue, BoardNotification, BoardObserver, BoardSnapshot, ObserverError,
-    SessionState, TaskStatus, TimelineEntryKind,
+    SeenMark, SessionState, TaskStatus, TimelineEntryKind,
 };
 
 const TIMEOUT: Duration = Duration::from_secs(6);
@@ -243,6 +243,104 @@ fn a_dismissal_and_its_undo_are_published() {
     let (restored, snapshot) = updated(&receive, |s| s.dismissed.is_empty());
     assert!(restored > hidden);
     assert_eq!(snapshot.unassigned[0].key, "codex:scratch");
+    board.stop();
+}
+
+#[test]
+fn a_mark_is_published_in_a_later_revision_and_stays_in_every_one_after_it() {
+    let directory = tempfile::tempdir().unwrap();
+    let dir = directory.path();
+    append(dir, TASKS_FILE, TASK);
+    append(
+        dir,
+        TASKS_FILE,
+        r#"{"ts_ms":1,"op":"claim","task":"KAN-1","session":"codex:work"}"#,
+    );
+    let board = board(dir);
+    let receive = start(&board, false);
+    updated(&receive, |s| !s.tasks.is_empty());
+
+    let later = kanban_core::now_ms() + 1_000;
+    let event = |name: &str, ts_ms: u64| {
+        format!(
+            r#"{{"agent":"codex","session_id":"work","event":"{name}","ts_ms":{ts_ms},"detail":{{"tool_name":"Bash"}}}}"#
+        )
+    };
+    append(dir, EVENTS_FILE, &event("UserPromptSubmit", later));
+    let (working, shown) = updated(&receive, |s| !s.catch_up.is_empty());
+    let detail = board.task_detail_at("KAN-1".into(), working).unwrap();
+    assert_eq!(detail.unseen, shown.catch_up[0].marks);
+
+    let marked = board.mark_seen(detail.unseen).unwrap().unwrap();
+    assert!(marked > working);
+    let (revision, snapshot) = updated(&receive, |_| true);
+    assert_eq!(revision, marked);
+    assert!(snapshot.catch_up.is_empty());
+    let detail = board.task_detail_at("KAN-1".into(), marked).unwrap();
+    assert!(detail.unseen.is_empty());
+    assert_eq!(
+        board.mark_seen(shown.catch_up[0].marks.clone()),
+        Ok(Some(marked)),
+        "a mark that changes nothing publishes nothing"
+    );
+    assert!(receive.try_recv().is_err());
+
+    append(dir, EVENTS_FILE, &event("PostToolUse", later + 1));
+    let (_, snapshot) = updated(&receive, |s| {
+        s.tasks[0].sessions[0].last_event_ms == later + 1
+    });
+    assert!(snapshot.catch_up.is_empty());
+    append(dir, EVENTS_FILE, &event("Stop", later + 2));
+    updated(&receive, |s| s.catch_up.len() == 1);
+    board.stop();
+}
+
+#[test]
+fn a_mark_shows_in_the_revision_it_returns_even_when_no_row_goes() {
+    let directory = tempfile::tempdir().unwrap();
+    let dir = directory.path();
+    let board = board(dir);
+    append(dir, TASKS_FILE, TASK);
+    let receive = start(&board, false);
+    updated(&receive, |s| !s.tasks.is_empty());
+
+    let later = kanban_core::now_ms() + 1_000;
+    append(
+        dir,
+        EVENTS_FILE,
+        &format!(
+            r#"{{"agent":"codex","session_id":"away","event":"UserPromptSubmit","ts_ms":{later}}}"#
+        ),
+    );
+    for line in [
+        r#""op":"note","task":"KAN-1","text":"Half way","by":"agent""#,
+        r#""op":"done","task":"KAN-1","by":"user""#,
+        r#""op":"archive","task":"KAN-1","by":"user""#,
+        r#""op":"dismiss","session":"codex:away","by":"user""#,
+    ] {
+        append(dir, TASKS_FILE, &format!(r#"{{"ts_ms":{later},{line}}}"#));
+    }
+    let (mut revision, shown) = updated(&receive, |s| {
+        s.archived_tasks.len() == 1 && s.dismissed.len() == 1
+    });
+    assert!(shown.catch_up.is_empty());
+
+    let task = |revision| {
+        let detail = board.task_detail_at("KAN-1".into(), revision).unwrap();
+        detail.unseen
+    };
+    let session = |revision| {
+        let detail = board
+            .session_detail_at("codex:away".into(), revision)
+            .unwrap();
+        detail.unseen
+    };
+    for unseen in [&task as &dyn Fn(u64) -> Vec<SeenMark>, &session] {
+        let marks = unseen(revision);
+        assert_eq!(marks.len(), 1);
+        revision = board.mark_seen(marks).unwrap().unwrap();
+        assert!(unseen(revision).is_empty());
+    }
     board.stop();
 }
 

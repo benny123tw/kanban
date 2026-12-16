@@ -1,5 +1,6 @@
 use kanban_core::{board as core, session, task};
 
+use crate::catch_up::CatchUpEntry;
 use crate::detail::{Intent, NextStep};
 
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
@@ -16,6 +17,12 @@ pub struct BoardSnapshot {
     /// Sessions hidden from `unassigned`
     #[uniffi(default)]
     pub dismissed: Vec<SessionView>,
+    /// In the order the Catch Up page shows them
+    #[uniffi(default)]
+    pub catch_up: Vec<CatchUpEntry>,
+    /// `seen.json` cannot be read, so an empty `catch_up` does not mean that nothing changed.
+    #[uniffi(default = false)]
+    pub catch_up_unavailable: bool,
 }
 
 impl From<core::BoardSnapshot> for BoardSnapshot {
@@ -39,6 +46,8 @@ impl From<core::BoardSnapshot> for BoardSnapshot {
             bad_event_lines,
             bad_task_lines,
             notification_ids,
+            catch_up: Vec::new(),
+            catch_up_unavailable: false,
         }
     }
 }
@@ -208,6 +217,7 @@ impl From<task::TaskNote> for TaskNote {
             op,
             text,
             session,
+            by: _,
         } = note;
         Self {
             ts_ms,

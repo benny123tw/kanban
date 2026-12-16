@@ -67,6 +67,8 @@ pub struct Session {
     pub next_marker_ms: Option<u64>,
     pub last_turn_ended_with_question: bool,
     pub blocked_reason: Option<String>,
+    /// The `blocked_reason` of the request itself, which a reminder of it replaces there.
+    question: Option<String>,
     pub event_count: u64,
     /// At least one turn ran. `transitions` cannot tell when the log starts with the end of a turn,
     /// because the session was idle before and after it.
@@ -91,6 +93,28 @@ pub struct Session {
     pub transitions: Vec<StateTransition>,
     /// The state the timeline last showed, kept current while the session is ended so a revival is compared with it.
     shown_state: SessionState,
+    /// A turn started and has not ended. `raw_state` cannot tell, because Claude's context compaction starts the
+    /// session again in the middle of a turn, which makes it idle.
+    pub(crate) turn_open: bool,
+    /// The newest event that is news to someone who was away. A session start or end without an open turn and tool
+    /// activity within a turn leave it. `transitions` cannot stand in for it: a start can make a session idle, and a
+    /// turn that ends after Claude compacted its context was idle already.
+    pub last_change: Option<SessionChange>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SessionChange {
+    pub ts_ms: u64,
+    pub kind: SessionChangeKind,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SessionChangeKind {
+    Working,
+    NeedsInput,
+    TurnEnded,
+    /// The turn failed, was interrupted, or was open when the session ended.
+    TurnStopped,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -160,6 +184,7 @@ impl Session {
             next_marker_ms: None,
             last_turn_ended_with_question: false,
             blocked_reason: None,
+            question: None,
             event_count: 0,
             had_turn: false,
             ended_turns: HashSet::new(),
@@ -171,6 +196,8 @@ impl Session {
             clear_ends: Vec::new(),
             transitions: Vec::new(),
             shown_state: SessionState::Idle,
+            turn_open: false,
+            last_change: None,
         }
     }
 
@@ -218,6 +245,12 @@ impl Session {
 fn apply_event(s: &mut Session, ev: &Event, event_order: Option<usize>) {
     s.event_count += 1;
     let kind = ev.kind();
+    let before = Before {
+        state: s.raw_state,
+        ended: s.ended,
+        turn_open: s.turn_open,
+    };
+    let mut asks_again = false;
     let turn = turn_id(ev);
     let live_turn = turn.filter(|t| !s.ended_turns.contains(*t));
     let late_blocked = match turn {
@@ -251,6 +284,7 @@ fn apply_event(s: &mut Session, ev: &Event, event_order: Option<usize>) {
                 // Claude compacts in the middle of a turn, which goes on afterwards.
                 if ev.detail.source.as_deref() != Some("compact") {
                     s.turn_end_unrecorded = false;
+                    s.turn_open = false;
                 }
             }
             s.ended = false;
@@ -285,11 +319,15 @@ fn apply_event(s: &mut Session, ev: &Event, event_order: Option<usize>) {
             }
         }
         Kind::Blocked => {
+            let pending = pending_tool_of(s, ev);
+            asks_again = repeats_question(s, ev, pending.as_deref());
+            if !asks_again {
+                s.question = Some(blocked_reason(ev));
+            }
             // An identified live turn is evidence of a resume, even before the lifecycle hooks arrive.
             s.ended = false;
             s.end_reason = None;
             s.ended_ms = None;
-            let pending = pending_tool_of(s, ev);
             if let Some(id) = &pending {
                 s.in_flight_tools.retain(|(tool, _)| tool != id);
             }
@@ -373,7 +411,12 @@ fn apply_event(s: &mut Session, ev: &Event, event_order: Option<usize>) {
                 s.clear_ends.push(ClearMark::of(s, ev, event_order));
             }
             if !s.ended {
-                s.state_before_end = Some(s.raw_state);
+                let compacted = before.turn_open && s.raw_state == SessionState::Idle;
+                s.state_before_end = Some(if compacted {
+                    SessionState::Working
+                } else {
+                    s.raw_state
+                });
             }
             s.ended = true;
             s.end_reason = ev.detail.reason.clone();
@@ -408,6 +451,7 @@ fn apply_event(s: &mut Session, ev: &Event, event_order: Option<usize>) {
     }
     if !s.ended && s.raw_state != SessionState::Idle {
         s.turn_end_unrecorded = true;
+        s.turn_open = true;
     }
     if s.raw_state != SessionState::Idle
         || matches!(kind, Kind::TurnEnd | Kind::TurnError | Kind::Interrupted)
@@ -415,6 +459,49 @@ fn apply_event(s: &mut Session, ev: &Event, event_order: Option<usize>) {
         s.had_turn = true;
     }
     record_transition(s, ev.ts_ms, event_order);
+    if let Some(change) = news(s, kind, before, asks_again) {
+        s.last_change = Some(SessionChange {
+            ts_ms: ev.ts_ms,
+            kind: change,
+        });
+    }
+}
+
+struct Before {
+    state: SessionState,
+    ended: bool,
+    turn_open: bool,
+}
+
+fn news(s: &Session, event: Kind, before: Before, asks_again: bool) -> Option<SessionChangeKind> {
+    let last = s.last_change.map(|change| change.kind);
+    match event {
+        Kind::TurnEnd => Some(SessionChangeKind::TurnEnded),
+        Kind::TurnError | Kind::Interrupted => {
+            (before.turn_open || last.is_none()).then_some(SessionChangeKind::TurnStopped)
+        }
+        Kind::SessionEnd => before.turn_open.then_some(SessionChangeKind::TurnStopped),
+        Kind::SessionStart => None,
+        Kind::Blocked => (!asks_again).then_some(SessionChangeKind::NeedsInput),
+        _ if s.ended || (s.raw_state == before.state && !before.ended) => None,
+        Kind::ToolDone | Kind::Ignored if last == Some(SessionChangeKind::Working) => None,
+        _ => (s.raw_state == SessionState::Working).then_some(SessionChangeKind::Working),
+    }
+}
+
+/// Whether `ev` asks for what the session already waits for. `tool` is the call it asks about, when known.
+fn repeats_question(s: &Session, ev: &Event, tool: Option<&str>) -> bool {
+    if s.ended || s.raw_state != SessionState::NeedsInput {
+        return false;
+    }
+    match (s.pending_tool.as_deref(), tool) {
+        (Some(waiting), Some(asked)) => waiting == asked,
+        // Claude's reminder of a permission request has neither the request's tool nor its text.
+        _ => {
+            ev.detail.notification_type.as_deref() == Some("permission_prompt")
+                || s.question.as_deref() == Some(blocked_reason(ev).as_str())
+        }
+    }
 }
 
 fn turn_id(event: &Event) -> Option<&str> {
@@ -470,6 +557,7 @@ fn end_turn(s: &mut Session, turn: Option<&str>) {
         s.ended_turns.insert(t.to_string());
     }
     s.in_flight_tools.clear();
+    s.turn_open = false;
 }
 
 /// Subagents share the parent’s session ID. `SubagentStop` also carries an agent ID and only signals completion.

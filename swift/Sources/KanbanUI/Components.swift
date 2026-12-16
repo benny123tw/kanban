@@ -170,6 +170,16 @@ struct BoardGlyph: View {
   }
 }
 
+struct CatchUpGlyph: View {
+  var body: some View {
+    Image(systemName: "clock.arrow.circlepath")
+      .font(.system(size: 11, weight: .semibold))
+      .foregroundStyle(Theme.inkNav)
+      .frame(width: 10, height: 10)
+      .accessibilityHidden(true)
+  }
+}
+
 /// The app's three-bar mark, on a 12-unit grid scaled to `size`.
 struct BoardMark: View {
   enum Style {
@@ -599,7 +609,7 @@ struct TaskCardView: View {
 extension View {
   /// The keyboard selection's ring, drawn inside the edge over any border, so it moves neither the layout nor the
   /// text and no scroll view clips it.
-  fileprivate func selectionRing(_ shown: Bool, cornerRadius: CGFloat) -> some View {
+  func selectionRing(_ shown: Bool, cornerRadius: CGFloat) -> some View {
     overlay {
       if shown {
         let shape = RoundedRectangle(cornerRadius: cornerRadius)

@@ -28,16 +28,19 @@ fn archive_is_only_available_for_done_tasks_and_reopen_clears_it() {
     assert_eq!(task().status, TaskStatus::Done);
     assert_eq!(task().done_ms, Some(5));
     assert_eq!(task().archived_ms, Some(6));
+    assert_eq!(task().archived_by.as_deref(), Some("user"));
     write(TaskCommand::Unarchive, 8).unwrap();
     write(TaskCommand::Unarchive, 9).unwrap();
     assert_eq!(task().status, TaskStatus::Done);
     assert_eq!(task().done_ms, Some(5));
     assert_eq!(task().archived_ms, None);
+    assert_eq!(task().archived_by, None);
 
     write(TaskCommand::Archive, 10).unwrap();
     write(TaskCommand::Reopen, 11).unwrap();
     assert_eq!(task().status, TaskStatus::Open);
     assert_eq!(task().archived_ms, None);
+    assert_eq!(task().archived_by, None);
     write(TaskCommand::Done, 12).unwrap();
     assert_eq!(task().status, TaskStatus::Done);
     assert_eq!(task().done_ms, Some(12));

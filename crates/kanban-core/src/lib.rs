@@ -1,5 +1,6 @@
 mod archive;
 pub mod board;
+pub mod catch_up;
 mod config_file;
 pub mod detail;
 pub mod error;
@@ -16,6 +17,7 @@ pub mod recap;
 pub mod resolve;
 pub mod rotate;
 pub mod schema;
+pub mod seen;
 pub mod session;
 pub mod task;
 pub mod tools;
@@ -24,6 +26,7 @@ pub use board::{
     build_board, new_notifications, Assignment, BoardNotification, BoardSnapshot, NotificationKind,
     SessionView, TaskRollup, TaskView,
 };
+pub use catch_up::{CatchUpChange, CatchUpChangeKind, CatchUpEntry, CatchUpGroup};
 pub use detail::{
     Intent, IntentSource, LatestNote, NextStep, NextStepSource, ResumeContext, SessionDetail,
     TaskDetail, TimelineEntry, TimelineEntryKind,
@@ -33,6 +36,7 @@ pub use git::{CommandGitResolver, GitInfo, GitResolver, NoGit, StaticGitResolver
 pub use lock::LOCK_STALE_AFTER;
 pub use recap::{Recap, RecapPolicy, RecapSource};
 pub use schema::{Agent, Event, Kind};
+pub use seen::{Seen, SeenMark, SeenStore, SeenSubject};
 pub use session::{SessionState, StateConfig};
 pub use task::{Task, TaskEdit, TaskOp, TaskOpKind, TaskStatus, TaskStore};
 

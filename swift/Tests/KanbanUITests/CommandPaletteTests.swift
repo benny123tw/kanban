@@ -170,7 +170,7 @@ func controlChordsMoveThePaletteSelection(key: String, movement: KeyAction) thro
     results.rows.map(\.id)
       == tasks + [
         "command:newTask", "command:refresh", "command:keyboardShortcuts", "section:needsYou", "section:working",
-        "section:waiting", "section:done",
+        "section:waiting", "section:done", "section:catchUp",
       ])
   #expect(results.rows.prefix(4).map(\.accessibilityLabel).map { $0.components(separatedBy: ", ").last } == [
     "Needs you", "Working", "Waiting for next", "Done",
@@ -180,7 +180,7 @@ func controlChordsMoveThePaletteSelection(key: String, movement: KeyAction) thro
   #expect(results.id(movingFrom: "task:KAN-4", by: 1) == "command:newTask")
   #expect(results.id(movingFrom: "command:newTask", by: -1) == "task:KAN-4")
   #expect(results.id(movingFrom: "task:KAN-1", by: -1) == "task:KAN-1")
-  #expect(results.id(movingFrom: "section:done", by: 1) == "section:done")
+  #expect(results.id(movingFrom: "section:catchUp", by: 1) == "section:catchUp")
 
   let keymap = try TemporaryKeymap()
   defer { keymap.remove() }
@@ -190,7 +190,7 @@ func controlChordsMoveThePaletteSelection(key: String, movement: KeyAction) thro
       return shortcut.flatMap(keymap.keymap.display)
     }
   }
-  #expect(keys(actions(model)) == ["⌘N", "⌘R", nil, "⌘2", "⌘3", "⌘4", "⌘5"])
+  #expect(keys(actions(model)) == ["⌘N", "⌘R", nil, "⌘2", "⌘3", "⌘4", "⌘5", "⌘6"])
   keymap.keymap.clear(.refresh)
   #expect(keymap.keymap.bind(KeyChord("t", [.shift, .command]), to: .newTask) == nil)
   #expect(keys(Array(actions(model).prefix(3))) == ["⇧⌘T", nil, nil])
@@ -199,14 +199,14 @@ func controlChordsMoveThePaletteSelection(key: String, movement: KeyAction) thro
   #expect(
     actions(model).map(\.id) == [
       "command:newTask", "command:refresh", "command:keyboardShortcuts", "command:goBack", "section:board",
-      "section:working", "section:waiting", "section:done",
+      "section:working", "section:waiting", "section:done", "section:catchUp",
     ])
 
   model.goBack()
   #expect(
     actions(model).map(\.id) == [
       "command:newTask", "command:refresh", "command:keyboardShortcuts", "command:goForward", "section:needsYou",
-      "section:working", "section:waiting", "section:done",
+      "section:working", "section:waiting", "section:done", "section:catchUp",
     ])
   #expect(model.paletteEntries.filter { $0.section == .tasks }.map(\.id) == tasks)
 }
@@ -554,10 +554,12 @@ private let twelveDone = (1...12).map { number in
   let (model, directory) = try await makeModel(mixedBoard)
   defer { try? FileManager.default.removeItem(at: directory) }
   func goTo() -> [String] { actions(model).map(\.id).filter { $0.hasPrefix("section:") } }
-  let everySection = ["section:board", "section:needsYou", "section:working", "section:waiting", "section:done"]
+  let everySection = [
+    "section:board", "section:needsYou", "section:working", "section:waiting", "section:done", "section:catchUp",
+  ]
 
   model.section = .done
-  #expect(goTo() == ["section:board", "section:needsYou", "section:working", "section:waiting"])
+  #expect(goTo() == everySection.filter { $0 != "section:done" })
   await model.open("KAN-2")
   #expect(goTo() == everySection)
   model.paletteOpen = true

@@ -26,13 +26,13 @@ private let archived = [task("A-1", .done, updated: now - 40 * day, done: now - 
 private let projection = BoardProjection(snapshot: snapshot(now: now, tasks: tasks, archived: archived))
 
 @Test func eachListPageOrdersItsRowsAsItsGroupsDrawThemWithoutTheHeaders() {
-  #expect(projection.listOrder(.needsYou, showingArchived: false) == ["N-1", "N-2", "B-1"])
-  #expect(projection.listOrder(.working, showingArchived: false) == ["W-1", "W-2"])
+  #expect(projection.listOrder(.needsYou, showingArchived: false) == [.task("N-1"), .task("N-2"), .task("B-1")])
+  #expect(projection.listOrder(.working, showingArchived: false) == [.task("W-1"), .task("W-2")])
   #expect(projection.waitingGroups.map(\.title) == ["Idle", "Stale", "Open"])
-  #expect(projection.listOrder(.waiting, showingArchived: false) == ["I-1", "S-1", "O-1"])
+  #expect(projection.listOrder(.waiting, showingArchived: false) == [.task("I-1"), .task("S-1"), .task("O-1")])
   #expect(projection.doneGroups(now: now).map(\.title) == ["Today", "Older"])
-  #expect(projection.listOrder(.done, showingArchived: false) == ["D-2", "D-1"])
-  #expect(projection.listOrder(.done, showingArchived: true) == ["D-2", "D-1", "A-1"])
+  #expect(projection.listOrder(.done, showingArchived: false) == [.task("D-2"), .task("D-1")])
+  #expect(projection.listOrder(.done, showingArchived: true) == [.task("D-2"), .task("D-1"), .task("A-1")])
 }
 
 /// Ties on the finish time, a done task with no finish time, one changed long after it finished, and one finished
@@ -58,49 +58,49 @@ private let projection = BoardProjection(snapshot: snapshot(now: now, tasks: tas
     for clock in [now, now + 12 * hour, now + 3 * day] {
       let groups = projection.doneGroups(now: clock, calendar: calendar)
       #expect(groups.count > 1, "\(zone) at \(clock)")
-      let drawn = groups.flatMap(\.cards).map(\.id)
+      let drawn = groups.flatMap(\.cards).map { DetailTarget.task($0.id) }
       #expect(projection.listOrder(.done, showingArchived: false) == drawn, "\(zone) at \(clock)")
       #expect(
-        projection.listOrder(.done, showingArchived: true) == drawn + projection.archivedCards.map(\.id),
+        projection.listOrder(.done, showingArchived: true) == drawn + projection.archivedCards.map { .task($0.id) },
         "\(zone) at \(clock)")
     }
   }
 }
 
 @Test func downAndUpStopAtTheEndsAndFirstAndLastJumpToThem() throws {
-  let rows = ["A", "B", "C"]
-  let b = try #require(ListSelection("B", in: rows))
-  #expect(ListSelection.target(.down, from: b, in: rows)?.taskID == "C")
-  #expect(ListSelection.target(.up, from: b, in: rows)?.taskID == "A")
-  #expect(ListSelection.target(.first, from: b, in: rows)?.taskID == "A")
-  #expect(ListSelection.target(.last, from: b, in: rows)?.taskID == "C")
+  let rows: [DetailTarget] = [.task("A"), .task("B"), .task("C")]
+  let b = try #require(ListSelection(.task("B"), in: rows))
+  #expect(ListSelection.target(.down, from: b, in: rows)?.target == .task("C"))
+  #expect(ListSelection.target(.up, from: b, in: rows)?.target == .task("A"))
+  #expect(ListSelection.target(.first, from: b, in: rows)?.target == .task("A"))
+  #expect(ListSelection.target(.last, from: b, in: rows)?.target == .task("C"))
   #expect(ListSelection.target(.left, from: b, in: rows) == b, "a list has no columns")
   #expect(ListSelection.target(.right, from: b, in: rows) == b)
 
-  let c = try #require(ListSelection("C", in: rows))
+  let c = try #require(ListSelection(.task("C"), in: rows))
   #expect(ListSelection.target(.down, from: c, in: rows) == c)
-  let a = try #require(ListSelection("A", in: rows))
+  let a = try #require(ListSelection(.task("A"), in: rows))
   #expect(ListSelection.target(.up, from: a, in: rows) == a)
 }
 
 @Test func theFirstMoveSelectsTheFirstRowWithoutMovingPastIt() {
-  let rows = ["A", "B", "C"]
+  let rows: [DetailTarget] = [.task("A"), .task("B"), .task("C")]
   for move in [CursorMove.down, .up, .first, .left, .right] {
-    #expect(ListSelection.target(move, from: nil, in: rows)?.taskID == "A", "\(move)")
+    #expect(ListSelection.target(move, from: nil, in: rows)?.target == .task("A"), "\(move)")
   }
-  #expect(ListSelection.target(.last, from: nil, in: rows)?.taskID == "C")
+  #expect(ListSelection.target(.last, from: nil, in: rows)?.target == .task("C"))
   #expect(ListSelection.target(.down, from: nil, in: []) == nil)
 }
 
 @Test func aSelectedTaskThatLeavesHandsTheSelectionToTheRowInItsPlace() throws {
-  let b = try #require(ListSelection("B", in: ["A", "B", "C", "D"]))
-  #expect(b.resolved(in: ["B", "A", "C"]) == ListSelection("B", in: ["B", "A", "C"]), "it follows its task")
-  #expect(b.resolved(in: ["A", "C", "D"])?.taskID == "C")
-  #expect(b.resolved(in: ["A"])?.taskID == "A", "past the end, the last row")
+  let b = try #require(ListSelection(.task("B"), in: [.task("A"), .task("B"), .task("C"), .task("D")]))
+  #expect(b.resolved(in: [.task("B"), .task("A"), .task("C")]) == ListSelection(.task("B"), in: [.task("B"), .task("A"), .task("C")]), "it follows its task")
+  #expect(b.resolved(in: [.task("A"), .task("C"), .task("D")])?.target == .task("C"))
+  #expect(b.resolved(in: [.task("A")])?.target == .task("A"), "past the end, the last row")
   #expect(b.resolved(in: []) == nil)
 
-  let moved = try #require(b.resolved(in: ["X", "Y", "Z", "B"]))
-  #expect(moved.resolved(in: ["X", "Y", "Z"])?.taskID == "Z", "the place it was last drawn at counts")
+  let moved = try #require(b.resolved(in: [.task("X"), .task("Y"), .task("Z"), .task("B")]))
+  #expect(moved.resolved(in: [.task("X"), .task("Y"), .task("Z")])?.target == .task("Z"), "the place it was last drawn at counts")
 }
 
 /// A pull model whose reads return `board.snapshot`, so a test can change what the next refresh finds.
@@ -132,10 +132,10 @@ private func makeModel(_ board: PaletteWindowTests.Snapshots) async throws -> (B
 
   model.section = .needsYou
   model.moveCursor(.down)
-  #expect(model.listSelection(on: .needsYou) == "N-1", "the first move selects the first row")
+  #expect(model.listSelection(on: .needsYou) == .task("N-1"), "the first move selects the first row")
   model.moveCursor(.down)
   model.moveCursor(.down)
-  #expect(model.listSelection(on: .needsYou) == "B-1", "the move crosses into the Blocked group")
+  #expect(model.listSelection(on: .needsYou) == .task("B-1"), "the move crosses into the Blocked group")
   model.section = .waiting
   #expect(model.listSelection(on: .waiting) == nil)
   model.moveCursor(.last)
@@ -143,14 +143,14 @@ private func makeModel(_ board: PaletteWindowTests.Snapshots) async throws -> (B
   model.moveCursor(.down)
 
   model.section = .needsYou
-  #expect(model.listSelection(on: .needsYou) == "B-1")
-  #expect(model.listSelection(on: .waiting) == "O-1")
+  #expect(model.listSelection(on: .needsYou) == .task("B-1"))
+  #expect(model.listSelection(on: .waiting) == .task("O-1"))
   #expect(model.selectedTaskID == "N-1", "the board's cursor is its own")
   await model.goBack()?.value
   #expect(model.page == .board)
   await model.goBack()?.value
   #expect(model.page == .waiting)
-  #expect(model.listSelection(on: .waiting) == "O-1")
+  #expect(model.listSelection(on: .waiting) == .task("O-1"))
 }
 
 @MainActor
@@ -162,16 +162,16 @@ private func makeModel(_ board: PaletteWindowTests.Snapshots) async throws -> (B
   model.section = .working
   model.moveCursor(.down)
   model.moveCursor(.down)
-  #expect(model.listSelection(on: .working) == "W-2")
+  #expect(model.listSelection(on: .working) == .task("W-2"))
 
   model.section = .done
   board.snapshot = snapshot(now: now, tasks: [working[0], task("W-2", .done, done: now), working[2]])
   await model.refresh()
-  #expect(model.listSelection(on: .working) == "W-3", "a page that is not on screen follows too")
+  #expect(model.listSelection(on: .working) == .task("W-3"), "a page that is not on screen follows too")
 
   board.snapshot = snapshot(now: now, tasks: [working[0]])
   await model.refresh()
-  #expect(model.listSelection(on: .working) == "W-1", "past the end, the last row")
+  #expect(model.listSelection(on: .working) == .task("W-1"), "past the end, the last row")
 
   board.snapshot = snapshot(now: now, tasks: [])
   await model.refresh()
@@ -186,10 +186,10 @@ private func makeModel(_ board: PaletteWindowTests.Snapshots) async throws -> (B
   model.section = .done
   model.showsArchivedTasks = true
   model.moveCursor(.last)
-  #expect(model.listSelection(on: .done) == "A-1")
+  #expect(model.listSelection(on: .done) == .task("A-1"))
 
   model.showsArchivedTasks = false
-  #expect(model.listSelection(on: .done) == "D-1")
+  #expect(model.listSelection(on: .done) == .task("D-1"))
 }
 
 @MainActor
@@ -211,14 +211,14 @@ private func makeModel(_ board: PaletteWindowTests.Snapshots) async throws -> (B
   #expect(model.page == .task("W-2"), "J still walks the board column")
   model.closeDetail()
   #expect(model.page == .working)
-  #expect(model.listSelection(on: .working) == "W-1", "the list keeps the row that was opened")
+  #expect(model.listSelection(on: .working) == .task("W-1"), "the list keeps the row that was opened")
   #expect(model.selectedTaskID == "W-2", "the board keeps the task J went to")
 
   model.moveCursor(.down)
-  #expect(model.listSelection(on: .working) == "W-2")
+  #expect(model.listSelection(on: .working) == .task("W-2"))
   await model.open("W-1")
   model.closeDetail()
-  #expect(model.listSelection(on: .working) == "W-1", "a click selects the row it opens")
+  #expect(model.listSelection(on: .working) == .task("W-1"), "a click selects the row it opens")
 }
 
 @MainActor
@@ -232,5 +232,5 @@ private func makeModel(_ board: PaletteWindowTests.Snapshots) async throws -> (B
   #expect(model.page == .task("W-1"))
   model.closeDetail()
   #expect(model.page == .done)
-  #expect(model.listSelection(on: .done) == "D-2")
+  #expect(model.listSelection(on: .done) == .task("D-2"))
 }

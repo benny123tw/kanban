@@ -1,6 +1,6 @@
-/// The sidebar pages below Board. Each lists tasks in groups and has a keyboard selection of its own.
+/// The sidebar pages below Board. Each lists its rows in groups and has a keyboard selection of its own.
 enum ListPage: CaseIterable, Hashable, Sendable {
-  case needsYou, working, waiting, done
+  case needsYou, working, waiting, done, catchUp
 
   var scrollKey: ScrollKey {
     switch self {
@@ -8,6 +8,7 @@ enum ListPage: CaseIterable, Hashable, Sendable {
     case .working: .working
     case .waiting: .waiting
     case .done: .done
+    case .catchUp: .catchUp
     }
   }
 }
@@ -19,56 +20,58 @@ extension Page {
     case .working: .working
     case .waiting: .waiting
     case .done: .done
+    case .catchUp: .catchUp
     case .board, .task, .session: nil
     }
   }
 }
 
 extension BoardProjection {
-  /// The task IDs of a list page in the order its rows are drawn. Group headers are not rows. Done's day groups
+  /// What the rows of a list page open, in the order they are drawn. Group headers are not rows. Done's day groups
   /// split the newest-first done tasks without reordering them, so Done's order needs neither cards nor the clock,
   /// and a refresh does not build a card for every done and archived task.
-  func listOrder(_ list: ListPage, showingArchived: Bool) -> [String] {
+  func listOrder(_ list: ListPage, showingArchived: Bool) -> [DetailTarget] {
     switch list {
-    case .needsYou: (needsInput + blockedAttention).map(\.id)
-    case .working: cards(in: .working).map(\.id)
-    case .waiting: waitingGroups.flatMap(\.cards).map(\.id)
-    case .done: (doneTasks + (showingArchived ? archivedTasks : [])).map(\.id)
+    case .needsYou: (needsInput + blockedAttention).map { .task($0.id) }
+    case .working: cards(in: .working).map { .task($0.id) }
+    case .waiting: waitingGroups.flatMap(\.cards).map { .task($0.id) }
+    case .done: (doneTasks + (showingArchived ? archivedTasks : [])).map { .task($0.id) }
+    case .catchUp: catchUpRows.map(\.id)
     }
   }
 }
 
-/// A list page's selected row. `index` is where the task's row was last drawn, so when the task leaves the page,
+/// A list page's selected row. `index` is where the row was last drawn, so when it leaves the page,
 /// the row that takes its place becomes the selection.
 struct ListSelection: Equatable, Sendable {
-  let taskID: String
+  let target: DetailTarget
   let index: Int
 
-  private init(taskID: String, index: Int) {
-    self.taskID = taskID
+  private init(target: DetailTarget, index: Int) {
+    self.target = target
     self.index = index
   }
 
-  init?(_ taskID: String, in rows: [String]) {
-    guard let index = rows.firstIndex(of: taskID) else { return nil }
-    self.init(taskID: taskID, index: index)
+  init?(_ target: DetailTarget, in rows: [DetailTarget]) {
+    guard let index = rows.firstIndex(of: target) else { return nil }
+    self.init(target: target, index: index)
   }
 
-  /// The same task where it is drawn now, or once it left, the row at its last place or the last row.
-  func resolved(in rows: [String]) -> ListSelection? {
-    if let moved = ListSelection(taskID, in: rows) { return moved }
+  /// The same row where it is drawn now, or once it left, the row at its last place or the last row.
+  func resolved(in rows: [DetailTarget]) -> ListSelection? {
+    if let moved = ListSelection(target, in: rows) { return moved }
     guard !rows.isEmpty else { return nil }
     let index = min(index, rows.count - 1)
-    return ListSelection(taskID: rows[index], index: index)
+    return ListSelection(target: rows[index], index: index)
   }
 
   /// Down and up stop at the ends. Without a selection, every move selects the first row, except Last, which
   /// selects the last. A list has no columns, so left and right keep the selection.
-  static func target(_ move: CursorMove, from selection: ListSelection?, in rows: [String]) -> ListSelection? {
+  static func target(_ move: CursorMove, from selection: ListSelection?, in rows: [DetailTarget]) -> ListSelection? {
     guard !rows.isEmpty else { return nil }
-    guard let current = selection.flatMap({ rows.firstIndex(of: $0.taskID) }) else {
+    guard let current = selection.flatMap({ rows.firstIndex(of: $0.target) }) else {
       let index = move == .last ? rows.count - 1 : 0
-      return ListSelection(taskID: rows[index], index: index)
+      return ListSelection(target: rows[index], index: index)
     }
     let index =
       switch move {
@@ -78,6 +81,6 @@ struct ListSelection: Equatable, Sendable {
       case .last: rows.count - 1
       case .left, .right: current
       }
-    return ListSelection(taskID: rows[index], index: index)
+    return ListSelection(target: rows[index], index: index)
   }
 }
