@@ -44,8 +44,9 @@ impl Reading {
         Ok(Self::new(snapshot, Arc::new(logs), seen))
     }
 
-    pub(crate) fn same_catch_up(&self, other: &Self) -> bool {
-        self.catch_up == other.catch_up
+    /// The entries and the `unseen` of every page follow from this, the board, and the logs.
+    pub(crate) fn same_seen(&self, other: &Self) -> bool {
+        self.seen == other.seen
     }
 
     pub(crate) fn board(&self) -> BoardSnapshot {

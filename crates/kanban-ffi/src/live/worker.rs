@@ -244,7 +244,7 @@ impl Worker<'_> {
             let current = &current.reading;
             same_board(&current.snapshot, &reading.snapshot)
                 && (Arc::ptr_eq(&current.logs, &logs) || current.logs.same_detail_inputs(&logs))
-                && current.same_catch_up(&reading)
+                && current.same_seen(&reading)
         });
         let revision = if unchanged && !recovering {
             previous.as_ref().unwrap().revision

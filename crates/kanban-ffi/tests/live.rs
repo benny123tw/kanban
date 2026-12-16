@@ -9,7 +9,7 @@ use std::{
 use kanban_core::paths::{EVENTS_FILE, EVENTS_ROTATED_FILE, TASKS_FILE};
 use kanban_ffi::{
     Board, BoardError, BoardIssue, BoardNotification, BoardObserver, BoardSnapshot, ObserverError,
-    SessionState, TaskStatus, TimelineEntryKind,
+    SeenMark, SessionState, TaskStatus, TimelineEntryKind,
 };
 
 const TIMEOUT: Duration = Duration::from_secs(6);
@@ -292,6 +292,55 @@ fn a_mark_is_published_in_a_later_revision_and_stays_in_every_one_after_it() {
     assert!(snapshot.catch_up.is_empty());
     append(dir, EVENTS_FILE, &event("Stop", later + 2));
     updated(&receive, |s| s.catch_up.len() == 1);
+    board.stop();
+}
+
+#[test]
+fn a_mark_shows_in_the_revision_it_returns_even_when_no_row_goes() {
+    let directory = tempfile::tempdir().unwrap();
+    let dir = directory.path();
+    let board = board(dir);
+    append(dir, TASKS_FILE, TASK);
+    let receive = start(&board, false);
+    updated(&receive, |s| !s.tasks.is_empty());
+
+    let later = kanban_core::now_ms() + 1_000;
+    append(
+        dir,
+        EVENTS_FILE,
+        &format!(
+            r#"{{"agent":"codex","session_id":"away","event":"UserPromptSubmit","ts_ms":{later}}}"#
+        ),
+    );
+    for line in [
+        r#""op":"note","task":"KAN-1","text":"Half way","by":"agent""#,
+        r#""op":"done","task":"KAN-1","by":"user""#,
+        r#""op":"archive","task":"KAN-1","by":"user""#,
+        r#""op":"dismiss","session":"codex:away","by":"user""#,
+    ] {
+        append(dir, TASKS_FILE, &format!(r#"{{"ts_ms":{later},{line}}}"#));
+    }
+    let (mut revision, shown) = updated(&receive, |s| {
+        s.archived_tasks.len() == 1 && s.dismissed.len() == 1
+    });
+    assert!(shown.catch_up.is_empty());
+
+    let task = |revision| {
+        let detail = board.task_detail_at("KAN-1".into(), revision).unwrap();
+        detail.unseen
+    };
+    let session = |revision| {
+        let detail = board
+            .session_detail_at("codex:away".into(), revision)
+            .unwrap();
+        detail.unseen
+    };
+    for unseen in [&task as &dyn Fn(u64) -> Vec<SeenMark>, &session] {
+        let marks = unseen(revision);
+        assert_eq!(marks.len(), 1);
+        revision = board.mark_seen(marks).unwrap().unwrap();
+        assert!(unseen(revision).is_empty());
+    }
     board.stop();
 }
 
