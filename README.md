@@ -10,6 +10,8 @@ A task board your coding agents keep up to date.
 [![macOS 26](https://img.shields.io/badge/macOS-26-black?logo=apple)](docs/install.md)
 [![MIT license](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
 
+**English** | [繁體中文](README.zh-TW.md) | [简体中文](README.zh-CN.md)
+
 </div>
 
 ![The Kanban board in dark mode. Tasks that need an answer are listed at the top with their reasons. Below them are the columns Needs you, Blocked, Working, Waiting for next, and Done, and each card shows its Claude Code and Codex sessions.](docs/assets/board.png)
