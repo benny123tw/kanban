@@ -3,7 +3,7 @@ import KanbanBindings
 
 public enum PaletteAction: Hashable, Sendable {
   case openTask(String)
-  case copyResumeCommand(String)
+  case copyResumeCommand(String), copyHandoff(String)
   case showSection(BoardSection)
   case newTask, refresh, keyboardShortcuts, goBack, goForward
   case markDone(String), reopen(String)
@@ -188,6 +188,9 @@ extension BoardModel {
         entries.append(.command("markDone", "Mark done", .markDone(task.id)))
       }
     }
+    if let handoff {
+      entries.append(.command("copyHandoff", "Copy handoff", .copyHandoff(handoff)))
+    }
     if let command = underPalette?.resumeCommand {
       entries.append(.command("copyResumeCommand", "Copy resume command", .copyResumeCommand(command)))
     }
@@ -215,7 +218,7 @@ extension BoardModel {
     paletteOpen = false
     switch action {
     case .openTask(let taskID): await open(taskID)
-    case .copyResumeCommand(let command): copyText(command)
+    case .copyResumeCommand(let text), .copyHandoff(let text): copyText(text)
     case .showSection(let section): self.section = section
     case .newTask: newTaskRequested = true
     case .refresh: await refresh()

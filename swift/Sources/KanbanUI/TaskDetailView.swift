@@ -42,6 +42,12 @@ private struct MainColumn: View {
   var body: some View {
     VStack(alignment: .leading, spacing: 0) {
       DetailTitle(title: detail.title, error: interactive ? model.detailActionError : nil) {
+        let handoff = interactive ? model.handoff : nil
+        CopyButton(
+          text: handoff ?? "", label: "Copy handoff for \(detail.id)", title: "Copy handoff",
+          height: Theme.Metric.buttonHeight
+        )
+        .disabled(handoff == nil)
         Button(detail.isDone ? "Reopen" : "Mark done") {
           let taskID = detail.id
           Task { detail.isDone ? await model.reopen(on: taskID) : await model.markDone(on: taskID) }

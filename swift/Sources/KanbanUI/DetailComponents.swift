@@ -59,14 +59,15 @@ struct DetailTitle<Actions: View>: View {
   @ViewBuilder let actions: Actions
 
   var body: some View {
-    HStack(alignment: .firstTextBaseline, spacing: 16) {
-      Text(title)
-        .font(Theme.Font.detailTitle)
-        .fixedSize(horizontal: false, vertical: true)
-        .textSelection(.enabled)
-        .frame(maxWidth: .infinity, alignment: .leading)
-      HStack(spacing: 8) { actions }
-        .buttonStyle(KanbanButtonStyle(kind: .secondary))
+    ViewThatFits(in: .horizontal) {
+      HStack(alignment: .firstTextBaseline, spacing: 16) {
+        heading
+        buttons
+      }
+      VStack(alignment: .leading, spacing: 12) {
+        heading
+        buttons
+      }
     }
     if let error {
       Text(error)
@@ -75,6 +76,20 @@ struct DetailTitle<Actions: View>: View {
         .fixedSize(horizontal: false, vertical: true)
         .padding(.top, 8)
     }
+  }
+
+  private var heading: some View {
+    Text(title)
+      .font(Theme.Font.detailTitle)
+      .fixedSize(horizontal: false, vertical: true)
+      .textSelection(.enabled)
+      .frame(idealWidth: Theme.Metric.detailTitleMinWidth, maxWidth: .infinity, alignment: .leading)
+  }
+
+  private var buttons: some View {
+    HStack(spacing: 8) { actions }
+      .buttonStyle(KanbanButtonStyle(kind: .secondary))
+      .fixedSize()
   }
 }
 

@@ -7,6 +7,7 @@ Task and session commands accept `--json`. Help and version print plain text. [D
 ```
 kan list [--all]            tasks and their sessions (unassigned collapsed; --all expands)
 kan show <task>             details, agent recap, resume command, activity
+kan handoff <task>          text that a new agent session can continue the task from
 kan new <title> [--here]    open a task (--here binds the current git branch)
 kan claim <task>            current session claims a task
 kan claim --new <title>     open a new task and claim it
@@ -30,6 +31,16 @@ Common flags: --json, --session <agent:id>, --task <task>
 ```
 
 `kan` reads and writes the logs in the [data directory](install.md#data-directory).
+
+## Continue a task in a new session
+
+`kan handoff <task>` prints what the board recorded about a task: the goal, blockers, the last recap, notes, the next step, and the branch and worktree. Paste it as the first prompt of a new Claude Code or Codex session:
+
+```
+kan handoff KAN-42 | pbcopy
+```
+
+The command changes nothing and needs no current session. **Copy handoff** in the app copies the same text. Read it before you paste it into an agent that runs somewhere else, because it contains your prompts, notes, and local paths. [DESIGN §9.0](DESIGN.md#90-what-the-desktop-app-must-show-required) has the rules for the text.
 
 ## Clear finished tasks
 

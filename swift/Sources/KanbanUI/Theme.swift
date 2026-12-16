@@ -124,6 +124,8 @@ public enum Theme {
     public static let emptyTextMaxWidth: CGFloat = 380
     /// 980 pt including the 48 pt side padding.
     public static let detailMainMaxWidth: CGFloat = 884
+    /// A detail's buttons move below the title rather than leave it less than this.
+    static let detailTitleMinWidth: CGFloat = 160
     public static let detailPropertiesWidth: CGFloat = 300
     public static let windowDefault = CGSize(width: 1280, height: 800)
     public static let windowMinimum = CGSize(width: 960, height: 600)

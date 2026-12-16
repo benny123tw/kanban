@@ -21,7 +21,7 @@ private func detail(_ task: TaskView) -> TaskDetail {
     nowMs: 0, task: task,
     resume: ResumeContext(
       taskId: task.id, intent: nil, latestNote: nil, nextStep: nil, branch: nil, worktree: nil, sessions: []),
-    timeline: [])
+    timeline: [], handoff: "")
 }
 
 /// Serves `board` until told to fail every later read.

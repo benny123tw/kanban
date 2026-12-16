@@ -68,6 +68,9 @@ pub struct Session {
     pub last_turn_ended_with_question: bool,
     pub blocked_reason: Option<String>,
     pub event_count: u64,
+    /// At least one turn ran. `transitions` cannot tell when the log starts with the end of a turn,
+    /// because the session was idle before and after it.
+    pub had_turn: bool,
     /// Codex `turn_id`s that ended. A delayed `PermissionRequest` for one of them cannot reopen the dialog.
     pub ended_turns: HashSet<String>,
     /// Turn IDs observed in the current lifecycle that have yet to end.
@@ -158,6 +161,7 @@ impl Session {
             last_turn_ended_with_question: false,
             blocked_reason: None,
             event_count: 0,
+            had_turn: false,
             ended_turns: HashSet::new(),
             live_turns: HashSet::new(),
             pending_turn: None,
@@ -404,6 +408,11 @@ fn apply_event(s: &mut Session, ev: &Event, event_order: Option<usize>) {
     }
     if !s.ended && s.raw_state != SessionState::Idle {
         s.turn_end_unrecorded = true;
+    }
+    if s.raw_state != SessionState::Idle
+        || matches!(kind, Kind::TurnEnd | Kind::TurnError | Kind::Interrupted)
+    {
+        s.had_turn = true;
     }
     record_transition(s, ev.ts_ms, event_order);
 }

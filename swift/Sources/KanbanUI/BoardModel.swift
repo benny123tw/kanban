@@ -683,6 +683,10 @@ public final class BoardModel {
     openTaskID != nil && detailWasRead && !isSavingDetail
   }
 
+  /// What Copy handoff copies, nil while the detail cannot act. An open edit leaves it available,
+  /// because copying writes nothing.
+  var handoff: String? { canActOnDetail ? detailReadThisVisit?.handoff : nil }
+
   /// Files an unassigned session, running or ended, under an open task. Failures also show in
   /// the Unassigned notice, because a drop has no other place to report them.
   public func assign(session sessionKey: String, to taskID: String) async -> ActionOutcome {

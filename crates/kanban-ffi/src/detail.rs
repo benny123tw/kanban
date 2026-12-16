@@ -273,6 +273,7 @@ pub struct TaskDetail {
     pub task: TaskView,
     pub resume: ResumeContext,
     pub timeline: Vec<TimelineEntry>,
+    pub handoff: String,
 }
 
 impl From<core::TaskDetail> for TaskDetail {
@@ -282,12 +283,14 @@ impl From<core::TaskDetail> for TaskDetail {
             task,
             resume,
             timeline,
+            handoff,
         } = detail;
         Self {
             now_ms,
             task: task.into(),
             resume: resume.into(),
             timeline: timeline.into_iter().map(TimelineEntry::from).collect(),
+            handoff,
         }
     }
 }
