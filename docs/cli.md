@@ -1,0 +1,106 @@
+# `kan` command reference
+
+Agents use `kan` to keep the board up to date, and you can run it from any terminal. Run `kan` without a command to list tasks. Use `kan --help` for all commands or `kan <command> --help` for the options of one command.
+
+Task and session commands accept `--json`. Help and version print plain text. [DESIGN §7.6](DESIGN.md#76-cli-contract--kanban-cli-binary-kan) has the exit codes and JSON shapes.
+
+```
+kan list [--all]            tasks and their sessions (unassigned collapsed; --all expands)
+kan show <task>             details, agent recap, resume command, activity
+kan new <title> [--here]    open a task (--here binds the current git branch)
+kan claim <task>            current session claims a task
+kan claim --new <title>     open a new task and claim it
+kan release                 drop the claim
+kan note <text>             add a note on the current task
+kan block <reason>          mark the task blocked (notifies)
+kan unblock / done          unblock / complete
+kan reopen <task>           reopen
+kan intent / next <text>    replace a task's intent or next step (needs --task)
+kan archive <task>          clear a done task from the board
+kan unarchive <task>        return an archived task to Done
+kan dismiss <session>...    hide unassigned sessions (--ended hides every ended one)
+kan undismiss <session>...  return them to the unassigned list
+kan whoami                  which session, which task
+kan hooks <command>         status, install, or uninstall of the agent hooks
+kan doctor                  check hooks, installed tools, PATH, and logs
+kan --version               print the CLI version (also -V or kan version)
+
+Common flags: --json, --session <agent:id>, --task <task>
+```
+
+`kan` reads and writes the logs in the [data directory](install.md#data-directory).
+
+## Clear finished tasks
+
+Archive one task with `kan archive <task>`, or every done task with `kan archive --all-done`. `kan archive --done-before 7d` archives the tasks finished more than 7 days ago. The app runs the same archive at launch and once a day, using the number of days in **Settings › General**, 7 by default.
+
+Find archived tasks with `kan list --archived` and restore them to Done with `kan unarchive <task>`.
+
+## Hide sessions you do not want to track
+
+Use `kan dismiss <session>`, or `kan dismiss --ended` for every unassigned session that has ended. Dismissing deletes nothing, and a dismissed session stays hidden when it becomes active again.
+
+Find dismissed sessions with `kan list --all` and bring them back with `kan undismiss <session>`. Claiming a dismissed session also brings it back.
+
+## How `kan` finds the current session
+
+`kan` uses the first of these that applies:
+
+1. `--session`.
+2. `KANBAN_SESSION`. This is an override that only you set. The hook does not export it.
+3. The agent's own variable: `CLAUDE_CODE_SESSION_ID` for Claude Code, `CODEX_SESSION_ID` for Codex. Both agents set it in the shell they run commands in, as [M0](m0/README.md#results) verified. If both variables are set, because one agent started inside the other's shell, `kan` refuses to guess and asks for `--session`.
+4. The only active session in the worktree of the current directory. If there is none or more than one, `kan` stops with an error and lists the candidates.
+
+`kan whoami` says which source it used. With `--json`, that is the `via` field.
+
+## How a session gets its task
+
+1. The task that the session claimed.
+2. Otherwise, an unfinished task bound to the session's repository and branch. Claiming a task on a branch binds that branch, and so does `kan new --here`. `main` is the only default branch, and it is never bound.
+3. Otherwise, the session is unassigned. **Unassigned sessions never notify.**
+
+## After `/clear`
+
+Claude Code's `/clear` starts a new session ID. The new session inherits the old session's claim, as it was at the handoff, when exactly one eligible end precedes the start by at most 60 seconds. For events in the same millisecond, the end must appear first in the log. If two starts in that millisecond qualify for the same end, both stay unmatched, and you can run `kan claim` again.
+
+The hook records the worktree at both boundaries, so deleting a subdirectory later preserves the handoff. When either worktree is unavailable, as in older logs, the recorded directories must match.
+
+Releasing, reclaiming, or resuming the old session later leaves the inherited claim in place. The new session's own `claim` or `release` takes precedence.
+
+[DESIGN §5.5](DESIGN.md#55-session--task-assignment--boardrs) has every assignment and handoff rule.
+
+## Example
+
+This is the output of a real run. The hook was fed a few synthetic events: a Claude and a Codex session in a `feature/login` worktree, and a Claude session in another folder.
+
+```
+$ kan new Fix login page redirect
+created KAN-1: Fix login page redirect
+
+$ cd ../app-login && kan whoami
+session: claude:7f3a9c2e-demo (resolved via cwd)
+task: (none, unassigned)
+
+$ kan claim KAN-1
+claude:7f3a9c2e-demo claimed KAN-1
+(future sessions on branch feature/login will be assigned to KAN-1 automatically)
+
+$ kan note redirect lives in the auth middleware, not the frontend
+KAN-1 noted
+
+# (the Codex session on the same branch received a PermissionRequest)
+$ kan list
+KAN-1   ⏳ needs you  Fix login page redirect  · just now
+        └ codex  needs you  feature/login        Help write e2e tests  · just now
+           ↳ PermissionRequest: Install browsers (needs network)
+        └ claude working    feature/login        Fix the login page redirect bug  · just now
+▸ unassigned: 1 session(s) (1 still open; --all to expand)
+
+$ kan block --session claude:7f3a9c2e-demo need the staging API key
+KAN-1 marked blocked
+
+$ kan list --json     # notifications only include task_blocked and the Codex needs_input; the unassigned session is not listed
+
+$ kan done --task KAN-1
+KAN-1 marked done
+```

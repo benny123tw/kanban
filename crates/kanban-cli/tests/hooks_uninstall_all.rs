@@ -376,8 +376,8 @@ fn delete_tools_command(text: &str) -> Vec<&str> {
 fn a_login_shell_that_cannot_be_asked_changes_nothing() {
     let setup = Setup::new("exit 3");
     let claude = setup.install("claude", ".claude");
-    let in_readme = delete_tools_command(include_str!("../../../README.md"));
-    assert!(in_readme.contains(&"kan"));
+    let in_guide = delete_tools_command(include_str!("../../../docs/install.md"));
+    assert!(in_guide.contains(&"kan"));
     let [fails, missing] = ["sh", "missing"].map(|name| setup.path(name));
     let shells = [
         Path::new(""),
@@ -403,7 +403,7 @@ fn a_login_shell_that_cannot_be_asked_changes_nothing() {
         ] {
             assert!(error.contains(step), "{error}");
         }
-        assert_eq!(delete_tools_command(&error), in_readme);
+        assert_eq!(delete_tools_command(&error), in_guide);
 
         let json = run(&["uninstall", "--all", "--json"]);
         assert_eq!(json.status.code(), Some(1));

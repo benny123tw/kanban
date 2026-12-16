@@ -14,7 +14,7 @@ Benny installs Kanban from a DMG by dragging it into Applications, and upgrades 
 | Health's stale-tools warning points at an action that replaces them, and upgrades replace tools Kanban installed | [#58](https://github.com/benny123tw/kanban/issues/58), [D1](#decisions-for-benny) |
 | Idle CPU under 1% | [#54](https://github.com/benny123tw/kanban/issues/54), DESIGN §1 goal 6 |
 | A GitHub Release with the DMG and notes from the commits since the previous tag, published when a version tag is pushed. The release check runs on a candidate, and the release is tagged on the same commit once it passes | Benny, 2026-12-10; published on push since 2026-12-12 ([D5](#decisions-for-benny)) |
-| README install, upgrade, rollback, and uninstall steps | [README](../README.md#install) |
+| Install, upgrade, rollback, and uninstall steps | [Install guide](install.md), in the README up to 0.6.0 |
 
 A Developer ID, notarization, and an Intel build remain deferred. The [Homebrew cask](#homebrew-cask), also deferred from 0.1.0, starts with 0.6.0. The other open issues ([#49](https://github.com/benny123tw/kanban/issues/49), [#59](https://github.com/benny123tw/kanban/issues/59)–[#61](https://github.com/benny123tw/kanban/issues/61)) can land before or after 0.1.0 and do not block it. [Automatic updates](#automatic-updates-in-02) are the first change for 0.2.
 
@@ -72,7 +72,7 @@ The zap then trashes these paths and nothing else:
 | Path | What creates it |
 | --- | --- |
 | `~/Library/Application Support/kanban` | The default data directory. The zap leaves a directory that `KANBAN_HOME` names |
-| Kanban's own files in `~/.kanban/bin` | [tools.rs](../crates/kanban-core/src/tools.rs). The list is the one in the README's [Uninstall](../README.md#uninstall) step 4, and CI compares the two. The folder and everything else under `~/.kanban` stay |
+| Kanban's own files in `~/.kanban/bin` | [tools.rs](../crates/kanban-core/src/tools.rs). The list is the one in step 4 of [uninstalling by hand](install.md#by-hand), and CI compares the two. The folder and everything else under `~/.kanban` stay |
 | `~/Library/Preferences/io.github.benny123tw.kanban.plist` | The app's and Sparkle's `UserDefaults` |
 | `~/Library/Caches/io.github.benny123tw.kanban` | Sparkle's downloads (`SPULocalCacheDirectory`) and the URL cache |
 | `~/Library/HTTPStorages/io.github.benny123tw.kanban` and `io.github.benny123tw.kanban.binarycookies` next to it | macOS, for the `NSURLSession` that Sparkle downloads with |
@@ -106,7 +106,7 @@ After `v0.6.0` is published:
 
 1. Run `brew install --cask benny123tw/tap/kanban`. On a Mac that has Kanban from the DMG, first update it to this version in the app, then add `--adopt`, or Homebrew stops because the app already exists. For a cask with `auto_updates`, `--adopt` does not compare versions, so it would record the new version and keep an older app.
 2. Run `brew audit --cask --strict --online benny123tw/tap/kanban`.
-3. Add the `brew` commands to the README's Install and Uninstall. They are not there yet, because the cask does not exist before that release.
+3. Add the `brew` commands to the install and uninstall steps. Done after 0.6.0: the [README](../README.md#install) leads with the cask, and the [install guide](install.md) covers `--adopt` and `--zap`.
 
 ### If the cask job fails
 
@@ -212,7 +212,7 @@ Notes:
 ## Versioning
 
 - **Semantic versions,** starting at 0.1.0. While the version is below 1.0, a minor bump marks a change Benny must act on, and a patch is everything else.
-- **Minor bumps.** These get a README note:
+- **Minor bumps.** These get a note in the [upgrade steps](install.md#upgrade):
   - **A changed hook handler definition.** Any field Codex hashes counts, not only the command. The note says to review it and re-trust it in Codex's `/hooks`.
   - **A new task `op`.** An older `kan` drops that line and can then append ops based on an incomplete ledger.
 - **Patches.** A new event field or event name is a patch only when the previous release replays a log containing it to the same result: no new session, no change to any session's state, `last_event_ms`, `cwd`, `transcript_path`, or `tmux_pane`, the same tasks, and the same bad-line counts. Otherwise it is a minor bump.
@@ -231,7 +231,7 @@ Notes:
 | A release is published that was never installed | Candidates are prereleases, so nothing points people at them as the latest. PR 9's checks run on a candidate, and `v0.1.0` is tagged on that commit only after they pass. A broken release is fixed with a new tag, since the workflow never changes a published one |
 | The release workflow can write to the repository | Only the publish job gets `contents: write`; no push; tag ruleset; `--verify-tag` |
 | The release workflow can write to the Homebrew tap | The token can write only the contents of `benny123tw/homebrew-tap`, and only the cask job gets it. The job runs only for a stable tag |
-| A rollback leaves the newer tools active, or runs an older `kan` over ops it does not know | README rollback restores the `~/.kanban/bin` backup and, when needed, the data backup |
+| A rollback leaves the newer tools active, or runs an older `kan` over ops it does not know | The [rollback steps](install.md#roll-back) restore the `~/.kanban/bin` backup and, when needed, the data backup |
 
 ## Decisions for Benny
 

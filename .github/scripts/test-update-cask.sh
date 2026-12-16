@@ -100,12 +100,12 @@ refuse_to_render() {
 refuse_to_render 0.6.0-rc.1 "$sha256"
 refuse_to_render 0.6.0 abc
 
-# The README tells people to delete the same tools by hand.
-documented=$(sed -n '/cd ~\/\.kanban\/bin && rm -f /,/```/p' "$root/README.md" |
-    sed 's/.*rm -f//' | tr -s ' \\`' '\n' | grep . | sort)
+# The install guide tells people to delete the same tools by hand.
+documented=$(sed -n '/cd ~\/\.kanban\/bin && rm -f /,/```/p' "$root/docs/install.md" |
+    sed 's/.*rm -f//' | tr -s ' \\`' '\n' | grep . | sort || true)
 zapped=$(sed -nE 's|^ *"~/\.kanban/bin/(.*)",$|\1|p' "$root/homebrew/kanban.rb" | sort)
 if [[ -z "$zapped" || "$documented" != "$zapped" ]]; then
-    fail "tools list" "the cask's zap and the README's Uninstall step 4 name different files"
+    fail "tools list" "the cask's zap and step 4 of uninstalling by hand in docs/install.md name different files"
     diff <(printf '%s\n' "$documented") <(printf '%s\n' "$zapped") | sed 's/^/    /' || true
 fi
 

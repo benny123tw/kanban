@@ -1,0 +1,205 @@
+# Install, upgrade, and uninstall Kanban
+
+Kanban runs on Apple silicon Macs with macOS 26. The app is ad-hoc signed and not notarized, so macOS blocks its first launch until you [approve it](#approve-the-first-launch).
+
+## Install with Homebrew
+
+```sh
+brew install --cask benny123tw/tap/kanban
+```
+
+Homebrew asks once whether to trust the cask. Answer `y`. It installs the latest stable release in Applications, with the quarantine flag that a browser download also gets. Go on with [Approve the first launch](#approve-the-first-launch).
+
+If you already have Kanban from the DMG, Homebrew stops because the app exists. To let Homebrew take it over:
+
+1. Update Kanban to the current version with **Kanban › Check for Updates…**. Homebrew does not compare versions here, so it would record the current version for an older app.
+2. Adopt the app.
+
+   ```sh
+   brew install --cask --adopt benny123tw/tap/kanban
+   ```
+
+## Install from the DMG
+
+Each release on [GitHub Releases](https://github.com/benny123tw/kanban/releases) has a DMG and its SHA-256.
+
+1. Download the latest stable release into a new folder and check it. In the commands, `vX.Y.Z` is its tag. A release candidate carries the same file names as its stable release, so keep each release in its own folder. The commands work in zsh and fish.
+
+   ```sh
+   mkdir ~/Downloads/kanban-vX.Y.Z
+   cd ~/Downloads/kanban-vX.Y.Z
+   gh release download vX.Y.Z -R benny123tw/kanban -p 'Kanban-*.dmg*' && shasum -a 256 -c Kanban-*.dmg.sha256
+   ```
+
+   A browser download works too. Download both files into a new folder and run the same `shasum` command there.
+2. Open the DMG, drag **Kanban** onto **Applications** in Finder, then eject the DMG. Use Finder rather than copying in Terminal. A Terminal copy from a quarantined DMG can make macOS run the app from a random temporary path (App Translocation).
+3. Open Kanban, and [approve the first launch](#approve-the-first-launch) if macOS blocks it.
+
+## Approve the first launch
+
+macOS blocks an app that came from Homebrew or a browser download, because the download is quarantined. A `gh release download` adds no quarantine, so that app should open directly.
+
+1. Open `/Applications/Kanban.app`.
+2. In the dialog that says Kanban was not opened, choose **Done**, not **Move to Trash**.
+3. In **System Settings › Privacy & Security**, choose **Open Anyway** next to the message that Kanban was blocked.
+4. In the warning that follows, choose **Open Anyway** (or **Open**) and confirm with your password or Touch ID.
+
+A new quarantined copy can need this again, even of a version you approved before.
+
+## Set up your agents
+
+1. On the first launch, the welcome intro plays first, then the setup guide opens in the board window. It installs `kan` and `kanban-hook` into `~/.kanban/bin`, merges Kanban's hooks into the agents you pick, and asks for notification permission. Each of those happens only when you click its button. Reopen the guide any time with **Kanban › Set Up Agents…**.
+2. For Codex, trust the new hooks with `/hooks`. Codex skips a hook until you trust it.
+3. Put `~/.kanban/bin` on your PATH with the line the guide shows, so agents can run `kan`.
+4. Add the [agent convention](DESIGN.md#6-intent--next-step-fields-what-pitwall-does-not-have) to `CLAUDE.md` and `AGENTS.md`. It tells agents when to claim a task, leave a note, and ask for help.
+
+**Settings › General** shows the data directory. **Settings › Agents & Tools** checks hooks, tools, and logs.
+
+Opening the app, or choosing **Open Board** (⌘O) from its menu bar icon, shows the board window and puts Kanban in the Dock and Cmd-Tab. Closing the window removes those entries and leaves the menu bar item, which shows what needs you. The board, open task detail, and menu bar follow changes to the logs automatically. **Refresh** (⌘R) rereads them at once.
+
+## Build from source
+
+You can build the command-line tools and install the hooks yourself. [CONTRIBUTING.md](../CONTRIBUTING.md) covers the toolchain and the app build.
+
+```sh
+cargo build --locked --release -p kanban-cli -p kanban-hook
+mkdir -p ~/.kanban/bin
+cp target/release/kanban-hook target/release/kan ~/.kanban/bin/
+~/.kanban/bin/kan hooks install --agent claude --agent codex --dry-run   # show what would change
+~/.kanban/bin/kan hooks install --agent claude --agent codex
+~/.kanban/bin/kan doctor                                                 # check hooks, tools, PATH, and logs
+```
+
+Then put `~/.kanban/bin` on your PATH and, for Codex, trust the hooks with `/hooks`.
+
+`kan hooks install` writes only the agents you name, so name only the ones you use. In a terminal, run it without `--agent` to pick them from a list. It reads `HOME`, `CLAUDE_CONFIG_DIR`, and `CODEX_HOME` from its environment.
+
+When it changes an existing config, it first backs it up as `<file>.kanban-backup-YYYYMMDD-HHMMSS` next to `~/.claude/settings.json` or `~/.codex/hooks.json`. It merges the [Claude Code](DESIGN.md#44-claude-code-config-claudesettingsjson-for-m1) or [Codex](DESIGN.md#45-codex-config-codexhooksjson-for-m1) handlers next to your existing hooks, and leaves a file it cannot parse untouched.
+
+Kanban has no record of tools copied by hand. If they differ from the app's copies, it leaves them alone until you choose **Replace Tools**.
+
+## Upgrade
+
+Kanban checks for updates once a day and offers to install them. `brew upgrade` leaves the app alone without `--greedy`, because it updates itself. Kanban 0.1 has no updater. To upgrade from it, replace step 3 below with [the new DMG](#install-from-the-dmg).
+
+A backup lets you [roll back](#roll-back), so make one before you install an update. The commands on this page use the default data directory, `~/Library/Application Support/kanban`. If **Settings › General** shows another, use that path instead.
+
+1. Quit Kanban from its menu bar icon. Finish or pause agent sessions, so the logs stay still while you copy them.
+2. Back up the tools and the data directory into a new folder named after the version you are leaving. Change each `vX.Y.Z` to its tag. Go on only if the command prints `backed up`.
+
+   ```sh
+   mkdir ~/kanban-backup-vX.Y.Z && cp -Rp ~/.kanban/bin ~/kanban-backup-vX.Y.Z/bin && cp -Rp ~/Library/"Application Support"/kanban ~/kanban-backup-vX.Y.Z/data && echo backed up
+   ```
+
+3. Reopen Kanban and choose **Kanban › Check for Updates…**, or use **Check for Updates…** in **Settings › General**. Read the release notes and click **Install Update**. Kanban installs the update and relaunches. If macOS asks for Documents access again, allow it so Kanban can read the Git branch for sessions in that folder.
+4. Check the Version row in **Settings › Agents & Tools** when the tools in `~/.kanban/bin` differ from the new app's copies:
+   - If both are still the pair Kanban last installed and the new app is newer (a higher version, or the same version with a higher build number), Kanban replaces them on its own. The row then says they were updated automatically, and from which version.
+   - Otherwise, such as for tools copied by hand, the pane shows **Replace Tools**, which overwrites both with the app's copies.
+   - If neither tool is installed, use **Install** in **Kanban › Set Up Agents…**.
+5. If the release notes say a hook definition changed, trust the updated hook in Codex with `/hooks`.
+
+Replacing the tools leaves the agent configs and Codex's trust alone.
+
+## Roll back
+
+Kanban never replaces tools with an older build on its own, so a rollback puts the tools back by hand. In the commands, `vX.Y.Z` is the version you go back to, whose tag is in the name of your backup folder. The commands stop without changing anything if the backup is missing or an earlier rollback left a `.newer` folder. Move that folder away first.
+
+1. Quit Kanban and stop agent sessions.
+2. Download and check the previous version's DMG as in [Install from the DMG](#install-from-the-dmg). Replace the app in Applications and leave it closed while you restore the backup.
+3. If the newer version's notes say it added a task operation, restore the data backup. Activity recorded after the backup is lost. The newer logs stay in `kanban.newer`.
+
+   ```sh
+   cd ~/Library/"Application Support" && test ! -e kanban.newer && cp -Rp ~/kanban-backup-vX.Y.Z/data kanban.restore && mv kanban kanban.newer && mv kanban.restore kanban && echo restored
+   ```
+
+4. Put back the previous tools. Restore the backup, which keeps the newer tools in `~/.kanban/bin.newer`, or open the older app and choose **Replace Tools** in its Settings. The button is in **Settings › Health** up to 0.4, and in **Settings › Agents & Tools** after that.
+
+   ```sh
+   cd ~/.kanban && test ! -e bin.newer && cp -Rp ~/kanban-backup-vX.Y.Z/bin bin.restore && test -x bin.restore/kan -a -x bin.restore/kanban-hook && mv bin bin.newer && mv bin.restore bin && echo restored
+   ```
+
+5. Open Kanban, start an agent session, and check that it appears on the board. If the older app's Settings reports bad task lines, quit Kanban and restore the data backup as in step 3.
+
+## Uninstall
+
+### With Homebrew
+
+This command removes only the app. The hooks, tools, tasks, and preferences stay, and the hooks keep recording your sessions.
+
+```sh
+brew uninstall --cask kanban
+```
+
+> [!WARNING]
+> `--zap` deletes your task data. Homebrew moves every task and all recorded activity in the default data directory to the Trash. To keep them, first copy `~/Library/Application Support/kanban` somewhere else.
+
+To remove everything instead, add `--zap` while the cask is still installed:
+
+```sh
+brew uninstall --zap --cask kanban
+```
+
+1. Homebrew quits Kanban and runs `kan hooks uninstall --all`, which removes Kanban's hooks from every Claude Code and Codex config that has them and backs up each config it changes. If it cannot check a config, the zap stops before it deletes the tools and data. `kan` says what to fix. Fix it and run the command again.
+2. Homebrew removes the app and moves Kanban's tools, data, preferences, and caches to the Trash. It leaves everything else in `~/.kanban`, the config backups, and a data directory that `KANBAN_HOME` names.
+
+Two versions of `kan` need another step:
+
+- **0.5.0 or earlier.** It does not know `--all`, so the zap stops. Choose **Replace Tools** in **Settings › Agents & Tools** first.
+- **Already deleted.** The zap skips the hooks. Check your agent configs for `kanban-hook` and remove what you find.
+
+Afterwards, undo your PATH change and remove the agent convention, as in [step 5 below](#by-hand).
+
+### By hand
+
+1. Before quitting Kanban, note in **Settings › Agents & Tools** which agents are connected or need repair, and the config path of each, and in **Settings › General**, the data directory. Then quit Kanban.
+2. Remove the hooks. `--all` finds every config that has them, including those that only your login shell names. If it cannot check every config, it changes nothing and says what to do. Use the absolute path, since the tools are about to go.
+
+   ```sh
+   ~/.kanban/bin/kan hooks uninstall --all
+   ~/.kanban/bin/kan hooks status
+   ```
+
+   `kan` 0.5.0 and earlier has no `--all`. Name the agents from step 1 instead:
+
+   ```sh
+   ~/.kanban/bin/kan hooks uninstall --agent claude --agent codex
+   ```
+
+   Run `status` and the `--agent` form from a terminal whose `HOME`, `CLAUDE_CONFIG_DIR`, and `CODEX_HOME` match those the setup guide used. The guide reads them from your login shell.
+
+   `status` should say `not_connected` for each agent, at the same config paths Settings showed. Make sure that none of those files mentions `kanban-hook` any more before you go on. A hook left behind would run a deleted program. Only Kanban's handlers are removed, and a config is backed up before it changes.
+3. Move `/Applications/Kanban.app` to the Trash.
+4. Delete Kanban's tools and only those. Leave the rest of `~/.kanban` alone.
+
+   ```sh
+   cd ~/.kanban/bin && rm -f kan kanban-hook .kanban-tools.json .kanban-tools.lock .kanban-tools.recovery.json \
+       kan.kanban-tmp kanban-hook.kanban-tmp kan.kanban-previous kanban-hook.kanban-previous \
+       .kanban-tools.json.kanban-tmp .kanban-tools.recovery.json.kanban-tmp
+   ```
+
+5. Remove `~/.kanban/bin` from your PATH, and the agent convention from `CLAUDE.md` and `AGENTS.md`. In zsh or bash, delete the line from `~/.zshrc` or `~/.bash_profile`. In fish, delete the `fish_add_path` line from `config.fish`. `fish_add_path` also stores the entry in `fish_user_paths`, usually as a universal variable. `set --show fish_user_paths` says which. For a universal one, run `set -U fish_user_paths (string match -v ~/.kanban/bin $fish_user_paths)`.
+6. Kanban's preferences stay, so a reinstall skips the guide. To start fresh, run `defaults delete io.github.benny123tw.kanban`.
+
+**Delete your tasks and logs (optional).** As a separate step, after backing it up, delete the data directory. If you pointed Kanban at a folder that holds other files, delete only `tasks.jsonl`, `events.jsonl`, `events.1.jsonl`, and the `events.archive-*.jsonl` segments.
+
+```sh
+rm -rf ~/Library/"Application Support"/kanban
+```
+
+## Data directory
+
+Kanban keeps two logs. The hook writes `events.jsonl`, and `kan` and the app write `tasks.jsonl`. Both are append-only, so you can `tail -f` them.
+
+| Where | Directory |
+|---|---|
+| `KANBAN_HOME` is set | The directory it names |
+| macOS | `~/Library/Application Support/kanban/` |
+| Linux | `$XDG_DATA_HOME/kanban/`, or `~/.local/share/kanban/` if `XDG_DATA_HOME` is unset |
+
+`kan` and `kanban-hook` also build on Linux. The app is for macOS only.
+
+The app rotates `events.jsonl` at 10 MB. It keeps the previous file, `events.1.jsonl`, and compacts older generations into archive segments. A segment expires when its newest event is over 30 days old. Only the app rotates the file, so `kan doctor` reports the archive count and size, and warns when `events.jsonl` reaches 20 MB. `tasks.jsonl` is never rotated.
+
+## Known limits
+
+- The Codex desktop app did not run hooks on the build tested, so its sessions do not appear on the board. The [M0 findings and open checks](m0/README.md#remaining-checks) list what is known about the desktop agents and the other checks still open.
