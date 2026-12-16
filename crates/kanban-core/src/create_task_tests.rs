@@ -33,7 +33,7 @@ fn create(board: &Kanban, key: &str, git: Option<&GitInfo>) -> Result<String, Bo
         key,
         "  Fix login  ",
         || 50,
-        |_| git.cloned(),
+        |_, _| git.cloned(),
         reader::event_log_fingerprint,
     )
 }
@@ -241,7 +241,7 @@ fn racing_creates_check_the_winning_claim_or_branch_binding() {
                             key,
                             "Fix login",
                             || 50,
-                            |_| {
+                            |_, _| {
                                 ready.wait();
                                 Some(git.clone())
                             },
@@ -279,7 +279,7 @@ fn event_rotation_at_the_locked_check_retries_with_fresh_git_info() {
             SESSION,
             "Fix login",
             || 50,
-            |_| {
+            |_, _| {
                 git_reads += 1;
                 Some(git(Some(if git_reads == 1 {
                     "feature/old"
@@ -326,7 +326,7 @@ fn continuously_changing_events_can_exhaust_preflight_without_writing() {
         SESSION,
         "Fix login",
         || panic!("a retry must happen before the clock is sampled"),
-        |_| {
+        |_, _| {
             attempts += 1;
             append_event(&board, start("parallel"));
             None
@@ -357,7 +357,7 @@ fn a_claim_written_after_a_clear_retry_is_not_inherited_by_the_successor() {
                     clock_reads += 1;
                     clock_ms
                 },
-                |_| {
+                |_, _| {
                     git_reads.set(git_reads.get() + 1);
                     if git_reads.get() == 1 {
                         append_event(
@@ -450,7 +450,7 @@ fn assign(
         key,
         task,
         || 50,
-        |_| git.cloned(),
+        |_, _| git.cloned(),
         reader::event_log_fingerprint,
     )
 }
@@ -553,7 +553,7 @@ fn assigning_while_the_event_log_keeps_moving_is_unavailable_and_writes_nothing(
         SESSION,
         &id,
         || panic!("a retry must happen before the clock is sampled"),
-        |_| {
+        |_, _| {
             append_event(&board, start("parallel"));
             None
         },
@@ -574,14 +574,12 @@ fn creating_and_assigning_bind_the_recorded_branch_once_the_turn_is_over() {
         for existing in [false, true] {
             let dir = tempfile::tempdir().unwrap();
             let board = Kanban::open(dir.path());
-            append_event(
-                &board,
-                json!({
-                    "agent": "claude", "session_id": "work", "event": last_event, "cwd": CWD,
-                    "ts_ms": 10, "repo_id": recorded.repo_id, "worktree": recorded.worktree,
-                    "branch": recorded.branch,
-                }),
-            );
+            let mut event = start("work");
+            event["event"] = json!(last_event);
+            let event: crate::Event = serde_json::from_value(event).unwrap();
+            for line in [&event, &event.git_line(recorded.clone())] {
+                append_event(&board, json!(line));
+            }
             let id = if existing {
                 let id = board.create_task("Fix login", "user", None, 20).unwrap();
                 assign(&board, SESSION, &id, Some(&folder_now)).unwrap()
@@ -595,5 +593,38 @@ fn creating_and_assigning_bind_the_recorded_branch_once_the_turn_is_over() {
             assert_eq!(binding.repo_id, recorded.repo_id);
             assert_eq!(binding.branch, expected, "{last_event}, {existing}");
         }
+    }
+}
+
+#[test]
+fn an_open_turn_binds_its_record_while_git_cannot_read_the_branch() {
+    let repo = tempfile::tempdir().unwrap();
+    let init = std::process::Command::new("git")
+        .args(["init", "-q", "-b", "topic"])
+        .arg(repo.path())
+        .status()
+        .unwrap();
+    assert!(init.success());
+    fs::write(repo.path().join(".git/refs/heads/topic"), "not a commit\n").unwrap();
+    for existing in [false, true] {
+        let dir = tempfile::tempdir().unwrap();
+        let board = Kanban::open(dir.path());
+        let mut prompt = start("work");
+        prompt["event"] = json!("UserPromptSubmit");
+        prompt["cwd"] = json!(repo.path());
+        let prompt: crate::Event = serde_json::from_value(prompt).unwrap();
+        for line in [&prompt, &prompt.git_line(git(Some("topic")))] {
+            append_event(&board, json!(line));
+        }
+        let id = if existing {
+            let id = board.create_task("Fix login", "user", None, 20).unwrap();
+            board.assign_session(SESSION, &id).unwrap()
+        } else {
+            board
+                .create_task_from_session(SESSION, "Fix login")
+                .unwrap()
+        };
+        let ledger = board.store().load().unwrap();
+        assert_eq!(ledger.get(&id).unwrap().bindings[0].branch, "topic");
     }
 }

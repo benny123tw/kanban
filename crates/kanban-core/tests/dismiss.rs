@@ -1,7 +1,7 @@
 use kanban_core::task::parse_task_ops;
 use kanban_core::{
-    Assignment, BoardSnapshot, ClaimTarget, GitInfo, GitResolver, Kanban, NoGit, SessionState,
-    SessionView, StaticGitResolver, TaskCommand, TaskOpKind,
+    Assignment, BoardSnapshot, ClaimTarget, Event, GitInfo, GitResolver, Kanban, NoGit,
+    SessionState, SessionView, StaticGitResolver, TaskCommand, TaskOpKind,
 };
 use serde_json::{json, Value};
 use std::fs;
@@ -224,23 +224,24 @@ fn a_finished_turn_is_dismissed_by_its_recorded_branch() {
         ("feature/login", &["codex:free"][..]),
         ("main", &["codex:free", "codex:working"]),
     ] {
-        let recorded = |id: &str, name: &str, branch: &str| {
-            let mut event = event(id, name, "/work/app", 10);
-            event["repo_id"] = json!("/work/app/.git");
-            event["worktree"] = json!("/work/app");
-            event["branch"] = json!(branch);
-            event
-        };
-        let (_dir, board) = board(&[
-            recorded("owned", "Stop", "feature/login"),
-            recorded("free", "Stop", "main"),
-            recorded("working", "UserPromptSubmit", "main"),
-        ]);
-        let login = GitInfo {
+        let on = |branch: &str| GitInfo {
             repo_id: "/work/app/.git".into(),
             worktree: "/work/app".into(),
-            branch: Some("feature/login".into()),
+            branch: Some(branch.into()),
         };
+        let recorded = |id: &str, name: &str, branch: &str| {
+            let event: Event = serde_json::from_value(event(id, name, "/work/app", 10)).unwrap();
+            [json!(event), json!(event.git_line(on(branch)))]
+        };
+        let (_dir, board) = board(
+            &[
+                recorded("owned", "Stop", "feature/login"),
+                recorded("free", "Stop", "main"),
+                recorded("working", "UserPromptSubmit", "main"),
+            ]
+            .concat(),
+        );
+        let login = on("feature/login");
         board
             .create_task("Login", "user", Some(&login), 20)
             .unwrap();

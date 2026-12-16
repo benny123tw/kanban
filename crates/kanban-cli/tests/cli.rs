@@ -1,5 +1,5 @@
 use kanban_core::schema::{normalize, to_line, EnvInfo, NormalizeOptions};
-use kanban_core::Kanban;
+use kanban_core::{Event, GitInfo, Kanban};
 use serde_json::{json, Value};
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -1195,30 +1195,43 @@ fn claim_new_and_env_session() {
 fn claim_binds_the_branch_of_the_last_turn_or_of_the_open_one() {
     let env = setup();
     std::fs::create_dir_all(&env.home).unwrap();
-    let event = |name: &str, ts: u64| {
-        let line = json!({
-            "v": 1, "ts_ms": ts, "agent": "claude", "event": name, "session_id": "s1",
-            "cwd": env.wt, "repo_id": env.repo.join(".git"), "worktree": env.wt,
-            "branch": "feature/login",
-        });
+    let t = now() - 60_000;
+    let event = |name: &str, ts_ms: u64| Event {
+        v: 1,
+        ts_ms,
+        agent: "claude".into(),
+        event: name.into(),
+        session_id: "s1".into(),
+        cwd: env.wt.to_str().unwrap().into(),
+        ..Event::default()
+    };
+    let append = |event: &Event| {
         let mut log = std::fs::OpenOptions::new()
             .create(true)
             .append(true)
             .open(env.home.join("events.jsonl"))
             .unwrap();
-        writeln!(log, "{line}").unwrap();
+        log.write_all(to_line(event).as_bytes()).unwrap();
     };
     let claim = |title: &str| {
         let claim = ["claim", "--new", title, "--session", "claude:s1"];
         ab_json(&env, &env.wt, &claim)["branch"].clone()
     };
-    let t = now() - 60_000;
-    event("UserPromptSubmit", t);
-    event("Stop", t + 1);
+    let login = GitInfo {
+        repo_id: env.repo.join(".git").to_str().unwrap().into(),
+        worktree: env.wt.to_str().unwrap().into(),
+        branch: Some("feature/login".into()),
+    };
+    let stop = event("Stop", t + 1);
+    let git_line = stop.git_line(login);
+    for line in [event("UserPromptSubmit", t), stop, git_line] {
+        append(&line);
+    }
     git(&env.wt, &["switch", "-q", "-c", "feature/other"]);
     assert_eq!(claim("After the turn"), "feature/login");
 
-    event("UserPromptSubmit", t + 2);
+    // The hook writes this line first, and its Git line only when git has answered.
+    append(&event("UserPromptSubmit", t + 2));
     assert_eq!(claim("During the turn"), "feature/other");
 }
 

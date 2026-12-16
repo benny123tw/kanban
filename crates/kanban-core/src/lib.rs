@@ -355,7 +355,7 @@ impl Kanban {
             session_key,
             title,
             now_ms,
-            |cwd| CommandGitResolver::new().resolve(cwd),
+            |cwd, recorded_ms| CommandGitResolver::new().resolve_over(cwd, recorded_ms),
             reader::event_log_fingerprint,
         )
     }
@@ -365,7 +365,7 @@ impl Kanban {
         session_key: &str,
         title: &str,
         clock: impl FnMut() -> u64,
-        resolve_git: impl FnMut(&str) -> Option<GitInfo>,
+        resolve_git: impl FnMut(&str, Option<u64>) -> Option<GitInfo>,
         fingerprint: impl FnMut(&Path) -> Result<EventLogFingerprint, BoardError>,
     ) -> Result<String, BoardError> {
         let target = ClaimTarget::New(task_title(title)?.to_owned());
@@ -379,7 +379,7 @@ impl Kanban {
             session_key,
             task_id,
             now_ms,
-            |cwd| CommandGitResolver::new().resolve(cwd),
+            |cwd, recorded_ms| CommandGitResolver::new().resolve_over(cwd, recorded_ms),
             reader::event_log_fingerprint,
         )
     }
@@ -389,7 +389,7 @@ impl Kanban {
         session_key: &str,
         task_id: &str,
         clock: impl FnMut() -> u64,
-        resolve_git: impl FnMut(&str) -> Option<GitInfo>,
+        resolve_git: impl FnMut(&str, Option<u64>) -> Option<GitInfo>,
         fingerprint: impl FnMut(&Path) -> Result<EventLogFingerprint, BoardError>,
     ) -> Result<String, BoardError> {
         let target = ClaimTarget::Existing(task_id.to_owned());
@@ -404,7 +404,7 @@ impl Kanban {
         session_key: &str,
         target: ClaimTarget,
         mut clock: impl FnMut() -> u64,
-        mut resolve_git: impl FnMut(&str) -> Option<GitInfo>,
+        mut resolve_git: impl FnMut(&str, Option<u64>) -> Option<GitInfo>,
         mut fingerprint: impl FnMut(&Path) -> Result<EventLogFingerprint, BoardError>,
     ) -> Result<String, BoardError> {
         const MAX_ATTEMPTS: usize = 3;
@@ -419,7 +419,7 @@ impl Kanban {
             let sessions = parsed.fold_sessions();
             let session = sessions.iter().find(|session| session.key == session_key);
             let git = session.and_then(|session| {
-                session.git_info(self.has_ended(session, now_ms()), |cwd, _| resolve_git(cwd))
+                session.git_info(self.has_ended(session, now_ms()), &mut resolve_git)
             });
             if fingerprint(&self.dir)? != before {
                 continue;
@@ -557,7 +557,7 @@ impl Kanban {
             .filter_map(|key| {
                 let session = by_key.get(key.as_str())?;
                 let ended = self.has_ended(session, now_ms);
-                let resolve = |cwd: &str, since_ms| git.resolve_since(cwd, since_ms);
+                let resolve = |cwd: &str, recorded_ms| git.resolve_over(cwd, recorded_ms);
                 Some((key, session.git_info(ended, resolve)))
             })
             .collect();

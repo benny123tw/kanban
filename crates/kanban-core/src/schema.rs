@@ -12,6 +12,10 @@ pub const PROMPT_CHARS: usize = 200;
 pub const LAST_MESSAGE_CHARS: usize = 600;
 pub const SHORT_CHARS: usize = 300;
 
+/// Event name of a Git line. The hook writes one after an agent event, to record where the session
+/// was at that event (docs/DESIGN.md §4.2).
+pub const GIT_INFO_EVENT: &str = "KanbanGitInfo";
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Agent {
@@ -88,13 +92,16 @@ pub struct Event {
     pub event: String,
     pub session_id: String,
     pub cwd: String,
-    /// `GitInfo::repo_id` at the time of the event. With it, an absent `branch` means a detached HEAD.
-    /// Without it, the hook recorded no Git info.
+    /// Only in a Git line: the raw name of the event it belongs to.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub for_event: Option<String>,
+    /// Only in a Git line: `GitInfo::repo_id`.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub repo_id: Option<String>,
-    /// `GitInfo::worktree`. A `/clear` end has it without `repo_id`.
+    /// `GitInfo::worktree` in a Git line, or the worktree root at a `/clear` boundary.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub worktree: Option<String>,
+    /// Only in a Git line, where an absent branch means a detached HEAD.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub branch: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -138,7 +145,11 @@ impl Event {
     }
 
     pub fn kind(&self) -> Kind {
-        match self.event.as_str() {
+        self.kind_of(&self.event)
+    }
+
+    fn kind_of(&self, name: &str) -> Kind {
+        match name {
             "SessionStart" => Kind::SessionStart,
             "UserPromptSubmit" => Kind::Prompt,
             // Codex signals pending tool approval via PermissionRequest. Claude can also send a Notification.
@@ -157,12 +168,39 @@ impl Event {
         }
     }
 
-    pub fn git_info(&self) -> Option<GitInfo> {
-        Some(GitInfo {
+    pub fn is_git_line(&self) -> bool {
+        self.event == GIT_INFO_EVENT
+    }
+
+    /// The Git line for this event. It repeats the time, so replay puts it next to its event however
+    /// late it was written.
+    pub fn git_line(&self, info: GitInfo) -> Event {
+        Event {
+            v: self.v,
+            ts_ms: self.ts_ms,
+            agent: self.agent.clone(),
+            event: GIT_INFO_EVENT.into(),
+            session_id: self.session_id.clone(),
+            cwd: self.cwd.clone(),
+            for_event: Some(self.event.clone()),
+            repo_id: Some(info.repo_id),
+            worktree: Some(info.worktree),
+            branch: info.branch,
+            ..Event::default()
+        }
+    }
+
+    /// The content of a Git line: the kind of the event it belongs to, and the Git info.
+    pub fn recorded_git(&self) -> Option<(Kind, GitInfo)> {
+        if !self.is_git_line() {
+            return None;
+        }
+        let info = GitInfo {
             repo_id: self.repo_id.clone()?,
             worktree: self.worktree.clone()?,
             branch: self.branch.clone(),
-        })
+        };
+        Some((self.kind_of(self.for_event.as_deref()?), info))
     }
 
     pub fn is_usable(&self) -> bool {
@@ -228,6 +266,7 @@ pub fn normalize(
         event: s(p, "hook_event_name").unwrap_or("unknown").to_string(),
         session_id: s(p, "session_id").unwrap_or("").to_string(),
         cwd: s(p, "cwd").unwrap_or("").to_string(),
+        for_event: None,
         repo_id: None,
         worktree: None,
         branch: None,
@@ -271,8 +310,7 @@ pub fn to_line(ev: &Event) -> String {
     line
 }
 
-/// Target `cap` bytes while preserving hook fields such as `turn_id` verbatim. The Git fields go
-/// together, because `repo_id` without `branch` means a detached HEAD.
+/// Target `cap` bytes while preserving hook fields such as `turn_id` verbatim.
 pub fn enforce_line_cap(ev: &mut Event, cap: usize) {
     let fits = |e: &Event| to_line(e).len() <= cap;
     if fits(ev) {
@@ -297,9 +335,7 @@ pub fn enforce_line_cap(ev: &mut Event, cap: usize) {
         return;
     }
     ev.transcript_path = None;
-    ev.repo_id = None;
     ev.worktree = None;
-    ev.branch = None;
     ev.cwd = trunc_chars(&ev.cwd, 1024);
     ev.session_id = trunc_chars(&ev.session_id, 256);
 }
@@ -347,32 +383,6 @@ mod tests {
                 .count()
                 <= LAST_MESSAGE_CHARS
         );
-    }
-
-    #[test]
-    fn the_line_cap_keeps_the_git_fields_or_drops_them_together() {
-        let full = Event {
-            event: "Stop".into(),
-            session_id: "s".into(),
-            cwd: "/work/app".into(),
-            repo_id: Some("/work/app/.git".into()),
-            worktree: Some("/work/app".into()),
-            branch: Some("feature/login".into()),
-            transcript_path: Some("/t".repeat(200)),
-            detail: Detail {
-                last_message: Some("x".repeat(600)),
-                ..Default::default()
-            },
-            ..Default::default()
-        };
-        let mut outcomes = Vec::new();
-        for cap in 0..to_line(&full).len() {
-            let mut event = full.clone();
-            enforce_line_cap(&mut event, cap);
-            outcomes.push([event.repo_id, event.worktree, event.branch].map(|f| f.is_some()));
-        }
-        outcomes.dedup();
-        assert_eq!(outcomes, [[false; 3], [true; 3]]);
     }
 
     #[test]

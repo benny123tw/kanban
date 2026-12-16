@@ -4,6 +4,7 @@ use kanban_core::schema::{
 use kanban_core::{git, now_ms, paths};
 use serde_json::Value;
 use std::io::{Read, Write};
+use std::path::Path;
 use std::time::{Duration, Instant};
 
 const WATCHDOG_MS: u64 = 800;
@@ -64,30 +65,53 @@ fn run(exits_at: Instant) {
         return;
     };
     let kind = ev.kind();
-    let records_git = matches!(
-        kind,
-        Kind::SessionStart | Kind::Prompt | Kind::TurnEnd | Kind::TurnError | Kind::Interrupted
-    );
-    let clear_end = kind == Kind::SessionEnd && ev.detail.reason.as_deref() == Some("clear");
-    if records_git || clear_end {
-        // The watchdog does not wait for the line, so git gets only part of the time left (300 of 800 ms).
-        let left = exits_at.saturating_duration_since(Instant::now());
-        if let Some(info) = git::resolve_within(&ev.cwd, left * 3 / 8) {
-            ev.worktree = Some(info.worktree);
-            if records_git {
-                ev.repo_id = Some(info.repo_id);
-                ev.branch = info.branch;
-            }
-            enforce_line_cap(&mut ev, MAX_LINE_BYTES);
-        }
+    let clear_kind = match kind {
+        Kind::SessionStart => ev.detail.source.as_deref(),
+        Kind::SessionEnd => ev.detail.reason.as_deref(),
+        _ => None,
+    };
+    if clear_kind == Some("clear") {
+        ev.worktree = git::worktree_root_within(&ev.cwd, git_timeout(exits_at));
+        enforce_line_cap(&mut ev, MAX_LINE_BYTES);
     }
 
     // Exporting KANBAN_SESSION via CLAUDE_ENV_FILE would make nested agents target the parent session.
     let dir = paths::data_dir();
-    if std::fs::create_dir_all(&dir).is_ok() {
-        if let Ok(mut f) = kanban_core::task::open_append(&dir.join(paths::EVENTS_FILE)) {
-            // Concurrent hooks can interleave separate writes, so pass the full line as one buffer.
-            let _ = f.write_all(to_line(&ev).as_bytes());
+    if std::fs::create_dir_all(&dir).is_err() {
+        return;
+    }
+    let log = dir.join(paths::EVENTS_FILE);
+    append(&log, &to_line(&ev));
+
+    // Claude kills its asynchronous hooks as it exits, so the event is in the log before git runs.
+    let records_git = matches!(
+        kind,
+        Kind::SessionStart
+            | Kind::Prompt
+            | Kind::TurnEnd
+            | Kind::TurnError
+            | Kind::Interrupted
+            | Kind::SessionEnd
+    );
+    if !records_git || !ev.is_usable() {
+        return;
+    }
+    if let Some(info) = git::resolve_within(&ev.cwd, git_timeout(exits_at)) {
+        let line = to_line(&ev.git_line(info));
+        if line.len() <= MAX_LINE_BYTES {
+            append(&log, &line);
         }
+    }
+}
+
+/// Part of the time left, because the watchdog does not wait for a line that comes after the lookup.
+fn git_timeout(exits_at: Instant) -> Duration {
+    exits_at.saturating_duration_since(Instant::now()) * 3 / 8
+}
+
+fn append(log: &Path, line: &str) {
+    if let Ok(mut f) = kanban_core::task::open_append(log) {
+        // Concurrent hooks can interleave separate writes, so pass the full line as one buffer.
+        let _ = f.write_all(line.as_bytes());
     }
 }

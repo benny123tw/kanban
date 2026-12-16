@@ -40,6 +40,8 @@ pub struct Session {
     pub session_id: String,
     pub cwd: String,
     pub recorded_git: Option<RecordedGit>,
+    /// The last turn has no Git record from its own end.
+    pub turn_end_unrecorded: bool,
     pub transcript_path: Option<String>,
     pub started_ms: u64,
     pub last_event_ms: u64,
@@ -137,6 +139,7 @@ impl Session {
             session_id: ev.session_id.clone(),
             cwd: ev.cwd.clone(),
             recorded_git: None,
+            turn_end_unrecorded: false,
             transcript_path: None,
             started_ms: ev.ts_ms,
             last_event_ms: ev.ts_ms,
@@ -167,25 +170,36 @@ impl Session {
         }
     }
 
+    fn record_git(&mut self, ts_ms: u64, kind: Kind, info: GitInfo) {
+        let fallback = kind == Kind::SessionEnd;
+        if fallback && !self.turn_end_unrecorded && self.recorded_git.is_some() {
+            return;
+        }
+        if fallback || matches!(kind, Kind::TurnEnd | Kind::TurnError | Kind::Interrupted) {
+            self.turn_end_unrecorded = false;
+        }
+        self.recorded_git = Some(RecordedGit { ts_ms, info });
+    }
+
     /// The repository, worktree, and branch the session belongs to, by the rule in docs/DESIGN.md §5.5.
-    /// `resolve` gets the folder and the time of the record, because an answer cached before that time
-    /// is older than the record.
+    /// `resolve` has the contract of [`crate::GitResolver::resolve_over`].
     pub(crate) fn git_info(
         &self,
         ended: bool,
-        resolve: impl FnOnce(&str, u64) -> Option<GitInfo>,
+        resolve: impl FnOnce(&str, Option<u64>) -> Option<GitInfo>,
     ) -> Option<GitInfo> {
-        let recorded = self.recorded_git.as_ref();
-        let turn_open = !ended
-            && matches!(
+        let Some(recorded) = &self.recorded_git else {
+            return resolve(&self.cwd, None);
+        };
+        let turn_open = self.turn_end_unrecorded
+            || matches!(
                 self.raw_state,
                 SessionState::Working | SessionState::NeedsInput
             );
-        match recorded {
-            Some(recorded) if !turn_open => Some(recorded.info.clone()),
-            _ => resolve(&self.cwd, recorded.map_or(0, |recorded| recorded.ts_ms))
-                .or_else(|| recorded.map(|recorded| recorded.info.clone())),
-        }
+        let live = (turn_open && !ended)
+            .then(|| resolve(&self.cwd, Some(recorded.ts_ms)))
+            .flatten();
+        Some(live.unwrap_or_else(|| recorded.info.clone()))
     }
 
     pub fn resume_command(&self) -> Option<String> {
@@ -216,12 +230,6 @@ fn apply_event(s: &mut Session, ev: &Event, event_order: Option<usize>) {
     if !ev.cwd.is_empty() {
         s.cwd = ev.cwd.clone();
     }
-    if let Some(info) = ev.git_info() {
-        s.recorded_git = Some(RecordedGit {
-            ts_ms: ev.ts_ms,
-            info,
-        });
-    }
     if ev.transcript_path.is_some() {
         s.transcript_path = ev.transcript_path.clone();
     }
@@ -248,6 +256,7 @@ fn apply_event(s: &mut Session, ev: &Event, event_order: Option<usize>) {
             }
         }
         Kind::Prompt => {
+            s.turn_end_unrecorded = true;
             // A Claude background task or subagent can report back with a synthetic prompt after Stop.
             s.ended = false;
             s.end_reason = None;
@@ -546,6 +555,13 @@ pub(crate) fn fold_with_positions(
     let mut keys: Vec<String> = Vec::new();
     for (i, ev) in order {
         let key = ev.session_key();
+        if ev.is_git_line() {
+            // Expiry can remove the events of a session and leave its last Git line in the next archive.
+            if let (Some(s), Some((kind, info))) = (map.get_mut(&key), ev.recorded_git()) {
+                s.record_git(ev.ts_ms, kind, info);
+            }
+            continue;
+        }
         let s = map.entry(key.clone()).or_insert_with(|| {
             keys.push(key.clone());
             Session::new(ev)
@@ -587,7 +603,6 @@ pub(crate) fn compact_after_prompt(
             && candidates.iter().all(|(_, event)| {
                 turn_id(event).is_none()
                     && (event.cwd.is_empty() || !end.cwd.is_empty() || event.cwd == previous.cwd)
-                    && (event.git_info().is_none() || end.git_info().is_some())
                     && (event.transcript_path.is_none()
                         || end.transcript_path.is_some()
                         || event.transcript_path == previous.transcript_path)
