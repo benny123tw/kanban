@@ -62,6 +62,7 @@ public struct SetupGuideView: View {
     case .tools: SetupToolsStep(model: model)
     case .agents: SetupAgentsStep(model: model)
     case .review: SetupReviewStep(model: model)
+    case .workflow: SetupWorkflowStep(model: model)
     case .notify: SetupNotifyStep(model: model)
     case .done: SetupDoneStep(model: model)
     }
@@ -123,10 +124,11 @@ extension SetupStep {
   var title: String {
     switch self {
     case .welcome: "Welcome"
-    case .tools: "Step 1 of 3, command-line tools"
-    case .agents: "Step 2 of 3, agents"
-    case .review: "Step 2 of 3, review changes"
-    case .notify: "Step 3 of 3, notifications"
+    case .tools: "Step 1 of 4, command-line tools"
+    case .agents: "Step 2 of 4, agents"
+    case .review: "Step 2 of 4, review changes"
+    case .workflow: "Step 3 of 4, agent workflow, optional"
+    case .notify: "Step 4 of 4, notifications"
     case .done: "Done"
     }
   }
@@ -177,6 +179,8 @@ struct SetupCard<Content: View>: View {
 /// A tinted callout inside a card: orange for something to do, red for a failure.
 struct SetupCallout<Content: View>: View {
   let failed: Bool
+  /// The distance from the card around it. 0 outside a card.
+  var inset: CGFloat = 10
   @ViewBuilder let content: Content
 
   var body: some View {
@@ -190,6 +194,6 @@ struct SetupCallout<Content: View>: View {
     .background(
       failed ? Theme.blocked.opacity(0.08) : Theme.needsYou.opacity(0.07),
       in: RoundedRectangle(cornerRadius: Theme.Metric.rowRadius))
-    .padding([.horizontal, .bottom], 10)
+    .padding([.horizontal, .bottom], inset)
   }
 }

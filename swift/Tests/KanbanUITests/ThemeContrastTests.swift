@@ -1,3 +1,4 @@
+import KanbanBindings
 import SwiftUI
 import Testing
 
@@ -32,6 +33,15 @@ func themeMeetsContrastTargets(scheme: ColorScheme) {
     let ratio = contrast(token.resolve(in: environment), card)
     #expect(ratio >= 3, "\(scheme) \(name) on card: \(ratio):1")
   }
+
+  let box = Theme.sidebar.resolve(in: environment)
+  for mark in [InstructionsChange.Line.Mark.none, .added, .removed] {
+    let row = blend(InstructionsText.tint(mark).resolve(in: environment), over: box)
+    let ratio = contrast(Theme.inkBody.resolve(in: environment), row)
+    #expect(ratio >= 4.5, "\(scheme) inkBody on a line marked \(mark): \(ratio):1")
+  }
+  let position = contrast(Theme.inkTertiary.resolve(in: environment), box)
+  #expect(position >= 4.5, "\(scheme) inkTertiary in a diff: \(position):1")
 
   let check = contrast(Color.white.resolve(in: environment), Theme.success.resolve(in: environment))
   #expect(check >= 3, "\(scheme) white check on success: \(check):1")
@@ -72,6 +82,13 @@ func selectionRingStandsOutOnCardsWithEverySystemAccent(scheme: ColorScheme) {
 private func sRGB(_ hex: UInt32) -> Color {
   Color(
     red: Double((hex >> 16) & 0xFF) / 255, green: Double((hex >> 8) & 0xFF) / 255, blue: Double(hex & 0xFF) / 255)
+}
+
+private func blend(_ top: Color.Resolved, over bottom: Color.Resolved) -> Color.Resolved {
+  func mix(_ top: Float, _ bottom: Float, _ opacity: Float) -> Float { top * opacity + bottom * (1 - opacity) }
+  return Color.Resolved(
+    red: mix(top.red, bottom.red, top.opacity), green: mix(top.green, bottom.green, top.opacity),
+    blue: mix(top.blue, bottom.blue, top.opacity))
 }
 
 private func contrast(_ foreground: Color.Resolved, _ background: Color.Resolved) -> Double {

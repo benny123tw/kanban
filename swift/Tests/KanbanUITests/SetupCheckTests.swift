@@ -14,6 +14,11 @@ import Testing
 
     func close() { window.close() }
 
+    func skip() async {
+      model.skip()
+      await window.settle()
+    }
+
     /// Presses the primary button, as a person would, after the guide has drawn the last change.
     func primary() async {
       await model.primary()
@@ -120,6 +125,13 @@ import Testing
     #expect(try await hosted.checks() < 0.5)
 
     await hosted.primary()
+    #expect(model.step == .workflow)
+    model.toggleWorkflow(.codex)
+    await hosted.primary()
+    #expect(model.workflow.installed == [.codex])
+    #expect(try await hosted.checks() < 0.5)
+
+    await hosted.primary()
     await hosted.primary()
     #expect(model.step == .notify && model.notifications == .on)
     #expect(try await hosted.checks() < 0.5)
@@ -160,12 +172,20 @@ import Testing
     #expect(model.step == .tools)
     #expect(try await hosted.checks() > 2.5)
 
-    for _ in 0..<5 { await hosted.primary() }
+    for _ in 0..<4 { await hosted.primary() }
+    #expect(model.step == .workflow)
+    model.toggleWorkflow(.claude)
+    for _ in 0..<3 { await hosted.primary() }
     #expect(model.step == .notify && model.notifications == .on)
     service.authorization = .on
     model.back()
+    await hosted.window.settle()
+    #expect(model.step == .workflow)
+    #expect(try await hosted.checks() > 0.8)
+    model.back()
     #expect(model.step == .review)
     #expect(try await hosted.checks() > 0.8)
+    await hosted.primary()
     await hosted.primary()
     #expect(model.step == .notify)
     #expect(try await hosted.checks() > 0.8)
@@ -189,8 +209,10 @@ import Testing
     await hosted.primary()
     #expect(model.step == .agents && model.selected == [.claude, .codex])
     #expect(try await hosted.checks() == 0, "picking an agent is a choice, not a result")
-    model.skip()
-    await hosted.window.settle()
+    await hosted.skip()
+    #expect(model.step == .workflow)
+    #expect(try await hosted.checks() == 0)
+    await hosted.skip()
     #expect(model.step == .notify && model.notifications == .on)
     #expect(try await hosted.checks() > 0.8)
   }
@@ -207,8 +229,10 @@ import Testing
     service.nextToolStatuses = nil
     model.skip()
     #expect(model.step == .agents)
-    model.skip()
-    await hosted.window.settle()
+    await hosted.skip()
+    #expect(model.step == .workflow)
+    #expect(try await hosted.checks() == 0)
+    await hosted.skip()
     #expect(model.step == .notify)
     #expect(try await hosted.checks() == 0)
     await hosted.primary()
@@ -275,9 +299,10 @@ import Testing
     service.agents = [FakeSetupService.agent(.claude, .connected), FakeSetupService.agent(.codex, .connected)]
     let hosted = await host(service)
     defer { hosted.close() }
-    for _ in 0..<4 { await hosted.primary() }
+    service.workflow = [FakeSetupService.instructions(.claude, .added), FakeSetupService.instructions(.codex, .added)]
+    for _ in 0..<5 { await hosted.primary() }
     #expect(hosted.model.step == .done)
     let checks = try await hosted.checks()
-    #expect(checks > 3.2 && checks < 5)
+    #expect(checks > 4 && checks < 6)
   }
 }

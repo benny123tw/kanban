@@ -1,7 +1,7 @@
 import KanbanBindings
 
 public enum SetupStep: Int, CaseIterable, Sendable {
-  case welcome, tools, agents, review, notify, done
+  case welcome, tools, agents, review, workflow, notify, done
 }
 
 public enum ToolState: Equatable, Sendable {
@@ -119,6 +119,11 @@ public protocol SetupService: Sendable {
   func checkPath() async -> PathCheck
   func agentStatus() async -> [AgentSetup]
   func installHooks(_ agents: [HookAgent]) async -> [AgentSetup]
+  /// Each agent's instructions and the change that Kanban could make. Writes nothing.
+  func agentWorkflow() async -> AgentWorkflow
+  /// Applies `change` exactly as `agentWorkflow` returned it, or writes nothing and returns an error.
+  func installInstructions(_ agent: HookAgent, _ change: InstructionsChange) async -> InstructionsResult
+  func uninstallInstructions(_ agent: HookAgent) async -> InstructionsResult
   func notificationAuthorization() async -> NotificationAuthorization
   func requestNotifications() async -> NotificationAuthorization
   /// The core health report for `dataDirectory`, with the login shell's PATH.

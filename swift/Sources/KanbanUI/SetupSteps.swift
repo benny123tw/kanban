@@ -20,7 +20,9 @@ struct SetupWelcomeStep: View {
         Hairline()
         row(2, Text("Connect the agents you choose"))
         Hairline()
-        row(3, Text("Turn on notifications"))
+        row(3, Text("Tell your agents how to use the board, if you like"))
+        Hairline()
+        row(4, Text("Turn on notifications"))
       }
       .guideEntrance(\.card)
       Text("Nothing outside Kanban changes until you confirm it on the step that changes it.")
@@ -52,7 +54,7 @@ struct SetupToolsStep: View {
   var body: some View {
     VStack(alignment: .leading, spacing: 24) {
       SetupHeading(
-        stepLabel: "Step 1 of 3",
+        stepLabel: "Step 1 of 4",
         title: "Install command-line tools",
         lead: Text(
           "Agents run \(setupCode("kanban-hook")) to report their sessions. You and your agents use \(setupCode("kan")) to create, claim, and block tasks. Kanban copies both from the app."
@@ -209,7 +211,7 @@ struct SetupAgentsStep: View {
   var body: some View {
     VStack(alignment: .leading, spacing: 24) {
       SetupHeading(
-        stepLabel: "Step 2 of 3",
+        stepLabel: "Step 2 of 4",
         title: "Which agents should Kanban follow?",
         lead: Text(
           "Kanban adds its hooks only to the agents you pick. You can connect another later from \(Text("Kanban › Set Up Agents…").foregroundColor(Theme.inkBody))"
@@ -240,7 +242,7 @@ private struct SetupAgentPick: View {
     let shape = RoundedRectangle(cornerRadius: Theme.Metric.cardRadius)
     Button(action: toggle) {
       HStack(spacing: 14) {
-        checkbox
+        SetupCheckbox(checked: selected || agent.availability == .connected)
         AgentMark(agent: agent.agent, size: 20).padding(.horizontal, 2)
         VStack(alignment: .leading, spacing: 3) {
           Text(agent.agent.displayName).font(Theme.Font.setupName)
@@ -269,17 +271,6 @@ private struct SetupAgentPick: View {
     .accessibilityValue(note)
   }
 
-  @ViewBuilder private var checkbox: some View {
-    let checked = selected || agent.availability == .connected
-    ZStack {
-      RoundedRectangle(cornerRadius: 4).strokeBorder(Theme.done, lineWidth: 1.5).opacity(checked ? 0 : 1)
-      DrawnCheck(
-        drawn: checked, size: 16, timing: .icon, cornerRadius: 4, fill: Theme.ink, check: Theme.primaryInk)
-    }
-    .frame(width: 16, height: 16)
-    .accessibilityHidden(true)
-  }
-
   private var note: String {
     switch agent.availability {
     case .notFound: "Not installed"
@@ -291,6 +282,20 @@ private struct SetupAgentPick: View {
   }
 }
 
+struct SetupCheckbox: View {
+  let checked: Bool
+
+  var body: some View {
+    ZStack {
+      RoundedRectangle(cornerRadius: 4).strokeBorder(Theme.done, lineWidth: 1.5).opacity(checked ? 0 : 1)
+      DrawnCheck(
+        drawn: checked, size: 16, timing: .icon, cornerRadius: 4, fill: Theme.ink, check: Theme.primaryInk)
+    }
+    .frame(width: 16, height: 16)
+    .accessibilityHidden(true)
+  }
+}
+
 // MARK: - Review
 
 struct SetupReviewStep: View {
@@ -298,7 +303,7 @@ struct SetupReviewStep: View {
 
   var body: some View {
     VStack(alignment: .leading, spacing: 24) {
-      SetupHeading(stepLabel: "Step 2 of 3", title: title, lead: Text(lead))
+      SetupHeading(stepLabel: "Step 2 of 4", title: title, lead: Text(lead))
       ForEach(rows) { row in
         SetupChangeCard(row: row, installed: model.installResults != nil, model: model)
       }
@@ -520,7 +525,7 @@ struct SetupNotifyStep: View {
   var body: some View {
     VStack(alignment: .leading, spacing: 24) {
       SetupHeading(
-        stepLabel: "Step 3 of 3",
+        stepLabel: "Step 4 of 4",
         title: "Get notified when an agent needs you",
         lead: Text(
           "Kanban posts a notification when a task is blocked or a session is waiting for your input. Anything already waiting when Kanban starts shows in the menu bar instead."

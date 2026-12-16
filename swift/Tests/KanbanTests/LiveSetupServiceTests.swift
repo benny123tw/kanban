@@ -92,6 +92,50 @@ func invalidSetupHomeDisablesToolAndHookOperations(_ home: String) async {
 
   let installed = await service.installHooks([.codex])
   #expect(installed == [status[1]])
+
+  let workflow = await service.agentWorkflow()
+  #expect(!workflow.toolsAreCurrent)
+  #expect(workflow.agents.map(\.state) == [.invalid, .invalid] && workflow.agents.map(\.message) == [message, message])
+  let change = InstructionsChange(kind: .add, text: "", diff: "", backupPath: nil, token: "", timestampMs: 0)
+  #expect(await service.installInstructions(.codex, change).error == message)
+  #expect(await service.uninstallInstructions(.codex).error == message)
+}
+
+@MainActor
+@Test func instructionsAreAppliedAsPreviewedAndRemovedAgain() async throws {
+  let files = FileManager.default
+  let home = files.temporaryDirectory.resolvingSymlinksInPath().appendingPathComponent("instructions-\(UUID())")
+  defer { try? files.removeItem(at: home) }
+  let agentsFile = home.appendingPathComponent(".codex/AGENTS.md")
+  try files.createDirectory(at: agentsFile.deletingLastPathComponent(), withIntermediateDirectories: true)
+  let mine = "# Mine\n"
+  try mine.write(to: agentsFile, atomically: true, encoding: .utf8)
+  let service = setupService(home: home.path)
+
+  var workflow = await service.agentWorkflow()
+  #expect(!workflow.toolsAreCurrent)
+  #expect(workflow.kanPath.hasSuffix("/.kanban/bin/kan") && workflow.kanPath.hasPrefix("/"))
+  #expect(workflow.agents.map(\.state) == [.notFound, .notAdded])
+  #expect(workflow.agents[1].filePath == "~/.codex/AGENTS.md")
+  let stale = try #require(workflow.agents[1].change)
+  #expect(stale.backupPath?.hasPrefix("~/.codex/AGENTS.md.kanban-backup-") == true)
+
+  let edited = mine + "More\n"
+  try edited.write(to: agentsFile, atomically: true, encoding: .utf8)
+  let refused = await service.installInstructions(.codex, stale)
+  #expect(refused.error?.contains("~/.codex/AGENTS.md") == true)
+  #expect(try String(contentsOf: agentsFile, encoding: .utf8) == edited)
+
+  workflow = await service.agentWorkflow()
+  let fresh = try #require(workflow.agents[1].change)
+  let installed = await service.installInstructions(.codex, fresh)
+  #expect(installed == InstructionsResult(backupPath: fresh.backupPath, kept: nil, error: nil))
+  #expect(try String(contentsOf: agentsFile, encoding: .utf8).hasPrefix(edited))
+  #expect(await service.agentWorkflow().agents[1].state == .added)
+
+  let removed = await service.uninstallInstructions(.codex)
+  #expect(removed.error == nil && removed.kept == nil)
+  #expect(try String(contentsOf: agentsFile, encoding: .utf8) == edited)
 }
 
 @MainActor
