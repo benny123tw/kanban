@@ -10,7 +10,8 @@ if [[ "${GITHUB_ACTIONS:-}" != true || "${RUNNER_ENVIRONMENT:-}" != github-hoste
 fi
 app=/Applications/Kanban.app
 data="$HOME/Library/Application Support/kanban"
-for path in "$app" "$data" "$HOME/.kanban" "$HOME/.claude/settings.json" "$HOME/.codex/hooks.json"; do
+instructions=("$HOME/.claude/rules/kanban.md" "$HOME/.codex/AGENTS.md")
+for path in "$app" "$data" "$HOME/.kanban" "$HOME/.claude/settings.json" "$HOME/.codex/hooks.json" "${instructions[@]}"; do
     if [[ -e "$path" || -L "$path" ]]; then
         echo "::error::$path already exists, so check-cask.sh changes nothing." >&2
         exit 1
@@ -108,6 +109,10 @@ for config in "${configs[@]}"; do
 done
 "$bin/kan" hooks install --agent claude --agent codex
 CLAUDE_CONFIG_DIR=$shell_claude "$bin/kan" hooks install --agent claude
+"$bin/kan" instructions install --agent claude --agent codex
+for path in "${instructions[@]}"; do
+    [[ -f "$path" ]] || fail "$path has no Kanban instructions to remove."
+done
 for config in "${configs[@]}"; do
     grep -qF kanban-hook "$config" || fail "$config has no Kanban hooks to remove."
 done
@@ -139,7 +144,7 @@ grep -qF "$claude_config" "$temp/zap.log" || fail "The zap did not name the conf
 [[ -d "$app" ]] || fail "The failed zap deleted $app."
 expect_unchanged "The failed zap"
 
-step "Fix the config and zap again: every hook goes, then Kanban's files"
+step "Fix the config and zap again: every hook and instruction goes, then Kanban's files"
 cp "$temp/settings.json" "$claude_config"
 brew uninstall --cask --zap kanban
 expect_zapped
@@ -147,6 +152,9 @@ for config in "${configs[@]}"; do
     if grep -qF kanban-hook "$config"; then fail "The zap left a Kanban hook in $config."; fi
     grep -qF my-hook "$config" || fail "The zap removed a hook that is not Kanban's from $config."
     grep -qF kanban-hook "$config".kanban-backup-* || fail "$config has no backup with its Kanban hooks."
+done
+for path in "${instructions[@]}" "$HOME/.kanban/instructions.json"; do
+    [[ ! -e "$path" ]] || fail "The zap left $path."
 done
 [[ "$(ls -A "$bin")" == my-tool ]] || fail "~/.kanban/bin holds more than the user's own tool: $(ls -A "$bin")"
 
