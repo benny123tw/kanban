@@ -544,7 +544,9 @@ A recap never replaces the intent or the next step, and you cannot edit it. Kanb
 
 Kanban writes the new text to a staged file next to the agent's file, then renames it. The staged file is named `.kanban-tmp-` and a random number. The name leaves out the target's own, so a link to a file with a very long name still works. The entry holds the number, under `staged`, from before the file exists until the write is done. The next install or uninstall of that entry deletes the file it names and no other. A fixed name would not do, because two Kanbans with different homes can share one dotfile, and each locks only its own `~/.kanban`. One of them could then delete the file that the other is writing.
 
-**The preview binds the write.** `plan_install` returns the diff, the backup path, the warnings, and a token. The token is a hash of the resolved path, the file's bytes, the record entry, and the new text. `install` takes the token, works all of it out again under the lock, and writes nothing if the token differs. `kan` does both in one command. The app can show the preview and install later.
+**The preview binds the write.** `plan_install` returns the diff, the backup path, the warnings, and a token. The token is a hash of the configured path, the resolved path, the file's bytes, the record entry, and the new text. It has both paths because two profiles can link to one file, and the backup goes next to the link that the preview named. `install` takes the token, works all of it out again under the lock, and writes nothing if the token differs. `kan` does both in one command. The app can show the preview and install later.
+
+The app also asks before it removes the text, and names the file. `uninstall_confirmed` takes the same token, so nothing is removed if the file or `CODEX_HOME` changed after the question. `kan instructions uninstall` does not ask, so it needs no token.
 
 **Every other byte stays.** The code works on bytes, so a byte order mark, CRLF, a missing last line break, and invalid UTF-8 survive. An install followed by an uninstall gives back the original file.
 

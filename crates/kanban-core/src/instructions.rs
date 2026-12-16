@@ -114,10 +114,12 @@ pub struct InstructionsReport {
     pub reason: Option<String>,
     /// The text is the current one without a matching record, so `InstallRequest::adopt` would record it.
     pub adoptable: bool,
+    /// Kanban's unchanged text as it was in the file before the command. A newer Kanban can have installed it.
+    pub installed_text: Option<String>,
     pub warnings: Vec<InstructionsWarning>,
     /// What an install would change, or has changed.
     pub change: Option<InstructionsChange>,
-    /// Ties an install to its preview. `None` when there was nothing to preview from.
+    /// Ties an install or an uninstall to its preview. `None` when there was nothing to preview from.
     pub token: Option<String>,
     pub backup_path: Option<PathBuf>,
     /// The agent's file changed.
@@ -206,17 +208,44 @@ pub fn install(home: &HookHome, request: InstallRequest, token: &str) -> Instruc
 
 /// Removes Kanban's text from the file that `home` names. Text that the user changed stays, and Kanban forgets it.
 pub fn uninstall(home: &HookHome, agent: Agent, timestamp_ms: u64) -> InstructionsReport {
+    uninstall_unless(home, agent, timestamp_ms, |_| None)
+}
+
+/// Like `uninstall`, but only for what the user saw. `token` is the one that `plan_install` reported for the same
+/// request. If the file, its location, or Kanban's record changed since, nothing is written and the report has an
+/// error.
+pub fn uninstall_confirmed(
+    home: &HookHome,
+    request: InstallRequest,
+    token: &str,
+) -> InstructionsReport {
+    uninstall_unless(home, request.agent, request.timestamp_ms, |inspection| {
+        inspection.change_since(&preview(inspection, request).0, token)
+    })
+}
+
+fn uninstall_unless(
+    home: &HookHome,
+    agent: Agent,
+    timestamp_ms: u64,
+    refusal: impl FnOnce(&Inspection) -> Option<BoardError>,
+) -> InstructionsReport {
     let path = file_path(home, agent);
-    let opened = Store::open_existing(&home.home).and_then(|mut store| {
-        store.as_mut().map_or(Ok(()), Store::clean_up)?;
-        Ok(store)
-    });
-    let mut store = match opened {
+    let mut store = match Store::open_existing(&home.home) {
         Ok(store) => store,
         Err(error) => return unreadable_record(agent, path, &error),
     };
     let entries = store.as_ref().map_or(&[][..], |store| &store.entries);
-    Inspection::new(agent, path, entries).uninstall(store.as_mut(), timestamp_ms)
+    let inspection = Inspection::new(agent, path, entries);
+    if let Some(error) = refusal(&inspection) {
+        let mut report = inspection.report();
+        report.error = Some(error.to_string());
+        return report;
+    }
+    if let Err(error) = store.as_mut().map_or(Ok(()), Store::clean_up) {
+        return unreadable_record(agent, inspection.path, &error);
+    }
+    inspection.uninstall(store.as_mut(), timestamp_ms)
 }
 
 /// Removes Kanban's text from every file it is recorded in, wherever the environment points now.
@@ -457,15 +486,32 @@ impl Inspection {
         }
     }
 
-    fn refusal(&self, report: &InstructionsReport, token: &str) -> Option<BoardError> {
-        if report.token.as_deref() != Some(token) {
-            return Some(BoardError::Unavailable(format!(
+    fn change_since(&self, report: &InstructionsReport, token: &str) -> Option<BoardError> {
+        (report.token.as_deref() != Some(token)).then(|| {
+            BoardError::Unavailable(format!(
                 "{} or Kanban's record of it changed since the preview, so nothing was written. Try again",
                 self.path.display()
-            )));
-        }
-        matches!(self.place, Place::NoConfigDir)
-            .then(|| BoardError::NotFound(self.config_dir().display().to_string()))
+            ))
+        })
+    }
+
+    fn refusal(&self, report: &InstructionsReport, token: &str) -> Option<BoardError> {
+        self.change_since(report, token).or_else(|| {
+            matches!(self.place, Place::NoConfigDir)
+                .then(|| BoardError::NotFound(self.config_dir().display().to_string()))
+        })
+    }
+
+    fn installed_text(&self) -> Option<String> {
+        let Place::File {
+            original: Some(original),
+            text: Text::Ours { range, .. },
+            ..
+        } = &self.place
+        else {
+            return None;
+        };
+        Some(String::from_utf8_lossy(&original.bytes[range.clone()]).into_owned())
     }
 
     fn report(&self) -> InstructionsReport {
@@ -484,6 +530,7 @@ impl Inspection {
             state,
             reason: self.reason(),
             adoptable,
+            installed_text: self.installed_text(),
             warnings: Vec::new(),
             change: None,
             token: None,
@@ -1004,14 +1051,16 @@ fn preview(inspection: &Inspection, request: InstallRequest) -> (InstructionsRep
     (report, plan)
 }
 
-/// Covers everything that an install depends on: the resolved file, its bytes, the record entry, and the change.
+/// Covers everything that a change depends on: both paths, the file's bytes, the record entry, and the new text.
 fn token(inspection: &Inspection, plan: Option<&Plan>) -> String {
     let resolved = match &inspection.place {
         Place::File { resolved, .. } => Some(resolved),
         _ => None,
     };
+    let path_bytes = |path: &PathBuf| path.as_os_str().as_encoded_bytes().to_vec();
     let parts = [
-        resolved.map(|path| path.as_os_str().as_encoded_bytes().to_vec()),
+        Some(path_bytes(&inspection.path)),
+        resolved.map(path_bytes),
         inspection.original().map(|file| file.bytes.clone()),
         inspection
             .entry
@@ -1041,6 +1090,7 @@ fn unreadable_record(agent: Agent, path: PathBuf, error: &BoardError) -> Instruc
         state: InstructionsState::Invalid,
         reason: None,
         adoptable: false,
+        installed_text: None,
         warnings: Vec::new(),
         change: None,
         token: None,
