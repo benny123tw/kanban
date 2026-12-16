@@ -172,7 +172,7 @@ Claude Code wrote this recap of its session:
 
 1. Work in the worktree above, on that branch. If the folder is gone, check out the branch from the repository at `/work/app`.
 2. Run `git status` and `git log` to see what is already done.
-3. If the `kan` command is available, run `kan claim KAN-42`, so that the board shows your session on the task. If that fails, go on without it. Once the block is resolved, run `kan unblock --task KAN-42`.
+3. If the `kan` command is available, run `kan claim KAN-42`, so that the board shows your session on the task. Skip the claim if your session started in another checkout on a branch of its own, because a claim ties that branch to the task. If the claim fails, go on without it. Once the block is resolved, run `kan unblock --task KAN-42`.
 4. Continue with the next step above.
 
 Only if something above is missing, search the transcript of the last Codex session for it: `/rollouts/b.jsonl`. Do not read the whole file, because it can be very long."#
@@ -190,7 +190,7 @@ The Kanban board has no other record of this task.
 ## Start here
 
 1. The board does not know the folder of this task. If your current folder may be the wrong one, ask the user.
-2. If the `kan` command is available, run `kan claim KAN-42`, so that the board shows your session on the task. If that fails, go on without it.
+2. If the `kan` command is available, run `kan claim KAN-42`, so that the board shows your session on the task. Skip the claim if your session started in another checkout on a branch of its own, because a claim ties that branch to the task. If the claim fails, go on without it.
 3. No next step was recorded. Work it out from the code and the text above, and ask the user if it is not clear."#
     );
 }
@@ -258,9 +258,9 @@ fn a_finished_task_asks_what_is_left_and_reopens_before_it_claims() {
     let done = json!({"ts_ms": 10, "op": "done"});
     let archive = json!({"ts_ms": 20, "op": "archive"});
     let steps = "\
-1. The board does not know the folder of this task. If your current folder may be the wrong one, ask the user.
-2. Ask the user what is left to do before you change anything.
-3. If there is work left and the `kan` command is available, run `kan reopen KAN-42`, then `kan claim KAN-42`. Claiming alone leaves the task done.";
+1. Ask the user what is left to do before you change anything.
+2. The board does not know the folder of this task. If your current folder may be the wrong one, ask the user.
+3. If there is work left and the `kan` command is available, run `kan reopen KAN-42`, then `kan claim KAN-42`. Claiming alone leaves the task done. Skip the claim if your session started in another checkout on a branch of its own, because a claim ties that branch to the task.";
 
     let finished = [next, done, archive];
     for (ops, state) in [
@@ -287,6 +287,11 @@ fn handoff_from_folders(git: &dyn GitResolver, ops: &[Value]) -> String {
     handoff(&events, &ops, git)
 }
 
+/// A claim that bound this branch.
+fn bind(ts_ms: u64, repo_id: &str, branch: &str) -> Value {
+    json!({"ts_ms": ts_ms, "op": "claim", "session": "claude:old", "repo_id": repo_id, "branch": branch})
+}
+
 fn first_step(text: &str) -> &str {
     section(text, "Start here").unwrap().lines().next().unwrap()
 }
@@ -295,12 +300,11 @@ fn first_step(text: &str) -> &str {
 fn the_branch_worktree_and_repository_come_from_one_session() {
     let old =
         StaticGitResolver::default().with("/old", "/app/.git", "/app-old", Some("feature/old"));
-    let detached = old.clone().with("/new", "/other/.git", "/other-new", None);
+    let detached = StaticGitResolver::default().with("/new", "/other/.git", "/other-new", None);
     let text = handoff_from_folders(&detached, &[]);
     assert_eq!(
         section(&text, "Where to work"),
-        Some("- Worktree: `/other-new`\n- Repository: `/other`"),
-        "a detached HEAD does not borrow the other session's branch"
+        Some("- Worktree: `/other-new`\n- Repository: `/other`")
     );
     assert_eq!(
         first_step(&text),
@@ -320,7 +324,7 @@ fn the_branch_worktree_and_repository_come_from_one_session() {
 }
 
 #[test]
-fn the_main_checkout_and_a_bare_repository_have_their_own_paths() {
+fn a_session_in_the_main_checkout_has_no_separate_worktree() {
     let main = StaticGitResolver::default().with("/new", "/app/.git", "/app", Some("main"));
     let text = handoff_from_folders(&main, &[]);
     assert_eq!(
@@ -331,23 +335,133 @@ fn the_main_checkout_and_a_bare_repository_have_their_own_paths() {
         first_step(&text),
         "1. Work in the repository above, on that branch."
     );
+}
 
-    let bare = StaticGitResolver::default().with("/new", "/app.git", "/app-new", Some("fix"));
+#[test]
+fn a_git_directory_is_never_the_place_to_work() {
+    let list = "`git --git-dir '/it'\\''s app.git' worktree list`";
+    let caveat = "An entry that is the Git directory itself is not a checkout.";
+    let bound = bind(5, "/it's app.git", "fix");
+    let text = handoff_from_folders(&NoGit, std::slice::from_ref(&bound));
     assert_eq!(
-        section(&handoff_from_folders(&bare, &[]), "Where to work"),
-        Some("- Branch: `fix`\n- Worktree: `/app-new`\n- Repository: `/app.git`")
+        section(&text, "Where to work"),
+        Some("- Branch: `fix`\n- Git directory: `/it's app.git`")
+    );
+    assert_eq!(
+        first_step(&text),
+        format!("1. Run {list} to find a checkout with the branch, and ask the user if there is none. {caveat}")
+    );
+
+    let session =
+        StaticGitResolver::default().with("/new", "/it's app.git", "/app-new", Some("fix"));
+    let text = handoff_from_folders(&session, &[]);
+    assert_eq!(
+        section(&text, "Where to work"),
+        Some("- Branch: `fix`\n- Worktree: `/app-new`\n- Git directory: `/it's app.git`")
+    );
+    assert_eq!(
+        first_step(&text),
+        format!("1. Work in the worktree above, on that branch. If the folder is gone, run {list} to find another checkout, or ask the user. {caveat}")
+    );
+
+    let text = handoff_from_folders(&NoGit, &[bound, bind(4, "/it's app.git", "old")]);
+    assert_eq!(
+        first_step(&text),
+        format!("1. Find the branch with the work before you change anything. The newest branch of the task is `fix`, but earlier work may be on the other branch above. Compare the branches with `git log`, and run {list} to see where each one is checked out. Continue on the branch that has the work, and ask the user if that is not clear. {caveat}")
+    );
+}
+
+const FIND_THE_BRANCH: &str = "Compare the branches with `git log`, and run `git worktree list` in the repository above to see where each one is checked out. Continue on the branch that has the work, and ask the user if that is not clear.";
+
+#[test]
+fn a_new_session_on_main_does_not_hide_the_branch_with_the_work() {
+    let work = StaticGitResolver::default().with(
+        "/old",
+        "/app/.git",
+        "/app-importer",
+        Some("feature/importer"),
+    );
+    let claim_on_branch = bind(3, "/app/.git", "feature/importer");
+
+    let on_main = work.clone().with("/new", "/app/.git", "/app", Some("main"));
+    let text = handoff_from_folders(&on_main, std::slice::from_ref(&claim_on_branch));
+    assert_eq!(
+        section(&text, "Where to work"),
+        Some("- Branch: `main`\n- Repository: `/app`\n\nOther branches of the task, newest first:\n\n- Branch: `feature/importer`\n  - Worktree: `/app-importer`")
+    );
+    assert_eq!(
+        first_step(&text),
+        format!("1. Find the branch with the work before you change anything. The last session was on `main`, but earlier work may be on the other branch above. {FIND_THE_BRANCH}")
+    );
+
+    let detached = work.with("/new", "/app/.git", "/app", None);
+    let text = handoff_from_folders(&detached, &[claim_on_branch]);
+    assert_eq!(
+        section(&text, "Where to work"),
+        Some("- Repository: `/app`\n\nOther branches of the task, newest first:\n\n- Branch: `feature/importer`\n  - Worktree: `/app-importer`")
+    );
+    assert_eq!(
+        first_step(&text),
+        format!("1. Find the branch with the work before you change anything. The last session was on a detached HEAD, but earlier work may be on the other branch above. {FIND_THE_BRANCH}")
     );
 }
 
 #[test]
-fn without_git_info_the_newest_binding_then_the_newest_folder_says_where_to_work() {
-    let bound = |ts_ms: u64, repo: &str, branch: &str| json!({"ts_ms": ts_ms, "op": "claim", "session": "claude:old", "repo_id": repo, "branch": branch});
-    let bindings = [
-        bound(3, "/x/.git", "a"),
-        bound(5, "/app/.git", "feature/b"),
-        bound(4, "/y/.git", "c"),
+fn other_branches_are_the_newest_3_that_are_not_shown_yet() {
+    let here = StaticGitResolver::default().with("/new", "/app/.git", "/app", Some("feature/now"));
+    let others = |git: &StaticGitResolver, ops: &[Value]| {
+        let text = handoff_from_folders(git, ops);
+        let place = section(&text, "Where to work").unwrap().to_owned();
+        let shown = "- Branch: `feature/now`\n- Repository: `/app`";
+        place.strip_prefix(shown).unwrap().trim().to_owned()
+    };
+
+    let on_main = here
+        .clone()
+        .with("/old", "/app/.git", "/app-old", Some("main"));
+    assert_eq!(
+        others(&on_main, &[bind(3, "/app/.git", "feature/now")]),
+        "",
+        "neither main nor the branch already shown"
+    );
+    let reused = here
+        .clone()
+        .with("/old", "/app/.git", "/app", Some("feature/before"));
+    assert_eq!(
+        others(&reused, &[]),
+        "Other branches of the task, newest first:\n\n- Branch: `feature/before`",
+        "the folder of the older session has the newest session's branch now"
+    );
+
+    // The session on `feature/old` had its last event at 11.
+    let here = here.with("/old", "/app/.git", "/app-old", Some("feature/old"));
+    let three = [
+        bind(3, "/app/.git", "feature/old"),
+        bind(4, "/app/.git", "b"),
+        bind(15, "/elsewhere/.git", "feature/now"),
     ];
-    let text = handoff_from_folders(&NoGit, &bindings);
+    assert_eq!(
+        others(&here, &three),
+        "Other branches of the task, newest first:\n\n- Branch: `feature/now`\n  - Repository: `/elsewhere`\n- Branch: `feature/old`\n  - Worktree: `/app-old`\n- Branch: `b`",
+        "the same name in another repository is another branch"
+    );
+    let five = [
+        &three[..],
+        &[bind(5, "/app/.git", "c"), bind(16, "/app/.git", "d")],
+    ]
+    .concat();
+    assert_eq!(
+        others(&here, &five),
+        "The newest 3 of 5 other branches of the task:\n\n- Branch: `d`\n- Branch: `feature/now`\n  - Repository: `/elsewhere`\n- Branch: `feature/old`\n  - Worktree: `/app-old`"
+    );
+    assert!(first_step(&handoff_from_folders(&here, &five)).contains(
+        "The last session was on `feature/now`, but earlier work may be on one of the other branches above."
+    ));
+}
+
+#[test]
+fn without_git_info_the_newest_binding_then_the_newest_folder_says_where_to_work() {
+    let text = handoff_from_folders(&NoGit, &[bind(5, "/app/.git", "feature/b")]);
     assert_eq!(
         section(&text, "Where to work"),
         Some("- Branch: `feature/b`\n- Repository: `/app`")
@@ -357,6 +471,21 @@ fn without_git_info_the_newest_binding_then_the_newest_folder_says_where_to_work
         "1. Check out the branch in the repository above. Run `git worktree list` there first, because a worktree may already have it."
     );
     assert!(text.contains("git status"));
+
+    let bindings = [
+        bind(3, "/app/.git", "a"),
+        bind(5, "/app/.git", "feature/b"),
+        bind(4, "/app/.git", "c"),
+    ];
+    let text = handoff_from_folders(&NoGit, &bindings);
+    assert_eq!(
+        section(&text, "Where to work"),
+        Some("- Branch: `feature/b`\n- Repository: `/app`\n\nOther branches of the task, newest first:\n\n- Branch: `c`\n- Branch: `a`")
+    );
+    assert_eq!(
+        first_step(&text),
+        format!("1. Find the branch with the work before you change anything. The newest branch of the task is `feature/b`, but earlier work may be on one of the other branches above. {FIND_THE_BRANCH}")
+    );
 
     let text = handoff_from_folders(&NoGit, &[]);
     assert_eq!(section(&text, "Where to work"), Some("- Folder: `/new`"));
@@ -457,13 +586,17 @@ fn a_codex_title_is_not_called_a_recap() {
 fn a_handoff_as_the_first_prompt_is_not_the_goal() {
     let pasted: String = handoff(&[], &[], &NoGit).chars().take(200).collect();
     assert_eq!(section(&handoff_for_prompt(&pasted), "Goal"), None);
-    assert_eq!(
-        section(
-            &handoff_for_prompt("Continue with the footer\n\nThen ship"),
-            "Goal"
-        ),
-        Some("> Continue with the footer\n>\n> Then ship")
-    );
+    for goal in [
+        "Continue\nUse the staging host only",
+        "Continue Kanban task KAN-42\nUse the staging host only",
+        "Continue Kanban task KAN-421: Another one",
+    ] {
+        let quote = format!("> {}", goal.replace('\n', "\n> "));
+        assert_eq!(
+            section(&handoff_for_prompt(goal), "Goal"),
+            Some(quote.as_str())
+        );
+    }
 }
 
 #[test]
@@ -496,6 +629,15 @@ fn the_transcript_is_that_of_the_newest_session_that_had_a_turn() {
         "{text}"
     );
     assert!(!handoff(&[fresh], &claims, &NoGit).contains("transcript"));
+
+    for end in ["Stop", "StopFailure", "Interrupt"] {
+        let path = json!({"transcript_path": "/rollouts/worked.jsonl"});
+        let only_the_end = event("codex", "worked", 20, end, path);
+        assert!(
+            handoff(&[only_the_end], &claims, &NoGit).contains("`/rollouts/worked.jsonl`"),
+            "a log that starts with {end}"
+        );
+    }
 }
 
 /// What a Markdown reader sees as the handoff's own lines: everything but the inside of quotes and

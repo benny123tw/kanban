@@ -2,24 +2,160 @@
 
 use crate::board::{SessionView, TaskView};
 use crate::detail::{Intent, IntentSource, NextStepSource};
+use crate::git::is_default_branch;
 use crate::hooks::Agent;
 use crate::recap::{Recap, RecapSource};
 use crate::schema::PROMPT_CHARS;
 use crate::session::{Session, SessionState};
-use crate::task::{TaskNote, TaskOpKind, TaskStatus};
+use crate::task::{Binding, TaskNote, TaskOpKind, TaskStatus};
 
 const MAX_NOTES: usize = 30;
+const NOT_A_CHECKOUT: &str = "An entry that is the Git directory itself is not a checkout.";
+const SKIP_CLAIM: &str = "Skip the claim if your session started in another checkout on a branch of its own, because a claim ties that branch to the task.";
+const MAX_OTHER_BRANCHES: usize = 3;
 
-/// Where the work is. The parts of one place come from the same session or the same binding.
+/// What a `repo_id` names. It is the Git common directory, so it is the `.git` folder of a checkout
+/// unless the repository is bare, is a submodule, or keeps its Git directory elsewhere.
+#[derive(Clone, Copy, PartialEq)]
+enum Repository<'a> {
+    Checkout(&'a str),
+    GitDirectory(&'a str),
+}
+
+impl<'a> Repository<'a> {
+    fn of(repo_id: &'a str) -> Self {
+        match repo_id.strip_suffix("/.git").and_then(present) {
+            Some(checkout) => Self::Checkout(checkout),
+            None => Self::GitDirectory(repo_id),
+        }
+    }
+
+    fn fact(self) -> (&'static str, &'a str) {
+        match self {
+            Self::Checkout(path) => ("Repository", path),
+            Self::GitDirectory(path) => ("Git directory", path),
+        }
+    }
+
+    /// The command that lists every checkout, and where to run it.
+    fn worktree_list(self) -> String {
+        match self {
+            Self::Checkout(_) => "`git worktree list` in the repository above".to_owned(),
+            Self::GitDirectory(path) => code(&format!(
+                "git --git-dir {} worktree list",
+                shell_quoted(path)
+            )),
+        }
+    }
+}
+
+/// A place in Git. Its parts come from one session, or from one binding, which has no worktree.
+#[derive(Clone, Copy)]
+struct GitPlace<'a> {
+    repository: Repository<'a>,
+    branch: Option<&'a str>,
+    worktree: Option<&'a str>,
+}
+
+impl<'a> GitPlace<'a> {
+    fn of_session(session: &'a SessionView) -> Option<Self> {
+        Some(Self {
+            repository: Repository::of(session.repo_id.as_deref()?),
+            branch: session.branch.as_deref().and_then(present),
+            worktree: Some(present(session.worktree.as_deref()?)?),
+        })
+    }
+
+    fn of_binding(binding: &'a Binding) -> Self {
+        Self {
+            repository: Repository::of(&binding.repo_id),
+            branch: Some(&binding.branch),
+            worktree: None,
+        }
+    }
+
+    fn same_branch(&self, other: &Self) -> bool {
+        (self.repository, self.branch) == (other.repository, other.branch)
+    }
+
+    fn facts(&self) -> Vec<(&'static str, &'a str)> {
+        let main_checkout = self.worktree.map(Repository::Checkout) == Some(self.repository);
+        let branch = self.branch.map(|name| ("Branch", name));
+        let worktree = self.worktree.map(|path| ("Worktree", path));
+        branch
+            .into_iter()
+            .chain(worktree.filter(|_| !main_checkout))
+            .chain([self.repository.fact()])
+            .collect()
+    }
+
+    /// The facts of another branch of the task. A folder that this place uses has this place's
+    /// branch now, whatever it had for the older session.
+    fn facts_of_other(&self, other: &Self) -> Vec<(&'static str, &'a str)> {
+        let branch = other.branch.map(|name| ("Branch", name));
+        let worktree = other.worktree.filter(|_| other.worktree != self.worktree);
+        let repository = (other.repository != self.repository).then(|| other.repository.fact());
+        branch
+            .into_iter()
+            .chain(worktree.map(|path| ("Worktree", path)))
+            .chain(repository)
+            .collect()
+    }
+
+    fn first_step(&self) -> String {
+        let on_branch = self.branch.map_or("", |_| ", on that branch");
+        match (self.worktree, self.repository) {
+            (Some(path), Repository::Checkout(checkout)) if path == checkout => {
+                format!("Work in the repository above{on_branch}.")
+            }
+            (Some(_), Repository::Checkout(checkout)) => {
+                let otherwise = self.branch.map_or("start", |_| "check out the branch");
+                format!(
+                    "Work in the worktree above{on_branch}. If the folder is gone, {otherwise} from the repository at {}.",
+                    code(checkout)
+                )
+            }
+            (Some(_), Repository::GitDirectory(_)) => format!(
+                "Work in the worktree above{on_branch}. If the folder is gone, run {} to find another checkout, or ask the user. {NOT_A_CHECKOUT}",
+                self.repository.worktree_list()
+            ),
+            (None, Repository::Checkout(_)) => "Check out the branch in the repository above. Run `git worktree list` there first, because a worktree may already have it.".to_owned(),
+            (None, Repository::GitDirectory(_)) => format!(
+                "Run {} to find a checkout with the branch, and ask the user if there is none. {NOT_A_CHECKOUT}",
+                self.repository.worktree_list()
+            ),
+        }
+    }
+
+    /// The first step when the task has other branches. The newest session may only have looked
+    /// around on `main`, so its branch does not settle where the work is.
+    fn find_the_branch(&self, others: usize) -> String {
+        let newest = match (self.worktree, self.branch) {
+            (None, Some(name)) => format!("The newest branch of the task is {}", code(name)),
+            (_, Some(name)) => format!("The last session was on {}", code(name)),
+            (_, None) => "The last session was on a detached HEAD".to_owned(),
+        };
+        let others = if others == 1 {
+            "the other branch"
+        } else {
+            "one of the other branches"
+        };
+        let caveat = match self.repository {
+            Repository::Checkout(_) => String::new(),
+            Repository::GitDirectory(_) => format!(" {NOT_A_CHECKOUT}"),
+        };
+        format!(
+            "Find the branch with the work before you change anything. {newest}, but earlier work may be on {others} above. Compare the branches with `git log`, and run {} to see where each one is checked out. Continue on the branch that has the work, and ask the user if that is not clear.{caveat}",
+            self.repository.worktree_list()
+        )
+    }
+}
+
 enum Place<'a> {
-    Worktree {
-        path: &'a str,
-        branch: Option<&'a str>,
-        repository: &'a str,
-    },
-    Branch {
-        name: &'a str,
-        repository: &'a str,
+    /// `others` are the task's other branches, newest first.
+    Git {
+        newest: GitPlace<'a>,
+        others: Vec<GitPlace<'a>>,
     },
     /// A session's folder, when no session and no binding has Git info.
     Folder(&'a str),
@@ -27,87 +163,88 @@ enum Place<'a> {
 
 impl<'a> Place<'a> {
     fn of(task: &'a TaskView) -> Option<Self> {
-        task.sessions
+        let newest = task
+            .sessions
             .iter()
-            .find_map(Self::worktree)
+            .find_map(GitPlace::of_session)
             .or_else(|| {
-                let binding = task.bindings.iter().max_by_key(|b| b.bound_ms)?;
-                Some(Self::Branch {
-                    name: &binding.branch,
-                    repository: repository(&binding.repo_id),
-                })
-            })
-            .or_else(|| {
-                let mut folders = task.sessions.iter().filter_map(|s| present(&s.cwd));
-                folders.next().map(Self::Folder)
-            })
+                let newest = task.bindings.iter().max_by_key(|b| b.bound_ms);
+                newest.map(GitPlace::of_binding)
+            });
+        if let Some(newest) = newest {
+            let others = other_branches(task, &newest);
+            return Some(Self::Git { newest, others });
+        }
+        let mut folders = task.sessions.iter().filter_map(|s| present(&s.cwd));
+        folders.next().map(Self::Folder)
     }
 
-    fn worktree(session: &'a SessionView) -> Option<Self> {
-        Some(Self::Worktree {
-            path: present(session.worktree.as_deref()?)?,
-            branch: session.branch.as_deref().and_then(present),
-            repository: repository(session.repo_id.as_deref()?),
-        })
-    }
-
-    fn list(&self) -> String {
-        let facts = match *self {
-            Self::Worktree {
-                path,
-                branch,
-                repository,
-            } => vec![
-                ("Branch", branch),
-                ("Worktree", (path != repository).then_some(path)),
-                ("Repository", Some(repository)),
-            ],
-            Self::Branch { name, repository } => {
-                vec![("Branch", Some(name)), ("Repository", Some(repository))]
-            }
-            Self::Folder(path) => vec![("Folder", Some(path))],
+    fn list(&self) -> Vec<String> {
+        let (newest, others) = match self {
+            Self::Git { newest, others } => (newest, others),
+            Self::Folder(path) => return vec![fact_list(&[("Folder", path)], "")],
         };
-        let lines: Vec<_> = facts
-            .into_iter()
-            .filter_map(|(label, value)| Some(format!("- {label}: {}", code(value?))))
+        let mut blocks = vec![fact_list(&newest.facts(), "\n- ")];
+        let heading = match others.len() {
+            0 => return blocks,
+            1..=MAX_OTHER_BRANCHES => "Other branches of the task, newest first:".to_owned(),
+            count => {
+                format!("The newest {MAX_OTHER_BRANCHES} of {count} other branches of the task:")
+            }
+        };
+        blocks.push(heading);
+        let others: Vec<_> = others
+            .iter()
+            .take(MAX_OTHER_BRANCHES)
+            .map(|other| fact_list(&newest.facts_of_other(other), "\n  - "))
             .collect();
-        lines.join("\n")
+        blocks.push(others.join("\n"));
+        blocks
     }
 
     fn first_step(&self) -> String {
-        match *self {
-            Self::Worktree {
-                path,
-                branch,
-                repository,
-            } => {
-                let on_branch = branch.map_or("", |_| ", on that branch");
-                if path == repository {
-                    return format!("Work in the repository above{on_branch}.");
-                }
-                let otherwise = branch.map_or("start", |_| "check out the branch");
-                format!(
-                    "Work in the worktree above{on_branch}. If the folder is gone, {otherwise} from the repository at {}.",
-                    code(repository)
-                )
-            }
-            Self::Branch { .. } => "Check out the branch in the repository above. Run `git worktree list` there first, because a worktree may already have it.".to_owned(),
+        match self {
+            Self::Git { newest, others } if others.is_empty() => newest.first_step(),
+            Self::Git { newest, others } => newest.find_the_branch(others.len()),
             Self::Folder(_) => "Work in the folder above.".to_owned(),
         }
     }
 }
 
-fn present(text: &str) -> Option<&str> {
-    (!text.is_empty()).then_some(text)
+fn other_branches<'a>(task: &'a TaskView, newest: &GitPlace<'a>) -> Vec<GitPlace<'a>> {
+    let from_sessions = task
+        .sessions
+        .iter()
+        .filter_map(|s| Some((s.last_event_ms, GitPlace::of_session(s)?)));
+    let from_bindings = task
+        .bindings
+        .iter()
+        .map(|b| (b.bound_ms, GitPlace::of_binding(b)));
+    let mut others: Vec<(u64, GitPlace)> = Vec::new();
+    // Sessions first, because only they know a worktree.
+    for (ts_ms, found) in from_sessions.chain(from_bindings) {
+        if found.branch.is_none_or(is_default_branch) || found.same_branch(newest) {
+            continue;
+        }
+        match others.iter_mut().find(|(_, o)| o.same_branch(&found)) {
+            Some((newest_ms, _)) => *newest_ms = ts_ms.max(*newest_ms),
+            None => others.push((ts_ms, found)),
+        }
+    }
+    others.sort_by_key(|(ts_ms, _)| std::cmp::Reverse(*ts_ms));
+    others.into_iter().map(|(_, other)| other).collect()
 }
 
-/// `repo_id` is the Git common directory, which is the `.git` folder of the main checkout, or the
-/// repository itself when it is bare.
-fn repository(repo_id: &str) -> &str {
-    repo_id
-        .strip_suffix("/.git")
-        .and_then(present)
-        .unwrap_or(repo_id)
+fn fact_list(facts: &[(&str, &str)], separator: &str) -> String {
+    let facts: Vec<_> = facts
+        .iter()
+        .map(|(label, value)| format!("{label}: {}", code(value)))
+        .collect();
+    format!("- {}", facts.join(separator))
+}
+
+fn present(text: &str) -> Option<&str> {
+    (!text.is_empty()).then_some(text)
 }
 
 /// `sessions` supplies each session's transcript path and turns, which `SessionView` does not carry.
@@ -129,12 +266,15 @@ pub(crate) fn handoff_text(task: &TaskView, recap: Option<&Recap>, sessions: &[S
     };
 
     let sections = [
-        ("Goal", goal(task.intent.as_ref(), &opening)),
+        ("Goal", goal(task.intent.as_ref(), &task.id)),
         ("Blockers", blockers(task)),
         ("Progress", recap.map(progress).unwrap_or_default()),
         ("Decisions and findings", note_list(&task.id, &notes)),
         ("Next step", next_step.into_iter().collect()),
-        ("Where to work", place.iter().map(Place::list).collect()),
+        (
+            "Where to work",
+            place.as_ref().map(Place::list).unwrap_or_default(),
+        ),
     ];
 
     let mut blocks = vec![opening];
@@ -157,16 +297,20 @@ pub(crate) fn handoff_text(task: &TaskView, recap: Option<&Recap>, sessions: &[S
     blocks.join("\n\n")
 }
 
+fn lead(task_id: &str) -> String {
+    format!("Continue Kanban task {}", single_line(task_id))
+}
+
 fn opening(task: &TaskView) -> String {
-    let id = single_line(&task.id);
+    let lead = lead(&task.id);
     match single_line(&task.title) {
-        title if title.is_empty() => format!("Continue Kanban task {id}"),
-        title => format!("Continue Kanban task {id}: {title}"),
+        title if title.is_empty() => lead,
+        title => format!("{lead}: {title}"),
     }
 }
 
 /// A session that started from a handoff has the handoff as its first prompt, which states no goal.
-fn goal(intent: Option<&Intent>, opening: &str) -> Vec<String> {
+fn goal(intent: Option<&Intent>, task_id: &str) -> Vec<String> {
     let Some(intent) = intent else {
         return Vec::new();
     };
@@ -176,8 +320,7 @@ fn goal(intent: Option<&Intent>, opening: &str) -> Vec<String> {
     if intent.source == IntentSource::Edited {
         return vec![quote];
     }
-    let text = cleaned(&intent.text);
-    if text.lines().next().is_some_and(|l| opening.starts_with(l)) {
+    if cleaned(&intent.text).starts_with(&format!("{}:", lead(task_id))) {
         return Vec::new();
     }
     if intent.text.chars().count() < PROMPT_CHARS {
@@ -297,21 +440,25 @@ fn still_running(task: &TaskView) -> Option<String> {
 
 fn start_steps(task: &TaskView, place: Option<&Place<'_>>, continues_from: &str) -> String {
     let id = single_line(&task.id);
-    let mut steps = vec![match place {
+    let done = task.status == TaskStatus::Done;
+    let mut steps = Vec::new();
+    if done {
+        steps.push("Ask the user what is left to do before you change anything.".to_owned());
+    }
+    steps.push(match place {
         Some(place) => place.first_step(),
         None => "The board does not know the folder of this task. If your current folder may be the wrong one, ask the user.".to_owned(),
-    }];
-    if !matches!(place, None | Some(Place::Folder(_))) {
+    });
+    if matches!(place, Some(Place::Git { .. })) {
         steps.push("Run `git status` and `git log` to see what is already done.".to_owned());
     }
-    if task.status == TaskStatus::Done {
-        steps.push("Ask the user what is left to do before you change anything.".to_owned());
+    if done {
         steps.push(format!(
-            "If there is work left and the `kan` command is available, run `kan reopen {id}`, then `kan claim {id}`. Claiming alone leaves the task done."
+            "If there is work left and the `kan` command is available, run `kan reopen {id}`, then `kan claim {id}`. Claiming alone leaves the task done. {SKIP_CLAIM}"
         ));
     } else {
         let mut claim = format!(
-            "If the `kan` command is available, run `kan claim {id}`, so that the board shows your session on the task. If that fails, go on without it."
+            "If the `kan` command is available, run `kan claim {id}`, so that the board shows your session on the task. {SKIP_CLAIM} If the claim fails, go on without it."
         );
         if task.status == TaskStatus::Blocked {
             claim.push_str(&format!(
@@ -337,7 +484,7 @@ fn last_resort(task: &TaskView, sessions: &[Session]) -> Option<String> {
         .sessions
         .iter()
         .filter_map(|view| sessions.iter().find(|s| s.key == view.key))
-        .find(|s| !s.transitions.is_empty())?;
+        .find(|s| s.had_turn)?;
     let transcript = session.transcript_path.as_deref().and_then(present)?;
     Some(format!(
         "Only if something above is missing, search the transcript of the last {} session for it: {}. Do not read the whole file, because it can be very long.",
@@ -399,4 +546,8 @@ fn code(text: &str) -> String {
     let fence = "`".repeat(longest + 1);
     let pad = if longest > 0 { " " } else { "" };
     format!("{fence}{pad}{text}{pad}{fence}")
+}
+
+fn shell_quoted(text: &str) -> String {
+    format!("'{}'", text.replace('\'', r"'\''"))
 }
