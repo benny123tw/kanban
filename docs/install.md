@@ -51,7 +51,7 @@ A new quarantined copy can need this again, even of a version you approved befor
 1. On the first launch, the welcome intro plays first, then the setup guide opens in the board window. It installs `kan` and `kanban-hook` into `~/.kanban/bin`, merges Kanban's hooks into the agents you pick, and asks for notification permission. Each of those happens only when you click its button. Reopen the guide any time with **Kanban › Set Up Agents…**.
 2. For Codex, trust the new hooks with `/hooks`. Codex skips a hook until you trust it.
 3. Put `~/.kanban/bin` on your PATH with the line the guide shows, so agents can run `kan`.
-4. Add the [agent instructions](#agent-instructions), which tell agents when to claim a task, ask for help, and finish. Name only the agents you use.
+4. Add the [agent instructions](#agent-instructions), which tell agents when to claim a task, ask for help, and finish. Name only the agents you use. This needs a version after 0.6.0; until then, paste [the text](../crates/kanban-core/src/instructions/template.md) into `~/.claude/CLAUDE.md` and `~/.codex/AGENTS.md` yourself.
 
    ```sh
    ~/.kanban/bin/kan instructions install --agent claude --agent codex
@@ -63,7 +63,7 @@ Opening the app, or choosing **Open Board** (⌘O) from its menu bar icon, shows
 
 ## Agent instructions
 
-The hooks record what your agents do. The instructions tell the agents how to use the board themselves. [This is the text](../crates/kanban-core/src/instructions/template.md). Both agents get the same one, and it applies to all your projects.
+The hooks record what your agents do. The instructions tell the agents how to use the board themselves. [This is the text](../crates/kanban-core/src/instructions/template.md). Both agents get the same one, and it applies to all your projects. `kan instructions` needs a version after 0.6.0; until then, paste the text into `~/.claude/CLAUDE.md` and `~/.codex/AGENTS.md` yourself.
 
 | Agent | Where Kanban puts it |
 |---|---|
@@ -80,7 +80,7 @@ The hooks record what your agents do. The instructions tell the agents how to us
 
 Start a new agent session afterwards, so that the agent reads the text.
 
-Kanban backs up an existing file before it changes it, as `<file>.kanban-backup-YYYYMMDD-HHMMSS` in the same folder. It records each text it adds in `~/.kanban/instructions.json`, and later updates or removes only text that still matches the record. If you change the text, Kanban leaves your version alone.
+Kanban backs up an existing file before it changes it, as `<file>.kanban-backup-YYYYMMDD-HHMMSS` in the same folder. It makes no backup when an uninstall deletes a file that holds only Kanban's own text. It records each text it adds in `~/.kanban/instructions.json`, and later updates or removes only text that still matches the record. If you change the text, Kanban leaves your version alone.
 
 `kan` prints a warning in these cases. It installs the text anyway and never changes the other file:
 
@@ -219,7 +219,7 @@ Then add `--zap` while the cask is still installed:
 brew uninstall --zap --cask kanban
 ```
 
-1. Homebrew quits Kanban and runs `kan hooks uninstall --all`, which removes Kanban's hooks and [agent instructions](#agent-instructions) and backs up each file it changes. Instructions that you changed stay, and `kan` prints their path. If it cannot check a file, the zap stops before it deletes the tools and data. `kan` says what to fix. Fix it and run the command again.
+1. Homebrew quits Kanban and runs `kan hooks uninstall --all`, which removes Kanban's hooks and [agent instructions](#agent-instructions). It backs up each file it changes, except one that it deletes because only Kanban's instructions were in it. Instructions that you changed stay, and `kan` prints their path. If it cannot check a file, the zap stops before it deletes the tools and data. `kan` says what to fix. Fix it and run the command again.
 2. Homebrew removes the app and moves Kanban's tools, data, preferences, and caches to the Trash. It leaves everything else in `~/.kanban`, the config backups, and a data directory that `KANBAN_HOME` names.
 
 If you already deleted `kan`, the zap skips the hooks and the instructions. Check your agent configs for `kanban-hook` and remove what you find. Then [delete the instructions by hand](#instructions-without-kan).
@@ -244,7 +244,7 @@ Afterwards, undo your PATH change and your permission rules, as in [step 5 below
 
    Run `status` and the `--agent` form from a terminal whose `HOME`, `CLAUDE_CONFIG_DIR`, and `CODEX_HOME` match those the setup guide used. The guide reads them from your login shell.
 
-   `status` should say `not_connected` for each agent, at the same config paths Settings showed. Make sure that none of those files mentions `kanban-hook` any more before you go on. A hook left behind would run a deleted program. Only Kanban's handlers and instructions are removed, and a file is backed up before it changes.
+   `status` should say `not_connected` for each agent, at the same config paths Settings showed. Make sure that none of those files mentions `kanban-hook` any more before you go on. A hook left behind would run a deleted program. Only Kanban's handlers and instructions are removed. A file is backed up before it changes, unless it is deleted because only Kanban's instructions were in it.
 3. Move `/Applications/Kanban.app` to the Trash.
 4. Delete Kanban's tools and only those. Leave the rest of `~/.kanban` alone.
 
@@ -265,11 +265,13 @@ rm -rf ~/Library/"Application Support"/kanban
 
 ### Instructions without `kan`
 
-If `kan` is gone, remove the agent instructions yourself:
+If `kan` is gone, its record tells you what to remove. Open `~/.kanban/instructions.json`. If it does not exist, Kanban has no instructions on this Mac, and a `kanban.md` or a block that you find is your own.
 
-1. Delete `~/.claude/rules/kanban.md`.
-2. In `~/.codex/AGENTS.md`, delete the block from `<!-- kanban:begin -->` to `<!-- kanban:end -->`.
-3. Delete `~/.kanban/instructions.json`. It lists every file that has the instructions, so look there first if you use `CLAUDE_CONFIG_DIR` or `CODEX_HOME`.
+Each entry names one file in `path`, also when you use `CLAUDE_CONFIG_DIR` or `CODEX_HOME`. Delete only Kanban's text there:
+
+1. For `claude`, run `shasum -a 256` on the file. If the result equals the entry's `sha256`, the file is Kanban's, so delete it. If not, the file has changed since Kanban wrote it, so keep what is yours.
+2. For `codex`, delete the block from `<!-- kanban:begin -->` to `<!-- kanban:end -->`, and keep anything that you wrote inside it. The rest of the file is yours.
+3. Delete `~/.kanban/instructions.json`.
 
 ### Configs that `--all` checks
 

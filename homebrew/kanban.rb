@@ -53,7 +53,7 @@ cask "kanban" do
 
     `brew uninstall --zap` uses ~/.kanban/bin/kan to remove Kanban's hooks and
     instructions from your agents. If you deleted kan by hand, check the agent configs
-    for `kanban-hook`, and delete ~/.claude/rules/kanban.md and the Kanban block in
-    ~/.codex/AGENTS.md.
+    for `kanban-hook`. If ~/.kanban/instructions.json exists, it lists the files with
+    Kanban's instructions. Delete only Kanban's text from them.
   EOS
 end
