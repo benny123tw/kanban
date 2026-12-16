@@ -9,7 +9,7 @@ Proposed on 2026-12-16 and revised the same day. M3 [passed its closeout](m3-pla
 Each step can ship on its own, in this order.
 
 1. **Record what the later steps read.** Nothing recorded too late can be recovered, so this comes first.
-   - Keep the repository, worktree and branch of a session as they were at the time. Today Kanban asks Git about the session's folder each time it builds the board. An old session loses its repository when its worktree is deleted, and shows a branch that was checked out later.
+   - Done: the [hook records](DESIGN.md#42-the-shim-program) a session's repository, worktree and branch when the session starts, at each prompt and at the end of each turn. An old session keeps them after its worktree is deleted or another branch is checked out.
    - Done: the [agent instructions](DESIGN.md#61-agent-instructions-kan-instructions) tell agents to run `kan note` for decisions and their reasons, so a handoff has them to copy.
 2. **Copy Handoff.** Give a fresh Claude Code or Codex session enough context to continue. Copy the goal, progress, decisions and reasons, branch and worktree, blockers, and next step. This builds on the [resume-context view](DESIGN.md#90-what-the-desktop-app-must-show-required). Include issue and pull request links as M5 and M6 make them available.
 3. **Catch Up.** Use the local event log and task timeline to show what changed since you last looked. Lead with tasks that need a response, then show what finished and what is still running. Each entry opens the task that explains it, or the session's page when no task has the session.
@@ -20,7 +20,7 @@ Each step can ship on its own, in this order.
 
 **Done when** a fresh session in either agent continues a real task from the copied handoff alone, and after a day away Catch Up names every task that changed.
 
-**Open questions.** Should the hook or the app record the branch? The hook must stay fast, and the app is not always running. Should a task have its own acceptance criteria, or are notes enough?
+**Open question.** Should a task have its own acceptance criteria, or are notes enough?
 
 ## M5 — Read-only Jira and Gitea issues
 
