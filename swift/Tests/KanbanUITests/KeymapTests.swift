@@ -40,7 +40,7 @@ private let shiftCommandT = KeyChord("t", [.shift, .command])
     defer { keymap.remove() }
     #expect(
       KeyAction.allCases.filter { $0.scopes.contains(.app) }.map(keymap.keymap.display)
-        == ["⌘K", "⌘N", "⌘R", "⌘1", "⌘2", "⌘3", "⌘4", "⌘5", "⌘[", "⌘]", "⌘,", "⌘O"])
+        == ["⌘K", "⌘N", "⌘R", "⌘1", "⌘2", "⌘3", "⌘4", "⌘5", "⌘6", "⌘[", "⌘]", "⌘,", "⌘O"])
     #expect(KeyAction.allCases.filter(\.isFixed) == [.settings, .openBoard])
     #expect(KeyAction.allCases.filter { $0.defaultBinding == nil } == [.globalCommandPalette])
     for action in KeyAction.allCases {

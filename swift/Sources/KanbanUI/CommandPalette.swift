@@ -8,6 +8,7 @@ public enum PaletteAction: Hashable, Sendable {
   case newTask, refresh, keyboardShortcuts, goBack, goForward
   case markDone(String), reopen(String)
   case archive(String), unarchive(String)
+  case markAllSeen([SeenMark])
 }
 
 /// In the order the palette lists them.
@@ -194,6 +195,9 @@ extension BoardModel {
     if let command = underPalette?.resumeCommand {
       entries.append(.command("copyResumeCommand", "Copy resume command", .copyResumeCommand(command)))
     }
+    if page == .catchUp, let marks = projection?.catchUpMarks, !marks.isEmpty {
+      entries.append(.command("markAllSeen", "Mark All as Seen", .markAllSeen(marks)))
+    }
     entries.append(.command("newTask", "New Task", keyAction: .newTask, .newTask))
     entries.append(.command("refresh", "Refresh", keyAction: .refresh, .refresh))
     entries.append(.command("keyboardShortcuts", "Keyboard Shortcuts", .keyboardShortcuts))
@@ -210,7 +214,7 @@ extension BoardModel {
     switch page {
     case .task(let taskID): detailReadThisVisit?.task ?? projection?.task(taskID)
     case .board: selectedTaskID.flatMap { projection?.task($0) }
-    case .needsYou, .working, .waiting, .done, .session: nil
+    case .needsYou, .working, .waiting, .done, .catchUp, .session: nil
     }
   }
 
@@ -229,6 +233,7 @@ extension BoardModel {
     case .reopen(let taskID): await reopen(on: taskID)
     case .archive(let taskID): await archive(on: taskID)
     case .unarchive(let taskID): await unarchive(on: taskID)
+    case .markAllSeen(let marks): await markSeen(marks)
     }
   }
 }

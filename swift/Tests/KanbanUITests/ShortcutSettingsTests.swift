@@ -50,8 +50,8 @@ private final class Recording {
       groups.map(\.actions) == [
         [.globalShowBoard, .globalCommandPalette],
         [
-          .commandPalette, .newTask, .refresh, .showBoard, .showNeedsYou, .showWorking, .showWaiting, .showDone, .back,
-          .forward, .settings, .openBoard,
+          .commandPalette, .newTask, .refresh, .showBoard, .showNeedsYou, .showWorking, .showWaiting, .showDone,
+          .showCatchUp, .back, .forward, .settings, .openBoard,
         ],
         [.boardCursorDown, .boardCursorUp, .boardFirst, .boardLast, .boardOpen],
         [.boardCursorLeft, .boardCursorRight],

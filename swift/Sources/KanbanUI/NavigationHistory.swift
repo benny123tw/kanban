@@ -3,7 +3,7 @@ import SwiftUI
 
 /// What the board window's content area shows.
 public enum Page: Hashable, Sendable {
-  case board, needsYou, working, waiting, done
+  case board, needsYou, working, waiting, done, catchUp
   case task(String)
   case session(String)
 }
@@ -16,6 +16,7 @@ extension Page {
     case .working: [.working]
     case .waiting: [.waiting]
     case .done: [.done]
+    case .catchUp: [.catchUp]
     case .task, .session: [.detailMain, .detailProperties]
     }
   }
@@ -23,15 +24,15 @@ extension Page {
 
 /// The scroll views whose offsets a page keeps when the user leaves it and comes back.
 public enum ScrollKey: Hashable, Sendable {
-  case board, columns, needsYou, working, waiting, done, detailMain, detailProperties
+  case board, columns, needsYou, working, waiting, done, catchUp, detailMain, detailProperties
 
-  /// Detail offsets belong to one detail; the board and the status lists keep theirs across pages.
+  /// Detail offsets belong to one detail; the board and the list pages keep theirs across pages.
   var belongsToDetail: Bool { self == .detailMain || self == .detailProperties }
 
   /// Each page's main scroll view.
   var scrollsByHalfPage: Bool {
     switch self {
-    case .board, .needsYou, .working, .waiting, .done, .detailMain: true
+    case .board, .needsYou, .working, .waiting, .done, .catchUp, .detailMain: true
     case .columns, .detailProperties: false
     }
   }
@@ -114,6 +115,7 @@ public struct HistoryEntry {
     case .working: return .working
     case .waiting: return .waiting
     case .done: return .done
+    case .catchUp: return .catchUp
     }
   }
 }

@@ -116,10 +116,13 @@ public struct TaskCard: Identifiable, Hashable, Sendable {
   private static func note(_ task: TaskView) -> String? {
     let intent = task.intent.map(\.text).flatMap(nonEmpty).flatMap { $0 == nonEmpty(task.title) ? nil : $0 }
     guard task.rollup != .done else { return intent }
-    if let next = task.nextStep, let text = nonEmpty(next.text) {
-      return next.source == .latestNote ? "Note: \(text)" : "Next: \(text)"
-    }
-    return intent
+    if let next = nextStep(task) { return next }
+    return task.nextStep.map(\.text).flatMap(nonEmpty).map { "Note: \($0)" } ?? intent
+  }
+
+  static func nextStep(_ task: TaskView) -> String? {
+    guard task.rollup != .done, let next = task.nextStep, next.source != .latestNote else { return nil }
+    return nonEmpty(next.text).map { "Next: \($0)" }
   }
 
   private static func nonEmpty(_ text: String) -> String? {
@@ -227,6 +230,10 @@ public struct BoardProjection: Sendable {
   public let openTaskCount: Int
   public let taskCount: Int
   public let skippedLines: UInt64
+  /// In the order the core found them, empty groups left out.
+  public let catchUp: [CatchUpRowGroup]
+  /// Kanban could not read what the user has seen, so nothing can be called new.
+  public let catchUpUnavailable: Bool
   /// Every done task, newest first. Cards for all of them are built only when asked for, so a
   /// long Done list slows neither a live publish nor a palette keystroke. The Done column keeps
   /// only `doneLimit`.
@@ -242,10 +249,13 @@ public struct BoardProjection: Sendable {
     taskCount = snapshot.tasks.count
     archivedTasks = snapshot.archivedTasks
     skippedLines = snapshot.badEventLines + snapshot.badTaskLines
-    tasksByID = Dictionary(
+    let tasksByID = Dictionary(
       snapshot.tasks.map { (Self.taskKey($0.id), $0) }
         + snapshot.archivedTasks.map { (Self.taskKey($0.id), $0) },
       uniquingKeysWith: { first, _ in first })
+    self.tasksByID = tasksByID
+    catchUp = Self.catchUp(snapshot, tasksByID: tasksByID)
+    catchUpUnavailable = snapshot.catchUpUnavailable
 
     let byUpdate = snapshot.tasks.sorted {
       ($0.updatedMs, $0.id) > ($1.updatedMs, $1.id)
@@ -391,6 +401,27 @@ public struct BoardProjection: Sendable {
 
   public var needsInput: [AttentionItem] { attention.filter { $0.status == .needsYou } }
   public var blockedAttention: [AttentionItem] { attention.filter { $0.status == .blocked } }
+
+  var catchUpRows: [CatchUpRow] { catchUp.flatMap(\.rows) }
+  var catchUpMarks: [SeenMark] { catchUpRows.flatMap(\.marks) }
+
+  private static func catchUp(
+    _ snapshot: BoardSnapshot, tasksByID: [[UInt8]: TaskView]
+  ) -> [CatchUpRowGroup] {
+    guard !snapshot.catchUp.isEmpty else { return [] }
+    let sessions = Dictionary(snapshot.unassigned.map { ($0.key, $0) }, uniquingKeysWith: { first, _ in first })
+    let rows = Dictionary(grouping: snapshot.catchUp, by: \.group).mapValues { entries in
+      entries.compactMap { entry in
+        switch entry.subject {
+        case .task(let id): tasksByID[taskKey(id)].map { CatchUpRow(entry, task: $0) }
+        case .session(let key): sessions[key].map { CatchUpRow(entry, session: $0) }
+        }
+      }
+    }
+    return CatchUpGroup.displayOrder.compactMap { group in
+      rows[group].flatMap { $0.isEmpty ? nil : CatchUpRowGroup(id: group, rows: $0) }
+    }
+  }
 
   private static func needsYouItem(_ task: TaskView) -> AttentionItem {
     let session = task.sessions.newestFirst.first { $0.state == .needsInput }

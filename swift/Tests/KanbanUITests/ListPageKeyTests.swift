@@ -1,12 +1,13 @@
 import AppKit
 import KanbanBindings
+import SwiftUI
 import Testing
 
 @testable import KanbanUI
 
 /// Part of the serialized `PaletteWindowTests`, because these tests open the palette too.
 extension PaletteWindowTests {
-  /// Two rows on each list page.
+  /// Two rows on each list page. Catch Up's come from `listSnapshot`.
   static let listBoard = [
     task("N-1", .needsYou, updated: 9), task("N-2", .blocked, updated: 10),
     task("W-1", .working, updated: 8), task("W-2", .working, updated: 7),
@@ -14,20 +15,32 @@ extension PaletteWindowTests {
     task("D-1", .done, updated: 1, done: 4), task("D-2", .done, updated: 1, done: 3),
   ]
 
+  static let listSnapshot = snapshot(
+    tasks: listBoard, unassigned: [session("s-1")],
+    catchUp: [catchUpEntry(.session(key: "codex:s-1"), .needsYou), catchUpEntry(.task(id: "W-1"), .working)])
+
+  private func hostLists() async throws -> Hosted {
+    let hosted = try await host(showing: .board())
+    hosted.board.snapshot = Self.listSnapshot
+    await hosted.model.refresh()
+    return hosted
+  }
+
   struct ListCase: Sendable, CustomTestStringConvertible {
     let section: BoardSection
     let page: Page
     let list: ListPage
     /// Drawn top to bottom: groups first, then the order within each group.
-    let rows: [String]
+    let rows: [DetailTarget]
 
     var testDescription: String { section.title }
 
     static let all = [
-      ListCase(section: .needsYou, page: .needsYou, list: .needsYou, rows: ["N-1", "N-2"]),
-      ListCase(section: .working, page: .working, list: .working, rows: ["W-1", "W-2"]),
-      ListCase(section: .waiting, page: .waiting, list: .waiting, rows: ["I-1", "O-1"]),
-      ListCase(section: .done, page: .done, list: .done, rows: ["D-1", "D-2"]),
+      ListCase(section: .needsYou, page: .needsYou, list: .needsYou, rows: [.task("N-1"), .task("N-2")]),
+      ListCase(section: .working, page: .working, list: .working, rows: [.task("W-1"), .task("W-2")]),
+      ListCase(section: .waiting, page: .waiting, list: .waiting, rows: [.task("I-1"), .task("O-1")]),
+      ListCase(section: .done, page: .done, list: .done, rows: [.task("D-1"), .task("D-2")]),
+      ListCase(section: .catchUp, page: .catchUp, list: .catchUp, rows: [.session("codex:s-1"), .task("W-1")]),
     ]
   }
 
@@ -41,11 +54,11 @@ extension PaletteWindowTests {
 
   @Test(arguments: ListCase.all)
   func listKeysMoveTheSelectionReturnOpensItAndEscComesBack(on list: ListCase) async throws {
-    let hosted = try await host(Self.listBoard, showing: .board())
+    let hosted = try await hostLists()
     defer { hosted.close() }
     hosted.model.section = list.section
     await hosted.settle()
-    func selection() -> String? { hosted.model.listSelection(on: list.list) }
+    func selection() -> DetailTarget? { hosted.model.listSelection(on: list.list) }
 
     try await hosted.press(Self.j)
     #expect(selection() == list.rows[0], "the first press selects the first row")
@@ -68,7 +81,7 @@ extension PaletteWindowTests {
     #expect(hosted.model.page == list.page)
 
     try await hosted.press(.returnKey)
-    #expect(hosted.model.page == .task(list.rows[0]))
+    #expect(hosted.model.openDetail == list.rows[0])
     #expect(hosted.model.section == list.section, "the sidebar keeps the list the detail opened from")
     try await hosted.pressEscape()
     #expect(hosted.model.page == list.page)
@@ -78,7 +91,7 @@ extension PaletteWindowTests {
 
   @Test(arguments: [ListCase.all[0], ListCase.all[3]])
   func slashAndQuestionMarkOpenTheOverlaysOnAListPage(on list: ListCase) async throws {
-    let hosted = try await host(Self.listBoard, showing: .board())
+    let hosted = try await hostLists()
     defer { hosted.close() }
     hosted.model.section = list.section
     await hosted.settle()
@@ -97,6 +110,17 @@ extension PaletteWindowTests {
     #expect(hosted.window.alertSounds == 0)
   }
 
+  @Test func everyListPageFitsTheSmallestWindow() async throws {
+    let hosted = try await hostLists()
+    defer { hosted.close() }
+    for section in BoardSection.allCases where section != .board {
+      hosted.model.section = section
+      let window = NSHostingView(
+        rootView: BoardWindowView(model: hosted.model).environment(hosted.keymap.keymap))
+      #expect(window.fittingSize.width == Theme.Metric.windowMinimum.width, "\(section.title)")
+    }
+  }
+
   /// A rebinding in Settings applies on the list pages without a relaunch.
   @Test func aReboundKeyMovesTheListSelection() async throws {
     let hosted = try await host(Self.listBoard, showing: .board())
@@ -107,9 +131,9 @@ extension PaletteWindowTests {
 
     try await hosted.press(TypedKey(name: "n", characters: "n", keyCode: 45))
     try await hosted.press(TypedKey(name: "n", characters: "n", keyCode: 45))
-    #expect(hosted.model.listSelection(on: .working) == "W-2")
+    #expect(hosted.model.listSelection(on: .working) == .task("W-2"))
     try await hosted.press(Self.j)
-    #expect(hosted.model.listSelection(on: .working) == "W-2", "j is no longer bound")
+    #expect(hosted.model.listSelection(on: .working) == .task("W-2"), "j is no longer bound")
     #expect(hosted.window.alertSounds == 0)
   }
 
@@ -124,14 +148,14 @@ extension PaletteWindowTests {
 
     try await hosted.press(Self.shiftG)
     await hosted.settle()
-    #expect(hosted.model.listSelection(on: .done) == "D-40")
+    #expect(hosted.model.listSelection(on: .done) == .task("D-40"))
     let bottom = offset()
     #expect(bottom > Theme.Metric.windowMinimum.height, "G scrolled only to \(bottom)")
 
     try await hosted.press(Self.g)
     try await hosted.press(Self.g)
     await hosted.settle()
-    #expect(hosted.model.listSelection(on: .done) == "D-1")
+    #expect(hosted.model.listSelection(on: .done) == .task("D-1"))
     let top = offset()
     #expect(top < bottom)
     #expect(top <= 2 * Theme.Metric.listRowHeight, "gg scrolled back only to \(top)")
@@ -139,7 +163,7 @@ extension PaletteWindowTests {
     try await hosted.press(Self.controlD)
     await hosted.settle(turns: 20)
     #expect(offset() > top + Theme.Metric.windowMinimum.height / 4, "⌃D scrolled to \(offset())")
-    #expect(hosted.model.listSelection(on: .done) == "D-1")
+    #expect(hosted.model.listSelection(on: .done) == .task("D-1"))
     #expect(hosted.window.alertSounds == 0)
   }
 }

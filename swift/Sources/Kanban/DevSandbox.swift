@@ -25,6 +25,7 @@ struct DevSandbox {
 
   static let boardFiles = [
     "events.jsonl", "events.1.jsonl", ".events.archive.tmp", "tasks.jsonl", "tasks.lock", "events.lock", "raw-events.jsonl",
+    "seen.json", "seen.json.kanban-tmp",
   ]
   /// Everything setup writes, and what it reads for a warning.
   static let setupFiles = [

@@ -7,7 +7,7 @@ public enum KeyScope: Hashable, Sendable {
   /// A system-wide hot key, which macOS takes before any app sees the key, Kanban included.
   case global
   case app
-  /// The board window's pages: the board, the four list pages below it in the sidebar, and a task's or session's detail.
+  /// The board window's pages: the board, the list pages below it in the sidebar, and a task's or session's detail.
   case board, list, detail
   /// The command palette's search field, which types bare keys.
   case palette
@@ -43,6 +43,7 @@ public enum KeyAction: String, CaseIterable, Sendable {
   case showWorking = "app.showWorking"
   case showWaiting = "app.showWaiting"
   case showDone = "app.showDone"
+  case showCatchUp = "app.showCatchUp"
   case back = "app.back"
   case forward = "app.forward"
   case settings = "app.settings"
@@ -76,6 +77,7 @@ public enum KeyAction: String, CaseIterable, Sendable {
     case .showWorking: ("Go to \(BoardSection.working.title)", [.app], .chord(KeyChord("3")), false)
     case .showWaiting: ("Go to \(BoardSection.waiting.title)", [.app], .chord(KeyChord("4")), false)
     case .showDone: ("Go to \(BoardSection.done.title)", [.app], .chord(KeyChord("5")), false)
+    case .showCatchUp: ("Go to \(BoardSection.catchUp.title)", [.app], .chord(KeyChord("6")), false)
     case .back: ("Back", [.app], .chord(KeyChord("[")), false)
     case .forward: ("Forward", [.app], .chord(KeyChord("]")), false)
     case .settings: ("Settings", [.app], .chord(KeyChord(",")), true)
@@ -151,7 +153,7 @@ extension Page {
   var keyScope: KeyScope {
     switch self {
     case .board: .board
-    case .needsYou, .working, .waiting, .done: .list
+    case .needsYou, .working, .waiting, .done, .catchUp: .list
     case .task, .session: .detail
     }
   }
@@ -165,6 +167,7 @@ extension BoardSection {
     case .working: .showWorking
     case .waiting: .showWaiting
     case .done: .showDone
+    case .catchUp: .showCatchUp
     }
   }
 }

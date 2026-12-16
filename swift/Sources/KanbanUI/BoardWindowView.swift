@@ -40,6 +40,9 @@ public struct BoardWindowView: View {
     .foregroundStyle(Theme.ink)
     .frame(minWidth: Theme.Metric.windowMinimum.width, minHeight: Theme.Metric.windowMinimum.height)
     .background(WindowReference.Reader(reference: boardWindow))
+    .background(
+      WindowVisibilityReader(
+        onChange: { if $0 { model.boardWindowShown() } }, onClose: { model.boardWindowClosed() }))
     // The root retains keyboard focus as Esc, J, or K replaces the detail.
     .focusable()
     .focusEffectDisabled()
@@ -451,6 +454,8 @@ private struct PageView: View, @MainActor Equatable {
           : "No done tasks on the board.",
         footnote: "A done task no longer binds its branch, so new sessions on that branch are not assigned to it.",
         scroll: scroll)
+    case .catchUp:
+      CatchUpView(model: model, projection: projection, scroll: scroll)
     case .task(let taskID):
       TaskDetailView(
         model: model, taskID: taskID, page: model.detailPage(for: taskID, revealing: revealing),
@@ -514,6 +519,11 @@ private struct SidebarView: View {
         statusRow(.working, count: projection?.cards(in: .working).count)
         statusRow(.waiting, count: projection?.cards(in: .waiting).count)
         statusRow(.done, count: projection?.doneCount)
+        NavRow(section: .catchUp, count: projection?.catchUpRows.count, selected: model.section == .catchUp) {
+          CatchUpGlyph()
+        } action: {
+          model.section = .catchUp
+        }
       }
 
       ScrollViewReader { proxy in
@@ -582,12 +592,13 @@ extension BoardSection {
     case .working: "Working"
     case .waiting: "Waiting for next"
     case .done: "Done"
+    case .catchUp: "Catch Up"
     }
   }
 
   var status: StatusKind? {
     switch self {
-    case .board: nil
+    case .board, .catchUp: nil
     case .needsYou: .needsYou
     case .working: .working
     case .waiting: .waiting
@@ -761,7 +772,7 @@ struct PageKeyHints: View {
       switch page {
       case .task: "task"
       case .session: "session"
-      case .board, .needsYou, .working, .waiting, .done: nil
+      case .board, .needsYou, .working, .waiting, .done, .catchUp: nil
       }
     func group(
       _ name: String, _ actions: [KeyAction], title: (KeyAction) -> String = { $0.title.lowercased() }
@@ -826,6 +837,7 @@ private struct HistoryButtons: View {
     case .working: BoardSection.working.title
     case .waiting: BoardSection.waiting.title
     case .done: BoardSection.done.title
+    case .catchUp: BoardSection.catchUp.title
     case .task(let taskID): DetailTarget.task(taskID).name
     case .session(let key): DetailTarget.session(key).name
     }
@@ -890,6 +902,12 @@ private struct ToolbarView: View {
         .buttonStyle(KanbanButtonStyle(kind: .secondary))
         .disabled(model.archiveDoneConfirmation == nil)
     }
+    if model.page == .catchUp {
+      let marks = model.projection?.catchUpMarks ?? []
+      Button("Mark All as Seen") { Task { await model.markSeen(marks) } }
+        .buttonStyle(KanbanButtonStyle(kind: .secondary))
+        .disabled(marks.isEmpty)
+    }
     Button {
       Task { await model.refresh() }
     } label: {
@@ -924,6 +942,8 @@ private struct ToolbarView: View {
       return "Your move"
     case .done:
       return "Finished tasks, newest first"
+    case .catchUp:
+      return "Since you last looked"
     }
   }
 }
@@ -1195,18 +1215,20 @@ private struct NeedsYouListView: View {
       }
       .remembersScroll(.needsYou, in: scroll)
       .onChange(of: selection) {
-        if let selection { proxy.scrollTo(selection) }
+        if case .task(let taskID) = selection { proxy.scrollTo(taskID) }
       }
     }
   }
 
   @ViewBuilder
-  private func group(_ title: String, status: StatusKind, items: [AttentionItem], selection: String?) -> some View {
+  private func group(_ title: String, status: StatusKind, items: [AttentionItem], selection: DetailTarget?) -> some View {
     if !items.isEmpty {
       GroupHeader(status: status, title: title, count: items.count)
         .padding(.top, 8)
       ForEach(items) { item in
-        AttentionRow(item: item, now: model.nowMs, height: Theme.Metric.listRowHeight, selected: item.id == selection) {
+        AttentionRow(
+          item: item, now: model.nowMs, height: Theme.Metric.listRowHeight, selected: .task(item.id) == selection
+        ) {
           Task { await model.open(item.id) }
         }
       }
@@ -1239,7 +1261,7 @@ private struct StatusListView: View {
               GroupHeader(status: status, title: group.title, count: group.cards.count)
                 .padding(.top, 8)
               ForEach(group.cards) { card in
-                TaskListRow(card: card, status: status, now: model.nowMs, selected: card.id == selection) {
+                TaskListRow(card: card, status: status, now: model.nowMs, selected: .task(card.id) == selection) {
                   Task { await model.open(card.id) }
                 }
               }
@@ -1259,12 +1281,12 @@ private struct StatusListView: View {
       }
       .remembersScroll(list.scrollKey, in: scroll)
       .onChange(of: selection) {
-        if let selection { proxy.scrollTo(selection) }
+        if case .task(let taskID) = selection { proxy.scrollTo(taskID) }
       }
     }
   }
 
-  @ViewBuilder private func archivedSection(selection: String?) -> some View {
+  @ViewBuilder private func archivedSection(selection: DetailTarget?) -> some View {
     if let error = model.archiveDoneError {
       Text(error)
         .font(Theme.Font.meta)
@@ -1285,7 +1307,9 @@ private struct StatusListView: View {
       .padding(.top, 8)
 
       ForEach(model.visibleArchivedCards) { card in
-        TaskListRow(card: card, status: .done, now: model.nowMs, selected: card.id == selection, dimmed: true) {
+        TaskListRow(
+          card: card, status: .done, now: model.nowMs, selected: .task(card.id) == selection, dimmed: true
+        ) {
           Task { await model.open(card.id) }
         }
       }

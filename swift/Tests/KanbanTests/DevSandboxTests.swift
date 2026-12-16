@@ -219,12 +219,13 @@ func devRefusesABoardWhoseLogLinksToTheRealOne(_ name: String) throws {
   #expect(throws: DevSandboxError.self) { try sandbox.dataDirectory(launchArgument: board.path) }
 }
 
-@Test func devRefusesALogThatLinksToARealLogNotCreatedYet() throws {
+@Test(arguments: ["tasks.jsonl", "seen.json", "seen.json.kanban-tmp"])
+func devRefusesABoardFileThatLinksToARealOneNotCreatedYet(_ name: String) throws {
   let scratch = try Scratch()
   defer { scratch.remove() }
   try scratch.make(scratch.realData)
   let fixture = scratch.base.appendingPathComponent("fixture", isDirectory: true)
-  try scratch.link(fixture.appendingPathComponent("tasks.jsonl"), to: scratch.realData.appendingPathComponent("tasks.jsonl"))
+  try scratch.link(fixture.appendingPathComponent(name), to: scratch.realData.appendingPathComponent(name))
 
   #expect(throws: DevSandboxError.self) { try scratch.sandbox.dataDirectory(launchArgument: fixture.path) }
 }

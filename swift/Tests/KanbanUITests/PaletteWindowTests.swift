@@ -31,6 +31,14 @@ import Testing
     /// window counts them instead of playing it.
     private(set) var alertSounds = 0
     override var isKeyWindow: Bool { key ?? super.isKeyWindow }
+    private var shown = false
+    override var occlusionState: NSWindow.OcclusionState { shown ? .visible : super.occlusionState }
+
+    /// What AppKit reports once a window is on screen, which a test's window never is.
+    func reportShown() {
+      shown = true
+      NotificationCenter.default.post(name: NSWindow.didChangeOcclusionStateNotification, object: self)
+    }
 
     override func noResponder(for eventSelector: Selector) {
       if eventSelector == #selector(NSResponder.keyDown(with:)) {
