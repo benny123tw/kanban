@@ -515,7 +515,7 @@ A recap never replaces the intent or the next step, and you cannot edit it. Kanb
 - ✅ `Stop.last_assistant_message` (Claude and Codex both have it) is designed for this; no need to parse the transcript.
 - 🧪 `NEXT: done` means the session is not “half-done.”
 
-**3) Optional auto-summary (M4, off by default).** After `Stop`, a background job may call a small model once to produce two sentences: “what we were doing, what’s next.”
+**3) Optional auto-summary ([M8](roadmap.md#m8--optional-ai-summaries-and-prioritization), off by default).** After `Stop`, a background job may call a small model once to produce two sentences: “what we were doing, what’s next.”
 
 - 💡 Set `KANBAN_INTERNAL=1` to prevent recursion (see §4.1; 🧪 already implemented in the shim).
 - 💡 Limit: at most once per session every N minutes, and only when `NEXT:` is missing.
@@ -832,6 +832,8 @@ Releases come from [release.yml](../.github/workflows/release.yml). Pushing a ta
 
 ## 10. Milestones (re-cut 2026-12-03 for kanban)
 
+The [roadmap](roadmap.md) explains the proposed M4–M8 sequence and the decisions still open for each milestone.
+
 | Milestone | Scope | Status |
 |---|---|---|
 | **M0 hook validation on macOS** | Capture real Claude Code and Codex hook events with the [M0 kit](m0/README.md). | CLI sessions validated on 2026-12-03. [Remaining checks](m0/README.md#remaining-checks). |
@@ -839,8 +841,11 @@ Releases come from [release.yml](../.github/workflows/release.yml). Pushing a ta
 | **M2 UniFFI + desktop app** | UniFFI bindings, `notify` / FSEvents, the five app views (§9.0), system notifications, signed app bundle, and a user-invoked hook installer for selected agents | All PRs in the [M2 sequence](m2-plan.md#pr-sequence) are merged, and the [real-agent check](m2-plan.md#hook-installation) passed on 2026-12-09. The CLI carry-over checks passed in the [M3 closeout](m3-plan.md#closeout-results-pr-12). Desktop apps ([M3 PR 0](m3-plan.md#pr-0-results)): Claude desktop Code sessions logged their events, its `SessionStart` and `SessionEnd` were not run, and the Codex desktop app did not run hooks on the build tested. |
 | **M3 polish** | Session state transitions in the timeline, manual intent / next-step edits (as ops in `tasks.jsonl`), Done and Reopen in the app, drag-to-assign, a health report behind `kan doctor` and a settings page, sidebar views for Working, Waiting for next, and Done, and rotation of `events.jsonl`. See the [M3 plan](m3-plan.md). The ⌘K palette and light theme moved out (#36, #37). | All PRs merged, and the [closeout](m3-plan.md#closeout-results-pr-12) passed on 2026-12-10. |
 | **Release 0.1.0** | Ad-hoc-signed DMG for Benny, one version number, tool replacement after upgrades, idle CPU fix, separate development builds, install and upgrade docs. See the [release plan](release-plan.md). | Released as [v0.1.0](https://github.com/benny123tw/kanban/releases/tag/v0.1.0) on 2026-12-12, after the [release check](release-plan.md#pr-9-results) on `v0.1.0-rc.4`. |
-| **M4 extras** | Optional auto-summary (opt-in), Backlog.md reading (if still needed) | Not started |
-| **M5 read-only Jira / Gitea mapping** | Tasks get an external key (e.g. `PROJ-123`, `gitea:org/repo#45`); periodically pull title, status and assignee read-only onto the card; **no write-back**; suggest a mapping when a branch name contains an issue key; `claim <external key>` may then auto-create the task (§13, decision 2) | Not started. Both are self-hosted and you can create API tokens freely (§13, decision 7), so access is not a blocker; ⚠️ the APIs themselves have not been researched |
+| **[M4 projects and handoffs](roadmap.md#m4--projects-catch-up-and-copy-handoff)** | Filter by project or repository, catch up on local activity, and copy context to another agent | Proposed |
+| **[M5 read-only Jira / Gitea mapping](roadmap.md#m5--read-only-jira-and-gitea-issues)** | Link self-hosted issues by external key, suggest links from branches, and refresh title, status and assignee (§13, decisions 2 and 7) | Not started. API research pending |
+| **[M6 delivery tracking](roadmap.md#m6--pull-requests-ci-and-review)** | Show pull requests, CI, review and merge status alongside local task progress | Proposed |
+| **[M7 parallel work and dependencies](roadmap.md#m7--parallel-work-and-task-dependencies)** | Flag worktree conflicts, track task dependencies, pin tasks and snooze reminders | Proposed |
+| **[M8 optional AI summaries](roadmap.md#m8--optional-ai-summaries-and-prioritization)** | Opt-in summaries, suggested priorities and `Backlog.md` reading if still needed | Proposed |
 
 ---
 
