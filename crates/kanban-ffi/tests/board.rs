@@ -80,6 +80,11 @@ fn task_detail_matches_the_snapshot_and_returns_not_found_for_unknown_tasks() {
     let detail = board.task_detail("kan-1".into()).unwrap();
     assert_eq!(detail.task, snapshot.tasks[0]);
     assert!(!detail.timeline.is_empty());
+    let core = kanban_core::Kanban::open(tmp.path())
+        .task_detail("KAN-1", detail.now_ms)
+        .unwrap();
+    assert!(core.handoff.contains("> Write docs"));
+    assert_eq!(detail.handoff, core.handoff);
     assert_eq!(
         board.task_detail("KAN-404".into()),
         Err(BoardError::NotFound {

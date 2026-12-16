@@ -56,6 +56,14 @@ pub(crate) enum Command {
         #[arg(value_name = "TASK")]
         task_id: Option<String>,
     },
+    /// Print what a new agent session needs to continue a task
+    ///
+    /// Paste the text as the first prompt of a new Claude Code or Codex session, for example after
+    /// kan handoff KAN-42 | pbcopy.
+    Handoff {
+        #[arg(value_name = "TASK")]
+        task_id: Option<String>,
+    },
     /// Create a task
     #[command(override_usage = "kan new [OPTIONS] <TITLE>...")]
     New {

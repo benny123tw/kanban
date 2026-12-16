@@ -4,6 +4,7 @@ mod config_file;
 pub mod detail;
 pub mod error;
 pub mod git;
+mod handoff;
 pub mod health;
 pub mod hooks;
 pub mod instructions;
@@ -95,10 +96,12 @@ impl BoardLogs {
             .task(task_id)
             .cloned()
             .ok_or_else(|| BoardError::NotFound(format!("task {task_id}")))?;
+        let recap = recap::session_recap(&task.sessions, &self.sessions, recaps);
         Ok(TaskDetail {
             now_ms: snapshot.now_ms,
+            handoff: handoff::handoff_text(&task, recap.as_ref(), &self.sessions),
             resume: ResumeContext {
-                recap: recap::session_recap(&task.sessions, &self.sessions, recaps),
+                recap,
                 ..detail::resume_context(&task)
             },
             timeline: detail::task_timeline(&task.id, &self.ops, &self.sessions, snapshot),
@@ -836,6 +839,9 @@ mod create_task_tests;
 
 #[cfg(test)]
 mod detail_tests;
+
+#[cfg(test)]
+mod handoff_tests;
 
 #[cfg(test)]
 mod tests {

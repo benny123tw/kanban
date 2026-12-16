@@ -137,6 +137,7 @@ fn run(cli: Cli) -> Result<ExitCode, BoardError> {
         }
         Command::List { all, archived } => cmd_list(&ctx, cli.all || all, archived),
         Command::Show { task_id } => cmd_show(&ctx, ctx.task_id(task_id.as_deref())?),
+        Command::Handoff { task_id } => cmd_handoff(&ctx, ctx.task_id(task_id.as_deref())?),
         Command::New { title, here } => cmd_new(&ctx, &required_text(&title, "task title")?, here),
         Command::Claim { task_id, new } => {
             let target = new
@@ -828,6 +829,19 @@ fn cmd_show(ctx: &Ctx, id: &str) -> Result<(), BoardError> {
             .map(|text| format!("  {}", text.replace(['\r', '\n'], " ")))
             .unwrap_or_default();
         println!("    {}  {kind}{text}{actor}", ago(now, entry.ts_ms));
+    }
+    Ok(())
+}
+
+fn cmd_handoff(ctx: &Ctx, id: &str) -> Result<(), BoardError> {
+    let detail = ctx.board.task_detail(id, ctx.now)?;
+    if ctx.json {
+        println!(
+            "{}",
+            json!({"ok": true, "task": detail.task.id, "handoff": detail.handoff})
+        );
+    } else {
+        println!("{}", detail.handoff);
     }
     Ok(())
 }

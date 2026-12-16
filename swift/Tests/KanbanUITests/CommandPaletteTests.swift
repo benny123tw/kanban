@@ -24,7 +24,7 @@ private func detail(_ task: TaskView) -> TaskDetail {
     nowMs: 0, task: task,
     resume: ResumeContext(
       taskId: task.id, intent: nil, latestNote: nil, nextStep: nil, branch: nil, worktree: nil, sessions: []),
-    timeline: [])
+    timeline: [], handoff: "Continue \(task.id)")
 }
 
 /// A pull model over a fixed snapshot. The directory only has to exist; nothing is written to it.

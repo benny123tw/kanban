@@ -26,7 +26,7 @@ private func detail(
       taskId: task.id, intent: intent.map { Intent(text: $0, source: .firstPrompt, sessionKey: nil, tsMs: 0) },
       latestNote: note, nextStep: next, branch: branch, worktree: worktree,
       sessions: task.sessions, recap: recap),
-    timeline: timeline)
+    timeline: timeline, handoff: "Continue \(task.id)")
 }
 
 @Test func detailShowsNextStepSourceIntentAndSessions() {

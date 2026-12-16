@@ -907,6 +907,111 @@ fn show_escapes_control_characters_in_the_recap_line() {
     assert_eq!(json["resume"]["recap"]["text"], content);
 }
 
+/// Every file under the data directory with its contents.
+fn files(dir: &Path) -> std::collections::BTreeMap<PathBuf, Vec<u8>> {
+    let mut files = std::collections::BTreeMap::new();
+    for entry in std::fs::read_dir(dir).unwrap() {
+        let path = entry.unwrap().path();
+        if path.is_dir() {
+            files.extend(self::files(&path));
+        } else {
+            files.insert(path.clone(), std::fs::read(&path).unwrap());
+        }
+    }
+    files
+}
+
+#[test]
+fn handoff_prints_only_the_text_of_the_core_and_writes_nothing() {
+    let env = setup();
+    seed(&env);
+    ab_json(&env, &env.wt, &["new", "Fix login redirect"]);
+    ab_json(&env, &env.wt, &["claim", "KAN-1"]);
+    ab_json(&env, &env.wt, &["note", "It lives in the middleware"]);
+    let before = files(&env.home);
+
+    // No session works in this folder, so nothing here can depend on a current session.
+    let (code, text, stderr) = ab(&env, &env.repo, &["handoff", "kan-1"], &[]);
+    assert_eq!((code, stderr.as_str()), (0, ""));
+    let detail = Kanban::open(&env.home).task_detail("KAN-1", now()).unwrap();
+    assert_eq!(text, detail.handoff + "\n");
+    for record in [
+        "Continue Kanban task KAN-1: Fix login redirect\n",
+        "\n- It lives in the middleware\n",
+        "\n- Branch: `feature/login`\n",
+        &format!("\n- Worktree: `{}`\n", env.wt.display()),
+        &format!("\n- Repository: `{}`\n", env.repo.display()),
+    ] {
+        assert!(text.contains(record), "{record}\n{text}");
+    }
+
+    assert_eq!(
+        ab_json(&env, &env.repo, &["handoff", "--task", "kan-1"]),
+        json!({"ok": true, "task": "KAN-1", "handoff": text.trim_end()})
+    );
+    assert_eq!(
+        ab_json(&env, &env.repo, &["handoff", "KAN-404"]),
+        json!({"ok": false, "error": "not found: task KAN-404"})
+    );
+    assert_eq!(files(&env.home), before);
+}
+
+#[test]
+fn every_kan_command_in_a_handoff_works_for_the_session_that_reads_it() {
+    let env = setup();
+    let follow = |id: &str, session: &str| -> Vec<String> {
+        let (_, text, _) = ab(&env, &env.scratch, &["handoff", id], &[]);
+        let commands: Vec<String> = text
+            .split('`')
+            .filter(|code| code.starts_with("kan "))
+            .map(str::to_owned)
+            .collect();
+        for command in &commands {
+            let args: Vec<_> = command.split(' ').skip(1).collect();
+            let vars = [("CLAUDE_CODE_SESSION_ID", session)];
+            let (code, out, err) = ab(&env, &env.scratch, &args, &vars);
+            assert_eq!(code, 0, "{command}: {out}{err}");
+        }
+        commands
+    };
+    let task = |id: &str| ab_json(&env, &env.scratch, &["show", id])["task"].clone();
+    let claimed_by = |id: &str, session: &str| {
+        whoami(&env, &env.scratch, &["--session", session], &[])["task"] == id
+    };
+    hook(
+        &env,
+        "claude",
+        json!({"session_id": "next", "cwd": env.scratch, "hook_event_name": "SessionStart"}),
+        now(),
+    );
+
+    ab_json(&env, &env.scratch, &["new", "blocked"]);
+    ab_json(&env, &env.scratch, &["block", "--task", "KAN-1", "a key"]);
+    assert_eq!(
+        follow("KAN-1", "next"),
+        ["kan claim KAN-1", "kan unblock --task KAN-1"]
+    );
+    assert_eq!(task("KAN-1")["status"], "open");
+    assert!(claimed_by("KAN-1", "claude:next"));
+
+    ab_json(&env, &env.scratch, &["new", "finished"]);
+    ab_json(&env, &env.scratch, &["done", "--task", "KAN-2"]);
+    ab_json(&env, &env.scratch, &["archive", "KAN-2"]);
+    let claim = ["claim", "KAN-2", "--session", "claude:next"];
+    ab_json(&env, &env.scratch, &claim);
+    let finished = task("KAN-2");
+    assert_eq!(finished["status"], "done", "a claim alone reopens nothing");
+    assert!(finished["archived_ms"].is_u64());
+    assert_eq!(
+        follow("KAN-2", "next"),
+        ["kan reopen KAN-2", "kan claim KAN-2"]
+    );
+    let reopened = task("KAN-2");
+    assert_eq!(reopened["status"], "open");
+    assert!(reopened["archived_ms"].is_null());
+    assert!(claimed_by("KAN-2", "claude:next"));
+}
+
 #[test]
 fn plain_list_collapses_unassigned() {
     let env = setup();

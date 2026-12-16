@@ -131,6 +131,8 @@ pub struct TaskDetail {
     pub resume: ResumeContext,
     /// Oldest first, with a stable order for equal timestamps
     pub timeline: Vec<TimelineEntry>,
+    /// Markdown for the first prompt of a fresh agent session that continues the task
+    pub handoff: String,
 }
 
 /// One session's page, whether or not a task owns the session, from one read of the logs.
