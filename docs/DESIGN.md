@@ -841,11 +841,11 @@ The [roadmap](roadmap.md) explains the proposed M4–M8 sequence and the decisio
 | **M2 UniFFI + desktop app** | UniFFI bindings, `notify` / FSEvents, the five app views (§9.0), system notifications, signed app bundle, and a user-invoked hook installer for selected agents | All PRs in the [M2 sequence](m2-plan.md#pr-sequence) are merged, and the [real-agent check](m2-plan.md#hook-installation) passed on 2026-12-09. The CLI carry-over checks passed in the [M3 closeout](m3-plan.md#closeout-results-pr-12). Desktop apps ([M3 PR 0](m3-plan.md#pr-0-results)): Claude desktop Code sessions logged their events, its `SessionStart` and `SessionEnd` were not run, and the Codex desktop app did not run hooks on the build tested. |
 | **M3 polish** | Session state transitions in the timeline, manual intent / next-step edits (as ops in `tasks.jsonl`), Done and Reopen in the app, drag-to-assign, a health report behind `kan doctor` and a settings page, sidebar views for Working, Waiting for next, and Done, and rotation of `events.jsonl`. See the [M3 plan](m3-plan.md). The ⌘K palette and light theme moved out (#36, #37). | All PRs merged, and the [closeout](m3-plan.md#closeout-results-pr-12) passed on 2026-12-10. |
 | **Release 0.1.0** | Ad-hoc-signed DMG for Benny, one version number, tool replacement after upgrades, idle CPU fix, separate development builds, install and upgrade docs. See the [release plan](release-plan.md). | Released as [v0.1.0](https://github.com/benny123tw/kanban/releases/tag/v0.1.0) on 2026-12-12, after the [release check](release-plan.md#pr-9-results) on `v0.1.0-rc.4`. |
-| **[M4 projects and handoffs](roadmap.md#m4--projects-catch-up-and-copy-handoff)** | Filter by project or repository, catch up on local activity, and copy context to another agent | Proposed |
+| **[M4 handoffs, Catch Up and projects](roadmap.md#m4--copy-handoff-catch-up-and-projects)** | Record each session's branch as it was, copy context to another agent, catch up on local activity, pin tasks, snooze reminders, and filter by project or repository | Proposed |
 | **[M5 read-only Jira / Gitea mapping](roadmap.md#m5--read-only-jira-and-gitea-issues)** | Link self-hosted issues by external key, suggest links from branches, and refresh title, status and assignee (§13, decisions 2 and 7) | Not started. API research pending |
 | **[M6 delivery tracking](roadmap.md#m6--pull-requests-ci-and-review)** | Show pull requests, CI, review and merge status alongside local task progress | Proposed |
-| **[M7 parallel work and dependencies](roadmap.md#m7--parallel-work-and-task-dependencies)** | Flag worktree conflicts, track task dependencies, pin tasks and snooze reminders | Proposed |
-| **[M8 optional AI summaries](roadmap.md#m8--optional-ai-summaries-and-prioritization)** | Opt-in summaries, suggested priorities and `Backlog.md` reading if still needed | Proposed |
+| **[M7 parallel work and dependencies](roadmap.md#m7--parallel-work-and-task-dependencies)** | Flag worktree conflicts, and track task dependencies | Proposed |
+| **[M8 optional AI summaries](roadmap.md#m8--optional-ai-summaries-and-prioritization)** | Opt-in summaries and suggested priorities | Only if tasks still lack context after M4 |
 
 ---
 
@@ -888,7 +888,7 @@ The [roadmap](roadmap.md) explains the proposed M4–M8 sequence and the decisio
 These replace the earlier "questions that need a decision." Each says what it means for the design.
 
 1. **Stale is accepted for now.** `needs_input` still turns into "no activity" after 10 minutes without events. A session that really is waiting on you also drops if you walk away; we live with that and revisit if it bites (§5.2).
-2. **`claim` of an unknown key stays an error** until the Jira / Gitea mapping exists. You need `kan claim --new "<title>"`. In M5, `claim <external key>` may auto-create the task.
+2. **`claim` of an unknown key stays an error** until the Jira / Gitea mapping exists. You need `kan claim --new "<title>"`. In M5, `claim <external key>` creates the task only after Kanban finds the issue ([roadmap](roadmap.md#m5--read-only-jira-and-gitea-issues)).
 3. **`--session` is fine for several Codex sessions in one worktree.** No "one agent per worktree" rule. M0 then found `CODEX_SESSION_ID` in the Codex shell, so an agent calling `kan` is identified without `--session`; the CLI errors and lists candidates only when it falls back to cwd and the cwd is ambiguous (§7.6).
 4. **Only `main` is the default branch.** `master`, `develop`, `dev` and `trunk` are treated like any other branch and can bind a task (§5.5). 🧪 This is what the code does today (`is_default_branch`).
 5. **macOS 26.5.1.** The deployment target may be macOS 26 (§9.3).

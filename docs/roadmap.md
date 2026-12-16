@@ -1,16 +1,26 @@
 # Kanban roadmap
 
-Proposed on 2026-12-16. M3 [passed its closeout](m3-plan.md#closeout-results-pr-12) on 2026-12-10. The [milestone table](DESIGN.md#10-milestones-re-cut-2026-12-03-for-kanban) tracks progress. M4–M8 have no target release dates yet.
+Proposed on 2026-12-16 and revised the same day. M3 [passed its closeout](m3-plan.md#closeout-results-pr-12) on 2026-12-10. The [milestone table](DESIGN.md#10-milestones-re-cut-2026-12-03-for-kanban) tracks progress. M4–M8 have no target release dates yet.
 
 “What changed while I was away, and what needs my attention?” Start with the activity Kanban already records on this Mac. Then follow a task from its issue through review and merge, even after the agent has finished.
 
-## M4 — Projects, Catch Up and Copy Handoff
+## M4 — Copy Handoff, Catch Up and Projects
 
-- **Projects.** Group related repositories into a project, mark favorite projects, and filter the board by project or repository. Keep **Needs you** available across all projects. Extend ⌘K search to repository and branch names.
-- **Catch Up.** Use the local event log and task timeline to show what changed since the last visit. Lead with tasks that need a response, then show what finished and what is still running. Each entry opens the task that explains it.
-- **Copy Handoff.** Give a fresh Claude Code or Codex session enough context to continue. Copy the goal, progress, decisions and reasons, branch and worktree, blockers, next step, and any recorded acceptance criteria. Include issue and pull request links as M5 and M6 make them available.
+Each step can ship on its own, in this order.
 
-**Open question.** When should Catch Up advance its starting point? Opening the menu bar popover for a quick glance could otherwise clear changes the user still wants to review.
+1. **Record what the later steps read.** Nothing recorded too late can be recovered, so this comes first.
+   - Keep the repository, worktree and branch of a session as they were at the time. Today Kanban asks Git about the session's folder each time it builds the board. An old session loses its repository when its worktree is deleted, and shows a branch that was checked out later.
+   - Add `kan note` to the [agent instructions](DESIGN.md#61-agent-instructions-kan-instructions), for decisions and their reasons. They do not mention it today, so a handoff would have little to copy. Adding it before the instructions are first released saves an update.
+2. **Copy Handoff.** Give a fresh Claude Code or Codex session enough context to continue. Copy the goal, progress, decisions and reasons, branch and worktree, blockers, and next step. This builds on the [resume-context view](DESIGN.md#90-what-the-desktop-app-must-show-required). Include issue and pull request links as M5 and M6 make them available.
+3. **Catch Up.** Use the local event log and task timeline to show what changed since you last looked. Lead with tasks that need a response, then show what finished and what is still running. Each entry opens the task that explains it, or the session's page when no task has the session.
+   - Kanban remembers what you have seen for each task. Opening a task marks it as seen, and **Mark All as Seen** clears the rest. A glance at the menu bar popover changes nothing.
+   - Old session activity can [expire after 30 days](DESIGN.md#71-storage). Task notes stay.
+4. **Pin and snooze.** Pin an important task, or snooze its reminder until a chosen time.
+5. **Projects.** Group related repositories into a project, mark favorite projects, and filter the board by project or repository. Keep **Needs you** available across all projects. Extend ⌘K search to repository and branch names.
+
+**Done when** a fresh session in either agent continues a real task from the copied handoff alone, and after a day away Catch Up names every task that changed.
+
+**Open questions.** Should the hook or the app record the branch? The hook must stay fast, and the app is not always running. Should a task have its own acceptance criteria, or are notes enough?
 
 ## M5 — Read-only Jira and Gitea issues
 
@@ -18,9 +28,12 @@ Link a local task such as `KAN-42` to an issue on a self-hosted Jira or Gitea in
 
 - Suggest a link when a branch name contains an issue key. Let the user confirm it and open the original issue from the card.
 - Periodically refresh the external title, status and assignee. Show the issue status alongside the local task status. All Jira and Gitea access is read-only.
+- Let `kan claim AUTH-123` create a local task when the issue exists but has no local match. When the issue is not found, or the server does not answer, the command fails and creates nothing. Until then the [current CLI rule](DESIGN.md#13-decisions-resolved-by-benny-2026-12-03) requires an explicit new task.
 - Extend ⌘K to find a task by its external key.
 
-**Open questions.** Verify the APIs and token permissions on both installations. Decide whether `kan claim AUTH-123` may create a local task when the issue exists but has no local match. The [current CLI rule](DESIGN.md#13-decisions-resolved-by-benny-2026-12-03) requires an explicit new task.
+**Done when** a linked card shows the issue's current title, status and assignee, and a lost connection leaves the last known values with their age.
+
+**Open questions.** Verify the APIs and token permissions on both installations. Test whether a token in the Keychain survives an app update without a new prompt. The app is ad-hoc signed, and macOS has already [asked for Documents access again](release-plan.md#pr-9-results) after an upgrade.
 
 ## M6 — Pull requests, CI and review
 
@@ -28,20 +41,27 @@ Follow a linked change through Gitea review and merge. Show the pull request, CI
 
 For example, an agent can mark `KAN-42` done with `kan done` while Jira still lists `AUTH-123` as in progress and Gitea PR `#482` has two failing checks. Keep all three facts visible and link directly to the failed checks. Jira and Gitea supply their own status independently of the local task.
 
-**Open question.** How should a task with several pull requests across repositories show which change needs attention, especially after the task is archived?
+- When a task has several pull requests, the card shows the one that most needs attention, and the detail lists them all.
+- A done task with an open pull request stays out of [automatic archiving](DESIGN.md#13-decisions-resolved-by-benny-2026-12-03), whatever the chosen number of days. Archiving it by hand still works.
+
+**Done when** a failed check on a done task shows up in Catch Up, and the task stays on the board until its pull requests are merged or closed, unless the user archives it.
+
+**Open question.** Should this cover GitHub too? Kanban's own repository is there.
 
 ## M7 — Parallel work and task dependencies
 
 - Flag active sessions sharing a worktree, branch changes during a session, and uncommitted changes when a task is marked done. Start with signals Git can verify. File-level warnings depend on reliable attribution of edits to sessions.
 - Record when one task depends on another. If both frontend work and end-to-end tests depend on a backend change, show both as ready to revisit when that dependency clears.
-- Let the user pin an important task, snooze a reminder until a chosen time, and request a reminder when dependencies clear.
+- Let the user ask for a reminder when dependencies clear.
+- Send a macOS notification only for a reminder the user set. Everything else here appears in Catch Up alone. The [existing notifications](DESIGN.md#56-notifications-and-the-unassigned-list-) stay as they are.
 
-**Open question.** Which reminders should appear in Catch Up alone, and which should also send a macOS notification?
+**Done when** two sessions in one worktree are flagged while both run, and finishing a task lists the tasks that waited for it.
 
 ## M8 — Optional AI summaries and prioritization
 
-Kanban already reads [Claude recaps and Codex thread titles](DESIGN.md#6-intent--next-step-fields-what-pitwall-does-not-have). M4 can use those alongside intent, notes and next steps. This moves the original M4 auto-summary proposal to M8, when gaps in that context should be easier to identify.
+Start this only if tasks still lack context after M4. Kanban already reads [Claude recaps and Codex thread titles](DESIGN.md#6-intent--next-step-fields-what-pitwall-does-not-have), and M4 uses those alongside intent, notes and next steps. A hosted model would send text off this Mac and could cost money, so summaries need a gap that those cannot fill.
 
 - Offer an explicit opt-in for a two-sentence summary of what happened and what comes next. Run it after `Stop` when `NEXT:` is missing, with a per-session rate limit and the existing recursion guard. Confirm model invocation, cost and what text would leave the Mac before implementation.
 - Explore suggestions for which task to revisit first, with a reason the user can check against the activity.
-- Revisit reading `Backlog.md` if it still fills a gap after projects and issue links are available.
+
+Reading `Backlog.md` is no longer planned. Projects and issue links cover what it was for.
