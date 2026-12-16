@@ -244,17 +244,42 @@ func aCodexHomeThatChangedSinceTheReadingStopsTheChange(_ kind: InstructionsChan
 
 @MainActor
 @Test func aLoginShellThatDoesNotAnswerLeavesTheFileThatTheAppShowed() async throws {
-  let setup = try await CodexHome(agentsFile: "# Mine\n")
+  let setup = try await CodexHome(agentsFile: "# Default\n")
   defer { setup.remove() }
   let service = setup.service
   _ = await service.installTools(replace: false)
-  setup.loginShell.overrides.withLock { $0 = .init(codex: setup.home.appendingPathComponent(".codex").path) }
+  let work = setup.home.appendingPathComponent("work", isDirectory: true)
+  try FileManager.default.createDirectory(at: work, withIntermediateDirectories: false)
+  let workFile = work.appendingPathComponent("AGENTS.md")
+  try "# Work\n".write(to: workFile, atomically: true, encoding: .utf8)
+  setup.loginShell.overrides.withLock { $0 = .init(codex: work.path) }
   let change = try #require(await setup.codex().change)
 
   setup.loginShell.overrides.withLock { $0 = nil }
   #expect(await service.installInstructions(.codex, change).error == nil)
+  #expect(try String(contentsOf: workFile, encoding: .utf8).contains("kanban:begin"))
   #expect(await service.uninstallInstructions(.codex, try #require(await setup.codex().installed)).error == nil)
-  #expect(try setup.read() == "# Mine\n")
+  #expect(try String(contentsOf: workFile, encoding: .utf8) == "# Work\n")
+  #expect(try setup.read() == "# Default\n")
+}
+
+@MainActor
+@Test func hooksGoToTheFileThatTheGuideShowedAfterTheProfileChanges() async throws {
+  let setup = try await CodexHome(agentsFile: "# Mine\n")
+  defer { setup.remove() }
+  let service = setup.service
+  _ = await service.installTools(replace: false)
+  let shown = try #require(await service.agentStatus().first { $0.agent == .codex })
+  let change = try #require(await setup.codex().change)
+  let work = setup.home.appendingPathComponent("work", isDirectory: true)
+  try FileManager.default.createDirectory(at: work, withIntermediateDirectories: false)
+  setup.loginShell.overrides.withLock { $0 = .init(codex: work.path) }
+  #expect(await service.installInstructions(.codex, change).error != nil)
+
+  let installed = try #require(await service.installHooks([.codex]).first)
+  #expect(installed.filePath == shown.filePath && installed.error == nil)
+  #expect(FileManager.default.fileExists(atPath: shown.filePath))
+  #expect(!FileManager.default.fileExists(atPath: work.appendingPathComponent("hooks.json").path))
 }
 
 @MainActor

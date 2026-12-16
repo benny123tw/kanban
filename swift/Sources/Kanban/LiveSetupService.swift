@@ -28,6 +28,8 @@ final class LiveSetupService: SetupService {
   private let environment: [String: String]
   private let notifications: SystemNotifications
   private let cachedOverrides = Mutex<ConfigOverrides?>(nil)
+  /// The profile behind the hook paths that the guide shows. Other readings replace `cachedOverrides` meanwhile.
+  private let shownHookOverrides = Mutex<ConfigOverrides?>(nil)
   private let overridesProbe: (@Sendable () -> ConfigOverrides?)?
   private let bundle: BundleVersion?
   /// Every tool read and write waits for this, so nothing sees the pair while launch replaces it.
@@ -233,6 +235,7 @@ final class LiveSetupService: SetupService {
     guard let home else { return Self.agents.map(Self.invalidHomeAgent) }
     return await runBlocking { [self] in
       let overrides = configOverrides(home: home)
+      shownHookOverrides.withLock { $0 = overrides }
       do {
         try sandbox?.checkSetupDestinations()
         return try hookStatus(
@@ -251,7 +254,7 @@ final class LiveSetupService: SetupService {
   func installHooks(_ agents: [HookAgent]) async -> [AgentSetup] {
     guard let home else { return agents.map(Self.invalidHomeAgent) }
     return await runBlocking { [self] in
-      let overrides = configOverrides(home: home)
+      let overrides = shownHookOverrides.withLock { $0 } ?? configOverrides(home: home)
       do {
         try sandbox?.checkSetupDestinations()
         return try KanbanBindings.installHooks(
