@@ -201,10 +201,13 @@ struct LatestReading<Value> {
     return started
   }
 
-  mutating func show(_ value: Value, from reading: Int) {
-    guard reading > shownFrom else { return }
+  /// Returns whether `reading` was the latest one.
+  @discardableResult
+  mutating func show(_ value: Value, from reading: Int) -> Bool {
+    guard reading > shownFrom else { return false }
     shownFrom = reading
     self.value = value
+    return true
   }
 }
 

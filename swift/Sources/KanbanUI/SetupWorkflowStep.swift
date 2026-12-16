@@ -119,7 +119,7 @@ private struct SetupWorkflowCard: View {
   }
 
   private var picked: Bool { model.workflowPicked.contains { $0.agent == agent.agent } }
-  private var checked: Bool { picked || agent.isInstalled }
+  private var checked: Bool { model.workflowIsChecked(agent) }
   private var enabled: Bool { !model.isBusy && model.workflow.changeable.contains { $0.agent == agent.agent } }
   private var changing: Bool { model.workflow.changing.contains(agent.agent) }
 

@@ -38,7 +38,22 @@ final class FakeSetupService: SetupService {
       backupPath: nil, jsonFragment: nil, error: error, changed: changed)
   }
 
-  func toolStatus() async -> [ToolStatus] { tools }
+  /// Runs after a read of the tools has its rows and before it returns them.
+  var duringToolRead: (@MainActor () async -> Void)?
+  private(set) var finishedToolReads = 0
+  func toolStatus() async -> [ToolStatus] {
+    let sampled = tools
+    await duringToolRead?()
+    finishedToolReads += 1
+    return sampled
+  }
+
+  /// Fails instead of hanging when the read never comes.
+  func waitForToolRead(_ count: Int) async {
+    for _ in 0..<10_000 where finishedToolReads < count { await Task.yield() }
+    #expect(finishedToolReads == count)
+    for _ in 0..<10 { await Task.yield() }
+  }
 
   var summary = ToolsSummary(line: "Kanban 0.1.0 (build 1), installed by Kanban.", needsReplace: false)
   func toolsSummary() async -> ToolsSummary { summary }

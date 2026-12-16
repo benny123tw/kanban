@@ -15,7 +15,7 @@ public struct SummaryRow: Equatable, Sendable, Identifiable {
 public final class SetupModel {
   private static let toolNames = ["kan", "kanban-hook"]
   public private(set) var step: SetupStep = .welcome
-  public private(set) var tools: [ToolStatus] = []
+  public var tools: [ToolStatus] { toolsReading.value ?? [] }
   public private(set) var installingTools = false
   public private(set) var shell: LoginShell?
   public private(set) var pathCheck: PathCheck = .notChecked
@@ -30,6 +30,7 @@ public final class SetupModel {
 
   private let service: any SetupService
   private let finish: @MainActor (SetupOutcome) -> Void
+  private var toolsReading = LatestReading<[ToolStatus]>()
   private var loading = false
   private var checkingPath = false
   private var loaded = false
@@ -52,12 +53,13 @@ public final class SetupModel {
     loading = true
     defer { loading = false }
 
+    let reading = toolsReading.start()
     async let toolStatus = service.toolStatus()
     async let loginShell = service.loginShell()
     async let agentStatus = service.agentStatus()
     let (tools, shell, agents) = await (toolStatus, loginShell, agentStatus)
     guard !finished else { return }
-    self.tools = tools
+    toolsReading.show(tools, from: reading)
     self.shell = shell
     self.agents = agents
     selected = Set(agents.map(\.agent).filter(isSelectable))
@@ -131,12 +133,13 @@ public final class SetupModel {
       } else {
         installingTools = true
         let replace = toolsNeedReplace
+        let reading = toolsReading.start()
         let statuses = await service.installTools(replace: replace)
         installingTools = false
         loading = true
         defer { loading = false }
         guard !finished else { return }
-        tools = statuses
+        toolsReading.show(statuses, from: reading)
         replaceFailed = replace && statuses.contains { if case .failed = $0.state { true } else { false } }
         pathCheck = .checking
         pathCheck = await service.checkPath()
@@ -191,7 +194,10 @@ public final class SetupModel {
     case .tools: step = .welcome
     case .agents:
       step = .tools
-      Task { await checkInstalledToolsPath() }
+      Task {
+        await rereadTools()
+        await checkInstalledToolsPath()
+      }
     case .review:
       installResults = nil
       step = .agents
@@ -290,6 +296,13 @@ public final class SetupModel {
     notifications == .notDetermined && !notificationsAsked
   }
 
+  /// The workflow step sends the user back here when it finds that the tools changed.
+  private func rereadTools() async {
+    let reading = toolsReading.start()
+    let rows = await service.toolStatus()
+    if toolsReading.show(rows, from: reading) { replaceFailed = false }
+  }
+
   private func checkInstalledToolsPath() async {
     guard !finished, step == .tools, toolsInstalled, !checkingPath else { return }
     checkingPath = true
@@ -302,6 +315,12 @@ public final class SetupModel {
   /// The agents that the user picked, as their cards show them. An agent that can no longer change drops out.
   var workflowPicked: [AgentInstructions] {
     workflow.changeable.filter { workflowPicks.contains($0.agent) }
+  }
+
+  /// While an agent has something to pick, its checkbox says whether it is picked. Its label says what is installed.
+  func workflowIsChecked(_ agent: AgentInstructions) -> Bool {
+    guard agent.change != nil else { return agent.isInstalled }
+    return workflowPicked.contains { $0.agent == agent.agent }
   }
 
   func toggleWorkflow(_ agent: HookAgent) {

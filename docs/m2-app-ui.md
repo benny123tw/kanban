@@ -486,7 +486,7 @@ A full-window guide connects Kanban to the agents. It installs the command-line 
   - “Found kan on the PATH of your login shell”, with a check.
   - Not on the PATH yet, with an orange dot.
   - “Couldn't check your login shell”, with a gray ring, on a timeout.
-- Coming back to the step checks again. A check that already passed stays until the new result says otherwise.
+- Coming back to the step reads the tools and checks the PATH again, so it offers Install or Replace Tools when the tools changed since. A result that already passed stays until the new one says otherwise.
 
 **Agents.** Cards for Claude Code and Codex always show. The note and whether the card can be picked come from the installer's state:
 
@@ -515,7 +515,8 @@ Show what Kanban adds discloses the exact JSON per agent. When some agents fail,
 **Agent workflow.** The step comes after the hooks on every path, also when they were skipped or were already connected ([#158](https://github.com/benny123tw/kanban/issues/158)). It is independent of the agents picked for the hooks, and nothing is picked in advance, because the text applies to every project. Nothing is written until the primary button, and only for picked agents.
 - A picked card shows where a link leads, that the text applies to all projects, what changes, the backup, and the exact text. A new file shows the text, and an existing one shows the diff. The text scrolls in a 220 pt box, with added and removed lines tinted in `success` and `blocked` at 12%.
 - The guide applies the change that the card shows, by its token (DESIGN §6.1). A file that changed since gets an error and a fresh preview, and stays picked for another try. An agent that worked keeps its result when the other one fails.
-- The states are in §4.8. Text that Kanban may not touch shows the reason from `kanban-core` and **Check Again**, and cannot be picked. Text that the user pasted and that equals Kanban's can be adopted.
+- The checkbox says whether the change is picked. Without a change, it is checked when the agent has the text. The label says what is installed.
+- The states are in §4.8. Text that Kanban may not touch shows the reason from `kanban-core` and **Check Again**, and cannot be picked. Text that the user added and that equals Kanban's can be adopted.
 - Warnings show on the card and block nothing.
 - Without this app's `kan` and `kanban-hook` in `~/.kanban/bin`, the step explains that and can only be left. The text tells agents to run `kan`, and a later Homebrew zap needs a `kan` that can remove it. When an agent already has the text, the primary is Continue.
 - After adding, the step says that only new sessions read the text, and can show the [permission rules](install.md#let-agents-write-to-the-board-without-asking-optional) to copy. They stay collapsed, because they are optional. A test compares them with the install guide.

@@ -154,6 +154,82 @@ struct SetupWorkflowTests {
     #expect(model.primaryEnabled)
   }
 
+  @Test(arguments: [
+    (ToolState.differs, "Replace Tools"), (.notInstalled, "Install"), (.installed, "Continue"),
+  ])
+  func goingBackToTheToolsReadsThemAgain(_ found: ToolState, _ title: String) async {
+    let service = service()
+    let model = SetupModel(service: service) { _ in }
+    await model.primary()
+    #expect(model.primaryTitle == "Continue")
+    await model.primary()
+    service.tools = service.tools.map { ToolStatus(name: $0.name, state: found) }
+    model.skip()
+    await settle(model)
+    #expect(model.workflow.waitsForTools == (found != .installed))
+
+    model.back()
+    model.back()
+    #expect(model.step == .tools)
+    #expect(model.primaryTitle == "Continue", "the last rows stay until the new ones are there")
+    await service.waitForToolRead(2)
+    #expect(model.primaryTitle == title && model.primaryEnabled)
+    guard found != .installed else { return }
+    await model.primary()
+    #expect(service.replaceRequests == [found == .differs])
+    #expect(model.primaryTitle == "Continue")
+  }
+
+  @Test func goingBackForgetsAFailedReplacement() async {
+    let service = FakeSetupService()
+    service.tools = service.tools.map { ToolStatus(name: $0.name, state: .differs) }
+    service.nextToolStatuses = service.tools.map { ToolStatus(name: $0.name, state: .failed("busy")) }
+    let model = SetupModel(service: service) { _ in }
+    await model.primary()
+    await model.primary()
+    #expect(model.primaryTitle == "Replace Tools")
+    model.skip()
+
+    service.tools = service.tools.map { ToolStatus(name: $0.name, state: .installed) }
+    model.back()
+    await service.waitForToolRead(2)
+    #expect(model.primaryTitle == "Continue" && !model.toolsNeedReplace)
+  }
+
+  @Test func aReadFromBeforeAnInstallDoesNotUndoItsRows() async {
+    let service = FakeSetupService()
+    let model = SetupModel(service: service) { _ in }
+    await model.primary()
+    model.skip()
+    service.duringToolRead = {
+      await model.primary()
+      #expect(model.primaryTitle == "Continue")
+    }
+    model.back()
+    await service.waitForToolRead(2)
+    #expect(service.toolInstalls == 1 && model.tools.map(\.state) == [.installed, .installed])
+  }
+
+  @Test func theCheckboxFollowsThePickUntilNothingIsLeftToPick() async throws {
+    let service = service([
+      FakeSetupService.instructions(.claude, .updateAvailable), FakeSetupService.instructions(.codex, .added),
+    ])
+    let model = await atWorkflow(service)
+    func isChecked(_ index: Int) throws -> Bool {
+      model.workflowIsChecked(try #require(model.workflow.status?.agents[index]))
+    }
+    #expect(try !isChecked(0) && isChecked(1))
+    model.toggleWorkflow(.claude)
+    #expect(try isChecked(0))
+    model.toggleWorkflow(.claude)
+    #expect(try !isChecked(0))
+
+    model.toggleWorkflow(.claude)
+    await model.primary()
+    #expect(model.workflow.status?.agents[0].state == .added)
+    #expect(try isChecked(0))
+  }
+
   @Test(arguments: [InstructionsState.added, .updateAvailable])
   func instructionsThatAreAlreadyThereDoNotWaitForTheTools(_ state: InstructionsState) async {
     let service = FakeSetupService()
