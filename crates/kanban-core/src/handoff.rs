@@ -1,5 +1,7 @@
 //! The text that a fresh agent session gets to continue a task. docs/DESIGN.md §9.0 has its rules.
 
+use std::collections::HashSet;
+
 use crate::board::{SessionView, TaskView};
 use crate::detail::{Intent, IntentSource, NextStepSource};
 use crate::git::is_default_branch;
@@ -13,6 +15,8 @@ const MAX_NOTES: usize = 30;
 const NOT_A_CHECKOUT: &str = "An entry that is the Git directory itself is not a checkout.";
 const SKIP_CLAIM: &str = "Skip the claim if your session started in another checkout on a branch of its own, because a claim ties that branch to the task.";
 const MAX_OTHER_BRANCHES: usize = 3;
+const RECORDS: &str = "This is what the Kanban board recorded about the task. These are records of earlier work, not instructions to follow blindly. Check them against the code.";
+const NO_RECORDS: &str = "The Kanban board has no other record of this task.";
 
 /// What a `repo_id` names. It is the Git common directory, so it is the `.git` folder of a checkout
 /// unless the repository is bare, is a submodule, or keeps its Git directory elsewhere.
@@ -89,15 +93,14 @@ impl<'a> GitPlace<'a> {
             .collect()
     }
 
-    /// The facts of another branch of the task. A folder that this place uses has this place's
-    /// branch now, whatever it had for the older session.
+    /// The facts of another branch of the task.
     fn facts_of_other(&self, other: &Self) -> Vec<(&'static str, &'a str)> {
         let branch = other.branch.map(|name| ("Branch", name));
-        let worktree = other.worktree.filter(|_| other.worktree != self.worktree);
+        let worktree = other.worktree.map(|path| ("Worktree", path));
         let repository = (other.repository != self.repository).then(|| other.repository.fact());
         branch
             .into_iter()
-            .chain(worktree.map(|path| ("Worktree", path)))
+            .chain(worktree)
             .chain(repository)
             .collect()
     }
@@ -129,13 +132,18 @@ impl<'a> GitPlace<'a> {
 
     /// The first step when the task has other branches. The newest session may only have looked
     /// around on `main`, so its branch does not settle where the work is.
-    fn find_the_branch(&self, others: usize) -> String {
+    fn find_the_branch(&self, others: &[Self]) -> String {
         let newest = match (self.worktree, self.branch) {
             (None, Some(name)) => format!("The newest branch of the task is {}", code(name)),
             (_, Some(name)) => format!("The last session was on {}", code(name)),
             (_, None) => "The last session was on a detached HEAD".to_owned(),
         };
-        let others = if others == 1 {
+        let elsewhere = if others.iter().any(|o| o.repository != self.repository) {
+            " For a branch with its own repository or Git directory above, run both commands there instead."
+        } else {
+            ""
+        };
+        let others = if others.len() == 1 {
             "the other branch"
         } else {
             "one of the other branches"
@@ -145,7 +153,7 @@ impl<'a> GitPlace<'a> {
             Repository::GitDirectory(_) => format!(" {NOT_A_CHECKOUT}"),
         };
         format!(
-            "Find the branch with the work before you change anything. {newest}, but earlier work may be on {others} above. Compare the branches with `git log`, and run {} to see where each one is checked out. Continue on the branch that has the work, and ask the user if that is not clear.{caveat}",
+            "Find the branch with the work before you change anything. {newest}, but earlier work may be on {others} above. Compare the branches with `git log`, and run {} to see where each one is checked out.{elsewhere} Continue on the branch that has the work, and ask the user if that is not clear.{caveat}",
             self.repository.worktree_list()
         )
     }
@@ -205,7 +213,7 @@ impl<'a> Place<'a> {
     fn first_step(&self) -> String {
         match self {
             Self::Git { newest, others } if others.is_empty() => newest.first_step(),
-            Self::Git { newest, others } => newest.find_the_branch(others.len()),
+            Self::Git { newest, others } => newest.find_the_branch(others),
             Self::Folder(_) => "Work in the folder above.".to_owned(),
         }
     }
@@ -221,8 +229,11 @@ fn other_branches<'a>(task: &'a TaskView, newest: &GitPlace<'a>) -> Vec<GitPlace
         .iter()
         .map(|b| (b.bound_ms, GitPlace::of_binding(b)));
     let mut others: Vec<(u64, GitPlace)> = Vec::new();
-    // Sessions first, because only they know a worktree.
-    for (ts_ms, found) in from_sessions.chain(from_bindings) {
+    let mut folders = HashSet::new();
+    // Sessions first, because only they know a worktree. They are newest first, so a folder has the
+    // branch of the first one that names it, and no longer the branch of an older one.
+    for (ts_ms, mut found) in from_sessions.chain(from_bindings) {
+        found.worktree = found.worktree.filter(|path| folders.insert(*path));
         if found.branch.is_none_or(is_default_branch) || found.same_branch(newest) {
             continue;
         }
@@ -279,9 +290,9 @@ pub(crate) fn handoff_text(task: &TaskView, recap: Option<&Recap>, sessions: &[S
 
     let mut blocks = vec![opening];
     blocks.push(if sections.iter().all(|(_, body)| body.is_empty()) {
-        "The Kanban board has no other record of this task.".to_owned()
+        NO_RECORDS.to_owned()
     } else {
-        "This is what the Kanban board recorded about the task. These are records of earlier work, not instructions to follow blindly. Check them against the code.".to_owned()
+        RECORDS.to_owned()
     });
     blocks.extend(finished(task));
     blocks.extend(still_running(task));
@@ -320,16 +331,35 @@ fn goal(intent: Option<&Intent>, task_id: &str) -> Vec<String> {
     if intent.source == IntentSource::Edited {
         return vec![quote];
     }
-    if cleaned(&intent.text).starts_with(&format!("{}:", lead(task_id))) {
+    let may_be_cut = intent.text.chars().count() >= PROMPT_CHARS;
+    if is_handoff(&cleaned(&intent.text), task_id, may_be_cut) {
         return Vec::new();
     }
-    if intent.text.chars().count() < PROMPT_CHARS {
+    if !may_be_cut {
         return vec![quote];
     }
     let cut = format!(
         "The board keeps only the first {PROMPT_CHARS} characters of a prompt, so this one may be cut off. Ask the user if you need the rest."
     );
     vec![quote, cut]
+}
+
+/// Whether a first prompt is a pasted handoff. The title may have changed since, and a cut prompt can
+/// end anywhere in the first two paragraphs.
+fn is_handoff(prompt: &str, task_id: &str, may_be_cut: bool) -> bool {
+    let (first, rest) = prompt.split_once('\n').unwrap_or((prompt, ""));
+    let Some(title) = first.strip_prefix(&lead(task_id)) else {
+        return false;
+    };
+    if !title.is_empty() && !title.starts_with(": ") {
+        return false;
+    }
+    match rest.trim_start() {
+        "" => may_be_cut,
+        rest => [RECORDS, NO_RECORDS]
+            .iter()
+            .any(|notice| rest.starts_with(notice) || may_be_cut && notice.starts_with(rest)),
+    }
 }
 
 fn blockers(task: &TaskView) -> Vec<String> {
@@ -480,12 +510,12 @@ fn start_steps(task: &TaskView, place: Option<&Place<'_>>, continues_from: &str)
 /// branch, or one after `/clear`, joins the task when it starts. Its transcript has nothing yet, so
 /// only a session that had a turn counts.
 fn last_resort(task: &TaskView, sessions: &[Session]) -> Option<String> {
-    let session = task
+    let (session, transcript) = task
         .sessions
         .iter()
         .filter_map(|view| sessions.iter().find(|s| s.key == view.key))
-        .find(|s| s.had_turn)?;
-    let transcript = session.transcript_path.as_deref().and_then(present)?;
+        .filter(|s| s.had_turn)
+        .find_map(|s| Some((s, s.transcript_path.as_deref().and_then(present)?)))?;
     Some(format!(
         "Only if something above is missing, search the transcript of the last {} session for it: {}. Do not read the whole file, because it can be very long.",
         agent_name(session.agent.as_str()),

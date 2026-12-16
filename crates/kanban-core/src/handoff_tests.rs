@@ -407,6 +407,41 @@ fn a_new_session_on_main_does_not_hide_the_branch_with_the_work() {
 }
 
 #[test]
+fn a_branch_in_another_repository_is_looked_up_there() {
+    let here = StaticGitResolver::default().with("/new", "/app/.git", "/app", Some("main"));
+    let text = handoff_from_folders(&here, &[bind(3, "/api/.git", "feature/importer")]);
+    assert_eq!(
+        first_step(&text),
+        format!(
+            "1. Find the branch with the work before you change anything. The last session was on `main`, but earlier work may be on the other branch above. {}",
+            FIND_THE_BRANCH.replace(
+                "checked out. ",
+                "checked out. For a branch with its own repository or Git directory above, run both commands there instead. "
+            )
+        )
+    );
+}
+
+#[test]
+fn a_folder_belongs_to_the_branch_of_its_newest_session() {
+    let prompt = |id: &str, ts_ms: u64| {
+        let cwd = json!({"cwd": format!("/{id}")});
+        event("claude", id, ts_ms, "UserPromptSubmit", cwd)
+    };
+    let events = [prompt("a", 10), prompt("b", 20), prompt("c", 30)];
+    let claims = ["claude:a", "claude:b", "claude:c"].map(claim);
+    let git = StaticGitResolver::default()
+        .with("/a", "/app/.git", "/shared", Some("feature/a"))
+        .with("/b", "/app/.git", "/shared", Some("feature/b"))
+        .with("/c", "/app/.git", "/app-c", Some("feature/c"));
+    let text = handoff(&events, &claims, &git);
+    assert_eq!(
+        section(&text, "Where to work"),
+        Some("- Branch: `feature/c`\n- Worktree: `/app-c`\n- Repository: `/app`\n\nOther branches of the task, newest first:\n\n- Branch: `feature/b`\n  - Worktree: `/shared`\n- Branch: `feature/a`")
+    );
+}
+
+#[test]
 fn other_branches_are_the_newest_3_that_are_not_shown_yet() {
     let here = StaticGitResolver::default().with("/new", "/app/.git", "/app", Some("feature/now"));
     let others = |git: &StaticGitResolver, ops: &[Value]| {
@@ -584,12 +619,19 @@ fn a_codex_title_is_not_called_a_recap() {
 
 #[test]
 fn a_handoff_as_the_first_prompt_is_not_the_goal() {
-    let pasted: String = handoff(&[], &[], &NoGit).chars().take(200).collect();
-    assert_eq!(section(&handoff_for_prompt(&pasted), "Goal"), None);
+    let whole = handoff(&[], &[], &NoGit);
+    let with_records = handoff(&[], &[note(2, "Found it")], &NoGit);
+    let long_title = whole.replace("login page", &"login page ".repeat(20));
+    for pasted in [whole, with_records, long_title] {
+        let cut: String = pasted.chars().take(200).collect();
+        assert_eq!(section(&handoff_for_prompt(&cut), "Goal"), None, "{cut}");
+    }
     for goal in [
         "Continue\nUse the staging host only",
         "Continue Kanban task KAN-42\nUse the staging host only",
         "Continue Kanban task KAN-421: Another one",
+        "Continue Kanban task KAN-42: Use the staging host only",
+        "Continue Kanban task KAN-42: Fix login page redirect\nThis is urgent",
     ] {
         let quote = format!("> {}", goal.replace('\n', "\n> "));
         assert_eq!(
@@ -627,6 +669,12 @@ fn the_transcript_is_that_of_the_newest_session_that_had_a_turn() {
     assert!(
         text.ends_with("search the transcript of the last Codex session for it: `/rollouts/worked.jsonl`. Do not read the whole file, because it can be very long."),
         "{text}"
+    );
+    let no_path = event("claude", "fresh", 40, "Stop", json!({}));
+    let text = handoff(&[&worked[..], &[no_path]].concat(), &claims, &NoGit);
+    assert!(
+        text.contains("last Codex session for it: `/rollouts/worked.jsonl`"),
+        "the newest session with a turn has no transcript path: {text}"
     );
     assert!(!handoff(&[fresh], &claims, &NoGit).contains("transcript"));
 
