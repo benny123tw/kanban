@@ -214,7 +214,8 @@ impl Worker<'_> {
                 logs
             }
         };
-        // Refresh explicitly rechecks branch metadata. Ordinary writes reuse the cache within its TTL.
+        // Refresh explicitly rechecks branch metadata. Ordinary writes reuse the cache within its TTL,
+        // except for a folder where the hook has recorded Git info since the lookup.
         if force {
             self.reset_git(Instant::now());
         }

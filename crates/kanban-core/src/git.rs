@@ -1,3 +1,4 @@
+use crate::now_ms;
 use std::cell::RefCell;
 use std::collections::{BTreeMap, HashMap};
 use std::ffi::OsString;
@@ -41,6 +42,11 @@ pub fn is_default_branch(branch: &str) -> bool {
 
 pub trait GitResolver {
     fn resolve(&self, cwd: &str) -> Option<GitInfo>;
+
+    /// Like `resolve`, but an answer cached before `since_ms` does not count.
+    fn resolve_since(&self, cwd: &str, _since_ms: u64) -> Option<GitInfo> {
+        self.resolve(cwd)
+    }
 }
 
 #[derive(Debug, Default, Clone)]
@@ -263,7 +269,8 @@ pub(crate) fn resolve_links(path: &Path) -> PathBuf {
 /// Calls real `git` (`GIT_OPTIONAL_LOCKS=0`, no lock grabbing). Cached by cwd within the same instance.
 #[derive(Default)]
 pub struct CommandGitResolver {
-    cache: RefCell<HashMap<String, Option<GitInfo>>>,
+    /// Each answer with the time its lookup started.
+    cache: RefCell<HashMap<String, (u64, Option<GitInfo>)>>,
 }
 
 impl CommandGitResolver {
@@ -377,14 +384,21 @@ fn lookup(cwd: &str) -> (Option<GitInfo>, Option<AccessFailure>) {
 
 impl GitResolver for CommandGitResolver {
     fn resolve(&self, cwd: &str) -> Option<GitInfo> {
-        if let Some(hit) = self.cache.borrow().get(cwd) {
-            return hit.clone();
+        self.resolve_since(cwd, 0)
+    }
+
+    fn resolve_since(&self, cwd: &str, since_ms: u64) -> Option<GitInfo> {
+        if let Some((at, info)) = self.cache.borrow().get(cwd) {
+            if *at >= since_ms {
+                return info.clone();
+            }
         }
+        let started = now_ms();
         let (info, failure) = lookup(cwd);
         record_access(cwd, failure);
         self.cache
             .borrow_mut()
-            .insert(cwd.to_string(), info.clone());
+            .insert(cwd.to_string(), (started, info.clone()));
         info
     }
 }

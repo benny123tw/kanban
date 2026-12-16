@@ -532,6 +532,63 @@ fn spanning_sessions_keep_runs_with_overlap_turn_ids_or_unsuperseded_metadata() 
 }
 
 #[test]
+fn compaction_keeps_the_recorded_git_info() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let base = NOW - 8 * H;
+    let on = |branch: &str, event: Event| Event {
+        repo_id: Some("/work/app/.git".into()),
+        worktree: Some("/work/app".into()),
+        branch: Some(branch.into()),
+        ..event
+    };
+    let earlier = ["recorded", "older", "tool"]
+        .map(|id| on("feature/a", event(id, "UserPromptSubmit", base)));
+    let mut later = Vec::new();
+    for id in ["recorded", "older", "tool"] {
+        let mut pre = tool(id, "PreToolUse", base + 2, id);
+        let mut stop = event(id, "Stop", base + 4);
+        match id {
+            "recorded" => stop = on("feature/b", stop),
+            // No hook writes this today. Compaction must not lose it, because the Stop has no record.
+            "tool" => pre = on("feature/b", pre),
+            _ => {}
+        }
+        later.extend([
+            event(id, "UserPromptSubmit", base + 1),
+            pre,
+            tool(id, "PostToolUse", base + 3, id),
+            stop,
+        ]);
+    }
+    log(root, EVENTS_ROTATED_FILE, &earlier);
+    log(root, EVENTS_FILE, &later);
+    rotate(root, NOW);
+    log(root, EVENTS_FILE, &[event("latest", "Stop", NOW)]);
+    rotate(root, NOW);
+
+    let segment = archive::list(root).unwrap()[1].read(root).unwrap();
+    assert!(
+        segment.rows.len() < later.len(),
+        "some tool events are gone"
+    );
+    let sessions = reader::read_all_events(root).unwrap().fold_sessions();
+    let branches: Vec<_> = sessions
+        .iter()
+        .filter_map(|s| Some((s.session_id.as_str(), s.recorded_git.as_ref()?)))
+        .map(|(id, git)| (id, git.info.branch.as_deref().unwrap()))
+        .collect();
+    assert_eq!(
+        branches,
+        [
+            ("recorded", "feature/b"),
+            ("older", "feature/a"),
+            ("tool", "feature/b")
+        ]
+    );
+}
+
+#[test]
 fn interruption_before_and_after_each_rename_replays_once_and_can_retry() {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path();

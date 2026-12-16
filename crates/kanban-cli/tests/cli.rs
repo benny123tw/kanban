@@ -1192,6 +1192,37 @@ fn claim_new_and_env_session() {
 }
 
 #[test]
+fn claim_binds_the_branch_of_the_last_turn_or_of_the_open_one() {
+    let env = setup();
+    std::fs::create_dir_all(&env.home).unwrap();
+    let event = |name: &str, ts: u64| {
+        let line = json!({
+            "v": 1, "ts_ms": ts, "agent": "claude", "event": name, "session_id": "s1",
+            "cwd": env.wt, "repo_id": env.repo.join(".git"), "worktree": env.wt,
+            "branch": "feature/login",
+        });
+        let mut log = std::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(env.home.join("events.jsonl"))
+            .unwrap();
+        writeln!(log, "{line}").unwrap();
+    };
+    let claim = |title: &str| {
+        let claim = ["claim", "--new", title, "--session", "claude:s1"];
+        ab_json(&env, &env.wt, &claim)["branch"].clone()
+    };
+    let t = now() - 60_000;
+    event("UserPromptSubmit", t);
+    event("Stop", t + 1);
+    git(&env.wt, &["switch", "-q", "-c", "feature/other"]);
+    assert_eq!(claim("After the turn"), "feature/login");
+
+    event("UserPromptSubmit", t + 2);
+    assert_eq!(claim("During the turn"), "feature/other");
+}
+
+#[test]
 fn version_uses_the_cargo_package_version() {
     let temp = tempfile::tempdir().unwrap();
     let data_dir = temp.path().join("kanhome");

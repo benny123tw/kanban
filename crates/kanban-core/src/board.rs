@@ -50,6 +50,16 @@ pub struct SessionView {
     pub notifiable: bool,
 }
 
+impl SessionView {
+    pub fn git_info(&self) -> Option<GitInfo> {
+        Some(GitInfo {
+            repo_id: self.repo_id.clone()?,
+            worktree: self.worktree.clone()?,
+            branch: self.branch.clone(),
+        })
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum TaskRollup {
@@ -385,8 +395,8 @@ pub fn build_board(
     let mut dismissed = Vec::new();
 
     for s in sessions {
-        let gi = git.resolve(&s.cwd);
         let (state, ended) = effective_state_and_ended(s, now_ms, cfg, interrupt_probe);
+        let gi = s.git_info(ended, |cwd, since_ms| git.resolve_since(cwd, since_ms));
         let (task_idx, assignment) = assignments.resolve(&s.key, gi.as_ref(), &handoffs);
         let task: Option<&Task> = task_idx.map(|i| &ledger.tasks[i]);
         let notifiable = state == SessionState::NeedsInput

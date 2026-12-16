@@ -418,7 +418,9 @@ impl Kanban {
             let parsed = reader::read_all_events(&self.dir)?;
             let sessions = parsed.fold_sessions();
             let session = sessions.iter().find(|session| session.key == session_key);
-            let git = session.and_then(|session| resolve_git(&session.cwd));
+            let git = session.and_then(|session| {
+                session.git_info(self.has_ended(session, now_ms()), |cwd, _| resolve_git(cwd))
+            });
             if fingerprint(&self.dir)? != before {
                 continue;
             }
@@ -552,7 +554,12 @@ impl Kanban {
         let known: Vec<_> = session_keys
             .iter()
             .filter(|key| seen.insert(key.as_str()))
-            .filter_map(|key| Some((key, git.resolve(&by_key.get(key.as_str())?.cwd))))
+            .filter_map(|key| {
+                let session = by_key.get(key.as_str())?;
+                let ended = self.has_ended(session, now_ms);
+                let resolve = |cwd: &str, since_ms| git.resolve_since(cwd, since_ms);
+                Some((key, session.git_info(ended, resolve)))
+            })
             .collect();
         if known.is_empty() {
             return Ok(Vec::new());
@@ -589,16 +596,14 @@ impl Kanban {
     ) -> Result<HashSet<String>, BoardError> {
         let mut sessions = reader::read_all_events(&self.dir)?.fold_sessions();
         sessions.retain(|session| {
-            session_keys.contains(session.key.as_str())
-                && !session::effective_state_and_ended(
-                    session,
-                    now_ms,
-                    &self.cfg,
-                    &session::claude_transcript_shows_interrupt,
-                )
-                .1
+            session_keys.contains(session.key.as_str()) && !self.has_ended(session, now_ms)
         });
         Ok(sessions.into_iter().map(|session| session.key).collect())
+    }
+
+    fn has_ended(&self, session: &Session, now_ms: u64) -> bool {
+        let probe = &session::claude_transcript_shows_interrupt;
+        session::effective_state_and_ended(session, now_ms, &self.cfg, probe).1
     }
 
     /// Return dismissed sessions to the unassigned list. Returns the keys it restored, in the given

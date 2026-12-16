@@ -526,6 +526,37 @@ fn the_record_follows_the_kind_of_checkout() {
     }
 }
 
+#[test]
+fn a_finished_session_keeps_its_task_after_its_worktree_is_deleted() {
+    use kanban_core::{now_ms, CommandGitResolver, GitResolver, Kanban};
+
+    let (_dir, root) = temp_root();
+    let home = root.join("data");
+    let repo = repository(&root, "app");
+    let linked = root.join("app-fix");
+    let linked_path = linked.to_str().unwrap();
+    let add = ["worktree", "add", "-q", "-b", "fix/crash", linked_path];
+    git(&repo, &add);
+    let kanban = Kanban::open(&home);
+    let info = CommandGitResolver::new().resolve(linked_path);
+    let task = kanban
+        .create_task("Fix crash", "user", info.as_ref(), 1)
+        .unwrap();
+    for event in ["UserPromptSubmit", "Stop"] {
+        record(&home, &linked, event, serde_json::json!({}), &[]);
+    }
+
+    git(&repo, &["worktree", "remove", linked_path]);
+    git(&repo, &["branch", "-q", "-D", "fix/crash"]);
+
+    let snapshot = kanban.snapshot(now_ms()).unwrap();
+    let session = snapshot.session("claude:s").unwrap();
+    assert_eq!(session.task_id, Some(task));
+    assert_eq!(session.repo.as_deref(), Some("app"));
+    assert_eq!(session.worktree.as_deref(), Some(linked_path));
+    assert_eq!(session.branch.as_deref(), Some("fix/crash"));
+}
+
 #[cfg(unix)]
 #[test]
 fn a_branch_that_cannot_be_read_is_not_recorded_as_a_detached_head() {

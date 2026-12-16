@@ -1,3 +1,4 @@
+use crate::git::GitInfo;
 use crate::schema::{Agent, Event, Kind};
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
@@ -38,6 +39,7 @@ pub struct Session {
     pub agent: Agent,
     pub session_id: String,
     pub cwd: String,
+    pub recorded_git: Option<RecordedGit>,
     pub transcript_path: Option<String>,
     pub started_ms: u64,
     pub last_event_ms: u64,
@@ -87,6 +89,12 @@ pub struct Session {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RecordedGit {
+    pub ts_ms: u64,
+    pub info: GitInfo,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct StateTransition {
     pub ts_ms: u64,
     /// Position in the log when folded together with the other sessions.
@@ -128,6 +136,7 @@ impl Session {
             agent: ev.agent(),
             session_id: ev.session_id.clone(),
             cwd: ev.cwd.clone(),
+            recorded_git: None,
             transcript_path: None,
             started_ms: ev.ts_ms,
             last_event_ms: ev.ts_ms,
@@ -158,6 +167,27 @@ impl Session {
         }
     }
 
+    /// The repository, worktree, and branch the session belongs to, by the rule in docs/DESIGN.md §5.5.
+    /// `resolve` gets the folder and the time of the record, because an answer cached before that time
+    /// is older than the record.
+    pub(crate) fn git_info(
+        &self,
+        ended: bool,
+        resolve: impl FnOnce(&str, u64) -> Option<GitInfo>,
+    ) -> Option<GitInfo> {
+        let recorded = self.recorded_git.as_ref();
+        let turn_open = !ended
+            && matches!(
+                self.raw_state,
+                SessionState::Working | SessionState::NeedsInput
+            );
+        match recorded {
+            Some(recorded) if !turn_open => Some(recorded.info.clone()),
+            _ => resolve(&self.cwd, recorded.map_or(0, |recorded| recorded.ts_ms))
+                .or_else(|| recorded.map(|recorded| recorded.info.clone())),
+        }
+    }
+
     pub fn resume_command(&self) -> Option<String> {
         match self.agent {
             Agent::Claude => Some(format!("claude --resume {}", self.session_id)),
@@ -185,6 +215,12 @@ fn apply_event(s: &mut Session, ev: &Event, event_order: Option<usize>) {
     }
     if !ev.cwd.is_empty() {
         s.cwd = ev.cwd.clone();
+    }
+    if let Some(info) = ev.git_info() {
+        s.recorded_git = Some(RecordedGit {
+            ts_ms: ev.ts_ms,
+            info,
+        });
     }
     if ev.transcript_path.is_some() {
         s.transcript_path = ev.transcript_path.clone();
@@ -551,6 +587,7 @@ pub(crate) fn compact_after_prompt(
             && candidates.iter().all(|(_, event)| {
                 turn_id(event).is_none()
                     && (event.cwd.is_empty() || !end.cwd.is_empty() || event.cwd == previous.cwd)
+                    && (event.git_info().is_none() || end.git_info().is_some())
                     && (event.transcript_path.is_none()
                         || end.transcript_path.is_some()
                         || event.transcript_path == previous.transcript_path)

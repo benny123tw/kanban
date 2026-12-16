@@ -219,6 +219,47 @@ fn a_session_a_task_owns_cannot_be_dismissed() {
 }
 
 #[test]
+fn a_finished_turn_is_dismissed_by_its_recorded_branch() {
+    for (folder_branch, expected) in [
+        ("feature/login", &["codex:free"][..]),
+        ("main", &["codex:free", "codex:working"]),
+    ] {
+        let recorded = |id: &str, name: &str, branch: &str| {
+            let mut event = event(id, name, "/work/app", 10);
+            event["repo_id"] = json!("/work/app/.git");
+            event["worktree"] = json!("/work/app");
+            event["branch"] = json!(branch);
+            event
+        };
+        let (_dir, board) = board(&[
+            recorded("owned", "Stop", "feature/login"),
+            recorded("free", "Stop", "main"),
+            recorded("working", "UserPromptSubmit", "main"),
+        ]);
+        let login = GitInfo {
+            repo_id: "/work/app/.git".into(),
+            worktree: "/work/app".into(),
+            branch: Some("feature/login".into()),
+        };
+        board
+            .create_task("Login", "user", Some(&login), 20)
+            .unwrap();
+
+        let folder = StaticGitResolver::default().with(
+            "/work/app",
+            "/work/app/.git",
+            "/work/app",
+            Some(folder_branch),
+        );
+        let sessions = keys(&["codex:owned", "codex:free", "codex:working"]);
+        let hidden = board
+            .dismiss_sessions_with(&sessions, "user", 100, &folder)
+            .unwrap();
+        assert_eq!(hidden, expected, "the folder is on {folder_branch}");
+    }
+}
+
+#[test]
 fn a_task_shows_a_dismissed_session_once_it_owns_its_branch_and_adds_no_activity() {
     let (_dir, board) = board(&[event("branch", "SessionStart", "/work/login", 10)]);
     let git = StaticGitResolver::default().with(

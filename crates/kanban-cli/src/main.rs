@@ -874,8 +874,7 @@ fn cmd_claim(ctx: &Ctx, target: ClaimTarget) -> Result<(), BoardError> {
     let git = who
         .view
         .as_ref()
-        .and_then(|v| v.worktree.as_deref())
-        .and_then(|w| ctx.git.resolve(w))
+        .and_then(|view| view.git_info())
         .or_else(|| ctx.git.resolve(&ctx.cwd));
     let id = ctx.board.claim(&who.key, target, git.as_ref(), ctx.now)?;
     let branch = git.as_ref().and_then(|g| g.branch.as_deref());

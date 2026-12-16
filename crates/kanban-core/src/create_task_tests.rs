@@ -562,3 +562,38 @@ fn assigning_while_the_event_log_keeps_moving_is_unavailable_and_writes_nothing(
     assert!(matches!(result, Err(BoardError::Unavailable(_))));
     assert_eq!(ledger_bytes(&board), before);
 }
+
+#[test]
+fn creating_and_assigning_bind_the_recorded_branch_once_the_turn_is_over() {
+    let recorded = git(Some("feature/login"));
+    let folder_now = git(Some("feature/other"));
+    for (last_event, expected) in [
+        ("UserPromptSubmit", "feature/other"),
+        ("Stop", "feature/login"),
+    ] {
+        for existing in [false, true] {
+            let dir = tempfile::tempdir().unwrap();
+            let board = Kanban::open(dir.path());
+            append_event(
+                &board,
+                json!({
+                    "agent": "claude", "session_id": "work", "event": last_event, "cwd": CWD,
+                    "ts_ms": 10, "repo_id": recorded.repo_id, "worktree": recorded.worktree,
+                    "branch": recorded.branch,
+                }),
+            );
+            let id = if existing {
+                let id = board.create_task("Fix login", "user", None, 20).unwrap();
+                assign(&board, SESSION, &id, Some(&folder_now)).unwrap()
+            } else {
+                create(&board, SESSION, Some(&folder_now)).unwrap()
+            };
+            let ledger = board.store().load().unwrap();
+            let [binding] = ledger.get(&id).unwrap().bindings.as_slice() else {
+                panic!("expected one binding in {ledger:?}");
+            };
+            assert_eq!(binding.repo_id, recorded.repo_id);
+            assert_eq!(binding.branch, expected, "{last_event}, {existing}");
+        }
+    }
+}
