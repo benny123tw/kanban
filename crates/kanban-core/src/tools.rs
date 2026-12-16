@@ -20,15 +20,15 @@ use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
+use crate::config_file::{sidecar, STAGED_SUFFIX};
 use crate::error::BoardError;
-use crate::hooks::sidecar;
+use crate::lock::lock_exclusive;
 
 pub const TOOL_NAMES: [&str; 2] = ["kan", "kanban-hook"];
 pub const BIN_DIR: &str = ".kanban/bin";
 pub const RECORD_FILE: &str = ".kanban-tools.json";
 pub const RECOVERY_FILE: &str = ".kanban-tools.recovery.json";
 const LOCK_FILE: &str = ".kanban-tools.lock";
-const STAGED_SUFFIX: &str = ".kanban-tmp";
 const PREVIOUS_SUFFIX: &str = ".kanban-previous";
 #[cfg(unix)]
 const TOOL_MODE: u32 = 0o755;
@@ -684,8 +684,7 @@ fn abandon(bin: &Path) -> Result<Option<Recovered>, BoardError> {
     Ok(Some(Recovered::Abandoned))
 }
 
-/// Holds an advisory lock on `.kanban-tools.lock`. The system releases it when the process exits, so a crash
-/// never leaves it behind, and it is never taken from a live holder.
+/// Holds an advisory lock on `.kanban-tools.lock`.
 struct ToolsLock {
     _file: File,
 }
@@ -712,20 +711,7 @@ impl ToolsLock {
                 path.display()
             )));
         }
-        #[cfg(unix)]
-        {
-            use std::os::unix::io::AsRawFd;
-            loop {
-                // SAFETY: the descriptor stays open for the lifetime of `file`.
-                if unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_EX) } == 0 {
-                    break;
-                }
-                let error = io::Error::last_os_error();
-                if error.kind() != io::ErrorKind::Interrupted {
-                    return Err(BoardError::io(&path, error));
-                }
-            }
-        }
+        lock_exclusive(&file, &path)?;
         Ok(Self { _file: file })
     }
 }

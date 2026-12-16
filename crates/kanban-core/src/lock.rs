@@ -114,6 +114,25 @@ fn try_guard(_file: &File, _path: &Path) -> Result<bool, BoardError> {
     Ok(true)
 }
 
+/// Waits for an advisory lock on an open file or directory. The system releases it when the process exits, so a
+/// crash never leaves it behind, and it is never taken from a live holder.
+pub(crate) fn lock_exclusive(file: &File, path: &Path) -> Result<(), BoardError> {
+    #[cfg(unix)]
+    {
+        use std::os::fd::AsRawFd;
+        // SAFETY: the descriptor stays open for as long as `file` is borrowed.
+        while unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_EX) } != 0 {
+            let error = io::Error::last_os_error();
+            if error.kind() != io::ErrorKind::Interrupted {
+                return Err(BoardError::io(path, error));
+            }
+        }
+    }
+    #[cfg(not(unix))]
+    let _ = (file, path);
+    Ok(())
+}
+
 /// Age is the only signal that a crashed holder may have left the lock behind.
 fn is_stale(path: &Path) -> bool {
     std::fs::metadata(path)

@@ -1,5 +1,6 @@
 mod archive;
 pub mod board;
+mod config_file;
 pub mod detail;
 pub mod error;
 pub mod git;
