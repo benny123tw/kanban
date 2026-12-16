@@ -1,3 +1,4 @@
+use crate::git::GitInfo;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
@@ -87,9 +88,15 @@ pub struct Event {
     pub event: String,
     pub session_id: String,
     pub cwd: String,
-    /// Worktree root resolved by the hook for a `/clear` boundary.
+    /// `GitInfo::repo_id` at the time of the event. With it, an absent `branch` means a detached HEAD.
+    /// Without it, the hook recorded no Git info.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub repo_id: Option<String>,
+    /// `GitInfo::worktree`. A `/clear` end has it without `repo_id`.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub worktree: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub branch: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub transcript_path: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -148,6 +155,14 @@ impl Event {
             "SessionEnd" => Kind::SessionEnd,
             _ => Kind::Ignored,
         }
+    }
+
+    pub fn git_info(&self) -> Option<GitInfo> {
+        Some(GitInfo {
+            repo_id: self.repo_id.clone()?,
+            worktree: self.worktree.clone()?,
+            branch: self.branch.clone(),
+        })
     }
 
     pub fn is_usable(&self) -> bool {
@@ -213,7 +228,9 @@ pub fn normalize(
         event: s(p, "hook_event_name").unwrap_or("unknown").to_string(),
         session_id: s(p, "session_id").unwrap_or("").to_string(),
         cwd: s(p, "cwd").unwrap_or("").to_string(),
+        repo_id: None,
         worktree: None,
+        branch: None,
         transcript_path: s(p, "transcript_path").map(str::to_string),
         turn_id: s(p, "turn_id").map(str::to_string),
         detail: Detail {
@@ -254,7 +271,8 @@ pub fn to_line(ev: &Event) -> String {
     line
 }
 
-/// Target `cap` bytes while preserving hook fields such as `turn_id` verbatim.
+/// Target `cap` bytes while preserving hook fields such as `turn_id` verbatim. The Git fields go
+/// together, because `repo_id` without `branch` means a detached HEAD.
 pub fn enforce_line_cap(ev: &mut Event, cap: usize) {
     let fits = |e: &Event| to_line(e).len() <= cap;
     if fits(ev) {
@@ -279,7 +297,9 @@ pub fn enforce_line_cap(ev: &mut Event, cap: usize) {
         return;
     }
     ev.transcript_path = None;
+    ev.repo_id = None;
     ev.worktree = None;
+    ev.branch = None;
     ev.cwd = trunc_chars(&ev.cwd, 1024);
     ev.session_id = trunc_chars(&ev.session_id, 256);
 }
@@ -327,6 +347,32 @@ mod tests {
                 .count()
                 <= LAST_MESSAGE_CHARS
         );
+    }
+
+    #[test]
+    fn the_line_cap_keeps_the_git_fields_or_drops_them_together() {
+        let full = Event {
+            event: "Stop".into(),
+            session_id: "s".into(),
+            cwd: "/work/app".into(),
+            repo_id: Some("/work/app/.git".into()),
+            worktree: Some("/work/app".into()),
+            branch: Some("feature/login".into()),
+            transcript_path: Some("/t".repeat(200)),
+            detail: Detail {
+                last_message: Some("x".repeat(600)),
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        let mut outcomes = Vec::new();
+        for cap in 0..to_line(&full).len() {
+            let mut event = full.clone();
+            enforce_line_cap(&mut event, cap);
+            outcomes.push([event.repo_id, event.worktree, event.branch].map(|f| f.is_some()));
+        }
+        outcomes.dedup();
+        assert_eq!(outcomes, [[false; 3], [true; 3]]);
     }
 
     #[test]

@@ -5,7 +5,9 @@ use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
-use std::sync::Mutex;
+use std::sync::{mpsc, Mutex};
+use std::thread;
+use std::time::Duration;
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct GitInfo {
@@ -270,13 +272,22 @@ impl CommandGitResolver {
     }
 }
 
-fn git(cwd: &str, args: &[&str]) -> Option<String> {
-    run_git(cwd, args).ok()
-}
+/// Variables that make git use another repository than the one `-C` names. Git sets them for its own
+/// hooks, and an agent that such a hook starts passes them on.
+const REPOSITORY_ENV: [&str; 4] = [
+    "GIT_DIR",
+    "GIT_WORK_TREE",
+    "GIT_COMMON_DIR",
+    "GIT_OBJECT_DIRECTORY",
+];
 
 /// Ok with stdout, or Err with stderr when git ran and failed.
 fn run_git(cwd: &str, args: &[&str]) -> Result<String, String> {
-    let out = Command::new("git")
+    let mut command = Command::new("git");
+    for name in REPOSITORY_ENV {
+        command.env_remove(name);
+    }
+    let out = command
         .arg("-C")
         .arg(cwd)
         .args(args)
@@ -291,12 +302,18 @@ fn run_git(cwd: &str, args: &[&str]) -> Result<String, String> {
     Ok(String::from_utf8_lossy(&out.stdout).to_string())
 }
 
-pub fn worktree_root(cwd: &str) -> Option<String> {
-    if cwd.is_empty() {
-        return None;
-    }
-    git(cwd, &["rev-parse", "--show-toplevel"])
-        .map(|out| out.strip_suffix('\n').unwrap_or(&out).to_owned())
+/// The lookup of [`CommandGitResolver`], abandoned after `timeout`. None also for a lookup that hit a
+/// permission error, because a branch it could not read would look like a detached HEAD.
+pub fn resolve_within(cwd: &str, timeout: Duration) -> Option<GitInfo> {
+    let (send, receive) = mpsc::sync_channel(1);
+    let cwd = cwd.to_owned();
+    thread::Builder::new()
+        .spawn(move || {
+            let (info, failure) = lookup(&cwd);
+            let _ = send.send(info.filter(|_| failure.is_none()));
+        })
+        .ok()?;
+    receive.recv_timeout(timeout).ok()?
 }
 
 /// One lookup: the repository, worktree, and branch, and the permission failure that cost any of them.

@@ -1,6 +1,6 @@
 use serde_json::Value;
 use std::io::Write;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
@@ -18,6 +18,8 @@ fn run(home: &Path, args: &[&str], stdin: &[u8], extra_env: &[(&str, &str)]) -> 
         .env_clear()
         .env("KANBAN_HOME", home)
         .env("PATH", std::env::var("PATH").unwrap_or_default())
+        // The time for git follows the watchdog, and a busy machine can need more than the default.
+        .env("KANBAN_HOOK_WATCHDOG_MS", "20000")
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::null());
@@ -344,4 +346,279 @@ fn concurrent_appends_do_not_interleave() {
         16,
         "every line parses = no interleaving"
     );
+}
+
+fn git(dir: &Path, args: &[&str]) {
+    let out = Command::new("git")
+        .args(["-c", "user.name=t", "-c", "user.email=t@example.invalid"])
+        .args(["-c", "commit.gpgsign=false"])
+        .args(args)
+        .current_dir(dir)
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "git {args:?}: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+}
+
+/// `root/name` with one commit on `feature/login`.
+fn repository(root: &Path, name: &str) -> PathBuf {
+    let dir = root.join(name);
+    std::fs::create_dir_all(&dir).unwrap();
+    git(&dir, &["init", "-q", "-b", "feature/login"]);
+    git(&dir, &["commit", "-q", "--allow-empty", "-m", "x"]);
+    dir
+}
+
+/// Runs the hook for one event in `cwd` and returns the line it wrote.
+fn record(home: &Path, cwd: &Path, event: &str, detail: Value, env: &[(&str, &str)]) -> Value {
+    let mut payload = serde_json::json!({
+        "session_id": "s", "cwd": cwd, "hook_event_name": event,
+    });
+    payload
+        .as_object_mut()
+        .unwrap()
+        .extend(detail.as_object().unwrap().clone());
+    let before = lines(home).len();
+    let out = run(
+        home,
+        &["--agent", "claude"],
+        payload.to_string().as_bytes(),
+        env,
+    );
+    assert_valid_json_stdout(&out);
+    let mut lines = lines(home);
+    assert_eq!(lines.len(), before + 1, "{event} is recorded");
+    let line = lines.pop().unwrap();
+    assert_eq!(line["event"], event);
+    line
+}
+
+/// `(repo_id, worktree, branch)` of a line, each None when the line has no such field.
+fn git_fields(line: &Value) -> [Option<&str>; 3] {
+    ["repo_id", "worktree", "branch"].map(|name| line.get(name).map(|v| v.as_str().unwrap()))
+}
+
+fn temp_root() -> (tempfile::TempDir, PathBuf) {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().canonicalize().unwrap();
+    (dir, root)
+}
+
+#[test]
+fn session_starts_prompts_and_turn_ends_record_the_branch() {
+    use kanban_core::{CommandGitResolver, GitInfo, GitResolver};
+
+    let (_dir, root) = temp_root();
+    let repo = repository(&root, "app");
+    let subdir = repo.join("src");
+    std::fs::create_dir(&subdir).unwrap();
+    for (event, detail) in [
+        ("SessionStart", serde_json::json!({"source": "startup"})),
+        ("SessionStart", serde_json::json!({"source": "clear"})),
+        ("UserPromptSubmit", serde_json::json!({"prompt": "go"})),
+        ("Stop", serde_json::json!({})),
+        ("StopFailure", serde_json::json!({"error": "overloaded"})),
+        ("Interrupt", serde_json::json!({})),
+    ] {
+        let line = record(&root.join("data"), &subdir, event, detail, &[]);
+        assert_eq!(
+            git_fields(&line),
+            [
+                repo.join(".git").to_str(),
+                repo.to_str(),
+                Some("feature/login")
+            ],
+            "{event}"
+        );
+        // A task binding holds the resolver's values, so a record must repeat them exactly.
+        let [repo_id, worktree, branch] = git_fields(&line).map(|v| v.map(str::to_owned));
+        assert_eq!(
+            CommandGitResolver::new().resolve(subdir.to_str().unwrap()),
+            Some(GitInfo {
+                repo_id: repo_id.unwrap(),
+                worktree: worktree.unwrap(),
+                branch,
+            })
+        );
+    }
+}
+
+#[test]
+fn other_events_record_no_git_info() {
+    let (_dir, root) = temp_root();
+    let repo = repository(&root, "app");
+    for (event, detail) in [
+        ("PreToolUse", serde_json::json!({"tool_name": "Bash"})),
+        ("PostToolUse", serde_json::json!({"tool_name": "Bash"})),
+        (
+            "PostToolUseFailure",
+            serde_json::json!({"tool_name": "Bash"}),
+        ),
+        (
+            "PermissionRequest",
+            serde_json::json!({"tool_name": "Bash"}),
+        ),
+        (
+            "Notification",
+            serde_json::json!({"notification_type": "permission_prompt"}),
+        ),
+        ("SubagentStop", serde_json::json!({"agent_id": "a"})),
+        ("SessionEnd", serde_json::json!({"reason": "logout"})),
+    ] {
+        let line = record(&root.join("data"), &repo, event, detail, &[]);
+        assert_eq!(git_fields(&line), [None; 3], "{event}");
+    }
+}
+
+#[test]
+fn a_clear_end_records_only_the_worktree() {
+    let (_dir, root) = temp_root();
+    let repo = repository(&root, "app");
+    let clear = serde_json::json!({"reason": "clear"});
+    let line = record(&root.join("data"), &repo, "SessionEnd", clear, &[]);
+    assert_eq!(git_fields(&line), [None, repo.to_str(), None]);
+}
+
+#[test]
+fn the_record_follows_the_kind_of_checkout() {
+    let (_dir, root) = temp_root();
+    let home = root.join("data");
+    let repo = repository(&root, "app");
+    let stop = |cwd: &Path| record(&home, cwd, "Stop", serde_json::json!({}), &[]);
+
+    let linked = root.join("app-fix");
+    let add = ["worktree", "add", "-q", "-b", "fix/crash"];
+    git(&repo, &[&add[..], &[linked.to_str().unwrap()]].concat());
+    let common = repo.join(".git");
+    assert_eq!(
+        git_fields(&stop(&linked)),
+        [common.to_str(), linked.to_str(), Some("fix/crash")],
+        "a linked worktree"
+    );
+
+    git(&repo, &["checkout", "-q", "--detach"]);
+    assert_eq!(
+        git_fields(&stop(&repo)),
+        [common.to_str(), repo.to_str(), None],
+        "a detached HEAD"
+    );
+
+    let unborn = root.join("new");
+    std::fs::create_dir(&unborn).unwrap();
+    git(&unborn, &["init", "-q", "-b", "feature/first"]);
+    assert_eq!(
+        git_fields(&stop(&unborn)),
+        [
+            unborn.join(".git").to_str(),
+            unborn.to_str(),
+            Some("feature/first")
+        ],
+        "a branch without commits"
+    );
+
+    let plain = root.join("plain");
+    std::fs::create_dir(&plain).unwrap();
+    for cwd in [&plain, &root.join("deleted")] {
+        assert_eq!(git_fields(&stop(cwd)), [None; 3], "{}", cwd.display());
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn a_branch_that_cannot_be_read_is_not_recorded_as_a_detached_head() {
+    use std::os::unix::fs::PermissionsExt;
+    let (_dir, root) = temp_root();
+    let repo = repository(&root, "app");
+    let refs = repo.join(".git/refs/heads/feature");
+    std::fs::set_permissions(&refs, std::fs::Permissions::from_mode(0o000)).unwrap();
+    let line = record(
+        &root.join("data"),
+        &repo,
+        "Stop",
+        serde_json::json!({}),
+        &[],
+    );
+    std::fs::set_permissions(&refs, std::fs::Permissions::from_mode(0o755)).unwrap();
+    assert_eq!(git_fields(&line), [None; 3]);
+}
+
+#[test]
+fn an_agent_started_from_a_git_hook_records_its_own_repository() {
+    let (_dir, root) = temp_root();
+    let repo = repository(&root, "app");
+    let other = repository(&root, "other");
+    git(&other, &["switch", "-q", "-c", "other/branch"]);
+    let other_git = other.join(".git");
+    for (name, value) in [
+        ("GIT_DIR", &other_git),
+        ("GIT_WORK_TREE", &other),
+        ("GIT_COMMON_DIR", &other_git),
+        ("GIT_OBJECT_DIRECTORY", &root.join("gone")),
+    ] {
+        let line = record(
+            &root.join("data"),
+            &repo,
+            "Stop",
+            serde_json::json!({}),
+            &[(name, value.to_str().unwrap())],
+        );
+        assert_eq!(
+            git_fields(&line),
+            [
+                repo.join(".git").to_str(),
+                repo.to_str(),
+                Some("feature/login")
+            ],
+            "{name}"
+        );
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn a_git_that_hangs_costs_the_git_info_but_not_the_event() {
+    use std::os::unix::fs::PermissionsExt;
+    let (_dir, root) = temp_root();
+    let repo = repository(&root, "app");
+    let path = std::env::var("PATH").unwrap();
+    let hang = "exec sleep 3";
+    let real = format!("PATH='{path}' exec git \"$@\"");
+    for (name, script) in [
+        ("hangs", hang.to_owned()),
+        (
+            "hangs-on-the-branch",
+            format!("case \"$*\" in *symbolic-ref*) {hang} ;; *) {real} ;; esac"),
+        ),
+    ] {
+        let git = root.join(name).join("git");
+        std::fs::create_dir(git.parent().unwrap()).unwrap();
+        std::fs::write(&git, format!("#!/bin/sh\n{script}\n")).unwrap();
+        std::fs::set_permissions(&git, std::fs::Permissions::from_mode(0o755)).unwrap();
+    }
+    for (git, event, detail, watchdog) in [
+        ("hangs", "Stop", serde_json::json!({}), "800"),
+        ("hangs", "Stop", serde_json::json!({}), "300"),
+        (
+            "hangs",
+            "SessionEnd",
+            serde_json::json!({"reason": "clear"}),
+            "800",
+        ),
+        ("hangs-on-the-branch", "Stop", serde_json::json!({}), "800"),
+    ] {
+        let path = format!("{}:{path}", root.join(git).display());
+        let env = [
+            ("PATH", path.as_str()),
+            ("KANBAN_HOOK_WATCHDOG_MS", watchdog),
+        ];
+        let line = record(&root.join("data"), &repo, event, detail, &env);
+        assert_eq!(
+            git_fields(&line),
+            [None; 3],
+            "{event} with a git that {git} and a watchdog of {watchdog} ms"
+        );
+    }
 }
