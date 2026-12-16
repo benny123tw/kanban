@@ -153,6 +153,11 @@ fn snapshot_preserves_the_core_board_projection() {
     assert!(board.snapshot().unwrap().tasks.is_empty());
 
     mixed_board::write(tmp.path());
+    fs::write(
+        tmp.path().join(paths::SEEN_FILE),
+        r#"{"version":1,"baseline_ms":0,"tasks":{},"sessions":{}}"#,
+    )
+    .unwrap();
 
     let snapshot = board.snapshot().unwrap();
     let core = Kanban::open(dir).snapshot(snapshot.now_ms).unwrap();
