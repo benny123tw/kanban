@@ -32,30 +32,47 @@ import Testing
       try await count { red, green, blue in red > green + 90 && red > blue + 90 && green < blue + 40 }.checks
     }
 
-    private func count(_ matches: (Int, Int, Int) -> Bool) async throws -> (checks: Double, area: CGRect) {
+    private func count(_ matches: @escaping @Sendable (Int, Int, Int) -> Bool) async throws -> (
+      checks: Double, area: CGRect
+    ) {
       await window.settle()
       let host = try #require(window.contentView)
-      let picture = try #require(host.bitmapImageRepForCachingDisplay(in: host.bounds))
+      // Twice the size on every display: a check that has only started is a dot too faint to count at 1x.
+      let scale = 2
+      let picture = try #require(
+        NSBitmapImageRep(
+          bitmapDataPlanes: nil, pixelsWide: Int(host.bounds.width) * scale,
+          pixelsHigh: Int(host.bounds.height) * scale, bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true,
+          isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0))
+      picture.size = host.bounds.size
       host.cacheDisplay(in: host.bounds, to: picture)
-      try #require(picture.bitsPerSample == 8 && picture.samplesPerPixel == 4 && !picture.isPlanar)
-      let bytes = try #require(picture.bitmapData)
-      let first = picture.bitmapFormat.contains(.alphaFirst) ? 1 : 0
+      let rowBytes = picture.bytesPerRow
+      let pixels = Data(bytes: try #require(picture.bitmapData), count: rowBytes * picture.pixelsHigh)
+      let (count, area) = await Self.count(matches, in: pixels, rowBytes: rowBytes, width: picture.pixelsWide)
+      let point = 1 / CGFloat(scale)
+      return (
+        Double(count) / Double(scale * scale * 180), area.applying(CGAffineTransform(scaleX: point, y: point))
+      )
+    }
+
+    /// Off the main actor, which every suite's tests share.
+    @concurrent nonisolated private static func count(
+      _ matches: @Sendable (Int, Int, Int) -> Bool, in pixels: Data, rowBytes: Int, width: Int
+    ) async -> (Int, CGRect) {
       var count = 0
       var area = CGRect.null
-      for row in 0..<picture.pixelsHigh {
-        for column in 0..<picture.pixelsWide {
-          let pixel = bytes + row * picture.bytesPerRow + column * 4 + first
-          if matches(Int(pixel[0]), Int(pixel[1]), Int(pixel[2])) {
-            count += 1
-            area = area.union(CGRect(x: column, y: row, width: 1, height: 1))
+      pixels.withUnsafeBytes { bytes in
+        for row in 0..<bytes.count / rowBytes {
+          for column in 0..<width {
+            let pixel = row * rowBytes + column * 4
+            if matches(Int(bytes[pixel]), Int(bytes[pixel + 1]), Int(bytes[pixel + 2])) {
+              count += 1
+              area = area.union(CGRect(x: column, y: row, width: 1, height: 1))
+            }
           }
         }
       }
-      let scale = Double(picture.pixelsWide) / host.bounds.width
-      return (
-        Double(count) / (scale * scale * 180),
-        area.applying(CGAffineTransform(scaleX: 1 / scale, y: 1 / scale))
-      )
+      return (count, area)
     }
   }
 
