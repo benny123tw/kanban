@@ -133,17 +133,16 @@ import Testing
   #expect(projection.halfDone.map(\.label) == ["idle", "stale", "open"])
 }
 
-@Test func unassignedRowsShowFolderAndStateNewestFirst() {
+@Test func unassignedRowsShowStateNewestFirst() {
   let projection = BoardProjection(
     snapshot: snapshot(
       tasks: [],
       unassigned: [
-        session("a", agent: "claude", state: .working, last: 1, cwd: "/Users/me/src/kanban"),
-        session("b", state: .needsInput, last: 2, cwd: "/tmp/scratch"),
+        session("a", agent: "claude", state: .working, last: 1),
+        session("b", state: .needsInput, last: 2),
       ], bad: 2))
 
   #expect(projection.unassigned.map(\.id) == ["codex:b", "claude:a"])
-  #expect(projection.unassigned.map(\.folder) == ["scratch", "kanban"])
   #expect(projection.unassigned.map(\.state) == ["needs input", "working"])
   #expect(projection.skippedLines == 2)
   #expect(projection.counts.attention == 0)
