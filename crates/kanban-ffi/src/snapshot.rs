@@ -208,6 +208,7 @@ impl From<task::TaskNote> for TaskNote {
             op,
             text,
             session,
+            by: _,
         } = note;
         Self {
             ts_ms,

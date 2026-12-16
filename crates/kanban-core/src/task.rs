@@ -10,6 +10,8 @@ use crate::paths::{TASKS_FILE, TASKS_LOCK_FILE};
 
 pub const TASK_SCHEMA_VERSION: u32 = 1;
 pub const TASK_ID_PREFIX: &str = "KAN-";
+/// `TaskOp::by` for the app's automatic archive
+pub const BY_AUTO: &str = "auto";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -50,7 +52,7 @@ pub struct TaskOp {
     /// create title, note body, block reason, or edited intent or next step
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub text: Option<String>,
-    /// "agent" | "user"
+    /// "agent" | "user" | [`BY_AUTO`]
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub by: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -100,6 +102,21 @@ pub struct TaskNote {
     pub op: TaskOpKind,
     pub text: Option<String>,
     pub session: Option<String>,
+    /// The op's `by`. Not part of the JSON that `kan` prints.
+    #[serde(skip)]
+    pub by: Option<String>,
+}
+
+impl TaskNote {
+    fn of(op: &TaskOp) -> Self {
+        Self {
+            ts_ms: op.ts_ms,
+            op: op.op,
+            text: op.text.clone(),
+            session: op.session.clone(),
+            by: op.by.clone(),
+        }
+    }
 }
 
 /// A hand edit of a task's intent or next step.
@@ -120,7 +137,11 @@ pub struct Task {
     pub blocked_reason: Option<String>,
     pub done_ms: Option<u64>,
     pub archived_ms: Option<u64>,
+    /// `by` of the `archive` op, while the task is archived
+    pub archived_by: Option<String>,
     pub bindings: Vec<Binding>,
+    /// The `create` op, which `activity` leaves out
+    pub creation: TaskNote,
     pub activity: Vec<TaskNote>,
     pub intent_edit: Option<TaskEdit>,
     pub next_step_edit: Option<TaskEdit>,
@@ -218,7 +239,9 @@ pub fn fold_tasks(ops: &[TaskOp]) -> TaskLedger {
                 blocked_reason: None,
                 done_ms: None,
                 archived_ms: None,
+                archived_by: None,
                 bindings: Vec::new(),
+                creation: TaskNote::of(op),
                 activity: Vec::new(),
                 intent_edit: None,
                 next_step_edit: None,
@@ -294,9 +317,16 @@ pub fn fold_tasks(ops: &[TaskOp]) -> TaskLedger {
                 task.status = TaskStatus::Open;
                 task.done_ms = None;
                 task.archived_ms = None;
+                task.archived_by = None;
             }
-            TaskOpKind::Archive => task.archived_ms = Some(op.ts_ms),
-            TaskOpKind::Unarchive => task.archived_ms = None,
+            TaskOpKind::Archive => {
+                task.archived_ms = Some(op.ts_ms);
+                task.archived_by = op.by.clone();
+            }
+            TaskOpKind::Unarchive => {
+                task.archived_ms = None;
+                task.archived_by = None;
+            }
             TaskOpKind::Intent => task.intent_edit = task_edit(op),
             TaskOpKind::NextStep => task.next_step_edit = task_edit(op),
             TaskOpKind::Create
@@ -304,12 +334,7 @@ pub fn fold_tasks(ops: &[TaskOp]) -> TaskLedger {
             | TaskOpKind::Dismiss
             | TaskOpKind::Undismiss => unreachable!(),
         }
-        task.activity.push(TaskNote {
-            ts_ms: op.ts_ms,
-            op: op.op,
-            text: op.text.clone(),
-            session: op.session.clone(),
-        });
+        task.activity.push(TaskNote::of(op));
     }
     ledger
 }

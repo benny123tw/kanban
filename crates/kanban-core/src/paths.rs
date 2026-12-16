@@ -11,6 +11,7 @@ pub const EVENTS_ARCHIVE_PREFIX: &str = crate::archive::PREFIX;
 pub const TASKS_FILE: &str = "tasks.jsonl";
 pub const TASKS_LOCK_FILE: &str = "tasks.lock";
 pub const EVENTS_LOCK_FILE: &str = "events.lock";
+pub const SEEN_FILE: &str = "seen.json";
 
 pub use crate::archive::is_archive_name;
 

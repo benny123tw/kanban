@@ -17,7 +17,7 @@ use std::{
     },
 };
 
-use kanban_core::{now_ms, Kanban, RecapPolicy, TaskCommand, DAY_MS};
+use kanban_core::{now_ms, task::BY_AUTO, Kanban, RecapPolicy, TaskCommand, DAY_MS};
 
 pub use detail::{
     Intent, IntentSource, LatestNote, NextStep, NextStepSource, Recap, RecapSource, ResumeContext,
@@ -205,7 +205,7 @@ impl Board {
             let days = self.auto_archive_days.load(Ordering::SeqCst);
             (days > 0).then(|| now.saturating_sub(u64::from(days) * DAY_MS))
         };
-        Ok(self.kanban.archive_done_before(cutoff, "auto", now)?)
+        Ok(self.kanban.archive_done_before(cutoff, BY_AUTO, now)?)
     }
 
     /// Create and claim a task for a session that is still unassigned. Call off the UI thread.

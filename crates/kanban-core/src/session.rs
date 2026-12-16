@@ -91,6 +91,31 @@ pub struct Session {
     pub transitions: Vec<StateTransition>,
     /// The state the timeline last showed, kept current while the session is ended so a revival is compared with it.
     shown_state: SessionState,
+    /// The newest event that is news to someone who was away. A session start or end without an open turn and tool
+    /// activity within a turn leave it. `transitions` cannot stand in for it: a start can make a session idle, and a
+    /// turn that ends after Claude compacted its context was idle already.
+    pub last_change: Option<SessionChange>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SessionChange {
+    pub ts_ms: u64,
+    pub kind: SessionChangeKind,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SessionChangeKind {
+    Working,
+    NeedsInput,
+    TurnEnded,
+    /// The turn failed, was interrupted, or was open when the session ended.
+    TurnStopped,
+}
+
+impl SessionChangeKind {
+    fn leaves_turn_open(self) -> bool {
+        matches!(self, Self::Working | Self::NeedsInput)
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -171,6 +196,7 @@ impl Session {
             clear_ends: Vec::new(),
             transitions: Vec::new(),
             shown_state: SessionState::Idle,
+            last_change: None,
         }
     }
 
@@ -218,6 +244,7 @@ impl Session {
 fn apply_event(s: &mut Session, ev: &Event, event_order: Option<usize>) {
     s.event_count += 1;
     let kind = ev.kind();
+    let (state_before, ended_before) = (s.raw_state, s.ended);
     let turn = turn_id(ev);
     let live_turn = turn.filter(|t| !s.ended_turns.contains(*t));
     let late_blocked = match turn {
@@ -415,6 +442,38 @@ fn apply_event(s: &mut Session, ev: &Event, event_order: Option<usize>) {
         s.had_turn = true;
     }
     record_transition(s, ev.ts_ms, event_order);
+    if let Some(change) = news(s, kind, state_before, ended_before) {
+        s.last_change = Some(SessionChange {
+            ts_ms: ev.ts_ms,
+            kind: change,
+        });
+    }
+}
+
+fn news(
+    s: &Session,
+    event: Kind,
+    state_before: SessionState,
+    ended_before: bool,
+) -> Option<SessionChangeKind> {
+    let open = |kind: SessionChangeKind| kind.leaves_turn_open();
+    let last = s.last_change.map(|change| change.kind);
+    match event {
+        Kind::TurnEnd => Some(SessionChangeKind::TurnEnded),
+        Kind::TurnError | Kind::Interrupted => last
+            .is_none_or(open)
+            .then_some(SessionChangeKind::TurnStopped),
+        Kind::SessionEnd => (!ended_before && state_before != SessionState::Idle)
+            .then_some(SessionChangeKind::TurnStopped),
+        Kind::SessionStart => None,
+        _ if s.ended || (s.raw_state == state_before && !ended_before) => None,
+        Kind::ToolDone | Kind::Ignored if last == Some(SessionChangeKind::Working) => None,
+        _ => match s.raw_state {
+            SessionState::Working => Some(SessionChangeKind::Working),
+            SessionState::NeedsInput => Some(SessionChangeKind::NeedsInput),
+            _ => None,
+        },
+    }
 }
 
 fn turn_id(event: &Event) -> Option<&str> {
