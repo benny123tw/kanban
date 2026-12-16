@@ -585,11 +585,15 @@ fn text_that_is_gone_is_neither_restored_nor_an_error() {
 
 #[test]
 fn an_unowned_copy_changes_hands_only_through_adoption() {
+    let crlf = TEMPLATE.replace('\n', "\r\n");
     let inputs = [
         (Agent::Claude, TEMPLATE.to_owned()),
-        (Agent::Claude, TEMPLATE.replace('\n', "\r\n")),
+        (Agent::Claude, crlf.clone()),
         (Agent::Claude, TEMPLATE.trim_end().to_owned()),
         (Agent::Claude, format!("{TEMPLATE}\n")),
+        (Agent::Claude, format!("{TEMPLATE}\r\n")),
+        (Agent::Claude, format!("{crlf}\n")),
+        (Agent::Claude, format!("{crlf}\r\n")),
         (Agent::Claude, TEMPLATE.trim_end().replace('\n', "\r\n")),
         (Agent::Codex, format!("mine\n\n{}\n", codex_block())),
         (
@@ -680,10 +684,15 @@ fn an_adopted_copy_without_its_final_line_break_is_updated_whole() {
 
 #[test]
 fn a_different_unowned_copy_is_a_conflict_even_with_adopt() {
+    let crlf = TEMPLATE.replace('\n', "\r\n");
     let copies = [
         (Agent::Claude, "my own rule\n".to_owned()),
         (Agent::Claude, String::new()),
         (Agent::Claude, format!("{TEMPLATE}\n\n")),
+        (Agent::Claude, format!("{TEMPLATE}\n\r\n")),
+        (Agent::Claude, format!("{crlf}\r")),
+        (Agent::Claude, crlf.strip_suffix('\n').unwrap().to_owned()),
+        (Agent::Claude, crlf.replacen("\r\n\r\n", "\r\n\n", 1)),
         (Agent::Claude, format!("{TEMPLATE} ")),
         (Agent::Codex, format!("{BEGIN}\nmy own rule\n{END}\n")),
         (Agent::Codex, format!("{BEGIN}\n{TEMPLATE}\n{END}\n")),
