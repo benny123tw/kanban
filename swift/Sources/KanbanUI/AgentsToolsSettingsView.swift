@@ -44,6 +44,19 @@ struct AgentsToolsSettingsView: View {
       } header: {
         SettingsHeading("Agents")
       }
+      if let workflow = settings.workflow.status {
+        Section {
+          ForEach(workflow.agents, id: \.agent) { agent in
+            InstructionsRow(agent: agent, workflow: settings.workflow).id(SettingsRowID.instructions(agent.agent))
+          }
+        } header: {
+          SettingsHeading("Agent workflow")
+        } footer: {
+          Text("Instructions that tell an agent when to claim a task, ask for help, and mark it done. Optional.")
+            .font(.subheadline)
+            .foregroundStyle(.secondary)
+        }
+      }
       if report != nil || settings.tools != nil {
         Section {
           if let report { reportRows(report) }

@@ -458,7 +458,7 @@ The copy comes from Rust, so the CLI and the app use the same wording. Each noti
 
 ## 11. Setup guide (PR 8b)
 
-A full-window guide connects Kanban to the agents. It installs the command-line tools, merges Kanban's hooks into the agents Benny picks, and asks for notification permission. The approved mockup is canvas page “v4 Setup guide” (2026-12-08). The Rust installer behind it is `kanban-core::hooks`, shared with `kan hooks` ([m2-plan, Hook installation](m2-plan.md#hook-installation)).
+A full-window guide connects Kanban to the agents. It installs the command-line tools, merges Kanban's hooks into the agents Benny picks, offers to add the [agent instructions](DESIGN.md#61-agent-instructions-kan-instructions), and asks for notification permission. The approved mockup is canvas page “v4 Setup guide” (2026-12-08). The Rust installer behind it is `kanban-core::hooks`, shared with `kan hooks` ([m2-plan, Hook installation](m2-plan.md#hook-installation)).
 
 **When it shows.** The board window shows the guide in place of the board on the first launch, after the [welcome intro](#111-welcome-intro). UserDefaults key `setupState` is `none` (absent), `deferred`, or `completed`. Set Up Later sets `deferred`, and Open Board on Done sets `completed`. Neither shows the guide again automatically. **Kanban › Set Up Agents…** (after About in the app menu) always opens the guide at Welcome, with every status read again. While the guide shows, the window has no sidebar or toolbar, the guide is not a history page, and Go › Back and Forward are disabled.
 
@@ -469,11 +469,12 @@ A full-window guide connects Kanban to the agents. It installs the command-line 
 
 | Step | Content | Primary | Skip |
 | --- | --- | --- | --- |
-| Welcome | App mark, “Set up Kanban”, the three steps, “Nothing outside Kanban changes until you confirm it on the step that changes it.” | Continue | |
+| Welcome | App mark, “Set up Kanban”, the four steps, “Nothing outside Kanban changes until you confirm it on the step that changes it.” | Continue | |
 | 1 Command-line tools | `~/.kanban/bin` with `kan` and `kanban-hook` and their state: Not installed, Installed, or Differs from the app. “Put kan on your PATH” with the line for the login shell and Copy, and the PATH check result | Install when neither tool is there; Replace Tools when a tool is not the app's copy or only one is there; then Continue | Skip |
-| 2 Agents | One card per agent: checkbox, mark, name, config path, note | Continue (disabled with nothing picked) | Skip for Now (goes to Notifications) |
+| 2 Agents | One card per agent: checkbox, mark, name, config path, note | Continue (disabled with nothing picked) | Skip for Now (goes to Agent workflow) |
 | 2 Review | One card per picked agent: state, Adds, Keeps, Backup; Show what Kanban adds | Install Hooks, then Continue | |
-| 3 Notifications | A sample banner and the current state | Turn On Notifications while not asked, else Continue | Not Now |
+| 3 Agent workflow (optional) | One card per agent: checkbox, mark, name, file path, state. A picked card shows the change. | Add, Update, or Adopt Instructions, or Apply Changes for a mix (disabled with nothing picked); Continue when nothing can change or something was just added | Skip, while there is something to decide |
+| 4 Notifications | A sample banner and the current state | Turn On Notifications while not asked, else Continue | Not Now |
 | Done | “You're set”, a summary row per item, and how to reopen the guide | Open Board | |
 
 **Tools.** The app bundle carries both binaries in `Contents/Helpers`, each signed ad hoc. Install copies them into `~/.kanban/bin` (mode 755), then checks the login shell (the shell from the user record, run as `<shell> -lc 'command -v kan'` with a 3 s timeout).
@@ -485,7 +486,7 @@ A full-window guide connects Kanban to the agents. It installs the command-line 
   - “Found kan on the PATH of your login shell”, with a check.
   - Not on the PATH yet, with an orange dot.
   - “Couldn't check your login shell”, with a gray ring, on a timeout.
-- Coming back to the step checks again. A check that already passed stays until the new result says otherwise.
+- Coming back to the step reads the tools and checks the PATH again, so it offers Install or Replace Tools when the tools changed since. A result that already passed stays until the new one says otherwise, or until the tools are no longer installed. The primary button does only what it said when it was drawn, so a press on Continue never replaces tools that the new reading finds to differ.
 
 **Agents.** Cards for Claude Code and Codex always show. The note and whether the card can be picked come from the installer's state:
 
@@ -511,31 +512,40 @@ The config path is `$CLAUDE_CONFIG_DIR` or `~/.claude` for Claude Code, and `$CO
 
 Show what Kanban adds discloses the exact JSON per agent. When some agents fail, the primary becomes “Continue Without <agents>”. Nothing is written until Install Hooks, and only to picked agents.
 
+**Agent workflow.** The step comes after the hooks on every path, also when they were skipped or were already connected ([#158](https://github.com/benny123tw/kanban/issues/158)). It is independent of the agents picked for the hooks, and nothing is picked in advance, because the text applies to every project. Nothing is written until the primary button, and only for picked agents.
+- A picked card shows where a link leads, that the text applies to all projects, what changes, the backup, and the exact text. A new file shows the text, and an existing one shows the diff. The text scrolls in a 220 pt box, with added and removed lines tinted in `success` and `blocked` at 12%.
+- The guide applies the change that the card shows, by its token (DESIGN §6.1). A file that changed since gets an error and a fresh preview, and stays picked for another try. An agent that worked keeps its result when the other one fails.
+- The checkbox says whether the change is picked. Without a change, it is checked when the agent has the text. The label says what is installed.
+- The states are in §4.8. Text that Kanban may not touch shows the reason from `kanban-core` and **Check Again**, and cannot be picked. Text that the user added and that equals Kanban's can be adopted.
+- Warnings show on the card and block nothing.
+- Without this app's `kan` and `kanban-hook` in `~/.kanban/bin`, the step explains that and can only be left. The text tells agents to run `kan`, and a later Homebrew zap needs a `kan` that can remove it. When an agent already has the text, the primary is Continue.
+- After adding, the step says that only new sessions read the text, and can show the [permission rules](install.md#let-agents-write-to-the-board-without-asking-optional) to copy. They stay collapsed, because they are optional. A test compares them with the install guide.
+
 **Notifications.** Turn On Notifications asks macOS (alert and sound), then shows “Notifications are on.” with a check, or an Off card with Open System Settings (`x-apple.systempreferences:com.apple.Notifications-Settings.extension`). When permission was already decided, the step shows that state and the primary is Continue.
 
-**Done summary.** One row each for command-line tools, Claude Code, Codex, and Notifications. Each row has a mark and a note:
+**Done summary.** One row each for command-line tools, Claude Code, Codex, Agent workflow, and Notifications. Each row has a mark and a note:
 - A check means done.
-- An orange dot means something is left to do, such as “Trust the hooks with /hooks”.
+- An orange dot means something is left to do, such as “Trust the hooks with /hooks” or “Not loaded by Codex”.
 - A short gray dash means skipped or not changed.
 
 A 48 pt check sits above the title, where Welcome has the app mark.
 
 **Checks.** A green disc with a white check marks what worked. Text switches at once and only the mark moves, because crossfading words looked like late text.
-- A check draws itself (§2.4) only when its result arrives while the step is on screen: an install, a hook, a PATH check, or permission Benny just gave. Anything already done when the step appears, on reopening the guide or after Back, shows its finished check.
+- A check draws itself (§2.4) only when its result arrives while the step is on screen: an install, a hook, instructions, a PATH check, or permission Benny just gave. Anything already done when the step appears, on reopening the guide or after Back, shows its finished check.
 - `kanban-hook` starts 80 ms after `kan`.
 - Waiting shows a gray ring. Work in progress, a retry included, turns a green arc on that ring once it has taken 300 ms. The error callout on Review dims at the same point. It keeps its place, so a quick retry does not make the card jump.
 - Only the large check on Done has a halo. The rows under it are already settled.
 - Failures keep the red square and things left to do keep the orange dot. Neither gets a check or any motion.
-- The checkboxes on Agents are `ink` with a `primaryInk` check, because picking an agent is a choice and nothing has happened yet. Green always means something worked. They draw the same way when picked.
+- The checkboxes on Agents and Agent workflow are `ink` with a `primaryInk` check, because picking an agent is a choice and nothing has happened yet. Green always means something worked. They draw the same way when picked.
 - Under Reduce Motion, checks fade in whole over 120 ms and there is no halo.
 
-**Agent marks.** Claude Code and Codex are identified by their marks, drawn bare at 20 pt on Agents and 14 pt on Review.
+**Agent marks.** Claude Code and Codex are identified by their marks, drawn bare at 20 pt on Agents and Agent workflow, and 14 pt on Review and in Settings.
 - The shapes come from Simple Icons v16.40.0 (CC0): the Claude mark, and the OpenAI mark for Codex.
 - They are kept as SVG strings in code and loaded as template images, so no resource bundle is needed.
 - Claude uses its brand clay `#D97757` (`Theme.claudeMark`). Codex uses ink, because OpenAI's brand is black and white.
 - The trademarks belong to Anthropic and OpenAI. The marks only identify which agent a setting applies to.
 
-**Testing.** `SetupModel` takes a `SetupService` protocol, and tests use a fake. The live service honors `KANBAN_SETUP_HOME`, for manual checks against a scratch home. With it set, the service skips reading `CLAUDE_CONFIG_DIR` and `CODEX_HOME`, so a manual check never sees the real configs.
+**Testing.** `SetupModel` takes a `SetupService` protocol, and tests use a fake. The live service honors `KANBAN_SETUP_HOME`, for manual checks against a scratch home. With it set, the service skips reading `CLAUDE_CONFIG_DIR` and `CODEX_HOME`, so a manual check never sees the real configs. Kanban Dev also stops setup when any file that the guide writes or reads, the instructions included, leads out of its sandbox.
 
 ### 11.1 Welcome intro
 
@@ -709,9 +719,24 @@ The last card, “Reset all shortcuts”, has **Reset All…**. It asks before i
 
 - The status card shows the title from the table above, “Checked 2m ago”, and **Check Again**. When the check could not run, the card shows the error. When the tools wait for Replace Tools, the next row explains **Replace Tools** and lists the tools it could not replace. The card then lists the remaining warnings and the notes, each with its glyph.
 - **Agents** has one row per agent in the health report. Each row shows a glyph, the name, the config path, and the hook state with the last event. A blue dot means connected, a hollow circle means not set up, and an orange dot means the hooks need work. The last row, **Set Up Agents…**, opens the setup guide and is disabled while the guide is busy.
+- **Agent workflow** has one row per agent: mark, name, file path, state, and one button, **Add…**, **Update…**, **Adopt…**, or **Details…**. The button opens a 540 × 380 pt sheet, which fits over the smallest Settings window, with the preview of the [setup guide](#11-setup-guide-pr-8b) and the actions that fit. **Details…** shows the text that is in the file. **Remove…** asks first, and says what goes and whether there is a backup. If the file or its place changed by the time the user confirms, nothing is removed and the sheet shows the new state. After a removal, the sheet shows only the result, with the backup's path, and **Done**. It offers no new change until it is opened again from the row, because Return would otherwise add the text back right after removing it. A removal that failed says why, and keeps the text and **Remove…**. Removing works without this app's tools; adding, updating, and adopting do not.
+
+  | State | When | Color |
+  | --- | --- | --- |
+  | Not set up on this Mac | The agent has no config directory. No button | secondary |
+  | Not added | | secondary |
+  | Added | | secondary |
+  | Update available | This app has a newer text | secondary |
+  | Edited by you | Kanban added the text and you changed it | secondary |
+  | Added by you | Text that equals Kanban's, which Kanban did not add. It can be adopted | secondary |
+  | Not loaded | Added, but Codex reads `AGENTS.override.md` instead | `needsYou` |
+  | Needs review | Kanban cannot tell which text or file is its own | `needsYou` |
+  | Can't read | The file or Kanban's record | `needsYou` |
+
+  The instructions are optional, so no state changes the status card or the sidebar item.
 - **Command-line tools** lists `kan`, `kanban-hook`, PATH, Logs, and Version as a label and a value. A tool that is missing, not executable, or not this app's copy, bad log lines, and a Version that waits for Replace Tools show in `needsYou`.
 
-**Search.** The **Search Settings** field in the sidebar finds setting rows by label and shortcuts by name or key, ignoring case and accents. A query replaces the pane with results grouped by pane in sidebar order, and no sidebar item stays selected. A shortcut result shows its keys. Choosing a result clears the search, opens the pane, and scrolls the row to the middle. With no match, the pane says “No settings match “query”.” Search lists only the rows that a pane shows at that moment. **Replace Tools** appears only while it is offered, and agent and tool rows appear only after a report. The update row is found by its button's words, so it is **Install** while an update waits and **Check for Updates** otherwise.
+**Search.** The **Search Settings** field in the sidebar finds setting rows by label and shortcuts by name or key, ignoring case and accents. A query replaces the pane with results grouped by pane in sidebar order, and no sidebar item stays selected. A shortcut result shows its keys. Choosing a result clears the search, opens the pane, and scrolls the row to the middle. With no match, the pane says “No settings match “query”.” Search lists only the rows that a pane shows at that moment. **Replace Tools** appears only while it is offered, and agent and tool rows appear only after a report. “Agent workflow for Codex” is also found by “instructions” and by its state. The update row is found by its button's words, so it is **Install** while an update waits and **Check for Updates** otherwise.
 
 ### 4.9 Keyboard cursor on the board
 

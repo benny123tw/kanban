@@ -38,7 +38,22 @@ final class FakeSetupService: SetupService {
       backupPath: nil, jsonFragment: nil, error: error, changed: changed)
   }
 
-  func toolStatus() async -> [ToolStatus] { tools }
+  /// Runs after a read of the tools has its rows and before it returns them.
+  var duringToolRead: (@MainActor () async -> Void)?
+  private(set) var finishedToolReads = 0
+  func toolStatus() async -> [ToolStatus] {
+    let sampled = tools
+    await duringToolRead?()
+    finishedToolReads += 1
+    return sampled
+  }
+
+  /// Fails instead of hanging when the read never comes.
+  func waitForToolRead(_ count: Int) async {
+    for _ in 0..<10_000 where finishedToolReads < count { await Task.yield() }
+    #expect(finishedToolReads == count)
+    for _ in 0..<10 { await Task.yield() }
+  }
 
   var summary = ToolsSummary(line: "Kanban 0.1.0 (build 1), installed by Kanban.", needsReplace: false)
   func toolsSummary() async -> ToolsSummary { summary }
@@ -81,6 +96,61 @@ final class FakeSetupService: SetupService {
     hookInstalls.append(agents)
     await runDuringInstall()
     return agents.map { nextHookResults[$0] ?? Self.agent($0, .connected, changed: true) }
+  }
+
+  var workflow = [instructions(.claude, .notAdded), instructions(.codex, .notAdded)]
+  /// What an install or a removal returns instead of working.
+  var nextInstructionErrors: [HookAgent: String] = [:]
+  private(set) var workflowReads = 0
+  private(set) var instructionInstalls: [(agent: HookAgent, token: String, timestampMs: UInt64)] = []
+  private(set) var instructionRemovals: [(agent: HookAgent, token: String)] = []
+
+  /// `change` is the one a real preview offers in `state`, unless it is given.
+  static func instructions(
+    _ agent: HookAgent, _ state: InstructionsState, change kind: InstructionsChangeKind? = nil,
+    message: String? = nil, warnings: [InstructionsWarning] = [], token: String = "preview 1"
+  ) -> AgentInstructions {
+    let offered: InstructionsChangeKind? =
+      switch state {
+      case .notAdded: .add
+      case .updateAvailable: .update
+      default: kind
+      }
+    let path = agent == .claude ? "~/.claude/rules/kanban.md" : "~/.codex/AGENTS.md"
+    let isInstalled = state == .added || state == .updateAvailable
+    return AgentInstructions(
+      agent: agent, filePath: path, resolvedPath: path, state: state, message: message, warnings: warnings,
+      installed: isInstalled ? InstalledInstructions(text: "## Kanban\n", token: token) : nil,
+      change: offered.map {
+        InstructionsChange(
+          kind: $0, text: "## Kanban\n", diff: "", backupPath: nil, token: token, timestampMs: 1_765_000_000_000)
+      })
+  }
+
+  func agentWorkflow() async -> AgentWorkflow {
+    workflowReads += 1
+    return AgentWorkflow(
+      toolsAreCurrent: tools.allSatisfy { $0.state == .installed }, kanPath: "/Users/you/.kanban/bin/kan",
+      agents: workflow)
+  }
+
+  func installInstructions(_ agent: HookAgent, _ change: InstructionsChange) async -> InstructionsResult {
+    instructionInstalls.append((agent, change.token, change.timestampMs))
+    await runDuringInstall()
+    return changeInstructions(agent, to: .added)
+  }
+
+  func uninstallInstructions(_ agent: HookAgent, _ installed: InstalledInstructions) async -> InstructionsResult {
+    instructionRemovals.append((agent, installed.token))
+    return changeInstructions(agent, to: .notAdded)
+  }
+
+  private func changeInstructions(_ agent: HookAgent, to state: InstructionsState) -> InstructionsResult {
+    let error = nextInstructionErrors[agent]
+    if error == nil, let index = workflow.firstIndex(where: { $0.agent == agent }) {
+      workflow[index] = Self.instructions(agent, state)
+    }
+    return InstructionsResult(backupPath: nil, error: error)
   }
 
   private func runDuringInstall() async {
@@ -153,9 +223,18 @@ final class FakeSetupService: SetupService {
 }
 
 @MainActor
+func settle(_ model: SetupModel) async {
+  while model.isBusy { await Task.yield() }
+}
+
+/// Skips the agents, then the agent workflow.
+@MainActor
 func skipAgents(_ model: SetupModel) async {
   model.skip()
-  while model.isBusy { await Task.yield() }
+  await settle(model)
+  #expect(model.step == .workflow)
+  model.skip()
+  await settle(model)
 }
 
 @MainActor
@@ -220,6 +299,18 @@ struct SetupModelTests {
     #expect(model.primaryTitle == "Continue")
 
     await model.primary()
+    #expect(model.step == .workflow)
+    #expect(model.primaryTitle == "Add Instructions")
+    #expect(!model.primaryEnabled)
+    #expect(model.skipTitle == "Skip")
+    #expect(model.showsBack && model.showsSetUpLater)
+    model.toggleWorkflow(.claude)
+    model.toggleWorkflow(.codex)
+    await model.primary()
+    #expect(model.primaryTitle == "Continue")
+    #expect(model.skipTitle == nil)
+
+    await model.primary()
     #expect(model.step == .notify)
     #expect(model.primaryTitle == "Turn On Notifications")
     #expect(model.skipTitle == "Not Now")
@@ -243,6 +334,7 @@ struct SetupModelTests {
         SummaryRow(label: "Command-line tools", note: "~/.kanban/bin", mark: .ok),
         SummaryRow(label: "Claude Code", note: "Connected", mark: .ok),
         SummaryRow(label: "Codex", note: "Trust the hooks with /hooks", mark: .todo),
+        SummaryRow(label: "Agent workflow", note: "Added for Claude Code and Codex", mark: .ok),
         SummaryRow(label: "Notifications", note: "On", mark: .ok),
       ])
     await model.primary()
@@ -354,8 +446,9 @@ struct SetupModelTests {
     let model = SetupModel(service: service) { _ in }
     await toolsSkipped(model)
 
-    let first = Task { await model.primary(from: .agents) }
-    let second = Task { await model.primary(from: .agents) }
+    let shown = model.primaryAction
+    let first = Task { await model.primary(shown) }
+    let second = Task { await model.primary(shown) }
     await first.value
     await second.value
 
@@ -401,6 +494,8 @@ struct SetupModelTests {
 
     await model.primary()
     model.skip()
+    await settle(model)
+    model.skip()
     #expect(model.step == .done)
     #expect(model.summary[1] == SummaryRow(label: "Claude Code", note: "Connected", mark: .ok))
     #expect(
@@ -408,7 +503,7 @@ struct SetupModelTests {
         == SummaryRow(label: "Codex", note: "Trust the hooks with /hooks", mark: .todo))
   }
 
-  @Test func skippingToolsAndAgentsGoesDirectlyToNotifications() async {
+  @Test func skippingEveryStepChangesNothing() async {
     let service = FakeSetupService()
     let model = SetupModel(service: service) { _ in }
     await toolsSkipped(model)
@@ -418,17 +513,22 @@ struct SetupModelTests {
     await skipAgents(model)
     #expect(model.step == .notify)
     model.back()
+    await settle(model)
+    #expect(model.step == .workflow)
+    model.back()
     #expect(model.step == .agents)
     await skipAgents(model)
     model.skip()
     #expect(model.step == .done)
     #expect(service.hookInstalls.isEmpty)
+    #expect(service.instructionInstalls.isEmpty && service.instructionRemovals.isEmpty)
     #expect(service.notificationRequests == 0)
     #expect(
       model.summary == [
         SummaryRow(label: "Command-line tools", note: "Skipped", mark: .skipped),
         SummaryRow(label: "Claude Code", note: "Not connected", mark: .skipped),
         SummaryRow(label: "Codex", note: "Not connected", mark: .skipped),
+        SummaryRow(label: "Agent workflow", note: "Not added", mark: .skipped),
         SummaryRow(label: "Notifications", note: "Not now", mark: .skipped),
       ])
   }
@@ -460,6 +560,10 @@ struct SetupModelTests {
     if step.rawValue >= SetupStep.tools.rawValue { await model.primary() }
     if step.rawValue >= SetupStep.agents.rawValue { model.skip() }
     if step == .review { await model.primary() }
+    if step == .workflow {
+      model.skip()
+      await settle(model)
+    }
     if step == .notify || step == .done { await skipAgents(model) }
     if step == .done { model.skip() }
     #expect(model.step == step)
@@ -499,6 +603,9 @@ struct SetupModelTests {
     }
 
     await model.primary()
+    #expect(model.step == .workflow)
+    model.skip()
+    await settle(model)
     #expect(model.step == .notify)
     model.skip()
     #expect(model.step == .done)
@@ -577,7 +684,9 @@ struct SetupModelTests {
     #expect(service.notificationReads == 1)
 
     model.back()
-    await skipAgents(model)
+    await settle(model)
+    model.skip()
+    await settle(model)
     #expect(model.notifications == .on)
     #expect(service.notificationReads == 2)
     await model.primary()
@@ -585,7 +694,7 @@ struct SetupModelTests {
     #expect(service.notificationReads == 2)
   }
 
-  @Test func continueGoesToNotificationsWhenEveryAgentIsAlreadyConnected() async {
+  @Test func continueGoesToTheAgentWorkflowWhenEveryAgentIsAlreadyConnected() async {
     let service = FakeSetupService()
     service.agents = [
       FakeSetupService.agent(.claude, .connected), FakeSetupService.agent(.codex, .notFound),
@@ -599,7 +708,9 @@ struct SetupModelTests {
     #expect(model.skipTitle == nil)
 
     await model.primary()
-    #expect(model.step == .notify)
+    #expect(model.step == .workflow)
     #expect(service.hookInstalls.isEmpty)
+    model.back()
+    #expect(model.step == .agents)
   }
 }

@@ -3,6 +3,12 @@ import Observation
 
 public enum SetupOutcome: Equatable, Sendable { case completed, deferred }
 
+/// What the primary button offered when it was drawn.
+public struct PrimaryAction: Equatable, Sendable {
+  let step: SetupStep
+  let title: String
+}
+
 public struct SummaryRow: Equatable, Sendable, Identifiable {
   public enum Mark: Sendable { case ok, todo, skipped }
   public let label: String
@@ -15,7 +21,7 @@ public struct SummaryRow: Equatable, Sendable, Identifiable {
 public final class SetupModel {
   private static let toolNames = ["kan", "kanban-hook"]
   public private(set) var step: SetupStep = .welcome
-  public private(set) var tools: [ToolStatus] = []
+  public var tools: [ToolStatus] { toolsReading.value ?? [] }
   public private(set) var installingTools = false
   public private(set) var shell: LoginShell?
   public private(set) var pathCheck: PathCheck = .notChecked
@@ -26,15 +32,18 @@ public final class SetupModel {
   public private(set) var notifications: NotificationAuthorization = .notDetermined
   public private(set) var notificationsAsked = false
   public var showsFragment = false
+  let workflow: AgentWorkflowModel
 
   private let service: any SetupService
   private let finish: @MainActor (SetupOutcome) -> Void
+  private var toolsReading = LatestReading<[ToolStatus]>()
   private var loading = false
   private var checkingPath = false
   private var loaded = false
   private var finished = false
   private var requestingNotifications = false
-  private var beforeNotifications: SetupStep = .agents
+  private var beforeWorkflow: SetupStep = .agents
+  private var workflowPicks: Set<HookAgent> = []
   private var hookResults: [HookAgent: AgentSetup] = [:]
   /// A failed Replace Tools stays a Replace Tools retry, whatever the rows say.
   private var replaceFailed = false
@@ -42,6 +51,7 @@ public final class SetupModel {
   public init(service: any SetupService, finish: @escaping @MainActor (SetupOutcome) -> Void) {
     self.service = service
     self.finish = finish
+    workflow = AgentWorkflowModel(service: service)
   }
 
   public func load() async {
@@ -49,12 +59,13 @@ public final class SetupModel {
     loading = true
     defer { loading = false }
 
+    let reading = toolsReading.start()
     async let toolStatus = service.toolStatus()
     async let loginShell = service.loginShell()
     async let agentStatus = service.agentStatus()
     let (tools, shell, agents) = await (toolStatus, loginShell, agentStatus)
     guard !finished else { return }
-    self.tools = tools
+    toolsReading.show(tools, from: reading)
     self.shell = shell
     self.agents = agents
     selected = Set(agents.map(\.agent).filter(isSelectable))
@@ -83,20 +94,27 @@ public final class SetupModel {
       let failures = installResults.filter { $0.error != nil }.map { Self.name(of: $0.agent) }
       return failures.isEmpty
         ? "Continue" : "Continue Without \(failures.joined(separator: " and "))"
+    case .workflow:
+      guard workflowIsOpen else { return "Continue" }
+      let shown = workflowPicked.isEmpty ? workflow.pending : workflowPicked
+      return InstructionsChangeKind.actionTitle(for: Set(shown.compactMap(\.change?.kind)))
     case .notify: return canAskForNotifications ? "Turn On Notifications" : "Continue"
     case .done: return "Open Board"
     }
   }
 
+  public var primaryAction: PrimaryAction { PrimaryAction(step: step, title: primaryTitle) }
+
   public var primaryEnabled: Bool {
     !isBusy && !finished && (step != .agents || !selected.isEmpty || !hasSelectableAgent)
-      && (step != .tools || !toolsBlocked)
+      && (step != .tools || !toolsBlocked) && (step != .workflow || !workflowIsOpen || !workflowPicked.isEmpty)
   }
 
   public var skipTitle: String? {
     switch step {
     case .tools where !toolsInstalled: "Skip"
     case .agents where hasSelectableAgent: "Skip for Now"
+    case .workflow where workflowIsOpen: "Skip"
     case .notify where notifications == .notDetermined: "Not Now"
     default: nil
     }
@@ -106,12 +124,13 @@ public final class SetupModel {
   public var showsSetUpLater: Bool { step != .done }
 
   public func primary() async {
-    await primary(from: step)
+    await primary(primaryAction)
   }
 
-  public func primary(from step: SetupStep) async {
-    guard self.step == step, primaryEnabled else { return }
-    switch step {
+  /// Does what the button said, or nothing if it offers something else by now.
+  public func primary(_ shown: PrimaryAction) async {
+    guard shown == primaryAction, primaryEnabled else { return }
+    switch shown.step {
     case .welcome:
       await load()
       guard !finished, self.step == .welcome else { return }
@@ -123,27 +142,35 @@ public final class SetupModel {
       } else {
         installingTools = true
         let replace = toolsNeedReplace
+        let reading = toolsReading.start()
         let statuses = await service.installTools(replace: replace)
         installingTools = false
         loading = true
         defer { loading = false }
         guard !finished else { return }
-        tools = statuses
+        toolsReading.show(statuses, from: reading)
         replaceFailed = replace && statuses.contains { if case .failed = $0.state { true } else { false } }
         pathCheck = .checking
         pathCheck = await service.checkPath()
       }
     case .agents:
       if selected.isEmpty {
-        await enterNotifications().value
+        await enterWorkflow(from: shown.step).value
       } else {
         self.step = .review
       }
     case .review:
       if installResults != nil {
-        await enterNotifications().value
+        await enterWorkflow(from: shown.step).value
       } else {
         await install(agents.map(\.agent))
+      }
+    case .workflow:
+      if workflowIsOpen {
+        await workflow.apply(workflowPicked)
+        workflowPicks.formIntersection(workflow.failed)
+      } else {
+        await enterNotifications().value
       }
     case .notify:
       if canAskForNotifications {
@@ -163,7 +190,8 @@ public final class SetupModel {
     guard !isBusy, !finished, skipTitle != nil else { return }
     switch step {
     case .tools: step = .agents
-    case .agents: enterNotifications()
+    case .agents: enterWorkflow(from: .agents)
+    case .workflow: enterNotifications()
     case .notify: step = .done
     default: break
     }
@@ -175,11 +203,15 @@ public final class SetupModel {
     case .tools: step = .welcome
     case .agents:
       step = .tools
-      Task { await checkInstalledToolsPath() }
+      Task {
+        await rereadTools()
+        await checkInstalledToolsPath()
+      }
     case .review:
       installResults = nil
       step = .agents
-    case .notify: step = beforeNotifications
+    case .workflow: step = beforeWorkflow
+    case .notify: enterWorkflow(from: beforeWorkflow)
     case .welcome, .done: break
     }
   }
@@ -213,13 +245,13 @@ public final class SetupModel {
       case .off: SummaryRow(label: "Notifications", note: "Off", mark: .skipped)
       case .notDetermined: SummaryRow(label: "Notifications", note: "Not now", mark: .skipped)
       }
-    return [toolSummary, agentSummary(.claude), agentSummary(.codex), notificationRow]
+    return [toolSummary, agentSummary(.claude), agentSummary(.codex), workflowSummary, notificationRow]
   }
 
   private var hasSelectableAgent: Bool { agents.contains { isSelectable($0.agent) } }
 
   public var isBusy: Bool {
-    loading || installingTools || !installingAgents.isEmpty || requestingNotifications
+    loading || installingTools || !installingAgents.isEmpty || workflow.isBusy || requestingNotifications
   }
 
   private var toolsInstalled: Bool { missingToolNames.isEmpty }
@@ -254,8 +286,32 @@ public final class SetupModel {
       label: label, note: "\(missing.joined(separator: ", ")) not installed", mark: .todo)
   }
 
+  private var workflowSummary: SummaryRow {
+    let label = "Agent workflow"
+    let installed = workflow.status?.agents.filter(\.isInstalled) ?? []
+    let unread = installed.filter { $0.status == .notLoaded }
+    if !unread.isEmpty {
+      return SummaryRow(label: label, note: "Not loaded by \(Self.names(of: unread))", mark: .todo)
+    }
+    if installed.isEmpty { return SummaryRow(label: label, note: "Not added", mark: .skipped) }
+    return SummaryRow(label: label, note: "Added for \(Self.names(of: installed))", mark: .ok)
+  }
+
+  private static func names(of agents: [AgentInstructions]) -> String {
+    agents.map(\.agent.displayName).joined(separator: " and ")
+  }
+
   private var canAskForNotifications: Bool {
     notifications == .notDetermined && !notificationsAsked
+  }
+
+  /// The workflow step sends the user back here when it finds that the tools changed.
+  private func rereadTools() async {
+    let reading = toolsReading.start()
+    let rows = await service.toolStatus()
+    guard toolsReading.show(rows, from: reading) else { return }
+    replaceFailed = false
+    if !toolsInstalled { pathCheck = .notChecked }
   }
 
   private func checkInstalledToolsPath() async {
@@ -264,12 +320,59 @@ public final class SetupModel {
     defer { checkingPath = false }
     // A check that already passed keeps its result until a new one says otherwise.
     if pathCheck != .found { pathCheck = .checking }
-    pathCheck = await service.checkPath()
+    let result = await service.checkPath()
+    pathCheck = toolsInstalled ? result : .notChecked
+  }
+
+  /// The agents that the user picked, as their cards show them. An agent that can no longer change drops out.
+  var workflowPicked: [AgentInstructions] {
+    workflow.changeable.filter { workflowPicks.contains($0.agent) }
+  }
+
+  /// While an agent has something to pick, its checkbox says whether it is picked. Its label says what is installed.
+  func workflowIsChecked(_ agent: AgentInstructions) -> Bool {
+    guard agent.change != nil else { return agent.isInstalled }
+    return workflowPicked.contains { $0.agent == agent.agent }
+  }
+
+  func toggleWorkflow(_ agent: HookAgent) {
+    guard step == .workflow, !isBusy, !finished, workflow.changeable.contains(where: { $0.agent == agent })
+    else { return }
+    if workflowPicks.remove(agent) == nil { workflowPicks.insert(agent) }
+  }
+
+  func checkWorkflowAgain() async {
+    guard step == .workflow, !isBusy, !finished else { return }
+    await readWorkflow().value
+  }
+
+  /// False once the step has nothing left to decide, so that Continue replaces the action and Skip.
+  private var workflowIsOpen: Bool {
+    guard let status = workflow.status else { return true }
+    if !workflowPicked.isEmpty { return true }
+    let alreadyAdded = workflow.waitsForTools && status.agents.contains(where: \.isInstalled)
+    return !workflow.pending.isEmpty && workflow.installed.isEmpty && !alreadyAdded
+  }
+
+  @discardableResult
+  private func enterWorkflow(from previous: SetupStep) -> Task<Void, Never> {
+    beforeWorkflow = previous
+    workflowPicks = []
+    step = .workflow
+    return readWorkflow()
+  }
+
+  private func readWorkflow() -> Task<Void, Never> {
+    loading = true
+    return Task {
+      defer { loading = false }
+      workflow.forgetFailures()
+      await workflow.read()
+    }
   }
 
   @discardableResult
   private func enterNotifications() -> Task<Void, Never> {
-    beforeNotifications = step
     loading = true
     step = .notify
     return Task {

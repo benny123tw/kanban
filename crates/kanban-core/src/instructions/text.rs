@@ -37,8 +37,19 @@ pub(super) fn replacement(agent: Agent, installed: &[u8]) -> String {
     render(agent, line_ending(installed))
 }
 
+/// A rule file can have one final line break more or less, because copying and saving the text by hand can change that.
+/// The program that adds one may not follow the line endings of the rest, so an extra one can be of either kind.
 pub(super) fn is_current(agent: Agent, text: &[u8]) -> bool {
-    replacement(agent, text).as_bytes() == text
+    let current = replacement(agent, text);
+    let current = current.as_bytes();
+    let adds = |line_break: &str, longer: &[u8], shorter: &[u8]| {
+        longer.strip_suffix(line_break.as_bytes()) == Some(shorter)
+    };
+    text == current
+        || agent == Agent::Claude
+            && (adds(line_ending(text), current, text)
+                || adds("\n", text, current)
+                || adds("\r\n", text, current))
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

@@ -28,6 +28,9 @@ final class LiveSetupService: SetupService {
   private let environment: [String: String]
   private let notifications: SystemNotifications
   private let cachedOverrides = Mutex<ConfigOverrides?>(nil)
+  /// The profile behind the hook paths that the guide shows. Other readings replace `cachedOverrides` meanwhile.
+  private let shownHookOverrides = Mutex<ConfigOverrides?>(nil)
+  private let overridesProbe: (@Sendable () -> ConfigOverrides?)?
   private let bundle: BundleVersion?
   /// Every tool read and write waits for this, so nothing sees the pair while launch replaces it.
   private let launchUpdate: Task<ToolsLaunch?, Never>
@@ -35,9 +38,13 @@ final class LiveSetupService: SetupService {
   init(
     notifications: SystemNotifications,
     environment: [String: String] = ProcessInfo.processInfo.environment,
-    sandbox: DevSandbox? = nil
+    sandbox: DevSandbox? = nil,
+    sourceDir: String = Bundle.main.bundleURL.appendingPathComponent("Contents/Helpers").path,
+    overridesProbe: (@Sendable () -> ConfigOverrides?)? = nil
   ) {
     self.sandbox = sandbox
+    self.sourceDir = sourceDir
+    self.overridesProbe = overridesProbe
     if let sandbox {
       isolatedHome = true
       home = sandbox.setupHome.path
@@ -51,7 +58,6 @@ final class LiveSetupService: SetupService {
       isolatedHome = false
       home = FileManager.default.homeDirectoryForCurrentUser.path
     }
-    sourceDir = Bundle.main.bundleURL.appendingPathComponent("Contents/Helpers").path
     self.environment = environment
     self.notifications = notifications
     let bundle = Self.bundleVersion(Bundle.main.infoDictionary ?? [:])
@@ -170,6 +176,9 @@ final class LiveSetupService: SetupService {
     return info?["CFBundleDisplayName"] as? String ?? info?["CFBundleName"] as? String ?? "Kanban"
   }
 
+  static let otherToolsMessage =
+    "~/.kanban/bin no longer has this app’s kan and kanban-hook, so nothing was written."
+
   static let linkedFolderMessage =
     "~/.kanban or ~/.kanban/bin is a link, so Kanban does not install or update the tools through it."
 
@@ -226,6 +235,7 @@ final class LiveSetupService: SetupService {
     guard let home else { return Self.agents.map(Self.invalidHomeAgent) }
     return await runBlocking { [self] in
       let overrides = configOverrides(home: home)
+      shownHookOverrides.withLock { $0 = overrides }
       do {
         try sandbox?.checkSetupDestinations()
         return try hookStatus(
@@ -244,7 +254,7 @@ final class LiveSetupService: SetupService {
   func installHooks(_ agents: [HookAgent]) async -> [AgentSetup] {
     guard let home else { return agents.map(Self.invalidHomeAgent) }
     return await runBlocking { [self] in
-      let overrides = configOverrides(home: home)
+      let overrides = shownHookOverrides.withLock { $0 } ?? configOverrides(home: home)
       do {
         try sandbox?.checkSetupDestinations()
         return try KanbanBindings.installHooks(
@@ -255,6 +265,73 @@ final class LiveSetupService: SetupService {
         return agents.map {
           Self.failedAgent($0, home: home, overrides: overrides, message: message)
         }
+      }
+    }
+  }
+
+  func agentWorkflow() async -> AgentWorkflow {
+    guard let home else {
+      return AgentWorkflow(
+        toolsAreCurrent: false, kanPath: "",
+        agents: Self.agents.map { Self.unreadableInstructions($0, path: "", message: Self.invalidHomeMessage) })
+    }
+    _ = await launchUpdate.value
+    return await runBlocking { [self] in
+      let overrides = configOverrides(home: home)
+      let kanPath = (home as NSString).appendingPathComponent(".kanban/bin/kan")
+      do {
+        try sandbox?.checkSetupDestinations()
+        let agents = try instructionsStatus(home: home, claudeConfigDir: overrides.claude, codexHome: overrides.codex)
+        let tools = try? assessTools(sourceDir: sourceDir, home: home, bundle: bundle)
+        return AgentWorkflow(
+          toolsAreCurrent: tools?.state == .current, kanPath: kanPath,
+          agents: agents.map { Self.displayInstructions($0, home: home) })
+      } catch {
+        let message = BoardModel.message(for: error)
+        let agents = Self.agents.map { agent in
+          let directory = Self.configDirectory(agent, home: home, overrides: overrides)
+          let path = (directory as NSString)
+            .appendingPathComponent(agent == .claude ? "rules/kanban.md" : "AGENTS.md")
+          return Self.unreadableInstructions(agent, path: Self.displayPath(path, home: home), message: message)
+        }
+        return AgentWorkflow(toolsAreCurrent: false, kanPath: kanPath, agents: agents)
+      }
+    }
+  }
+
+  func installInstructions(_ agent: HookAgent, _ change: InstructionsChange) async -> InstructionsResult {
+    _ = await launchUpdate.value
+    return await changeInstructions { [self] home, overrides in
+      guard try assessTools(sourceDir: sourceDir, home: home, bundle: bundle).state == .current else {
+        return InstructionsResult(backupPath: nil, error: Self.otherToolsMessage)
+      }
+      return try KanbanBindings.installInstructions(
+        home: home, claudeConfigDir: overrides.claude, codexHome: overrides.codex, agent: agent, token: change.token,
+        timestampMs: change.timestampMs)
+    }
+  }
+
+  func uninstallInstructions(_ agent: HookAgent, _ installed: InstalledInstructions) async -> InstructionsResult {
+    await changeInstructions { home, overrides in
+      try KanbanBindings.uninstallInstructions(
+        home: home, claudeConfigDir: overrides.claude, codexHome: overrides.codex, agent: agent, token: installed.token)
+    }
+  }
+
+  private func changeInstructions(
+    _ change: @escaping @Sendable (String, ConfigOverrides) throws -> InstructionsResult
+  ) async -> InstructionsResult {
+    guard let home else { return InstructionsResult(backupPath: nil, error: Self.invalidHomeMessage) }
+    return await runBlocking { [self] in
+      let overrides = currentConfigOverrides(home: home)
+      do {
+        try sandbox?.checkSetupDestinations()
+        let result = try change(home, overrides)
+        return InstructionsResult(
+          backupPath: result.backupPath.map { Self.displayPath($0, home: home) },
+          error: result.error.map { Self.shorteningHome(in: $0, home: home) })
+      } catch {
+        return InstructionsResult(backupPath: nil, error: BoardModel.message(for: error))
       }
     }
   }
@@ -320,17 +397,10 @@ final class LiveSetupService: SetupService {
 
   /// Shortens the setup home to `~` in what Settings shows; the home may be an isolated test home.
   static func displayReport(_ report: HealthReport, home: String) -> HealthReport {
-    let prefix = home.hasSuffix("/") ? home : home + "/"
-    // Only a path that starts at the home counts, not one that merely contains it.
-    let startOfPath = try? NSRegularExpression(
-      pattern: "(^|(?<=[\\s(]))" + NSRegularExpression.escapedPattern(for: prefix))
     var report = report
     report.findings = report.findings.map { finding in
-      let message = finding.message
-      let shown =
-        startOfPath?.stringByReplacingMatches(
-          in: message, range: NSRange(message.startIndex..., in: message), withTemplate: "~/") ?? message
-      return HealthFinding(level: finding.level, code: finding.code, message: shown)
+      HealthFinding(
+        level: finding.level, code: finding.code, message: shorteningHome(in: finding.message, home: home))
     }
     report.agents = report.agents.map {
       var agent = $0
@@ -348,6 +418,28 @@ final class LiveSetupService: SetupService {
       return path
     }
     return report
+  }
+
+  /// `displayReport` for the instructions. The text and the diff stay exact.
+  static func displayInstructions(_ agent: AgentInstructions, home: String) -> AgentInstructions {
+    var agent = agent
+    agent.filePath = displayPath(agent.filePath, home: home)
+    agent.resolvedPath = agent.resolvedPath.map { displayPath($0, home: home) }
+    agent.message = agent.message.map { shorteningHome(in: $0, home: home) }
+    agent.warnings = agent.warnings.map {
+      InstructionsWarning(notLoaded: $0.notLoaded, message: shorteningHome(in: $0.message, home: home))
+    }
+    if let backup = agent.change?.backupPath { agent.change?.backupPath = displayPath(backup, home: home) }
+    return agent
+  }
+
+  private static func shorteningHome(in message: String, home: String) -> String {
+    let prefix = home.hasSuffix("/") ? home : home + "/"
+    // Only a path that starts at the home counts, not one that merely contains it.
+    let startOfPath = try? NSRegularExpression(
+      pattern: "(^|(?<=[\\s(]))" + NSRegularExpression.escapedPattern(for: prefix))
+    return startOfPath?.stringByReplacingMatches(
+      in: message, range: NSRange(message.startIndex..., in: message), withTemplate: "~/") ?? message
   }
 
   /// Kanban Dev checks the PATH it was launched with, since it never starts a login shell.
@@ -383,8 +475,7 @@ final class LiveSetupService: SetupService {
   }
 
   private func configOverrides(home: String) -> ConfigOverrides {
-    guard !isolatedHome else { return ConfigOverrides() }
-    return cachedOverrides.withLock { cached in
+    cachedOverrides.withLock { cached in
       if let cached { return cached }
       guard let overrides = probeConfigOverrides(home: home) else { return ConfigOverrides() }
       cached = overrides
@@ -392,8 +483,19 @@ final class LiveSetupService: SetupService {
     }
   }
 
-  private func probeConfigOverrides(home: String) -> ConfigOverrides? {
-    probeVariables(["CLAUDE_CONFIG_DIR", "CODEX_HOME"], home: home).map {
+  /// What the login shell says now, or the profile that the app showed when the shell does not answer.
+  private func currentConfigOverrides(home: String) -> ConfigOverrides {
+    guard let overrides = probeConfigOverrides(home: home, timeout: .seconds(10)) else {
+      return cachedOverrides.withLock { $0 } ?? ConfigOverrides()
+    }
+    cachedOverrides.withLock { $0 = overrides }
+    return overrides
+  }
+
+  private func probeConfigOverrides(home: String, timeout: DispatchTimeInterval = .seconds(3)) -> ConfigOverrides? {
+    if let overridesProbe { return overridesProbe() }
+    if isolatedHome { return ConfigOverrides() }
+    return probeVariables(["CLAUDE_CONFIG_DIR", "CODEX_HOME"], home: home, timeout: timeout).map {
       ConfigOverrides(claude: Self.absolutePath($0[0]), codex: Self.absolutePath($0[1]))
     }
   }
@@ -491,19 +593,23 @@ final class LiveSetupService: SetupService {
   private static func failedAgent(
     _ agent: HookAgent, home: String, overrides: ConfigOverrides, message: String
   ) -> AgentSetup {
-    let directory: String
-    let file: String
-    switch agent {
-    case .claude:
-      directory = overrides.claude ?? (home as NSString).appendingPathComponent(".claude")
-      file = "settings.json"
-    case .codex:
-      directory = overrides.codex ?? (home as NSString).appendingPathComponent(".codex")
-      file = "hooks.json"
-    }
-    let path = (directory as NSString).appendingPathComponent(file)
+    let path = (configDirectory(agent, home: home, overrides: overrides) as NSString)
+      .appendingPathComponent(agent == .claude ? "settings.json" : "hooks.json")
     return invalidAgent(
       agent, path: path, displayPath: displayPath(path, home: home), message: message)
+  }
+
+  private static func configDirectory(_ agent: HookAgent, home: String, overrides: ConfigOverrides) -> String {
+    switch agent {
+    case .claude: overrides.claude ?? (home as NSString).appendingPathComponent(".claude")
+    case .codex: overrides.codex ?? (home as NSString).appendingPathComponent(".codex")
+    }
+  }
+
+  private static func unreadableInstructions(_ agent: HookAgent, path: String, message: String) -> AgentInstructions {
+    AgentInstructions(
+      agent: agent, filePath: path, resolvedPath: nil, state: .invalid, message: message, warnings: [],
+      installed: nil, change: nil)
   }
 
   private static func invalidHomeAgent(_ agent: HookAgent) -> AgentSetup {

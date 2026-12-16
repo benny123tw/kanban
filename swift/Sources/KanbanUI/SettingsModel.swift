@@ -42,6 +42,7 @@ public final class SettingsModel {
   /// The event log's size on disk, archives included. Nil until read, or when the data folder can't be listed.
   var eventLogBytes: UInt64? { eventLogReading.value ?? nil }
   public let dataDirectory: String
+  let workflow: AgentWorkflowModel
   public var appearance: AppAppearance {
     didSet {
       defaults.set(appearance.rawValue, forKey: Self.appearanceKey)
@@ -81,6 +82,7 @@ public final class SettingsModel {
     self.defaults = defaults
     self.applyAppearance = applyAppearance
     self.applyAutoArchive = applyAutoArchive
+    workflow = AgentWorkflowModel(service: service)
     appearance = defaults.string(forKey: Self.appearanceKey).flatMap(AppAppearance.init(rawValue:)) ?? .system
     autoArchive = (defaults.object(forKey: Self.autoArchiveKey) as? Int).flatMap(AutoArchive.init(rawValue:)) ?? .sevenDays
     history = PaneHistory(defaults.string(forKey: Self.paneKey).flatMap(SettingsPane.init(rawValue:)) ?? .general)
@@ -126,6 +128,8 @@ public final class SettingsModel {
     async let tools = service.toolsSummary()
     async let eventLog = EventLog.bytes(in: dataDirectory)
     let (check, authorization, summary, eventLogBytes) = await (health, notifications, tools, eventLog)
+    // After the health report, which reads the directories that the agents use from the login shell.
+    await workflow.read()
     guard current == generation else { return }
     self.tools = summary
     eventLogReading.show(eventLogBytes, from: eventLogRead)
@@ -197,10 +201,13 @@ struct LatestReading<Value> {
     return started
   }
 
-  mutating func show(_ value: Value, from reading: Int) {
-    guard reading > shownFrom else { return }
+  /// Returns whether `reading` was the latest one.
+  @discardableResult
+  mutating func show(_ value: Value, from reading: Int) -> Bool {
+    guard reading > shownFrom else { return false }
     shownFrom = reading
     self.value = value
+    return true
   }
 }
 

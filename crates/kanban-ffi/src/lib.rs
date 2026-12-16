@@ -1,6 +1,7 @@
 mod detail;
 mod error;
 mod health;
+mod instructions;
 mod live;
 mod observer;
 mod setup;
@@ -26,6 +27,11 @@ pub use error::BoardError;
 pub use health::{
     event_log_bytes, health_report, AgentHealth, HealthFinding, HealthLevel, HealthReport,
     LogFileSize, PathHealth, ToolHealth,
+};
+pub use instructions::{
+    install_instructions, instructions_status, uninstall_instructions, AgentInstructions,
+    InstalledInstructions, InstructionsChange, InstructionsChangeKind, InstructionsResult,
+    InstructionsState, InstructionsWarning,
 };
 pub use observer::{BoardIssue, BoardNotification, BoardObserver, NotificationKind, ObserverError};
 pub use setup::{

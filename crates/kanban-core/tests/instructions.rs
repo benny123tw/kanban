@@ -37,6 +37,15 @@ impl Setup {
         }
     }
 
+    /// The same home with Codex in `directory`.
+    fn codex_profile(&self, directory: &str) -> HookHome {
+        HookHome {
+            home: self.root.clone(),
+            claude_config_dir: None,
+            codex_home: Some(self.root.join(directory)),
+        }
+    }
+
     fn with_agents() -> Self {
         let setup = Self::new();
         fs::create_dir(setup.root.join(".claude")).unwrap();
@@ -283,6 +292,103 @@ fn an_install_refuses_a_preview_that_no_longer_matches() {
 }
 
 #[test]
+fn a_preview_holds_only_for_the_profile_it_was_read_from() {
+    let setup = Setup::new();
+    let shared = setup.root.join("shared.md");
+    fs::write(&shared, "mine\n").unwrap();
+    let [first, second] = ["first", "second"].map(|directory| {
+        fs::create_dir(setup.root.join(directory)).unwrap();
+        symlink(&shared, setup.root.join(directory).join("AGENTS.md")).unwrap();
+        setup.codex_profile(directory)
+    });
+    let request = request(Agent::Codex, false);
+    let plan = instructions::plan_install(&first, request);
+    let token = plan.token.unwrap();
+
+    let refused = instructions::install(&second, request, &token);
+    assert!(refused.error.unwrap().contains("changed since the preview"));
+    assert_eq!(fs::read(&shared).unwrap(), b"mine\n");
+    assert_eq!(setup.files_in("second"), ["AGENTS.md"]);
+
+    let installed = instructions::install(&first, request, &token);
+    assert_eq!(installed.error, None);
+    assert_eq!(installed.backup_path, plan.backup_path);
+    assert!(installed
+        .backup_path
+        .unwrap()
+        .starts_with(setup.root.join("first")));
+
+    let added = instructions::plan_install(&first, request).token.unwrap();
+    let refused = instructions::uninstall_confirmed(&second, request, &added);
+    assert!(refused.error.unwrap().contains("changed since the preview"));
+    assert!(instructions::uninstall_confirmed(&first, request, &added).changed);
+}
+
+#[test]
+fn a_confirmed_uninstall_removes_only_what_was_shown() {
+    let add_a_line = |setup: &Setup| {
+        let edited = [&setup.bytes(Agent::Codex)[..], b"more\n"].concat();
+        fs::write(setup.file(Agent::Codex), edited).unwrap();
+    };
+    let record_another_copy = |setup: &Setup| {
+        setup.make_older(Agent::Codex);
+    };
+    let forget_the_block = |setup: &Setup| fs::remove_file(setup.record_path()).unwrap();
+    let changes: [&dyn Fn(&Setup); 3] = [&add_a_line, &record_another_copy, &forget_the_block];
+    for change in changes {
+        let setup = Setup::with_codex_file(b"mine\n");
+        setup.install(Agent::Codex);
+        let token = setup.plan(Agent::Codex, true).token.unwrap();
+        change(&setup);
+        let before = (
+            setup.bytes(Agent::Codex),
+            fs::read(setup.record_path()).ok(),
+        );
+
+        let confirmed = |token: &str| {
+            instructions::uninstall_confirmed(&setup.home, request(Agent::Codex, true), token)
+        };
+        let refused = confirmed(&token);
+        assert_nothing_changed(&refused);
+        assert!(refused.error.unwrap().contains("changed since the preview"));
+        let after = (
+            setup.bytes(Agent::Codex),
+            fs::read(setup.record_path()).ok(),
+        );
+        assert_eq!(after, before);
+
+        let fresh = setup.plan(Agent::Codex, true).token.unwrap();
+        let removed = confirmed(&fresh);
+        assert_eq!(removed.error, None);
+        assert_eq!(removed.changed, before.1.is_some());
+    }
+}
+
+#[test]
+fn a_confirmed_uninstall_leaves_another_profile_alone() {
+    let setup = Setup::new();
+    let [shown, other] = ["shown", "other"].map(|directory| {
+        fs::create_dir(setup.root.join(directory)).unwrap();
+        let home = setup.codex_profile(directory);
+        let request = request(Agent::Codex, true);
+        let token = instructions::plan_install(&home, request).token.unwrap();
+        assert!(instructions::install(&home, request, &token).changed);
+        home
+    });
+    let request = request(Agent::Codex, true);
+    let token = instructions::plan_install(&shown, request).token.unwrap();
+
+    let refused = instructions::uninstall_confirmed(&other, request, &token);
+    assert_nothing_changed(&refused);
+    assert!(refused.error.unwrap().contains("changed since the preview"));
+    assert!(setup.root.join("other/AGENTS.md").exists());
+
+    assert!(instructions::uninstall_confirmed(&shown, request, &token).changed);
+    assert!(!setup.root.join("shown/AGENTS.md").exists());
+    assert!(setup.root.join("other/AGENTS.md").exists());
+}
+
+#[test]
 fn a_plain_preview_does_not_permit_an_adoption() {
     let setup = Setup::with_codex_file(b"");
     fs::write(setup.file(Agent::Codex), codex_block()).unwrap();
@@ -347,6 +453,9 @@ fn a_newer_copy_is_left_for_the_newer_kanban() {
         setup.write_record(&record);
         let newer = setup.bytes(agent);
 
+        let shown = setup.status(agent).installed_text.unwrap();
+        assert!(shown.contains("ask first"));
+        assert!(String::from_utf8(newer.clone()).unwrap().contains(&shown));
         assert_nothing_changed(&setup.install(agent));
         assert_eq!(setup.bytes(agent), newer);
         assert!(setup.uninstall(agent).changed);
@@ -365,6 +474,7 @@ fn edited_text_is_never_replaced() {
         fs::write(setup.file(agent), &edited).unwrap();
 
         assert_eq!(setup.state(agent), InstructionsState::Edited);
+        assert_eq!(setup.status(agent).installed_text, None);
         for adopt in [false, true] {
             let refused = setup.try_install(agent, adopt);
             assert_eq!(refused.state, InstructionsState::Edited);
@@ -475,9 +585,16 @@ fn text_that_is_gone_is_neither_restored_nor_an_error() {
 
 #[test]
 fn an_unowned_copy_changes_hands_only_through_adoption() {
+    let crlf = TEMPLATE.replace('\n', "\r\n");
     let inputs = [
         (Agent::Claude, TEMPLATE.to_owned()),
-        (Agent::Claude, TEMPLATE.replace('\n', "\r\n")),
+        (Agent::Claude, crlf.clone()),
+        (Agent::Claude, TEMPLATE.trim_end().to_owned()),
+        (Agent::Claude, format!("{TEMPLATE}\n")),
+        (Agent::Claude, format!("{TEMPLATE}\r\n")),
+        (Agent::Claude, format!("{crlf}\n")),
+        (Agent::Claude, format!("{crlf}\r\n")),
+        (Agent::Claude, TEMPLATE.trim_end().replace('\n', "\r\n")),
         (Agent::Codex, format!("mine\n\n{}\n", codex_block())),
         (
             Agent::Codex,
@@ -548,13 +665,40 @@ fn text_that_the_user_brought_up_to_date_can_be_adopted() {
 }
 
 #[test]
+fn an_adopted_copy_without_its_final_line_break_is_updated_whole() {
+    let setup = Setup::with_agents();
+    let rule = setup.file(Agent::Claude);
+    fs::create_dir_all(rule.parent().unwrap()).unwrap();
+    fs::write(&rule, TEMPLATE.trim_end()).unwrap();
+    assert_eq!(setup.try_install(Agent::Claude, true).error, None);
+    assert_nothing_changed(&setup.install(Agent::Claude));
+
+    setup.make_older(Agent::Claude);
+    assert_eq!(
+        setup.state(Agent::Claude),
+        InstructionsState::UpdateAvailable
+    );
+    assert!(setup.install(Agent::Claude).changed);
+    assert_eq!(setup.bytes(Agent::Claude), TEMPLATE.as_bytes());
+}
+
+#[test]
 fn a_different_unowned_copy_is_a_conflict_even_with_adopt() {
-    for agent in Agent::ALL {
+    let crlf = TEMPLATE.replace('\n', "\r\n");
+    let copies = [
+        (Agent::Claude, "my own rule\n".to_owned()),
+        (Agent::Claude, String::new()),
+        (Agent::Claude, format!("{TEMPLATE}\n\n")),
+        (Agent::Claude, format!("{TEMPLATE}\n\r\n")),
+        (Agent::Claude, format!("{crlf}\r")),
+        (Agent::Claude, crlf.strip_suffix('\n').unwrap().to_owned()),
+        (Agent::Claude, crlf.replacen("\r\n\r\n", "\r\n\n", 1)),
+        (Agent::Claude, format!("{TEMPLATE} ")),
+        (Agent::Codex, format!("{BEGIN}\nmy own rule\n{END}\n")),
+        (Agent::Codex, format!("{BEGIN}\n{TEMPLATE}\n{END}\n")),
+    ];
+    for (agent, theirs) in copies {
         let setup = Setup::with_agents();
-        let theirs = match agent {
-            Agent::Claude => "my own rule\n".to_owned(),
-            Agent::Codex => format!("{BEGIN}\nmy own rule\n{END}\n"),
-        };
         fs::create_dir_all(setup.file(agent).parent().unwrap()).unwrap();
         fs::write(setup.file(agent), &theirs).unwrap();
         for adopt in [false, true] {
@@ -1094,11 +1238,7 @@ fn one_file_under_two_paths_is_one_destination() {
     let setup = Setup::with_agents();
     setup.install(Agent::Codex);
     symlink(setup.root.join(".codex"), setup.root.join("link")).unwrap();
-    let linked = HookHome {
-        home: setup.root.clone(),
-        claude_config_dir: None,
-        codex_home: Some(setup.root.join("link")),
-    };
+    let linked = setup.codex_profile("link");
     let request = request(Agent::Codex, false);
     let token = instructions::plan_install(&linked, request).token.unwrap();
     let repeat = instructions::install(&linked, request, &token);
@@ -1128,11 +1268,7 @@ fn uninstall_all_removes_recorded_files_that_the_environment_does_not_name() {
     let setup = Setup::with_agents();
     let elsewhere = setup.root.join("elsewhere");
     fs::create_dir(&elsewhere).unwrap();
-    let other = HookHome {
-        home: setup.root.clone(),
-        claude_config_dir: None,
-        codex_home: Some(elsewhere.clone()),
-    };
+    let other = setup.codex_profile("elsewhere");
     let request = request(Agent::Codex, false);
     let token = instructions::plan_install(&other, request).token.unwrap();
     assert!(instructions::install(&other, request, &token).changed);
