@@ -111,6 +111,20 @@ func aLiveRefreshWhileEditingKeepsTheDraftAndSaveWritesYourEdit() async throws {
 }
 
 @MainActor
+@Test func theHandoffIsTheCoresTextForTheTaskAsItIsNow() async throws {
+  let (model, directory) = try await openPulled("KAN-5")
+  defer { try? FileManager.default.removeItem(at: directory) }
+
+  let open = try #require(model.handoff)
+  #expect(open.hasPrefix("Continue Kanban task KAN-5: Idle task\n"))
+  #expect(open.contains("> write docs"))
+  #expect(open.contains("`kan claim KAN-5`") && !open.contains("`kan reopen KAN-5`"))
+
+  await model.markDone()
+  #expect(model.handoff?.contains("`kan reopen KAN-5`") == true)
+}
+
+@MainActor
 @Test func leavingTheTaskDropsTheDraft() async throws {
   let (model, directory) = try await openPulled("KAN-5")
   defer { try? FileManager.default.removeItem(at: directory) }

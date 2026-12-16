@@ -40,7 +40,7 @@ Common flags: --json, --session <agent:id>, --task <task>
 kan handoff KAN-42 | pbcopy
 ```
 
-The command changes nothing and needs no current session. Read it before you paste it into an agent that runs somewhere else, because it contains your prompts, notes, and local paths. [DESIGN §9.0](DESIGN.md#90-what-the-desktop-app-must-show-required) has the rules for the text.
+The command changes nothing and needs no current session. **Copy handoff** in the app copies the same text. Read it before you paste it into an agent that runs somewhere else, because it contains your prompts, notes, and local paths. [DESIGN §9.0](DESIGN.md#90-what-the-desktop-app-must-show-required) has the rules for the text.
 
 ## Clear finished tasks
 

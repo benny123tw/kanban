@@ -248,7 +248,7 @@ func controlChordsMoveThePaletteSelection(key: String, movement: KeyAction) thro
   #expect(actions(model).first?.title == "Copy resume command")
 
   await model.open("KAN-1")
-  #expect(actions(model).prefix(2).map(\.title) == ["Mark done", "Copy resume command"])
+  #expect(actions(model).prefix(3).map(\.title) == ["Mark done", "Copy handoff", "Copy resume command"])
   model.paletteOpen = true
   await model.perform(try #require(copyAction()))
   #expect(copied.latest == "claude --resume a1")
@@ -394,6 +394,33 @@ private final class ChangingLogs: @unchecked Sendable {
   await model.open("KAN-99")
   #expect(model.detailError != nil)
   #expect(actions(model).first?.id == "command:newTask", "a detail that was never read cannot act")
+}
+
+@MainActor
+@Test func copyHandoffCopiesTheOpenDetailsText() async throws {
+  let copied = CopiedText()
+  let (model, directory) = try await makeModel(mixedBoard, copied: copied)
+  defer { try? FileManager.default.removeItem(at: directory) }
+  func entry() -> PaletteEntry? { actions(model).first { $0.title == "Copy handoff" } }
+
+  model.selectedTaskID = "KAN-2"
+  #expect(entry() == nil, "a card selected on the board has no handoff to copy")
+
+  for (taskID, before) in [("KAN-2", ["Mark done"]), ("KAN-4", ["Reopen", "Archive"])] {
+    await model.open(taskID)
+    #expect(actions(model).prefix(before.count + 1).map(\.title) == before + ["Copy handoff"])
+    model.paletteOpen = true
+    await model.perform(try #require(entry()).action)
+    #expect(copied.latest == "Continue \(taskID)")
+    #expect(!model.paletteOpen)
+    #expect(model.page == .task(taskID))
+  }
+
+  model.closeDetail()
+  #expect(entry() == nil)
+  await model.open("KAN-99")
+  #expect(model.detailError != nil)
+  #expect(entry() == nil, "a detail that was never read has no text")
 }
 
 private let threeOpen = Array(mixedBoard.prefix(3))

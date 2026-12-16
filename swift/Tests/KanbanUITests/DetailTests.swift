@@ -342,6 +342,39 @@ private func makeModel(_ reader: DetailReader) async throws -> (BoardModel, URL)
 }
 
 @MainActor
+@Test func theHandoffWaitsForEachVisitsReadButNotForAnEdit() async throws {
+  let reader = DetailReader()
+  let (model, directory) = try await makeModel(reader)
+  defer { try? FileManager.default.removeItem(at: directory) }
+  defer { reader.release() }
+
+  reader.hold("KAN-5")
+  let opening = Task { await model.open("KAN-5") }
+  try #require(await runBlocking { reader.waitForHeldRead() }, "the detail read never started")
+  #expect(model.page == .task("KAN-5"))
+  #expect(model.handoff == nil, "the snapshot on screen has no handoff")
+  reader.release()
+  await opening.value
+  #expect(model.handoff == "Continue KAN-5")
+
+  model.beginEditing(.nextStep)
+  #expect(model.draft != nil)
+  #expect(model.handoff == "Continue KAN-5", "copying does not touch the draft")
+  model.cancelEditing()
+
+  await model.goBack()?.value
+  #expect(model.handoff == nil, "no detail is open")
+  reader.hold("KAN-5")
+  let returning = model.goForward()
+  try #require(await runBlocking { reader.waitForHeldRead() }, "the detail read never started")
+  #expect(model.detail?.task.id == "KAN-5", "the detail saved in history is on screen")
+  #expect(model.handoff == nil, "this visit has not read the task yet")
+  reader.release()
+  await returning?.value
+  #expect(model.handoff == "Continue KAN-5")
+}
+
+@MainActor
 @Test func historyWithoutCachedDetailPreviewsAndRestoresTheSnapshot() async throws {
   let reader = DetailReader()
   let (model, directory) = try await makeModel(reader)
