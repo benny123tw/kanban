@@ -20,7 +20,7 @@ use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
-use crate::config_file::{sidecar, STAGED_SUFFIX};
+use crate::config_file::{remove_if_present, sidecar, STAGED_SUFFIX};
 use crate::error::BoardError;
 use crate::lock::lock_exclusive;
 
@@ -837,14 +837,6 @@ fn remove_leftovers(bin: &Path) -> Result<(), BoardError> {
     })
 }
 
-fn remove_if_present(path: &Path) -> Result<(), BoardError> {
-    match fs::remove_file(path) {
-        Ok(()) => Ok(()),
-        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
-        Err(error) => Err(BoardError::io(path, error)),
-    }
-}
-
 /// `None` when the file is missing, not a regular file, unreadable, or does not parse: none of those proves who
 /// installed the pair.
 fn read_json<T: for<'de> Deserialize<'de>>(path: &Path) -> Result<Option<T>, BoardError> {
@@ -877,7 +869,7 @@ fn write_json<T: Serialize>(path: &Path, value: &T) -> Result<(), BoardError> {
         })
 }
 
-fn sha256_hex(bytes: &[u8]) -> String {
+pub(crate) fn sha256_hex(bytes: &[u8]) -> String {
     Sha256::digest(bytes)
         .iter()
         .map(|byte| format!("{byte:02x}"))

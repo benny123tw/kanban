@@ -6,6 +6,7 @@ pub mod error;
 pub mod git;
 pub mod health;
 pub mod hooks;
+pub mod instructions;
 mod lock;
 pub mod login_shell;
 pub mod paths;

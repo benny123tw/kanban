@@ -80,6 +80,11 @@ impl FileEdit<'_> {
         staged.rename(self.target)
     }
 
+    pub(crate) fn delete(&self, backup_path: &mut Option<PathBuf>) -> Result<(), BoardError> {
+        self.back_up(backup_path)?;
+        fs::remove_file(self.target).map_err(|error| BoardError::io(self.target, error))
+    }
+
     fn back_up(&self, backup_path: &mut Option<PathBuf>) -> Result<(), BoardError> {
         self.ensure_original()?;
         let Some(original) = self.original else {
@@ -116,6 +121,14 @@ pub(crate) fn sidecar(path: &Path, suffix: &str) -> PathBuf {
     let mut name = OsString::from(path.file_name().unwrap());
     name.push(suffix);
     path.with_file_name(name)
+}
+
+pub(crate) fn remove_if_present(path: &Path) -> Result<(), BoardError> {
+    match fs::remove_file(path) {
+        Ok(()) => Ok(()),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
+        Err(error) => Err(BoardError::io(path, error)),
+    }
 }
 
 pub(crate) fn next_backup_path(path: &Path, timestamp_ms: u64) -> Result<PathBuf, BoardError> {
@@ -174,10 +187,10 @@ fn leap_year(year: u32) -> bool {
     year % 4 == 0 && (year % 100 != 0 || year % 400 == 0)
 }
 
-struct StagedFile(Option<PathBuf>);
+pub(crate) struct StagedFile(Option<PathBuf>);
 
 impl StagedFile {
-    fn write(
+    pub(crate) fn write(
         path: PathBuf,
         bytes: &[u8],
         permissions: Option<Permissions>,
@@ -205,7 +218,7 @@ impl StagedFile {
         self.0.as_deref().unwrap()
     }
 
-    fn rename(mut self, destination: &Path) -> Result<(), BoardError> {
+    pub(crate) fn rename(mut self, destination: &Path) -> Result<(), BoardError> {
         fs::rename(self.path(), destination).map_err(|error| BoardError::io(destination, error))?;
         self.0 = None;
         Ok(())
