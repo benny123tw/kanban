@@ -406,13 +406,11 @@ fn an_uninstall_of_untouched_text_restores_the_original() {
     for agent in Agent::ALL {
         let setup = Setup::with_agents();
         setup.install(agent);
-        let installed = setup.bytes(agent);
 
         let removed = setup.uninstall(agent);
         assert_eq!(removed.error, None);
         assert_eq!(removed.state, InstructionsState::NotAdded);
         assert!(removed.changed);
-        assert_eq!(fs::read(removed.backup_path.unwrap()).unwrap(), installed);
         assert!(!setup.file(agent).exists());
         assert!(!setup.record_path().exists());
         assert_eq!(setup.files_in(".kanban"), [""; 0]);
@@ -425,6 +423,33 @@ fn an_uninstall_of_untouched_text_restores_the_original() {
     setup.install(Agent::Claude);
     setup.uninstall(Agent::Claude);
     assert!(setup.root.join(".claude/rules").is_dir());
+}
+
+#[test]
+fn an_uninstall_backs_up_a_file_only_if_it_holds_text_of_the_user() {
+    for agent in Agent::ALL {
+        let setup = Setup::with_agents();
+        setup.install(agent);
+        assert_eq!(setup.uninstall(agent).backup_path, None);
+        let directory = setup.file(agent).parent().unwrap().to_owned();
+        assert_eq!(fs::read_dir(directory).unwrap().count(), 0);
+    }
+
+    let setup = Setup::with_agents();
+    fs::create_dir(setup.root.join(".claude/rules")).unwrap();
+    fs::write(setup.file(Agent::Claude), TEMPLATE).unwrap();
+    assert_eq!(setup.try_install(Agent::Claude, true).error, None);
+    assert_eq!(setup.uninstall(Agent::Claude).backup_path, None);
+    assert_eq!(setup.files_in(".claude/rules"), [""; 0]);
+
+    let setup = Setup::with_agents();
+    setup.install(Agent::Codex);
+    let mut file = setup.bytes(Agent::Codex);
+    file.extend(b"mine\n");
+    fs::write(setup.file(Agent::Codex), &file).unwrap();
+    let removed = setup.uninstall(Agent::Codex);
+    assert_eq!(fs::read(removed.backup_path.unwrap()).unwrap(), file);
+    assert_eq!(setup.bytes(Agent::Codex), b"mine\n");
 }
 
 #[test]
@@ -878,6 +903,116 @@ fn a_link_that_leads_elsewhere_stops_every_command() {
         assert!(setup.record_path().exists());
         assert_eq!(fs::read(&first).unwrap(), installed);
         assert_eq!(fs::read(setup.file(Agent::Codex)).ok(), before);
+    }
+}
+
+#[test]
+fn a_recorded_file_that_cannot_be_checked_stays_recorded() {
+    let remove_the_link = |setup: &Setup| fs::remove_file(setup.file(Agent::Codex)).unwrap();
+    let remove_the_directory =
+        |setup: &Setup| fs::remove_dir_all(setup.root.join(".codex")).unwrap();
+    let keep_the_link = |_: &Setup| {};
+    let changes: [&dyn Fn(&Setup); 3] = [&remove_the_link, &remove_the_directory, &keep_the_link];
+    for change in changes {
+        let setup = Setup::with_agents();
+        let locked = setup.root.join("locked");
+        let target = locked.join("AGENTS.md");
+        fs::create_dir(&locked).unwrap();
+        fs::write(&target, "mine\n").unwrap();
+        symlink(&target, setup.file(Agent::Codex)).unwrap();
+        setup.install(Agent::Codex);
+        let (installed, record) = (fs::read(&target).unwrap(), setup.record());
+        change(&setup);
+
+        fs::set_permissions(&locked, Permissions::from_mode(0o000)).unwrap();
+        let reports = [
+            setup.status(Agent::Codex),
+            setup.try_install(Agent::Codex, false),
+            setup.uninstall(Agent::Codex),
+            setup.uninstall_all().remove(0),
+        ];
+        fs::set_permissions(&locked, Permissions::from_mode(0o700)).unwrap();
+
+        for report in reports {
+            assert_eq!(report.state, InstructionsState::Invalid);
+            assert_nothing_changed(&report);
+            let error = report.error.unwrap();
+            assert!(error.contains("ermission denied"), "{error}");
+        }
+        assert_eq!(setup.record(), record);
+        assert_eq!(fs::read(&target).unwrap(), installed);
+    }
+}
+
+#[test]
+fn rules_that_cannot_be_listed_are_a_warning() {
+    let setup = Setup::with_agents();
+    setup.install(Agent::Claude);
+    let rules = setup.root.join(".claude/rules");
+    fs::set_permissions(&rules, Permissions::from_mode(0o300)).unwrap();
+    let report = setup.status(Agent::Claude);
+    fs::set_permissions(&rules, Permissions::from_mode(0o700)).unwrap();
+    assert_eq!(report.state, InstructionsState::Added);
+    assert_eq!(report.warnings.len(), 1);
+    assert_eq!(report.warnings[0].kind, WarningKind::NotChecked);
+    assert_eq!(report.warnings[0].path, rules);
+}
+
+#[test]
+fn staged_files_of_another_process_are_left_alone() {
+    for agent in Agent::ALL {
+        let setup = Setup::with_agents();
+        let file = setup.file(agent);
+        fs::create_dir_all(file.parent().unwrap()).unwrap();
+        let others = [".kanban-tmp", ".kanban-tmp-1"].map(|suffix| {
+            let name = file.file_name().unwrap().to_str().unwrap();
+            file.with_file_name(format!("{name}{suffix}"))
+        });
+        for other in &others {
+            fs::write(other, "theirs").unwrap();
+        }
+        let assert_kept = || {
+            for other in &others {
+                assert_eq!(fs::read_to_string(other).unwrap(), "theirs");
+            }
+        };
+
+        setup.install(agent);
+        assert_kept();
+        setup.make_older(agent);
+        setup.install(agent);
+        assert_kept();
+        assert!(setup.uninstall(agent).changed);
+        assert_kept();
+
+        setup.install(agent);
+        let edited = String::from_utf8(setup.bytes(agent)).unwrap();
+        fs::write(&file, edited.replace("Kanban", "Board")).unwrap();
+        assert_eq!(setup.uninstall(agent).error, None);
+        assert_kept();
+    }
+}
+
+#[test]
+fn a_record_that_cannot_be_cleaned_up_stops_an_uninstall() {
+    for recorded in [false, true] {
+        let setup = Setup::with_agents();
+        if recorded {
+            setup.install(Agent::Claude);
+        }
+        let blocked = setup.root.join(".kanban/instructions.json.kanban-tmp");
+        fs::create_dir_all(&blocked).unwrap();
+
+        let all = instructions::uninstall_all(&setup.home, TIME).unwrap_err();
+        let one = setup.uninstall(Agent::Claude).error.unwrap();
+        for error in [all.to_string(), one] {
+            assert!(error.contains(blocked.to_str().unwrap()), "{error}");
+        }
+        assert_eq!(setup.file(Agent::Claude).exists(), recorded);
+
+        fs::remove_dir(&blocked).unwrap();
+        assert_eq!(setup.uninstall_all().len(), usize::from(recorded));
+        assert_eq!(setup.files_in(".kanban"), [""; 0]);
     }
 }
 

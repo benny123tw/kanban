@@ -8,7 +8,9 @@ mod record;
 mod tests;
 mod text;
 
+use std::collections::hash_map::RandomState;
 use std::fs;
+use std::hash::BuildHasher;
 use std::io;
 use std::ops::Range;
 use std::path::{Path, PathBuf};
@@ -18,8 +20,8 @@ use sha2::{Digest, Sha256};
 
 use crate::archive::sync_directory;
 use crate::config_file::{
-    dangling_link, next_backup_path, read_file, remove_if_present, sidecar, FileContents, FileEdit,
-    STAGED_SUFFIX,
+    dangling_link, entry_at, exists, next_backup_path, read_file, remove_if_present, FileContents,
+    FileEdit,
 };
 use crate::error::BoardError;
 use crate::hooks::{Agent, HookHome};
@@ -183,10 +185,10 @@ pub fn install(home: &HookHome, request: InstallRequest, token: &str) -> Instruc
     if report.error.is_some() {
         return report;
     }
-    let result = match plan {
+    let result = inspection.discard_staged().and_then(|()| match plan {
         Some(plan) => inspection.apply(&mut store, plan, request.timestamp_ms, &mut report),
-        None => inspection.finish_update(&mut store),
-    };
+        None => inspection.finish(&mut store),
+    });
     if let Err(error) = result {
         report.error = Some(error.to_string());
     }
@@ -196,7 +198,11 @@ pub fn install(home: &HookHome, request: InstallRequest, token: &str) -> Instruc
 /// Removes Kanban's text from the file that `home` names. Text that the user changed stays, and Kanban forgets it.
 pub fn uninstall(home: &HookHome, agent: Agent, timestamp_ms: u64) -> InstructionsReport {
     let path = file_path(home, agent);
-    let mut store = match Store::open_existing(&home.home) {
+    let opened = Store::open_existing(&home.home).and_then(|mut store| {
+        store.as_mut().map_or(Ok(()), Store::clean_up)?;
+        Ok(store)
+    });
+    let mut store = match opened {
         Ok(store) => store,
         Err(error) => return unreadable_record(agent, path, &error),
     };
@@ -209,10 +215,11 @@ pub fn uninstall_all(
     home: &HookHome,
     timestamp_ms: u64,
 ) -> Result<Vec<InstructionsReport>, BoardError> {
-    Ok(match RecordedInstructions::open(home)? {
-        Some(recorded) => recorded.uninstall(timestamp_ms),
-        None => Vec::new(),
-    })
+    let Some(mut recorded) = RecordedInstructions::open(home)? else {
+        return Ok(Vec::new());
+    };
+    recorded.clean_up()?;
+    Ok(recorded.uninstall(timestamp_ms))
 }
 
 /// Every recorded file, locked so that no other Kanban process changes one between a check and its removal.
@@ -235,11 +242,13 @@ impl RecordedInstructions {
             .collect()
     }
 
+    /// Call this before `uninstall`, so that a record that cannot change stops the command before any file does.
+    pub(crate) fn clean_up(&mut self) -> Result<(), BoardError> {
+        self.0.clean_up()
+    }
+
     pub(crate) fn uninstall(mut self, timestamp_ms: u64) -> Vec<InstructionsReport> {
         let inspections: Vec<_> = self.inspections().collect();
-        if inspections.is_empty() {
-            let _ = self.0.save(Vec::new());
-        }
         inspections
             .into_iter()
             .map(|inspection| inspection.uninstall(Some(&mut self.0), timestamp_ms))
@@ -353,10 +362,11 @@ impl Inspection {
             .filter(|entry| entry.agent != agent)
             .find(leads_here);
         let place = match Self::blocked(agent, &path, &resolved, entry, other) {
-            Some(blocked) => Place::Blocked(blocked),
-            None => resolved
+            Ok(Some(blocked)) => Place::Blocked(blocked),
+            Ok(None) => resolved
                 .and_then(|resolved| Self::read(agent, &path, resolved, entry))
                 .unwrap_or_else(Place::Unreadable),
+            Err(error) => Place::Unreadable(error),
         };
         Self {
             entry: entry.cloned(),
@@ -372,26 +382,29 @@ impl Inspection {
         resolved: &Result<PathBuf, BoardError>,
         entry: Option<&Entry>,
         other: Option<&Entry>,
-    ) -> Option<Blocked> {
-        if let Some(link) = dangling_link(path) {
-            return Some(Blocked::Dangling(link.to_owned()));
+    ) -> Result<Option<Blocked>, BoardError> {
+        if let Some(link) = dangling_link(path)? {
+            return Ok(Some(Blocked::Dangling(link.to_owned())));
         }
-        if agent == Agent::Claude && path.is_symlink() {
-            return Some(Blocked::LinkedRule);
+        let is_link = entry_at(path)?.is_some_and(|entry| entry.is_symlink());
+        if agent == Agent::Claude && is_link {
+            return Ok(Some(Blocked::LinkedRule));
         }
-        let resolved = resolved.as_ref().ok()?;
+        let Ok(resolved) = resolved else {
+            return Ok(None);
+        };
         if let Some(Entry { resolved_path, .. }) = entry {
-            if resolved_path != resolved && (path.exists() || resolved_path.exists()) {
-                return Some(Blocked::Moved {
+            if resolved_path != resolved && (exists(path)? || exists(resolved_path)?) {
+                return Ok(Some(Blocked::Moved {
                     resolved: resolved.clone(),
                     recorded: resolved_path.clone(),
-                });
+                }));
             }
         }
-        other.map(|other| Blocked::Shared {
+        Ok(other.map(|other| Blocked::Shared {
             resolved: resolved.clone(),
             agent: other.agent,
-        })
+        }))
     }
 
     fn read(
@@ -535,21 +548,20 @@ impl Inspection {
     fn warnings(&self) -> Vec<InstructionsWarning> {
         let directory = self.config_dir();
         let mut warnings = Vec::new();
+        let not_checked = |path: PathBuf, error: BoardError| InstructionsWarning {
+            kind: WarningKind::NotChecked,
+            message: format!("{} could not be checked: {error}", path.display()),
+            path,
+        };
         let mut check = |path: PathBuf, kind, applies: &dyn Fn(&[u8]) -> bool, message: &str| {
-            let (kind, message) = match read_file(&path) {
-                Ok(Some(file)) if applies(&file.bytes) => {
-                    (kind, format!("{} {message}", path.display()))
-                }
+            warnings.push(match read_file(&path) {
+                Ok(Some(file)) if applies(&file.bytes) => InstructionsWarning {
+                    kind,
+                    message: format!("{} {message}", path.display()),
+                    path,
+                },
                 Ok(_) => return,
-                Err(error) => (
-                    WarningKind::NotChecked,
-                    format!("{} could not be checked: {error}", path.display()),
-                ),
-            };
-            warnings.push(InstructionsWarning {
-                kind,
-                path,
-                message,
+                Err(error) => not_checked(path, error),
             });
         };
         let mentions_claim = |bytes: &[u8]| text::contains(bytes, CLAIM_COMMAND);
@@ -557,14 +569,19 @@ impl Inspection {
                          can get both.";
         match self.agent {
             Agent::Claude => {
-                let rules = fs::read_dir(directory.join("rules"))
+                let rules = directory.join("rules");
+                let listed = fs::read_dir(&rules).and_then(Iterator::collect::<Result<Vec<_>, _>>);
+                let (entries, error) = match listed {
+                    Ok(entries) => (entries, None),
+                    Err(error) if error.kind() == io::ErrorKind::NotFound => (Vec::new(), None),
+                    Err(error) => (Vec::new(), Some(error)),
+                };
+                let mut files: Vec<_> = entries
                     .into_iter()
-                    .flatten()
-                    .flatten()
                     .map(|rule| rule.path())
                     .filter(|rule| rule.extension().is_some_and(|extension| extension == "md"))
-                    .filter(|rule| *rule != self.path && !rule.is_dir());
-                let mut files: Vec<_> = rules.collect();
+                    .filter(|rule| *rule != self.path && !rule.is_dir())
+                    .collect();
                 files.sort();
                 files.insert(0, directory.join("CLAUDE.md"));
                 for file in files {
@@ -574,6 +591,10 @@ impl Inspection {
                         &mentions_claim,
                         duplicate,
                     );
+                }
+                if let Some(error) = error {
+                    let error = BoardError::io(&rules, error);
+                    warnings.push(not_checked(rules, error));
                 }
             }
             Agent::Codex => {
@@ -623,6 +644,7 @@ impl Inspection {
             resolved_path: resolved.clone(),
             installed,
             replacing,
+            staged: None,
         };
         match text {
             Text::Absent => {
@@ -696,43 +718,52 @@ impl Inspection {
         timestamp_ms: u64,
         report: &mut InstructionsReport,
     ) -> Result<(), BoardError> {
-        let Place::File {
-            resolved, original, ..
-        } = &self.place
-        else {
-            return Ok(());
-        };
-        let before = store.entries.clone();
-        store.put(plan.entry.clone())?;
-        checkpoint(Step::Recorded);
         if plan.kind != ChangeKind::Adopt {
-            let edit = self.edit(resolved, original.as_ref(), timestamp_ms);
-            let written = create_parent(resolved)
-                .and_then(|()| discard_staged(resolved))
-                .and_then(|()| edit.write(&plan.file, &mut report.backup_path));
-            if let Err(error) = written {
-                // The new record is harmless without its text, so a failure to undo it is not worth reporting.
-                let _ = store.save(before);
-                return Err(error);
-            }
-            report.changed = true;
-            checkpoint(Step::Written);
-            sync_directory(resolved.parent().unwrap())?;
+            self.write(store, &plan.entry, &plan.file, timestamp_ms, report)?;
         }
         report.state = InstructionsState::Added;
         report.reason = None;
         report.adoptable = false;
-        if plan.entry.replacing.is_none() {
-            return Ok(());
-        }
         store.put(Entry {
             replacing: None,
             ..plan.entry
         })
     }
 
-    /// Completes the record of an update that stopped after it wrote the file.
-    fn finish_update(&self, store: &mut Store) -> Result<(), BoardError> {
+    /// Replaces the agent's file. Saves `entry` first, so that the record always covers what is on the disk.
+    fn write(
+        &self,
+        store: &mut Store,
+        entry: &Entry,
+        bytes: &[u8],
+        timestamp_ms: u64,
+        report: &mut InstructionsReport,
+    ) -> Result<(), BoardError> {
+        let before = store.entries.clone();
+        let entry = Entry {
+            // Random, because a Kanban with another home, and so another lock, can write the same file.
+            staged: Some(RandomState::new().hash_one(())),
+            ..entry.clone()
+        };
+        let target = &entry.resolved_path;
+        let staged = entry.staged_path().unwrap();
+        store.put(entry.clone())?;
+        checkpoint(Step::Recorded);
+        let edit = self.edit(target, self.original(), timestamp_ms);
+        let written =
+            create_parent(target).and_then(|()| edit.write(staged, bytes, &mut report.backup_path));
+        if let Err(error) = written {
+            // An entry that is ahead of its file is harmless, so a failure to undo it is not worth reporting.
+            let _ = store.save(before);
+            return Err(error);
+        }
+        report.changed = true;
+        checkpoint(Step::Written);
+        sync_directory(target.parent().unwrap())
+    }
+
+    /// Completes the record of an install that stopped after it wrote the file.
+    fn finish(&self, store: &mut Store) -> Result<(), BoardError> {
         match (&self.entry, &self.place) {
             (
                 Some(entry),
@@ -740,12 +771,21 @@ impl Inspection {
                     text: Text::Ours { copy, .. },
                     ..
                 },
-            ) if entry.replacing.is_some() => store.put(Entry {
+            ) if entry.replacing.is_some() || entry.staged.is_some() => store.put(Entry {
                 installed: copy.clone(),
                 replacing: None,
+                staged: None,
                 ..entry.clone()
             }),
             _ => Ok(()),
+        }
+    }
+
+    /// Removes the staged file that an interrupted write left. The record names it, so no other file can go.
+    fn discard_staged(&self) -> Result<(), BoardError> {
+        match self.entry.as_ref().and_then(Entry::staged_path) {
+            Some(staged) => remove_if_present(&staged),
+            None => Ok(()),
         }
     }
 
@@ -767,7 +807,8 @@ impl Inspection {
         }
         if let (Some(store), Some(entry)) = (store, &self.entry) {
             let removed = self
-                .remove_text(timestamp_ms, &mut report)
+                .discard_staged()
+                .and_then(|()| self.remove_text(store, entry, timestamp_ms, &mut report))
                 .and_then(|()| store.remove(entry));
             if let Err(error) = removed {
                 report.error = Some(error.to_string());
@@ -792,19 +833,17 @@ impl Inspection {
 
     fn remove_text(
         &self,
+        store: &mut Store,
+        entry: &Entry,
         timestamp_ms: u64,
         report: &mut InstructionsReport,
     ) -> Result<(), BoardError> {
         let Place::File {
             resolved,
-            original,
-            text,
+            original: Some(original),
+            text: Text::Ours { range, copy, .. },
         } = &self.place
         else {
-            return Ok(());
-        };
-        discard_staged(resolved)?;
-        let (Some(original), Text::Ours { range, copy, .. }) = (original, text) else {
             return Ok(());
         };
         let rest = text::remove(
@@ -813,17 +852,17 @@ impl Inspection {
             &copy.separator_before,
             &copy.separator_after,
         );
-        let edit = self.edit(resolved, Some(original), timestamp_ms);
         // A rule file is Kanban's text and nothing else, even if Kanban adopted it.
         if rest.is_empty() && (copy.created_file || self.agent == Agent::Claude) {
-            edit.delete(&mut report.backup_path)?;
+            self.edit(resolved, Some(original), timestamp_ms).delete()?;
+            report.changed = true;
+            checkpoint(Step::Written);
+            sync_directory(resolved.parent().unwrap())?;
         } else {
-            edit.write(&rest, &mut report.backup_path)?;
+            self.write(store, entry, &rest, timestamp_ms, report)?;
         }
         report.state = InstructionsState::NotAdded;
-        report.changed = true;
-        checkpoint(Step::Written);
-        sync_directory(resolved.parent().unwrap())
+        Ok(())
     }
 
     fn edit<'a>(
@@ -997,11 +1036,6 @@ fn unreadable_record(agent: Agent, path: PathBuf, error: &BoardError) -> Instruc
 fn create_parent(path: &Path) -> Result<(), BoardError> {
     let parent = path.parent().unwrap();
     fs::create_dir_all(parent).map_err(|error| BoardError::io(parent, error))
-}
-
-/// Removes a staged file that an interrupted write left. The record's lock rules out a live writer.
-fn discard_staged(target: &Path) -> Result<(), BoardError> {
-    remove_if_present(&sidecar(target, STAGED_SUFFIX))
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

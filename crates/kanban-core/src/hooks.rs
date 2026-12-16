@@ -8,8 +8,8 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Map, Value};
 
 use crate::config_file::{
-    config_target, dangling_link, invalid_config, next_backup_path, read_file, FileContents,
-    FileEdit,
+    config_target, dangling_link, invalid_config, next_backup_path, read_file, sidecar,
+    FileContents, FileEdit, STAGED_SUFFIX,
 };
 use crate::instructions::{InstructionsReport, RecordedInstructions};
 use crate::login_shell::LoginShell;
@@ -280,10 +280,12 @@ pub fn uninstall_all(
             }
             let mut report = status(home, agent);
             if report.state == HookState::NotFound {
-                let Some(link) = dangling_link(&directory) else {
-                    continue;
+                let error = match dangling_link(&directory) {
+                    Ok(None) => continue,
+                    Ok(Some(link)) => invalid_config(link, "link to a missing target"),
+                    Err(error) => error,
                 };
-                report.error = Some(invalid_config(link, "link to a missing target").to_string());
+                report.error = Some(error.to_string());
             }
             if report.error.is_some() {
                 unreadable.push(report);
@@ -292,7 +294,7 @@ pub fn uninstall_all(
             }
         }
     }
-    let recorded = RecordedInstructions::open(home)?;
+    let mut recorded = RecordedInstructions::open(home)?;
     let blocked = recorded
         .as_ref()
         .map_or_else(Vec::new, RecordedInstructions::blocked);
@@ -301,6 +303,9 @@ pub fn uninstall_all(
             hooks: unreadable,
             instructions: blocked,
         });
+    }
+    if let Some(recorded) = &mut recorded {
+        recorded.clean_up()?;
     }
     Ok(UninstallAllReport {
         hooks: found
@@ -619,7 +624,9 @@ fn write_config(
         resolve: config_target,
         timestamp_ms,
     };
-    edit.write(&bytes, &mut report.backup_path)?;
+    // Every hook edit stages under this name, and creating the file fails if it exists, so only one runs at a time.
+    let staged = sidecar(target, STAGED_SUFFIX);
+    edit.write(staged, &bytes, &mut report.backup_path)?;
     report.changed = true;
     Ok(())
 }

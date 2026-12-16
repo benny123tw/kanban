@@ -1,7 +1,7 @@
 //! Reads and replaces config files that also hold the user's own text.
 
 use std::ffi::OsString;
-use std::fs::{self, OpenOptions, Permissions};
+use std::fs::{self, Metadata, OpenOptions, Permissions};
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -13,12 +13,32 @@ use crate::error::BoardError;
 
 pub(crate) const STAGED_SUFFIX: &str = ".kanban-tmp";
 
+/// Follows links. Unlike `Path::exists`, it does not take a path that cannot be checked for a missing one.
+pub(crate) fn exists(path: &Path) -> Result<bool, BoardError> {
+    path.try_exists()
+        .map_err(|error| BoardError::io(path, error))
+}
+
+/// What is at `path` itself, without following a link there.
+pub(crate) fn entry_at(path: &Path) -> Result<Option<Metadata>, BoardError> {
+    match fs::symlink_metadata(path) {
+        Ok(metadata) => Ok(Some(metadata)),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
+        Err(error) => Err(BoardError::io(path, error)),
+    }
+}
+
 /// The link that keeps a missing path from resolving: the path itself or a directory above it.
-pub(crate) fn dangling_link(path: &Path) -> Option<&Path> {
+pub(crate) fn dangling_link(path: &Path) -> Result<Option<&Path>, BoardError> {
     // A path that ends in a slash names the link's target. `as_path` drops the slash.
     let path = path.components().as_path();
-    path.ancestors()
-        .find(|ancestor| ancestor.is_symlink() && !ancestor.exists())
+    for ancestor in path.ancestors() {
+        let is_link = entry_at(ancestor)?.is_some_and(|entry| entry.is_symlink());
+        if is_link && !exists(ancestor)? {
+            return Ok(Some(ancestor));
+        }
+    }
+    Ok(None)
 }
 
 pub(crate) fn invalid_config(path: &Path, message: impl std::fmt::Display) -> BoardError {
@@ -67,21 +87,24 @@ pub(crate) struct FileEdit<'a> {
 }
 
 impl FileEdit<'_> {
-    /// Sets `backup_path` as soon as the backup exists, so that a later failure can still name it.
+    /// Writes `bytes` to `staged` first, which must be next to `target` and must not exist. Sets `backup_path` as
+    /// soon as the backup exists, so that a later failure can still name it.
     pub(crate) fn write(
         &self,
+        staged: PathBuf,
         bytes: &[u8],
         backup_path: &mut Option<PathBuf>,
     ) -> Result<(), BoardError> {
-        // Exclusive staging serializes Kanban writers. Re-read before replacement to detect external edits.
         let permissions = self.original.map(|file| file.permissions.clone());
-        let staged = StagedFile::write(sidecar(self.target, STAGED_SUFFIX), bytes, permissions)?;
+        let staged = StagedFile::write(staged, bytes, permissions)?;
+        // This also reads the file again just before the replacement, to detect an edit from outside Kanban.
         self.back_up(backup_path)?;
         staged.rename(self.target)
     }
 
-    pub(crate) fn delete(&self, backup_path: &mut Option<PathBuf>) -> Result<(), BoardError> {
-        self.back_up(backup_path)?;
+    /// Makes no backup, so it is only for a file without any text of the user's.
+    pub(crate) fn delete(&self) -> Result<(), BoardError> {
+        self.ensure_original()?;
         fs::remove_file(self.target).map_err(|error| BoardError::io(self.target, error))
     }
 

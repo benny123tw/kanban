@@ -2,7 +2,6 @@
 //! Kanban's.
 
 use std::fs::{self, File};
-use std::io;
 use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
@@ -10,7 +9,7 @@ use serde::{Deserialize, Serialize};
 use super::config_dir;
 use crate::archive::sync_directory;
 use crate::config_file::{
-    dangling_link, invalid_config, remove_if_present, sidecar, StagedFile, STAGED_SUFFIX,
+    dangling_link, entry_at, invalid_config, remove_if_present, sidecar, StagedFile, STAGED_SUFFIX,
 };
 use crate::error::BoardError;
 use crate::hooks::Agent;
@@ -43,6 +42,9 @@ pub(super) struct Entry {
     /// The copy that an update is replacing, until the update is finished. Either can be in the file.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) replacing: Option<Installed>,
+    /// Identifies the staged file of a write that has not finished. See `staged_path`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) staged: Option<u64>,
 }
 
 impl Entry {
@@ -53,6 +55,15 @@ impl Entry {
             .into_iter()
             .flatten()
             .find(|copy| copy.sha256 == sha256)
+    }
+
+    /// The file that an unfinished write creates before it replaces `resolved_path`.
+    pub(super) fn staged_path(&self) -> Option<PathBuf> {
+        let id = self.staged?;
+        Some(sidecar(
+            &self.resolved_path,
+            &format!("{STAGED_SUFFIX}-{id}"),
+        ))
     }
 
     pub(super) fn is_for(&self, other: &Entry) -> bool {
@@ -74,14 +85,13 @@ pub(super) fn path(home: &Path) -> PathBuf {
 /// An error never means that there is no record.
 pub(super) fn read(home: &Path) -> Result<Vec<Entry>, BoardError> {
     let path = path(home);
-    if let Some(link) = dangling_link(&path) {
+    if let Some(link) = dangling_link(&path)? {
         return Err(invalid_config(link, "link to a missing target"));
     }
-    match fs::symlink_metadata(&path) {
-        Ok(metadata) if metadata.is_file() => {}
-        Ok(_) => return Err(invalid_config(&path, "expected a regular file")),
-        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
-        Err(error) => return Err(BoardError::io(path, error)),
+    match entry_at(&path)? {
+        Some(metadata) if metadata.is_file() => {}
+        Some(_) => return Err(invalid_config(&path, "expected a regular file")),
+        None => return Ok(Vec::new()),
     }
     let bytes = fs::read(&path).map_err(|error| BoardError::io(&path, error))?;
     parse(&path, &bytes)
@@ -117,6 +127,10 @@ fn parse(path: &Path, bytes: &[u8]) -> Result<Vec<Entry>, BoardError> {
             let path = entry.path.display();
             return Err(damaged(&format!("{path} is not a path for {agent}")));
         }
+        if entry.resolved_path.file_name().is_none() {
+            let path = entry.resolved_path.display();
+            return Err(damaged(&format!("{path} is not a file")));
+        }
     }
     Ok(record.entries)
 }
@@ -147,7 +161,10 @@ impl Store {
     pub(super) fn open_existing(home: &Path) -> Result<Option<Self>, BoardError> {
         let path = path(home);
         let unfinished = sidecar(&path, STAGED_SUFFIX);
-        if read(home)?.is_empty() && !path.exists() && !unfinished.exists() {
+        let nothing = read(home)?.is_empty()
+            && entry_at(&path)?.is_none()
+            && entry_at(&unfinished)?.is_none();
+        if nothing {
             return Ok(None);
         }
         Self::open(home).map(Some)
@@ -166,8 +183,16 @@ impl Store {
 
     pub(super) fn remove(&mut self, entry: &Entry) -> Result<(), BoardError> {
         let mut entries = self.entries.clone();
-        entries.retain(|existing| existing != entry);
+        entries.retain(|existing| !existing.is_for(entry));
         self.save(entries)
+    }
+
+    /// Removes what an interrupted write left, and a record without entries.
+    pub(super) fn clean_up(&mut self) -> Result<(), BoardError> {
+        if self.entries.is_empty() {
+            return self.save(Vec::new());
+        }
+        remove_if_present(&sidecar(&self.path, STAGED_SUFFIX))
     }
 
     /// Writes `entries`, or deletes the file when there are none.

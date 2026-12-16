@@ -532,14 +532,17 @@ A recap never replaces the intent or the next step, and you cannot edit it. Kanb
 
 **Where it goes.** Claude Code loads every `.md` file in `~/.claude/rules/`, so Kanban has a file there, `kanban.md`, and never edits `CLAUDE.md`. Codex has no such folder for text. It reads one `AGENTS.md`, so Kanban adds one block at the end, between two HTML comments. A missing config directory means the agent is not set up, and Kanban does not create it.
 
-**The record decides what is Kanban's, not the text.** `~/.kanban/instructions.json` has one entry for each agent and file: the path, the file it resolved to, the SHA-256 of the exact text, the template revision, the line breaks that Kanban added around a Codex block, and whether Kanban created the file. Kanban changes or deletes only text whose hash is in the record. Matching the content instead would claim a copy that you pasted yourself, and would need every earlier text in `kan` to recognize an older one.
+**The record decides what is Kanban's, not the text.** `~/.kanban/instructions.json` has one entry for each agent and file: the path, the file it resolved to, the SHA-256 of the exact text, the template revision, the line breaks that Kanban added around a Codex block, and whether Kanban created the file. A write in progress adds two fields, described below. Kanban changes or deletes only text whose hash is in the record. Matching the content instead would claim a copy that you pasted yourself, and would need every earlier text in `kan` to recognize an older one.
 
 - A record that cannot be read, or that has an unknown version, stops every command. Taking it for an empty record would turn Kanban's own text into text that it must not touch.
+- Only a path that does not exist counts as gone. If a recorded file cannot be checked, for example because its folder denies access, the command fails and the entry stays. Otherwise the text would stay in a file that Kanban no longer knows about.
 - The record goes when its last entry goes. Released casks delete only the files they list, and this file is not among them. For the same reason the lock is on the `~/.kanban` directory itself, with no lock file.
 - **Adoption.** `--adopt` records text that equals the current template. It changes nothing in the file and makes no backup. The line breaks around an adopted block are yours, so Kanban claims none of them. An uninstall later deletes an adopted `rules/kanban.md`, because the whole file is the text.
 - **Text that you changed** stays, in an update and in an uninstall. An uninstall also drops its entry. Otherwise the record would outlive Kanban, and a zap could never finish the cleanup. If you put the text in yourself after that, it counts as yours.
 
-**A write that stops halfway.** Kanban first saves the record with the new hash, then changes the agent's file. During an update the entry also keeps the old hash, under `replacing`, so either text in the file is known to be Kanban's. The next command finishes the update or removes the text. If the first install stops between the two steps, the entry describes text that is not there, which counts as `not_added`. If the write itself fails, Kanban restores the earlier record.
+**A write that stops halfway.** Kanban first saves the record with the new hash, then changes the agent's file. During an update the entry also keeps the old hash, under `replacing`, so either text in the file is known to be Kanban's. The next install finishes the update, and the next uninstall removes the text. If the first install stops between the two steps, the entry describes text that is not there, which counts as `not_added`. If the write itself fails, Kanban restores the earlier record.
+
+Kanban writes the new text to a staged file next to the agent's file, then renames it. The name of the staged file ends in a random number, so not in `.md`. The entry holds that number, under `staged`, from before the file exists until the write is done. The next install or uninstall of that entry deletes the file it names and no other. A fixed name would not do, because two Kanbans with different homes can share one dotfile, and each locks only its own `~/.kanban`. One of them could then delete the file that the other is writing.
 
 **The preview binds the write.** `plan_install` returns the diff, the backup path, the warnings, and a token. The token is a hash of the resolved path, the file's bytes, the record entry, and the new text. `install` takes the token, works all of it out again under the lock, and writes nothing if the token differs. `kan` does both in one command. The app can show the preview and install later.
 
@@ -548,7 +551,7 @@ A recap never replaces the intent or the next step, and you cannot edit it. Kanb
 - The block takes the line endings of the file's first line. An update keeps those of the installed block.
 - Kanban adds line breaks so that one blank line comes before the block, and records them. An uninstall removes them only if they are still what it would add there, so line breaks that you added later stay. It leaves one line break if two of your lines would otherwise become one.
 - If Kanban created the file and nothing else is in it, an uninstall deletes the file. The `rules/` folder stays.
-- Before each change to an existing file, Kanban makes the same backup as for hooks. The name ends in the time, not in `.md`, because Claude Code would load it as another rule.
+- Before it rewrites an existing file, Kanban makes the same backup as for hooks. The name ends in the time, not in `.md`, because Claude Code would load it as another rule. An uninstall that deletes the file makes no backup. It does that only when every byte is Kanban's own unchanged text, so a backup would hold nothing of yours and would only stay behind in `~/.claude/rules/`.
 
 **Markers.** The block must have exactly one begin marker, followed by exactly one end marker. Anything else is a `conflict`. Markers in a fenced code block count too. Telling them apart needs a Markdown parser, and a wrong answer would delete your text.
 
@@ -573,7 +576,7 @@ One file under two paths is one entry. If both agents' paths lead to one file, t
 | Has Kanban's text, unchanged: the text is removed | 0 | Removed |
 | Has text that you changed: it stays, and its path is printed | 0 | Removed |
 | Has no Kanban text, or is gone | 0 | Removed |
-| Cannot be read or written | 1 | Kept |
+| Cannot be checked, read, or written | 1 | Kept |
 | Is behind a link to a missing target, or the path leads elsewhere now | 1 | Kept |
 
 **Permissions stay yours.** Codex's default sandbox blocks writes to the board, so an agent may ask before it runs `kan claim`. Kanban never edits an agent's permission settings. The [install guide](install.md#let-agents-write-to-the-board-without-asking-optional) has optional rules.

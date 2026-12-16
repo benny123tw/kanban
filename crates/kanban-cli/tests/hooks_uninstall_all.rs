@@ -425,6 +425,7 @@ fn instructions_that_cannot_be_checked_leave_every_hook_alone() {
         ("unreadable", "AGENTS.md"),
         ("dangling link", "AGENTS.md"),
         ("damaged record", "instructions.json"),
+        ("blocked record", "instructions.json.kanban-tmp"),
     ] {
         let setup = Setup::new("");
         let claude = setup.install("claude", ".claude");
@@ -439,7 +440,10 @@ fn instructions_that_cannot_be_checked_leave_every_hook_alone() {
                 fs::remove_file(&agents_file).unwrap();
                 symlink(setup.path("missing"), &agents_file).unwrap();
             }
-            _ => fs::write(setup.path(".kanban/instructions.json"), "{").unwrap(),
+            "damaged record" => {
+                fs::write(setup.path(".kanban/instructions.json"), "{").unwrap();
+            }
+            _ => fs::create_dir(setup.path(".kanban/instructions.json.kanban-tmp")).unwrap(),
         }
         let record = fs::read(setup.path(".kanban/instructions.json")).unwrap();
 
