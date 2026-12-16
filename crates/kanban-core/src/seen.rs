@@ -18,7 +18,7 @@ const VERSION: u64 = 1;
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub enum SeenSubject {
-    /// By the ID that created the task
+    /// What was done to the task, by the ID that created it. Its sessions have marks of their own.
     Task(String),
     Session(String),
 }
@@ -95,7 +95,7 @@ impl SeenStore {
     }
 
     /// Starts from `now_ms` when the file is missing or damaged. Fails on a file that a newer version wrote.
-    /// A missing data directory is left missing.
+    /// Nothing is new while the data directory is missing, and it is left missing.
     pub fn read_or_create(&self, now_ms: u64) -> Result<Seen, BoardError> {
         let _turn = self.turn.lock().unwrap();
         if let Some(seen) = self.read()? {
@@ -104,7 +104,7 @@ impl SeenStore {
         let seen = Seen::since(now_ms);
         match self.write(&seen) {
             Err(BoardError::Io { source, .. }) if source.kind() == io::ErrorKind::NotFound => {
-                Ok(seen)
+                Ok(Seen::since(u64::MAX))
             }
             written => written.map(|()| seen),
         }

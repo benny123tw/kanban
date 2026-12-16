@@ -243,6 +243,11 @@ fn a_task_lists_its_newest_three_changes_with_one_line_for_each_session() {
     );
 
     board.event(8, "codex:b", "UserPromptSubmit");
+    assert_eq!(
+        board.at(8).rows(),
+        ["Working KAN-1: SessionWorking codex | TurnEnded claude | Noted claude two | Noted claude one"],
+        "a count of one would take the line that the change itself can have"
+    );
     board.op(9, "KAN-1", "note", "three", Some("agent"));
     assert_eq!(
         board.at(9).rows(),
@@ -294,6 +299,91 @@ fn a_turn_that_goes_on_after_a_compaction_was_not_stopped() {
         board.at(3).rows(),
         ["Other claude:a: SessionWorking claude"]
     );
+
+    board.visit(&session("claude:a"), 3);
+    board.event(4, "claude:a", "SessionEnd");
+    assert_eq!(
+        board.at(4).rows(),
+        ["Other claude:a: TurnStopped claude"],
+        "the compaction made the session idle, but the end cut off its turn"
+    );
+}
+
+#[test]
+fn an_end_after_the_turn_was_over_is_not_news_whatever_started_the_session_again() {
+    for (last_event, source) in [("Stop", "compact"), ("UserPromptSubmit", "resume")] {
+        let board = Board::new();
+        board.event(2, "claude:a", "UserPromptSubmit");
+        board.event(3, "claude:a", last_event);
+        let start = json!({ "detail": { "source": source } });
+        board.event_with(4, "claude:a", "SessionStart", start);
+        board.visit(&session("claude:a"), 4);
+        board.event(5, "claude:a", "SessionEnd");
+        assert!(board.at(5).rows().is_empty(), "{source}");
+    }
+}
+
+#[test]
+fn a_session_that_started_again_without_an_end_lost_its_turn() {
+    let board = Board::new();
+    board.event(2, "claude:a", "UserPromptSubmit");
+    let resume = json!({ "detail": { "source": "resume" } });
+    board.event_with(3, "claude:a", "SessionStart", resume);
+    assert_eq!(board.at(3).rows(), ["Other claude:a: TurnStopped claude"]);
+}
+
+#[test]
+fn another_question_while_one_is_open_is_news_and_a_reminder_is_not() {
+    let board = Board::new();
+    let key = "claude:a";
+    let call = |minute, event: &str, tool: &str, id: Option<&str>, what: Option<&str>| {
+        let detail = json!({ "tool_name": tool, "tool_use_id": id, "tool_description": what });
+        board.event_with(minute, key, event, json!({ "detail": detail }));
+    };
+    let visited_rows = |minute| {
+        let rows = board.at(minute).rows();
+        board.visit(&session(key), minute);
+        rows
+    };
+    let reminder =
+        json!({ "detail": { "notification_type": "permission_prompt", "message": "Needs you" } });
+    board.event(2, key, "UserPromptSubmit");
+    call(3, "PreToolUse", "Bash", Some("t1"), None);
+    call(3, "PreToolUse", "Bash", Some("t2"), None);
+    call(4, "PermissionRequest", "Bash", Some("t1"), Some("Push"));
+    assert_eq!(
+        visited_rows(4),
+        ["NeedsYou claude:a: SessionWaiting claude Push"]
+    );
+
+    board.event_with(5, key, "Notification", reminder.clone());
+    assert!(visited_rows(5).is_empty(), "a reminder names no call");
+    call(6, "PermissionRequest", "Bash", Some("t1"), Some("Push"));
+    assert!(visited_rows(6).is_empty(), "the same call");
+
+    call(7, "PermissionRequest", "Bash", None, Some("Push"));
+    assert_eq!(
+        visited_rows(7),
+        ["NeedsYou claude:a: SessionWaiting claude Push"],
+        "the fold pairs this request with the other call, t2"
+    );
+    call(8, "PermissionRequest", "Write", None, None);
+    assert_eq!(
+        visited_rows(8),
+        ["NeedsYou claude:a: SessionWaiting claude Write"]
+    );
+    call(9, "PermissionRequest", "Write", None, None);
+    assert!(
+        visited_rows(9).is_empty(),
+        "the same words, and no call to tell them apart"
+    );
+
+    let form = json!({ "detail": { "notification_type": "elicitation_dialog", "message": "Pick a region" } });
+    board.event_with(10, key, "Notification", form);
+    assert_eq!(
+        visited_rows(10),
+        ["NeedsYou claude:a: SessionWaiting claude Pick a region"]
+    );
 }
 
 #[test]
@@ -339,6 +429,24 @@ fn a_session_end_is_news_only_when_it_cut_off_a_turn() {
         board.at(7).rows(),
         ["Working KAN-2: SessionWorking codex"],
         "a turn that revives the session is a new one"
+    );
+}
+
+/// A request in a new turn revives a Codex session without any other event.
+#[test]
+fn the_same_question_after_the_session_ended_is_a_new_one() {
+    let board = Board::new();
+    let ask = |minute, turn: &str| {
+        let fields = json!({ "turn_id": turn, "detail": { "tool_description": "Push" } });
+        board.event_with(minute, "codex:a", "PermissionRequest", fields);
+    };
+    ask(2, "one");
+    board.event(3, "codex:a", "SessionEnd");
+    board.visit(&session("codex:a"), 3);
+    ask(4, "two");
+    assert_eq!(
+        board.at(4).rows(),
+        ["NeedsYou codex:a: SessionWaiting codex Push"]
     );
 }
 
@@ -582,17 +690,38 @@ fn seeing_a_session_on_its_page_or_on_its_tasks_page_is_enough() {
 }
 
 #[test]
-fn what_you_saw_of_a_task_covers_an_older_change_of_a_session_filed_under_it() {
-    let board = Board::new();
-    board.task("KAN-1", &[]);
-    board.event(2, "codex:a", "UserPromptSubmit");
-    board.event(3, "codex:a", "Stop");
-    board.op(4, "KAN-1", "note", "later", Some("agent"));
-    board.visit(&task("KAN-1"), 4);
-    assert_eq!(board.at(4).rows(), ["Finished codex:a: TurnEnded codex"]);
+fn a_session_you_never_saw_is_new_under_a_task_you_saw_until_you_open_either() {
+    for page in [session("codex:a"), task("KAN-1")] {
+        let board = Board::new();
+        board.task("KAN-1", &[]);
+        board.event(2, "codex:a", "UserPromptSubmit");
+        board.event(3, "codex:a", "Stop");
+        board.op(4, "KAN-1", "note", "later", Some("agent"));
+        board.visit(&task("KAN-1"), 4);
+        board.op_from(5, "KAN-1", "claim", "", Some("user"), Some("codex:a"));
+        assert_eq!(board.at(5).rows(), ["Finished KAN-1: TurnEnded codex"]);
 
-    board.op_from(5, "KAN-1", "claim", "", Some("user"), Some("codex:a"));
-    assert!(board.at(5).rows().is_empty(), "{:?}", board.at(5).rows());
+        board.visit(&page, 6);
+        assert!(board.at(6).rows().is_empty(), "{page:?}");
+    }
+}
+
+/// The hook and `kan` write their lines a moment after the time in them.
+#[test]
+fn a_change_written_after_the_read_is_new_even_if_what_you_saw_is_stamped_later() {
+    let board = Board::new();
+    board.task("KAN-1", &["claude:a"]);
+    board.event(2, "claude:a", "UserPromptSubmit");
+    board.op(4, "KAN-1", "note", "first", Some("agent"));
+    board.visit(&task("KAN-1"), 4);
+    board.event(3, "claude:a", "Stop");
+    assert_eq!(board.at(5).rows(), ["Finished KAN-1: TurnEnded claude"]);
+
+    board.op(5, "KAN-1", "note", "second", Some("agent"));
+    board.event(7, "claude:a", "UserPromptSubmit");
+    board.visit(&task("KAN-1"), 7);
+    board.op(6, "KAN-1", "note", "third", Some("agent"));
+    assert_eq!(board.at(8).rows(), ["Working KAN-1: Noted third"]);
 }
 
 /// A branch binds a session only to an unfinished task.
@@ -658,13 +787,14 @@ fn seen_times_only_grow_and_nothing_new_writes_nothing() {
     board.task("KAN-1", &["codex:a"]);
     board.event(2, "codex:a", "UserPromptSubmit");
     let old = board.at(2).marks(&task("KAN-1"));
+    board.op(2, "KAN-1", "note", "Half way", Some("agent"));
     board.event(3, "codex:a", "Stop");
     board.visit(&task("KAN-1"), 3);
     let written = board.seen_file();
     assert_eq!(
         written,
         json!({
-            "version": 1, "baseline_ms": START, "tasks": { "KAN-1": START + 3 * MIN },
+            "version": 1, "baseline_ms": START, "tasks": { "KAN-1": START + 2 * MIN },
             "sessions": { "codex:a": START + 3 * MIN },
         })
     );
@@ -761,8 +891,13 @@ fn a_write_leaves_no_other_file_even_after_one_that_was_cut_short() {
 fn a_missing_data_directory_stays_missing() {
     let parent = tempfile::tempdir().unwrap();
     let missing = parent.path().join("data");
-    let seen = SeenStore::new(&missing).read_or_create(START).unwrap();
-    assert_eq!(seen, Seen::since(START));
+    let store = SeenStore::new(&missing);
+    let seen = store.read_or_create(START).unwrap();
+    assert_eq!(
+        store.read_or_create(START + MIN).unwrap(),
+        seen,
+        "a baseline that moved on would be a change to publish on every look"
+    );
     assert!(!missing.exists());
 }
 

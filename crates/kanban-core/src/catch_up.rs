@@ -11,6 +11,7 @@ use crate::session::{Session, SessionChangeKind, SessionState};
 use crate::task::{Task, TaskNote, TaskOpKind, BY_AUTO};
 use crate::BoardLogs;
 
+/// One change more is shown too, because a count of one takes as much room as the change.
 const SHOWN_CHANGES: usize = 3;
 
 /// In the order the page shows them, by the state now rather than at the time of the change.
@@ -140,29 +141,26 @@ impl<'a> News<'a> {
             .chain(&task.activity)
             .filter(|op| op.ts_ms > seen_through && op.by.as_deref() != Some("user"))
             .filter_map(task_change)
-            .chain(
-                sessions
-                    .iter()
-                    .filter(|(session, change)| self.is_new(session, change))
-                    .map(|(_, change)| change.clone()),
-            )
             .collect();
-        changes.reverse();
-        let newest = changes
+        // Each log has its own marks. Both get a line a moment after the time in it, so what was shown of one log says
+        // nothing about older times in the other.
+        let mut marks: Vec<_> = changes
             .iter()
-            .chain(sessions.iter().map(|(_, change)| change))
             .map(|change| change.ts_ms)
-            .max()?;
-        let marks = once(SeenMark {
-            subject: SeenSubject::Task(view.id.clone()),
-            through_ms: newest,
-        })
-        // A session can leave the task, for example when the task is done and only a branch had bound it.
-        .chain(sessions.iter().map(|(session, change)| SeenMark {
-            subject: SeenSubject::Session(session.key.clone()),
-            through_ms: change.ts_ms,
-        }))
-        .collect();
+            .max()
+            .map(|through_ms| SeenMark {
+                subject: SeenSubject::Task(view.id.clone()),
+                through_ms,
+            })
+            .into_iter()
+            .collect();
+        for (session, change) in &sessions {
+            if self.is_new(session, change) {
+                marks.push(session_mark(session, change));
+                changes.push(change.clone());
+            }
+        }
+        changes.reverse();
         entry(
             SeenSubject::Task(view.id.clone()),
             group(view.rollup, &sessions),
@@ -182,20 +180,13 @@ impl<'a> News<'a> {
             SessionState::Stale => TaskRollup::Stale,
             SessionState::Idle | SessionState::Completed => TaskRollup::Idle,
         };
-        let subject = SeenSubject::Session(view.key.clone());
-        let mark = SeenMark {
-            subject: subject.clone(),
-            through_ms: change.ts_ms,
-        };
+        let mark = session_mark(view, &change);
         let group = group(state, &[(view, change.clone())]);
-        entry(subject, group, vec![change], vec![mark])
+        entry(mark.subject.clone(), group, vec![change], vec![mark])
     }
 
-    /// Reading a session's page and then filing the session under a task does not bring it back.
     fn is_new(&self, view: &SessionView, change: &CatchUpChange) -> bool {
-        let task = view.task_id.as_deref();
-        let task_through = task.map_or(0, |id| self.seen.task_through(id));
-        change.ts_ms > task_through.max(self.seen.session_through(&view.key))
+        change.ts_ms > self.seen.session_through(&view.key)
     }
 
     fn latest_change(&self, view: &SessionView) -> Option<CatchUpChange> {
@@ -205,6 +196,7 @@ impl<'a> News<'a> {
             view.state,
             SessionState::Working | SessionState::NeedsInput | SessionState::Stale
         );
+        let compacted = session.raw_state == SessionState::Idle && session.turn_open;
         let kind = match change.kind {
             SessionChangeKind::TurnEnded => CatchUpChangeKind::TurnEnded,
             SessionChangeKind::TurnStopped if session.ended && session.open_turns_completed => {
@@ -212,12 +204,10 @@ impl<'a> News<'a> {
             }
             SessionChangeKind::TurnStopped => CatchUpChangeKind::TurnStopped,
             SessionChangeKind::NeedsInput if turn_open => CatchUpChangeKind::SessionWaiting,
-            // Idle here comes from a session start, which says nothing about the turn: Claude also starts a session
-            // when it compacts its context in the middle of one. An interrupt that only the transcript shows leaves
-            // the raw state alone.
-            SessionChangeKind::Working if turn_open || session.raw_state == SessionState::Idle => {
+            SessionChangeKind::Working if turn_open || compacted => {
                 CatchUpChangeKind::SessionWorking
             }
+            // The transcript shows an interrupt, or the session started again without an end.
             SessionChangeKind::NeedsInput | SessionChangeKind::Working => {
                 CatchUpChangeKind::TurnStopped
             }
@@ -243,8 +233,13 @@ fn entry(
 ) -> Option<CatchUpEntry> {
     changes.sort_by_key(|change| Reverse(change.ts_ms));
     let changed_ms = changes.first()?.ts_ms;
-    let more_changes = changes.len().saturating_sub(SHOWN_CHANGES) as u64;
-    changes.truncate(SHOWN_CHANGES);
+    let more_changes = match changes.len().saturating_sub(SHOWN_CHANGES) {
+        1 => 0,
+        more => {
+            changes.truncate(SHOWN_CHANGES);
+            more as u64
+        }
+    };
     Some(CatchUpEntry {
         subject,
         group,
@@ -275,6 +270,13 @@ fn group(rollup: TaskRollup, sessions: &[(&SessionView, CatchUpChange)]) -> Catc
         TaskRollup::Working => CatchUpGroup::Working,
         TaskRollup::Idle | TaskRollup::Open if last_turn_ended() => CatchUpGroup::Finished,
         TaskRollup::Idle | TaskRollup::Open | TaskRollup::Stale => CatchUpGroup::Other,
+    }
+}
+
+fn session_mark(view: &SessionView, change: &CatchUpChange) -> SeenMark {
+    SeenMark {
+        subject: SeenSubject::Session(view.key.clone()),
+        through_ms: change.ts_ms,
     }
 }
 
