@@ -272,9 +272,9 @@ struct ShortcutKeyMonitor: NSViewRepresentable {
       }
     }
 
-    func disarms(on click: NSEvent) -> Bool {
-      guard let window, click.window === window else { return false }
-      return !bounds.contains(convert(click.locationInWindow, from: nil))
+    func disarms(onClickAt location: NSPoint, in clicked: NSWindow?) -> Bool {
+      guard let window, clicked === window else { return false }
+      return !bounds.contains(convert(location, from: nil))
     }
 
     private func start() {
@@ -288,7 +288,7 @@ struct ShortcutKeyMonitor: NSViewRepresentable {
       }
       let clicks = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown, .otherMouseDown]) {
         [weak self] event in
-        if let self, self.disarms(on: event) { self.configuration?.disarm() }
+        if let self, self.disarms(onClickAt: event.locationInWindow, in: event.window) { self.configuration?.disarm() }
         return event
       }
       monitors = [keys, clicks].compactMap { $0 }
