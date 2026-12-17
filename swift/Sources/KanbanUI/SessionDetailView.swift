@@ -94,7 +94,9 @@ private struct MainColumn: View {
         .help("This session is assigned to \(owner)")
     } else if let place {
       Group {
-        AssignMenu(sessionKey: detail.id, sessionTitle: detail.title, model: model) { namingTask = true }
+        AssignMenu(
+          sessionKey: detail.id, sessionTitle: detail.title, model: model, surface: .board
+        ) { namingTask = true }
           .help("Assign to a new or open task")
         if place == .dismissed {
           Button("Restore") { model.undismiss(sessions: [detail.id]) }

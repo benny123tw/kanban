@@ -140,6 +140,33 @@ pub enum ClaimTarget {
     New(String),
 }
 
+/// Whether filing a session under a task binds the session's feature branch. The other sessions on a bound branch that
+/// have no task join it, and so do later ones.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum BranchChoice {
+    /// The user was not asked. Nothing is bound, and nothing is written while others are on the branch.
+    Undecided,
+    OnlyThisSession,
+    /// Counts only for the branch that the user was asked about, because a running session can switch.
+    WholeBranch {
+        repo_id: String,
+        branch: String,
+    },
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Filing {
+    Filed {
+        task_id: String,
+    },
+    /// Nothing was written. `others` are the keys of the sessions that binding the branch would add now.
+    BranchShared {
+        repo_id: String,
+        branch: String,
+        others: Vec<String>,
+    },
+}
+
 /// An update to an existing task. Notes and blocks require text. An empty intent or next step clears the
 /// edit and restores the derived value. Only an unfinished task can be pinned or snoozed.
 #[derive(Debug, Clone, Copy)]
@@ -182,13 +209,17 @@ impl TaskCommand<'_> {
 }
 
 /// A claim is permanent, so it fails rather than miss the branch of a folder that did not answer.
-fn resolve_for_claim(cwd: &str, recorded_ms: Option<u64>) -> Result<Option<GitInfo>, BoardError> {
+/// Every answer is new, because a claim that is tried again needs the branch of that moment.
+fn git_for_claim() -> impl FnMut(&str, Option<u64>) -> Result<Option<GitInfo>, BoardError> {
     let git = CommandGitResolver::new();
-    let info = git.resolve_over(cwd, recorded_ms);
-    if git.is_unanswered(cwd) {
-        return Err(git::unanswered_error(cwd));
+    move |cwd, recorded_ms| {
+        git.forget_answers();
+        let info = git.resolve_over(cwd, recorded_ms);
+        if git.is_unanswered(cwd) {
+            return Err(git::unanswered_error(cwd));
+        }
+        Ok(info)
     }
-    Ok(info)
 }
 
 impl Kanban {
@@ -376,12 +407,14 @@ impl Kanban {
         &self,
         session_key: &str,
         title: &str,
-    ) -> Result<String, BoardError> {
+        choice: &BranchChoice,
+    ) -> Result<Filing, BoardError> {
         self.create_task_from_session_with(
             session_key,
             title,
+            choice,
             now_ms,
-            resolve_for_claim,
+            git_for_claim(),
             reader::event_log_fingerprint,
         )
     }
@@ -390,22 +423,29 @@ impl Kanban {
         &self,
         session_key: &str,
         title: &str,
+        choice: &BranchChoice,
         clock: impl FnMut() -> u64,
         resolve_git: impl FnMut(&str, Option<u64>) -> Result<Option<GitInfo>, BoardError>,
         fingerprint: impl FnMut(&Path) -> Result<EventLogFingerprint, BoardError>,
-    ) -> Result<String, BoardError> {
+    ) -> Result<Filing, BoardError> {
         let target = ClaimTarget::New(task_title(title)?.to_owned());
-        self.claim_unassigned_with(session_key, target, clock, resolve_git, fingerprint)
+        self.claim_unassigned_with(session_key, target, choice, clock, resolve_git, fingerprint)
     }
 
     /// Assign a session that is still unassigned to an unfinished task, as the user. An ended
     /// session is accepted, so finished work can be filed. Returns the task's canonical ID.
-    pub fn assign_session(&self, session_key: &str, task_id: &str) -> Result<String, BoardError> {
+    pub fn assign_session(
+        &self,
+        session_key: &str,
+        task_id: &str,
+        choice: &BranchChoice,
+    ) -> Result<Filing, BoardError> {
         self.assign_session_with(
             session_key,
             task_id,
+            choice,
             now_ms,
-            resolve_for_claim,
+            git_for_claim(),
             reader::event_log_fingerprint,
         )
     }
@@ -414,12 +454,13 @@ impl Kanban {
         &self,
         session_key: &str,
         task_id: &str,
+        choice: &BranchChoice,
         clock: impl FnMut() -> u64,
         resolve_git: impl FnMut(&str, Option<u64>) -> Result<Option<GitInfo>, BoardError>,
         fingerprint: impl FnMut(&Path) -> Result<EventLogFingerprint, BoardError>,
-    ) -> Result<String, BoardError> {
+    ) -> Result<Filing, BoardError> {
         let target = ClaimTarget::Existing(task_id.to_owned());
-        self.claim_unassigned_with(session_key, target, clock, resolve_git, fingerprint)
+        self.claim_unassigned_with(session_key, target, choice, clock, resolve_git, fingerprint)
     }
 
     /// Claims for the user only while the session is unassigned. Git is resolved outside
@@ -429,10 +470,11 @@ impl Kanban {
         &self,
         session_key: &str,
         target: ClaimTarget,
+        choice: &BranchChoice,
         mut clock: impl FnMut() -> u64,
         mut resolve_git: impl FnMut(&str, Option<u64>) -> Result<Option<GitInfo>, BoardError>,
         mut fingerprint: impl FnMut(&Path) -> Result<EventLogFingerprint, BoardError>,
-    ) -> Result<String, BoardError> {
+    ) -> Result<Filing, BoardError> {
         const MAX_ATTEMPTS: usize = 3;
         if session_key.is_empty() {
             return Err(BoardError::Invalid("session key must not be empty".into()));
@@ -454,6 +496,17 @@ impl Kanban {
                     })
                 })
             });
+            let place = git.as_ref().and_then(feature_branch);
+            let binds = place.is_some_and(|(repo, name)| {
+                matches!(choice, BranchChoice::WholeBranch { repo_id, branch }
+                    if (repo_id.as_str(), branch.as_str()) == (repo, name))
+            });
+            let mut others = match place {
+                Some(place) if !binds && *choice != BranchChoice::OnlyThisSession => {
+                    self.others_on(place, session_key, &sessions, &mut resolve_git)
+                }
+                _ => Vec::new(),
+            };
             if fingerprint(&self.dir)? != before {
                 continue;
             }
@@ -467,9 +520,9 @@ impl Kanban {
 
             // Handoffs depend on event records. Inherited claims must use the locked ledger.
             let handoffs = clear_handoffs(&sessions);
-            let task_id = store.transact(|ledger| {
-                let (assigned, _) =
-                    AssignmentLookup::new(ledger).resolve(session_key, git.as_ref(), &handoffs);
+            let filing = store.transact(|ledger| {
+                let assignments = AssignmentLookup::new(ledger);
+                let (assigned, _) = assignments.resolve(session_key, git.as_ref(), &handoffs);
                 if fingerprint(&self.dir)? != before {
                     // A retry can only happen before TaskStore appends any operations.
                     return Ok((Vec::new(), None));
@@ -492,6 +545,16 @@ impl Kanban {
                         )));
                     }
                 }
+                // The session itself has no task, so none is bound to the branch. Only a claim can own another one.
+                others.retain(|key| assignments.resolve(key, None, &handoffs).0.is_none());
+                if let (Some((repo_id, branch)), false) = (place, others.is_empty()) {
+                    let shared = Filing::BranchShared {
+                        repo_id: repo_id.to_owned(),
+                        branch: branch.to_owned(),
+                        others: others.iter().map(|key| (*key).to_owned()).collect(),
+                    };
+                    return Ok((Vec::new(), Some(shared)));
+                }
                 let mut claimed_at = clock();
                 if let Some(ended_at) = last_clear_end {
                     // Timestamp the new claim after the handoff to keep it out of the successor’s inheritance.
@@ -502,18 +565,23 @@ impl Kanban {
                     })?;
                     claimed_at = claimed_at.max(after_clear);
                 }
+                // A claim with a feature branch binds it.
+                let recorded = git.clone().map(|git| GitInfo {
+                    branch: git.branch.filter(|_| binds || place.is_none()),
+                    ..git
+                });
                 let (ops, task_id) = claim_ops(
                     ledger,
                     session_key,
                     &target,
-                    git.as_ref(),
+                    recorded.as_ref(),
                     "user",
                     claimed_at,
                 )?;
-                Ok((ops, Some(task_id)))
+                Ok((ops, Some(Filing::Filed { task_id })))
             })?;
-            if let Some(task_id) = task_id {
-                return Ok(task_id);
+            if let Some(filing) = filing {
+                return Ok(filing);
             }
         }
 
@@ -636,6 +704,32 @@ impl Kanban {
             session_keys.contains(session.key.as_str()) && !self.has_ended(session, now_ms)
         });
         Ok(sessions.into_iter().map(|session| session.key).collect())
+    }
+
+    /// The keys of the other sessions on a feature branch, whether or not a task has them.
+    fn others_on<'a>(
+        &self,
+        place: (&str, &str),
+        session_key: &str,
+        sessions: &'a [Session],
+        resolve_git: &mut impl FnMut(&str, Option<u64>) -> Result<Option<GitInfo>, BoardError>,
+    ) -> Vec<&'a str> {
+        let now = now_ms();
+        let mut on_branch = Vec::new();
+        for session in sessions {
+            let (state, ended) = self.effective_state_and_ended(session, now);
+            // A board can hold hundreds of these, and each lookup runs `git`.
+            if session.key == session_key || session.branch_unknown(state, ended) {
+                continue;
+            }
+            let git = session.git_info(state, ended, |cwd, recorded_ms| {
+                resolve_git(cwd, recorded_ms).ok().flatten()
+            });
+            if git.as_ref().and_then(feature_branch) == Some(place) {
+                on_branch.push(session.key.as_str());
+            }
+        }
+        on_branch
     }
 
     fn has_ended(&self, session: &Session, now_ms: u64) -> bool {
@@ -891,6 +985,12 @@ fn claim_ops(
     set_git(&mut claim, git);
     ops.push(claim);
     Ok((ops, id))
+}
+
+/// The repository and branch that a claim can bind.
+fn feature_branch(git: &GitInfo) -> Option<(&str, &str)> {
+    let branch = git.branch.as_deref()?;
+    (!git::is_default_branch(branch)).then_some((git.repo_id.as_str(), branch))
 }
 
 fn set_git(op: &mut TaskOp, g: Option<&GitInfo>) {

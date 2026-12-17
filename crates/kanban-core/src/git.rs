@@ -368,6 +368,11 @@ impl CommandGitResolver {
     pub fn new() -> Self {
         Self::default()
     }
+
+    /// The next lookups are new ones, but the folders that did not answer still count against the limit.
+    pub(crate) fn forget_answers(&self) {
+        self.cache.borrow_mut().clear();
+    }
 }
 
 /// Variables that make git use another repository than the one `-C` names. Git sets them for its own

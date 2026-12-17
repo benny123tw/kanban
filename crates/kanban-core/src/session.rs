@@ -221,9 +221,9 @@ impl Session {
         resolve: impl FnOnce(&str, Option<u64>) -> Option<GitInfo>,
     ) -> Option<GitInfo> {
         let Some(recorded) = &self.recorded_git else {
-            let left_behind = ended || state == SessionState::Stale;
+            let branch_unknown = self.branch_unknown(state, ended);
             return resolve(&self.cwd, None).map(|folder| GitInfo {
-                branch: folder.branch.filter(|_| !left_behind),
+                branch: folder.branch.filter(|_| !branch_unknown),
                 ..folder
             });
         };
@@ -236,6 +236,11 @@ impl Session {
             .then(|| resolve(&self.cwd, Some(recorded.ts_ms)))
             .flatten();
         Some(live.unwrap_or_else(|| recorded.info.clone()))
+    }
+
+    /// Whether `git_info` has no branch whatever Git says.
+    pub(crate) fn branch_unknown(&self, state: SessionState, ended: bool) -> bool {
+        self.recorded_git.is_none() && (ended || state == SessionState::Stale)
     }
 
     pub fn resume_command(&self) -> Option<String> {

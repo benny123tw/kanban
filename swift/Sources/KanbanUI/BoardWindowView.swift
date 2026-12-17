@@ -113,6 +113,7 @@ public struct BoardWindowView: View {
     .sheet(isPresented: $model.newTaskRequested) {
       NewTaskSheet(model: model)
     }
+    .modifier(BranchQuestionAlert(model: model))
   }
 
   private var detailOpen: Bool { model.openDetail != nil }
@@ -1370,7 +1371,7 @@ private struct NewTaskSheet: View {
       switch await model.createTask(title: title) {
       case .created, .assigned: dismiss()
       case .failed(let message): error = message
-      case .quitting: break
+      case .cancelled, .quitting: break
       }
       pending = false
     }

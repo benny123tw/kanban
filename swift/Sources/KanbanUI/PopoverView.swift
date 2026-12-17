@@ -46,6 +46,7 @@ public struct PopoverView: View {
     .frame(width: Theme.Metric.popoverWidth)
     .foregroundStyle(Theme.ink)
     .environment(\.snoozeTimes, model.snoozeTimes)
+    .background(WindowVisibilityReader { if !$0 { model.popoverClosed() } })
   }
 
   /// Room for the menu bar, header, footer, update reminder, and a margin below the popover.
@@ -94,6 +95,12 @@ public struct PopoverView: View {
       }
       .scrollBounceBehavior(.basedOnSize)
       .frame(height: min(contentHeight, maxContentHeight))
+      if let question = model.branchQuestion(on: .popover) {
+        Hairline()
+        BranchQuestionRow(question: question, model: model)
+          .padding(.horizontal, 16)
+          .padding(.vertical, 10)
+      }
       if let notice = model.unassignedNotice {
         UnassignedNoticeRow(notice: notice, model: model)
           .padding(.horizontal, 16)

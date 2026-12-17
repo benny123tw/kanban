@@ -108,7 +108,7 @@ A command that fails for one agent still handles the others, and exits 1.
 ## How a session gets its task
 
 1. The task that the session claimed.
-2. Otherwise, an unfinished task bound to the session's repository and branch. Claiming a task on a branch binds that branch, and so does `kan new --here`. `main` is the only default branch, and it is never bound. A session that has ended, or has gone stale, and has no branch on record gets no task this way.
+2. Otherwise, an unfinished task bound to the session's repository and branch. Claiming a task on a branch binds that branch, and so does `kan new --here`. Assigning a session in the app binds its branch only when you choose **Include All**. `main` is the only default branch, and it is never bound. A session that has ended, or has gone stale, and has no branch on record gets no task this way.
 3. Otherwise, the session is unassigned. **Unassigned sessions never notify.**
 
 ## After `/clear`

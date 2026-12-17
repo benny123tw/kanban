@@ -66,7 +66,7 @@ private func keys(_ items: [UnassignedItem]?) -> Set<String> {
   let onScreen = try #require(model.projection?.endedUnassigned)
   #expect(Set(onScreen) == ["codex:done-1", "codex:done-2"])
   // The board on screen is behind: an agent has claimed one of them.
-  _ = try Board(dataDir: directory.path).assignSession(sessionKey: "codex:done-2", taskId: "KAN-4")
+  _ = try Board(dataDir: directory.path).assignSession(sessionKey: "codex:done-2", taskId: "KAN-4", choice: .undecided)
 
   await model.dismissEnded(sessions: onScreen).value
 
