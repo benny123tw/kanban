@@ -208,6 +208,25 @@ impl TaskCommand<'_> {
     }
 }
 
+/// Where a claim gets its Git info from.
+struct ClaimGit<'a, F> {
+    /// For the session that is claimed. Fails when its folder does not answer.
+    claimed: F,
+    /// For the other sessions on its branch, and for a claimed session that has no branch in any case.
+    others: &'a dyn GitResolver,
+}
+
+#[cfg(test)]
+fn claim_git<F>(claimed: F) -> ClaimGit<'static, F>
+where
+    F: FnMut(&str, Option<u64>) -> Result<Option<GitInfo>, BoardError>,
+{
+    ClaimGit {
+        claimed,
+        others: &NoGit,
+    }
+}
+
 impl Kanban {
     pub fn open(dir: impl Into<PathBuf>) -> Self {
         Kanban {
@@ -400,7 +419,10 @@ impl Kanban {
             title,
             choice,
             now_ms,
-            |cwd, recorded_ms| CommandGitResolver::new().resolve_over(cwd, recorded_ms),
+            ClaimGit {
+                claimed: git::claim_resolver(),
+                others: &CommandGitResolver::new(),
+            },
             reader::event_log_fingerprint,
         )
     }
@@ -411,11 +433,11 @@ impl Kanban {
         title: &str,
         choice: &BranchChoice,
         clock: impl FnMut() -> u64,
-        resolve_git: impl FnMut(&str, Option<u64>) -> Option<GitInfo>,
+        git: ClaimGit<'_, impl FnMut(&str, Option<u64>) -> Result<Option<GitInfo>, BoardError>>,
         fingerprint: impl FnMut(&Path) -> Result<EventLogFingerprint, BoardError>,
     ) -> Result<Filing, BoardError> {
         let target = ClaimTarget::New(task_title(title)?.to_owned());
-        self.claim_unassigned_with(session_key, target, choice, clock, resolve_git, fingerprint)
+        self.claim_unassigned_with(session_key, target, choice, clock, git, fingerprint)
     }
 
     /// Assign a session that is still unassigned to an unfinished task, as the user. An ended
@@ -431,7 +453,10 @@ impl Kanban {
             task_id,
             choice,
             now_ms,
-            |cwd, recorded_ms| CommandGitResolver::new().resolve_over(cwd, recorded_ms),
+            ClaimGit {
+                claimed: git::claim_resolver(),
+                others: &CommandGitResolver::new(),
+            },
             reader::event_log_fingerprint,
         )
     }
@@ -442,11 +467,11 @@ impl Kanban {
         task_id: &str,
         choice: &BranchChoice,
         clock: impl FnMut() -> u64,
-        resolve_git: impl FnMut(&str, Option<u64>) -> Option<GitInfo>,
+        git: ClaimGit<'_, impl FnMut(&str, Option<u64>) -> Result<Option<GitInfo>, BoardError>>,
         fingerprint: impl FnMut(&Path) -> Result<EventLogFingerprint, BoardError>,
     ) -> Result<Filing, BoardError> {
         let target = ClaimTarget::Existing(task_id.to_owned());
-        self.claim_unassigned_with(session_key, target, choice, clock, resolve_git, fingerprint)
+        self.claim_unassigned_with(session_key, target, choice, clock, git, fingerprint)
     }
 
     /// Claims for the user only while the session is unassigned. Git is resolved outside
@@ -458,7 +483,7 @@ impl Kanban {
         target: ClaimTarget,
         choice: &BranchChoice,
         mut clock: impl FnMut() -> u64,
-        mut resolve_git: impl FnMut(&str, Option<u64>) -> Option<GitInfo>,
+        mut git: ClaimGit<'_, impl FnMut(&str, Option<u64>) -> Result<Option<GitInfo>, BoardError>>,
         mut fingerprint: impl FnMut(&Path) -> Result<EventLogFingerprint, BoardError>,
     ) -> Result<Filing, BoardError> {
         const MAX_ATTEMPTS: usize = 3;
@@ -472,18 +497,32 @@ impl Kanban {
             let parsed = reader::read_all_events(&self.dir)?;
             let sessions = parsed.fold_sessions();
             let session = sessions.iter().find(|session| session.key == session_key);
-            let git = session.and_then(|session| {
+            let mut info = None;
+            if let Some(session) = session {
                 let (state, ended) = self.effective_state_and_ended(session, now_ms());
-                session.git_info(state, ended, &mut resolve_git)
-            });
-            let place = git.as_ref().and_then(feature_branch);
+                let mut failure = None;
+                info = session.git_info(state, ended, |cwd, recorded_ms| {
+                    if session.branch_unknown(state, ended) {
+                        return git.others.resolve_over(cwd, recorded_ms);
+                    }
+                    (git.claimed)(cwd, recorded_ms).unwrap_or_else(|error| {
+                        failure = Some(error);
+                        None
+                    })
+                });
+                // The record of the hook can stand in for the folder.
+                if let (None, Some(failure)) = (&info, failure) {
+                    return Err(failure);
+                }
+            }
+            let place = info.as_ref().and_then(feature_branch);
             let binds = place.is_some_and(|(repo, name)| {
                 matches!(choice, BranchChoice::WholeBranch { repo_id, branch }
                     if (repo_id.as_str(), branch.as_str()) == (repo, name))
             });
             let mut others = match place {
                 Some(place) if !binds && *choice != BranchChoice::OnlyThisSession => {
-                    self.others_on(place, session_key, &sessions, &mut resolve_git)
+                    self.others_on(place, session_key, &sessions, git.others)
                 }
                 _ => Vec::new(),
             };
@@ -498,7 +537,7 @@ impl Kanban {
             let handoffs = clear_handoffs(&sessions);
             let filing = store.transact(|ledger| {
                 let assignments = AssignmentLookup::new(ledger);
-                let (assigned, _) = assignments.resolve(session_key, git.as_ref(), &handoffs);
+                let (assigned, _) = assignments.resolve(session_key, info.as_ref(), &handoffs);
                 if fingerprint(&self.dir)? != before {
                     // A retry can only happen before TaskStore appends any operations.
                     return Ok((Vec::new(), None));
@@ -542,7 +581,7 @@ impl Kanban {
                     claimed_at = claimed_at.max(after_clear);
                 }
                 // A claim with a feature branch binds it.
-                let recorded = git.clone().map(|git| GitInfo {
+                let recorded = info.clone().map(|git| GitInfo {
                     branch: git.branch.filter(|_| binds || place.is_none()),
                     ..git
                 });
@@ -688,7 +727,7 @@ impl Kanban {
         place: (&str, &str),
         session_key: &str,
         sessions: &'a [Session],
-        resolve_git: &mut impl FnMut(&str, Option<u64>) -> Option<GitInfo>,
+        git: &dyn GitResolver,
     ) -> Vec<&'a str> {
         let now = now_ms();
         let mut on_branch = Vec::new();
@@ -698,7 +737,9 @@ impl Kanban {
             if session.key == session_key || session.branch_unknown(state, ended) {
                 continue;
             }
-            let git = session.git_info(state, ended, &mut *resolve_git);
+            let git = session.git_info(state, ended, |cwd, recorded_ms| {
+                git.resolve_over(cwd, recorded_ms)
+            });
             if git.as_ref().and_then(feature_branch) == Some(place) {
                 on_branch.push(session.key.as_str());
             }

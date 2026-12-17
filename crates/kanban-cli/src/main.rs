@@ -4,12 +4,13 @@ mod picker;
 
 use clap::{error::ErrorKind, CommandFactory, Parser};
 use cli::{Cli, Command, HookAgent, HooksCommand};
+use kanban_core::git::resolve_for_claim;
 use kanban_core::health::{self, HealthOptions, HealthReport, Level};
 use kanban_core::hooks::{self, Agent, HookHome, HookReport};
 use kanban_core::login_shell::LoginShell;
 use kanban_core::resolve::{find_session, resolve_session, ResolvedSession, SessionEnv};
 use kanban_core::{
-    now_ms, BoardError, BoardSnapshot, ClaimTarget, CommandGitResolver, GitResolver, IntentSource,
+    now_ms, BoardError, BoardSnapshot, ClaimTarget, CommandGitResolver, GitInfo, IntentSource,
     Kanban, NextStepSource, RecapPolicy, RecapSource, SessionState, SessionView, TaskCommand,
     TaskRollup, TaskStatus, TaskView, TimelineEntryKind, DAY_MS,
 };
@@ -903,9 +904,7 @@ fn terminal_line(text: &str) -> String {
 
 fn cmd_new(ctx: &Ctx, title: &str, here: bool) -> Result<(), BoardError> {
     let git = if here {
-        let git = ctx
-            .git
-            .resolve(&ctx.cwd)
+        let git = resolve_for_claim(&ctx.cwd)?
             .filter(|git| git.branch.is_some())
             .ok_or_else(|| BoardError::Invalid("--here must be run on a git branch".into()))?;
         Some(git)
@@ -923,14 +922,29 @@ fn cmd_new(ctx: &Ctx, title: &str, here: bool) -> Result<(), BoardError> {
     Ok(())
 }
 
+/// The Git info of the session on the board, or else of its folder, or else of the shell's folder.
+fn git_for_claim(ctx: &Ctx, view: Option<&SessionView>) -> Result<Option<GitInfo>, BoardError> {
+    if let Some(view) = view {
+        if let Some(git) = view.git_info() {
+            return Ok(Some(git));
+        }
+        // The board gives such a session no branch, whatever Git says.
+        let has_no_branch = view.ended || view.state == SessionState::Stale;
+        if has_no_branch && ctx.git.is_unanswered(&view.cwd) {
+            return Ok(None);
+        }
+        if let Some(mut git) = resolve_for_claim(&view.cwd)? {
+            git.branch.take_if(|_| has_no_branch);
+            return Ok(Some(git));
+        }
+    }
+    resolve_for_claim(&ctx.cwd)
+}
+
 fn cmd_claim(ctx: &Ctx, target: ClaimTarget) -> Result<(), BoardError> {
     let snap = ctx.snapshot()?;
     let who = ctx.resolve(&snap)?;
-    let git = who
-        .view
-        .as_ref()
-        .and_then(|view| view.git_info())
-        .or_else(|| ctx.git.resolve(&ctx.cwd));
+    let git = git_for_claim(ctx, who.view.as_ref())?;
     let id = ctx.board.claim(&who.key, target, git.as_ref(), ctx.now)?;
     let branch = git.as_ref().and_then(|g| g.branch.as_deref());
     if ctx.json {

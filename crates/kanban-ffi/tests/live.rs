@@ -12,6 +12,10 @@ use kanban_ffi::{
     SeenMark, SessionState, TaskStatus, TimelineEntryKind,
 };
 
+#[cfg(unix)]
+#[path = "../../kanban-core/tests/fixtures/stalled_git.rs"]
+mod stalled_git;
+
 const TIMEOUT: Duration = Duration::from_secs(6);
 const TASK: &str = r#"{"ts_ms":1,"op":"create","task":"KAN-1","text":"First"}"#;
 
@@ -554,6 +558,42 @@ fn dropping_the_board_releases_the_observer() {
         receive.recv_timeout(TIMEOUT),
         Err(mpsc::RecvTimeoutError::Disconnected)
     ));
+}
+
+#[cfg(unix)]
+#[test]
+fn a_folder_where_git_does_not_answer_holds_up_neither_the_board_nor_stop() {
+    let directory = tempfile::tempdir().unwrap();
+    let dir = directory.path();
+    let project = tempfile::tempdir().unwrap();
+    let stalled = stalled_git::StalledGit::new(project.path());
+    append(dir, TASKS_FILE, TASK);
+    let cwd = project.path().to_str().unwrap();
+    append(
+        dir,
+        EVENTS_FILE,
+        &format!(
+            r#"{{"v":1,"ts_ms":{},"agent":"claude","event":"UserPromptSubmit","session_id":"s1","cwd":"{cwd}"}}"#,
+            kanban_core::now_ms()
+        ),
+    );
+
+    let (send, stopped) = mpsc::channel();
+    let path = dir.to_path_buf();
+    std::thread::spawn(move || {
+        let board = board(&path);
+        let receive = start(&board, false);
+        let first = receive.recv();
+        board.stop();
+        let _ = send.send(first);
+    });
+    let stopped = stopped.recv_timeout(10 * TIMEOUT);
+
+    stalled.answer();
+    let Message::Change(_, snapshot) = stopped.expect("the board stops").unwrap() else {
+        panic!("the first message is the board");
+    };
+    assert_eq!(snapshot.tasks.len(), 1);
 }
 
 #[test]
