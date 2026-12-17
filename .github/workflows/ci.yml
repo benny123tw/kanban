@@ -170,7 +170,7 @@ jobs:
       - name: Build and verify the signed app
         env:
           KANBAN_BUILD_NUMBER: ${{ github.run_number }}
-        run: make -C swift smoke
+        run: make -C swift -j2 smoke
 
       - name: Install and zap the Homebrew cask
         run: bash .github/scripts/check-cask.sh swift/.build/Kanban-*.dmg

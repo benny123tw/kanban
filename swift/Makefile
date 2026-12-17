@@ -7,7 +7,7 @@ RELEASE_BUILD := --scratch-path .build/release-swiftpm -c release
 
 export DATA_DIR
 
-.PHONY: bindings build test build-tests retest release-bindings compile app release dmg run smoke
+.PHONY: bindings build test build-tests retest release-bindings release-helpers release-swift compile app release dmg run smoke
 
 bindings:
 	bash scripts/prepare-bindings.sh debug
@@ -28,9 +28,14 @@ retest:
 release-bindings:
 	bash scripts/prepare-bindings.sh release
 
-compile: release-bindings
+# Cargo locks the target directory, so the bindings, which Swift waits for, come first also under `-j`.
+release-helpers: release-bindings
 	cd "$(CURDIR)/.." && cargo build --release --locked -p kanban-cli -p kanban-hook
+
+release-swift: release-bindings
 	$(RELEASE_SWIFT) build $(RELEASE_BUILD)
+
+compile: release-helpers release-swift
 
 bundle = helpers="$${CARGO_TARGET_DIR:-target}"; \
 	case "$$helpers" in /*) ;; *) helpers="$(CURDIR)/../$$helpers" ;; esac; \
