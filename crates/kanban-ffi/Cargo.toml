@@ -15,4 +15,5 @@ notify = "9"
 uniffi = { workspace = true, features = ["macro-scaffolding"] }
 
 [dev-dependencies]
+libc.workspace = true
 tempfile.workspace = true

@@ -441,6 +441,7 @@ name = "kanban-ffi"
 version = "0.7.0"
 dependencies = [
  "kanban-core",
+ "libc",
  "notify",
  "tempfile",
  "uniffi",

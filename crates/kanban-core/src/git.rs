@@ -268,10 +268,49 @@ pub(crate) fn resolve_links(path: &Path) -> PathBuf {
 }
 
 /// Calls real `git` (`GIT_OPTIONAL_LOCKS=0`, no lock grabbing). Cached by cwd within the same instance.
+/// A folder that does not answer within `LOOKUP_TIMEOUT` counts as one where git finds nothing.
 #[derive(Default)]
 pub struct CommandGitResolver {
     /// Each lookup with the time it started.
     cache: RefCell<HashMap<String, (u64, Found)>>,
+}
+
+/// A lookup takes milliseconds. Only a volume that does not answer, or a macOS prompt for access to a
+/// folder, takes this long.
+const LOOKUP_TIMEOUT: Duration = Duration::from_secs(3);
+
+/// The abandoned lookups of this process by folder. A stuck `stat` cannot be ended, so asking again
+/// while one waits would cost another timeout, thread, and `git` each time.
+static UNANSWERED: Mutex<BTreeMap<String, mpsc::Receiver<Found>>> = Mutex::new(BTreeMap::new());
+
+fn lock_unanswered() -> std::sync::MutexGuard<'static, BTreeMap<String, mpsc::Receiver<Found>>> {
+    UNANSWERED
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+}
+
+/// None when git has not answered yet, for this lookup or an earlier one.
+fn lookup_or_abandon(cwd: &str) -> Option<Found> {
+    let waiting = lock_unanswered()
+        .get(cwd)
+        .is_some_and(|lookup| matches!(lookup.try_recv(), Err(mpsc::TryRecvError::Empty)));
+    if waiting {
+        return None;
+    }
+    let folder = cwd.to_owned();
+    let answer = in_thread(move || {
+        let found = lookup(&folder);
+        record_access(&folder, found.failure.clone());
+        found
+    })?;
+    let found = answer.recv_timeout(LOOKUP_TIMEOUT);
+    let mut unanswered = lock_unanswered();
+    if matches!(found, Err(mpsc::RecvTimeoutError::Timeout)) {
+        unanswered.insert(cwd.to_owned(), answer);
+    } else {
+        unanswered.remove(cwd);
+    }
+    found.ok()
 }
 
 impl CommandGitResolver {
@@ -321,19 +360,25 @@ fn run_git(cwd: &str, args: &[&str]) -> Result<String, GitFailure> {
     Ok(String::from_utf8_lossy(&out.stdout).to_string())
 }
 
-/// Abandons `work` after `timeout`, because git and even a `stat` can hang on a volume that does not
-/// answer.
-fn within<T: Send + 'static>(
-    timeout: Duration,
-    work: impl FnOnce() -> Option<T> + Send + 'static,
-) -> Option<T> {
+/// For work that its caller abandons after a time, because git and even a `stat` can hang on a volume
+/// that does not answer.
+fn in_thread<T: Send + 'static>(
+    work: impl FnOnce() -> T + Send + 'static,
+) -> Option<mpsc::Receiver<T>> {
     let (send, receive) = mpsc::sync_channel(1);
     thread::Builder::new()
         .spawn(move || {
             let _ = send.send(work());
         })
         .ok()?;
-    receive.recv_timeout(timeout).ok()?
+    Some(receive)
+}
+
+fn within<T: Send + 'static>(
+    timeout: Duration,
+    work: impl FnOnce() -> Option<T> + Send + 'static,
+) -> Option<T> {
+    in_thread(work)?.recv_timeout(timeout).ok()?
 }
 
 /// The lookup of [`CommandGitResolver`], without an answer whose branch could not be read.
@@ -456,8 +501,7 @@ impl GitResolver for CommandGitResolver {
             }
         }
         let started = now_ms();
-        let found = lookup(cwd);
-        record_access(cwd, found.failure.clone());
+        let found = lookup_or_abandon(cwd).unwrap_or_default();
         let info = answer(&found);
         self.cache
             .borrow_mut()
@@ -645,5 +689,49 @@ mod tests {
         let status = Command::new("mkfifo").arg(&fifo).status().unwrap();
         assert!(status.success());
         assert_eq!(read_regular(&fifo).unwrap(), None);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_folder_that_does_not_answer_is_asked_again_only_once_git_has_returned() {
+        use std::os::unix::fs::OpenOptionsExt;
+        use std::time::Instant;
+        let root = tempfile::tempdir().unwrap();
+        let cwd = root.path().to_str().unwrap();
+        git_in(root.path(), &["init", "-q", "-b", "feature/slow"]);
+        let head = root.path().join(".git/HEAD");
+        let branch = fs::read(&head).unwrap();
+        fs::remove_file(&head).unwrap();
+        let made = Command::new("mkfifo").arg(&head).status().unwrap();
+        assert!(made.success());
+        let is_waiting = || {
+            lock_unanswered()
+                .get(cwd)
+                .is_some_and(|lookup| matches!(lookup.try_recv(), Err(mpsc::TryRecvError::Empty)))
+        };
+
+        assert_eq!(CommandGitResolver::new().resolve(cwd), None);
+        assert!(is_waiting());
+
+        let asked = Instant::now();
+        assert_eq!(CommandGitResolver::new().resolve(cwd), None);
+        assert!(asked.elapsed() < LOOKUP_TIMEOUT, "it waited again");
+
+        // A FIFO whose only writer closes it ends the read that git waits in.
+        let writer = fs::OpenOptions::new()
+            .write(true)
+            .custom_flags(libc::O_NONBLOCK)
+            .open(&head)
+            .unwrap();
+        fs::remove_file(&head).unwrap();
+        fs::write(&head, branch).unwrap();
+        drop(writer);
+        while is_waiting() {
+            thread::sleep(Duration::from_millis(5));
+        }
+
+        let info = CommandGitResolver::new().resolve(cwd).unwrap();
+        assert_eq!(info.branch.as_deref(), Some("feature/slow"));
+        assert!(!lock_unanswered().contains_key(cwd));
     }
 }

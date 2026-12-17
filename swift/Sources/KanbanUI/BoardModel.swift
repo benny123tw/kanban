@@ -427,7 +427,7 @@ public final class BoardModel {
   public func shutdown() async {
     shuttingDown = true
     if quitHolds > 0 {
-      // A write can hang before it takes tasks.lock, in a Git lookup that has no timeout.
+      // A write can hang on a volume that does not answer.
       let deadline = Task { [weak self, quitWaitLimit] in
         do { try await Task.sleep(for: quitWaitLimit) } catch { return }
         self?.resumeQuitWaiters()

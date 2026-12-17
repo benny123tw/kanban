@@ -556,6 +556,61 @@ fn dropping_the_board_releases_the_observer() {
     ));
 }
 
+/// A repository whose `git` commands wait for a writer of `HEAD`, as they wait for a volume that does not answer.
+#[cfg(unix)]
+fn unanswering_repository(root: &Path) -> std::path::PathBuf {
+    let git = root.join(".git");
+    fs::create_dir_all(git.join("objects")).unwrap();
+    fs::create_dir(git.join("refs")).unwrap();
+    let head = git.join("HEAD");
+    let made = std::process::Command::new("mkfifo").arg(&head).status();
+    assert!(made.unwrap().success());
+    head
+}
+
+#[cfg(unix)]
+#[test]
+fn a_folder_where_git_does_not_answer_holds_up_neither_the_board_nor_stop() {
+    let directory = tempfile::tempdir().unwrap();
+    let dir = directory.path();
+    let project = tempfile::tempdir().unwrap();
+    let head = unanswering_repository(project.path());
+    append(dir, TASKS_FILE, TASK);
+    let cwd = project.path().to_str().unwrap();
+    append(
+        dir,
+        EVENTS_FILE,
+        &format!(
+            r#"{{"v":1,"ts_ms":{},"agent":"claude","event":"UserPromptSubmit","session_id":"s1","cwd":"{cwd}"}}"#,
+            kanban_core::now_ms()
+        ),
+    );
+
+    let (send, stopped) = mpsc::channel();
+    let path = dir.to_path_buf();
+    std::thread::spawn(move || {
+        let board = board(&path);
+        let receive = start(&board, false);
+        let first = receive.recv();
+        board.stop();
+        let _ = send.send(first);
+    });
+    let stopped = stopped.recv_timeout(10 * TIMEOUT);
+
+    // The abandoned `git` reads to the end once this writer closes, and finds no `HEAD` to wait for again.
+    use std::os::unix::fs::OpenOptionsExt;
+    let writer = OpenOptions::new()
+        .write(true)
+        .custom_flags(libc::O_NONBLOCK)
+        .open(&head);
+    fs::remove_file(&head).unwrap();
+    drop(writer);
+    let Message::Change(_, snapshot) = stopped.expect("the board stops").unwrap() else {
+        panic!("the first message is the board");
+    };
+    assert_eq!(snapshot.tasks.len(), 1);
+}
+
 #[test]
 fn concurrent_task_and_event_writes_converge_in_one_revision() {
     let directory = tempfile::tempdir().unwrap();
