@@ -13,6 +13,7 @@ final class BoardPresenter {
   private let notificationCenter: NotificationCenter
   private let isVisible: (NSWindow) -> Bool
   private var openers: [PresentedWindow: () -> Void] = [:]
+  private var closePopover: (() -> Void)?
   private var presentWhenConnected: Set<PresentedWindow> = []
   private var tracked: [PresentedWindow: TrackedWindow] = [:]
 
@@ -37,6 +38,11 @@ final class BoardPresenter {
     }
   }
 
+  /// SwiftUI hands out the popover's dismiss action only inside its content, which appears when the popover first opens.
+  func connectPopover(close: @escaping () -> Void) {
+    closePopover = close
+  }
+
   func present(_ window: PresentedWindow = .board) {
     guard let opener = openers[window] else {
       presentWhenConnected.insert(window)
@@ -45,6 +51,8 @@ final class BoardPresenter {
     setActivationPolicy(.regular)
     opener()
     activate()
+    // macOS leaves the popover open over the app's own windows.
+    closePopover?()
   }
 
   func track(_ nsWindow: NSWindow, as window: PresentedWindow = .board) {
@@ -108,6 +116,18 @@ struct ConnectingMenuBarLabel<Label: View>: View {
       presenter.connect(.board) { openWindow(id: BoardPresenter.windowID) }
       presenter.connect(.settings) { openWindow(id: BoardPresenter.settingsWindowID) }
     }
+  }
+}
+
+/// Gives the presenter the popover's dismiss action. Closing the popover's NSWindow directly would leave the menu bar
+/// item thinking that it is open, so the next click on the icon would do nothing.
+struct ConnectingPopover<Content: View>: View {
+  let presenter: BoardPresenter
+  @ViewBuilder let content: Content
+  @Environment(\.dismiss) private var dismiss
+
+  var body: some View {
+    content.onAppear { presenter.connectPopover { dismiss() } }
   }
 }
 

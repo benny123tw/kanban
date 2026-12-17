@@ -61,10 +61,12 @@ private struct KanbanApp: App {
     let presenter = appDelegate.presenter
     let updateStatus = appDelegate.updater?.status
     MenuBarExtra {
-      PopoverView(
-        model: model, presentBoard: { presenter.present() },
-        presentSettings: { presenter.present(.settings) },
-        updateStatus: updateStatus)
+      ConnectingPopover(presenter: presenter) {
+        PopoverView(
+          model: model, presentBoard: { presenter.present() },
+          presentSettings: { presenter.present(.settings) },
+          updateStatus: updateStatus)
+      }
       .environment(keymap)
     } label: {
       ConnectingMenuBarLabel(presenter: presenter) {

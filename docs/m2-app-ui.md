@@ -350,6 +350,10 @@ Show the Unassigned notice outside the scrolling session list so it stays visibl
 
 Open Board, New Task, and row clicks present the board: set the regular activation policy, call `openWindow(id: "board")`, and then `NSApp.activate(ignoringOtherApps: true)`. The cooperative `NSApp.activate()` can leave the board behind the previous app right after the switch from the accessory policy.
 
+Presenting a window then closes the popover, because macOS leaves it open over the app's own windows ([#190](https://github.com/benny123tw/kanban/issues/190)). This covers Open Board, New Task, Settings, the row clicks, “N more on the board”, and the same commands by shortcut, including the command palette's. An action that you finish in the popover leaves it open, because you often do several in a row: Copy resume, Snooze, Assign, Dismiss, Undo, and expanding Unassigned.
+
+The popover closes through SwiftUI's `dismiss` action. On macOS 26.5.1, a scratch app that closed the popover's `NSWindow` instead needed two clicks on the icon to open it again.
+
 ## 6. Actions
 
 All Rust calls run off the main actor. Errors surface as text near the control that triggered them; there are no alerts.

@@ -60,6 +60,20 @@ private func makeWindow() -> NSWindow {
 }
 
 @MainActor
+@Test(arguments: [PresentedWindow.board, .settings])
+func presentingAWindowClosesThePopoverLast(window: PresentedWindow) {
+  let recorder = Recorder()
+  let presenter = recorder.presenter()
+  presenter.connectPopover { recorder.steps.append("close popover") }
+
+  presenter.present(window)
+  #expect(recorder.steps.isEmpty, "the popover stays until a window can take its place")
+
+  presenter.connect(window) { recorder.steps.append("open") }
+  #expect(recorder.steps == ["regular", "open", "activate", "close popover"])
+}
+
+@MainActor
 @Test func closingTheBoardWindowReturnsToAccessory() {
   let recorder = Recorder()
   let presenter = recorder.presenter()
