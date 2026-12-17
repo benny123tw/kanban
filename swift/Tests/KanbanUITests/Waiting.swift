@@ -6,13 +6,63 @@ extension Trait where Self == TimeLimitTrait {
   static var endsHangs: Self { .timeLimit(.minutes(3)) }
 }
 
+extension Trait where Self == OpensHolds {
+  /// For every test that uses a `Hold`, beside `.endsHangs`.
+  static var opensHolds: Self { Self() }
+}
+
+/// Opens a test's holds once the test ends, fails or reaches its time limit. The limit only cancels the test's task,
+/// which wakes neither a thread that waits at a hold nor a test that awaits what that thread does.
+struct OpensHolds: TestTrait, SuiteTrait, TestScoping {
+  @TaskLocal fileprivate static var holds: Holds?
+
+  let isRecursive = true
+
+  func provideScope(
+    for test: Test, testCase: Test.Case?, performing function: @Sendable () async throws -> Void
+  ) async throws {
+    let holds = Holds()
+    defer { holds.open() }
+    try await withTaskCancellationHandler {
+      try await Self.$holds.withValue(holds) { try await function() }
+    } onCancel: {
+      holds.open()
+    }
+  }
+
+  fileprivate final class Holds: @unchecked Sendable {
+    private let lock = NSLock()
+    private var holds: [Hold] = []
+    private var isOpen = false
+
+    func add(_ hold: Hold) {
+      let opens = lock.withLock {
+        holds.append(hold)
+        return isOpen
+      }
+      if opens { hold.open() }
+    }
+
+    func open() {
+      let all = lock.withLock {
+        isOpen = true
+        return holds
+      }
+      all.forEach { $0.open() }
+    }
+  }
+}
+
 /// Waits until `condition` holds, however long that takes. The test's time limit cancels a wait that hangs, which then
 /// returns false, so every caller needs `.endsHangs`. With a `window`, its views keep updating meanwhile.
 @MainActor
 func eventually(
   in window: NSWindow? = nil, sourceLocation: SourceLocation = #_sourceLocation, _ condition: () async throws -> Bool
 ) async rethrows -> Bool {
-  #expect(Test.current?.timeLimit != nil, "a test that waits needs .endsHangs", sourceLocation: sourceLocation)
+  guard Test.current?.timeLimit != nil else {
+    Issue.record("a test that waits needs .endsHangs", sourceLocation: sourceLocation)
+    return false
+  }
   await window?.update()
   while try await !condition() {
     guard !Task.isCancelled else { return false }
@@ -43,12 +93,21 @@ extension NSWindow {
   }
 }
 
-/// Holds reads or writes off the main actor until the test lets them go on.
+/// Holds reads or writes off the main actor until the test lets them go on. It holds nothing in a test without
+/// `.endsHangs` and `.opensHolds`, where nothing would end a hang.
 final class Hold: @unchecked Sendable {
   private let condition = NSCondition()
+  private let hasScope: Bool
   private var arrived = 0
   private var releases = 0
-  private var isOpen = false
+  private var isOpen: Bool
+
+  init() {
+    let holds = Test.current?.timeLimit == nil ? nil : OpensHolds.holds
+    hasScope = holds != nil
+    isOpen = !hasScope
+    holds?.add(self)
+  }
 
   /// How often something came to wait here.
   var arrivals: Int { condition.withLock { arrived } }
@@ -63,6 +122,7 @@ final class Hold: @unchecked Sendable {
 
   /// Lets one go on, the next one if none waits yet.
   func release() {
+    expectScope()
     condition.withLock {
       releases += 1
       condition.signal()
@@ -71,9 +131,14 @@ final class Hold: @unchecked Sendable {
 
   /// Lets everything go on, now and later.
   func open() {
+    expectScope()
     condition.withLock {
       isOpen = true
       condition.broadcast()
     }
+  }
+
+  private func expectScope() {
+    if !hasScope { Issue.record("a test that holds something needs .endsHangs and .opensHolds") }
   }
 }

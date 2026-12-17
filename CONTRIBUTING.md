@@ -60,7 +60,7 @@ The app takes its version from `version` in the workspace `Cargo.toml`, the same
 The macOS runner in CI is slow and has few cores, and every test shares its main actor. So no test depends on the runner's speed, the length of a path, the time zone, or two times being different.
 
 - **Wait for a state, never for a time.** `eventually` waits until its condition holds and has no limit of its own. The test or its suite carries `.endsHangs`, a time limit that only ends a hang and then names the test.
-- **Hold what must not finish yet.** `Hold` keeps a read or a write waiting until the test lets it go on.
+- **Hold what must not finish yet.** `Hold` keeps a read or a write waiting until the test lets it go on. The test or its suite also carries `.opensHolds`, because a time limit alone cannot wake what waits there.
 - **Keep settings in `MemoryDefaults`.** `UserDefaults` hands its writes to a system service. One test covers the real storage.
 - **Host a window only for what a model cannot show**, such as focus, keys, layout, and drawing. `update()` applies what has changed so far. Anything that takes time, such as a read or an animation, needs `eventually(in: window)`. Windows stay off screen, and the tests also pass without a window server.
 - **Prove that nothing happens with a signal**, such as a count of the calls that arrived. Wait a short time only when there is no signal: a slow runner can then miss a bug, but it never fails a correct build.

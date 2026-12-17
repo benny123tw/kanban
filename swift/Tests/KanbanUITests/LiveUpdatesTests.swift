@@ -75,22 +75,21 @@ private final class HeldLiveDetail: @unchecked Sendable {
 /// records whether each pull detail read began after the stop finished.
 private final class HeldStop: @unchecked Sendable {
   private let lock = NSLock()
-  private var started = false
   private var stopped = false
   private var reads: [(taskID: String, afterStop: Bool)] = []
-  private let gate = AsyncStream<Void>.makeStream()
+  private let gate = Hold()
 
-  var hasStarted: Bool { lock.withLock { started } }
+  var hasStarted: Bool { gate.arrivals > 0 }
   var detailReads: [(taskID: String, afterStop: Bool)] { lock.withLock { reads } }
 
-  func release() { gate.continuation.finish() }
+  func release() { gate.open() }
 
   func stop(_ board: Board) async {
-    lock.withLock { started = true }
-    var release = gate.stream.makeAsyncIterator()
-    _ = await release.next()
-    board.stop()
-    lock.withLock { stopped = true }
+    await runBlocking { [self] in
+      gate.wait()
+      board.stop()
+      lock.withLock { stopped = true }
+    }
   }
 
   func readDetail(_ board: Board, _ taskID: String) throws -> TaskDetail {
@@ -334,7 +333,7 @@ func aMissingExplicitDirectoryFailsBeforeTheFirstSnapshot() async {
 }
 
 @MainActor
-@Test(.endsHangs)
+@Test(.endsHangs, .opensHolds)
 func aPullReadThatFinishesAfterLiveStartsIsDiscarded() async throws {
   let directory = try LiveFixture.makeDirectory()
   defer { try? FileManager.default.removeItem(at: directory) }
@@ -354,12 +353,11 @@ func aPullReadThatFinishesAfterLiveStartsIsDiscarded() async throws {
 }
 
 @MainActor
-@Test(.endsHangs)
+@Test(.endsHangs, .opensHolds)
 func openingShowsSnapshotFieldsBeforeTheLiveDetailCanBeUsed() async throws {
   let held = HeldLiveDetail()
   let (model, directory) = try await startLiveModel(liveDetail: held)
   defer { try? FileManager.default.removeItem(at: directory) }
-  defer { held.release() }
   let tasks = directory.appendingPathComponent("tasks.jsonl")
   let before = try Data(contentsOf: tasks)
 
@@ -404,7 +402,7 @@ func openingShowsSnapshotFieldsBeforeTheLiveDetailCanBeUsed() async throws {
 }
 
 @MainActor
-@Test(.endsHangs)
+@Test(.endsHangs, .opensHolds)
 func aLiveDetailReadForAnOlderRevisionIsDiscarded() async throws {
   let held = HeldLiveDetail()
   let (model, directory) = try await startLiveModel(liveDetail: held)
@@ -424,12 +422,11 @@ func aLiveDetailReadForAnOlderRevisionIsDiscarded() async throws {
 }
 
 @MainActor
-@Test(.endsHangs)
+@Test(.endsHangs, .opensHolds)
 func aLiveDetailReadThatFinishesAfterStopFallsBackToPull() async throws {
   let held = HeldLiveDetail()
   let (model, directory) = try await startLiveModel(liveDetail: held)
   defer { try? FileManager.default.removeItem(at: directory) }
-  defer { held.release() }
 
   held.hold("KAN-5")
   let opening = Task { await model.open("KAN-5") }
@@ -451,14 +448,12 @@ func aLiveDetailReadThatFinishesAfterStopFallsBackToPull() async throws {
 }
 
 @MainActor
-@Test(.endsHangs)
+@Test(.endsHangs, .opensHolds)
 func aLiveDetailReadFromAnEarlierVisitDoesNotStartAPullRead() async throws {
   let directory = try LiveFixture.makeDirectory()
   defer { try? FileManager.default.removeItem(at: directory) }
   let live = HeldLiveDetail()
   let stop = HeldStop()
-  defer { live.release() }
-  defer { stop.release() }
   let model = BoardModel(
     dataDirectory: directory.path, launchError: nil, loadNow: false,
     readSnapshot: { try $0.snapshot() }, readDetail: taskReads(stop.readDetail),
@@ -492,12 +487,11 @@ func aLiveDetailReadFromAnEarlierVisitDoesNotStartAPullRead() async throws {
 }
 
 @MainActor
-@Test(.endsHangs)
+@Test(.endsHangs, .opensHolds)
 func reopeningATaskWhileAnotherDetailLoadsReadsItAgain() async throws {
   let held = HeldLiveDetail()
   let (model, directory) = try await startLiveModel(liveDetail: held)
   defer { try? FileManager.default.removeItem(at: directory) }
-  defer { held.release() }
 
   await model.open("KAN-5")
   #expect(model.detail?.task.id == "KAN-5")
@@ -518,12 +512,11 @@ func reopeningATaskWhileAnotherDetailLoadsReadsItAgain() async throws {
 }
 
 @MainActor
-@Test(.endsHangs)
+@Test(.endsHangs, .opensHolds)
 func aPullDetailWaitsForTheWorkerToStopBeforeReading() async throws {
   let directory = try LiveFixture.makeDirectory()
   defer { try? FileManager.default.removeItem(at: directory) }
   let held = HeldStop()
-  defer { held.release() }
   let model = BoardModel(
     dataDirectory: directory.path, launchError: nil, loadNow: false, readSnapshot: { try $0.snapshot() },
     readDetail: taskReads(held.readDetail), stopBoard: held.stop)

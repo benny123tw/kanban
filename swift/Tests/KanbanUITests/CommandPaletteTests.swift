@@ -290,7 +290,7 @@ private final class ChangingLogs: @unchecked Sendable {
 }
 
 @MainActor
-@Test func copyingTheOpenTasksCommandTakesItsDetailOnceThisVisitHasReadIt() async throws {
+@Test(.endsHangs, .opensHolds) func copyingTheOpenTasksCommandTakesItsDetailOnceThisVisitHasReadIt() async throws {
   func needsYou(_ sessions: SessionView...) -> TaskView { task("KAN-1", .needsYou, sessions: sessions) }
   let logs = ChangingLogs(
     needsYou(session("s1", state: .needsInput, last: 1, resume: "claude --resume s1")),

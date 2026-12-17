@@ -71,7 +71,7 @@ private func loaded(_ model: BoardModel, _ key: String) throws -> SessionDetail 
 }
 
 @MainActor
-@Test(.endsHangs)
+@Test(.endsHangs, .opensHolds)
 func aSessionShowsTheSnapshotUntilItsLiveReadAndThenFollowsTheLog() async throws {
   let directory = try makeSessionPageDirectory()
   defer { try? FileManager.default.removeItem(at: directory) }
@@ -195,7 +195,7 @@ func filingTheOpenSessionShowsItsTaskInPlaceOfThePage(filing: Filing) async thro
 }
 
 @MainActor
-@Test(.endsHangs, arguments: Filing.allCases)
+@Test(.endsHangs, .opensHolds, arguments: Filing.allCases)
 func leavingThePageDuringTheWriteLeavesTheNewPageAlone(filing: Filing) async throws {
   let hold = Hold()
   let (model, directory) = try await readyModel(holdingWritesAt: hold)
@@ -206,7 +206,7 @@ func leavingThePageDuringTheWriteLeavesTheNewPageAlone(filing: Filing) async thr
   try #require(await eventually { hold.arrivals == 1 })
   #expect(model.claimingSessions == [alpha])
   await model.open(.session(beta))
-  hold.release()
+  hold.open()
   _ = await writing.value
 
   #expect(model.page == .session(beta))
@@ -214,7 +214,7 @@ func leavingThePageDuringTheWriteLeavesTheNewPageAlone(filing: Filing) async thr
 }
 
 @MainActor
-@Test(.endsHangs)
+@Test(.endsHangs, .opensHolds)
 func returningToThePageDuringADismissalDoesNotMoveItOn() async throws {
   let hold = Hold()
   let (model, directory) = try await readyModel(holdingWritesAt: hold)
@@ -225,7 +225,7 @@ func returningToThePageDuringADismissalDoesNotMoveItOn() async throws {
   try #require(await eventually { hold.arrivals == 1 })
   await model.open(.session(beta))
   await model.goBack()?.value
-  hold.release()
+  hold.open()
   await dismissing.value
 
   #expect(model.page == .session(alpha))

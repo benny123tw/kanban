@@ -319,7 +319,7 @@ private func makeModel(_ reader: DetailReader) async throws -> (BoardModel, URL)
 }
 
 @MainActor
-@Test(.endsHangs) func aSlowDetailForAnEarlierTaskIsDiscarded() async throws {
+@Test(.endsHangs, .opensHolds) func aSlowDetailForAnEarlierTaskIsDiscarded() async throws {
   let reader = DetailReader()
   let (model, directory) = try await makeModel(reader)
   defer { try? FileManager.default.removeItem(at: directory) }
@@ -336,11 +336,10 @@ private func makeModel(_ reader: DetailReader) async throws -> (BoardModel, URL)
 }
 
 @MainActor
-@Test(.endsHangs) func theHandoffWaitsForEachVisitsReadButNotForAnEdit() async throws {
+@Test(.endsHangs, .opensHolds) func theHandoffWaitsForEachVisitsReadButNotForAnEdit() async throws {
   let reader = DetailReader()
   let (model, directory) = try await makeModel(reader)
   defer { try? FileManager.default.removeItem(at: directory) }
-  defer { reader.release() }
 
   reader.hold("KAN-5")
   let opening = Task { await model.open("KAN-5") }
@@ -369,11 +368,10 @@ private func makeModel(_ reader: DetailReader) async throws -> (BoardModel, URL)
 }
 
 @MainActor
-@Test(.endsHangs) func historyWithoutCachedDetailPreviewsAndRestoresTheSnapshot() async throws {
+@Test(.endsHangs, .opensHolds) func historyWithoutCachedDetailPreviewsAndRestoresTheSnapshot() async throws {
   let reader = DetailReader()
   let (model, directory) = try await makeModel(reader)
   defer { try? FileManager.default.removeItem(at: directory) }
-  defer { reader.release() }
   model.setPagePresentationActive(true)
 
   reader.hold("KAN-5")
@@ -466,7 +464,7 @@ private func makeModel(_ reader: DetailReader) async throws -> (BoardModel, URL)
 }
 
 @MainActor
-@Test(.endsHangs) func aRefreshRequestedWhileTheDetailLoadsReadsTheBoardAgain() async throws {
+@Test(.endsHangs, .opensHolds) func aRefreshRequestedWhileTheDetailLoadsReadsTheBoardAgain() async throws {
   let reader = DetailReader()
   let (model, directory) = try await makeModel(reader)
   defer { try? FileManager.default.removeItem(at: directory) }
@@ -622,7 +620,7 @@ private func makeDisagreeingModel() async throws -> (BoardModel, SnapshotGate, U
 }
 
 @MainActor
-@Test(.endsHangs) func aWaitingKeyMovesInTheNewColumnOnceTheBoardCatchesUp() async throws {
+@Test(.endsHangs, .opensHolds) func aWaitingKeyMovesInTheNewColumnOnceTheBoardCatchesUp() async throws {
   let (model, gate, directory) = try await makeDisagreeingModel()
   defer { try? FileManager.default.removeItem(at: directory) }
 
@@ -637,7 +635,7 @@ private func makeDisagreeingModel() async throws -> (BoardModel, SnapshotGate, U
 }
 
 @MainActor
-@Test(.endsHangs) func aWaitingKeyIsDroppedWhenTheUserLeavesAndComesBack() async throws {
+@Test(.endsHangs, .opensHolds) func aWaitingKeyIsDroppedWhenTheUserLeavesAndComesBack() async throws {
   let (model, gate, directory) = try await makeDisagreeingModel()
   defer { try? FileManager.default.removeItem(at: directory) }
 
@@ -654,7 +652,7 @@ private func makeDisagreeingModel() async throws -> (BoardModel, SnapshotGate, U
 }
 
 @MainActor
-@Test(.endsHangs) func aWaitingKeyDoesNotPullTheUserBackFromNeedsYou() async throws {
+@Test(.endsHangs, .opensHolds) func aWaitingKeyDoesNotPullTheUserBackFromNeedsYou() async throws {
   let (model, gate, directory) = try await makeDisagreeingModel()
   defer { try? FileManager.default.removeItem(at: directory) }
 
@@ -672,7 +670,7 @@ private func makeDisagreeingModel() async throws -> (BoardModel, SnapshotGate, U
 }
 
 @MainActor
-@Test(.endsHangs) func aWaitingKeyDoesNotReplaceTheDetailUnderThePalette() async throws {
+@Test(.endsHangs, .opensHolds) func aWaitingKeyDoesNotReplaceTheDetailUnderThePalette() async throws {
   let (model, gate, directory) = try await makeDisagreeingModel()
   defer { try? FileManager.default.removeItem(at: directory) }
 

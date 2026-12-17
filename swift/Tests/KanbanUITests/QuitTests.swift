@@ -38,7 +38,7 @@ private final class SlowSink: NotificationSink {
 }
 
 @MainActor
-@Suite(.endsHangs)
+@Suite(.endsHangs, .opensHolds)
 struct QuitTests {
   @Test func quittingWaitsForATaskEditInFlightAndLeavesNoLock() async throws {
     let directory = try LiveFixture.makeDirectory()
@@ -140,7 +140,7 @@ struct QuitTests {
     #expect(ContinuousClock.now - quitStarted >= limit)
     #expect(model.isSavingDetail)
 
-    hold.release()
+    hold.open()
     await archive.value
   }
 
@@ -178,7 +178,7 @@ struct QuitTests {
     try await Task.sleep(for: .milliseconds(300))
     #expect(!stopped.isSet)
 
-    hold.release()
+    hold.open()
     await shutdown.value
     #expect(!FileManager.default.fileExists(atPath: directory.appendingPathComponent("tasks.lock").path))
   }

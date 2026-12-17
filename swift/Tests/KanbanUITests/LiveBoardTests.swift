@@ -117,7 +117,7 @@ private final class ReadGate: @unchecked Sendable {
 }
 
 @MainActor
-@Test(.endsHangs) func createAfterAnInFlightRefreshShowsAndSelectsTheNewCard() async throws {
+@Test(.endsHangs, .opensHolds) func createAfterAnInFlightRefreshShowsAndSelectsTheNewCard() async throws {
   let directory = try LiveFixture.makeDirectory()
   defer { try? FileManager.default.removeItem(at: directory) }
   let gate = ReadGate()

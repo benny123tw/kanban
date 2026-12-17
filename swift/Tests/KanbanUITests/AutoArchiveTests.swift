@@ -68,7 +68,7 @@ private final class Flag {
 }
 
 @MainActor
-@Suite(.endsHangs)
+@Suite(.endsHangs, .opensHolds)
 struct AutoArchiveTests {
   @Test func theScheduleSetsTheDaysThenRunsThePassWhenAppliedAndAgainEachDay() async {
     let days = ManualDays()
@@ -158,7 +158,7 @@ struct AutoArchiveTests {
     try await Task.sleep(for: .milliseconds(300))
     #expect(!stopped.isSet)
 
-    hold.release()
+    hold.open()
     await shutdown.value
     #expect(try fixture.archived() == ["KAN-1": "auto"])
     #expect(!FileManager.default.fileExists(atPath: fixture.directory.appendingPathComponent("tasks.lock").path))
@@ -188,7 +188,7 @@ struct AutoArchiveTests {
     try #require(await eventually { hold.arrivals == 2 })
     #expect(try fixture.archived() == ["KAN-1": "auto"])
     model.setAutoArchive(days: 1)
-    hold.release()
+    hold.open()
     await second.value
     #expect(try fixture.archived() == ["KAN-1": "auto", "KAN-2": "auto"])
   }
