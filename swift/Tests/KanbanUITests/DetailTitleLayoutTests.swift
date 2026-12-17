@@ -31,7 +31,7 @@ private func buttonFrames(archived: Bool, row width: CGFloat) async -> [String: 
     defer: false)
   window.isReleasedWhenClosed = false
   window.contentView = NSHostingView(rootView: title.frame(width: width).coordinateSpace(.named("row")))
-  await window.settle()
+  await window.update()
   window.close()
   return frames
 }

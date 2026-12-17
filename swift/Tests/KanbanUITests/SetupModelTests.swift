@@ -25,7 +25,6 @@ final class FakeSetupService: SetupService {
   private(set) var revealed: [String] = []
   private(set) var settingsOpens = 0
   private var pendingPathCheck: CheckedContinuation<PathCheck, Never>?
-  private var pathCheckStarted: CheckedContinuation<Void, Never>?
 
   static func agent(
     _ agent: HookAgent, _ availability: AgentAvailability, error: String? = nil,
@@ -48,9 +47,8 @@ final class FakeSetupService: SetupService {
     return sampled
   }
 
-  /// Fails instead of hanging when the read never comes.
   func waitForToolRead(_ count: Int) async {
-    for _ in 0..<10_000 where finishedToolReads < count { await Task.yield() }
+    #expect(await eventually { finishedToolReads >= count })
     #expect(finishedToolReads == count)
     for _ in 0..<10 { await Task.yield() }
   }
@@ -75,15 +73,10 @@ final class FakeSetupService: SetupService {
     guard pausePathCheck else { return .found }
     return await withCheckedContinuation { continuation in
       pendingPathCheck = continuation
-      pathCheckStarted?.resume()
-      pathCheckStarted = nil
     }
   }
 
-  func waitForPathCheck() async {
-    guard pendingPathCheck == nil else { return }
-    await withCheckedContinuation { pathCheckStarted = $0 }
-  }
+  func waitForPathCheck() async { #expect(await eventually { pendingPathCheck != nil }) }
 
   func resolvePathCheck(_ result: PathCheck) {
     pendingPathCheck?.resume(returning: result)
@@ -159,25 +152,17 @@ final class FakeSetupService: SetupService {
 
   var pauseNotificationRead = false
   private var pendingNotificationRead: CheckedContinuation<Void, Never>?
-  private var notificationReadStarted: CheckedContinuation<Void, Never>?
 
   func notificationAuthorization() async -> NotificationAuthorization {
     notificationReads += 1
     let sampled = authorization
     if pauseNotificationRead {
-      await withCheckedContinuation { continuation in
-        pendingNotificationRead = continuation
-        notificationReadStarted?.resume()
-        notificationReadStarted = nil
-      }
+      await withCheckedContinuation { pendingNotificationRead = $0 }
     }
     return sampled
   }
 
-  func waitForNotificationRead() async {
-    guard pendingNotificationRead == nil else { return }
-    await withCheckedContinuation { notificationReadStarted = $0 }
-  }
+  func waitForNotificationRead() async { #expect(await eventually { pendingNotificationRead != nil }) }
 
   func resumeNotificationRead() {
     pendingNotificationRead?.resume()
@@ -193,24 +178,16 @@ final class FakeSetupService: SetupService {
   var pauseHealth = false
   private(set) var healthReads: [String] = []
   private var pendingHealth: CheckedContinuation<Void, Never>?
-  private var healthStarted: CheckedContinuation<Void, Never>?
 
   func healthReport(dataDirectory: String) async -> HealthCheck {
     healthReads.append(dataDirectory)
     if pauseHealth {
-      await withCheckedContinuation { continuation in
-        pendingHealth = continuation
-        healthStarted?.resume()
-        healthStarted = nil
-      }
+      await withCheckedContinuation { pendingHealth = $0 }
     }
     return health
   }
 
-  func waitForHealth() async {
-    guard pendingHealth == nil else { return }
-    await withCheckedContinuation { healthStarted = $0 }
-  }
+  func waitForHealth() async { #expect(await eventually { pendingHealth != nil }) }
 
   func resumeHealth() {
     pauseHealth = false
@@ -224,7 +201,7 @@ final class FakeSetupService: SetupService {
 
 @MainActor
 func settle(_ model: SetupModel) async {
-  while model.isBusy { await Task.yield() }
+  #expect(await eventually { !model.isBusy })
 }
 
 /// Skips the agents, then the agent workflow.
@@ -238,7 +215,7 @@ func skipAgents(_ model: SetupModel) async {
 }
 
 @MainActor
-@Suite(.timeLimit(.minutes(1)))
+@Suite(.endsHangs)
 struct SetupModelTests {
   private func toolsSkipped(_ model: SetupModel) async {
     await model.primary()
@@ -367,8 +344,7 @@ struct SetupModelTests {
     await service.waitForPathCheck()
     #expect(model.pathCheck == .found)
     service.resolvePathCheck(.missing)
-    while model.pathCheck == .found { await Task.yield() }
-    #expect(model.pathCheck == .missing)
+    #expect(await eventually { model.pathCheck == .missing })
     #expect(service.pathChecks == 2)
   }
 

@@ -92,7 +92,7 @@ private func keys(_ items: [UnassignedItem]?) -> Set<String> {
 }
 
 @MainActor
-@Test func aSessionIsNeverDismissedAndAssignedAtOnce() async throws {
+@Test(.endsHangs) func aSessionIsNeverDismissedAndAssignedAtOnce() async throws {
   let directory = try makeDirectory()
   defer { try? FileManager.default.removeItem(at: directory) }
   let model = await readyModel(directory)

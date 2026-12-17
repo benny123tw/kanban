@@ -267,7 +267,7 @@ private final class ChangingLogs: @unchecked Sendable {
   private let unchanged: TaskView
   private var detailRead: TaskView?
   private var held = false
-  private let gate = DispatchSemaphore(value: 0)
+  private let gate = Hold()
 
   init(_ task: TaskView, beside unchanged: TaskView) {
     board = task
@@ -278,7 +278,7 @@ private final class ChangingLogs: @unchecked Sendable {
     lock.withLock { (self.board, detailRead, held) = (board, detail, holdingTheNextRead) }
   }
 
-  func release() { gate.signal() }
+  func release() { gate.release() }
 
   func snapshot() -> BoardSnapshot { lock.withLock { KanbanUITests.snapshot(tasks: [board, unchanged]) } }
 
@@ -287,7 +287,7 @@ private final class ChangingLogs: @unchecked Sendable {
       defer { held = false }
       return (detailRead ?? board, held)
     }
-    if hold { _ = gate.wait(timeout: .now() + 10) }
+    if hold { gate.wait() }
     return KanbanUITests.detail(task)
   }
 }

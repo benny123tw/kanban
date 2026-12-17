@@ -17,7 +17,7 @@ import Testing
 
     func tick(at seconds: TimeInterval) async {
       intro.tick(at: Date(timeIntervalSinceReferenceDate: seconds))
-      await window.settle(turns: 3)
+      await window.update()
     }
 
     func press(_ characters: String, keyCode: UInt16) async throws {
@@ -27,7 +27,7 @@ import Testing
           windowNumber: window.windowNumber, context: nil, characters: characters,
           charactersIgnoringModifiers: characters, isARepeat: false, keyCode: keyCode))
       _ = window.performKeyEquivalent(with: event)
-      await window.settle(turns: 3)
+      await window.update()
     }
 
     func pressReturn() async throws { try await press("\r", keyCode: 36) }
@@ -67,7 +67,7 @@ import Testing
     let host = NSHostingView(rootView: root)
     host.sizingOptions = []
     window.contentView = host
-    await window.settle()
+    await window.update()
     return Hosted(
       window: window, gate: gate, guide: try #require(gate.guide), intro: try #require(gate.intro), player: player,
       defaults: defaults)

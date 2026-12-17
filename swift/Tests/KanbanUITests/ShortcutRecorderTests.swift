@@ -160,7 +160,7 @@ private let commandR = KeyChord("r")
       .environment(keymap.keymap))
 
   func press(_ keyCode: Int, _ characters: String, _ flags: NSEvent.ModifierFlags) async throws -> Bool {
-    await window.settle(turns: 3)
+    await window.update()
     model.newTaskRequested = false
     let event = try keyEvent(keyCode, characters, flags)
     _ = window.contentView?.performKeyEquivalent(with: event)

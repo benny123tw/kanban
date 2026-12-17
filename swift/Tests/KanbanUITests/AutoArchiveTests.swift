@@ -68,7 +68,7 @@ private final class Flag {
 }
 
 @MainActor
-@Suite(.timeLimit(.minutes(1)))
+@Suite(.endsHangs)
 struct AutoArchiveTests {
   @Test func theScheduleSetsTheDaysThenRunsThePassWhenAppliedAndAgainEachDay() async {
     let days = ManualDays()
@@ -146,13 +146,12 @@ struct AutoArchiveTests {
   @Test func shutdownWaitsForAPassInFlightAndStartsNoOther() async throws {
     let fixture = try DoneTasks()
     defer { fixture.remove() }
-    let lock = fixture.directory.appendingPathComponent("tasks.lock")
-    try Data("held by the test".utf8).write(to: lock)
-    let model = BoardModel(dataDirectory: fixture.directory.path, loadNow: false)
+    let hold = Hold()
+    let model = BoardModel(in: fixture.directory, holdingWritesAt: hold)
     model.setAutoArchive(days: 7)
 
     let pass = Task { await model.archiveDone() }
-    try await Task.sleep(for: .milliseconds(300))
+    try #require(await eventually { hold.arrivals == 1 })
     let stopped = Flag()
     let shutdown = Task {
       await model.shutdown()
@@ -161,10 +160,10 @@ struct AutoArchiveTests {
     try await Task.sleep(for: .milliseconds(300))
     #expect(!stopped.isSet)
 
-    try FileManager.default.removeItem(at: lock)
+    hold.release()
     await shutdown.value
     #expect(try fixture.archived() == ["KAN-1": "auto"])
-    #expect(!FileManager.default.fileExists(atPath: lock.path))
+    #expect(!FileManager.default.fileExists(atPath: fixture.directory.appendingPathComponent("tasks.lock").path))
     await pass.value
 
     model.setAutoArchive(days: 1)
@@ -172,24 +171,26 @@ struct AutoArchiveTests {
     #expect(try fixture.archived() == ["KAN-1": "auto"])
   }
 
+  /// kanban-core waits 3 seconds for `tasks.lock`, so of two passes that wait for it together both can give up.
   @Test func aPassStartedDuringAnotherPassWaitsForItBeforeWaitingForTheLock() async throws {
     let fixture = try DoneTasks()
     defer { fixture.remove() }
-    let lock = fixture.directory.appendingPathComponent("tasks.lock")
-    try Data("held by the test".utf8).write(to: lock)
-    let model = BoardModel(dataDirectory: fixture.directory.path, loadNow: false)
+    let hold = Hold()
+    let model = BoardModel(in: fixture.directory, holdingWritesAt: hold)
     model.setAutoArchive(days: 7)
 
     let first = Task { await model.archiveDone() }
-    try await Task.sleep(for: .milliseconds(100))
-    model.setAutoArchive(days: 1)
-    let second = Task { await model.archiveDone() }
-    // kanban-core waits 3 seconds for the lock. The first pass gives up before this, and a second
-    // pass that waited alongside it would too.
-    try await Task.sleep(for: .seconds(4))
-    try FileManager.default.removeItem(at: lock)
+    try #require(await eventually { hold.arrivals == 1 })
+    let second = Task.immediate { await model.archiveDone() }
+    try await Task.sleep(for: .milliseconds(300))
+    #expect(hold.arrivals == 1)
 
+    hold.release()
     await first.value
+    try #require(await eventually { hold.arrivals == 2 })
+    #expect(try fixture.archived() == ["KAN-1": "auto"])
+    model.setAutoArchive(days: 1)
+    hold.release()
     await second.value
     #expect(try fixture.archived() == ["KAN-1": "auto", "KAN-2": "auto"])
   }

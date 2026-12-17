@@ -4,18 +4,6 @@ import Testing
 
 @testable import KanbanUI
 
-/// Polls until `condition` holds or the deadline passes. Live updates arrive from FSEvents or the
-/// worker's two-second safety check, so the bound covers both.
-@MainActor
-func eventually(seconds: Double = 8, _ condition: () -> Bool) async -> Bool {
-  let deadline = ContinuousClock.now + .seconds(seconds)
-  while !condition() {
-    guard ContinuousClock.now < deadline else { return false }
-    try? await Task.sleep(for: .milliseconds(10))
-  }
-  return true
-}
-
 func wallMs() -> UInt64 {
   UInt64(Date().timeIntervalSince1970 * 1_000)
 }
@@ -41,14 +29,13 @@ private final class HeldSnapshot: @unchecked Sendable {
   private let lock = NSLock()
   private var held = true
   private let stale: BoardSnapshot
-  private let started = DispatchSemaphore(value: 0)
-  private let gate = DispatchSemaphore(value: 0)
+  private let gate = Hold()
 
   init(stale: BoardSnapshot) { self.stale = stale }
 
-  func waitForHeldRead() -> Bool { started.wait(timeout: .now() + 10) == .success }
+  var holdsARead: Bool { gate.arrivals > 0 }
 
-  func release() { gate.signal() }
+  func release() { gate.release() }
 
   func read(_ board: Board) throws -> BoardSnapshot {
     let hold = lock.withLock {
@@ -56,8 +43,7 @@ private final class HeldSnapshot: @unchecked Sendable {
       return held
     }
     guard hold else { return try board.snapshot() }
-    started.signal()
-    _ = gate.wait(timeout: .now() + 10)
+    gate.wait()
     return stale
   }
 }
@@ -66,14 +52,13 @@ private final class HeldSnapshot: @unchecked Sendable {
 private final class HeldLiveDetail: @unchecked Sendable {
   private let lock = NSLock()
   private var held: String?
-  private let started = DispatchSemaphore(value: 0)
-  private let gate = DispatchSemaphore(value: 0)
+  private let gate = Hold()
 
   func hold(_ taskID: String) { lock.withLock { held = taskID } }
 
-  func waitForHeldRead() -> Bool { started.wait(timeout: .now() + 10) == .success }
+  var holdsARead: Bool { gate.arrivals > 0 }
 
-  func release() { gate.signal() }
+  func release() { gate.release() }
 
   func read(_ board: Board, _ taskID: String, _ revision: UInt64) throws -> TaskDetail {
     let result = Result { try board.taskDetailAt(taskId: taskID, revision: revision) }
@@ -81,10 +66,7 @@ private final class HeldLiveDetail: @unchecked Sendable {
       defer { if held == taskID { held = nil } }
       return held == taskID
     }
-    if hold {
-      started.signal()
-      _ = gate.wait(timeout: .now() + 10)
-    }
+    if hold { gate.wait() }
     return try result.get()
   }
 }
@@ -134,7 +116,7 @@ private func startLiveModel(liveDetail: HeldLiveDetail? = nil) async throws -> (
 }
 
 @MainActor
-@Test(.timeLimit(.minutes(1)))
+@Test(.endsHangs)
 func liveModelFollowsAppendsToBothLogsWithoutARefresh() async throws {
   let wall = wallMs()
   let (model, directory) = try await startLiveModel()
@@ -155,7 +137,7 @@ func liveModelFollowsAppendsToBothLogsWithoutARefresh() async throws {
 }
 
 @MainActor
-@Test(.timeLimit(.minutes(1)))
+@Test(.endsHangs)
 func liveDismissAndUndoShowTheirWritesWhenTheyReturn() async throws {
   let (model, directory) = try await startLiveModel()
   defer { try? FileManager.default.removeItem(at: directory) }
@@ -175,7 +157,7 @@ func liveDismissAndUndoShowTheirWritesWhenTheyReturn() async throws {
 }
 
 @MainActor
-@Test(.timeLimit(.minutes(1)))
+@Test(.endsHangs)
 func liveCreateAndRefreshShowTheirWritesWhenTheyReturn() async throws {
   let (model, directory) = try await startLiveModel()
   defer { try? FileManager.default.removeItem(at: directory) }
@@ -199,7 +181,7 @@ func liveCreateAndRefreshShowTheirWritesWhenTheyReturn() async throws {
 }
 
 @MainActor
-@Test(.timeLimit(.minutes(1)))
+@Test(.endsHangs)
 func theOpenDetailFollowsTheBoardRevisionAndKeepsTheSelection() async throws {
   let (model, directory) = try await startLiveModel()
   defer { try? FileManager.default.removeItem(at: directory) }
@@ -236,7 +218,7 @@ func theOpenDetailFollowsTheBoardRevisionAndKeepsTheSelection() async throws {
 }
 
 @MainActor
-@Test(.timeLimit(.minutes(1)))
+@Test(.endsHangs)
 func refreshRereadsTheOpenDetailWhenOnlyAnAgentsFileChanged() async throws {
   let fixture = try RecapFixture(recap: "Fixed the redirect.")
   defer { try? FileManager.default.removeItem(at: fixture.root) }
@@ -254,7 +236,7 @@ func refreshRereadsTheOpenDetailWhenOnlyAnAgentsFileChanged() async throws {
 }
 
 @MainActor
-@Test(.timeLimit(.minutes(1)))
+@Test(.endsHangs)
 func stoppedAndObsoleteSubscriptionsCannotChangeTheBoard() async throws {
   let (model, directory) = try await startLiveModel()
   defer { try? FileManager.default.removeItem(at: directory) }
@@ -288,7 +270,7 @@ func stoppedAndObsoleteSubscriptionsCannotChangeTheBoard() async throws {
 }
 
 @MainActor
-@Test(.timeLimit(.minutes(1)))
+@Test(.endsHangs)
 func aStoppedWorkerFallsBackToReadsAndKeepsTheBoard() async throws {
   let (model, directory) = try await startLiveModel()
   defer { try? FileManager.default.removeItem(at: directory) }
@@ -309,7 +291,7 @@ func aStoppedWorkerFallsBackToReadsAndKeepsTheBoard() async throws {
 }
 
 @MainActor
-@Test(.timeLimit(.minutes(1)))
+@Test(.endsHangs)
 func anUnreadableLogKeepsTheLastBoardUntilItRecovers() async throws {
   let (model, directory) = try await startLiveModel()
   defer { try? FileManager.default.removeItem(at: directory) }
@@ -338,7 +320,7 @@ func anUnreadableLogKeepsTheLastBoardUntilItRecovers() async throws {
 }
 
 @MainActor
-@Test(.timeLimit(.minutes(1)))
+@Test(.endsHangs)
 func aMissingExplicitDirectoryFailsBeforeTheFirstSnapshot() async {
   let model = BoardModel(dataDirectory: "/nonexistent/kanban-\(UUID().uuidString)", loadNow: false)
   await model.startLive()
@@ -352,7 +334,7 @@ func aMissingExplicitDirectoryFailsBeforeTheFirstSnapshot() async {
 }
 
 @MainActor
-@Test(.timeLimit(.minutes(1)))
+@Test(.endsHangs)
 func aPullReadThatFinishesAfterLiveStartsIsDiscarded() async throws {
   let directory = try LiveFixture.makeDirectory()
   defer { try? FileManager.default.removeItem(at: directory) }
@@ -360,7 +342,7 @@ func aPullReadThatFinishesAfterLiveStartsIsDiscarded() async throws {
   let model = BoardModel(dataDirectory: directory.path, launchError: nil, loadNow: false, readSnapshot: held.read)
 
   let pull = Task { await model.refresh() }
-  try #require(await runBlocking { held.waitForHeldRead() }, "the pull read never started")
+  try #require(await eventually { held.holdsARead }, "the pull read never started")
   await model.startLive()
   #expect(await eventually { model.projection?.taskCount == 7 })
   held.release()
@@ -372,7 +354,7 @@ func aPullReadThatFinishesAfterLiveStartsIsDiscarded() async throws {
 }
 
 @MainActor
-@Test(.timeLimit(.minutes(1)))
+@Test(.endsHangs)
 func openingShowsSnapshotFieldsBeforeTheLiveDetailCanBeUsed() async throws {
   let held = HeldLiveDetail()
   let (model, directory) = try await startLiveModel(liveDetail: held)
@@ -383,7 +365,7 @@ func openingShowsSnapshotFieldsBeforeTheLiveDetailCanBeUsed() async throws {
 
   held.hold("KAN-5")
   let opening = Task { await model.open("KAN-5") }
-  try #require(await runBlocking { held.waitForHeldRead() }, "the detail read never started")
+  try #require(await eventually { held.holdsARead }, "the detail read never started")
 
   #expect(model.page == .task("KAN-5"))
   #expect(model.detail == nil)
@@ -422,7 +404,7 @@ func openingShowsSnapshotFieldsBeforeTheLiveDetailCanBeUsed() async throws {
 }
 
 @MainActor
-@Test(.timeLimit(.minutes(1)))
+@Test(.endsHangs)
 func aLiveDetailReadForAnOlderRevisionIsDiscarded() async throws {
   let held = HeldLiveDetail()
   let (model, directory) = try await startLiveModel(liveDetail: held)
@@ -430,7 +412,7 @@ func aLiveDetailReadForAnOlderRevisionIsDiscarded() async throws {
 
   held.hold("KAN-5")
   let opening = Task { await model.open("KAN-5") }
-  try #require(await runBlocking { held.waitForHeldRead() }, "the detail read never started")
+  try #require(await eventually { held.holdsARead }, "the detail read never started")
   try append(blockLine("KAN-5"), to: directory.appendingPathComponent("tasks.jsonl"))
   #expect(await eventually { model.detail?.task.status == .blocked })
   held.release()
@@ -442,7 +424,7 @@ func aLiveDetailReadForAnOlderRevisionIsDiscarded() async throws {
 }
 
 @MainActor
-@Test(.timeLimit(.minutes(1)))
+@Test(.endsHangs)
 func aLiveDetailReadThatFinishesAfterStopFallsBackToPull() async throws {
   let held = HeldLiveDetail()
   let (model, directory) = try await startLiveModel(liveDetail: held)
@@ -451,7 +433,7 @@ func aLiveDetailReadThatFinishesAfterStopFallsBackToPull() async throws {
 
   held.hold("KAN-5")
   let opening = Task { await model.open("KAN-5") }
-  try #require(await runBlocking { held.waitForHeldRead() }, "the detail read never started")
+  try #require(await eventually { held.holdsARead }, "the detail read never started")
   await model.stopLive()
   #expect(!model.canActOnDetail)
   try append(
@@ -469,7 +451,7 @@ func aLiveDetailReadThatFinishesAfterStopFallsBackToPull() async throws {
 }
 
 @MainActor
-@Test(.timeLimit(.minutes(1)))
+@Test(.endsHangs)
 func aLiveDetailReadFromAnEarlierVisitDoesNotStartAPullRead() async throws {
   let directory = try LiveFixture.makeDirectory()
   defer { try? FileManager.default.removeItem(at: directory) }
@@ -490,7 +472,7 @@ func aLiveDetailReadFromAnEarlierVisitDoesNotStartAPullRead() async throws {
     await model.open("KAN-5")
     firstVisitFinished = true
   }
-  try #require(await runBlocking { live.waitForHeldRead() }, "the detail read never started")
+  try #require(await eventually { live.holdsARead }, "the detail read never started")
   let stopping = Task { await model.stopLive() }
   try #require(await eventually { stop.hasStarted }, "the worker stop never started")
   model.closeDetail()
@@ -510,7 +492,7 @@ func aLiveDetailReadFromAnEarlierVisitDoesNotStartAPullRead() async throws {
 }
 
 @MainActor
-@Test(.timeLimit(.minutes(1)))
+@Test(.endsHangs)
 func reopeningATaskWhileAnotherDetailLoadsReadsItAgain() async throws {
   let held = HeldLiveDetail()
   let (model, directory) = try await startLiveModel(liveDetail: held)
@@ -522,7 +504,7 @@ func reopeningATaskWhileAnotherDetailLoadsReadsItAgain() async throws {
 
   held.hold("KAN-6")
   let other = Task { await model.open("KAN-6") }
-  try #require(await runBlocking { held.waitForHeldRead() }, "the detail read never started")
+  try #require(await eventually { held.holdsARead }, "the detail read never started")
   await model.open("KAN-5")
   #expect(model.openTaskID == "KAN-5")
   #expect(model.detail?.task.id == "KAN-5")
@@ -536,7 +518,7 @@ func reopeningATaskWhileAnotherDetailLoadsReadsItAgain() async throws {
 }
 
 @MainActor
-@Test(.timeLimit(.minutes(1)))
+@Test(.endsHangs)
 func aPullDetailWaitsForTheWorkerToStopBeforeReading() async throws {
   let directory = try LiveFixture.makeDirectory()
   defer { try? FileManager.default.removeItem(at: directory) }
@@ -573,7 +555,7 @@ func aPullDetailWaitsForTheWorkerToStopBeforeReading() async throws {
 }
 
 @MainActor
-@Test(.timeLimit(.minutes(1)))
+@Test(.endsHangs)
 func shutdownPreventsTheStartScheduledAtLaunch() async throws {
   let directory = try LiveFixture.makeDirectory()
   defer { try? FileManager.default.removeItem(at: directory) }
@@ -585,7 +567,7 @@ func shutdownPreventsTheStartScheduledAtLaunch() async throws {
 }
 
 @MainActor
-@Test(.timeLimit(.minutes(1)))
+@Test(.endsHangs)
 func aReleasedLiveModelIsDeallocated() async throws {
   weak var released: BoardModel?
   var directory: URL?

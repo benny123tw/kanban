@@ -7,7 +7,7 @@ import Testing
 @testable import KanbanUI
 
 @MainActor
-@Suite struct SettingsLayoutTests {
+@Suite(.endsHangs) struct SettingsLayoutTests {
   private struct HostedSettings {
     let window: NSWindow
     let split: NSSplitViewController
@@ -15,8 +15,6 @@ import Testing
     var sidebarWidth: CGFloat? {
       split.splitViewItems.first { $0.behavior == .sidebar }?.viewController.view.frame.width
     }
-
-    func settle() async { await window.settle() }
   }
 
   private func host(width: CGFloat, keymap: Keymap, defaults: UserDefaults) async throws -> HostedSettings {
@@ -28,15 +26,9 @@ import Testing
     window.contentViewController = NSHostingController(
       rootView: SettingsView(settings: settings, setUpBusy: false) {}.environment(keymap))
     window.setContentSize(NSSize(width: width, height: 760))
-    var splitView: NSSplitView?
-    for _ in 0..<10 where splitView == nil {
-      await window.settle(turns: 1)
-      splitView = window.contentView.flatMap(Self.firstSplitView(in:))
-    }
-    let split = try #require(splitView?.delegate as? NSSplitViewController)
-    let hosted = HostedSettings(window: window, split: split)
-    await hosted.settle()
-    return hosted
+    func splitView() -> NSSplitView? { window.contentView.flatMap(Self.firstSplitView(in:)) }
+    try #require(await eventually(in: window) { splitView() != nil })
+    return HostedSettings(window: window, split: try #require(splitView()?.delegate as? NSSplitViewController))
   }
 
   private static func firstSplitView(in view: NSView) -> NSSplitView? {
@@ -51,7 +43,7 @@ import Testing
     let hosted = try await host(width: width, keymap: keymap.keymap, defaults: defaults.defaults)
     defer { hosted.window.close() }
 
-    #expect(hosted.sidebarWidth == Theme.Metric.settingsSidebarWidth)
+    #expect(await eventually(in: hosted.window) { hosted.sidebarWidth == Theme.Metric.settingsSidebarWidth })
   }
 
   /// The row and the sheet at the smallest window, with a path that cannot fit and a text that has to scroll.
@@ -110,9 +102,9 @@ import Testing
 
     /// Whether a button took the key.
     func press(_ keyCode: Int, _ characters: String) async throws -> Bool {
-      await window.settle()
+      await window.update()
       let taken = window.contentView?.performKeyEquivalent(with: try keyEvent(keyCode, characters, []))
-      await window.settle()
+      await window.update()
       return try #require(taken)
     }
     #expect(try await press(kVK_Escape, "\u{1b}"), "the preview has Cancel")
@@ -147,7 +139,6 @@ import Testing
     defer { UserDefaults.standard.removeObject(forKey: key) }
 
     hosted.split.splitView.autosaveName = name
-    await hosted.settle()
-    #expect(hosted.sidebarWidth == Theme.Metric.settingsSidebarWidth)
+    #expect(await eventually(in: hosted.window) { hosted.sidebarWidth == Theme.Metric.settingsSidebarWidth })
   }
 }

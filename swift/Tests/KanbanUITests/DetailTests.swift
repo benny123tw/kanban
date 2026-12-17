@@ -225,8 +225,7 @@ private func detail(
 private final class DetailReader: @unchecked Sendable {
   private let lock = NSLock()
   private var held: String?
-  private let gate = DispatchSemaphore(value: 0)
-  private let heldReadStarted = DispatchSemaphore(value: 0)
+  private let gate = Hold()
   private var failing: Set<String> = []
   private var beforeRead: ((String) throws -> Void)?
   private var recorded: [String] = []
@@ -238,16 +237,14 @@ private final class DetailReader: @unchecked Sendable {
     lock.withLock { beforeRead = body }
   }
 
-  /// Blocks until the held read has started, or gives up after `seconds`.
-  func waitForHeldRead(seconds: Double = 5) -> Bool {
-    heldReadStarted.wait(timeout: .now() + seconds) == .success
-  }
+  /// How many reads were held so far.
+  var heldReads: Int { gate.arrivals }
 
   func hold(_ taskID: String) {
     lock.withLock { held = taskID }
   }
 
-  func release() { gate.signal() }
+  func release() { gate.release() }
 
   func fail(_ taskID: String) {
     lock.withLock { _ = failing.insert(taskID) }
@@ -263,10 +260,7 @@ private final class DetailReader: @unchecked Sendable {
       return (held == taskID, failing.contains(taskID), beforeRead)
     }
     try hook?(taskID)
-    if shouldHold {
-      heldReadStarted.signal()
-      _ = gate.wait(timeout: .now() + 10)
-    }
+    if shouldHold { gate.wait() }
     if shouldFail { throw BoardError.NotFound(message: "task \(taskID)") }
     guard let task = try board.snapshot().tasks.first(where: { $0.id == taskID }) else {
       throw BoardError.NotFound(message: "task \(taskID)")
@@ -325,14 +319,14 @@ private func makeModel(_ reader: DetailReader) async throws -> (BoardModel, URL)
 }
 
 @MainActor
-@Test func aSlowDetailForAnEarlierTaskIsDiscarded() async throws {
+@Test(.endsHangs) func aSlowDetailForAnEarlierTaskIsDiscarded() async throws {
   let reader = DetailReader()
   let (model, directory) = try await makeModel(reader)
   defer { try? FileManager.default.removeItem(at: directory) }
 
   reader.hold("KAN-1")
   let slow = Task { await model.open("KAN-1") }
-  try #require(await runBlocking { reader.waitForHeldRead() }, "the slow read never started")
+  try #require(await eventually { reader.heldReads == 1 }, "the slow read never started")
   await model.open("KAN-3")
   reader.release()
   await slow.value
@@ -342,7 +336,7 @@ private func makeModel(_ reader: DetailReader) async throws -> (BoardModel, URL)
 }
 
 @MainActor
-@Test func theHandoffWaitsForEachVisitsReadButNotForAnEdit() async throws {
+@Test(.endsHangs) func theHandoffWaitsForEachVisitsReadButNotForAnEdit() async throws {
   let reader = DetailReader()
   let (model, directory) = try await makeModel(reader)
   defer { try? FileManager.default.removeItem(at: directory) }
@@ -350,7 +344,7 @@ private func makeModel(_ reader: DetailReader) async throws -> (BoardModel, URL)
 
   reader.hold("KAN-5")
   let opening = Task { await model.open("KAN-5") }
-  try #require(await runBlocking { reader.waitForHeldRead() }, "the detail read never started")
+  try #require(await eventually { reader.heldReads == 1 }, "the detail read never started")
   #expect(model.page == .task("KAN-5"))
   #expect(model.handoff == nil, "the snapshot on screen has no handoff")
   reader.release()
@@ -366,7 +360,7 @@ private func makeModel(_ reader: DetailReader) async throws -> (BoardModel, URL)
   #expect(model.handoff == nil, "no detail is open")
   reader.hold("KAN-5")
   let returning = model.goForward()
-  try #require(await runBlocking { reader.waitForHeldRead() }, "the detail read never started")
+  try #require(await eventually { reader.heldReads == 2 }, "the detail read never started")
   #expect(model.detail?.task.id == "KAN-5", "the detail saved in history is on screen")
   #expect(model.handoff == nil, "this visit has not read the task yet")
   reader.release()
@@ -375,7 +369,7 @@ private func makeModel(_ reader: DetailReader) async throws -> (BoardModel, URL)
 }
 
 @MainActor
-@Test func historyWithoutCachedDetailPreviewsAndRestoresTheSnapshot() async throws {
+@Test(.endsHangs) func historyWithoutCachedDetailPreviewsAndRestoresTheSnapshot() async throws {
   let reader = DetailReader()
   let (model, directory) = try await makeModel(reader)
   defer { try? FileManager.default.removeItem(at: directory) }
@@ -384,7 +378,7 @@ private func makeModel(_ reader: DetailReader) async throws -> (BoardModel, URL)
 
   reader.hold("KAN-5")
   let opening = Task { await model.open("KAN-5") }
-  try #require(await runBlocking { reader.waitForHeldRead() }, "the detail read never started")
+  try #require(await eventually { reader.heldReads == 1 }, "the detail read never started")
   let task = try #require(model.projection?.task("KAN-5"))
   #expect(model.detailPage(for: "KAN-5") == .partial(task))
   #expect(model.pageTurn == nil)
@@ -472,7 +466,7 @@ private func makeModel(_ reader: DetailReader) async throws -> (BoardModel, URL)
 }
 
 @MainActor
-@Test func aRefreshRequestedWhileTheDetailLoadsReadsTheBoardAgain() async throws {
+@Test(.endsHangs) func aRefreshRequestedWhileTheDetailLoadsReadsTheBoardAgain() async throws {
   let reader = DetailReader()
   let (model, directory) = try await makeModel(reader)
   defer { try? FileManager.default.removeItem(at: directory) }
@@ -480,10 +474,9 @@ private func makeModel(_ reader: DetailReader) async throws -> (BoardModel, URL)
 
   reader.hold("KAN-5")
   let first = Task { await model.refresh() }
-  try #require(await runBlocking { reader.waitForHeldRead() }, "the detail read never started")
+  try #require(await eventually { reader.heldReads == 1 }, "the detail read never started")
   let written = try Board(dataDir: directory.path).createTask(title: "Written during the detail read")
-  let second = Task { await model.refresh() }
-  try await Task.sleep(for: .milliseconds(20))
+  let second = Task.immediate { await model.refresh() }
   reader.release()
   await first.value
   await second.value
@@ -583,19 +576,18 @@ private final class SnapshotGate: @unchecked Sendable {
   private let frozen: BoardSnapshot
   private var stale = true
   private var holdNext = false
-  private let started = DispatchSemaphore(value: 0)
-  private let gate = DispatchSemaphore(value: 0)
+  private let gate = Hold()
 
   init(frozen: BoardSnapshot) { self.frozen = frozen }
 
   func holdNextRead() { lock.withLock { holdNext = true } }
 
-  func waitForHeldRead() -> Bool { started.wait(timeout: .now() + 5) == .success }
+  var holdsARead: Bool { gate.arrivals > 0 }
 
   /// Lets the held read finish with the live logs.
   func catchUpAndRelease() {
     lock.withLock { stale = false }
-    gate.signal()
+    gate.release()
   }
 
   func read(_ board: Board) throws -> BoardSnapshot {
@@ -603,10 +595,7 @@ private final class SnapshotGate: @unchecked Sendable {
       defer { holdNext = false }
       return holdNext
     }
-    if hold {
-      started.signal()
-      _ = gate.wait(timeout: .now() + 10)
-    }
+    if hold { gate.wait() }
     return try lock.withLock { stale } ? frozen : board.snapshot()
   }
 }
@@ -633,13 +622,13 @@ private func makeDisagreeingModel() async throws -> (BoardModel, SnapshotGate, U
 }
 
 @MainActor
-@Test func aWaitingKeyMovesInTheNewColumnOnceTheBoardCatchesUp() async throws {
+@Test(.endsHangs) func aWaitingKeyMovesInTheNewColumnOnceTheBoardCatchesUp() async throws {
   let (model, gate, directory) = try await makeDisagreeingModel()
   defer { try? FileManager.default.removeItem(at: directory) }
 
   gate.holdNextRead()
   let key = Task { await model.openNeighbor(1) }
-  try #require(await runBlocking { gate.waitForHeldRead() }, "the board read never started")
+  try #require(await eventually { gate.holdsARead }, "the board read never started")
   gate.catchUpAndRelease()
   await key.value
 
@@ -648,13 +637,13 @@ private func makeDisagreeingModel() async throws -> (BoardModel, SnapshotGate, U
 }
 
 @MainActor
-@Test func aWaitingKeyIsDroppedWhenTheUserLeavesAndComesBack() async throws {
+@Test(.endsHangs) func aWaitingKeyIsDroppedWhenTheUserLeavesAndComesBack() async throws {
   let (model, gate, directory) = try await makeDisagreeingModel()
   defer { try? FileManager.default.removeItem(at: directory) }
 
   gate.holdNextRead()
   let key = Task { await model.openNeighbor(1) }
-  try #require(await runBlocking { gate.waitForHeldRead() }, "the board read never started")
+  try #require(await eventually { gate.holdsARead }, "the board read never started")
   model.section = .needsYou
   model.section = .board
   gate.catchUpAndRelease()
@@ -665,13 +654,13 @@ private func makeDisagreeingModel() async throws -> (BoardModel, SnapshotGate, U
 }
 
 @MainActor
-@Test func aWaitingKeyDoesNotPullTheUserBackFromNeedsYou() async throws {
+@Test(.endsHangs) func aWaitingKeyDoesNotPullTheUserBackFromNeedsYou() async throws {
   let (model, gate, directory) = try await makeDisagreeingModel()
   defer { try? FileManager.default.removeItem(at: directory) }
 
   gate.holdNextRead()
   let key = Task { await model.openNeighbor(1) }
-  try #require(await runBlocking { gate.waitForHeldRead() }, "the board read never started")
+  try #require(await eventually { gate.holdsARead }, "the board read never started")
   model.section = .needsYou
   gate.catchUpAndRelease()
   await key.value
@@ -683,13 +672,13 @@ private func makeDisagreeingModel() async throws -> (BoardModel, SnapshotGate, U
 }
 
 @MainActor
-@Test func aWaitingKeyDoesNotReplaceTheDetailUnderThePalette() async throws {
+@Test(.endsHangs) func aWaitingKeyDoesNotReplaceTheDetailUnderThePalette() async throws {
   let (model, gate, directory) = try await makeDisagreeingModel()
   defer { try? FileManager.default.removeItem(at: directory) }
 
   gate.holdNextRead()
   let key = Task { await model.openNeighbor(1) }
-  try #require(await runBlocking { gate.waitForHeldRead() }, "the board read never started")
+  try #require(await eventually { gate.holdsARead }, "the board read never started")
   model.paletteOpen = true
   let navigation = model.navigation
   gate.catchUpAndRelease()

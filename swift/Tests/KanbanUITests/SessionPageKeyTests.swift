@@ -25,20 +25,20 @@ extension PaletteWindowTests {
     defer { hosted.close() }
     hosted.model.section = .waiting
     await hosted.model.open(.session("codex:loose"))
-    await hosted.settle()
+    try await hosted.waitForTheBoardToTakeKeys()
 
     try await hosted.press(Self.j)
-    #expect(await eventually { hosted.model.page == .session("claude:alpha-1") })
-    await hosted.settle()
+    #expect(await eventually(in: hosted.window) { hosted.model.page == .session("claude:alpha-1") })
+    try await hosted.waitForTheBoardToTakeKeys()
     try await hosted.press(Self.controlD)
-    #expect(await eventually { (hosted.model.scroll[.detailMain]?.offset.y ?? 0) > 0 })
+    #expect(await eventually(in: hosted.window) { (hosted.model.scroll[.detailMain]?.offset.y ?? 0) > 0 })
     for key in [TypedKey.letter, .returnKey, .down, .left, .space, Self.h] {
       try await hosted.press(key)
       #expect(hosted.model.page == .session("claude:alpha-1"), "\(key.name) left the page")
     }
     try await hosted.press(Self.k)
-    #expect(await eventually { hosted.model.page == .session("codex:loose") })
-    await hosted.settle()
+    #expect(await eventually(in: hosted.window) { hosted.model.page == .session("codex:loose") })
+    try await hosted.waitForTheBoardToTakeKeys()
 
     try await hosted.pressEscape()
     #expect(hosted.model.page == .waiting)
@@ -50,14 +50,14 @@ extension PaletteWindowTests {
     let hosted = try await hostSessions()
     defer { hosted.close() }
     await hosted.model.open(.session("codex:loose"))
-    await hosted.settle()
+    try await hosted.waitForTheBoardToTakeKeys()
 
     try await hosted.open(overlay)
     try #require(hosted.model.pagesCovered)
     try await hosted.pressEscape()
     #expect(!hosted.model.pagesCovered)
     #expect(hosted.model.page == .session("codex:loose"))
-    await hosted.settle()
+    try await hosted.waitForTheBoardToTakeKeys()
     try await hosted.pressEscape()
     #expect(hosted.model.page == .board)
   }

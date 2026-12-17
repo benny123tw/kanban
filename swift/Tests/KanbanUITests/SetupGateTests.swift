@@ -4,6 +4,7 @@ import Testing
 @testable import KanbanUI
 
 @MainActor
+@Suite(.endsHangs)
 struct SetupGateTests {
   private func withDefaults(_ test: @MainActor (UserDefaults) async throws -> Void) async throws {
     let temporary = try TemporaryDefaults()

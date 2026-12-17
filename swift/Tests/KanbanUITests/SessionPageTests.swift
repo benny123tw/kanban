@@ -26,9 +26,14 @@ func makeSessionPageDirectory() throws -> URL {
 }
 
 @MainActor
-private func readyModel() async throws -> (BoardModel, URL) {
+private func readyModel(holdingWritesAt hold: Hold? = nil) async throws -> (BoardModel, URL) {
   let directory = try makeSessionPageDirectory()
-  let model = BoardModel(dataDirectory: directory.path, loadNow: false)
+  let model =
+    if let hold {
+      BoardModel(in: directory, holdingWritesAt: hold)
+    } else {
+      BoardModel(dataDirectory: directory.path, loadNow: false)
+    }
   await model.refresh()
   #expect(model.projection?.unassigned.map(\.id) == [loose, alpha, beta])
   return (model, directory)
@@ -66,21 +71,29 @@ private func loaded(_ model: BoardModel, _ key: String) throws -> SessionDetail 
 }
 
 @MainActor
-@Test(.timeLimit(.minutes(1)))
+@Test(.endsHangs)
 func aSessionShowsTheSnapshotUntilItsLiveReadAndThenFollowsTheLog() async throws {
   let directory = try makeSessionPageDirectory()
   defer { try? FileManager.default.removeItem(at: directory) }
-  let model = BoardModel(dataDirectory: directory.path, loadNow: false)
+  let hold = Hold()
+  let model = BoardModel(
+    dataDirectory: directory.path, launchError: nil, loadNow: false, readSnapshot: { try $0.snapshot() },
+    readLiveDetail: { board, target, revision in
+      let detail = Result { try board.detail(of: target, at: revision) }
+      hold.wait()
+      return try detail.get()
+    })
   await model.startLive()
   try #require(await eventually { model.phase == .ready }, "the first live snapshot never arrived")
 
   let opening = Task { await model.open(.session(alpha)) }
-  while model.openDetail == nil { await Task.yield() }
+  try #require(await eventually { hold.arrivals > 0 })
   guard case .partial(let session) = model.sessionPage(for: alpha) else {
     Issue.record("expected the snapshot's session, got \(model.sessionPage(for: alpha))")
     return
   }
   let partial = SessionDetailProjection(session: session, now: model.nowMs)
+  hold.open()
   await opening.value
   let read = SessionDetailProjection(detail: try loaded(model, alpha), now: model.nowMs)
   #expect(partial.title == read.title)
@@ -182,17 +195,18 @@ func filingTheOpenSessionShowsItsTaskInPlaceOfThePage(filing: Filing) async thro
 }
 
 @MainActor
-@Test(.timeLimit(.minutes(1)), arguments: Filing.allCases)
+@Test(.endsHangs, arguments: Filing.allCases)
 func leavingThePageDuringTheWriteLeavesTheNewPageAlone(filing: Filing) async throws {
-  let (model, directory) = try await readyModel()
+  let hold = Hold()
+  let (model, directory) = try await readyModel(holdingWritesAt: hold)
   defer { try? FileManager.default.removeItem(at: directory) }
   await model.open(.session(alpha))
-  let lock = try HeldTasksLock(in: directory)
 
   let writing = Task { await filing.file(alpha, in: model) }
-  while model.claimingSessions.isEmpty { await Task.yield() }
+  try #require(await eventually { hold.arrivals == 1 })
+  #expect(model.claimingSessions == [alpha])
   await model.open(.session(beta))
-  try lock.release()
+  hold.release()
   _ = await writing.value
 
   #expect(model.page == .session(beta))
@@ -200,17 +214,18 @@ func leavingThePageDuringTheWriteLeavesTheNewPageAlone(filing: Filing) async thr
 }
 
 @MainActor
-@Test(.timeLimit(.minutes(1)))
+@Test(.endsHangs)
 func returningToThePageDuringADismissalDoesNotMoveItOn() async throws {
-  let (model, directory) = try await readyModel()
+  let hold = Hold()
+  let (model, directory) = try await readyModel(holdingWritesAt: hold)
   defer { try? FileManager.default.removeItem(at: directory) }
   await model.open(.session(alpha))
-  let lock = try HeldTasksLock(in: directory)
 
   let dismissing = model.dismiss(sessions: [alpha])
+  try #require(await eventually { hold.arrivals == 1 })
   await model.open(.session(beta))
   await model.goBack()?.value
-  try lock.release()
+  hold.release()
   await dismissing.value
 
   #expect(model.page == .session(alpha))

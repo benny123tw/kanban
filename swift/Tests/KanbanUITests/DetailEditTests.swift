@@ -21,7 +21,7 @@ private func taskLog(_ directory: URL) throws -> [String] {
 }
 
 @MainActor
-@Test(.timeLimit(.minutes(1)))
+@Test(.endsHangs)
 func aLiveRefreshWhileEditingKeepsTheDraftAndSaveWritesYourEdit() async throws {
   let directory = try LiveFixture.makeDirectory()
   defer { try? FileManager.default.removeItem(at: directory) }
@@ -75,8 +75,9 @@ func aLiveRefreshWhileEditingKeepsTheDraftAndSaveWritesYourEdit() async throws {
   #expect(model.draft?.text == "Draft docs")
   model.draft?.text = "Ship the docs"
   await model.saveDraft()
-  #expect(model.detail?.task.intent?.source == .edited)
-  #expect(DetailProjection(detail: try #require(model.detail)).intentSource == "edited just now")
+  let edited = try #require(model.detail?.task)
+  #expect(edited.intent?.source == .edited)
+  #expect(DetailProjection(task: edited, now: try #require(edited.intent).tsMs).intentSource == "edited just now")
 
   await model.clearEdit(.intent)
   #expect(model.detail?.task.intent?.text == "Draft docs")

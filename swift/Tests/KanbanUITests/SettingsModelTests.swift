@@ -35,7 +35,7 @@ private let repair = HealthFinding(level: .warning, code: "hooks_need_repair", m
 private let note = HealthFinding(level: .info, code: "codex_trust_unknown", message: "Codex trust")
 
 @MainActor
-@Suite(.timeLimit(.minutes(1)))
+@Suite(.endsHangs)
 struct SettingsModelTests {
   @Test func appearanceDefaultsToSystemAndAppliesSavedSelectionsImmediately() throws {
     let temporary = try TemporaryDefaults()
@@ -428,7 +428,7 @@ struct SettingsModelTests {
     let reads = service.notificationReads
     let refresh = Task { await settings.refresh() }
     await service.waitForHealth()
-    while service.notificationReads == reads { await Task.yield() }
+    #expect(await eventually { service.notificationReads > reads })
     service.authorization = .on
     await settings.rereadNotifications()
     #expect(settings.notifications == .on)
