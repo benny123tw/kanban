@@ -2,6 +2,7 @@
 mod generator;
 
 use super::*;
+use crate::claim_git;
 use crate::health::{report, HealthOptions};
 use crate::hooks::HookHome;
 use crate::reader::{self, log_fingerprint, parse_events};
@@ -252,7 +253,7 @@ fn equivalent_across_permissions_clear_caps_subagents_and_late_generations() {
             "Must inherit",
             &BranchChoice::Undecided,
             || NOW,
-            |_, _| Ok(None),
+            claim_git(|_, _| Ok(None)),
             reader::event_log_fingerprint,
         );
         assert!(matches!(result, Err(BoardError::Conflict { task_id, .. }) if task_id == "KAN-1"));

@@ -54,6 +54,14 @@ fn filed(result: Result<Filing, BoardError>) -> Result<String, BoardError> {
     })
 }
 
+struct Everywhere(Option<GitInfo>);
+
+impl GitResolver for Everywhere {
+    fn resolve(&self, _cwd: &str) -> Option<GitInfo> {
+        self.0.clone()
+    }
+}
+
 fn create_choosing(
     board: &Kanban,
     key: &str,
@@ -65,7 +73,10 @@ fn create_choosing(
         "  Fix login  ",
         choice,
         || 50,
-        |_, _| Ok(git.cloned()),
+        ClaimGit {
+            others: &Everywhere(git.cloned()),
+            ..claim_git(|_, _| Ok(git.cloned()))
+        },
         reader::event_log_fingerprint,
     )
 }
@@ -278,10 +289,10 @@ fn racing_creates_check_the_winning_claim_or_branch_binding() {
                             "Fix login",
                             &whole_branch(Some(git)),
                             || 50,
-                            |_, _| {
+                            claim_git(|_, _| {
                                 ready.wait();
                                 Ok(Some(git.clone()))
-                            },
+                            }),
                             reader::event_log_fingerprint,
                         ))
                     })
@@ -317,14 +328,14 @@ fn event_rotation_at_the_locked_check_retries_with_fresh_git_info() {
             "Fix login",
             &whole_branch(Some(&git(Some("feature/new")))),
             || 50,
-            |_, _| {
+            claim_git(|_, _| {
                 git_reads += 1;
                 Ok(Some(git(Some(if git_reads == 1 {
                     "feature/old"
                 } else {
                     "feature/new"
                 }))))
-            },
+            }),
             |path| {
                 fingerprint_reads += 1;
                 if fingerprint_reads == 3 {
@@ -365,11 +376,11 @@ fn continuously_changing_events_can_exhaust_preflight_without_writing() {
         "Fix login",
         &BranchChoice::Undecided,
         || panic!("a retry must happen before the clock is sampled"),
-        |_, _| {
+        claim_git(|_, _| {
             attempts += 1;
             append_event(&board, start("parallel"));
             Ok(None)
-        },
+        }),
         reader::event_log_fingerprint,
     );
     assert!(matches!(result, Err(BoardError::Unavailable(_))));
@@ -383,7 +394,7 @@ fn a_claim_written_after_a_clear_retry_is_not_inherited_by_the_successor() {
         let dir = tempfile::tempdir().unwrap();
         let board = open(dir.path());
         append_event(&board, start("work"));
-        let git_reads = std::cell::Cell::new(0);
+        let fingerprint_reads = std::cell::Cell::new(0);
         let mut clock_reads = 0;
 
         let filing = board
@@ -393,31 +404,31 @@ fn a_claim_written_after_a_clear_retry_is_not_inherited_by_the_successor() {
                 &BranchChoice::Undecided,
                 || {
                     assert!(dir.path().join(paths::TASKS_LOCK_FILE).exists());
-                    assert_eq!(git_reads.get(), 2);
+                    assert_eq!(fingerprint_reads.get(), 5);
                     clock_reads += 1;
                     clock_ms
                 },
-                |_, _| {
-                    git_reads.set(git_reads.get() + 1);
-                    if git_reads.get() == 1 {
-                        append_event(
-                            &board,
-                            json!({
-                                "agent": "claude", "session_id": "work", "event": "SessionEnd",
-                                "cwd": CWD, "ts_ms": 20, "detail": {"reason": "clear"},
-                            }),
-                        );
-                        append_event(
-                            &board,
-                            json!({
-                                "agent": "claude", "session_id": "next", "event": "SessionStart",
-                                "cwd": CWD, "ts_ms": 21, "detail": {"source": "clear"},
-                            }),
-                        );
-                    }
+                claim_git(|_, _| {
+                    append_event(
+                        &board,
+                        json!({
+                            "agent": "claude", "session_id": "work", "event": "SessionEnd",
+                            "cwd": CWD, "ts_ms": 20, "detail": {"reason": "clear"},
+                        }),
+                    );
+                    append_event(
+                        &board,
+                        json!({
+                            "agent": "claude", "session_id": "next", "event": "SessionStart",
+                            "cwd": CWD, "ts_ms": 21, "detail": {"source": "clear"},
+                        }),
+                    );
                     Ok(None)
+                }),
+                |path| {
+                    fingerprint_reads.set(fingerprint_reads.get() + 1);
+                    reader::event_log_fingerprint(path)
                 },
-                reader::event_log_fingerprint,
             )
             .unwrap();
 
@@ -493,7 +504,10 @@ fn assign_choosing(
         task,
         choice,
         || 50,
-        |_, _| Ok(git.cloned()),
+        ClaimGit {
+            others: &Everywhere(git.cloned()),
+            ..claim_git(|_, _| Ok(git.cloned()))
+        },
         reader::event_log_fingerprint,
     )
 }
@@ -606,10 +620,10 @@ fn assigning_while_the_event_log_keeps_moving_is_unavailable_and_writes_nothing(
         &id,
         &BranchChoice::Undecided,
         || panic!("a retry must happen before the clock is sampled"),
-        |_, _| {
+        claim_git(|_, _| {
             append_event(&board, start("parallel"));
             Ok(None)
-        },
+        }),
         reader::event_log_fingerprint,
     );
     assert!(matches!(result, Err(BoardError::Unavailable(_))));
@@ -633,7 +647,7 @@ fn a_folder_that_does_not_answer_fails_a_claim_unless_the_hook_recorded_git() {
             "Fix login",
             &whole_branch(Some(&recorded)),
             || 50,
-            |cwd, _| Err(crate::git::unanswered_error(cwd)),
+            claim_git(|cwd, _| Err(crate::git::unanswered_error(cwd))),
             reader::event_log_fingerprint,
         );
         if is_recorded {
@@ -661,33 +675,10 @@ fn an_ended_session_without_a_record_needs_no_answer_of_its_folder() {
         "Fix login",
         &BranchChoice::Undecided,
         || 50,
-        |cwd, _| Err(crate::git::unanswered_error(cwd)),
+        claim_git(|cwd, _| Err(crate::git::unanswered_error(cwd))),
         reader::event_log_fingerprint,
     );
     filed(result).unwrap();
-}
-
-#[test]
-fn another_folder_that_does_not_answer_fails_no_claim() {
-    let dir = tempfile::tempdir().unwrap();
-    let board = open(dir.path());
-    append_event(&board, start("work"));
-    let mut other = start("other");
-    other["cwd"] = json!("/gone");
-    append_event(&board, other);
-
-    let result = board.create_task_from_session_with(
-        SESSION,
-        "Fix login",
-        &BranchChoice::Undecided,
-        || 50,
-        |cwd, _| match cwd {
-            "/gone" => Err(crate::git::unanswered_error(cwd)),
-            _ => Ok(Some(git(Some("feature/login")))),
-        },
-        reader::event_log_fingerprint,
-    );
-    assert!(matches!(result, Ok(Filing::Filed { .. })), "{result:?}");
 }
 
 #[test]

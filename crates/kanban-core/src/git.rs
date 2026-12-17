@@ -48,12 +48,6 @@ pub trait GitResolver {
     fn resolve_over(&self, cwd: &str, _recorded_ms: Option<u64>) -> Option<GitInfo> {
         self.resolve(cwd)
     }
-
-    /// Whether the last answer for `cwd` was none because the folder took too long. The board can go on
-    /// without it, but nothing permanent may follow from it.
-    fn is_unanswered(&self, _cwd: &str) -> bool {
-        false
-    }
 }
 
 pub(crate) fn unanswered_error(cwd: &str) -> BoardError {
@@ -285,21 +279,19 @@ pub struct CommandGitResolver {
     cache: RefCell<HashMap<String, (u64, Found)>>,
     /// The folders whose last lookup took too long. They are not in the cache, so a late answer counts soon.
     unanswered: RefCell<HashSet<String>>,
-    /// What is left of the time for all lookups together, because the folders of one volume that does not
-    /// answer would otherwise add up. Each folder still gets `MIN_WAIT`.
+    /// How long the next lookup may take. One that takes longer leaves `MIN_WAIT` for each of the others,
+    /// because the folders of one volume that does not answer would otherwise add up.
     patience: Cell<Duration>,
-    /// Only answers of lookups that start now count.
-    only_new: bool,
 }
 
 /// A lookup takes milliseconds. Only a volume that is slow or does not answer, or a macOS prompt for
 /// access to a folder, takes this long.
 const BOARD_PATIENCE: Duration = Duration::from_secs(3);
 
+const MIN_WAIT: Duration = Duration::from_millis(300);
+
 /// A claim fails without the answer, so it waits longer, but quitting the app waits at most 10 seconds for it.
 const CLAIM_PATIENCE: Duration = Duration::from_secs(8);
-
-const MIN_WAIT: Duration = Duration::from_millis(300);
 
 /// A folder that always answers late is known by its last answer, up to this age.
 const LATE_ANSWER_MAX_AGE_MS: u64 = 60_000;
@@ -333,10 +325,10 @@ fn lock_slow_folders() -> std::sync::MutexGuard<'static, BTreeMap<String, SlowFo
         .unwrap_or_else(|poisoned| poisoned.into_inner())
 }
 
-/// The answer of a new lookup, or else a late one that is recent enough, unless `only_new`.
-fn lookup_within(cwd: &str, timeout: Duration, only_new: bool) -> Option<Answer> {
+/// The answer of a new lookup, or else a late one that is recent enough.
+fn new_or_late_answer(cwd: &str, timeout: Duration) -> Option<Answer> {
     let mut late = None;
-    if let Some(slow) = lock_slow_folders().get_mut(cwd).filter(|_| !only_new) {
+    if let Some(slow) = lock_slow_folders().get_mut(cwd) {
         let waiting = slow.is_waiting();
         late = slow
             .late
@@ -346,25 +338,36 @@ fn lookup_within(cwd: &str, timeout: Duration, only_new: bool) -> Option<Answer>
             return late;
         }
     }
+    new_answer(cwd, timeout).or(late)
+}
+
+fn new_answer(cwd: &str, timeout: Duration) -> Option<Answer> {
     let folder = cwd.to_owned();
+    let asked = Instant::now();
     let lookup = in_thread(move || {
         let started = now_ms();
         let found = lookup(&folder);
         record_access(&folder, found.failure.clone());
         (started, found)
     })?;
-    let answer = lookup.recv_timeout(timeout);
+    let answer = lookup.recv_timeout(timeout).ok();
     let mut slow_folders = lock_slow_folders();
     let slow = slow_folders.remove(cwd);
-    if matches!(answer, Err(mpsc::RecvTimeoutError::Timeout)) {
-        let slow = SlowFolder {
-            lookup,
-            late: slow.and_then(|slow| slow.late),
-        };
-        slow_folders.insert(cwd.to_owned(), slow);
-        return late;
+    if answer.is_none() || asked.elapsed() > MIN_WAIT {
+        let late = answer.clone().or(slow.and_then(|slow| slow.late));
+        slow_folders.insert(cwd.to_owned(), SlowFolder { lookup, late });
     }
-    answer.ok()
+    answer
+}
+
+/// For a claim, which is permanent, so it takes neither a cached nor a late answer and fails without one.
+/// `recorded_ms` is that of [`GitResolver::resolve_over`].
+pub fn resolve_for_claim(
+    cwd: &str,
+    recorded_ms: Option<u64>,
+) -> Result<Option<GitInfo>, BoardError> {
+    let (_, found) = new_answer(cwd, CLAIM_PATIENCE).ok_or_else(|| unanswered_error(cwd))?;
+    Ok(found.over(recorded_ms))
 }
 
 impl Default for CommandGitResolver {
@@ -375,39 +378,17 @@ impl Default for CommandGitResolver {
 
 impl CommandGitResolver {
     pub fn new() -> Self {
-        Self::with(BOARD_PATIENCE, false)
-    }
-
-    /// A claim is permanent, so it takes neither a cached nor a late answer.
-    pub(crate) fn for_claim() -> Self {
-        Self::with(CLAIM_PATIENCE, true)
-    }
-
-    fn with(patience: Duration, only_new: bool) -> Self {
         Self {
             cache: RefCell::default(),
             unanswered: RefCell::default(),
-            patience: Cell::new(patience),
-            only_new,
+            patience: Cell::new(BOARD_PATIENCE),
         }
     }
-}
 
-/// For a write that is permanent. Fails when the folder does not answer.
-pub fn resolve_for_claim(cwd: &str) -> Result<Option<GitInfo>, BoardError> {
-    answer_for_claim(&CommandGitResolver::for_claim(), cwd, None)
-}
-
-pub(crate) fn answer_for_claim(
-    git: &CommandGitResolver,
-    cwd: &str,
-    recorded_ms: Option<u64>,
-) -> Result<Option<GitInfo>, BoardError> {
-    let info = git.resolve_over(cwd, recorded_ms);
-    if git.is_unanswered(cwd) {
-        return Err(unanswered_error(cwd));
+    /// Whether the last answer for `cwd` was none because the folder took too long.
+    pub fn is_unanswered(&self, cwd: &str) -> bool {
+        self.unanswered.borrow().contains(cwd)
     }
-    Ok(info)
 }
 
 /// Variables that make git use another repository than the one `-C` names. Git sets them for its own
@@ -509,6 +490,14 @@ impl Found {
     fn complete(&self) -> Option<GitInfo> {
         self.info.clone().filter(|_| self.branch_known)
     }
+
+    /// A record of the hook beats an answer whose branch could not be read.
+    fn over(&self, recorded_ms: Option<u64>) -> Option<GitInfo> {
+        match recorded_ms {
+            Some(_) => self.complete(),
+            None => self.info.clone(),
+        }
+    }
 }
 
 fn lookup(cwd: &str) -> Found {
@@ -582,37 +571,28 @@ impl GitResolver for CommandGitResolver {
     }
 
     fn resolve_over(&self, cwd: &str, recorded_ms: Option<u64>) -> Option<GitInfo> {
-        let answer = |found: &Found| match recorded_ms {
-            Some(_) => found.complete(),
-            None => found.info.clone(),
-        };
-        if let Some((at_ms, found)) = self.cache.borrow().get(cwd).filter(|_| !self.only_new) {
-            if recorded_ms.is_none_or(|recorded_ms| *at_ms >= recorded_ms) {
-                return answer(found);
+        let is_current = |at_ms: u64| recorded_ms.is_none_or(|recorded_ms| at_ms >= recorded_ms);
+        if let Some((at_ms, found)) = self.cache.borrow().get(cwd) {
+            if is_current(*at_ms) {
+                return found.over(recorded_ms);
             }
-        }
-        if self.only_new && self.is_unanswered(cwd) {
-            return None;
         }
         let patience = self.patience.get();
         let asked = Instant::now();
-        let known = lookup_within(cwd, patience.max(MIN_WAIT), self.only_new)
-            .filter(|(at_ms, _)| recorded_ms.is_none_or(|recorded_ms| *at_ms >= recorded_ms));
-        self.patience.set(patience.saturating_sub(asked.elapsed()));
+        let known = new_or_late_answer(cwd, patience).filter(|(at_ms, _)| is_current(*at_ms));
+        if asked.elapsed() >= patience {
+            self.patience.set(MIN_WAIT);
+        }
         let Some((at_ms, found)) = known else {
             self.unanswered.borrow_mut().insert(cwd.to_string());
             return None;
         };
-        let info = answer(&found);
+        let info = found.over(recorded_ms);
         self.unanswered.borrow_mut().remove(cwd);
         self.cache
             .borrow_mut()
             .insert(cwd.to_string(), (at_ms, found));
         info
-    }
-
-    fn is_unanswered(&self, cwd: &str) -> bool {
-        self.unanswered.borrow().contains(cwd)
     }
 }
 
@@ -878,7 +858,7 @@ mod tests {
         let other_session = git.resolve(repository.cwd());
         assert!(other_session.is_some(), "the cached answer is gone");
 
-        assert!(resolve_for_claim(repository.cwd()).is_err());
+        assert!(resolve_for_claim(repository.cwd(), None).is_err());
     }
 
     #[cfg(unix)]
@@ -902,5 +882,52 @@ mod tests {
             assert_eq!(git.resolve(repository.cwd()), None);
         }
         assert!(asked.elapsed() < 4 * BOARD_PATIENCE);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_claim_that_waited_leaves_its_answer_to_the_board() {
+        let repository = SlowRepository::new();
+        let answered = std::thread::scope(|scope| {
+            let claim = scope.spawn(|| new_answer(repository.cwd(), Duration::from_secs(60)));
+            std::thread::sleep(2 * MIN_WAIT);
+            repository.git.answer_until(|| claim.is_finished());
+            claim.join().unwrap()
+        });
+        assert!(answered.is_some());
+        repository.git.stall();
+
+        let info = CommandGitResolver::new().resolve(repository.cwd());
+        assert_eq!(info.unwrap().branch.as_deref(), Some("feature/slow"));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn the_folder_of_another_session_does_not_hold_up_a_claim() {
+        let gone = SlowRepository::new();
+        let repository = tempfile::tempdir().unwrap();
+        git_in(repository.path(), &["init", "-q", "-b", "feature/login"]);
+        let home = tempfile::tempdir().unwrap();
+        let events: String = [("work", repository.path()), ("other", gone.root.path())]
+            .map(|(id, cwd)| {
+                let event = serde_json::json!({
+                    "agent": "claude", "session_id": id, "event": "UserPromptSubmit",
+                    "cwd": cwd, "ts_ms": now_ms(),
+                });
+                format!("{event}\n")
+            })
+            .concat();
+        fs::write(home.path().join(crate::paths::EVENTS_FILE), events).unwrap();
+        let board = crate::Kanban::open(home.path());
+        board.snapshot(now_ms()).unwrap();
+
+        let asked = Instant::now();
+        let choice = crate::BranchChoice::Undecided;
+        let filing = board.create_task_from_session("claude:work", "Fix login", &choice);
+        assert!(
+            matches!(filing, Ok(crate::Filing::Filed { .. })),
+            "{filing:?}"
+        );
+        assert!(asked.elapsed() < BOARD_PATIENCE, "it waited again");
     }
 }
