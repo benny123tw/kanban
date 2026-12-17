@@ -420,7 +420,7 @@ impl Kanban {
             choice,
             now_ms,
             ClaimGit {
-                claimed: git::resolve_for_claim,
+                claimed: git::claim_resolver(),
                 others: &CommandGitResolver::new(),
             },
             reader::event_log_fingerprint,
@@ -454,7 +454,7 @@ impl Kanban {
             choice,
             now_ms,
             ClaimGit {
-                claimed: git::resolve_for_claim,
+                claimed: git::claim_resolver(),
                 others: &CommandGitResolver::new(),
             },
             reader::event_log_fingerprint,

@@ -361,13 +361,21 @@ fn new_answer(cwd: &str, timeout: Duration) -> Option<Answer> {
 }
 
 /// For a claim, which is permanent, so it takes neither a cached nor a late answer and fails without one.
-/// `recorded_ms` is that of [`GitResolver::resolve_over`].
-pub fn resolve_for_claim(
-    cwd: &str,
-    recorded_ms: Option<u64>,
-) -> Result<Option<GitInfo>, BoardError> {
-    let (_, found) = new_answer(cwd, CLAIM_PATIENCE).ok_or_else(|| unanswered_error(cwd))?;
-    Ok(found.over(recorded_ms))
+pub fn resolve_for_claim(cwd: &str) -> Result<Option<GitInfo>, BoardError> {
+    claim_resolver()(cwd, None)
+}
+
+/// [`resolve_for_claim`] for a claim that may have to ask again. All its lookups share `CLAIM_PATIENCE`.
+/// The second argument is that of [`GitResolver::resolve_over`].
+pub(crate) fn claim_resolver(
+) -> impl FnMut(&str, Option<u64>) -> Result<Option<GitInfo>, BoardError> {
+    let started = Instant::now();
+    move |cwd, recorded_ms| {
+        let patience = CLAIM_PATIENCE.saturating_sub(started.elapsed());
+        let (_, found) =
+            new_answer(cwd, patience.max(MIN_WAIT)).ok_or_else(|| unanswered_error(cwd))?;
+        Ok(found.over(recorded_ms))
+    }
 }
 
 impl Default for CommandGitResolver {
@@ -858,7 +866,14 @@ mod tests {
         let other_session = git.resolve(repository.cwd());
         assert!(other_session.is_some(), "the cached answer is gone");
 
-        assert!(resolve_for_claim(repository.cwd(), None).is_err());
+        let mut claim = claim_resolver();
+        assert!(claim(repository.cwd(), None).is_err());
+        let asked = Instant::now();
+        assert!(claim(repository.cwd(), None).is_err());
+        assert!(
+            asked.elapsed() < CLAIM_PATIENCE,
+            "the second lookup got its own time"
+        );
     }
 
     #[cfg(unix)]

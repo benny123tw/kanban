@@ -904,7 +904,7 @@ fn terminal_line(text: &str) -> String {
 
 fn cmd_new(ctx: &Ctx, title: &str, here: bool) -> Result<(), BoardError> {
     let git = if here {
-        let git = resolve_for_claim(&ctx.cwd, None)?
+        let git = resolve_for_claim(&ctx.cwd)?
             .filter(|git| git.branch.is_some())
             .ok_or_else(|| BoardError::Invalid("--here must be run on a git branch".into()))?;
         Some(git)
@@ -933,12 +933,12 @@ fn git_for_claim(ctx: &Ctx, view: Option<&SessionView>) -> Result<Option<GitInfo
         if has_no_branch && ctx.git.is_unanswered(&view.cwd) {
             return Ok(None);
         }
-        if let Some(mut git) = resolve_for_claim(&view.cwd, None)? {
+        if let Some(mut git) = resolve_for_claim(&view.cwd)? {
             git.branch.take_if(|_| has_no_branch);
             return Ok(Some(git));
         }
     }
-    resolve_for_claim(&ctx.cwd, None)
+    resolve_for_claim(&ctx.cwd)
 }
 
 fn cmd_claim(ctx: &Ctx, target: ClaimTarget) -> Result<(), BoardError> {
