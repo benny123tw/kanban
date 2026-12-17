@@ -41,7 +41,7 @@ fn create(board: &Kanban, key: &str, git: Option<&GitInfo>) -> Result<String, Bo
         key,
         "  Fix login  ",
         || 50,
-        |_, _| git.cloned(),
+        |_, _| Ok(git.cloned()),
         reader::event_log_fingerprint,
     )
 }
@@ -251,7 +251,7 @@ fn racing_creates_check_the_winning_claim_or_branch_binding() {
                             || 50,
                             |_, _| {
                                 ready.wait();
-                                Some(git.clone())
+                                Ok(Some(git.clone()))
                             },
                             reader::event_log_fingerprint,
                         )
@@ -289,11 +289,11 @@ fn event_rotation_at_the_locked_check_retries_with_fresh_git_info() {
             || 50,
             |_, _| {
                 git_reads += 1;
-                Some(git(Some(if git_reads == 1 {
+                Ok(Some(git(Some(if git_reads == 1 {
                     "feature/old"
                 } else {
                     "feature/new"
-                })))
+                }))))
             },
             |path| {
                 fingerprint_reads += 1;
@@ -337,7 +337,7 @@ fn continuously_changing_events_can_exhaust_preflight_without_writing() {
         |_, _| {
             attempts += 1;
             append_event(&board, start("parallel"));
-            None
+            Ok(None)
         },
         reader::event_log_fingerprint,
     );
@@ -383,7 +383,7 @@ fn a_claim_written_after_a_clear_retry_is_not_inherited_by_the_successor() {
                             }),
                         );
                     }
-                    None
+                    Ok(None)
                 },
                 reader::event_log_fingerprint,
             )
@@ -458,7 +458,7 @@ fn assign(
         key,
         task,
         || 50,
-        |_, _| git.cloned(),
+        |_, _| Ok(git.cloned()),
         reader::event_log_fingerprint,
     )
 }
@@ -563,12 +563,42 @@ fn assigning_while_the_event_log_keeps_moving_is_unavailable_and_writes_nothing(
         || panic!("a retry must happen before the clock is sampled"),
         |_, _| {
             append_event(&board, start("parallel"));
-            None
+            Ok(None)
         },
         reader::event_log_fingerprint,
     );
     assert!(matches!(result, Err(BoardError::Unavailable(_))));
     assert_eq!(ledger_bytes(&board), before);
+}
+
+#[test]
+fn a_folder_that_does_not_answer_fails_a_claim_unless_the_hook_recorded_git() {
+    let unanswered = |cwd: &str, _: Option<u64>| Err(crate::git::unanswered_error(cwd));
+    for recorded in [None, Some(git(Some("feature/login")))] {
+        let dir = tempfile::tempdir().unwrap();
+        let board = open(dir.path());
+        let event: crate::Event = serde_json::from_value(start("work")).unwrap();
+        append_event(&board, json!(event));
+        if let Some(recorded) = &recorded {
+            append_event(&board, json!(event.git_line(recorded.clone())));
+        }
+        let before = ledger_bytes(&board);
+        let result = board.create_task_from_session_with(
+            SESSION,
+            "Fix login",
+            || 50,
+            unanswered,
+            reader::event_log_fingerprint,
+        );
+        if recorded.is_none() {
+            assert!(matches!(result, Err(BoardError::Unavailable(_))));
+            assert_eq!(ledger_bytes(&board), before);
+        } else {
+            result.unwrap();
+            let (ops, _) = board.store().load_ops().unwrap();
+            assert_eq!(ops[1].branch.as_deref(), Some("feature/login"));
+        }
+    }
 }
 
 #[test]

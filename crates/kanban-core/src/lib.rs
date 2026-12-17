@@ -181,6 +181,16 @@ impl TaskCommand<'_> {
     }
 }
 
+/// A claim is permanent, so it fails rather than miss the branch of a folder that did not answer.
+fn resolve_for_claim(cwd: &str, recorded_ms: Option<u64>) -> Result<Option<GitInfo>, BoardError> {
+    let git = CommandGitResolver::new();
+    let info = git.resolve_over(cwd, recorded_ms);
+    if git.is_unanswered(cwd) {
+        return Err(git::unanswered_error(cwd));
+    }
+    Ok(info)
+}
+
 impl Kanban {
     pub fn open(dir: impl Into<PathBuf>) -> Self {
         Kanban {
@@ -371,7 +381,7 @@ impl Kanban {
             session_key,
             title,
             now_ms,
-            |cwd, recorded_ms| CommandGitResolver::new().resolve_over(cwd, recorded_ms),
+            resolve_for_claim,
             reader::event_log_fingerprint,
         )
     }
@@ -381,7 +391,7 @@ impl Kanban {
         session_key: &str,
         title: &str,
         clock: impl FnMut() -> u64,
-        resolve_git: impl FnMut(&str, Option<u64>) -> Option<GitInfo>,
+        resolve_git: impl FnMut(&str, Option<u64>) -> Result<Option<GitInfo>, BoardError>,
         fingerprint: impl FnMut(&Path) -> Result<EventLogFingerprint, BoardError>,
     ) -> Result<String, BoardError> {
         let target = ClaimTarget::New(task_title(title)?.to_owned());
@@ -395,7 +405,7 @@ impl Kanban {
             session_key,
             task_id,
             now_ms,
-            |cwd, recorded_ms| CommandGitResolver::new().resolve_over(cwd, recorded_ms),
+            resolve_for_claim,
             reader::event_log_fingerprint,
         )
     }
@@ -405,7 +415,7 @@ impl Kanban {
         session_key: &str,
         task_id: &str,
         clock: impl FnMut() -> u64,
-        resolve_git: impl FnMut(&str, Option<u64>) -> Option<GitInfo>,
+        resolve_git: impl FnMut(&str, Option<u64>) -> Result<Option<GitInfo>, BoardError>,
         fingerprint: impl FnMut(&Path) -> Result<EventLogFingerprint, BoardError>,
     ) -> Result<String, BoardError> {
         let target = ClaimTarget::Existing(task_id.to_owned());
@@ -420,7 +430,7 @@ impl Kanban {
         session_key: &str,
         target: ClaimTarget,
         mut clock: impl FnMut() -> u64,
-        mut resolve_git: impl FnMut(&str, Option<u64>) -> Option<GitInfo>,
+        mut resolve_git: impl FnMut(&str, Option<u64>) -> Result<Option<GitInfo>, BoardError>,
         mut fingerprint: impl FnMut(&Path) -> Result<EventLogFingerprint, BoardError>,
     ) -> Result<String, BoardError> {
         const MAX_ATTEMPTS: usize = 3;
@@ -434,15 +444,25 @@ impl Kanban {
             let parsed = reader::read_all_events(&self.dir)?;
             let sessions = parsed.fold_sessions();
             let session = sessions.iter().find(|session| session.key == session_key);
+            let mut failure = None;
             let git = session.and_then(|session| {
                 let (state, ended) = self.effective_state_and_ended(session, now_ms());
-                session.git_info(state, ended, &mut resolve_git)
+                session.git_info(state, ended, |cwd, recorded_ms| {
+                    resolve_git(cwd, recorded_ms).unwrap_or_else(|error| {
+                        failure = Some(error);
+                        None
+                    })
+                })
             });
             if fingerprint(&self.dir)? != before {
                 continue;
             }
             let session =
                 session.ok_or_else(|| BoardError::NotFound(format!("session {session_key}")))?;
+            // The record of the hook stands in for the folder, so only a claim without any Git info fails.
+            if let (None, Some(failure)) = (&git, failure) {
+                return Err(failure);
+            }
             let last_clear_end = session.clear_ends.iter().map(|mark| mark.ts_ms).max();
 
             // Handoffs depend on event records. Inherited claims must use the locked ledger.

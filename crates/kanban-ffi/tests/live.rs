@@ -12,6 +12,10 @@ use kanban_ffi::{
     SeenMark, SessionState, TaskStatus, TimelineEntryKind,
 };
 
+#[cfg(unix)]
+#[path = "../../kanban-core/tests/fixtures/stalled_git.rs"]
+mod stalled_git;
+
 const TIMEOUT: Duration = Duration::from_secs(6);
 const TASK: &str = r#"{"ts_ms":1,"op":"create","task":"KAN-1","text":"First"}"#;
 
@@ -556,25 +560,13 @@ fn dropping_the_board_releases_the_observer() {
     ));
 }
 
-/// A repository whose `git` commands wait for a writer of `HEAD`, as they wait for a volume that does not answer.
-#[cfg(unix)]
-fn unanswering_repository(root: &Path) -> std::path::PathBuf {
-    let git = root.join(".git");
-    fs::create_dir_all(git.join("objects")).unwrap();
-    fs::create_dir(git.join("refs")).unwrap();
-    let head = git.join("HEAD");
-    let made = std::process::Command::new("mkfifo").arg(&head).status();
-    assert!(made.unwrap().success());
-    head
-}
-
 #[cfg(unix)]
 #[test]
 fn a_folder_where_git_does_not_answer_holds_up_neither_the_board_nor_stop() {
     let directory = tempfile::tempdir().unwrap();
     let dir = directory.path();
     let project = tempfile::tempdir().unwrap();
-    let head = unanswering_repository(project.path());
+    let stalled = stalled_git::StalledGit::new(project.path());
     append(dir, TASKS_FILE, TASK);
     let cwd = project.path().to_str().unwrap();
     append(
@@ -597,14 +589,7 @@ fn a_folder_where_git_does_not_answer_holds_up_neither_the_board_nor_stop() {
     });
     let stopped = stopped.recv_timeout(10 * TIMEOUT);
 
-    // The abandoned `git` reads to the end once this writer closes, and finds no `HEAD` to wait for again.
-    use std::os::unix::fs::OpenOptionsExt;
-    let writer = OpenOptions::new()
-        .write(true)
-        .custom_flags(libc::O_NONBLOCK)
-        .open(&head);
-    fs::remove_file(&head).unwrap();
-    drop(writer);
+    stalled.answer();
     let Message::Change(_, snapshot) = stopped.expect("the board stops").unwrap() else {
         panic!("the first message is the board");
     };

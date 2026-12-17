@@ -251,7 +251,7 @@ fn equivalent_across_permissions_clear_caps_subagents_and_late_generations() {
             "claude:new",
             "Must inherit",
             || NOW,
-            |_, _| None,
+            |_, _| Ok(None),
             reader::event_log_fingerprint,
         );
         assert!(matches!(result, Err(BoardError::Conflict { task_id, .. }) if task_id == "KAN-1"));

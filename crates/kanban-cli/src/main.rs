@@ -4,6 +4,7 @@ mod picker;
 
 use clap::{error::ErrorKind, CommandFactory, Parser};
 use cli::{Cli, Command, HookAgent, HooksCommand};
+use kanban_core::git::unanswered_error;
 use kanban_core::health::{self, HealthOptions, HealthReport, Level};
 use kanban_core::hooks::{self, Agent, HookHome, HookReport};
 use kanban_core::login_shell::LoginShell;
@@ -903,9 +904,11 @@ fn terminal_line(text: &str) -> String {
 
 fn cmd_new(ctx: &Ctx, title: &str, here: bool) -> Result<(), BoardError> {
     let git = if here {
-        let git = ctx
-            .git
-            .resolve(&ctx.cwd)
+        let git = ctx.git.resolve(&ctx.cwd);
+        if ctx.git.is_unanswered(&ctx.cwd) {
+            return Err(unanswered_error(&ctx.cwd));
+        }
+        let git = git
             .filter(|git| git.branch.is_some())
             .ok_or_else(|| BoardError::Invalid("--here must be run on a git branch".into()))?;
         Some(git)
@@ -931,6 +934,17 @@ fn cmd_claim(ctx: &Ctx, target: ClaimTarget) -> Result<(), BoardError> {
         .as_ref()
         .and_then(|view| view.git_info())
         .or_else(|| ctx.git.resolve(&ctx.cwd));
+    if git.is_none() {
+        let session_cwd = who.view.as_ref().map(|view| view.cwd.as_str());
+        let folders = [session_cwd, Some(ctx.cwd.as_str())];
+        if let Some(cwd) = folders
+            .into_iter()
+            .flatten()
+            .find(|cwd| ctx.git.is_unanswered(cwd))
+        {
+            return Err(unanswered_error(cwd));
+        }
+    }
     let id = ctx.board.claim(&who.key, target, git.as_ref(), ctx.now)?;
     let branch = git.as_ref().and_then(|g| g.branch.as_deref());
     if ctx.json {

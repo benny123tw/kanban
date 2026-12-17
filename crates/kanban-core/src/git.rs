@@ -1,5 +1,5 @@
-use crate::now_ms;
-use std::cell::RefCell;
+use crate::{now_ms, BoardError};
+use std::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, HashMap};
 use std::ffi::OsString;
 use std::fs;
@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::{mpsc, Mutex};
 use std::thread;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct GitInfo {
@@ -48,6 +48,19 @@ pub trait GitResolver {
     fn resolve_over(&self, cwd: &str, _recorded_ms: Option<u64>) -> Option<GitInfo> {
         self.resolve(cwd)
     }
+
+    /// Whether the last answer for `cwd` was none because the folder took too long. The board can go on
+    /// without it, but nothing permanent may follow from it.
+    fn is_unanswered(&self, _cwd: &str) -> bool {
+        false
+    }
+}
+
+/// For a write that needs the branch of a folder that did not answer.
+pub fn unanswered_error(cwd: &str) -> BoardError {
+    BoardError::Unavailable(format!(
+        "Git did not answer in {cwd}, so the branch there is not known. Nothing was changed. Try again later."
+    ))
 }
 
 #[derive(Debug, Default, Clone)]
@@ -268,49 +281,87 @@ pub(crate) fn resolve_links(path: &Path) -> PathBuf {
 }
 
 /// Calls real `git` (`GIT_OPTIONAL_LOCKS=0`, no lock grabbing). Cached by cwd within the same instance.
-/// A folder that does not answer within `LOOKUP_TIMEOUT` counts as one where git finds nothing.
 #[derive(Default)]
 pub struct CommandGitResolver {
     /// Each lookup with the time it started.
     cache: RefCell<HashMap<String, (u64, Found)>>,
+    /// Whether a folder has used up `LOOKUP_TIMEOUT`.
+    delayed: Cell<bool>,
 }
 
-/// A lookup takes milliseconds. Only a volume that does not answer, or a macOS prompt for access to a
-/// folder, takes this long.
+/// A lookup takes milliseconds. Only a volume that is slow or does not answer, or a macOS prompt for
+/// access to a folder, takes this long.
 const LOOKUP_TIMEOUT: Duration = Duration::from_secs(3);
 
-/// The abandoned lookups of this process by folder. A stuck `stat` cannot be ended, so asking again
-/// while one waits would cost another timeout, thread, and `git` each time.
-static UNANSWERED: Mutex<BTreeMap<String, mpsc::Receiver<Found>>> = Mutex::new(BTreeMap::new());
+/// For every folder after one that used up `LOOKUP_TIMEOUT`, because the folders of one volume that does
+/// not answer would otherwise hold up the board together.
+const LATER_LOOKUP_TIMEOUT: Duration = Duration::from_millis(300);
 
-fn lock_unanswered() -> std::sync::MutexGuard<'static, BTreeMap<String, mpsc::Receiver<Found>>> {
-    UNANSWERED
+/// A folder that always answers late is known by its last answer, up to this age.
+const LATE_ANSWER_MAX_AGE_MS: u64 = 60_000;
+
+type Answer = (u64, Found);
+
+struct SlowFolder {
+    /// The lookup that was abandoned.
+    lookup: mpsc::Receiver<Answer>,
+    late: Option<Answer>,
+}
+
+impl SlowFolder {
+    /// Whether the lookup still runs. Keeps its answer once it has ended.
+    fn is_waiting(&mut self) -> bool {
+        match self.lookup.try_recv() {
+            Ok(answer) => self.late = Some(answer),
+            Err(error) => return error == mpsc::TryRecvError::Empty,
+        }
+        false
+    }
+}
+
+/// A stuck `stat` cannot be ended, so a folder is not asked again while an abandoned lookup waits there.
+/// Each time would cost another timeout, thread, and `git`.
+static SLOW_FOLDERS: Mutex<BTreeMap<String, SlowFolder>> = Mutex::new(BTreeMap::new());
+
+fn lock_slow_folders() -> std::sync::MutexGuard<'static, BTreeMap<String, SlowFolder>> {
+    SLOW_FOLDERS
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner())
 }
 
-/// None when git has not answered yet, for this lookup or an earlier one.
-fn lookup_or_abandon(cwd: &str) -> Option<Found> {
-    let waiting = lock_unanswered()
-        .get(cwd)
-        .is_some_and(|lookup| matches!(lookup.try_recv(), Err(mpsc::TryRecvError::Empty)));
-    if waiting {
-        return None;
+/// The answer of a new lookup, or else a late one that is recent enough.
+fn lookup_within(cwd: &str, timeout: Duration) -> Option<Answer> {
+    let recent = |late: &Option<Answer>| {
+        late.clone()
+            .filter(|(at_ms, _)| now_ms().saturating_sub(*at_ms) <= LATE_ANSWER_MAX_AGE_MS)
+    };
+    let mut late = None;
+    if let Some(slow) = lock_slow_folders().get_mut(cwd) {
+        let waiting = slow.is_waiting();
+        late = recent(&slow.late);
+        if waiting {
+            return late;
+        }
     }
     let folder = cwd.to_owned();
-    let answer = in_thread(move || {
+    let lookup = in_thread(move || {
+        let started = now_ms();
         let found = lookup(&folder);
         record_access(&folder, found.failure.clone());
-        found
+        (started, found)
     })?;
-    let found = answer.recv_timeout(LOOKUP_TIMEOUT);
-    let mut unanswered = lock_unanswered();
-    if matches!(found, Err(mpsc::RecvTimeoutError::Timeout)) {
-        unanswered.insert(cwd.to_owned(), answer);
-    } else {
-        unanswered.remove(cwd);
+    let answer = lookup.recv_timeout(timeout);
+    let mut slow_folders = lock_slow_folders();
+    if matches!(answer, Err(mpsc::RecvTimeoutError::Timeout)) {
+        let slow = SlowFolder {
+            lookup,
+            late: late.clone(),
+        };
+        slow_folders.insert(cwd.to_owned(), slow);
+        return late;
     }
-    found.ok()
+    slow_folders.remove(cwd);
+    answer.ok()
 }
 
 impl CommandGitResolver {
@@ -399,12 +450,13 @@ pub fn worktree_root_within(cwd: &str, timeout: Duration) -> Option<String> {
 }
 
 /// One lookup: the repository, worktree, and branch, and the permission failure that cost any of them.
-#[derive(Default)]
+#[derive(Clone, Default)]
 struct Found {
     info: Option<GitInfo>,
     /// Whether an absent branch in `info` means a detached HEAD. Otherwise git could not read it.
     branch_known: bool,
     failure: Option<AccessFailure>,
+    unanswered: bool,
 }
 
 impl Found {
@@ -482,6 +534,7 @@ fn lookup(cwd: &str) -> Found {
             branch,
         }),
         failure,
+        unanswered: false,
     }
 }
 
@@ -501,14 +554,42 @@ impl GitResolver for CommandGitResolver {
             }
         }
         let started = now_ms();
-        let found = lookup_or_abandon(cwd).unwrap_or_default();
+        let timeout = if self.delayed.get() {
+            LATER_LOOKUP_TIMEOUT
+        } else {
+            LOOKUP_TIMEOUT
+        };
+        let asked = Instant::now();
+        let known = lookup_within(cwd, timeout)
+            .filter(|(at_ms, _)| recorded_ms.is_none_or(|recorded_ms| *at_ms >= recorded_ms));
+        if asked.elapsed() >= LOOKUP_TIMEOUT {
+            self.delayed.set(true);
+        }
+        let (started, found) = known.unwrap_or_else(|| {
+            let unanswered = Found {
+                unanswered: true,
+                ..Found::default()
+            };
+            (started, unanswered)
+        });
         let info = answer(&found);
         self.cache
             .borrow_mut()
             .insert(cwd.to_string(), (started, found));
         info
     }
+
+    fn is_unanswered(&self, cwd: &str) -> bool {
+        self.cache
+            .borrow()
+            .get(cwd)
+            .is_some_and(|(_, found)| found.unanswered)
+    }
 }
+
+#[cfg(all(test, unix))]
+#[path = "../tests/fixtures/stalled_git.rs"]
+mod stalled_git;
 
 #[cfg(test)]
 mod tests {
@@ -692,46 +773,90 @@ mod tests {
     }
 
     #[cfg(unix)]
-    #[test]
-    fn a_folder_that_does_not_answer_is_asked_again_only_once_git_has_returned() {
-        use std::os::unix::fs::OpenOptionsExt;
-        use std::time::Instant;
-        let root = tempfile::tempdir().unwrap();
-        let cwd = root.path().to_str().unwrap();
-        git_in(root.path(), &["init", "-q", "-b", "feature/slow"]);
-        let head = root.path().join(".git/HEAD");
-        let branch = fs::read(&head).unwrap();
-        fs::remove_file(&head).unwrap();
-        let made = Command::new("mkfifo").arg(&head).status().unwrap();
-        assert!(made.success());
-        let is_waiting = || {
-            lock_unanswered()
-                .get(cwd)
-                .is_some_and(|lookup| matches!(lookup.try_recv(), Err(mpsc::TryRecvError::Empty)))
-        };
+    struct SlowRepository {
+        git: stalled_git::StalledGit,
+        root: tempfile::TempDir,
+    }
 
-        assert_eq!(CommandGitResolver::new().resolve(cwd), None);
-        assert!(is_waiting());
-
-        let asked = Instant::now();
-        assert_eq!(CommandGitResolver::new().resolve(cwd), None);
-        assert!(asked.elapsed() < LOOKUP_TIMEOUT, "it waited again");
-
-        // A FIFO whose only writer closes it ends the read that git waits in.
-        let writer = fs::OpenOptions::new()
-            .write(true)
-            .custom_flags(libc::O_NONBLOCK)
-            .open(&head)
-            .unwrap();
-        fs::remove_file(&head).unwrap();
-        fs::write(&head, branch).unwrap();
-        drop(writer);
-        while is_waiting() {
-            thread::sleep(Duration::from_millis(5));
+    #[cfg(unix)]
+    impl SlowRepository {
+        fn new() -> Self {
+            let root = tempfile::tempdir().unwrap();
+            let git = stalled_git::StalledGit::new(root.path());
+            Self { git, root }
         }
 
-        let info = CommandGitResolver::new().resolve(cwd).unwrap();
+        fn cwd(&self) -> &str {
+            self.root.path().to_str().unwrap()
+        }
+
+        /// Returns once the abandoned lookup has ended, with the branch.
+        fn answer(&self) {
+            // The limit only ends a hang, so it is far above what the slowest machine needs.
+            let deadline = Instant::now() + Duration::from_secs(60);
+            self.git.answer_until(|| {
+                assert!(Instant::now() < deadline, "the lookup never ended");
+                !self.is_waiting()
+            });
+        }
+
+        fn is_waiting(&self) -> bool {
+            lock_slow_folders()
+                .get_mut(self.cwd())
+                .is_some_and(SlowFolder::is_waiting)
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_folder_is_not_asked_again_while_a_lookup_waits_there() {
+        let repository = SlowRepository::new();
+        let git = CommandGitResolver::new();
+        assert_eq!(git.resolve(repository.cwd()), None);
+        assert!(git.is_unanswered(repository.cwd()));
+        assert!(repository.is_waiting());
+
+        let asked = Instant::now();
+        let git = CommandGitResolver::new();
+        assert_eq!(git.resolve(repository.cwd()), None);
+        assert!(git.is_unanswered(repository.cwd()));
+        assert!(asked.elapsed() < LOOKUP_TIMEOUT, "it waited again");
+
+        repository.answer();
+        let info = CommandGitResolver::new().resolve(repository.cwd()).unwrap();
         assert_eq!(info.branch.as_deref(), Some("feature/slow"));
-        assert!(!lock_unanswered().contains_key(cwd));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_folder_that_always_answers_late_is_known_by_its_last_answer() {
+        let repository = SlowRepository::new();
+        let before = now_ms();
+        assert_eq!(CommandGitResolver::new().resolve(repository.cwd()), None);
+        repository.answer();
+        repository.git.stall();
+
+        let git = CommandGitResolver::new();
+        let info = git.resolve(repository.cwd()).expect("the late answer");
+        assert_eq!(info.branch.as_deref(), Some("feature/slow"));
+        assert!(!git.is_unanswered(repository.cwd()));
+
+        let git = CommandGitResolver::new();
+        assert!(git.resolve_over(repository.cwd(), Some(before)).is_some());
+        let newer_record = Some(now_ms() + 1);
+        assert_eq!(git.resolve_over(repository.cwd(), newer_record), None);
+        assert!(git.is_unanswered(repository.cwd()));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn several_folders_that_do_not_answer_cost_little_more_than_one() {
+        let repositories: Vec<_> = (0..6).map(|_| SlowRepository::new()).collect();
+        let git = CommandGitResolver::new();
+        let asked = Instant::now();
+        for repository in &repositories {
+            assert_eq!(git.resolve(repository.cwd()), None);
+        }
+        assert!(asked.elapsed() < 4 * LOOKUP_TIMEOUT);
     }
 }

@@ -10,6 +10,10 @@ const BIN: &str = env!("CARGO_BIN_EXE_kan");
 #[path = "../../kanban-core/tests/fixtures/mixed_board.rs"]
 mod mixed_board;
 
+#[cfg(unix)]
+#[path = "../../kanban-core/tests/fixtures/stalled_git.rs"]
+mod stalled_git;
+
 fn git(dir: &Path, args: &[&str]) {
     let st = Command::new("git")
         .args([
@@ -500,6 +504,35 @@ fn nested_agent_shell_must_name_the_session() {
         (v["session"].as_str(), v["via"].as_str()),
         (Some("codex:child-1"), Some("KANBAN_SESSION"))
     );
+}
+
+#[cfg(unix)]
+#[test]
+fn a_folder_where_git_does_not_answer_is_listed_but_not_claimed() {
+    let env = setup();
+    let folder = env.scratch.as_path();
+    let stalled = stalled_git::StalledGit::new(folder);
+    let prompt =
+        json!({"session_id":"slow","cwd":folder,"hook_event_name":"UserPromptSubmit","prompt":"x"});
+    hook(&env, "claude", prompt, now());
+    ab(&env, &env.repo, &["new", "login page redirect"], &[]);
+    let session = [("CLAUDE_CODE_SESSION_ID", "slow")];
+
+    let list = ab(&env, folder, &["list", "-a"], &session);
+    let claim = ab(&env, folder, &["claim", "KAN-1"], &session);
+    let here = ab(&env, folder, &["new", "second", "--here"], &session);
+
+    stalled.answer();
+
+    assert_eq!(list.0, 0, "{}", list.2);
+    assert!(list.1.contains("claude:slow"), "{}", list.1);
+    for (code, _, err) in [claim, here] {
+        assert_ne!(code, 0);
+        assert!(err.contains("Git did not answer in"), "{err}");
+    }
+    let board = ab_json(&env, &env.repo, &["list", "-a"]);
+    assert_eq!(board["tasks"].as_array().unwrap().len(), 1);
+    assert_eq!(board["tasks"][0]["sessions"], json!([]));
 }
 
 #[test]
