@@ -136,6 +136,21 @@ func leavingBeforeTheQuestionComesKeepsItFromOpening(way: WayToCancel) async thr
 }
 
 @MainActor
+@Test(.endsHangs) func leavingTheTitleFieldDuringAnotherWriteDoesNotCancelTheNextFiling() async throws {
+  let (model, directory) = try await sharedBranchModel()
+  defer { try? FileManager.default.removeItem(at: directory) }
+  let dismissing = model.dismiss(sessions: [loose])
+  model.cancelFiling(ofSession: loose)
+  await dismissing.value
+
+  #expect(model.startAssign(session: loose, to: "KAN-4"))
+  #expect(await eventually { model.branchQuestion(on: .board) != nil || model.claimingSessions.isEmpty })
+  let question = try #require(model.branchQuestion(on: .board))
+  model.answer(question, with: nil)
+  #expect(await eventually { model.claimingSessions.isEmpty })
+}
+
+@MainActor
 @Test(.endsHangs) func returnInThePopoverFilesOnlyThisSession() async throws {
   let (model, directory) = try await sharedBranchModel()
   defer { try? FileManager.default.removeItem(at: directory) }

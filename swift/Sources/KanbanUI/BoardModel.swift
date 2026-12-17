@@ -773,7 +773,7 @@ public final class BoardModel {
   ) async -> FilingEnd {
     var choice = BranchChoice.undecided
     let closings = popoverClosings
-    defer { withdrawnFilings.remove(sessionKey) }
+    withdrawnFilings.remove(sessionKey)
     while true {
       let asked = choice
       guard let result = await writeLedger({ try write(asked) }) else { return .stopped(.quitting) }
