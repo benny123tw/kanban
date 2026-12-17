@@ -120,6 +120,12 @@ expect_value "$report" dataDirectory "$temp/empty"
 expect_value "$report" taskCount 0
 expect_value "$report" unassignedSessionCount 0
 
+# --snapshot returns before the app starts. Only CI starts the release app, because on a Mac with Kanban installed the
+# two share their settings and their notifications.
+if [[ "$flavor" == release && -n "${CI:-}" ]]; then
+    bash scripts/smoke-launch.sh "$app" "$logs"
+fi
+
 if KANBAN_HOME="$logs" "$executable" --snapshot --data-dir "$temp/missing" > "$report" 2> "$temp/error"; then
     echo "Expected a missing --data-dir to fail." >&2
     exit 1

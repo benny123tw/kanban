@@ -199,3 +199,16 @@ private func question(_ taskID: String) -> UNNotificationRequest {
 @Test func aDevelopmentBuildSchedulesNothing() async {
   #expect(await SystemNotifications.disabled().schedule([reminder("KAN-1", dueMs: .max)]) == .off)
 }
+
+/// macOS calls back on a thread of its own, and at launch there is usually nothing to add.
+@MainActor
+@Test(arguments: [0, 2])
+func macOSConfirmsTheRequestsOffTheMainThread(count: Int) async {
+  let requests = (0..<count).map { reminder("KAN-\($0)", dueMs: .max).request }
+  var handed: [String] = []
+  await SystemRequests.add(requests) { request, confirm in
+    handed.append(request.identifier)
+    DispatchQueue.global().async { confirm(nil) }
+  }
+  #expect(handed == requests.map(\.identifier))
+}

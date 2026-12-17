@@ -914,6 +914,8 @@ make -C swift dmg      # Kanban-<version>.dmg
 make -C swift smoke    # both, and the app inside the DMG
 ```
 
+In CI, `smoke` also starts the release app for 10 seconds ([smoke-launch.sh](../swift/scripts/smoke-launch.sh)). The tests and Kanban Dev use no real notification center, so nothing else runs that code before a release: 0.7.0-rc.1 stopped at every launch because of it. On your own Mac `smoke` skips the launch, because that app shares its settings and notifications with an installed Kanban.
+
 The debug Rust dylib supplies metadata for Swift binding generation. The build pairs the generated header and Clang module map with the selected debug or release static archive. SwiftPM links that XCFramework into `KanbanBindings`. Both bundles come from the same build:
 
 - **Kanban:** `swift/.build/Kanban.app`, with the permanent ID.
