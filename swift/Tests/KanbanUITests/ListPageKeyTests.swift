@@ -70,8 +70,7 @@ extension PaletteWindowTests {
     #expect(selection() == list.rows[0])
     try await hosted.press(Self.shiftG)
     #expect(selection() == list.rows[1])
-    try await hosted.press(Self.g)
-    try await hosted.press(Self.g)
+    try await hosted.pressGTwice()
     #expect(selection() == list.rows[0])
     for key in [Self.h, Self.l, TypedKey.left, .right] {
       try await hosted.press(key)
@@ -152,8 +151,7 @@ extension PaletteWindowTests {
     let bottom = offset()
     #expect(bottom > Theme.Metric.windowMinimum.height, "G scrolled only to \(bottom)")
 
-    try await hosted.press(Self.g)
-    try await hosted.press(Self.g)
+    try await hosted.pressGTwice()
     await hosted.settle()
     #expect(hosted.model.listSelection(on: .done) == .task("D-1"))
     let top = offset()
