@@ -197,7 +197,7 @@ All values come from one `BoardSnapshot`. Projections are pure functions of the 
 | Waiting for next | `rollup` is `idle`, `stale`, or `open` | `Idle`, `Stale`, or `Open` |
 | Done | `rollup == done` | none |
 
-Sort each column by `updated_ms`, newest first. Sort Done by `done_ms`, newest first, and show at most 10 cards followed by the text “N more”. Done cards render at 55% opacity.
+Sort each column by `updated_ms`, newest first, with pinned tasks before the others (§3.8). Sort Done by `done_ms`, newest first, and show at most 10 cards followed by the text “N more”. Done cards render at 55% opacity.
 
 ### 3.2 Card
 
@@ -211,10 +211,11 @@ Sort each column by `updated_ms`, newest first. Sort Done by `done_ms`, newest f
 | Branch | `branch` of the session with the latest `last_event_ms` that has one; otherwise the latest binding’s branch; otherwise hidden |
 | Sessions | “1 session”, “N sessions”, or “No sessions” |
 | Updated | Relative time of `task.updated_ms` |
+| Pinned, Snoozed | §3.8 |
 
 ### 3.3 Attention
 
-The attention set is every unfinished task whose rollup is `needs_you` or `blocked` ([DESIGN §9.0](DESIGN.md#90-what-the-desktop-app-must-show-required)). Show `needs_you` tasks first, then `blocked`, each newest first.
+The attention set is every unfinished task whose rollup is `needs_you` or `blocked` ([DESIGN §9.0](DESIGN.md#90-what-the-desktop-app-must-show-required)) and that is not snoozed (§3.8). Show `needs_you` tasks first, then `blocked`, each with pinned tasks first and then newest first.
 
 | Field | Needs you | Blocked |
 | --- | --- | --- |
@@ -228,11 +229,11 @@ Hide Copy resume when there is no resume command. A needs-you row never borrows 
 
 ### 3.4 Counts
 
-The toolbar and popover header count tasks by rollup: `needs_you`, `blocked`, and `working`. Sessions without a task are never counted. The menu bar item shows the attention count (needs you plus blocked) and hides the number at zero.
+The toolbar and popover header count tasks by rollup: `needs_you`, `blocked`, and `working`, without the snoozed ones, which the sections below them leave out too. The sidebar's Working and Waiting for next count every row on their page, also the snoozed ones. Sessions without a task are never counted. The menu bar item shows the attention count (needs you plus blocked) and hides the number at zero.
 
 ### 3.5 Half-done (popover)
 
-Unfinished tasks whose rollup is `idle`, `stale`, or `open`, with a half-done session or a resolved next step ([DESIGN §6](DESIGN.md#6-intent--next-step-fields-what-pitwall-does-not-have)). The line is that next step. Newest first, at most 3.
+Unfinished tasks that are not snoozed, whose rollup is `idle`, `stale`, or `open`, with a half-done session or a resolved next step ([DESIGN §6](DESIGN.md#6-intent--next-step-fields-what-pitwall-does-not-have)). The line is that next step. Pinned first, then newest first, at most 3.
 
 ### 3.6 Unassigned sessions
 
@@ -259,6 +260,32 @@ You can dismiss a session you do not want to track ([DESIGN §5.6](DESIGN.md#56-
 
 Accessible labels spell the value out, for example “updated 12 seconds ago”.
 
+### 3.8 Pinned and snoozed (M4)
+
+[DESIGN §9.0](DESIGN.md#90-what-the-desktop-app-must-show-required), item 8, has the rules.
+
+**Pinned.** A filled pin (`pin.fill`, 9.5 pt, `inkTertiary`) follows the ID on a card and the title on a row. It is as quiet as the branch icon, because the place at the top already says that the task matters. Catch Up rows have no pin, because that page is in the order of its changes.
+
+**Snoozed.** A small clock (`clock`, 9.5 pt) and the time, in `inkTertiary`. On a card it is a line of its own below the title. On a row under Needs you it takes the place of the age. In the other lists it takes the place of the branch, so the title keeps its width at the minimum window width. The time is as short as it can be, in the locale's format:
+
+| The snooze ends | Text |
+| --- | --- |
+| Today | Until 3:20 PM |
+| Tomorrow | Until tomorrow 9:00 AM |
+| Within 6 days | Until Mon 9:00 AM |
+| Later | Until Jul 20 at 2:20 PM, with the year from 365 days on |
+
+**The Snooze menu** has **In 1 hour**, **In 3 hours**, **Tomorrow 9:00 AM**, and **Next week, Mon 9:00 AM**, then **Choose a Time…**. While the task is snoozed, **End Snooze** comes first, and the other items replace the time. Choose a Time… opens a popover at the button with a calendar, a time field, **Cancel**, and **Snooze**. It starts at tomorrow 9:00, and **Snooze** is off for a time that has passed.
+
+| Place | Control |
+| --- | --- |
+| Task detail | A pin button and **Snooze**, between **Copy handoff** and **Mark done** (§9) |
+| Needs you strip and page | The menu, in place of the age while the pointer is on the row or the button has the focus. On a snoozed row the button is the time itself. So no row sets room aside for it, and the text keeps its width |
+| Popover, Needs you | The same button, 20 pt high in the corner below the text, beside the line that is always short. It has the preset times only, because a calendar does not fit the popover |
+| Command palette | §4.7 |
+
+A hidden button cannot be found with VoiceOver, so the menu's times and **End Snooze** are also actions of the row. A change that fails for a task whose detail is closed shows in the notice of the Unassigned list, as assigning does.
+
 ## 4. Board window
 
 `Window("Kanban", id: "board")` with `.defaultLaunchBehavior(.suppressed)`. Default size 1280 × 800, minimum 960 × 600. A user launch and a reopen while running present it. While it is open, Kanban appears in the Dock and Cmd-Tab; closing it returns the app to the menu bar only.
@@ -282,7 +309,7 @@ On the leading edge, **Back** and **Forward** as ghost icon buttons (‹ ›, se
 
 ### 4.3 Board view
 
-1. **Needs you** section: a 32 pt group header with the needs-you glyph, “Needs you”, and the attention count, on a `groupBand` fill. Then one 40 pt row per attention task: glyph, ID, title, attention text (fills the remaining width and truncates), agent avatar, relative time, and **Copy resume**. Clicking the row opens that task’s detail (§9). When the set is empty but the board has tasks, show one row: “Nothing needs you.” When there are no tasks at all, hide the section: it would only repeat the empty Needs you column (§7, No tasks).
+1. **Needs you** section: a 32 pt group header with the needs-you glyph, “Needs you”, and the attention count, on a `groupBand` fill. Then one 40 pt row per attention task: glyph, ID, title, attention text (fills the remaining width and truncates), agent avatar, relative time, and **Copy resume**. Clicking the row opens that task’s detail (§9). §3.8 has the pin and the Snooze menu. When the set is empty but the board has tasks, show one row: “Nothing needs you.” When there are no tasks at all, hide the section: it would only repeat the empty Needs you column (§7, No tasks).
 2. **Columns**: five columns in §3.1 order. Each header has the glyph, column name, and count. Cards stack below. An empty column shows “No tasks” in `inkTertiary`.
 
 Clicking a card selects it and opens its detail (§9). Closing the detail or going Back returns to the board with that card selected. The keyboard moves the same selection (§4.9). The selected card has a 2 pt ring in the system accent.
@@ -290,6 +317,8 @@ Clicking a card selects it and opens its detail (§9). Closing the detail or goi
 ### 4.4 Needs you view
 
 The attention set as a full-height list in two groups, **Needs input** and **Blocked**, each with a group header like §4.3. Rows are 44 pt with the same fields as the board’s attention rows. A footer line reads: “These are the tasks that send notifications. A row leaves once the agent gets its answer or the task is unblocked.” With nothing to show: “All clear. You will get a notification when an agent asks.”
+
+Below them, a **Snoozed** group lists every snoozed task whatever its state, the first to end first, with the same fields and the time instead of the age (§3.8). Its header has no glyph, because the rows have different states, and the sidebar's count leaves them out. It shows also when the rest is all clear. The keyboard cursor goes through it like the other groups.
 
 ## 5. Menu bar popover
 
@@ -300,9 +329,9 @@ Leave the popover background to the system so macOS 26 draws its Liquid Glass ma
 Width 376 pt. Sections, top to bottom, separated by hairlines:
 
 1. **Header**: “Kanban” and the three counts from §3.4 as glyph plus number.
-2. **Needs you**: every attention task, at most 5, then “N more on the board”. Each row has the glyph, title, attention text, a line with ID · agent · time, and **Copy resume**. Clicking a row opens the board on that task’s detail.
+2. **Needs you**: every attention task, at most 5, then “N more on the board”. Pinned tasks come first in the whole section (§3.8). Each row has the glyph, title, attention text, a line with ID · agent · time, and **Copy resume**. Clicking a row opens the board on that task’s detail.
 3. **Half-done**: §3.5 rows with a hollow glyph, title, “Next: …”, and ID · label · time.
-4. **Working**: at most 5 single-line rows with the working glyph, title, and time.
+4. **Working**: at most 5 single-line rows with the working glyph, title, and time, without the snoozed ones.
 5. **Unassigned**: collapsed disclosure with the count. Expanded rows show the title, agent, a ghost **Assign** menu (**New Task…**, then the open tasks), and **Dismiss**, with **Dismiss All Ended** above them (§3.6). Clicking a row opens the board on that session's page (§9.2). Drag-to-assign and the Dismissed list are sidebar-only.
 6. **Footer**: **Open Board** (primary, ⌘O), **New Task** (secondary, ⌘N), then **Settings** (gear, ⌘,) and **Quit** (ghost).
 
@@ -326,11 +355,12 @@ All Rust calls run off the main actor. Errors surface as text near the control t
 | Assign to a task | An open task in a row's **Assign** menu or the session page's, or a drop on its card, calls `assign_session(session_key, task_id)`. On success, refresh and select the card unless a detail is open. If the open page is that session's, show the task in its place (§9.2). An error shows in the notice below the list |
 | Dismiss, Dismiss All Ended, Undo, Restore | Call `dismiss_sessions`, `dismiss_ended_sessions`, or `undismiss_sessions` with the rows' session keys, then refresh. The call returns the keys it changed; Undo passes those back. The sessions are reserved from the click until the refresh, as they are for create and assign, so one session never has two writes racing: its **Assign** menu and drag are off meanwhile, and a session that is being assigned is left out of a bulk dismissal. An error shows in the notice below the list. Each of these actions replaces the previous notice. When a dismissal takes the open session off the list, its page moves on to the next one (§9.2) |
 | New Task (⌘N) | Opens a sheet on the board window with a title field, **Create** (primary), and **Cancel**. Create calls `create_task(title)`, which writes `by = "user"`. On success, refresh and select the new card. Both create actions first check that an explicit data directory still exists, so a mistyped `--data-dir` is never created. “On success, refresh” means a read that starts after the write: a read already running is followed by one more. From the popover, New Task opens the board window first |
+| Pin, Snooze, End Snooze | Call `pin`, `unpin`, `snooze`, or `unsnooze`, then refresh (§3.8). An error shows in the detail when it is open on that task, and otherwise in the notice below the Unassigned list |
 | Open Board (⌘O) | Opens and activates the board window |
 | Mark All as Seen | Marks the rows of **Catch Up** that are on screen (§4.12). An error shows above the rows |
 | Quit | Terminates the app once the task writes in flight finish, after at most 10 seconds (below) |
 
-**Quitting waits for task writes** ([#142](https://github.com/benny123tw/kanban/issues/142)). Every write the app makes to `tasks.jsonl` goes through one path in `BoardModel`: both create actions, assign, dismiss and its undo, the detail's edits, **Done**, **Reopen**, **Archive**, **Unarchive**, **Archive all**, and the automatic archive (§4.8). What you have seen (§4.12) takes the same path to `seen.json`. Quitting waits until every write on that path has finished, or for at most 10 seconds, then stops the live worker.
+**Quitting waits for task writes** ([#142](https://github.com/benny123tw/kanban/issues/142)). Every write the app makes to `tasks.jsonl` goes through one path in `BoardModel`: both create actions, assign, dismiss and its undo, pin and snooze, the detail's edits, **Done**, **Reopen**, **Archive**, **Unarchive**, **Archive all**, and the automatic archive (§4.8). What you have seen (§4.12) takes the same path to `seen.json`. Quitting waits until every write on that path has finished, or for at most 10 seconds, then stops the live worker.
 
 - `tasks.lock` is a file that only its writer removes. A process that exits mid-write leaves the file behind. Every other writer, `kan` and the hooks included, then waits for the file. A writer gives up after 3 seconds, and the file counts as leftover only once it is 10 seconds old ([DESIGN §5.4](DESIGN.md#54-task-layer-new--taskrs)).
 - Quitting waits at most 10 seconds, the age at which other writers treat `tasks.lock` as leftover. The app reads that age from kanban-core's `LOCK_STALE_AFTER` through `lock_stale_after_ms`, so the two cannot drift apart.
@@ -352,7 +382,7 @@ All Rust calls run off the main actor. Errors surface as text near the control t
 
 ## 8. Accessibility
 
-- Cards and rows are buttons. Their label reads ID, title, status, agents, session count, and age, for example “KAN-19, Task timeline projection in core, Working, Claude and Codex, 3 sessions, updated 12 seconds ago”.
+- Cards and rows are buttons. Their label reads ID, title, status, agents, session count, and age, for example “KAN-19, Task timeline projection in core, Working, Claude and Codex, 3 sessions, updated 12 seconds ago”. After the status come “pinned” and “snoozed until Mon 9:00 AM” when they apply.
 - A Catch Up row reads its ID or agent, title, status, each of its lines, and the age of the change, for example “KAN-19, Task timeline projection in core, Needs you, Claude is waiting: Install browsers, 2 more changes, changed 3 hours ago”.
 - Icon-only and repeated buttons carry a specific label, for example “Copy resume command for KAN-18” or “Dismiss Review PR 154”.
 - A session's row is a group. Its first element is the button that opens the page, whose label reads title, agent, state, and age, for example “Review PR 154, Codex, idle, active 5 minutes ago”. The row's own buttons follow. The open session's button reads as selected.
@@ -375,6 +405,7 @@ The board window keeps keyboard focus at its root so replacing or closing the de
 - **Main column** (max 980 pt including 32 × 48 padding):
   - Title (22 semibold).
   - **Mark done** for unfinished tasks. A done task has **Reopen** and **Archive**. An archived task has **Reopen** and **Unarchive**, and its Status reads “Archived”. Reopen clears the archive and returns the task to Open. Unarchive returns it to the Done list. These actions require the current detail to be loaded and the editor to be closed. The activity timeline records “archived” and “unarchived”.
+  - A pin icon button and **Snooze** stand before **Mark done**, under the same conditions (§3.8). The pin is filled while the task is pinned, and its tooltip reads “Pin to the top” or “Unpin”. A done task has neither. The button always reads **Snooze**, because the properties say until when, and the four buttons already fill the row at the minimum window width.
   - **Copy handoff** comes before them for every task (§6). It also waits for the current detail, but an open editor does not disable it, because copying changes nothing.
   - The buttons sit to the right of the title. When that would leave the title less than 160 pt, as at the minimum window width, they move below it. A session's page follows the same rule (§9.2).
   - **Next step** panel on `card`: “Next step · from Claude’s last turn, 12s ago” or “Next step · from the latest note, 5m ago”, then the step at 15 medium. The age is from the turn or note that wrote the step, never from later session activity such as a `SessionEnd`. Without one: “No next step recorded yet.” in `inkTertiary`.
@@ -382,7 +413,7 @@ The board window keeps keyboard focus at its root so replacing or closing the de
   - **Recap**, omitted when there is none: “Recap · from Claude, 2h ago” or “Recap · Codex thread title, 3d ago”, then the text in the Intent style (13.5, `inkBody`, at most 560 pt wide, selectable). Without a time, the heading has no age. The recap is read-only, and only the detail read has it ([DESIGN §6](DESIGN.md#6-intent--next-step-fields-what-pitwall-does-not-have)).
   - **Sessions · N**: rows of status glyph, agent, state, last active, the resume command in SF Mono (truncated in the middle), and **Copy**, which copies exactly the Rust `resume_command`. A session without a command shows “No resume command” and no button. “No sessions yet.” when empty.
   - **Activity**: the timeline newest first, with a 1 pt rule, a marker per entry (session: hollow circle; note: filled light dot; block: red square; done: gray dot; other ops: small gray square), “Who did what”, optional text, and the time on the trailing edge (today `14:02`, this week `Fri`, older `Dec 3`). Who: “You” for `by = "user"` or an op without a session, “Kanban” for `by = "auto"` (the automatic archive, §4.8), the agent for agent ops, and “Claude 7f3a” (agent and the first four characters of the session ID) for session rows. Text: notes, block reasons, and the session title on a session’s start row. An ended session always has an end row at its `SessionEnd` time (a late hook does not move it), after its start row even when both share a timestamp. Rows with the same timestamp read newest first like the rest of the list, so “ended” sits above “started”.
-- **Properties column** (300 pt, `properties`): Status, Blocked (when blocked), Branch, Worktree (home as `~`), Agents, Latest note with “Agent · 6m”, Updated, and Created (“Thu 14:20 by you”). Rows without a value are omitted.
+- **Properties column** (300 pt, `properties`): Status, Snoozed (until when, §3.8), Blocked (when blocked), Branch, Worktree (home as `~`), Agents, Latest note with “Agent · 6m”, Updated, and Created (“Thu 14:20 by you”). Rows without a value are omitted. When notifications are off or were never allowed, Snoozed adds “Notifications are off, so it only returns to Needs you.” in small `inkTertiary`. There is no dialog, and snoozing never asks macOS for the permission: Settings does (§10).
 
 ### 9.1 Back and forward
 
@@ -451,14 +482,19 @@ The app posts a macOS notification when a task needs Benny after the app started
 | --- | --- | --- |
 | Task blocked | “KAN-n is blocked” | The block reason, or the task title |
 | Session needs input | “claude needs you (KAN-n)” | The session’s blocked reason, or the task title |
+| Snooze ended (M4) | “Reminder: KAN-n” | The task title |
+
+A snoozed task posts nothing else until its time. macOS itself shows the reminder at that time, from a request that the app scheduled ([DESIGN §9.0](DESIGN.md#90-what-the-desktop-app-must-show-required), item 8).
 
 The copy comes from Rust, so the CLI and the app use the same wording. Each notification plays the default sound and shows as a banner even when Kanban is frontmost.
 
 **Identity and withdrawal.** The request identifier is the Rust notification ID (`task-blocked:KAN-n`, `needs-input:<session key>`), so a returning condition replaces its earlier notification instead of stacking. Every snapshot carries the IDs that are still eligible. When a condition clears (the task is unblocked or done, or the agent gets its input), the app withdraws the delivered notification from Notification Center. The first snapshot also withdraws notifications left from a previous run whose conditions cleared while the app was closed, and keeps those that still apply without posting them again.
 
+A reminder has the ID `reminder:KAN-n` and is not one of these conditions, so nothing above withdraws it. It stays when the snooze ends, because it arrives then. It goes when the task is done or snoozed again. Snoozing a task withdraws the other notifications of that task.
+
 **Clicking.** A click presents the board through the same path as Open Board (§5) and opens the task’s detail. It adds a page to the history (§9.1), so Back returns to the page that was on screen before. A click that launches the app waits until the board window can open and the model exists, then does the same. If the task no longer exists, the detail shows its failure view.
 
-**Permission.** The app no longer asks at launch. It reads the current authorization instead. If notifications are allowed (including provisional), held and new notifications are posted. If they are denied, held ones are dropped, and later ones are still submitted so they appear once notifications are turned on in System Settings. If Benny has not been asked yet, the app holds new notifications until the setup guide's Notifications step (§11), or Turn On… in Settings (M3, [DESIGN §9.0](DESIGN.md#90-what-the-desktop-app-must-show-required) item 6), asks. macOS silently drops requests added while the first prompt is unanswered, and Rust reports each condition only once, so holding is required. Withdrawals remove held notifications whose conditions cleared, which keeps the hold bounded. Declining changes nothing else: the count, popover, and board keep showing attention, and the app does not ask again. Only those two buttons ask, and only while Benny was never asked.
+**Permission.** The app no longer asks at launch. It reads the current authorization instead. If notifications are allowed (including provisional), held and new notifications are posted. If they are denied, held ones are dropped, and later ones are still submitted so they appear once notifications are turned on in System Settings. If Benny has not been asked yet, the app holds new notifications until the setup guide's Notifications step (§11), or Turn On… in Settings (M3, [DESIGN §9.0](DESIGN.md#90-what-the-desktop-app-must-show-required) item 6), asks. macOS silently drops requests added while the first prompt is unanswered, and Rust reports each condition only once, so holding is required. Withdrawals remove held notifications whose conditions cleared, which keeps the hold bounded. Reminders are not held. They are scheduled whenever the permission is read and is on, also when it was turned on later. Declining changes nothing else: the count, popover, and board keep showing attention, and the app does not ask again. Only those two buttons ask, and only while Benny was never asked.
 
 **Testing.** Delivery goes through a sink protocol. Tests use a fake sink and never touch `UNUserNotificationCenter`, because the test runner is not an app bundle.
 
@@ -634,10 +670,11 @@ The list is at most 389 pt tall: the padding, both headers, and eight and a half
 
 | Section | Entries, in this order | When |
 | --- | --- | --- |
-| Tasks | Every unfinished task in board order (§3.1), then every unarchived done task, newest first (§3.1) | The first 5 for an empty query. Every match for any other query, including the Done column's overflow |
+| Tasks | Every unfinished task in board order (§3.1), pinned ones first whatever their state, then every unarchived done task, newest first (§3.1) | The first 5 for an empty query. Every match for any other query, including the Done column's overflow |
 | Actions | **Mark done** for an unfinished task, **Reopen** and **Archive** for a done task, or **Reopen** and **Unarchive** for an archived task | Only while the open detail can act (§9) and no edit is open |
 | Actions | **Copy handoff** | Only while the open detail can act (§9). An open edit does not remove it |
 | Actions | **Copy resume command** | When the palette opens over a task with a resume command: the open detail's task, or the card selected on the board |
+| Actions | **Pin** or **Unpin**, **End snooze** while the task is snoozed, **Snooze for 1 hour**, **Snooze until tomorrow**, **Snooze until next week** | For the same task as **Copy resume command**, when it is unfinished and no edit is open |
 | Actions | **Mark All as Seen** | While Catch Up is on screen and has rows (§4.12) |
 | Actions | **New Task** (⌘N), **Refresh** (⌘R), **Keyboard Shortcuts** | Always |
 | Actions | **Back** (⌘[), **Forward** (⌘]) | When there is a page to go to |
@@ -645,9 +682,9 @@ The list is at most 389 pt tall: the padding, both headers, and eight and a half
 
 Tasks come first because the palette is mostly for jumping to a task, as its placeholder says. 0.2 listed commands first.
 
-An empty query lists at most 5 tasks. Unfinished tasks take the rows first, in board order, so a task that needs you comes first. When fewer than 5 tasks are unfinished, the newest done tasks fill the rest. With 5 or more unfinished tasks, no done task is listed, and the unfinished tasks past the fifth need a query. Any other query searches every unfinished task and every unarchived done task.
+An empty query lists at most 5 tasks. Unfinished tasks take the rows first, in the order above, so without a pin a task that needs you comes first. When fewer than 5 tasks are unfinished, the newest done tasks fill the rest. With 5 or more unfinished tasks, no done task is listed, and the unfinished tasks past the fifth need a query. Any other query searches every unfinished task and every unarchived done task.
 
-The cap keeps the actions in view when the palette opens. The list holds about eight and a half task rows with both headers, so 5 task rows leave the Actions header and 3 to 4 action rows in view. **Mark done**, **Reopen**, **Archive**, **Copy handoff**, and **Copy resume command** have no toolbar button, so the palette must show them without a scroll. A task has at most three of them at once, because a done task has no resume command. Done tasks fill free rows so that the Tasks section is not empty when every task is done. The cap is `BoardModel.paletteTaskLimit`, separate from the Done column's 10.
+The cap keeps the actions in view when the palette opens. The list holds about eight and a half task rows with both headers, so 5 task rows leave the Actions header and 3 to 4 action rows in view. **Mark done**, **Reopen**, **Archive**, **Copy handoff**, and **Copy resume command** have no toolbar button, so the palette must show them without a scroll. A task has at most three of them at once, because a done task has no resume command. The pin and the snoozes come after them, because the detail has buttons for both. Done tasks fill free rows so that the Tasks section is not empty when every task is done. The cap is `BoardModel.paletteTaskLimit`, separate from the Done column's 10.
 
 The task the palette opens over gets no exception to the cap. When its row falls past the first 5, an empty query leaves the row out. Over a detail, the row would only open the task already on screen. On the board, Return opens the selected card without the palette (§4.9). The task's actions, **Copy resume command** included, stay in Actions. A query finds the row, and ⌘Return on it copies what that action copies.
 
@@ -810,7 +847,7 @@ Needs you, Working, Waiting for next, Done, and Catch Up each keep a selected ro
 
 | Key | Behavior on a list page |
 | --- | --- |
-| J or Down, K or Up | Selects the next or previous row of the whole page, in the order the rows are drawn. Group headers are not rows, so the selection crosses from Needs input to Blocked, from Idle to Stale to Open, from one day group to the next, and into the archived rows while Done shows them. Stops at the first and last row |
+| J or Down, K or Up | Selects the next or previous row of the whole page, in the order the rows are drawn. Group headers are not rows, so the selection crosses from Needs input to Blocked and to Snoozed, from Idle to Stale to Open, from one day group to the next, and into the archived rows while Done shows them. Stops at the first and last row |
 | `gg` or `G` | Selects the first or last row |
 | Return or `o` | Opens the selected row, as a click does |
 | ⌃D or ⌃U | Scrolls the list half a page down or up, and leaves the selection where it is |
@@ -1080,10 +1117,10 @@ It sits below Done in the sidebar, so ⌘1 to ⌘5 keep their pages, with the nu
 
 | Group | Glyph | Rows |
 | --- | --- | --- |
-| Needs you | Needs you | Tasks and sessions that wait for you, and blocked tasks |
+| Needs you | Needs you | Tasks and sessions that wait for you, blocked tasks, and tasks whose snooze ended |
 | Finished | Done | Tasks that are done, and tasks and sessions whose last turn ended |
 | Still working | Working | Tasks and sessions with a turn in progress |
-| Other changes | None | The rest, such as an open task with a new note, or a turn that was stopped |
+| Other changes | None | The rest, such as an open task with a new note, a turn that was stopped, or anything about a snoozed task that would be in Needs you |
 
 Empty groups are hidden. In each group, tasks come before sessions, and the newest change comes first.
 
@@ -1098,6 +1135,7 @@ Empty groups are hidden. In each group, tasks come before sessions, and the newe
 | A note | “Claude noted: …” |
 | Blocked, unblocked | “Claude blocked it: …”, “Claude unblocked it” |
 | Done, reopened, created | “Claude marked it done”, “Claude reopened it”, “Claude created the task” |
+| A snooze ended | “Snooze ended” |
 
 A change of a task without an agent drops the name: “Noted: …”, “Blocked: …”, “Marked done”.
 
