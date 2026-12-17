@@ -14,4 +14,5 @@ mkdir "$tap"
 trap 'rm -rf "$tap"' EXIT
 mkdir "$tap/Casks"
 bash "$(dirname "$0")/render-cask.sh" 1.2.3 "$(printf '%064d' 0)" > "$tap/Casks/kanban.rb"
-"$brew" style --cask "$cask"
+# Without HOMEBREW_DEVELOPER, `brew style` turns developer mode on for good.
+HOMEBREW_DEVELOPER=1 "$brew" style --cask "$cask"
