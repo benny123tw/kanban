@@ -135,8 +135,7 @@ func archiveName(_ sequence: Int) -> String {
   }
 
   @Test func labelsMatchIgnoringCaseAndAccentsInSidebarOrder() async throws {
-    let temporary = try TemporaryKeymap()
-    defer { temporary.remove() }
+    let temporary = TemporaryKeymap()
     let entries = await searchEntries(keymap: temporary.keymap)
 
     #expect(found("APPEARANCE", in: entries) == [.general: ["Appearance"]])
@@ -157,8 +156,7 @@ func archiveName(_ sequence: Int) -> String {
   }
 
   @Test func shortcutsMatchByTheirKeys() async throws {
-    let temporary = try TemporaryKeymap()
-    defer { temporary.remove() }
+    let temporary = TemporaryKeymap()
     let keymap = temporary.keymap
     var entries = await searchEntries(keymap: keymap)
 
@@ -175,8 +173,7 @@ func archiveName(_ sequence: Int) -> String {
   }
 
   @Test func resultsListOnlyRowsThePaneShows() async throws {
-    let temporary = try TemporaryKeymap()
-    defer { temporary.remove() }
+    let temporary = TemporaryKeymap()
     let keymap = temporary.keymap
 
     let current = await searchEntries(keymap: keymap)
@@ -196,8 +193,7 @@ func archiveName(_ sequence: Int) -> String {
   }
 
   @Test func theUpdateRowIsFoundByWhatItsButtonSays() async throws {
-    let temporary = try TemporaryKeymap()
-    defer { temporary.remove() }
+    let temporary = TemporaryKeymap()
     let status = UpdateStatus {}
     status.availableVersion = "0.4.1"
     let entries = await searchEntries(keymap: temporary.keymap, updateStatus: status)

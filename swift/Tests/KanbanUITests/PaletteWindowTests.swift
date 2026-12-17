@@ -160,7 +160,6 @@ import Testing
 
     func close() {
       window.close()
-      keymap.remove()
       try? FileManager.default.removeItem(at: directory)
     }
   }
@@ -182,7 +181,7 @@ import Testing
         return try logs.taskDetail(taskId: taskID)
       }, copyText: copied.copy)
     await model.refresh()
-    let keymap = try TemporaryKeymap()
+    let keymap = TemporaryKeymap()
     let window = SwitchingWindow(
       contentRect: NSRect(origin: .zero, size: Theme.Metric.windowMinimum), styleMask: [.titled, .fullSizeContentView],
       backing: .buffered, defer: false)
@@ -333,8 +332,7 @@ import Testing
 
   /// Both global hotkeys bound makes the sheet's last group as tall as it gets.
   @Test func keyboardShortcutsIsThePalettesWidthAndFitsTheSmallestWindow() throws {
-    let keymap = try TemporaryKeymap()
-    defer { keymap.remove() }
+    let keymap = TemporaryKeymap()
     #expect(keymap.keymap.bind(KeyChord("p", [.control, .option, .command]), to: .globalCommandPalette) == nil)
     let sheet = NSHostingView(rootView: KeyboardShortcutsView {}.environment(keymap.keymap))
 

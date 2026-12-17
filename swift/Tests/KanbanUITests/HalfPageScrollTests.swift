@@ -50,8 +50,7 @@ import Testing
 
 @MainActor
 @Test func onlyControlDAndControlUScrollHalfAPageByDefault() throws {
-  let temporary = try TemporaryKeymap()
-  defer { temporary.remove() }
+  let temporary = TemporaryKeymap()
 
   let otherChords: [EventModifiers] = [
     [], .shift, .command, .option, .function, [.control, .shift], [.control, .option], [.control, .command],

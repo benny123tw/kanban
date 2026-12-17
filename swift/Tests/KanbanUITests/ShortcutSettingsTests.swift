@@ -64,8 +64,7 @@ private final class Recording {
   }
 
   @Test func pageRowsShowKeysAsTheSheetDoesAndSpellThemOutForVoiceOver() throws {
-    let temporary = try TemporaryKeymap()
-    defer { temporary.remove() }
+    let temporary = TemporaryKeymap()
     let keymap = temporary.keymap
     let actions = ShortcutSettingsView.groups.dropFirst(2).flatMap(\.actions)
     #expect(
@@ -106,8 +105,7 @@ private final class Recording {
   }
 
   @Test func keysThePageHandlerDropsAreRefusedAndKeepTheBinding() throws {
-    let temporary = try TemporaryKeymap()
-    defer { temporary.remove() }
+    let temporary = TemporaryKeymap()
     let keymap = temporary.keymap
     let recording = Recording(keymap)
     let dropped: [(NSEvent, KeyAction, String)] = [
@@ -133,8 +131,7 @@ private final class Recording {
   }
 
   @Test func aRecordedBareKeyIsWhatTheBoardAndDetailMatch() throws {
-    let temporary = try TemporaryKeymap()
-    defer { temporary.remove() }
+    let temporary = TemporaryKeymap()
     let keymap = temporary.keymap
     let recording = Recording(keymap)
 
@@ -163,8 +160,7 @@ private final class Recording {
   }
 
   @Test func keysThatCantBeRecordedAreRefusedByName() throws {
-    let temporary = try TemporaryKeymap()
-    defer { temporary.remove() }
+    let temporary = TemporaryKeymap()
     let recording = Recording(temporary.keymap)
     let keys: [(Int, String, NSEvent.ModifierFlags, String)] = [
       (kVK_Return, "\r", [], "Return"),
@@ -184,8 +180,7 @@ private final class Recording {
   }
 
   @Test func refusalLinesNameKeysThatTypeNothingVisible() throws {
-    let temporary = try TemporaryKeymap()
-    defer { temporary.remove() }
+    let temporary = TemporaryKeymap()
     let recording = Recording(temporary.keymap)
     func line(_ event: NSEvent, for action: KeyAction) -> String? {
       guard case .refused(let action, let binding, let refusal) = recording.press(event, for: action) else {
@@ -211,8 +206,7 @@ private final class Recording {
   }
 
   @Test func paletteRowsTakeControlWithOptionalShiftAndLeaveTheFixedKeys() throws {
-    let temporary = try TemporaryKeymap()
-    defer { temporary.remove() }
+    let temporary = TemporaryKeymap()
     let keymap = temporary.keymap
     let recording = Recording(keymap)
     func press(_ code: Int, _ characters: String, _ flags: NSEvent.ModifierFlags, ignoring: String) throws
@@ -243,10 +237,9 @@ private final class Recording {
   /// Menus take a ⌘ key before the board sees it, including by the character it types with Shift,
   /// so a page key with ⌘ could be swallowed by a command such as New Task on ⌘!.
   @Test func boardAndDetailRowsLeaveCommandToTheMenus() throws {
-    let temporary = try TemporaryKeymap(stored: [
+    let temporary = TemporaryKeymap(stored: [
       "version": 1, "bindings": ["board.cursorDown": ["key": "j", "modifiers": ["command"]]],
     ])
-    defer { temporary.remove() }
     let keymap = temporary.keymap
     #expect(keymap.isDefault(.boardCursorDown))
     #expect(keymap.bind(KeyChord("!", .command), to: .newTask) == nil)
@@ -268,8 +261,7 @@ private final class Recording {
   }
 
   @Test func aBareGForAnotherBoardKeyIsRefusedUntilReplaceClearsTheDoubleTap() throws {
-    let temporary = try TemporaryKeymap()
-    defer { temporary.remove() }
+    let temporary = TemporaryKeymap()
     let keymap = temporary.keymap
     let recording = Recording(keymap)
     let g = try keyEvent(kVK_ANSI_G, "g", [])
@@ -287,8 +279,7 @@ private final class Recording {
   }
 
   @Test func theFirstCardRowReplacesClearsAndRestoresTheDoubleTap() throws {
-    let temporary = try TemporaryKeymap()
-    defer { temporary.remove() }
+    let temporary = TemporaryKeymap()
     let keymap = temporary.keymap
     let recording = Recording(keymap)
     let doubleTap = KeyBinding.doubleTap(KeyChord("g", []))
@@ -324,8 +315,7 @@ private final class Recording {
   }
 
   @Test func resetOfTheDoubleTapOffersReplaceWhenGIsTaken() throws {
-    let temporary = try TemporaryKeymap()
-    defer { temporary.remove() }
+    let temporary = TemporaryKeymap()
     let keymap = temporary.keymap
     let recording = Recording(keymap)
     let doubleTap = KeyBinding.doubleTap(KeyChord("g", []))
@@ -343,8 +333,7 @@ private final class Recording {
   }
 
   @Test func resetAllRestoresPageBindingsAndTheDoubleTap() throws {
-    let temporary = try TemporaryKeymap()
-    defer { temporary.remove() }
+    let temporary = TemporaryKeymap()
     let keymap = temporary.keymap
     keymap.bind(KeyChord("g", []), to: .boardOpen, replacing: true)
     keymap.bind(KeyChord("i", [.control, .shift]), to: .paletteUp)

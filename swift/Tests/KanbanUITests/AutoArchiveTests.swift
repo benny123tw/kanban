@@ -100,14 +100,12 @@ struct AutoArchiveTests {
   @Test func theSettingRunsThePassAtLaunchAndWhenChangedAndOffWritesNothing() async throws {
     let fixture = try DoneTasks()
     defer { fixture.remove() }
-    let temporary = try TemporaryDefaults()
-    defer { temporary.remove() }
     let model = BoardModel(dataDirectory: fixture.directory.path, loadNow: false)
     let days = ManualDays()
     let schedule = AutoArchiveSchedule(model: model, sleep: days.sleep)
 
     let settings = SettingsModel(
-      service: FakeSetupService(), dataDirectory: fixture.directory.path, defaults: temporary.defaults,
+      service: FakeSetupService(), dataDirectory: fixture.directory.path, defaults: MemoryDefaults(),
       applyAutoArchive: { schedule.apply($0) })
     #expect(settings.autoArchive == .sevenDays)
     #expect(await eventually { days.requested.count == 1 })

@@ -37,10 +37,8 @@ import Testing
 
   @Test(arguments: [Theme.Metric.settingsMinimum.width, 640, Theme.Metric.settingsDefault.width, 1_000])
   func theSidebarKeepsItsWidthAtEveryWindowWidth(width: CGFloat) async throws {
-    let defaults = try TemporaryDefaults()
-    let keymap = try TemporaryKeymap()
-    defer { keymap.remove() }
-    let hosted = try await host(width: width, keymap: keymap.keymap, defaults: defaults.defaults)
+    let keymap = TemporaryKeymap()
+    let hosted = try await host(width: width, keymap: keymap.keymap, defaults: MemoryDefaults())
     defer { hosted.window.close() }
 
     #expect(await eventually(in: hosted.window) { hosted.sidebarWidth == Theme.Metric.settingsSidebarWidth })
@@ -126,10 +124,8 @@ import Testing
 
   /// Windows saved before #128 restore a narrower sidebar through the split view's autosave.
   @Test func aSavedNarrowSidebarWidensToTheSidebarWidth() async throws {
-    let defaults = try TemporaryDefaults()
-    let keymap = try TemporaryKeymap()
-    defer { keymap.remove() }
-    let hosted = try await host(width: 640, keymap: keymap.keymap, defaults: defaults.defaults)
+    let keymap = TemporaryKeymap()
+    let hosted = try await host(width: 640, keymap: keymap.keymap, defaults: MemoryDefaults())
     defer { hosted.window.close() }
     let name = "KanbanUITests-\(UUID().uuidString)"
     let key = "NSSplitView Subview Frames \(name)"

@@ -377,9 +377,7 @@ extension PaletteWindowTests {
   /// A notification can open a detail at any time, also when the window has nothing to show it in.
   @Test(arguments: Cover.allCases)
   func aPageOpenedWhereNobodySeesItIsNewUntilItShows(_ cover: Cover) async throws {
-    let defaults = try TemporaryDefaults()
-    defer { defaults.remove() }
-    let gate = SetupGate(defaults: defaults.defaults) { SetupModel(service: FakeSetupService(), finish: $0) }
+    let gate = SetupGate(defaults: MemoryDefaults()) { SetupModel(service: FakeSetupService(), finish: $0) }
     let hosted = try await host(showing: .setupRoot(gate), fromLogs: true)
     defer { hosted.close() }
     let model = hosted.model
@@ -415,9 +413,7 @@ extension PaletteWindowTests {
 
   /// Pages can also arrive in a window that is not on screen, such as when a failed read recovers.
   @Test func pagesThatArriveInAHiddenWindowAreNotSeen() async throws {
-    let defaults = try TemporaryDefaults()
-    defer { defaults.remove() }
-    let gate = SetupGate(defaults: defaults.defaults) { SetupModel(service: FakeSetupService(), finish: $0) }
+    let gate = SetupGate(defaults: MemoryDefaults()) { SetupModel(service: FakeSetupService(), finish: $0) }
     gate.open()
     let hosted = try await host(showing: .setupRoot(gate), fromLogs: true)
     defer { hosted.close() }

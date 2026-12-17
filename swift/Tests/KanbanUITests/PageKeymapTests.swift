@@ -8,8 +8,7 @@ import Testing
 @MainActor
 @Suite struct PageKeymapTests {
   @Test func boardAndDetailMovementDefaultsMatchDownAndRepeat() throws {
-    let temporary = try TemporaryKeymap()
-    defer { temporary.remove() }
+    let temporary = TemporaryKeymap()
     let cases: [(KeyEquivalent, String, SwiftUI.EventModifiers, KeyScope, KeyAction)] = [
       ("j", "j", [], .board, .boardCursorDown),
       ("k", "k", [], .board, .boardCursorUp),
@@ -48,8 +47,7 @@ import Testing
   }
 
   @Test func openAndOverlayDefaultsOnlyActOnKeyDown() throws {
-    let temporary = try TemporaryKeymap()
-    defer { temporary.remove() }
+    let temporary = TemporaryKeymap()
     let keymap = temporary.keymap
     let board: [(KeyEquivalent, String, SwiftUI.EventModifiers, KeyAction)] = [
       ("o", "o", [], .boardOpen),
@@ -82,8 +80,7 @@ import Testing
   }
 
   @Test func listPagesTakeTheBoardsVerticalKeysOpenAndTheKeysOfEveryPage() throws {
-    let temporary = try TemporaryKeymap()
-    defer { temporary.remove() }
+    let temporary = TemporaryKeymap()
     let keymap = temporary.keymap
     let acting: [(KeyEquivalent, String, SwiftUI.EventModifiers, KeyAction)] = [
       ("j", "j", [], .boardCursorDown),
@@ -113,7 +110,6 @@ import Testing
 
   @Test func savedAndNewBindingsApplyOnTheListPages() throws {
     let temporary = try configured(["board.cursorDown": entry("n"), "board.palette": entry("p")])
-    defer { temporary.remove() }
     let keymap = temporary.keymap
     #expect(keymap.action(for: ShortcutPress(key: "n", characters: "n"), in: .list) == .boardCursorDown)
     #expect(keymap.action(for: ShortcutPress(key: "j", characters: "j"), in: .list) == nil)
@@ -130,8 +126,7 @@ import Testing
   /// The list scope overlaps only itself, and every list action is also a board action, so the defaults keep every
   /// chord, and a chord a list action holds is refused to the actions that share a page with it.
   @Test func theListScopeAddsNoConflictsAndGuardsItsChords() throws {
-    let temporary = try TemporaryKeymap()
-    defer { temporary.remove() }
+    let temporary = TemporaryKeymap()
     let keymap = temporary.keymap
     #expect(Keymap.resolve([:]) == Keymap.defaultBindings)
     for action in KeyAction.allCases where action.scopes.contains(.list) {
@@ -145,8 +140,7 @@ import Testing
   }
 
   @Test func doubleTapUsesOnlySeparateMatchingPressesAndTheMonitorCanCancelIt() throws {
-    let temporary = try TemporaryKeymap()
-    defer { temporary.remove() }
+    let temporary = TemporaryKeymap()
     let keymap = temporary.keymap
     #expect(keymap.binding(for: .boardFirst) == .doubleTap(KeyChord("g", [])))
     #expect(keymap.display(.boardFirst) == "gg")
@@ -184,7 +178,6 @@ import Testing
       "palette.down": entry("j", ["control", "shift"]),
       "palette.up": "none",
     ])
-    defer { temporary.remove() }
     let keymap = temporary.keymap
     #expect(keymap.action(for: ShortcutPress(key: "n", characters: "n"), in: .board) == .boardCursorDown)
     #expect(keymap.action(for: ShortcutPress(key: "j", characters: "j"), in: .board) == nil)
@@ -226,8 +219,7 @@ import Testing
   }
 
   @Test func conflictsIncludeSharedScopesTheDoubleTapTriggerAndFixedKeys() throws {
-    let temporary = try TemporaryKeymap()
-    defer { temporary.remove() }
+    let temporary = TemporaryKeymap()
     let keymap = temporary.keymap
     #expect(keymap.refusal(for: KeyChord("j", []), binding: .boardCursorLeft) == .usedBy(.boardCursorDown))
     #expect(keymap.refusal(for: KeyChord("j", []), binding: .boardPalette)
@@ -258,7 +250,6 @@ import Testing
       "detail.previous": entry("h"),
       "palette.up": entry("p", ["control"]),
     ])
-    defer { temporary.remove() }
     let keymap = temporary.keymap
     for action in [KeyAction.boardOpen, .boardShortcuts, .paletteUp] {
       #expect(keymap.isDefault(action), "\(action)")
@@ -271,14 +262,12 @@ import Testing
     #expect(keymap.chord(for: .detailPrevious) == KeyChord("h", []))
 
     let swapped = try configured(["board.cursorDown": entry("k"), "board.cursorUp": entry("j")])
-    defer { swapped.remove() }
     #expect(swapped.keymap.chord(for: .boardCursorDown) == KeyChord("k", []))
     #expect(swapped.keymap.chord(for: .boardCursorUp) == KeyChord("j", []))
   }
 
   @Test func hintsAndTheSheetKeepDefaultGroupsAndShowEffectiveKeysAfterOverrides() throws {
-    let temporary = try TemporaryKeymap()
-    defer { temporary.remove() }
+    let temporary = TemporaryKeymap()
     let keymap = temporary.keymap
     func hints(_ page: Page) -> [String] {
       PageKeyHints.rows(on: page, keymap: keymap).map { ([$0.title] + $0.keys).joined(separator: " ") }
@@ -330,7 +319,7 @@ import Testing
   }
 
   private func configured(_ bindings: [String: Any]) throws -> TemporaryKeymap {
-    try TemporaryKeymap(stored: ["version": 1, "bindings": bindings])
+    TemporaryKeymap(stored: ["version": 1, "bindings": bindings])
   }
 
   private func entry(_ key: String, _ modifiers: [String] = []) -> [String: Any] {

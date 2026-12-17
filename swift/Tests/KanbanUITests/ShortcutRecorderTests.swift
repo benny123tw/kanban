@@ -149,8 +149,7 @@ private let commandR = KeyChord("r")
 /// reach SwiftUI's key equivalents without a relaunch.
 @MainActor
 @Test func popoverButtonsFollowARebindingWithoutRelaunch() async throws {
-  let keymap = try TemporaryKeymap()
-  defer { keymap.remove() }
+  let keymap = TemporaryKeymap()
   let model = BoardModel(dataDirectory: nil, launchError: "fixture")
   var boardPresented = 0
   let window = NSWindow(

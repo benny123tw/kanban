@@ -38,9 +38,7 @@ private let note = HealthFinding(level: .info, code: "codex_trust_unknown", mess
 @Suite(.endsHangs)
 struct SettingsModelTests {
   @Test func appearanceDefaultsToSystemAndAppliesSavedSelectionsImmediately() throws {
-    let temporary = try TemporaryDefaults()
-    defer { temporary.remove() }
-    let defaults = temporary.defaults
+    let defaults = MemoryDefaults()
 
     let service = FakeSetupService()
     var applied: [AppAppearance] = []
@@ -55,8 +53,7 @@ struct SettingsModelTests {
       #expect(applied.last == appearance)
       #expect(defaults.string(forKey: SettingsModel.appearanceKey) == appearance.rawValue)
 
-      let reopenedDefaults = try temporary.reopened()
-      let reopened = SettingsModel(service: service, dataDirectory: "/fixture/data", defaults: reopenedDefaults)
+      let reopened = SettingsModel(service: service, dataDirectory: "/fixture/data", defaults: defaults)
       #expect(reopened.appearance == appearance)
     }
     #expect(applied == [.system, .light, .dark, .system])
@@ -67,9 +64,7 @@ struct SettingsModelTests {
   }
 
   @Test func autoArchiveDefaultsToSevenDaysAndAppliesSavedSelections() throws {
-    let temporary = try TemporaryDefaults()
-    defer { temporary.remove() }
-    let defaults = temporary.defaults
+    let defaults = MemoryDefaults()
     let service = FakeSetupService()
     var applied: [AutoArchive] = []
     let settings = SettingsModel(
@@ -81,7 +76,7 @@ struct SettingsModelTests {
     for setting in [AutoArchive.off, .oneDay, .thirtyDays] {
       settings.autoArchive = setting
       #expect(applied.last == setting)
-      let reopened = SettingsModel(service: service, dataDirectory: "/fixture/data", defaults: try temporary.reopened())
+      let reopened = SettingsModel(service: service, dataDirectory: "/fixture/data", defaults: defaults)
       #expect(reopened.autoArchive == setting)
     }
     #expect(AutoArchive.off.days == nil)
@@ -154,22 +149,21 @@ struct SettingsModelTests {
   }
 
   @Test func settingsReopensOnThePaneLastShown() throws {
-    let temporary = try TemporaryDefaults()
-    defer { temporary.remove() }
+    let defaults = MemoryDefaults()
     let service = FakeSetupService()
-    let settings = SettingsModel(service: service, dataDirectory: "/fixture/data", defaults: temporary.defaults)
+    let settings = SettingsModel(service: service, dataDirectory: "/fixture/data", defaults: defaults)
     #expect(settings.history.current == .general)
 
     settings.history.visit(.shortcuts)
     settings.history.visit(.agentsAndTools)
     settings.history.goBack()
-    let reopened = SettingsModel(service: service, dataDirectory: "/fixture/data", defaults: try temporary.reopened())
+    let reopened = SettingsModel(service: service, dataDirectory: "/fixture/data", defaults: defaults)
     #expect(reopened.history.current == .shortcuts)
     #expect(!reopened.history.canGoBack)
     #expect(!reopened.history.canGoForward)
 
-    temporary.defaults.set("unknown", forKey: SettingsModel.paneKey)
-    let unknown = SettingsModel(service: service, dataDirectory: "/fixture/data", defaults: temporary.defaults)
+    defaults.set("unknown", forKey: SettingsModel.paneKey)
+    let unknown = SettingsModel(service: service, dataDirectory: "/fixture/data", defaults: defaults)
     #expect(unknown.history.current == .general)
   }
 
