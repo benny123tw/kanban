@@ -648,6 +648,26 @@ fn a_folder_that_does_not_answer_fails_a_claim_unless_the_hook_recorded_git() {
 }
 
 #[test]
+fn an_ended_session_without_a_record_needs_no_answer_of_its_folder() {
+    let dir = tempfile::tempdir().unwrap();
+    let board = open(dir.path());
+    append_event(&board, start("work"));
+    let mut end = start("work");
+    end["event"] = json!("SessionEnd");
+    append_event(&board, end);
+
+    let result = board.create_task_from_session_with(
+        SESSION,
+        "Fix login",
+        &BranchChoice::Undecided,
+        || 50,
+        |cwd, _| Err(crate::git::unanswered_error(cwd)),
+        reader::event_log_fingerprint,
+    );
+    filed(result).unwrap();
+}
+
+#[test]
 fn another_folder_that_does_not_answer_fails_no_claim() {
     let dir = tempfile::tempdir().unwrap();
     let board = open(dir.path());

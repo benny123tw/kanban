@@ -4,7 +4,7 @@ mod picker;
 
 use clap::{error::ErrorKind, CommandFactory, Parser};
 use cli::{Cli, Command, HookAgent, HooksCommand};
-use kanban_core::git::unanswered_error;
+use kanban_core::git::resolve_for_claim;
 use kanban_core::health::{self, HealthOptions, HealthReport, Level};
 use kanban_core::hooks::{self, Agent, HookHome, HookReport};
 use kanban_core::login_shell::LoginShell;
@@ -904,11 +904,7 @@ fn terminal_line(text: &str) -> String {
 
 fn cmd_new(ctx: &Ctx, title: &str, here: bool) -> Result<(), BoardError> {
     let git = if here {
-        let git = ctx.git.resolve(&ctx.cwd);
-        if ctx.git.is_unanswered(&ctx.cwd) {
-            return Err(unanswered_error(&ctx.cwd));
-        }
-        let git = git
+        let git = resolve_for_claim(&ctx.cwd)?
             .filter(|git| git.branch.is_some())
             .ok_or_else(|| BoardError::Invalid("--here must be run on a git branch".into()))?;
         Some(git)
@@ -929,22 +925,16 @@ fn cmd_new(ctx: &Ctx, title: &str, here: bool) -> Result<(), BoardError> {
 fn cmd_claim(ctx: &Ctx, target: ClaimTarget) -> Result<(), BoardError> {
     let snap = ctx.snapshot()?;
     let who = ctx.resolve(&snap)?;
-    let git = who
-        .view
-        .as_ref()
-        .and_then(|view| view.git_info())
-        .or_else(|| ctx.git.resolve(&ctx.cwd));
-    if git.is_none() {
-        let session_cwd = who.view.as_ref().map(|view| view.cwd.as_str());
-        let folders = [session_cwd, Some(ctx.cwd.as_str())];
-        if let Some(cwd) = folders
-            .into_iter()
-            .flatten()
-            .find(|cwd| ctx.git.is_unanswered(cwd))
-        {
-            return Err(unanswered_error(cwd));
-        }
-    }
+    let view = who.view.as_ref();
+    let git = match view.and_then(|view| view.git_info()) {
+        Some(git) => Some(git),
+        None => match view.filter(|view| ctx.git.is_unanswered(&view.cwd)) {
+            // The board gives such a session no branch, whatever Git says.
+            Some(view) if view.ended || view.state == SessionState::Stale => None,
+            Some(view) => resolve_for_claim(&view.cwd)?,
+            None => resolve_for_claim(&ctx.cwd)?,
+        },
+    };
     let id = ctx.board.claim(&who.key, target, git.as_ref(), ctx.now)?;
     let branch = git.as_ref().and_then(|g| g.branch.as_deref());
     if ctx.json {

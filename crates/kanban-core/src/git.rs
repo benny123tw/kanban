@@ -1,6 +1,6 @@
 use crate::{now_ms, BoardError};
 use std::cell::{Cell, RefCell};
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::ffi::OsString;
 use std::fs;
 use std::io;
@@ -56,10 +56,9 @@ pub trait GitResolver {
     }
 }
 
-/// For a write that needs the branch of a folder that did not answer.
-pub fn unanswered_error(cwd: &str) -> BoardError {
+pub(crate) fn unanswered_error(cwd: &str) -> BoardError {
     BoardError::Unavailable(format!(
-        "Git did not answer in {cwd}, so the branch there is not known. Nothing was changed. Try again later."
+        "Git did not answer in {cwd}, so the branch there is not known. Nothing was changed. Try again once the folder answers."
     ))
 }
 
@@ -281,21 +280,26 @@ pub(crate) fn resolve_links(path: &Path) -> PathBuf {
 }
 
 /// Calls real `git` (`GIT_OPTIONAL_LOCKS=0`, no lock grabbing). Cached by cwd within the same instance.
-#[derive(Default)]
 pub struct CommandGitResolver {
     /// Each lookup with the time it started.
     cache: RefCell<HashMap<String, (u64, Found)>>,
-    /// Whether a folder has used up `LOOKUP_TIMEOUT`.
-    delayed: Cell<bool>,
+    /// The folders whose last lookup took too long. They are not in the cache, so a late answer counts soon.
+    unanswered: RefCell<HashSet<String>>,
+    /// What is left of the time for all lookups together, because the folders of one volume that does not
+    /// answer would otherwise add up. Each folder still gets `MIN_WAIT`.
+    patience: Cell<Duration>,
+    /// Only answers of lookups that start now count.
+    only_new: bool,
 }
 
 /// A lookup takes milliseconds. Only a volume that is slow or does not answer, or a macOS prompt for
 /// access to a folder, takes this long.
-const LOOKUP_TIMEOUT: Duration = Duration::from_secs(3);
+const BOARD_PATIENCE: Duration = Duration::from_secs(3);
 
-/// For every folder after one that used up `LOOKUP_TIMEOUT`, because the folders of one volume that does
-/// not answer would otherwise hold up the board together.
-const LATER_LOOKUP_TIMEOUT: Duration = Duration::from_millis(300);
+/// A claim fails without the answer, so it waits longer, but quitting the app waits at most 10 seconds for it.
+const CLAIM_PATIENCE: Duration = Duration::from_secs(8);
+
+const MIN_WAIT: Duration = Duration::from_millis(300);
 
 /// A folder that always answers late is known by its last answer, up to this age.
 const LATE_ANSWER_MAX_AGE_MS: u64 = 60_000;
@@ -329,16 +333,15 @@ fn lock_slow_folders() -> std::sync::MutexGuard<'static, BTreeMap<String, SlowFo
         .unwrap_or_else(|poisoned| poisoned.into_inner())
 }
 
-/// The answer of a new lookup, or else a late one that is recent enough.
-fn lookup_within(cwd: &str, timeout: Duration) -> Option<Answer> {
-    let recent = |late: &Option<Answer>| {
-        late.clone()
-            .filter(|(at_ms, _)| now_ms().saturating_sub(*at_ms) <= LATE_ANSWER_MAX_AGE_MS)
-    };
+/// The answer of a new lookup, or else a late one that is recent enough, unless `only_new`.
+fn lookup_within(cwd: &str, timeout: Duration, only_new: bool) -> Option<Answer> {
     let mut late = None;
-    if let Some(slow) = lock_slow_folders().get_mut(cwd) {
+    if let Some(slow) = lock_slow_folders().get_mut(cwd).filter(|_| !only_new) {
         let waiting = slow.is_waiting();
-        late = recent(&slow.late);
+        late = slow
+            .late
+            .clone()
+            .filter(|(at_ms, _)| now_ms().saturating_sub(*at_ms) <= LATE_ANSWER_MAX_AGE_MS);
         if waiting {
             return late;
         }
@@ -352,27 +355,59 @@ fn lookup_within(cwd: &str, timeout: Duration) -> Option<Answer> {
     })?;
     let answer = lookup.recv_timeout(timeout);
     let mut slow_folders = lock_slow_folders();
+    let slow = slow_folders.remove(cwd);
     if matches!(answer, Err(mpsc::RecvTimeoutError::Timeout)) {
         let slow = SlowFolder {
             lookup,
-            late: late.clone(),
+            late: slow.and_then(|slow| slow.late),
         };
         slow_folders.insert(cwd.to_owned(), slow);
         return late;
     }
-    slow_folders.remove(cwd);
     answer.ok()
+}
+
+impl Default for CommandGitResolver {
+    fn default() -> Self {
+        Self::new()
+    }
 }
 
 impl CommandGitResolver {
     pub fn new() -> Self {
-        Self::default()
+        Self::with(BOARD_PATIENCE, false)
     }
 
-    /// The next lookups are new ones, but the folders that did not answer still count against the limit.
-    pub(crate) fn forget_answers(&self) {
-        self.cache.borrow_mut().clear();
+    /// A claim is permanent, so it takes neither a cached nor a late answer.
+    pub(crate) fn for_claim() -> Self {
+        Self::with(CLAIM_PATIENCE, true)
     }
+
+    fn with(patience: Duration, only_new: bool) -> Self {
+        Self {
+            cache: RefCell::default(),
+            unanswered: RefCell::default(),
+            patience: Cell::new(patience),
+            only_new,
+        }
+    }
+}
+
+/// For a write that is permanent. Fails when the folder does not answer.
+pub fn resolve_for_claim(cwd: &str) -> Result<Option<GitInfo>, BoardError> {
+    answer_for_claim(&CommandGitResolver::for_claim(), cwd, None)
+}
+
+pub(crate) fn answer_for_claim(
+    git: &CommandGitResolver,
+    cwd: &str,
+    recorded_ms: Option<u64>,
+) -> Result<Option<GitInfo>, BoardError> {
+    let info = git.resolve_over(cwd, recorded_ms);
+    if git.is_unanswered(cwd) {
+        return Err(unanswered_error(cwd));
+    }
+    Ok(info)
 }
 
 /// Variables that make git use another repository than the one `-C` names. Git sets them for its own
@@ -461,7 +496,6 @@ struct Found {
     /// Whether an absent branch in `info` means a detached HEAD. Otherwise git could not read it.
     branch_known: bool,
     failure: Option<AccessFailure>,
-    unanswered: bool,
 }
 
 impl Found {
@@ -539,7 +573,6 @@ fn lookup(cwd: &str) -> Found {
             branch,
         }),
         failure,
-        unanswered: false,
     }
 }
 
@@ -553,42 +586,33 @@ impl GitResolver for CommandGitResolver {
             Some(_) => found.complete(),
             None => found.info.clone(),
         };
-        if let Some((at_ms, found)) = self.cache.borrow().get(cwd) {
+        if let Some((at_ms, found)) = self.cache.borrow().get(cwd).filter(|_| !self.only_new) {
             if recorded_ms.is_none_or(|recorded_ms| *at_ms >= recorded_ms) {
                 return answer(found);
             }
         }
-        let started = now_ms();
-        let timeout = if self.delayed.get() {
-            LATER_LOOKUP_TIMEOUT
-        } else {
-            LOOKUP_TIMEOUT
-        };
-        let asked = Instant::now();
-        let known = lookup_within(cwd, timeout)
-            .filter(|(at_ms, _)| recorded_ms.is_none_or(|recorded_ms| *at_ms >= recorded_ms));
-        if asked.elapsed() >= LOOKUP_TIMEOUT {
-            self.delayed.set(true);
+        if self.only_new && self.is_unanswered(cwd) {
+            return None;
         }
-        let (started, found) = known.unwrap_or_else(|| {
-            let unanswered = Found {
-                unanswered: true,
-                ..Found::default()
-            };
-            (started, unanswered)
-        });
+        let patience = self.patience.get();
+        let asked = Instant::now();
+        let known = lookup_within(cwd, patience.max(MIN_WAIT), self.only_new)
+            .filter(|(at_ms, _)| recorded_ms.is_none_or(|recorded_ms| *at_ms >= recorded_ms));
+        self.patience.set(patience.saturating_sub(asked.elapsed()));
+        let Some((at_ms, found)) = known else {
+            self.unanswered.borrow_mut().insert(cwd.to_string());
+            return None;
+        };
         let info = answer(&found);
+        self.unanswered.borrow_mut().remove(cwd);
         self.cache
             .borrow_mut()
-            .insert(cwd.to_string(), (started, found));
+            .insert(cwd.to_string(), (at_ms, found));
         info
     }
 
     fn is_unanswered(&self, cwd: &str) -> bool {
-        self.cache
-            .borrow()
-            .get(cwd)
-            .is_some_and(|(_, found)| found.unanswered)
+        self.unanswered.borrow().contains(cwd)
     }
 }
 
@@ -825,7 +849,7 @@ mod tests {
         let git = CommandGitResolver::new();
         assert_eq!(git.resolve(repository.cwd()), None);
         assert!(git.is_unanswered(repository.cwd()));
-        assert!(asked.elapsed() < LOOKUP_TIMEOUT, "it waited again");
+        assert!(asked.elapsed() < BOARD_PATIENCE, "it waited again");
 
         repository.answer();
         let info = CommandGitResolver::new().resolve(repository.cwd()).unwrap();
@@ -851,6 +875,21 @@ mod tests {
         let newer_record = Some(now_ms() + 1);
         assert_eq!(git.resolve_over(repository.cwd(), newer_record), None);
         assert!(git.is_unanswered(repository.cwd()));
+        let other_session = git.resolve(repository.cwd());
+        assert!(other_session.is_some(), "the cached answer is gone");
+
+        assert!(resolve_for_claim(repository.cwd()).is_err());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_late_answer_counts_without_a_new_resolver() {
+        let repository = SlowRepository::new();
+        let git = CommandGitResolver::new();
+        assert_eq!(git.resolve(repository.cwd()), None);
+        repository.answer();
+        assert!(git.resolve(repository.cwd()).is_some());
+        assert!(!git.is_unanswered(repository.cwd()));
     }
 
     #[cfg(unix)]
@@ -862,6 +901,6 @@ mod tests {
         for repository in &repositories {
             assert_eq!(git.resolve(repository.cwd()), None);
         }
-        assert!(asked.elapsed() < 4 * LOOKUP_TIMEOUT);
+        assert!(asked.elapsed() < 4 * BOARD_PATIENCE);
     }
 }

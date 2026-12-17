@@ -208,18 +208,10 @@ impl TaskCommand<'_> {
     }
 }
 
-/// A claim is permanent, so it fails rather than miss the branch of a folder that did not answer.
-/// Every answer is new, because a claim that is tried again needs the branch of that moment.
+/// The session's own folder is asked first, so that the others wait for what it left of the time.
 fn git_for_claim() -> impl FnMut(&str, Option<u64>) -> Result<Option<GitInfo>, BoardError> {
-    let git = CommandGitResolver::new();
-    move |cwd, recorded_ms| {
-        git.forget_answers();
-        let info = git.resolve_over(cwd, recorded_ms);
-        if git.is_unanswered(cwd) {
-            return Err(git::unanswered_error(cwd));
-        }
-        Ok(info)
-    }
+    let git = CommandGitResolver::for_claim();
+    move |cwd, recorded_ms| git::answer_for_claim(&git, cwd, recorded_ms)
 }
 
 impl Kanban {
@@ -486,16 +478,23 @@ impl Kanban {
             let parsed = reader::read_all_events(&self.dir)?;
             let sessions = parsed.fold_sessions();
             let session = sessions.iter().find(|session| session.key == session_key);
-            let mut failure = None;
-            let git = session.and_then(|session| {
+            let mut git = None;
+            if let Some(session) = session {
                 let (state, ended) = self.effective_state_and_ended(session, now_ms());
-                session.git_info(state, ended, |cwd, recorded_ms| {
+                let mut failure = None;
+                git = session.git_info(state, ended, |cwd, recorded_ms| {
                     resolve_git(cwd, recorded_ms).unwrap_or_else(|error| {
                         failure = Some(error);
                         None
                     })
-                })
-            });
+                });
+                // The record of the hook can stand in for the folder. An old session without one has no branch.
+                if let (None, Some(failure), false) =
+                    (&git, failure, session.branch_unknown(state, ended))
+                {
+                    return Err(failure);
+                }
+            }
             let place = git.as_ref().and_then(feature_branch);
             let binds = place.is_some_and(|(repo, name)| {
                 matches!(choice, BranchChoice::WholeBranch { repo_id, branch }
@@ -512,10 +511,6 @@ impl Kanban {
             }
             let session =
                 session.ok_or_else(|| BoardError::NotFound(format!("session {session_key}")))?;
-            // The record of the hook stands in for the folder, so only a claim without any Git info fails.
-            if let (None, Some(failure)) = (&git, failure) {
-                return Err(failure);
-            }
             let last_clear_end = session.clear_ends.iter().map(|mark| mark.ts_ms).max();
 
             // Handoffs depend on event records. Inherited claims must use the locked ledger.

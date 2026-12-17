@@ -512,27 +512,74 @@ fn a_folder_where_git_does_not_answer_is_listed_but_not_claimed() {
     let env = setup();
     let folder = env.scratch.as_path();
     let stalled = stalled_git::StalledGit::new(folder);
-    let prompt =
-        json!({"session_id":"slow","cwd":folder,"hook_event_name":"UserPromptSubmit","prompt":"x"});
-    hook(&env, "claude", prompt, now());
+    for (id, event) in [
+        ("open", "UserPromptSubmit"),
+        ("over", "UserPromptSubmit"),
+        ("over", "SessionEnd"),
+    ] {
+        let payload = json!({"session_id": id, "cwd": folder, "hook_event_name": event});
+        hook(&env, "claude", payload, now());
+    }
     ab(&env, &env.repo, &["new", "login page redirect"], &[]);
-    let session = [("CLAUDE_CODE_SESSION_ID", "slow")];
 
-    let list = ab(&env, folder, &["list", "-a"], &session);
-    let claim = ab(&env, folder, &["claim", "KAN-1"], &session);
-    let here = ab(&env, folder, &["new", "second", "--here"], &session);
-
+    // One after another, the waits would add up.
+    let [list, here, open, over] = std::thread::scope(|scope| {
+        let run = |cwd: &Path, args: &'static [&'static str], session: &'static str| {
+            let (env, cwd) = (&env, cwd.to_owned());
+            scope.spawn(move || ab(env, &cwd, args, &[("CLAUDE_CODE_SESSION_ID", session)]))
+        };
+        [
+            run(folder, &["list", "-a"], "open"),
+            run(folder, &["new", "second", "--here"], "open"),
+            // This shell is in another repository, whose branch is not the session's.
+            run(&env.wt, &["claim", "KAN-1"], "open"),
+            run(&env.wt, &["claim", "KAN-1"], "over"),
+        ]
+        .map(|command| command.join().unwrap())
+    });
     stalled.answer();
 
     assert_eq!(list.0, 0, "{}", list.2);
-    assert!(list.1.contains("claude:slow"), "{}", list.1);
-    for (code, _, err) in [claim, here] {
+    assert!(list.1.contains("claude:open"), "{}", list.1);
+    for (code, _, err) in [here, open] {
         assert_ne!(code, 0);
         assert!(err.contains("Git did not answer in"), "{err}");
     }
+    assert_eq!(over.0, 0, "{}", over.2);
     let board = ab_json(&env, &env.repo, &["list", "-a"]);
-    assert_eq!(board["tasks"].as_array().unwrap().len(), 1);
-    assert_eq!(board["tasks"][0]["sessions"], json!([]));
+    let tasks = board["tasks"].as_array().unwrap();
+    assert_eq!(tasks.len(), 1);
+    assert_eq!(tasks[0]["bindings"], json!([]));
+    let sessions = tasks[0]["sessions"].as_array().unwrap();
+    let keys: Vec<_> = sessions.iter().map(|session| &session["key"]).collect();
+    assert_eq!(keys, ["claude:over"]);
+}
+
+#[cfg(unix)]
+#[test]
+fn a_claim_waits_for_a_folder_that_is_too_slow_for_the_board() {
+    use std::os::unix::fs::PermissionsExt;
+    let env = setup();
+    let real = Command::new("which").arg("git").output().unwrap().stdout;
+    let real = String::from_utf8(real).unwrap();
+    let slow = env.scratch.join("git");
+    std::fs::write(
+        &slow,
+        format!("#!/bin/sh\nsleep 1.7\nexec {} \"$@\"\n", real.trim()),
+    )
+    .unwrap();
+    std::fs::set_permissions(&slow, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let path = std::env::var("PATH").unwrap();
+    let path = format!("{}:{path}", env.scratch.display());
+    let prompt = json!({"session_id": "s1", "cwd": env.wt, "hook_event_name": "UserPromptSubmit"});
+    hook(&env, "claude", prompt, now());
+    ab(&env, &env.repo, &["new", "login page redirect"], &[]);
+
+    let vars = [("CLAUDE_CODE_SESSION_ID", "s1"), ("PATH", path.as_str())];
+    let (code, out, err) = ab(&env, &env.repo, &["claim", "KAN-1", "--json"], &vars);
+    assert_eq!(code, 0, "{err}");
+    let claim: Value = serde_json::from_str(&out).unwrap();
+    assert_eq!(claim["branch"], "feature/login");
 }
 
 #[test]
