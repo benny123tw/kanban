@@ -22,17 +22,26 @@ private final class Flag {
   var isSet = false
 }
 
-/// macOS takes a moment to confirm a request.
+/// macOS takes a moment to confirm a request, and can confirm a later one first.
 @MainActor
 private final class SlowSink: NotificationSink {
-  private(set) var finished: [[BoardReminder]] = []
+  private var requests: [[BoardReminder]] = []
+  private var confirmed: Set<Int> = []
+
+  /// The tasks in the latest request, which replaces the ones before it, or nil until macOS has confirmed it.
+  var remindedTasks: [String]? {
+    guard let latest = requests.last, confirmed.contains(requests.count - 1) else { return nil }
+    return latest.map(\.taskId)
+  }
 
   func deliveredIDs() async -> Set<String> { [] }
   func post(_ notification: BoardNotification) {}
   func withdraw(_ ids: Set<String>) {}
   func schedule(_ reminders: [BoardReminder]) async -> NotificationAuthorization {
+    let request = requests.count
+    requests.append(reminders)
     try? await Task.sleep(for: .milliseconds(200))
-    finished.append(reminders)
+    confirmed.insert(request)
     return .on
   }
 }
@@ -109,7 +118,7 @@ struct QuitTests {
 
     let snooze = Task.immediate { await model.snooze("KAN-2", .tomorrow) }
     try await shutDown(model, in: directory, whileAWriteWaitsAt: hold)
-    #expect(sink.finished.contains { $0.map(\.taskId) == ["KAN-2"] })
+    #expect(sink.remindedTasks == ["KAN-2"])
     await snooze.value
   }
 
@@ -121,7 +130,7 @@ struct QuitTests {
     await model.refresh()
     await model.snooze("KAN-2", .tomorrow)
     await model.shutdown()
-    #expect(sink.finished.contains { $0.map(\.taskId) == ["KAN-2"] })
+    #expect(sink.remindedTasks == ["KAN-2"])
   }
 
   @Test func quittingStopsWaitingForAWriteAtTheLimit() async throws {

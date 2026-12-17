@@ -97,6 +97,7 @@ extension NSWindow {
 /// `.endsHangs` and `.opensHolds`, where nothing would end a hang.
 final class Hold: @unchecked Sendable {
   private let condition = NSCondition()
+  private let test = Test.current?.name ?? "a test"
   private let hasScope: Bool
   private var arrived = 0
   private var releases = 0
@@ -113,6 +114,7 @@ final class Hold: @unchecked Sendable {
   var arrivals: Int { condition.withLock { arrived } }
 
   func wait() {
+    expectScope()
     condition.withLock {
       arrived += 1
       while releases == 0, !isOpen { condition.wait() }
@@ -139,6 +141,6 @@ final class Hold: @unchecked Sendable {
   }
 
   private func expectScope() {
-    if !hasScope { Issue.record("a test that holds something needs .endsHangs and .opensHolds") }
+    if !hasScope { Issue.record("\(test) holds something, so it needs .endsHangs and .opensHolds") }
   }
 }
