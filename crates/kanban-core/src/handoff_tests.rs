@@ -402,7 +402,7 @@ fn a_new_session_on_main_does_not_hide_the_branch_with_the_work() {
     );
     assert_eq!(
         first_step(&text),
-        format!("1. Find the branch with the work before you change anything. The last session was on a detached HEAD, but earlier work may be on the other branch above. {FIND_THE_BRANCH}")
+        format!("1. Find the branch with the work before you change anything. The last session has no known branch, but earlier work may be on the other branch above. {FIND_THE_BRANCH}")
     );
 }
 

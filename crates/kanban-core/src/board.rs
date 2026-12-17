@@ -506,7 +506,9 @@ pub fn build_board(
 
     for s in sessions {
         let (state, ended) = effective_state_and_ended(s, now_ms, cfg, interrupt_probe);
-        let gi = s.git_info(ended, |cwd, recorded_ms| git.resolve_over(cwd, recorded_ms));
+        let gi = s.git_info(state, ended, |cwd, recorded_ms| {
+            git.resolve_over(cwd, recorded_ms)
+        });
         let (task_idx, assignment) = assignments.resolve(&s.key, gi.as_ref(), &handoffs);
         let task: Option<&Task> = task_idx.map(|i| &ledger.tasks[i]);
         let notifiable = state == SessionState::NeedsInput
