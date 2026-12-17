@@ -86,7 +86,7 @@ The `cask` job in [release.yml](../.github/workflows/release.yml) runs after the
 CI has two checks:
 
 - [test-update-cask.sh](../.github/scripts/test-update-cask.sh) runs the script against a stand-in `gh` and `curl` on every change.
-- [check-cask.sh](../.github/scripts/check-cask.sh) runs in CI's **Mac app and cask** job with the real `brew` and the DMG just built. It runs `brew style` and the offline `brew audit --strict`, then installs, uninstalls, and zaps the cask. The zap cases are hooks in both default directories and in one that only the login shell names, the agent instructions, a config that does not parse, and a missing `kan`. The script writes to the real home directory, so it refuses to run anywhere but on a GitHub-hosted runner.
+- [check-cask.sh](../.github/scripts/check-cask.sh) runs in CI's **Mac app and cask** job with the real `brew` and the DMG just built. It runs the offline `brew audit --strict`, then installs, uninstalls, and zaps the cask. `brew style` runs on Linux instead ([check-cask-style.sh](../.github/scripts/check-cask-style.sh)), because it needs no Mac and first installs about 30 seconds' worth of Ruby gems. The zap cases are hooks in both default directories and in one that only the login shell names, the agent instructions, a config that does not parse, and a missing `kan`. The script writes to the real home directory, so it refuses to run anywhere but on a GitHub-hosted runner.
 
 `brew audit --online` needs the published DMG and appcast, so it runs by hand after a release. CI does not open the app, so it covers neither **Open Anyway** nor quitting a running Kanban.
 

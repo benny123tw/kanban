@@ -52,6 +52,10 @@ jobs:
         if: ${{ !cancelled() }}
         run: bash .github/scripts/test-update-cask.sh
 
+      - name: Check the style of the Homebrew cask
+        if: ${{ !cancelled() }}
+        run: bash .github/scripts/check-cask-style.sh
+
   # rust-toolchain.toml selects a newer compiler; +1.85 checks the workspace floor.
   rust_msrv:
     name: Rust 1.85

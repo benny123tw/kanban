@@ -86,7 +86,6 @@ bash "$scripts/render-cask.sh" "$version" "$(shasum -a 256 "$dmg" | cut -d ' ' -
 brew trust --cask "$cask"
 
 step "Check the cask as the tap will hold it"
-brew style --cask "$cask"
 brew audit --cask --strict --skip-style "$cask"
 
 # Only the URL differs from the cask in the tap, because this DMG is not published.
