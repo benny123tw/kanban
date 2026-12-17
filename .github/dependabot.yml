@@ -22,7 +22,9 @@ updates:
           - patch
 
   - package-ecosystem: github-actions
-    directory: /
+    directories:
+      - /
+      - /.github/actions/mac-toolchain
     schedule:
       interval: weekly
     open-pull-requests-limit: 5

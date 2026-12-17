@@ -7,7 +7,7 @@ RELEASE_BUILD := --scratch-path .build/release-swiftpm -c release
 
 export DATA_DIR
 
-.PHONY: bindings build test release-bindings compile app release dmg run smoke
+.PHONY: bindings build test build-tests retest release-bindings compile app release dmg run smoke
 
 bindings:
 	bash scripts/prepare-bindings.sh debug
@@ -17,6 +17,13 @@ build: bindings
 
 test: bindings
 	$(DEBUG_SWIFT) test $(DEBUG_BUILD)
+
+build-tests: bindings
+	$(DEBUG_SWIFT) build --build-tests $(DEBUG_BUILD)
+
+# Runs the tests that `build-tests` or `test` built.
+retest:
+	$(DEBUG_SWIFT) test --skip-build $(DEBUG_BUILD)
 
 release-bindings:
 	bash scripts/prepare-bindings.sh release

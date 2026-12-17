@@ -916,6 +916,12 @@ make -C swift smoke    # both, and the app inside the DMG
 
 On a GitHub-hosted runner, `smoke` also starts the release app for 10 seconds ([smoke-launch.sh](../swift/scripts/smoke-launch.sh)). The tests and Kanban Dev use no real notification center, so nothing else runs that code before a release: 0.7.0-rc.1 stopped at every launch because of it. Anywhere else `smoke` skips the launch, because that app would withdraw the reminders of an installed Kanban.
 
+[CI](../.github/workflows/ci.yml) runs two Mac jobs side by side when a change can affect the Mac build: **Mac build and test** for the Rust and Swift tests, and **Mac app and cask** for `smoke` and the Homebrew cask.
+
+- **`main` repeats the checks of a merged pull request.** Pull requests can restore only the caches of `main` and their own, so the run on `main` fills the cache for the next one. It also checks a merge whose base had moved on.
+- **SwiftPM's build is not cached, only its downloads.** SwiftPM decides what to build again from file times, and a fresh checkout changes all of them.
+- **[Repeat the Swift tests](../.github/workflows/repeat-tests.yml)** runs the same build's tests many times on four runners. Start it by hand when a test fails now and then, or to check a fix for that.
+
 The debug Rust dylib supplies metadata for Swift binding generation. The build pairs the generated header and Clang module map with the selected debug or release static archive. SwiftPM links that XCFramework into `KanbanBindings`. Both bundles come from the same build:
 
 - **Kanban:** `swift/.build/Kanban.app`, with the permanent ID.

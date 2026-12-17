@@ -121,7 +121,7 @@ jobs:
               swift/*|crates/kanban-ffi/*|crates/kanban-core/*|crates/kanban-cli/*|crates/kanban-hook/*|\
               crates/uniffi-bindgen/*|\
               homebrew/*|.github/scripts/render-cask.sh|.github/scripts/check-cask.sh|\
-              Cargo.toml|Cargo.lock|rust-toolchain.toml|.github/workflows/ci.yml)
+              Cargo.toml|Cargo.lock|rust-toolchain.toml|.github/workflows/ci.yml|.github/actions/*)
                 echo 'mac_changed=true' >> "$GITHUB_OUTPUT"
                 exit 0
                 ;;
@@ -142,29 +142,30 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Set up and log toolchains
-        run: |
-          xcode_dir=/Applications/Xcode_26.5.app/Contents/Developer
-          if [[ -d "$xcode_dir" ]]; then
-            export DEVELOPER_DIR="$xcode_dir"
-            echo "DEVELOPER_DIR=$xcode_dir" >> "$GITHUB_ENV"
-          else
-            echo "::warning::Xcode 26.5 is unavailable. Using the runner's default Xcode."
-          fi
-
-          rustup toolchain install --no-self-update
-          rustc -vV
-          xcodebuild -version
-          swift --version
-
-      - name: Cache Rust build inputs
-        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - name: Set up the Mac toolchains
+        uses: ./.github/actions/mac-toolchain
 
       - name: Test Rust on macOS
         run: cargo test --workspace --locked
 
       - name: Build and test Swift bindings
-        run: make -C swift build test
+        run: make -C swift test
+
+  mac_app:
+    name: Mac app and cask
+    needs: mac_changes
+    if: needs.mac_changes.outputs.mac_changed == 'true'
+    runs-on: macos-26
+    timeout-minutes: 20
+
+    steps:
+      - name: Check out source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up the Mac toolchains
+        uses: ./.github/actions/mac-toolchain
 
       - name: Build and verify the signed app
         env:
