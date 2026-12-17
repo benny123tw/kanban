@@ -90,23 +90,25 @@ private struct SnoozePresetButtons: View {
 struct SnoozeTimePicker: View {
   let taskID: String
   let model: BoardModel
-  @State private var end: Date
+  @State private var chosen: Date
   @Environment(\.dismiss) private var dismiss
 
   init(taskID: String, model: BoardModel) {
     self.taskID = taskID
     self.model = model
-    _end = State(initialValue: model.snoozeTimes.end(of: .tomorrow, from: model.now))
+    _chosen = State(initialValue: model.snoozeTimes.end(of: .tomorrow, from: model.now))
   }
+
+  private var end: Date { model.snoozeTimes.wholeMinute(chosen) }
 
   var body: some View {
     VStack(alignment: .leading, spacing: 12) {
       Text("Snooze \(taskID) until").font(Theme.Font.heading)
-      DatePicker("Date", selection: $end, in: model.now..., displayedComponents: .date)
+      DatePicker("Date", selection: $chosen, in: model.now..., displayedComponents: .date)
         .datePickerStyle(.graphical)
         .labelsHidden()
       HStack(spacing: 8) {
-        DatePicker("Time", selection: $end, displayedComponents: .hourAndMinute)
+        DatePicker("Time", selection: $chosen, displayedComponents: .hourAndMinute)
           .fixedSize()
         Spacer(minLength: 12)
         Button("Cancel") { dismiss() }

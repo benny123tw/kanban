@@ -94,3 +94,15 @@ func aSnoozeNamesTheDayAsFarAsItMust(end: String, english: String, german: Strin
 @Test func aTimePastEveryCalendarStillHasAText() throws {
   #expect(try !times().until(.max, now: 0).isEmpty)
 }
+
+@Test func aChosenTimeEndsWhenItsMinuteBegins() throws {
+  let times = try times()
+  #expect(try times.wholeMinute(times.date("2026-06-10T14:34:16")) == times.date("2026-06-10T14:34:00"))
+  #expect(try times.wholeMinute(times.date("2026-06-10T14:34:00")) == times.date("2026-06-10T14:34:00"))
+}
+
+/// The clocks go back from 2:00 to 1:00, so 1:34 comes twice that night. The second one is at 6:34 UTC.
+@Test func aChosenTimeStaysInItsHourWhenTheClocksGoBack() throws {
+  let chosen = try Date("2026-11-01T06:34:16Z", strategy: .iso8601)
+  #expect(try times().wholeMinute(chosen) == (try Date("2026-11-01T06:34:00Z", strategy: .iso8601)))
+}
