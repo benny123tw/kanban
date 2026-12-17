@@ -242,6 +242,13 @@ extension PaletteWindowTests.Hosted {
     await settle(turns: 2)
   }
 
+  /// The second press counts only within a second of the first, and one update can take longer on a busy runner, so
+  /// nothing settles in between.
+  func pressGTwice() async throws {
+    try send(PaletteWindowTests.g)
+    try await press(PaletteWindowTests.g)
+  }
+
   func waitForTheEditField() async throws {
     // The edit focuses its field in a later update.
     for _ in 0..<100 where !(window.firstResponder is NSTextView) { await settle(turns: 1) }
