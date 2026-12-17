@@ -166,6 +166,32 @@ pub(crate) enum Command {
         #[arg(long)]
         clear: bool,
     },
+    /// Keep an unfinished task at the top of its state
+    Pin {
+        #[arg(value_name = "TASK")]
+        task_id: Option<String>,
+    },
+    /// Return a pinned task to the order of the others
+    Unpin {
+        #[arg(value_name = "TASK")]
+        task_id: Option<String>,
+    },
+    /// Stop an unfinished task from asking for your attention for a while
+    ///
+    /// Kanban.app reminds you once when the time is over. A new snooze replaces the old one.
+    #[command(override_usage = "kan snooze [OPTIONS] --for <DURATION> <TASK>")]
+    Snooze {
+        #[arg(value_name = "TASK")]
+        task_id: Option<String>,
+        /// How long from now, such as 30m, 2h or 3d
+        #[arg(long = "for", value_name = "DURATION", value_parser = parse_duration_ms)]
+        duration_ms: Option<u64>,
+    },
+    /// End a task's snooze now, without a reminder
+    Unsnooze {
+        #[arg(value_name = "TASK")]
+        task_id: Option<String>,
+    },
     /// Show the resolved session and task
     Whoami,
     /// Show the CLI version
@@ -278,6 +304,17 @@ impl From<Agent> for HookAgent {
             Agent::Codex => Self::Codex,
         }
     }
+}
+
+fn parse_duration_ms(text: &str) -> Result<u64, String> {
+    [("m", 1), ("h", 60), ("d", 24 * 60)]
+        .into_iter()
+        .find_map(|(unit, minutes)| {
+            let count: u64 = text.strip_suffix(unit)?.parse().ok()?;
+            count.checked_mul(minutes * 60_000)
+        })
+        .filter(|&ms| ms > 0)
+        .ok_or_else(|| "expected a whole number above zero with m, h or d, such as 2h".to_owned())
 }
 
 fn parse_days(text: &str) -> Result<u64, String> {

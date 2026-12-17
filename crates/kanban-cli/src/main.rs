@@ -186,6 +186,23 @@ fn run(cli: Cli) -> Result<ExitCode, BoardError> {
                 text.is_empty(),
             )
         }
+        Command::Pin { task_id } => cmd_your_task_op(&ctx, TaskCommand::Pin, task_id.as_deref()),
+        Command::Unpin { task_id } => {
+            cmd_your_task_op(&ctx, TaskCommand::Unpin, task_id.as_deref())
+        }
+        Command::Snooze {
+            task_id,
+            duration_ms,
+        } => {
+            let duration_ms = duration_ms.ok_or_else(|| {
+                BoardError::Invalid("missing --for <DURATION>, such as --for 2h".into())
+            })?;
+            let until_ms = ctx.now.saturating_add(duration_ms);
+            cmd_your_task_op(&ctx, TaskCommand::Snooze(until_ms), task_id.as_deref())
+        }
+        Command::Unsnooze { task_id } => {
+            cmd_your_task_op(&ctx, TaskCommand::Unsnooze, task_id.as_deref())
+        }
         Command::Whoami => cmd_whoami(&ctx),
         Command::Hooks { .. } | Command::Instructions { .. } | Command::Doctor { .. } => {
             unreachable!()
@@ -577,6 +594,15 @@ fn ago(now: u64, then: u64) -> String {
     }
 }
 
+fn time_left(now: u64, until: u64) -> String {
+    let minutes = until.saturating_sub(now).div_ceil(60_000);
+    match minutes {
+        0..=59 => format!("{minutes}m"),
+        60..=1439 => format!("{}h", (minutes + 30) / 60),
+        _ => format!("{}d", (minutes + 720) / 1440),
+    }
+}
+
 fn rollup_label(r: TaskRollup) -> &'static str {
     match r {
         TaskRollup::NeedsYou => "⏳ needs you",
@@ -625,6 +651,14 @@ fn task_status_label(task: &TaskView) -> &'static str {
     }
 }
 
+fn attention_marks(now: u64, task: &TaskView) -> String {
+    let pinned = task.pinned.then(|| " · pinned".to_owned());
+    let snoozed = task
+        .snoozed_until_ms
+        .map(|until| format!(" · snoozed, ends in {}", time_left(now, until)));
+    [pinned, snoozed].into_iter().flatten().collect()
+}
+
 fn cmd_list(ctx: &Ctx, all: bool, archived: bool) -> Result<(), BoardError> {
     let snap = ctx.snapshot()?;
     let task_list = if archived {
@@ -652,11 +686,12 @@ fn cmd_list(ctx: &Ctx, all: bool, archived: bool) -> Result<(), BoardError> {
     }
     let print_task = |t: &TaskView| {
         println!(
-            "{:<7} {:<12} {}  · {}",
+            "{:<7} {:<12} {}  · {}{}",
             t.id,
             task_status_label(t),
             t.title,
-            ago(snap.now_ms, t.updated_ms)
+            ago(snap.now_ms, t.updated_ms),
+            attention_marks(snap.now_ms, t)
         );
         if let Some(r) = &t.blocked_reason {
             println!("        ⛔ {r}");
@@ -736,8 +771,14 @@ fn cmd_show(ctx: &Ctx, id: &str) -> Result<(), BoardError> {
         println!("{}", serde_json::to_string_pretty(&v).unwrap_or_default());
         return Ok(());
     }
-    println!("{}  {}  [{}]", t.id, t.title, task_status_label(t));
     let now = detail.now_ms;
+    println!(
+        "{}  {}  [{}]{}",
+        t.id,
+        t.title,
+        task_status_label(t),
+        attention_marks(now, t)
+    );
     let resume = &detail.resume;
     if let Some(next) = &resume.next_step {
         let source = match next.source {
@@ -970,7 +1011,16 @@ fn task_op_verb(command: TaskCommand<'_>) -> &'static str {
         TaskCommand::Unarchive => "unarchived",
         TaskCommand::Intent(_) => "intent edited",
         TaskCommand::NextStep(_) => "next step edited",
+        TaskCommand::Pin => "pinned",
+        TaskCommand::Unpin => "unpinned",
+        TaskCommand::Snooze(_) => "snoozed",
+        TaskCommand::Unsnooze => "no longer snoozed",
     }
+}
+
+fn in_agent_shell() -> bool {
+    let env = SessionEnv::from_process();
+    env.claude_session_id.is_some() || env.codex_session_id.is_some()
 }
 
 /// Intent and next step are yours to edit, so an agent shell is refused and the op names no session.
@@ -980,8 +1030,7 @@ fn cmd_edit(
     command: TaskCommand<'_>,
     cleared: bool,
 ) -> Result<(), BoardError> {
-    let env = SessionEnv::from_process();
-    if env.claude_session_id.is_some() || env.codex_session_id.is_some() {
+    if in_agent_shell() {
         return Err(BoardError::Invalid(
             "intent and next step are yours to edit; run kan from your own terminal. Agents write NEXT: lines or kan note".into(),
         ));
@@ -1003,6 +1052,20 @@ fn cmd_edit(
         println!("{id} {field} set");
     }
     Ok(())
+}
+
+/// An agent could otherwise snooze the task that its own question is on.
+fn cmd_your_task_op(
+    ctx: &Ctx,
+    command: TaskCommand<'_>,
+    task_id: Option<&str>,
+) -> Result<(), BoardError> {
+    if in_agent_shell() {
+        return Err(BoardError::Invalid(
+            "pins and snoozes are yours to set; run kan from your own terminal".into(),
+        ));
+    }
+    cmd_user_task_op(ctx, command, task_id)
 }
 
 fn cmd_user_task_op(
@@ -1166,4 +1229,25 @@ fn cmd_whoami(ctx: &Ctx) -> Result<(), BoardError> {
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::time_left;
+
+    #[test]
+    fn time_left_names_the_nearest_unit_and_is_never_zero_before_the_end() {
+        const MIN: u64 = 60_000;
+        for (left, text) in [
+            (1, "1m"),
+            (30 * MIN - 1, "30m"),
+            (59 * MIN, "59m"),
+            (2 * 60 * MIN - 1, "2h"),
+            (89 * MIN, "1h"),
+            (90 * MIN, "2h"),
+            (3 * 24 * 60 * MIN - 1, "3d"),
+        ] {
+            assert_eq!(time_left(1_000, 1_000 + left), text, "{left}");
+        }
+    }
 }
