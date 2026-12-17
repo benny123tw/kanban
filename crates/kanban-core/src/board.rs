@@ -1,5 +1,5 @@
 use serde::{Deserialize, Serialize};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::Path;
 
 use crate::detail::{task_intent, task_next_step, Intent, NextStep};
@@ -8,7 +8,7 @@ use crate::schema::trunc_chars;
 use crate::session::{
     effective_state_and_ended, half_done, ClearMark, Session, SessionState, StateConfig,
 };
-use crate::task::{Binding, Task, TaskLedger, TaskNote, TaskStatus};
+use crate::task::{Binding, Task, TaskLedger, TaskNote, TaskOpKind, TaskStatus};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -46,7 +46,7 @@ pub struct SessionView {
     pub resume_command: Option<String>,
     pub task_id: Option<String>,
     pub assignment: Assignment,
-    /// True only when the session belongs to an unfinished task and is in needs_input
+    /// True only when the session belongs to an unfinished task and is in needs_input, also while the task is snoozed
     pub notifiable: bool,
 }
 
@@ -90,6 +90,14 @@ pub struct TaskView {
     pub intent: Option<Intent>,
     /// The next step the resume panel, the half-done list, and `kan show` all show
     pub next_step: Option<NextStep>,
+    #[serde(default)]
+    pub pinned: bool,
+    /// Set only until that time. The task does not ask for your attention meanwhile, and `rollup` still says what is true.
+    #[serde(default)]
+    pub snoozed_until_ms: Option<u64>,
+    /// When the last snooze ended, until the task is snoozed again or done. Not part of the JSON that `kan` prints.
+    #[serde(skip)]
+    pub snooze_ended_ms: Option<u64>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -106,6 +114,17 @@ pub struct BoardNotification {
     pub kind: NotificationKind,
     pub task_id: String,
     pub session_key: Option<String>,
+    pub title: String,
+    pub body: String,
+}
+
+/// The notification you asked for by snoozing a task.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BoardReminder {
+    /// The same for every snooze of the task
+    pub id: String,
+    pub task_id: String,
+    pub due_ms: u64,
     pub title: String,
     pub body: String,
 }
@@ -145,49 +164,113 @@ impl BoardSnapshot {
         self.all_sessions().find(|s| s.key == key)
     }
 
-    /// Notifications that should be showing now. Unassigned sessions are never included.
+    /// Notifications that should be showing now. Unassigned sessions and snoozed tasks are never included.
     pub fn notifications(&self) -> Vec<BoardNotification> {
-        let mut out = Vec::new();
-        for t in &self.tasks {
-            if t.status == TaskStatus::Done {
-                continue;
-            }
-            if t.status == TaskStatus::Blocked {
-                out.push(BoardNotification {
-                    id: format!("task-blocked:{}", t.id),
-                    kind: NotificationKind::TaskBlocked,
+        self.asking()
+            .map(|condition| condition.notification)
+            .collect()
+    }
+
+    /// One for each snooze that has not been cleared, also after its time: macOS delivers the notification by
+    /// itself at that time, and only the task being done or snoozed again takes it back.
+    pub fn reminders(&self) -> Vec<BoardReminder> {
+        self.tasks
+            .iter()
+            .filter_map(|t| {
+                Some(BoardReminder {
+                    id: format!("reminder:{}", t.id),
                     task_id: t.id.clone(),
-                    session_key: None,
-                    title: format!("{} is blocked", t.id),
-                    body: t.blocked_reason.clone().unwrap_or_else(|| t.title.clone()),
-                });
-            }
-            for s in t.sessions.iter().filter(|s| s.notifiable) {
-                out.push(BoardNotification {
-                    id: format!("needs-input:{}", s.key),
-                    kind: NotificationKind::SessionNeedsInput,
-                    task_id: t.id.clone(),
-                    session_key: Some(s.key.clone()),
-                    title: format!("{} needs you ({})", s.agent, t.id),
-                    body: s.blocked_reason.clone().unwrap_or_else(|| t.title.clone()),
-                });
-            }
-        }
-        out
+                    due_ms: t.snoozed_until_ms.or(t.snooze_ended_ms)?,
+                    title: format!("Reminder: {}", t.id),
+                    body: t.title.clone(),
+                })
+            })
+            .collect()
+    }
+
+    /// When the next snooze ends, which changes the board without a new line in the logs.
+    pub fn next_snooze_end(&self) -> Option<u64> {
+        self.tasks.iter().filter_map(|t| t.snoozed_until_ms).min()
+    }
+
+    fn asking(&self) -> impl Iterator<Item = Condition> + '_ {
+        let awake = self.tasks.iter().filter(|t| t.snoozed_until_ms.is_none());
+        awake.flat_map(TaskView::conditions)
     }
 }
 
-/// Return only newly appeared notifications (once, on entering needs_input / blocked).
+/// A reason to notify, whether or not the task is snoozed.
+struct Condition {
+    notification: BoardNotification,
+    since_ms: u64,
+}
+
+impl TaskView {
+    fn conditions(&self) -> Vec<Condition> {
+        let mut out = Vec::new();
+        if self.status == TaskStatus::Done {
+            return out;
+        }
+        if self.status == TaskStatus::Blocked {
+            let blocked = |note: &&TaskNote| note.op == TaskOpKind::Block;
+            out.push(Condition {
+                notification: BoardNotification {
+                    id: format!("task-blocked:{}", self.id),
+                    kind: NotificationKind::TaskBlocked,
+                    task_id: self.id.clone(),
+                    session_key: None,
+                    title: format!("{} is blocked", self.id),
+                    body: self.reason_or_title(&self.blocked_reason),
+                },
+                since_ms: self
+                    .activity
+                    .iter()
+                    .rfind(blocked)
+                    .map_or(0, |note| note.ts_ms),
+            });
+        }
+        out.extend(
+            self.sessions
+                .iter()
+                .filter(|s| s.notifiable)
+                .map(|s| Condition {
+                    notification: BoardNotification {
+                        id: format!("needs-input:{}", s.key),
+                        kind: NotificationKind::SessionNeedsInput,
+                        task_id: self.id.clone(),
+                        session_key: Some(s.key.clone()),
+                        title: format!("{} needs you ({})", s.agent, self.id),
+                        body: self.reason_or_title(&s.blocked_reason),
+                    },
+                    since_ms: s.last_event_ms,
+                }),
+        );
+        out
+    }
+
+    fn reason_or_title(&self, reason: &Option<String>) -> String {
+        reason.clone().unwrap_or_else(|| self.title.clone())
+    }
+}
+
+/// Return only newly appeared notifications (once, on entering needs_input / blocked). A question or block from
+/// before the end of a snooze is not new when the snooze ends, because the reminder covers it.
 pub fn new_notifications(
     prev: Option<&BoardSnapshot>,
     next: &BoardSnapshot,
 ) -> Vec<BoardNotification> {
-    let before: std::collections::HashSet<String> = prev
-        .map(|p| p.notifications().into_iter().map(|n| n.id).collect())
-        .unwrap_or_default();
-    next.notifications()
+    let before: HashSet<String> = prev
         .into_iter()
-        .filter(|n| !before.contains(&n.id))
+        .flat_map(|prev| prev.tasks.iter().flat_map(TaskView::conditions))
+        .map(|condition| condition.notification.id)
+        .collect();
+    let covered = |condition: &Condition| {
+        prev.and_then(|prev| prev.task(&condition.notification.task_id)?.snoozed_until_ms)
+            .is_some_and(|end| end <= next.now_ms && condition.since_ms < end)
+    };
+    next.asking()
+        .filter(|condition| !before.contains(&condition.notification.id) && !covered(condition))
+        .map(|condition| condition.notification)
         .collect()
 }
 
@@ -462,6 +545,9 @@ pub fn build_board(
                 activity: t.activity.clone(),
                 intent: task_intent(t, &sessions),
                 next_step: task_next_step(t, &sessions),
+                pinned: t.pinned,
+                snoozed_until_ms: t.snoozed_until(now_ms),
+                snooze_ended_ms: t.snooze_ended(now_ms),
                 sessions,
             }
         })
@@ -469,6 +555,7 @@ pub fn build_board(
     tasks.sort_by(|a, b| {
         a.rollup
             .cmp(&b.rollup)
+            .then(b.pinned.cmp(&a.pinned))
             .then(b.updated_ms.cmp(&a.updated_ms))
     });
     archived_tasks.sort_by(|a, b| b.archived_ms.cmp(&a.archived_ms).then(a.id.cmp(&b.id)));

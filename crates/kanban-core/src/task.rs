@@ -34,6 +34,12 @@ pub enum TaskOpKind {
     Dismiss,
     /// Returns a dismissed `session` to the unassigned list. Names no task.
     Undismiss,
+    /// Keeps an unfinished task at the top of wherever its state puts it
+    Pin,
+    Unpin,
+    /// Keeps an unfinished task from asking for your attention until `until_ms`
+    Snooze,
+    Unsnooze,
 }
 
 /// One line of `tasks.jsonl`. Fields are optional depending on the op.
@@ -61,6 +67,9 @@ pub struct TaskOp {
     pub worktree: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub branch: Option<String>,
+    /// When a snooze ends
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub until_ms: Option<u64>,
 }
 
 impl TaskOp {
@@ -76,6 +85,7 @@ impl TaskOp {
             repo_id: None,
             worktree: None,
             branch: None,
+            until_ms: None,
         }
     }
 }
@@ -145,6 +155,9 @@ pub struct Task {
     pub activity: Vec<TaskNote>,
     pub intent_edit: Option<TaskEdit>,
     pub next_step_edit: Option<TaskEdit>,
+    pub pinned: bool,
+    /// When the last snooze ends. It stays after that time has passed, until a new snooze or `done`.
+    pub snooze_until_ms: Option<u64>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -182,6 +195,14 @@ impl TaskLedger {
 }
 
 impl Task {
+    pub(crate) fn snoozed_until(&self, now_ms: u64) -> Option<u64> {
+        self.snooze_until_ms.filter(|until| *until > now_ms)
+    }
+
+    pub(crate) fn snooze_ended(&self, now_ms: u64) -> Option<u64> {
+        self.snooze_until_ms.filter(|until| *until <= now_ms)
+    }
+
     pub(crate) fn can_archive(&self) -> bool {
         self.status == TaskStatus::Done && self.archived_ms.is_none()
     }
@@ -245,6 +266,8 @@ pub fn fold_tasks(ops: &[TaskOp]) -> TaskLedger {
                 activity: Vec::new(),
                 intent_edit: None,
                 next_step_edit: None,
+                pinned: false,
+                snooze_until_ms: None,
             };
             add_binding(&mut task, op);
             index.insert(k, ledger.tasks.len());
@@ -280,8 +303,24 @@ pub fn fold_tasks(ops: &[TaskOp]) -> TaskLedger {
         if op.op == TaskOpKind::Archive && !task.can_archive() {
             continue;
         }
-        task.updated_ms = task.updated_ms.max(op.ts_ms);
+        let unfinished = task.status != TaskStatus::Done;
         match op.op {
+            TaskOpKind::Pin => {
+                task.pinned = unfinished;
+                continue;
+            }
+            TaskOpKind::Unpin => {
+                task.pinned = false;
+                continue;
+            }
+            TaskOpKind::Snooze => {
+                task.snooze_until_ms = op.until_ms.filter(|_| unfinished);
+                continue;
+            }
+            TaskOpKind::Unsnooze => {
+                task.snooze_until_ms = None;
+                continue;
+            }
             TaskOpKind::Claim => {
                 if let Some(s) = &op.session {
                     ledger.claims.insert(s.clone(), task.id.clone());
@@ -312,6 +351,8 @@ pub fn fold_tasks(ops: &[TaskOp]) -> TaskLedger {
                 task.status = TaskStatus::Done;
                 task.blocked_reason = None;
                 task.done_ms = Some(op.ts_ms);
+                task.pinned = false;
+                task.snooze_until_ms = None;
             }
             TaskOpKind::Reopen => {
                 task.status = TaskStatus::Open;
@@ -334,6 +375,7 @@ pub fn fold_tasks(ops: &[TaskOp]) -> TaskLedger {
             | TaskOpKind::Dismiss
             | TaskOpKind::Undismiss => unreachable!(),
         }
+        task.updated_ms = task.updated_ms.max(op.ts_ms);
         task.activity.push(TaskNote::of(op));
     }
     ledger

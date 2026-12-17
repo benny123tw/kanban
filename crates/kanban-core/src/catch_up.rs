@@ -6,7 +6,7 @@ use std::collections::HashMap;
 use std::iter::once;
 
 use crate::board::{BoardSnapshot, SessionView, TaskRollup, TaskView};
-use crate::seen::{Seen, SeenMark, SeenSubject};
+use crate::seen::{Seen, SeenMark, SeenSource, SeenSubject};
 use crate::session::{Session, SessionChangeKind, SessionState};
 use crate::task::{Task, TaskNote, TaskOpKind, BY_AUTO};
 use crate::BoardLogs;
@@ -40,6 +40,8 @@ pub enum CatchUpChangeKind {
     TurnEnded,
     /// The turn failed, was interrupted, or was cut off by the end of its session
     TurnStopped,
+    /// At the time you chose, not one you cleared
+    SnoozeEnded,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -142,18 +144,31 @@ impl<'a> News<'a> {
             .filter(|op| op.ts_ms > seen_through && op.by.as_deref() != Some("user"))
             .filter_map(task_change)
             .collect();
-        // Each log has its own marks. Both get a line a moment after the time in it, so what was shown of one log says
-        // nothing about older times in the other.
         let mut marks: Vec<_> = changes
             .iter()
             .map(|change| change.ts_ms)
             .max()
             .map(|through_ms| SeenMark {
-                subject: SeenSubject::Task(view.id.clone()),
+                source: SeenSource::Task(view.id.clone()),
                 through_ms,
             })
             .into_iter()
             .collect();
+        let snooze_end = view
+            .snooze_ended_ms
+            .filter(|end| *end > self.seen.snooze_through(&view.id));
+        if let Some(end) = snooze_end {
+            marks.push(SeenMark {
+                source: SeenSource::Snooze(view.id.clone()),
+                through_ms: end,
+            });
+            changes.push(CatchUpChange {
+                ts_ms: end,
+                kind: CatchUpChangeKind::SnoozeEnded,
+                text: None,
+                agent: None,
+            });
+        }
         for (session, change) in &sessions {
             if self.is_new(session, change) {
                 marks.push(session_mark(session, change));
@@ -161,12 +176,12 @@ impl<'a> News<'a> {
             }
         }
         changes.reverse();
-        entry(
-            SeenSubject::Task(view.id.clone()),
-            group(view.rollup, &sessions),
-            changes,
-            marks,
-        )
+        let group = match group(view.rollup, &sessions) {
+            _ if snooze_end.is_some() => CatchUpGroup::NeedsYou,
+            CatchUpGroup::NeedsYou if view.snoozed_until_ms.is_some() => CatchUpGroup::Other,
+            group => group,
+        };
+        entry(SeenSubject::Task(view.id.clone()), group, changes, marks)
     }
 
     fn session(&self, view: &SessionView) -> Option<CatchUpEntry> {
@@ -182,7 +197,8 @@ impl<'a> News<'a> {
         };
         let mark = session_mark(view, &change);
         let group = group(state, &[(view, change.clone())]);
-        entry(mark.subject.clone(), group, vec![change], vec![mark])
+        let subject = SeenSubject::Session(view.key.clone());
+        entry(subject, group, vec![change], vec![mark])
     }
 
     fn is_new(&self, view: &SessionView, change: &CatchUpChange) -> bool {
@@ -275,7 +291,7 @@ fn group(rollup: TaskRollup, sessions: &[(&SessionView, CatchUpChange)]) -> Catc
 
 fn session_mark(view: &SessionView, change: &CatchUpChange) -> SeenMark {
     SeenMark {
-        subject: SeenSubject::Session(view.key.clone()),
+        source: SeenSource::Session(view.key.clone()),
         through_ms: change.ts_ms,
     }
 }
@@ -295,7 +311,11 @@ fn task_change(op: &TaskNote) -> Option<CatchUpChange> {
         | TaskOpKind::Intent
         | TaskOpKind::NextStep
         | TaskOpKind::Dismiss
-        | TaskOpKind::Undismiss => return None,
+        | TaskOpKind::Undismiss
+        | TaskOpKind::Pin
+        | TaskOpKind::Unpin
+        | TaskOpKind::Snooze
+        | TaskOpKind::Unsnooze => return None,
     };
     Some(CatchUpChange {
         ts_ms: op.ts_ms,

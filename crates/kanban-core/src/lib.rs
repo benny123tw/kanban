@@ -23,8 +23,8 @@ pub mod task;
 pub mod tools;
 
 pub use board::{
-    build_board, new_notifications, Assignment, BoardNotification, BoardSnapshot, NotificationKind,
-    SessionView, TaskRollup, TaskView,
+    build_board, new_notifications, Assignment, BoardNotification, BoardReminder, BoardSnapshot,
+    NotificationKind, SessionView, TaskRollup, TaskView,
 };
 pub use catch_up::{CatchUpChange, CatchUpChangeKind, CatchUpEntry, CatchUpGroup};
 pub use detail::{
@@ -36,7 +36,7 @@ pub use git::{CommandGitResolver, GitInfo, GitResolver, NoGit, StaticGitResolver
 pub use lock::LOCK_STALE_AFTER;
 pub use recap::{Recap, RecapPolicy, RecapSource};
 pub use schema::{Agent, Event, Kind};
-pub use seen::{Seen, SeenMark, SeenStore, SeenSubject};
+pub use seen::{Seen, SeenMark, SeenSource, SeenStore, SeenSubject};
 pub use session::{SessionState, StateConfig};
 pub use task::{Task, TaskEdit, TaskOp, TaskOpKind, TaskStatus, TaskStore};
 
@@ -141,7 +141,7 @@ pub enum ClaimTarget {
 }
 
 /// An update to an existing task. Notes and blocks require text. An empty intent or next step clears the
-/// edit and restores the derived value.
+/// edit and restores the derived value. Only an unfinished task can be pinned or snoozed.
 #[derive(Debug, Clone, Copy)]
 pub enum TaskCommand<'a> {
     Note(&'a str),
@@ -153,6 +153,11 @@ pub enum TaskCommand<'a> {
     Unarchive,
     Intent(&'a str),
     NextStep(&'a str),
+    Pin,
+    Unpin,
+    /// Until this time in milliseconds
+    Snooze(u64),
+    Unsnooze,
 }
 
 impl TaskCommand<'_> {
@@ -168,6 +173,10 @@ impl TaskCommand<'_> {
             Self::Unarchive => TaskOpKind::Unarchive,
             Self::Intent(_) => TaskOpKind::Intent,
             Self::NextStep(_) => TaskOpKind::NextStep,
+            Self::Pin => TaskOpKind::Pin,
+            Self::Unpin => TaskOpKind::Unpin,
+            Self::Snooze(_) => TaskOpKind::Snooze,
+            Self::Unsnooze => TaskOpKind::Unsnooze,
         }
     }
 }
@@ -633,8 +642,8 @@ impl Kanban {
         Ok(restored.unwrap_or_default())
     }
 
-    /// Update an existing task. Returns its canonical ID. Intent and next-step edits are yours only,
-    /// so they must come from the user without a session.
+    /// Update an existing task. Returns its canonical ID. Intent and next-step edits, pins and snoozes are
+    /// yours only, so they must come from the user without a session.
     pub fn task_op(
         &self,
         command: TaskCommand<'_>,
@@ -643,6 +652,19 @@ impl Kanban {
         by: &str,
         now_ms: u64,
     ) -> Result<String, BoardError> {
+        let yours = match command {
+            TaskCommand::Intent(_) | TaskCommand::NextStep(_) => Some("intent and next step edits"),
+            TaskCommand::Pin
+            | TaskCommand::Unpin
+            | TaskCommand::Snooze(_)
+            | TaskCommand::Unsnooze => Some("pins and snoozes"),
+            _ => None,
+        };
+        if let Some(what) = yours.filter(|_| by != "user" || session_key.is_some()) {
+            return Err(BoardError::Invalid(format!(
+                "{what} come from you, not an agent session"
+            )));
+        }
         let text = match command {
             TaskCommand::Note(text) | TaskCommand::Block(text) => {
                 let text = text.trim();
@@ -652,18 +674,14 @@ impl Kanban {
                 Some(text)
             }
             TaskCommand::Intent(text) | TaskCommand::NextStep(text) => {
-                if by != "user" || session_key.is_some() {
-                    return Err(BoardError::Invalid(
-                        "intent and next step edits come from you, not an agent session".into(),
-                    ));
-                }
                 Some(text.trim()).filter(|text| !text.is_empty())
             }
-            TaskCommand::Unblock
-            | TaskCommand::Done
-            | TaskCommand::Reopen
-            | TaskCommand::Archive
-            | TaskCommand::Unarchive => None,
+            TaskCommand::Snooze(until_ms) if until_ms <= now_ms => {
+                return Err(BoardError::Invalid(
+                    "the time to snooze until has already passed".into(),
+                ));
+            }
+            _ => None,
         };
         self.store().transact(|ledger| {
             let t = ledger
@@ -680,6 +698,20 @@ impl Kanban {
                     return Ok((Vec::new(), t.id.clone()));
                 }
                 TaskCommand::Unarchive if t.archived_ms.is_none() => {
+                    return Ok((Vec::new(), t.id.clone()));
+                }
+                TaskCommand::Pin | TaskCommand::Snooze(_) if t.status == TaskStatus::Done => {
+                    return Err(BoardError::Invalid(format!(
+                        "{} is done. Only an unfinished task can be pinned or snoozed.",
+                        t.id
+                    )));
+                }
+                TaskCommand::Pin | TaskCommand::Unpin
+                    if t.pinned == matches!(command, TaskCommand::Pin) =>
+                {
+                    return Ok((Vec::new(), t.id.clone()));
+                }
+                TaskCommand::Unsnooze if t.snoozed_until(now_ms).is_none() => {
                     return Ok((Vec::new(), t.id.clone()));
                 }
                 _ => {}
@@ -701,6 +733,9 @@ impl Kanban {
             );
             op.task = Some(t.id.clone());
             op.text = text.map(str::to_owned);
+            if let TaskCommand::Snooze(until_ms) = command {
+                op.until_ms = Some(until_ms);
+            }
             op.session = session_key.map(str::to_string);
             op.by = Some(by.to_string());
             Ok((vec![op], t.id.clone()))

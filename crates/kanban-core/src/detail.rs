@@ -339,7 +339,12 @@ pub fn task_timeline(
             TaskOpKind::Unarchive => TimelineEntryKind::Unarchived,
             TaskOpKind::Intent => TimelineEntryKind::IntentEdited,
             TaskOpKind::NextStep => TimelineEntryKind::NextStepEdited,
-            TaskOpKind::Dismiss | TaskOpKind::Undismiss => continue,
+            TaskOpKind::Dismiss
+            | TaskOpKind::Undismiss
+            | TaskOpKind::Pin
+            | TaskOpKind::Unpin
+            | TaskOpKind::Snooze
+            | TaskOpKind::Unsnooze => continue,
         };
         if !task.is_some_and(|id| id.eq_ignore_ascii_case(task_id)) {
             continue;
