@@ -92,13 +92,22 @@ struct SystemRequests: NotificationRequests {
   }
 
   func add(_ requests: [UNNotificationRequest]) async {
+    await Self.add(requests) { center.add($0, withCompletionHandler: $1) }
+  }
+
+  /// `add` may call back on any thread.
+  static func add(
+    _ requests: [UNNotificationRequest],
+    with add: (UNNotificationRequest, @escaping @Sendable ((any Error)?) -> Void) -> Void
+  ) async {
     await withCheckedContinuation { continuation in
       let added = DispatchGroup()
       for request in requests {
         added.enter()
-        center.add(request) { @Sendable _ in added.leave() }
+        add(request) { _ in added.leave() }
       }
-      added.notify(queue: .global()) { continuation.resume() }
+      // Without @Sendable the closure belongs to the main actor, and Swift stops the app when it runs elsewhere.
+      added.notify(queue: .global()) { @Sendable in continuation.resume() }
     }
   }
 

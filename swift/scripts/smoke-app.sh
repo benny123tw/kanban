@@ -120,6 +120,12 @@ expect_value "$report" dataDirectory "$temp/empty"
 expect_value "$report" taskCount 0
 expect_value "$report" unassignedSessionCount 0
 
+# --snapshot returns before the app starts. Only a GitHub-hosted runner starts the release app, because on a Mac with
+# Kanban installed it would withdraw the reminders of the real board.
+if [[ "$flavor" == release && "${GITHUB_ACTIONS:-}" == true && "${RUNNER_ENVIRONMENT:-}" == github-hosted ]]; then
+    bash scripts/smoke-launch.sh "$app" "$logs"
+fi
+
 if KANBAN_HOME="$logs" "$executable" --snapshot --data-dir "$temp/missing" > "$report" 2> "$temp/error"; then
     echo "Expected a missing --data-dir to fail." >&2
     exit 1
