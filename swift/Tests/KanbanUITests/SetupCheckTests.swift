@@ -60,24 +60,53 @@ import Testing
       )
     }
 
-    /// Off the main actor, which every suite's tests share.
+    /// Off the main actor, which every suite's tests share. A debug build takes most of a second to look at each of
+    /// the picture's four million pixels, so this skips a row that repeats the one above and a pixel that repeats the
+    /// one before.
     @concurrent nonisolated private static func count(
       _ matches: @Sendable (Int, Int, Int) -> Bool, in pixels: Data, rowBytes: Int, width: Int
     ) async -> (Int, CGRect) {
       var count = 0
       var area = CGRect.null
       pixels.withUnsafeBytes { bytes in
+        guard let base = bytes.baseAddress else { return }
+        var inRow = 0
+        var columns = CGRect.null
         for row in 0..<bytes.count / rowBytes {
-          for column in 0..<width {
-            let pixel = row * rowBytes + column * 4
-            if matches(Int(bytes[pixel]), Int(bytes[pixel + 1]), Int(bytes[pixel + 2])) {
-              count += 1
-              area = area.union(CGRect(x: column, y: row, width: 1, height: 1))
-            }
+          let start = base + row * rowBytes
+          if row == 0 || memcmp(start, start - rowBytes, width * 4) != 0 {
+            (inRow, columns) = Self.matches(matches, inRowAt: start.assumingMemoryBound(to: UInt32.self), width: width)
           }
+          count += inRow
+          area = area.union(columns.offsetBy(dx: 0, dy: CGFloat(row)))
         }
       }
       return (count, area)
+    }
+
+    nonisolated private static func matches(
+      _ matches: (Int, Int, Int) -> Bool, inRowAt colors: UnsafePointer<UInt32>, width: Int
+    ) -> (Int, CGRect) {
+      var count = 0
+      var first: Int?
+      var last = 0
+      var previous = ~colors[0]
+      var matched = false
+      var column = 0
+      while column < width {
+        let color = colors[column]
+        if color != previous {
+          previous = color
+          matched = matches(Int(color & 0xff), Int(color >> 8 & 0xff), Int(color >> 16 & 0xff))
+        }
+        if matched {
+          count += 1
+          first = first ?? column
+          last = column
+        }
+        column += 1
+      }
+      return (count, first.map { CGRect(x: $0, y: 0, width: last + 1 - $0, height: 1) } ?? .null)
     }
   }
 
