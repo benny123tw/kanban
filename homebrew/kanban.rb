@@ -5,7 +5,7 @@ cask "kanban" do
   sha256 "@SHA256@"
 
   url "https://github.com/benny123tw/kanban/releases/download/v#{version}/Kanban-#{version}.dmg"
-  name "Kanban"
+  name 'Kanban'
   desc "Agent-first task tracker for Claude Code and Codex"
   homepage "https://github.com/benny123tw/kanban"
 
