@@ -31,7 +31,7 @@ import Testing
     private var key: Bool?
     /// Key presses that went unhandled to the end of the responder chain, where AppKit plays the alert sound. The
     /// window counts them instead of playing it.
-    private(set) var alertSounds = 0
+    fileprivate(set) var alertSounds = 0
     override var isKeyWindow: Bool { key ?? super.isKeyWindow }
     private var shown = false
     override var occlusionState: NSWindow.OcclusionState { shown ? .visible : super.occlusionState }
@@ -40,14 +40,6 @@ import Testing
     func reportShown() {
       shown = true
       NotificationCenter.default.post(name: NSWindow.didChangeOcclusionStateNotification, object: self)
-    }
-
-    /// Whether a view takes this key press. It counts no alert sound.
-    func takes(_ keyPress: NSEvent) -> Bool {
-      let before = alertSounds
-      defer { alertSounds = before }
-      sendEvent(keyPress)
-      return alertSounds == before
     }
 
     override func noResponder(for eventSelector: Selector) {
@@ -143,11 +135,16 @@ import Testing
 
     /// The board asks for the keyboard in a later update than the one that shows it or closes what covered it.
     func waitForTheBoardToTakeKeys() async throws {
-      // At the top of a page, scrolling up changes nothing.
+      // At the top of a page, scrolling up changes nothing but this count. An overlay that fades out can still take
+      // the key, so a press without an alert sound says nothing about the board.
       let scrollUp = try event(PaletteWindowTests.controlU)
+      let (presses, sounds) = (model.halfPagePresses.count, window.alertSounds)
+      defer { window.alertSounds = sounds }
       try #require(
-        await eventually(in: window) { !(window.firstResponder is NSTextView) && window.takes(scrollUp) },
-        "the board never took the keyboard")
+        await eventually(in: window) {
+          if !(window.firstResponder is NSTextView) { window.sendEvent(scrollUp) }
+          return model.halfPagePresses.count > presses
+        }, "the board never took the keyboard")
     }
 
     /// AppKit hands the keyboard to the hosting view, and no view inside it takes it, so the overlay's keys go
