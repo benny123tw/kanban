@@ -124,6 +124,9 @@ public final class BoardModel {
   public private(set) var claimingSessions: Set<String> = []
   private var branchQuestion: BranchQuestion?
   @ObservationIgnored private var branchAnswer: CheckedContinuation<BranchChoice?, Never>?
+  /// The user can leave while the first write still runs, before there is a question to cancel.
+  @ObservationIgnored private var popoverClosings = 0
+  @ObservationIgnored private var withdrawnFilings: Set<String> = []
   /// The session the board window is dragging. A drop names it, so plain text from another app
   /// cannot assign anything, and a row a refresh removed mid-drag still reports why it failed.
   @ObservationIgnored private var draggedSession: String?
@@ -769,6 +772,8 @@ public final class BoardModel {
     _ write: @escaping @Sendable (BranchChoice) throws -> Filing
   ) async -> FilingEnd {
     var choice = BranchChoice.undecided
+    let closings = popoverClosings
+    defer { withdrawnFilings.remove(sessionKey) }
     while true {
       let asked = choice
       guard let result = await writeLedger({ try write(asked) }) else { return .stopped(.quitting) }
@@ -776,6 +781,11 @@ public final class BoardModel {
       case .failure(let error): return .ended(.failure(error))
       case .success(.filed(let taskID)): return .ended(.success(taskID))
       case .success(.branchShared(let repoID, let branch, let others)):
+        if withdrawnFilings.contains(sessionKey) { return .stopped(.cancelled) }
+        if surface == .popover, popoverClosings != closings {
+          unassignedNotice = .failed("Not assigned, because other sessions are on “\(branch)”. Assign it again to choose.")
+          return .stopped(.cancelled)
+        }
         let question = BranchQuestion(
           surface: surface, sessionKey: sessionKey, repoID: repoID, branch: branch, others: others.count)
         guard let answer = await ask(question) else { return .stopped(.cancelled) }
@@ -808,11 +818,13 @@ public final class BoardModel {
   }
 
   func popoverClosed() {
+    popoverClosings += 1
     if let question = branchQuestion(on: .popover) { answer(question, with: nil) }
   }
 
-  /// For leaving a title field while its question is open in the popover.
+  /// For leaving a title field, whose question can be open in the popover or still to come.
   func cancelFiling(ofSession sessionKey: String) {
+    if claimingSessions.contains(sessionKey) { withdrawnFilings.insert(sessionKey) }
     if let question = branchQuestion, question.sessionKey == sessionKey { answer(question, with: nil) }
   }
 

@@ -106,6 +106,60 @@ func cancellingTheQuestionWritesNothingAndLetsTheSessionBeFiledAgain(way: WayToC
 }
 
 @MainActor
+@Test(.endsHangs, .opensHolds, arguments: [WayToCancel.closedPopover, .closedTitleField])
+func leavingBeforeTheQuestionComesKeepsItFromOpening(way: WayToCancel) async throws {
+  let directory = try LiveFixture.makeDirectory()
+  defer { try? FileManager.default.removeItem(at: directory) }
+  try putTwoSessionsOnOneBranch(in: directory)
+  let hold = Hold()
+  let model = BoardModel(in: directory, holdingWritesAt: hold)
+  await model.refresh()
+  let log = directory.appendingPathComponent("tasks.jsonl")
+  let before = try Data(contentsOf: log)
+
+  let filing = Task { await model.createTask(fromSession: loose, title: "Fix the login loop", on: .popover) }
+  try #require(await eventually { hold.arrivals == 1 })
+  if way == .closedPopover { model.popoverClosed() } else { model.cancelFiling(ofSession: loose) }
+  hold.open()
+
+  #expect(await filing.value == .cancelled)
+  #expect(model.branchQuestion(on: .popover) == nil)
+  #expect(model.claimingSessions.isEmpty)
+  #expect((model.unassignedNotice != nil) == (way == .closedPopover), "a question nobody saw leaves a notice")
+  #expect(try Data(contentsOf: log) == before)
+
+  let again = Task { await model.createTask(fromSession: loose, title: "Fix the login loop", on: .popover) }
+  #expect(await eventually { model.branchQuestion(on: .popover) != nil })
+  model.popoverClosed()
+  #expect(await again.value == .cancelled)
+  #expect(model.unassignedNotice == nil)
+}
+
+@MainActor
+@Test(.endsHangs) func returnInThePopoverFilesOnlyThisSession() async throws {
+  let (model, directory) = try await sharedBranchModel()
+  defer { try? FileManager.default.removeItem(at: directory) }
+  let filing = Task { await model.assign(session: loose, to: "KAN-4", on: .popover) }
+  #expect(await eventually { model.branchQuestion(on: .popover) != nil })
+  let question = try #require(model.branchQuestion(on: .popover))
+  let window = NSWindow(
+    contentRect: NSRect(x: 0, y: 0, width: 376, height: 120), styleMask: [.titled], backing: .buffered, defer: false)
+  window.isReleasedWhenClosed = false
+  defer { window.close() }
+  window.contentView = NSHostingView(rootView: BranchQuestionRow(question: question, model: model))
+  await window.update()
+
+  let press = try #require(
+    NSEvent.keyEvent(
+      with: .keyDown, location: .zero, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+      windowNumber: window.windowNumber, context: nil, characters: "\r", charactersIgnoringModifiers: "\r",
+      isARepeat: false, keyCode: 36))
+  #expect(window.performKeyEquivalent(with: press))
+  #expect(await filing.value == .assigned(taskID: "KAN-4"))
+  #expect(model.projection?.session(neighbor)?.place == .unassigned)
+}
+
+@MainActor
 @Test(.endsHangs) func aSecondQuestionReplacesThePopoversButNotTheBoards() async throws {
   let (model, directory) = try await sharedBranchModel()
   defer { try? FileManager.default.removeItem(at: directory) }

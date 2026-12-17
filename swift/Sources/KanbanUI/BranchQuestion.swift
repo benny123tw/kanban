@@ -70,6 +70,7 @@ struct BranchQuestionRow: View {
           .buttonStyle(KanbanButtonStyle(kind: .secondary, height: 26))
         Button(BranchQuestion.onlyThisLabel) { model.answer(question, with: .onlyThisSession) }
           .buttonStyle(KanbanButtonStyle(kind: .primary, height: 26))
+          .keyboardShortcut(.defaultAction)
       }
     }
     .accessibilityElement(children: .contain)

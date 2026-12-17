@@ -253,7 +253,7 @@ Filing a session can bind its feature branch to the task, and then the other ses
 - **Only This Session** is the default button. **Include All 4** counts the session itself. **Cancel** writes nothing, and a title typed for **New Task…** stays in its field.
 - The number can be higher than the sidebar suggests, because dismissed sessions on the branch would join too.
 - The board window asks in an alert. A drop can land far from the sidebar, where a line of text would be missed, and page keys are off while it shows.
-- The popover asks below its list instead. It closes when another window takes the keyboard, so an alert could take it away. Closing the popover, or the title field, cancels the question.
+- The popover asks below its list instead. It closes when another window takes the keyboard, so an alert could take it away. Closing the popover, or the title field, cancels the question. When the popover closed before the question could show, the notice below the list says that nothing was assigned.
 - There is one question at a time. The session stays reserved until the answer, so its row cannot start a second write.
 
 ### 3.7 Relative time
