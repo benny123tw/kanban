@@ -275,7 +275,7 @@ Accessible labels spell the value out, for example “updated 12 seconds ago”.
 | Within 6 days | Until Mon 9:00 AM |
 | Later | Until Jul 20 at 2:20 PM, with the year from 365 days on |
 
-**The Snooze menu** has **In 1 hour**, **In 3 hours**, **Tomorrow 9:00 AM**, and **Next week, Mon 9:00 AM**, then **Choose a Time…**. While the task is snoozed, **End Snooze** comes first, and the other items replace the time. Choose a Time… opens a popover at the button with a calendar, a time field, **Cancel**, and **Snooze**. It starts at tomorrow 9:00, and **Snooze** is off for a time that has passed.
+**The Snooze menu** has **In 1 hour**, **In 3 hours**, **Tomorrow 9:00 AM**, and **Next week, Mon 9:00 AM**, then **Choose a Time…**. While the task is snoozed, **End Snooze** comes first, and the other items replace the time. Choose a Time… opens a popover at the button with a calendar, a time field, **Cancel**, and **Snooze**. It starts at tomorrow 9:00, the snooze ends when the chosen minute begins, and **Snooze** is off for a time that has passed.
 
 | Place | Control |
 | --- | --- |
