@@ -43,9 +43,13 @@ impl Board {
     }
 
     fn event(&self, minute: u64, session: &str, event: &str) {
+        self.event_with(minute, session, event, json!({}));
+    }
+
+    fn event_with(&self, minute: u64, session: &str, event: &str, detail: Value) {
         let path = self.dir.path().join(EVENTS_FILE);
         let line = json!({
-            "ts_ms": minute * MIN, "agent": "claude", "session_id": session, "event": event,
+            "ts_ms": minute * MIN, "agent": "claude", "session_id": session, "event": event, "detail": detail,
         });
         let log = fs::read_to_string(&path).unwrap_or_default();
         fs::write(path, format!("{log}{line}\n")).unwrap();
@@ -155,6 +159,7 @@ fn what_is_already_so_writes_nothing_and_a_new_snooze_replaces_the_old_one() {
     assert_eq!(writes(TaskCommand::Pin, 3), 0);
     assert_eq!(writes(TaskCommand::Snooze(20 * MIN), 3), 1);
     assert_eq!(writes(TaskCommand::Snooze(END * MIN), 3), 1);
+    assert_eq!(writes(TaskCommand::Snooze(END * MIN), 4), 0);
     let task = &board.at(50).tasks[0];
     assert!(task.pinned);
     assert_eq!(task.snoozed_until_ms, Some(END * MIN));
@@ -324,6 +329,76 @@ fn a_question_from_during_the_snooze_does_not_notify_when_the_snooze_ends() {
         fresh(&during, &board.at(END + 1)),
         ["needs-input:claude:b"],
         "a question from the moment the snooze ended is not covered"
+    );
+}
+
+/// One publication can span the end of the snooze and everything that came after it.
+#[test]
+fn what_began_after_the_end_notifies_although_the_same_kind_was_open_before() {
+    let board = Board::new();
+    let id = board.task("Title");
+    board
+        .write(TaskCommand::Snooze(END * MIN), &id, 90)
+        .unwrap();
+    board.ask(95, &id, "a");
+    board.write(TaskCommand::Block("No key"), &id, 95).unwrap();
+    let during = board.at(96);
+    let renew = |minute: u64| {
+        board.event(minute, "a", "PostToolUse");
+        board.event(minute, "a", "PermissionRequest");
+        board.write(TaskCommand::Unblock, &id, minute).unwrap();
+        board
+            .write(TaskCommand::Block("No key"), &id, minute)
+            .unwrap();
+    };
+
+    renew(97);
+    assert!(fresh(&during, &board.at(END)).is_empty());
+
+    renew(END);
+    let ended = board.at(END);
+    assert_eq!(
+        fresh(&during, &ended),
+        ["task-blocked:KAN-1", "needs-input:claude:a"]
+    );
+    assert!(fresh(&ended, &board.at(END + 1)).is_empty(), "only once");
+}
+
+#[test]
+fn asking_again_after_the_end_for_the_same_reason_is_not_new() {
+    let board = Board::new();
+    let id = board.task("Title");
+    board
+        .write(TaskCommand::Snooze(END * MIN), &id, 90)
+        .unwrap();
+    board.ask(94, &id, "a");
+    let call = |id: &str| json!({"tool_name": "Bash", "tool_use_id": id});
+    board.event_with(94, "a", "PermissionRequest", call("asked"));
+    board.write(TaskCommand::Block("No key"), &id, 95).unwrap();
+    let during = board.at(96);
+
+    let reminder = json!({"notification_type": "permission_prompt", "message": "Claude needs you"});
+    board.event_with(END + 1, "a", "Notification", reminder);
+    board.event_with(END + 2, "a", "PostToolUse", call("another"));
+    board.write(TaskCommand::Note("Waiting"), &id, END).unwrap();
+    board
+        .write(TaskCommand::Block("No key"), &id, END + 1)
+        .unwrap();
+    let after = board.at(END + 3);
+    assert_eq!(after.tasks[0].sessions[0].last_event_ms, (END + 2) * MIN);
+    assert_eq!(after.notifications().len(), 2);
+    assert!(fresh(&during, &after).is_empty());
+    assert!(!serde_json::to_string(&after)
+        .unwrap()
+        .contains("asking_since"));
+
+    board
+        .write(TaskCommand::Block("No network"), &id, END + 3)
+        .unwrap();
+    assert_eq!(
+        fresh(&during, &board.at(END + 4)),
+        ["task-blocked:KAN-1"],
+        "another reason"
     );
 }
 

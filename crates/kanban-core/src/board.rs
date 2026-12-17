@@ -6,7 +6,8 @@ use crate::detail::{task_intent, task_next_step, Intent, NextStep};
 use crate::git::{GitInfo, GitResolver};
 use crate::schema::trunc_chars;
 use crate::session::{
-    effective_state_and_ended, half_done, ClearMark, Session, SessionState, StateConfig,
+    effective_state_and_ended, half_done, ClearMark, Session, SessionChangeKind, SessionState,
+    StateConfig,
 };
 use crate::task::{Binding, Task, TaskLedger, TaskNote, TaskOpKind, TaskStatus};
 
@@ -48,6 +49,10 @@ pub struct SessionView {
     pub assignment: Assignment,
     /// True only when the session belongs to an unfinished task and is in needs_input, also while the task is snoozed
     pub notifiable: bool,
+    /// When the session began to ask for what it waits for. Unlike `last_event_ms`, a reminder of the question or
+    /// another event meanwhile leaves it. Not part of the JSON that `kan` prints.
+    #[serde(skip)]
+    pub asking_since_ms: Option<u64>,
 }
 
 impl SessionView {
@@ -202,6 +207,7 @@ impl BoardSnapshot {
 /// A reason to notify, whether or not the task is snoozed.
 struct Condition {
     notification: BoardNotification,
+    /// When the reason began. Asking or blocking again for the same reason leaves it.
     since_ms: u64,
 }
 
@@ -212,7 +218,6 @@ impl TaskView {
             return out;
         }
         if self.status == TaskStatus::Blocked {
-            let blocked = |note: &&TaskNote| note.op == TaskOpKind::Block;
             out.push(Condition {
                 notification: BoardNotification {
                     id: format!("task-blocked:{}", self.id),
@@ -222,11 +227,7 @@ impl TaskView {
                     title: format!("{} is blocked", self.id),
                     body: self.reason_or_title(&self.blocked_reason),
                 },
-                since_ms: self
-                    .activity
-                    .iter()
-                    .rfind(blocked)
-                    .map_or(0, |note| note.ts_ms),
+                since_ms: self.blocked_since().unwrap_or(0),
             });
         }
         out.extend(
@@ -242,10 +243,26 @@ impl TaskView {
                         title: format!("{} needs you ({})", s.agent, self.id),
                         body: self.reason_or_title(&s.blocked_reason),
                     },
-                    since_ms: s.last_event_ms,
+                    since_ms: s.asking_since_ms.unwrap_or(s.last_event_ms),
                 }),
         );
         out
+    }
+
+    fn blocked_since(&self) -> Option<u64> {
+        let decides = |note: &&TaskNote| {
+            matches!(
+                note.op,
+                TaskOpKind::Block | TaskOpKind::Unblock | TaskOpKind::Done | TaskOpKind::Reopen
+            )
+        };
+        self.activity
+            .iter()
+            .rev()
+            .filter(decides)
+            .take_while(|note| note.op == TaskOpKind::Block && note.text == self.blocked_reason)
+            .last()
+            .map(|note| note.ts_ms)
     }
 
     fn reason_or_title(&self, reason: &Option<String>) -> String {
@@ -253,8 +270,9 @@ impl TaskView {
     }
 }
 
-/// Return only newly appeared notifications (once, on entering needs_input / blocked). A question or block from
-/// before the end of a snooze is not new when the snooze ends, because the reminder covers it.
+/// Return only newly appeared notifications (once, on entering needs_input / blocked). Where a snooze ended in
+/// between, the reminder covers what began before the end, and only what began after it is new. The IDs cannot tell,
+/// because a question that was answered and the next one of the same session share theirs.
 pub fn new_notifications(
     prev: Option<&BoardSnapshot>,
     next: &BoardSnapshot,
@@ -264,12 +282,17 @@ pub fn new_notifications(
         .flat_map(|prev| prev.tasks.iter().flat_map(TaskView::conditions))
         .map(|condition| condition.notification.id)
         .collect();
-    let covered = |condition: &Condition| {
-        prev.and_then(|prev| prev.task(&condition.notification.task_id)?.snoozed_until_ms)
-            .is_some_and(|end| end <= next.now_ms && condition.since_ms < end)
+    let snooze_ended = |task_id: &str| {
+        let end = next.task(task_id)?.snooze_ended_ms?;
+        (end > prev?.now_ms).then_some(end)
     };
     next.asking()
-        .filter(|condition| !before.contains(&condition.notification.id) && !covered(condition))
+        .filter(
+            |condition| match snooze_ended(&condition.notification.task_id) {
+                Some(end) => condition.since_ms >= end,
+                None => !before.contains(&condition.notification.id),
+            },
+        )
         .map(|condition| condition.notification)
         .collect()
 }
@@ -512,6 +535,13 @@ pub fn build_board(
             task_id: task.map(|t| t.id.clone()),
             assignment,
             notifiable,
+            asking_since_ms: s
+                .last_change
+                .filter(|change| {
+                    state == SessionState::NeedsInput
+                        && change.kind == SessionChangeKind::NeedsInput
+                })
+                .map(|change| change.ts_ms),
         };
         match task_idx {
             Some(i) => per_task[i].push(view),

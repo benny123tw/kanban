@@ -205,6 +205,7 @@ impl From<core::SessionView> for SessionView {
             task_id,
             assignment,
             notifiable: _,
+            asking_since_ms: _,
         } = view;
         Self {
             key,

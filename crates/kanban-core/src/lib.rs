@@ -711,6 +711,9 @@ impl Kanban {
                 {
                     return Ok((Vec::new(), t.id.clone()));
                 }
+                TaskCommand::Snooze(until_ms) if t.snoozed_until(now_ms) == Some(until_ms) => {
+                    return Ok((Vec::new(), t.id.clone()));
+                }
                 TaskCommand::Unsnooze if t.snoozed_until(now_ms).is_none() => {
                     return Ok((Vec::new(), t.id.clone()));
                 }
