@@ -935,7 +935,9 @@ struct UnassignedRow: View {
             text: compact ? item.agent.name : item.detail(now: model.nowMs), font: Theme.Font.small,
             style: Theme.inkTertiary)
           Spacer(minLength: 0)
-          AssignMenu(sessionKey: item.id, sessionTitle: item.title, model: model) { editing = true }
+          AssignMenu(
+            sessionKey: item.id, sessionTitle: item.title, model: model, surface: compact ? .popover : .board
+          ) { editing = true }
             .buttonStyle(KanbanButtonStyle(kind: .ghost, height: 20))
             .disabled(claiming)
             .help(compact ? "Assign to a new or open task" : "Assign to a new or open task, or drag onto a card")
@@ -992,6 +994,7 @@ struct AssignMenu: View {
   let sessionKey: String
   let sessionTitle: String
   let model: BoardModel
+  let surface: FilingSurface
   let nameNewTask: () -> Void
 
   var body: some View {
@@ -1001,7 +1004,9 @@ struct AssignMenu: View {
       if !tasks.isEmpty {
         Section("Open tasks") {
           ForEach(tasks) { task in
-            Button("\(task.id)  \(task.title)") { model.startAssign(session: sessionKey, to: task.id) }
+            Button("\(task.id)  \(task.title)") {
+              model.startAssign(session: sessionKey, to: task.id, on: surface)
+            }
           }
         }
       }
@@ -1013,7 +1018,8 @@ struct AssignMenu: View {
   }
 }
 
-/// Names the task that a session starts. It closes once the task exists, and stays with its text after a failure.
+/// Names the task that a session starts. It closes once the task exists, and stays with its text after a failure or a
+/// cancelled question about the branch.
 struct NewTaskTitleField: View {
   enum Placement {
     case sidebar, popover, page
@@ -1044,10 +1050,10 @@ struct NewTaskTitleField: View {
         .focused($focused)
         .disabled(claiming)
         .onSubmit(create)
-        .onExitCommand(perform: close)
+        .onExitCommand(perform: cancel)
         .accessibilityLabel("Title for the new task from \(sessionTitle)")
       HStack(spacing: 6) {
-        Button("Cancel", action: close)
+        Button("Cancel", action: cancel)
           .buttonStyle(KanbanButtonStyle(kind: .ghost, height: onPage ? Theme.Metric.buttonHeight : 20))
         Button("Create", action: create)
           .buttonStyle(KanbanButtonStyle(kind: .secondary, height: onPage ? Theme.Metric.buttonHeight : 20))
@@ -1072,8 +1078,19 @@ struct NewTaskTitleField: View {
     let title = title.trimmingCharacters(in: .whitespacesAndNewlines)
     guard !title.isEmpty, !claiming else { return }
     Task {
-      if case .created = await model.createTask(fromSession: sessionKey, title: title) { close() }
+      switch await model.createTask(
+        fromSession: sessionKey, title: title, on: placement == .popover ? .popover : .board)
+      {
+      case .created: close()
+      case .cancelled: focused = true
+      case .assigned, .failed, .quitting: break
+      }
     }
+  }
+
+  private func cancel() {
+    model.cancelFiling(ofSession: sessionKey)
+    close()
   }
 }
 

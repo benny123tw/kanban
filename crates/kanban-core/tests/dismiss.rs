@@ -1,7 +1,7 @@
 use kanban_core::task::parse_task_ops;
 use kanban_core::{
-    Assignment, BoardSnapshot, ClaimTarget, Event, GitInfo, GitResolver, Kanban, NoGit,
-    SessionState, SessionView, StaticGitResolver, TaskCommand, TaskOpKind,
+    Assignment, BoardSnapshot, BranchChoice, ClaimTarget, Event, GitInfo, GitResolver, Kanban,
+    NoGit, SessionState, SessionView, StaticGitResolver, TaskCommand, TaskOpKind,
 };
 use serde_json::{json, Value};
 use std::fs;
@@ -167,7 +167,9 @@ fn claiming_clears_the_dismissal_even_after_a_release() {
         dismiss(&board, &[SCRATCH]);
         let id = board.create_task("Track it", "user", None, 110).unwrap();
         if assign {
-            board.assign_session(SCRATCH, &id).unwrap();
+            board
+                .assign_session(SCRATCH, &id, &BranchChoice::Undecided)
+                .unwrap();
         } else {
             board
                 .claim(SCRATCH, ClaimTarget::Existing(id), None, 120)

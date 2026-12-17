@@ -7,7 +7,7 @@ use crate::hooks::HookHome;
 use crate::reader::{self, log_fingerprint, parse_events};
 use crate::schema::{to_line, Detail, EnvInfo};
 use crate::session::SessionState;
-use crate::{Event, Kanban, NoGit, RecapPolicy};
+use crate::{BranchChoice, Event, Kanban, NoGit, RecapPolicy};
 
 const H: u64 = KEEP_ROTATED_FOR.as_millis() as u64;
 const NOW: u64 = 1_800_000_000_000;
@@ -250,6 +250,7 @@ fn equivalent_across_permissions_clear_caps_subagents_and_late_generations() {
         let result = board.create_task_from_session_with(
             "claude:new",
             "Must inherit",
+            &BranchChoice::Undecided,
             || NOW,
             |_, _| None,
             reader::event_log_fingerprint,

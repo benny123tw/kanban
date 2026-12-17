@@ -36,14 +36,42 @@ fn git(branch: Option<&str>) -> GitInfo {
     }
 }
 
-fn create(board: &Kanban, key: &str, git: Option<&GitInfo>) -> Result<String, BoardError> {
+/// The answer of a user who wants the whole branch that `git` is on.
+fn whole_branch(git: Option<&GitInfo>) -> BranchChoice {
+    match git.and_then(feature_branch) {
+        Some((repo_id, branch)) => BranchChoice::WholeBranch {
+            repo_id: repo_id.into(),
+            branch: branch.into(),
+        },
+        None => BranchChoice::Undecided,
+    }
+}
+
+fn filed(result: Result<Filing, BoardError>) -> Result<String, BoardError> {
+    result.map(|filing| match filing {
+        Filing::Filed { task_id } => task_id,
+        shared => panic!("expected a filed session, got {shared:?}"),
+    })
+}
+
+fn create_choosing(
+    board: &Kanban,
+    key: &str,
+    git: Option<&GitInfo>,
+    choice: &BranchChoice,
+) -> Result<Filing, BoardError> {
     board.create_task_from_session_with(
         key,
         "  Fix login  ",
+        choice,
         || 50,
         |_, _| git.cloned(),
         reader::event_log_fingerprint,
     )
+}
+
+fn create(board: &Kanban, key: &str, git: Option<&GitInfo>) -> Result<String, BoardError> {
+    filed(create_choosing(board, key, git, &whole_branch(git)))
 }
 
 fn assert_conflict(result: Result<String, BoardError>, expected_task: &str) {
@@ -123,11 +151,11 @@ fn invalid_input_and_missing_session_do_not_write_operations() {
     append_event(&board, start("work"));
 
     assert!(matches!(
-        board.create_task_from_session(SESSION, " \t "),
+        board.create_task_from_session(SESSION, " \t ", &BranchChoice::Undecided),
         Err(BoardError::Invalid(_)),
     ));
     assert!(matches!(
-        board.create_task_from_session("", "Fix login"),
+        board.create_task_from_session("", "Fix login", &BranchChoice::Undecided),
         Err(BoardError::Invalid(_)),
     ));
     for key in ["claude:missing", "claude:wor", "work", "Claude:work"] {
@@ -245,16 +273,17 @@ fn racing_creates_check_the_winning_claim_or_branch_binding() {
                     let ready = &ready;
                     let git = &git;
                     scope.spawn(move || {
-                        board.create_task_from_session_with(
+                        filed(board.create_task_from_session_with(
                             key,
                             "Fix login",
+                            &whole_branch(Some(git)),
                             || 50,
                             |_, _| {
                                 ready.wait();
                                 Some(git.clone())
                             },
                             reader::event_log_fingerprint,
-                        )
+                        ))
                     })
                 })
                 .map(|handle| handle.join().unwrap())
@@ -282,10 +311,11 @@ fn event_rotation_at_the_locked_check_retries_with_fresh_git_info() {
     let mut fingerprint_reads = 0;
     let mut git_reads = 0;
 
-    let id = board
+    let filing = board
         .create_task_from_session_with(
             SESSION,
             "Fix login",
+            &whole_branch(Some(&git(Some("feature/new")))),
             || 50,
             |_, _| {
                 git_reads += 1;
@@ -313,7 +343,7 @@ fn event_rotation_at_the_locked_check_retries_with_fresh_git_info() {
 
     assert_eq!(fingerprint_reads, 6);
     assert_eq!(git_reads, 2);
-    assert_eq!(id, "KAN-1");
+    assert_eq!(filed(Ok(filing)).unwrap(), "KAN-1");
     let (ops, _) = board.store().load_ops().unwrap();
     assert_eq!(ops.len(), 2);
     assert_eq!(ops[1].branch.as_deref(), Some("feature/new"));
@@ -333,6 +363,7 @@ fn continuously_changing_events_can_exhaust_preflight_without_writing() {
     let result = board.create_task_from_session_with(
         SESSION,
         "Fix login",
+        &BranchChoice::Undecided,
         || panic!("a retry must happen before the clock is sampled"),
         |_, _| {
             attempts += 1;
@@ -355,10 +386,11 @@ fn a_claim_written_after_a_clear_retry_is_not_inherited_by_the_successor() {
         let git_reads = std::cell::Cell::new(0);
         let mut clock_reads = 0;
 
-        let id = board
+        let filing = board
             .create_task_from_session_with(
                 SESSION,
                 "Task for the selected session",
+                &BranchChoice::Undecided,
                 || {
                     assert!(dir.path().join(paths::TASKS_LOCK_FILE).exists());
                     assert_eq!(git_reads.get(), 2);
@@ -390,6 +422,7 @@ fn a_claim_written_after_a_clear_retry_is_not_inherited_by_the_successor() {
             .unwrap();
 
         assert_eq!(clock_reads, 1);
+        let id = filed(Ok(filing)).unwrap();
         let (ops, _) = board.store().load_ops().unwrap();
         assert_eq!(
             ops.iter().map(|op| op.ts_ms).collect::<Vec<_>>(),
@@ -448,19 +481,30 @@ fn event_and_task_log_io_errors_keep_their_original_path() {
     }
 }
 
+fn assign_choosing(
+    board: &Kanban,
+    key: &str,
+    task: &str,
+    git: Option<&GitInfo>,
+    choice: &BranchChoice,
+) -> Result<Filing, BoardError> {
+    board.assign_session_with(
+        key,
+        task,
+        choice,
+        || 50,
+        |_, _| git.cloned(),
+        reader::event_log_fingerprint,
+    )
+}
+
 fn assign(
     board: &Kanban,
     key: &str,
     task: &str,
     git: Option<&GitInfo>,
 ) -> Result<String, BoardError> {
-    board.assign_session_with(
-        key,
-        task,
-        || 50,
-        |_, _| git.cloned(),
-        reader::event_log_fingerprint,
-    )
+    filed(assign_choosing(board, key, task, git, &whole_branch(git)))
 }
 
 fn ledger_bytes(board: &Kanban) -> Vec<u8> {
@@ -560,6 +604,7 @@ fn assigning_while_the_event_log_keeps_moving_is_unavailable_and_writes_nothing(
     let result = board.assign_session_with(
         SESSION,
         &id,
+        &BranchChoice::Undecided,
         || panic!("a retry must happen before the clock is sampled"),
         |_, _| {
             append_event(&board, start("parallel"));
@@ -588,12 +633,14 @@ fn creating_and_assigning_bind_the_recorded_branch_once_the_turn_is_over() {
             for line in [&event, &event.git_line(recorded.clone())] {
                 append_event(&board, json!(line));
             }
-            let id = if existing {
+            let choice = whole_branch(Some(&git(Some(expected))));
+            let filing = if existing {
                 let id = board.create_task("Fix login", "user", None, 20).unwrap();
-                assign(&board, SESSION, &id, Some(&folder_now)).unwrap()
+                assign_choosing(&board, SESSION, &id, Some(&folder_now), &choice)
             } else {
-                create(&board, SESSION, Some(&folder_now)).unwrap()
+                create_choosing(&board, SESSION, Some(&folder_now), &choice)
             };
+            let id = filed(filing).unwrap();
             let ledger = board.store().load().unwrap();
             let [binding] = ledger.get(&id).unwrap().bindings.as_slice() else {
                 panic!("expected one binding in {ledger:?}");
@@ -663,15 +710,107 @@ fn an_open_turn_binds_its_record_while_git_cannot_read_the_branch() {
         for line in [&prompt, &prompt.git_line(git(Some("topic")))] {
             append_event(&board, json!(line));
         }
-        let id = if existing {
+        let choice = whole_branch(Some(&git(Some("topic"))));
+        let filing = if existing {
             let id = board.create_task("Fix login", "user", None, 20).unwrap();
-            board.assign_session(SESSION, &id).unwrap()
+            board.assign_session(SESSION, &id, &choice)
         } else {
-            board
-                .create_task_from_session(SESSION, "Fix login")
-                .unwrap()
+            board.create_task_from_session(SESSION, "Fix login", &choice)
         };
+        let id = filed(filing).unwrap();
         let ledger = board.store().load().unwrap();
         assert_eq!(ledger.get(&id).unwrap().bindings[0].branch, "topic");
+    }
+}
+
+/// `work` and the dismissed `hidden` are on feature/login without a task, as `next` is. KAN-1 has `taken`, which is on
+/// the branch too, and `elsewhere` is on another one.
+fn shared_branch(dir: &Path) -> Kanban {
+    let board = open(dir);
+    for (id, branch) in [
+        ("work", "feature/login"),
+        ("next", "feature/login"),
+        ("hidden", "feature/login"),
+        ("taken", "feature/login"),
+        ("elsewhere", "feature/other"),
+    ] {
+        let event: crate::Event = serde_json::from_value(start(id)).unwrap();
+        for line in [&event, &event.git_line(git(Some(branch)))] {
+            append_event(&board, json!(line));
+        }
+    }
+    let other = ClaimTarget::New("Other work".into());
+    board.claim("claude:taken", other, None, 20).unwrap();
+    let hidden = ["claude:hidden".to_owned()];
+    board
+        .dismiss_sessions_with(&hidden, "user", 30, &NoGit)
+        .unwrap();
+    board
+}
+
+#[test]
+fn a_shared_branch_is_asked_about_before_anything_is_written() {
+    let on_branch = git(Some("feature/login"));
+    let another_branch = whole_branch(Some(&git(Some("feature/other"))));
+    let whole_branch = whole_branch(Some(&on_branch));
+    let shared = Filing::BranchShared {
+        repo_id: on_branch.repo_id.clone(),
+        branch: "feature/login".into(),
+        others: vec!["claude:next".into(), "claude:hidden".into()],
+    };
+    for existing in [false, true] {
+        for (choice, sessions, bindings) in [
+            (&BranchChoice::OnlyThisSession, 1, 0),
+            (&whole_branch, 3, 1),
+        ] {
+            let dir = tempfile::tempdir().unwrap();
+            let board = shared_branch(dir.path());
+            let file = |choice| {
+                if existing {
+                    assign_choosing(&board, SESSION, "KAN-2", Some(&on_branch), choice)
+                } else {
+                    create_choosing(&board, SESSION, Some(&on_branch), choice)
+                }
+            };
+            if existing {
+                board.create_task("Fix login", "user", None, 40).unwrap();
+            }
+            let before = ledger_bytes(&board);
+            for unanswered in [&BranchChoice::Undecided, &another_branch] {
+                assert_eq!(file(unanswered).unwrap(), shared);
+                assert_eq!(ledger_bytes(&board), before);
+            }
+
+            assert_eq!(filed(file(choice)).unwrap(), "KAN-2");
+            let snapshot = board.snapshot_with(60, &NoGit, &|_| false).unwrap();
+            let task = snapshot.tasks.iter().find(|t| t.id == "KAN-2").unwrap();
+            assert_eq!(task.sessions.len(), sessions, "{choice:?}, {existing}");
+            assert_eq!(task.bindings.len(), bindings);
+        }
+    }
+}
+
+#[test]
+fn a_session_alone_on_its_branch_is_filed_without_a_question_and_without_the_branch() {
+    for choice in [
+        BranchChoice::Undecided,
+        whole_branch(Some(&git(Some("feature/other")))),
+    ] {
+        let dir = tempfile::tempdir().unwrap();
+        let board = open(dir.path());
+        append_event(&board, start("work"));
+        let on_branch = git(Some("feature/login"));
+
+        let filing = create_choosing(&board, SESSION, Some(&on_branch), &choice);
+        let id = filed(filing).unwrap();
+
+        let later: crate::Event = serde_json::from_value(start("later")).unwrap();
+        for line in [&later, &later.git_line(on_branch)] {
+            append_event(&board, json!(line));
+        }
+        let snapshot = board.snapshot_with(60, &NoGit, &|_| false).unwrap();
+        assert_eq!(snapshot.tasks[0].id, id);
+        assert_eq!(snapshot.tasks[0].sessions.len(), 1);
+        assert_eq!(snapshot.unassigned[0].key, "claude:later");
     }
 }

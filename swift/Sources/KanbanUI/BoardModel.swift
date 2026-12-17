@@ -33,6 +33,8 @@ public enum ActionOutcome: Equatable, Sendable {
   case created(taskID: String)
   case assigned(taskID: String)
   case failed(String)
+  /// Nothing was written, because the user closed the question about the branch.
+  case cancelled
   /// Nothing was written, because the app is quitting.
   case quitting
 }
@@ -106,7 +108,9 @@ public final class BoardModel {
   /// its old state and without running its appear handler, which gives the overlay the keyboard.
   private(set) var paletteOpenings = 0
   private(set) var shortcutsOpenings = 0
-  var pagesCovered: Bool { newTaskRequested || paletteOpen || shortcutsOpen }
+  var pagesCovered: Bool {
+    newTaskRequested || paletteOpen || shortcutsOpen || branchQuestion(on: .board) != nil
+  }
   /// The current page's main scroll view carries them out.
   private(set) var halfPagePresses = HalfPagePresses()
   public var unassignedNotice: UnassignedNotice?
@@ -118,6 +122,8 @@ public final class BoardModel {
   /// Sessions with a create, assign, dismiss, or restore write in flight. Rows, menus, and drops
   /// share it, so one session never has two writes racing.
   public private(set) var claimingSessions: Set<String> = []
+  private var branchQuestion: BranchQuestion?
+  @ObservationIgnored private var branchAnswer: CheckedContinuation<BranchChoice?, Never>?
   /// The session the board window is dragging. A drop names it, so plain text from another app
   /// cannot assign anything, and a row a refresh removed mid-drag still reports why it failed.
   @ObservationIgnored private var draggedSession: String?
@@ -697,7 +703,9 @@ public final class BoardModel {
     return await finish(result)
   }
 
-  public func createTask(fromSession sessionKey: String, title: String) async -> ActionOutcome {
+  public func createTask(
+    fromSession sessionKey: String, title: String, on surface: FilingSurface = .board
+  ) async -> ActionOutcome {
     let title = title.trimmingCharacters(in: .whitespacesAndNewlines)
     guard let board else { return .failed("The board is not available.") }
     guard !title.isEmpty else { return .failed("Enter a title.") }
@@ -706,9 +714,14 @@ public final class BoardModel {
     unassignedNotice = nil
     let startedOn = navigation
     let fromItsPage = openDetail == .session(sessionKey)
-    guard
-      let result = await writeLedger({ try board.createTaskFromSession(sessionKey: sessionKey, title: title) })
-    else { return .quitting }
+    let result: Result<String, any Error>
+    switch await file(
+      sessionKey, on: surface,
+      { try board.createTaskFromSession(sessionKey: sessionKey, title: title, choice: $0) })
+    {
+    case .ended(let written): result = written
+    case .stopped(let outcome): return outcome
+    }
     if fromItsPage, case .success(let taskID) = result {
       await refresh()
       await replacePage(ofSession: sessionKey, with: .task(taskID), ifStillOn: startedOn)
@@ -737,19 +750,88 @@ public final class BoardModel {
 
   /// Files an unassigned session, running or ended, under an open task. Failures also show in
   /// the Unassigned notice, because a drop has no other place to report them.
-  public func assign(session sessionKey: String, to taskID: String) async -> ActionOutcome {
+  public func assign(
+    session sessionKey: String, to taskID: String, on surface: FilingSurface = .board
+  ) async -> ActionOutcome {
     guard claimingSessions.insert(sessionKey).inserted else { return .failed("Already being filed") }
-    return await assignReserved(sessionKey, to: taskID)
+    return await assignReserved(sessionKey, to: taskID, on: surface)
+  }
+
+  private enum FilingEnd {
+    case ended(Result<String, any Error>)
+    case stopped(ActionOutcome)
+  }
+
+  /// Asks the user when the core finds other sessions on the branch, and again when the session has moved to another
+  /// shared branch by the time they answer.
+  private func file(
+    _ sessionKey: String, on surface: FilingSurface,
+    _ write: @escaping @Sendable (BranchChoice) throws -> Filing
+  ) async -> FilingEnd {
+    var choice = BranchChoice.undecided
+    while true {
+      let asked = choice
+      guard let result = await writeLedger({ try write(asked) }) else { return .stopped(.quitting) }
+      switch result {
+      case .failure(let error): return .ended(.failure(error))
+      case .success(.filed(let taskID)): return .ended(.success(taskID))
+      case .success(.branchShared(let repoID, let branch, let others)):
+        let question = BranchQuestion(
+          surface: surface, sessionKey: sessionKey, repoID: repoID, branch: branch, others: others.count)
+        guard let answer = await ask(question) else { return .stopped(.cancelled) }
+        choice = answer
+      }
+    }
+  }
+
+  private func ask(_ question: BranchQuestion) async -> BranchChoice? {
+    // An alert keeps the text it opened with, so a second question cannot take its place.
+    if let shown = branchQuestion, shown.surface == .board, question.surface == .board { return nil }
+    if let shown = branchQuestion { answer(shown, with: nil) }
+    return await withCheckedContinuation {
+      branchQuestion = question
+      branchAnswer = $0
+    }
+  }
+
+  func branchQuestion(on surface: FilingSurface) -> BranchQuestion? {
+    branchQuestion?.surface == surface ? branchQuestion : nil
+  }
+
+  /// Nil cancels. An answer to a question that is no longer open does nothing.
+  func answer(_ question: BranchQuestion, with choice: BranchChoice?) {
+    guard branchQuestion?.id == question.id else { return }
+    branchQuestion = nil
+    let waiting = branchAnswer
+    branchAnswer = nil
+    waiting?.resume(returning: choice)
+  }
+
+  func popoverClosed() {
+    if let question = branchQuestion(on: .popover) { answer(question, with: nil) }
+  }
+
+  /// For leaving a title field while its question is open in the popover.
+  func cancelFiling(ofSession sessionKey: String) {
+    if let question = branchQuestion, question.sessionKey == sessionKey { answer(question, with: nil) }
   }
 
   /// The caller has put the session in `claimingSessions`. This takes it out again.
-  private func assignReserved(_ sessionKey: String, to taskID: String) async -> ActionOutcome {
+  private func assignReserved(
+    _ sessionKey: String, to taskID: String, on surface: FilingSurface
+  ) async -> ActionOutcome {
     defer { claimingSessions.remove(sessionKey) }
     guard let board else { return .failed("The board is not available.") }
     unassignedNotice = nil
     let startedOn = navigation
-    guard let result = await writeLedger({ try board.assignSession(sessionKey: sessionKey, taskId: taskID) })
-    else { return .quitting }
+    let result: Result<String, any Error>
+    switch await file(
+      sessionKey, on: surface,
+      { try board.assignSession(sessionKey: sessionKey, taskId: taskID, choice: $0) })
+    {
+    case .ended(let written): result = written
+    case .stopped(let outcome): return outcome
+    }
     switch result {
     case .success(let taskID):
       await refresh()
@@ -868,9 +950,11 @@ public final class BoardModel {
   /// For a click or drop: reserves the session before the write's task starts, so nothing else can
   /// claim it in between. False when a claim is already in flight.
   @discardableResult
-  public func startAssign(session sessionKey: String, to taskID: String) -> Bool {
+  public func startAssign(
+    session sessionKey: String, to taskID: String, on surface: FilingSurface = .board
+  ) -> Bool {
     guard claimingSessions.insert(sessionKey).inserted else { return false }
-    Task { _ = await assignReserved(sessionKey, to: taskID) }
+    Task { _ = await assignReserved(sessionKey, to: taskID, on: surface) }
     return true
   }
 
