@@ -39,8 +39,7 @@ private final class FakeRegistrar: HotKeyRegistrar {
       #expect(KeyScope.global.refusal(for: KeyChord("k", modifiers)) == nil, "\(modifiers)")
     }
 
-    let temporary = try TemporaryKeymap()
-    defer { temporary.remove() }
+    let temporary = TemporaryKeymap()
     let keymap = temporary.keymap
     let refusal = { (chord: KeyChord) in keymap.refusal(for: chord, binding: .globalShowBoard) }
     #expect(refusal(KeyChord("k", .shift)) == .needsShortcutModifier)
@@ -59,8 +58,7 @@ private final class FakeRegistrar: HotKeyRegistrar {
 
   /// A hot key takes its chord in every app, Kanban's own menus and the palette's field included.
   @Test func aGlobalChordConflictsWithEveryScope() throws {
-    let temporary = try TemporaryKeymap()
-    defer { temporary.remove() }
+    let temporary = TemporaryKeymap()
     let keymap = temporary.keymap
 
     #expect(keymap.refusal(for: KeyChord("k"), binding: .globalShowBoard) == .usedBy(.commandPalette))
@@ -86,8 +84,7 @@ private final class FakeRegistrar: HotKeyRegistrar {
   }
 
   @Test func showBoardDefaultsToControlOptionCommandKAndStoresOnlyOverrides() throws {
-    let temporary = try TemporaryKeymap()
-    defer { temporary.remove() }
+    let temporary = TemporaryKeymap()
     let keymap = temporary.keymap
     #expect(keymap.binding(for: .globalShowBoard) == .chord(showBoardDefault))
     #expect(keymap.display(.globalShowBoard) == "⌃⌥⌘K")
@@ -116,9 +113,8 @@ private final class FakeRegistrar: HotKeyRegistrar {
 
   @Test func storedGlobalOverridesThatBreakARuleFallBack() throws {
     func load(_ entry: Any) throws -> [String?] {
-      let temporary = try TemporaryKeymap(
+      let temporary = TemporaryKeymap(
         stored: ["version": 1, "bindings": ["global.showBoard": entry]] as [String: Any])
-      defer { temporary.remove() }
       return [KeyAction.globalShowBoard, .commandPalette].map(temporary.keymap.display)
     }
     #expect(try load(["key": "k", "modifiers": ["shift"]]) == ["⌃⌥⌘K", "⌘K"])
@@ -130,9 +126,8 @@ private final class FakeRegistrar: HotKeyRegistrar {
   /// A user who bound ⌃⌥⌘K before Show board had it as its default keeps the binding.
   @Test func aNewDefaultNeverTakesAChordTheUserBound() throws {
     let newTaskOverride: [String: Any] = ["key": "k", "modifiers": ["control", "option", "command"]]
-    let temporary = try TemporaryKeymap(
+    let temporary = TemporaryKeymap(
       stored: ["version": 1, "bindings": ["app.newTask": newTaskOverride]] as [String: Any])
-    defer { temporary.remove() }
     let keymap = temporary.keymap
     #expect(keymap.chord(for: .newTask) == showBoardDefault)
     #expect(keymap.binding(for: .globalShowBoard) == nil)
@@ -153,8 +148,7 @@ private final class FakeRegistrar: HotKeyRegistrar {
   }
 
   @Test func theRowWithoutADefaultResetsByClearing() throws {
-    let temporary = try TemporaryKeymap()
-    defer { temporary.remove() }
+    let temporary = TemporaryKeymap()
     let keymap = temporary.keymap
     keymap.bind(KeyChord("p", controlOptionCommand), to: .globalCommandPalette)
 
@@ -178,8 +172,7 @@ private final class FakeRegistrar: HotKeyRegistrar {
     }
     #expect(chord.modifiers == controlOptionCommand)
 
-    let temporary = try TemporaryKeymap()
-    defer { temporary.remove() }
+    let temporary = TemporaryKeymap()
     func announcement(_ event: NSEvent) -> String? {
       var recorder = ShortcutRecorder()
       _ = recorder.send(.arm(.globalShowBoard))
@@ -196,8 +189,7 @@ private final class FakeRegistrar: HotKeyRegistrar {
 
   /// On Dvorak – QWERTY ⌘, global ⌃C registers the key that the palette reads as ⌃J.
   @Test(.needsInstalledLayouts) func aGlobalChordThatTakesAPageOrPaletteKeyIsRefused() throws {
-    let temporary = try TemporaryKeymap()
-    defer { temporary.remove() }
+    let temporary = TemporaryKeymap()
     let keymap = temporary.keymap
     let dvorak = try #require(KeyLayout(id: dvorakQwertyCommand))
     let abc = try #require(KeyLayout(id: "com.apple.keylayout.ABC"))
@@ -221,8 +213,7 @@ private final class FakeRegistrar: HotKeyRegistrar {
 
   /// A layout change, or a new page or palette binding, can make a saved global chord take a key.
   @Test(.needsInstalledLayouts) func registrationLeavesAChordThatTakesAPageOrPaletteKeyOff() throws {
-    let temporary = try TemporaryKeymap()
-    defer { temporary.remove() }
+    let temporary = TemporaryKeymap()
     let keymap = temporary.keymap
     let registrar = FakeRegistrar()
     let hotKeys = GlobalHotKeys(registrar: registrar)
@@ -250,8 +241,7 @@ private final class FakeRegistrar: HotKeyRegistrar {
   }
 
   @Test func registrationFollowsBindingChanges() throws {
-    let temporary = try TemporaryKeymap()
-    defer { temporary.remove() }
+    let temporary = TemporaryKeymap()
     let keymap = temporary.keymap
     let registrar = FakeRegistrar()
     let hotKeys = GlobalHotKeys(registrar: registrar)
@@ -281,8 +271,7 @@ private final class FakeRegistrar: HotKeyRegistrar {
 
   /// Activation, a binding change, and a layout change each update the hot keys while a recorder is armed.
   @Test func recordingKeepsEveryHotKeyOffUntilItEnds() throws {
-    let temporary = try TemporaryKeymap()
-    defer { temporary.remove() }
+    let temporary = TemporaryKeymap()
     let keymap = temporary.keymap
     let registrar = FakeRegistrar()
     let hotKeys = GlobalHotKeys(registrar: registrar)
@@ -303,8 +292,7 @@ private final class FakeRegistrar: HotKeyRegistrar {
 
   /// Reset All moves ⌃⌥⌘K from Open command palette back to Show board, which comes first in the table.
   @Test func aChordThatMovesBetweenActionsRegistersForItsNewAction() throws {
-    let temporary = try TemporaryKeymap()
-    defer { temporary.remove() }
+    let temporary = TemporaryKeymap()
     let keymap = temporary.keymap
     let registrar = FakeRegistrar()
     let hotKeys = GlobalHotKeys(registrar: registrar)
@@ -319,8 +307,7 @@ private final class FakeRegistrar: HotKeyRegistrar {
   }
 
   @Test func aRefusedChordStaysSavedAndShowsWhyUntilItRegisters() throws {
-    let temporary = try TemporaryKeymap()
-    defer { temporary.remove() }
+    let temporary = TemporaryKeymap()
     let keymap = temporary.keymap
     let registrar = FakeRegistrar()
     registrar.refusals[showBoardDefault] = .usedByAnotherApp
@@ -359,8 +346,7 @@ private final class FakeRegistrar: HotKeyRegistrar {
   }
 
   @Test func capturingARefusedChordAnnouncesWhy() throws {
-    let temporary = try TemporaryKeymap()
-    defer { temporary.remove() }
+    let temporary = TemporaryKeymap()
     let keymap = temporary.keymap
     let registrar = FakeRegistrar()
     let controlOptionCommandP = KeyChord("p", controlOptionCommand)
@@ -381,8 +367,7 @@ private final class FakeRegistrar: HotKeyRegistrar {
   }
 
   @Test func theShortcutsSheetListsBoundGlobalKeys() throws {
-    let temporary = try TemporaryKeymap()
-    defer { temporary.remove() }
+    let temporary = TemporaryKeymap()
     let keymap = temporary.keymap
     func rows() -> [String] {
       KeyboardShortcutsView.globalRows(keymap: keymap).map { ([$0.title] + $0.keys).joined(separator: " ") }

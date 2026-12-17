@@ -147,7 +147,7 @@ private struct Away {
 }
 
 @MainActor
-@Suite(.timeLimit(.minutes(1)))
+@Suite(.endsHangs)
 struct CatchUpModelTests {
   @Test func rowsComeFromTheLogsWithWhatHappened() async throws {
     let away = try await Away()
@@ -377,9 +377,7 @@ extension PaletteWindowTests {
   /// A notification can open a detail at any time, also when the window has nothing to show it in.
   @Test(arguments: Cover.allCases)
   func aPageOpenedWhereNobodySeesItIsNewUntilItShows(_ cover: Cover) async throws {
-    let defaults = try TemporaryDefaults()
-    defer { defaults.remove() }
-    let gate = SetupGate(defaults: defaults.defaults) { SetupModel(service: FakeSetupService(), finish: $0) }
+    let gate = SetupGate(defaults: MemoryDefaults()) { SetupModel(service: FakeSetupService(), finish: $0) }
     let hosted = try await host(showing: .setupRoot(gate), fromLogs: true)
     defer { hosted.close() }
     let model = hosted.model
@@ -389,14 +387,13 @@ extension PaletteWindowTests {
     func isNew(_ taskID: String) -> Bool { model.projection?.catchUpRows.contains { $0.id == .task(taskID) } == true }
     hosted.window.reportShown()
     await model.open("KAN-5")
-    #expect(await eventually { !isNew("KAN-5") })
-    await hosted.settle()
+    #expect(await eventually(in: hosted.window) { !isNew("KAN-5") })
 
     switch cover {
     case .closedWindow: hosted.window.close()
     case .setupGuide: gate.open()
     }
-    await hosted.settle()
+    #expect(await eventually(in: hosted.window) { !model.presentsPages })
     try append(blockLine("KAN-5"), to: hosted.directory.appendingPathComponent("tasks.jsonl"))
     await model.refresh()
     #expect(isNew("KAN-5"))
@@ -410,15 +407,13 @@ extension PaletteWindowTests {
     case .closedWindow: hosted.window.reportShown()
     case .setupGuide: try #require(gate.guide).setUpLater()
     }
-    #expect(await eventually { !isNew("KAN-6") })
+    #expect(await eventually(in: hosted.window) { !isNew("KAN-6") })
     #expect(isNew("KAN-5"))
   }
 
   /// Pages can also arrive in a window that is not on screen, such as when a failed read recovers.
   @Test func pagesThatArriveInAHiddenWindowAreNotSeen() async throws {
-    let defaults = try TemporaryDefaults()
-    defer { defaults.remove() }
-    let gate = SetupGate(defaults: defaults.defaults) { SetupModel(service: FakeSetupService(), finish: $0) }
+    let gate = SetupGate(defaults: MemoryDefaults()) { SetupModel(service: FakeSetupService(), finish: $0) }
     gate.open()
     let hosted = try await host(showing: .setupRoot(gate), fromLogs: true)
     defer { hosted.close() }
@@ -426,7 +421,7 @@ extension PaletteWindowTests {
       .write(to: hosted.directory.appendingPathComponent("seen.json"))
     await hosted.model.open("KAN-6")
     try #require(gate.guide).setUpLater()
-    await hosted.settle()
+    try await hosted.waitForTheBoardToTakeKeys()
     try? await Task.sleep(for: .milliseconds(200))
     await hosted.model.refresh()
     #expect(hosted.model.projection?.catchUpRows.contains { $0.id == .task("KAN-6") } == true)
@@ -440,19 +435,21 @@ extension PaletteWindowTests {
       tasks: tasks, catchUp: tasks.map { catchUpEntry(.task(id: $0.id), .finished, [catchUpChange(.turnEnded)]) })
     await hosted.model.refresh()
     hosted.model.section = .catchUp
-    await hosted.settle()
+    try await hosted.waitForTheBoardToTakeKeys()
 
     try await hosted.press(Self.shiftG)
-    await hosted.settle()
     #expect(hosted.model.listSelection(on: .catchUp) == .task("KAN-40"))
     func offset() -> CGFloat { hosted.model.scroll[.catchUp]?.offset.y ?? 0 }
-    let bottom = offset()
-    #expect(bottom > Theme.Metric.windowMinimum.height, "G scrolled only to \(bottom)")
+    #expect(
+      await eventually(in: hosted.window) { offset() > Theme.Metric.windowMinimum.height },
+      "G scrolled only to \(offset())")
 
-    try await hosted.press(TypedKey(name: "⌃U", characters: "u", keyCode: 32, modifiers: .control))
-    await hosted.settle(turns: 20)
+    let bottom = offset()
+    try await hosted.press(Self.controlU)
+    #expect(
+      await eventually(in: hosted.window) { offset() < bottom - Theme.Metric.windowMinimum.height / 4 },
+      "⌃U scrolled only to \(offset())")
     let halfUp = offset()
-    #expect(halfUp < bottom - Theme.Metric.windowMinimum.height / 4, "⌃U scrolled only to \(halfUp)")
 
     hosted.model.section = .board
     hosted.model.scroll[.catchUp] = nil

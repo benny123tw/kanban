@@ -9,7 +9,7 @@ import Testing
 /// minimum size. Serialized, because a palette opening in another offscreen window can keep this one's
 /// search field from taking focus.
 @MainActor
-@Suite(.serialized) struct PaletteWindowTests {
+@Suite(.serialized, .endsHangs) struct PaletteWindowTests {
   enum Layer {
     case palette, shortcuts
     /// The palette alone, without the layer that places it, reporting the size SwiftUI gave it.
@@ -31,7 +31,7 @@ import Testing
     private var key: Bool?
     /// Key presses that went unhandled to the end of the responder chain, where AppKit plays the alert sound. The
     /// window counts them instead of playing it.
-    private(set) var alertSounds = 0
+    fileprivate(set) var alertSounds = 0
     override var isKeyWindow: Bool { key ?? super.isKeyWindow }
     private var shown = false
     override var occlusionState: NSWindow.OcclusionState { shown ? .visible : super.occlusionState }
@@ -54,10 +54,10 @@ import Testing
     func switchAppsAndBack() async {
       key = false
       resignKey()
-      await settle()
+      await update()
       key = true
       becomeKey()
-      await settle()
+      await update()
     }
   }
 
@@ -83,12 +83,9 @@ import Testing
     let host: NSView
     let model: BoardModel
     let board: Snapshots
-    let overlayFade: TimeInterval
     let copied: CopiedText
     let keymap: TemporaryKeymap
     let directory: URL
-
-    func settle(turns: Int = 10) async { await window.settle(turns: turns) }
 
     /// The window need not be key or on screen for `sendEvent` to reach the focused field.
     func send(_ characters: String, keyCode: UInt16, _ modifiers: NSEvent.ModifierFlags = []) throws {
@@ -102,14 +99,14 @@ import Testing
 
     func press(_ characters: String, keyCode: UInt16, _ modifiers: NSEvent.ModifierFlags = []) async throws {
       try send(characters, keyCode: keyCode, modifiers)
-      await settle(turns: 2)
+      await window.update()
     }
 
     func sendEscape() throws { try send("\u{1b}", keyCode: 53) }
 
     func pressEscape() async throws {
       try sendEscape()
-      await settle(turns: 2)
+      await window.update()
     }
 
     /// `/` opens the palette and `?`, the same key with Shift, toggles Keyboard Shortcuts.
@@ -122,32 +119,32 @@ import Testing
 
     func pressOpenKey(for overlay: Overlay) async throws {
       try sendOpenKey(for: overlay)
-      await settle(turns: 2)
+      await window.update()
     }
 
     func open(_ overlay: Overlay) async throws {
       try await pressOpenKey(for: overlay)
-      await settle()
       if overlay == .palette { try await waitForTheSearchField() }
     }
 
+    /// The palette focuses its field in a later update.
     func waitForTheSearchField() async throws {
-      // The palette focuses its field in a later update.
-      for _ in 0..<100 where !(window.firstResponder is NSTextView) { await settle(turns: 1) }
-      try #require(window.firstResponder is NSTextView, "the search field never took focus")
+      try #require(
+        await eventually(in: window) { window.firstResponder is NSTextView }, "the search field never took focus")
     }
 
-    /// Esc, then the open key again before the overlay's fade-out ends. The fade starts no sooner than Esc, so a
-    /// reopen within the fade's duration of Esc lands during it. Neither the fading Keyboard Shortcuts sheet nor its
-    /// accessibility tree shows up in an offscreen window, so the time is what proves it.
-    func reopenWhileFadingOut(_ overlay: Overlay) async throws {
-      let escape = ContinuousClock.now
-      try sendEscape()
-      await settle(turns: 1)
-      try sendOpenKey(for: overlay)
-      try #require(ContinuousClock.now - escape < .seconds(overlayFade), "the overlay finished fading out first")
-      try #require(model.pagesCovered, "the open key did not reach the board")
-      await settle()
+    /// The board asks for the keyboard in a later update than the one that shows it or closes what covered it.
+    func waitForTheBoardToTakeKeys() async throws {
+      // At the top of a page, scrolling up changes nothing but this count. An overlay that fades out can still take
+      // the key, so a press without an alert sound says nothing about the board.
+      let scrollUp = try event(PaletteWindowTests.controlU)
+      let (presses, sounds) = (model.halfPagePresses.count, window.alertSounds)
+      defer { window.alertSounds = sounds }
+      try #require(
+        await eventually(in: window) {
+          if !(window.firstResponder is NSTextView) { window.sendEvent(scrollUp) }
+          return model.halfPagePresses.count > presses
+        }, "the board never took the keyboard")
     }
 
     /// AppKit hands the keyboard to the hosting view, and no view inside it takes it, so the overlay's keys go
@@ -155,12 +152,11 @@ import Testing
     func dropTheKeyboard() async {
       window.makeFirstResponder(nil)
       window.makeFirstResponder(host)
-      await settle()
+      await window.update()
     }
 
     func close() {
       window.close()
-      keymap.remove()
       try? FileManager.default.removeItem(at: directory)
     }
   }
@@ -182,7 +178,7 @@ import Testing
         return try logs.taskDetail(taskId: taskID)
       }, copyText: copied.copy)
     await model.refresh()
-    let keymap = try TemporaryKeymap()
+    let keymap = TemporaryKeymap()
     let window = SwitchingWindow(
       contentRect: NSRect(origin: .zero, size: Theme.Metric.windowMinimum), styleMask: [.titled, .fullSizeContentView],
       backing: .buffered, defer: false)
@@ -214,10 +210,10 @@ import Testing
     host.sizingOptions = []
     window.contentView = host
     let hosted = Hosted(
-      window: window, host: host, model: model, board: board, overlayFade: overlayFade, copied: copied,
-      keymap: keymap, directory: directory)
-    await hosted.settle()
+      window: window, host: host, model: model, board: board, copied: copied, keymap: keymap, directory: directory)
     if model.paletteOpen { try await hosted.waitForTheSearchField() }
+    if case .board = layer { try await hosted.waitForTheBoardToTakeKeys() }
+    await window.update()
     return hosted
   }
 
@@ -245,6 +241,10 @@ import Testing
     func snapped(_ value: CGFloat) -> CGFloat { (value * 1_000).rounded() / 1_000 }
     return NSRect(
       x: snapped(listFrame.minX), y: snapped(bottom), width: snapped(listFrame.width), height: snapped(top - bottom))
+  }
+
+  private static func visibleRows(of list: NSScrollView) -> ClosedRange<CGFloat> {
+    list.documentVisibleRect.minY.rounded()...list.documentVisibleRect.maxY.rounded()
   }
 
   /// Five task rows and the actions run the list past its height limit, so the palette is as tall as it gets.
@@ -283,11 +283,12 @@ import Testing
         try await hosted.press(up, keyCode: 126, [.function, .numericPad])
       }
       selected += move
-      let visible = list.documentVisibleRect
       let span = Self.span(ofRow: selected, in: results)
       #expect(
-        visible.minY.rounded() <= span.lowerBound && span.upperBound <= visible.maxY.rounded(),
-        "\(results.rows[selected].title) spans \(span) but the list shows \(visible.minY)...\(visible.maxY)")
+        await eventually(in: hosted.window) {
+          let visible = Self.visibleRows(of: list)
+          return visible.contains(span.lowerBound) && visible.contains(span.upperBound)
+        }, "\(results.rows[selected].title) spans \(span) but the list shows \(Self.visibleRows(of: list))")
     }
   }
 
@@ -318,6 +319,7 @@ import Testing
     let hosted = try await host([task("KAN-1", .idle)], showing: .measuredPalette(measured))
     defer { hosted.close() }
     try await hosted.press("zq", keyCode: 6)
+    #expect(await eventually(in: hosted.window) { Self.first(NSScrollView.self, in: hosted.host) == nil })
     let short = measured.size
     #expect(short.width == Theme.Metric.paletteWidth)
 
@@ -327,8 +329,7 @@ import Testing
 
   /// Both global hotkeys bound makes the sheet's last group as tall as it gets.
   @Test func keyboardShortcutsIsThePalettesWidthAndFitsTheSmallestWindow() throws {
-    let keymap = try TemporaryKeymap()
-    defer { keymap.remove() }
+    let keymap = TemporaryKeymap()
     #expect(keymap.keymap.bind(KeyChord("p", [.control, .option, .command]), to: .globalCommandPalette) == nil)
     let sheet = NSHostingView(rootView: KeyboardShortcutsView {}.environment(keymap.keymap))
 
@@ -344,8 +345,9 @@ import Testing
     let keymap = hosted.keymap.keymap
     #expect(keymap.bind(KeyChord("p", [.control, .option, .command]), to: .globalCommandPalette) == nil)
     #expect(keymap.bind(KeyChord("j", [.control, .shift]), to: .paletteDown) == nil)
-    await hosted.settle()
 
+    #expect(await eventually(in: hosted.window) { Self.first(NSScrollView.self, in: hosted.host) != nil })
+    await hosted.window.update()
     let groups = try #require(Self.first(NSScrollView.self, in: hosted.host), "the groups do not scroll")
     let shown = groups.convert(groups.bounds, to: nil)
     let content = try #require(groups.documentView).frame
@@ -386,18 +388,15 @@ import Testing
       case .commandReturn: try await hosted.press("\r", keyCode: 36, .command)
       }
     }
-    // The palette runs its action in a task, which needs the test to yield the main actor.
-    for _ in 0..<100 where hosted.model.paletteOpen { try await Task.sleep(for: .milliseconds(10)) }
 
+    if outcome != .stayedOpen { #expect(await eventually(in: hosted.window) { !hosted.model.paletteOpen }) }
     let copied = hosted.copied.latest
     switch outcome {
     case .copied(let command):
       #expect(copied == command)
-      #expect(!hosted.model.paletteOpen)
       #expect(hosted.model.page == .board)
     case .opened(let taskID):
       #expect(copied == nil)
-      #expect(!hosted.model.paletteOpen)
       #expect(hosted.model.page == .task(taskID))
     case .stayedOpen:
       #expect(copied == nil)
@@ -437,20 +436,20 @@ import Testing
       firstRow = "KAN-1"
     }
     await hosted.model.refresh()
-    await hosted.settle()
+    await hosted.window.update()
     #expect(!PaletteResults(query: "", entries: hosted.model.paletteEntries).rows.contains { $0.taskID == "KAN-5" })
 
     try await hosted.press("\r", keyCode: 36, .command)
     try await hosted.press("\r", keyCode: 36)
-    await hosted.settle()
     #expect(hosted.copied.latest == nil)
     #expect(hosted.model.paletteOpen)
     #expect(hosted.model.page == .board)
 
     try await hosted.press(down, keyCode: 125, [.function, .numericPad])
     try await hosted.press("\r", keyCode: 36)
-    for _ in 0..<100 where hosted.model.paletteOpen { try await Task.sleep(for: .milliseconds(10)) }
-    #expect(hosted.model.page == .task(firstRow), "a move from no selection selects the first row")
+    #expect(
+      await eventually(in: hosted.window) { hosted.model.page == .task(firstRow) },
+      "a move from no selection selects the first row")
   }
 
   /// Typing reaches the search field only while it holds the keyboard, and `?` closes the sheet only while the
@@ -458,27 +457,35 @@ import Testing
   private func expectHoldsTheKeyboard(_ overlay: Overlay, in hosted: Hosted) async throws {
     switch overlay {
     case .palette:
+      try await hosted.waitForTheSearchField()
       try await hosted.press("k", keyCode: 40)
       let field = try #require(
         Self.all(NSTextField.self, in: hosted.host).first { $0.currentEditor() != nil }, "no search field took the k")
       #expect(field.stringValue == "k")
     case .shortcuts:
       try #require(hosted.model.shortcutsOpen)
-      try await hosted.pressOpenKey(for: .shortcuts)
-      #expect(!hosted.model.shortcutsOpen)
+      #expect(
+        try await eventually(in: hosted.window) {
+          try hosted.sendOpenKey(for: .shortcuts)
+          return !hosted.model.shortcutsOpen
+        })
     }
   }
 
-  /// A Z typed into the closing palette must not come back with it. The fade lasts far longer than any runner
-  /// takes to reopen, so the closing overlay is still on screen when the open key goes in.
+  /// A Z typed into the closing palette must not come back with it. The fade outlasts the test, so the closing
+  /// overlay is still on screen when the open key goes in.
   @Test(arguments: [Overlay.palette, .shortcuts])
   func anOverlayReopenedWhileItFadesOutStartsFreshWithTheKeyboard(overlay: Overlay) async throws {
-    let hosted = try await host([task("KAN-1", .idle)], showing: .board(overlayFade: 30))
+    let hosted = try await host([task("KAN-1", .idle)], showing: .board(overlayFade: 3_600))
     defer { hosted.close() }
     try await hosted.open(overlay)
     try await hosted.press("z", keyCode: 6)
 
-    try await hosted.reopenWhileFadingOut(overlay)
+    try await hosted.pressEscape()
+    try #require(!hosted.model.pagesCovered)
+    try await hosted.waitForTheBoardToTakeKeys()
+    try await hosted.pressOpenKey(for: overlay)
+    try #require(hosted.model.pagesCovered, "the open key did not reach the board")
     try await expectHoldsTheKeyboard(overlay, in: hosted)
   }
 
@@ -502,10 +509,11 @@ import Testing
     try hosted.sendOpenKey(for: overlay)
     try #require(hosted.model.pagesCovered)
     try hosted.sendEscape()
-    await hosted.settle()
+    await hosted.window.update()
     #expect(!hosted.model.pagesCovered)
     #expect(hosted.model.openTaskID == "KAN-1")
 
+    try await hosted.waitForTheBoardToTakeKeys()
     try await hosted.pressEscape()
     #expect(hosted.model.openTaskID == nil)
   }

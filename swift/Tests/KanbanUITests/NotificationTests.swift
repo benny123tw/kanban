@@ -26,7 +26,7 @@ final class FakeNotificationSink: NotificationSink {
 }
 
 @MainActor
-@Suite(.timeLimit(.minutes(1)))
+@Suite(.endsHangs)
 struct NotificationTests {
   @Test func startupShowsAttentionAndWithdrawsOnlyStaleDeliveredIDs() async throws {
     let directory = try LiveFixture.makeDirectory()

@@ -164,6 +164,7 @@ public final class BoardModel {
   @ObservationIgnored private let readDetail: @Sendable (Board, DetailTarget) throws -> LoadedDetail
   @ObservationIgnored private let readLiveDetail: @Sendable (Board, DetailTarget, UInt64) throws -> LoadedDetail
   @ObservationIgnored private let stopBoard: @Sendable (Board) async -> Void
+  @ObservationIgnored private let beforeWrite: @Sendable () -> Void
   @ObservationIgnored private let notificationSink: (any NotificationSink)?
   @ObservationIgnored private let attentionNotifier: AttentionNotifier?
   @ObservationIgnored let copyText: @MainActor (String) -> Void
@@ -175,7 +176,7 @@ public final class BoardModel {
   private(set) var navigation = 0
   /// Whether the board window shows the pages. A closed window does not, and neither does one where the setup guide or
   /// a failure takes their place, although the model still opens and reads details then.
-  @ObservationIgnored private var presentsPages = false
+  @ObservationIgnored private(set) var presentsPages = false
   @ObservationIgnored private var completedReads = 0
   @ObservationIgnored private var reader: Task<Void, Never>?
 
@@ -244,6 +245,7 @@ public final class BoardModel {
     stopBoard: @escaping @Sendable (Board) async -> Void = { board in
       await runBlocking { board.stop() }
     },
+    beforeWrite: @escaping @Sendable () -> Void = {},
     notificationSink: (any NotificationSink)? = nil,
     copyText: @escaping @MainActor (String) -> Void = { NSPasteboard.general.replaceContents(with: $0) },
     snoozeTimes: SnoozeTimes = SnoozeTimes(), clock: @escaping @MainActor () -> Date = { Date() },
@@ -256,6 +258,7 @@ public final class BoardModel {
     self.readDetail = readDetail
     self.readLiveDetail = readLiveDetail
     self.stopBoard = stopBoard
+    self.beforeWrite = beforeWrite
     self.snoozeTimes = snoozeTimes
     self.clock = clock
     self.notificationSink = notificationSink
@@ -445,8 +448,10 @@ public final class BoardModel {
     quitHolds += 1
     defer { releaseQuit() }
     let directory = explicitDirectory
+    let beforeWrite = beforeWrite
     return await runBlocking {
-      Result {
+      beforeWrite()
+      return Result {
         try DirectoryUnavailable.check(directory)
         return try write()
       }

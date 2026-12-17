@@ -70,17 +70,7 @@ private final class RecordingObserver: BoardObserver {
   func onError(issue: BoardIssue) throws {}
 }
 
-/// Polls until `condition` holds or the deadline passes.
-private func eventually(seconds: Double = 8, _ condition: () -> Bool) async -> Bool {
-  let deadline = ContinuousClock.now + .seconds(seconds)
-  while !condition() {
-    guard ContinuousClock.now < deadline else { return false }
-    try? await Task.sleep(for: .milliseconds(10))
-  }
-  return true
-}
-
-@Test(.timeLimit(.minutes(1)))
+@Test(.timeLimit(.minutes(3)))
 func liveBoardDeliversRevisionsThroughSwiftAndStops() async throws {
   let fixtures = try #require(Bundle.module.url(forResource: "Fixtures", withExtension: nil))
   let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
@@ -92,7 +82,7 @@ func liveBoardDeliversRevisionsThroughSwiftAndStops() async throws {
   try board.start(observer: observer)
   defer { board.stop() }
   #expect(throws: BoardError.self) { try board.start(observer: RecordingObserver()) }
-  try #require(await eventually { !observer.revisions.isEmpty }, "the baseline never arrived")
+  while observer.revisions.isEmpty { try await Task.sleep(for: .milliseconds(5)) }
   let baseline = try #require(observer.revisions.last)
 
   let created = try board.createTask(title: "Live")

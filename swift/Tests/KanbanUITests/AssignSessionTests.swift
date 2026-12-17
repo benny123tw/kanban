@@ -66,7 +66,7 @@ import Testing
 }
 
 @MainActor
-@Test func onlyTheSessionThisWindowDragsCanBeDropped() async throws {
+@Test(.endsHangs) func onlyTheSessionThisWindowDragsCanBeDropped() async throws {
   let directory = try LiveFixture.makeDirectory()
   defer { try? FileManager.default.removeItem(at: directory) }
   let model = BoardModel(dataDirectory: directory.path, loadNow: false)

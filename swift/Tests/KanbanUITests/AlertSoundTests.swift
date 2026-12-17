@@ -91,7 +91,7 @@ extension PaletteWindowTests {
       [task("KAN-1", .idle), task("KAN-2", .idle)], showing: .board(openTask: surface == .detail ? "KAN-1" : nil))
     defer { hosted.close() }
     if surface.section != .board { hosted.model.section = surface.section }
-    await hosted.settle()
+    try await hosted.waitForTheBoardToTakeKeys()
     let page = hosted.model.page
 
     for key in surface.idleKeys {
@@ -112,7 +112,7 @@ extension PaletteWindowTests {
     try hosted.sendOpenKey(for: overlay)
     try #require(hosted.model.pagesCovered)
     for key in [TypedKey.letter, .down, .returnKey, .controlH, .optionJ] { try hosted.send(key) }
-    await hosted.settle()
+    await hosted.window.update()
 
     #expect(hosted.window.alertSounds == 0)
     #expect(hosted.model.pagesCovered)
@@ -140,7 +140,7 @@ extension PaletteWindowTests {
     #expect(try hosted.host.performKeyEquivalent(with: hosted.event(newTask)))
     #expect(hosted.model.newTaskRequested)
     hosted.model.newTaskRequested = false
-    await hosted.settle()
+    await hosted.window.update()
 
     let before = hosted.window.alertSounds
     try await hosted.press(.commandJ)
@@ -154,7 +154,7 @@ extension PaletteWindowTests {
     defer { hosted.close() }
     #expect(hosted.keymap.keymap.bind(KeyChord("e", .control), to: .boardCursorDown) == nil)
     #expect(hosted.keymap.keymap.bind(KeyChord("k", .option), to: .boardCursorUp) == nil)
-    await hosted.settle()
+    await hosted.window.update()
     let controlE = TypedKey(name: "⌃E", characters: "\u{5}", keyCode: 14, modifiers: .control, ignoringModifiers: "e")
     let optionK = TypedKey(name: "⌥K", characters: "˚", keyCode: 40, modifiers: .option, ignoringModifiers: "k")
 
@@ -202,6 +202,7 @@ extension PaletteWindowTests {
     try await hosted.press(.letter)
     #expect(hosted.window.alertSounds == alertSounds)
     try await hosted.press(.tab)
+    try await hosted.waitForTheEditField()
     try await hosted.press(TypedKey(name: "q", characters: "q", keyCode: 12))
     #expect(hosted.model.draft?.text == "q")
   }
@@ -239,7 +240,7 @@ extension PaletteWindowTests.Hosted {
 
   func press(_ key: PaletteWindowTests.TypedKey) async throws {
     try send(key)
-    await settle(turns: 2)
+    await window.update()
   }
 
   /// The second press counts only within a second of the first, and one update can take longer on a busy runner, so
@@ -249,9 +250,9 @@ extension PaletteWindowTests.Hosted {
     try await press(PaletteWindowTests.g)
   }
 
+  /// The edit focuses its field in a later update.
   func waitForTheEditField() async throws {
-    // The edit focuses its field in a later update.
-    for _ in 0..<100 where !(window.firstResponder is NSTextView) { await settle(turns: 1) }
-    try #require(window.firstResponder is NSTextView, "the edit's field never took focus")
+    try #require(
+      await eventually(in: window) { window.firstResponder is NSTextView }, "the edit's field never took focus")
   }
 }

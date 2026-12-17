@@ -95,19 +95,15 @@ import Testing
   #expect(!FileManager.default.fileExists(atPath: directory.path))
 }
 
-/// Holds the first snapshot read until the test releases it. Every wait has a time limit,
-/// so a failing test reports instead of hanging.
+/// Holds the first snapshot read until the test releases it.
 private final class ReadGate: @unchecked Sendable {
-  static let limit: DispatchTimeInterval = .seconds(10)
   private let lock = NSLock()
   private var reads = 0
-  private let firstStarted = DispatchSemaphore(value: 0)
-  private let gate = DispatchSemaphore(value: 0)
+  private let gate = Hold()
 
-  /// False if the first read never started within the limit.
-  func waitForFirstRead() -> Bool { firstStarted.wait(timeout: .now() + Self.limit) == .success }
+  var holdsTheFirstRead: Bool { gate.arrivals > 0 }
 
-  func release() { gate.signal() }
+  func release() { gate.release() }
 
   func read(_ board: Board) throws -> BoardSnapshot {
     lock.lock()
@@ -115,16 +111,13 @@ private final class ReadGate: @unchecked Sendable {
     let first = reads == 1
     lock.unlock()
     guard first else { return try board.snapshot() }
-    defer {
-      firstStarted.signal()
-      _ = gate.wait(timeout: .now() + Self.limit)
-    }
+    defer { gate.wait() }
     return try board.snapshot()
   }
 }
 
 @MainActor
-@Test func createAfterAnInFlightRefreshShowsAndSelectsTheNewCard() async throws {
+@Test(.endsHangs, .opensHolds) func createAfterAnInFlightRefreshShowsAndSelectsTheNewCard() async throws {
   let directory = try LiveFixture.makeDirectory()
   defer { try? FileManager.default.removeItem(at: directory) }
   let gate = ReadGate()
@@ -132,19 +125,12 @@ private final class ReadGate: @unchecked Sendable {
     dataDirectory: directory.path, launchError: nil, loadNow: false, readSnapshot: gate.read)
 
   let stale = Task { await model.refresh() }
-  let started = await runBlocking { gate.waitForFirstRead() }
-  try #require(started, "the first read never started")
+  try #require(await eventually { gate.holdsTheFirstRead }, "the first read never started")
   #expect(model.isRefreshing)
 
   let create = Task { await model.createTask(title: "Fresh") }
-  // Release the paused read even if the write fails, so the test can finish.
   let log = directory.appendingPathComponent("tasks.jsonl")
-  let deadline = ContinuousClock.now + .seconds(5)
-  while (try? String(contentsOf: log, encoding: .utf8))?.contains("Fresh") != true,
-    ContinuousClock.now < deadline
-  {
-    try? await Task.sleep(for: .milliseconds(5))
-  }
+  #expect(await eventually { (try? String(contentsOf: log, encoding: .utf8))?.contains("Fresh") == true })
   gate.release()
 
   #expect(await create.value == .created(taskID: "KAN-8"))

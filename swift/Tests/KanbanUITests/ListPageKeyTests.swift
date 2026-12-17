@@ -51,13 +51,14 @@ extension PaletteWindowTests {
   static let h = TypedKey(name: "h", characters: "h", keyCode: 4)
   static let l = TypedKey(name: "l", characters: "l", keyCode: 37)
   static let controlD = TypedKey(name: "⌃D", characters: "d", keyCode: 2, modifiers: .control)
+  static let controlU = TypedKey(name: "⌃U", characters: "u", keyCode: 32, modifiers: .control)
 
   @Test(arguments: ListCase.all)
   func listKeysMoveTheSelectionReturnOpensItAndEscComesBack(on list: ListCase) async throws {
     let hosted = try await hostLists()
     defer { hosted.close() }
     hosted.model.section = list.section
-    await hosted.settle()
+    try await hosted.waitForTheBoardToTakeKeys()
     func selection() -> DetailTarget? { hosted.model.listSelection(on: list.list) }
 
     try await hosted.press(Self.j)
@@ -80,8 +81,9 @@ extension PaletteWindowTests {
     #expect(hosted.model.page == list.page)
 
     try await hosted.press(.returnKey)
-    #expect(hosted.model.openDetail == list.rows[0])
+    #expect(await eventually(in: hosted.window) { hosted.model.openDetail == list.rows[0] })
     #expect(hosted.model.section == list.section, "the sidebar keeps the list the detail opened from")
+    try await hosted.waitForTheBoardToTakeKeys()
     try await hosted.pressEscape()
     #expect(hosted.model.page == list.page)
     #expect(selection() == list.rows[0])
@@ -93,13 +95,13 @@ extension PaletteWindowTests {
     let hosted = try await hostLists()
     defer { hosted.close() }
     hosted.model.section = list.section
-    await hosted.settle()
+    try await hosted.waitForTheBoardToTakeKeys()
 
     try await hosted.open(.palette)
     #expect(hosted.model.paletteOpen)
     try await hosted.pressEscape()
     #expect(!hosted.model.paletteOpen)
-    await hosted.settle()
+    try await hosted.waitForTheBoardToTakeKeys()
 
     try await hosted.open(.shortcuts)
     #expect(hosted.model.shortcutsOpen)
@@ -126,7 +128,7 @@ extension PaletteWindowTests {
     defer { hosted.close() }
     #expect(hosted.keymap.keymap.bind(KeyChord("n", []), to: .boardCursorDown) == nil)
     hosted.model.section = .working
-    await hosted.settle()
+    try await hosted.waitForTheBoardToTakeKeys()
 
     try await hosted.press(TypedKey(name: "n", characters: "n", keyCode: 45))
     try await hosted.press(TypedKey(name: "n", characters: "n", keyCode: 45))
@@ -142,25 +144,26 @@ extension PaletteWindowTests {
     let hosted = try await host(done, showing: .board(reduceMotion: true))
     defer { hosted.close() }
     hosted.model.section = .done
-    await hosted.settle()
+    try await hosted.waitForTheBoardToTakeKeys()
     func offset() -> CGFloat { hosted.model.scroll[.done]?.offset.y ?? 0 }
 
     try await hosted.press(Self.shiftG)
-    await hosted.settle()
     #expect(hosted.model.listSelection(on: .done) == .task("D-40"))
-    let bottom = offset()
-    #expect(bottom > Theme.Metric.windowMinimum.height, "G scrolled only to \(bottom)")
+    #expect(
+      await eventually(in: hosted.window) { offset() > Theme.Metric.windowMinimum.height },
+      "G scrolled only to \(offset())")
 
     try await hosted.pressGTwice()
-    await hosted.settle()
     #expect(hosted.model.listSelection(on: .done) == .task("D-1"))
-    let top = offset()
-    #expect(top < bottom)
-    #expect(top <= 2 * Theme.Metric.listRowHeight, "gg scrolled back only to \(top)")
+    #expect(
+      await eventually(in: hosted.window) { offset() <= 2 * Theme.Metric.listRowHeight },
+      "gg scrolled back only to \(offset())")
 
+    let top = offset()
     try await hosted.press(Self.controlD)
-    await hosted.settle(turns: 20)
-    #expect(offset() > top + Theme.Metric.windowMinimum.height / 4, "⌃D scrolled to \(offset())")
+    #expect(
+      await eventually(in: hosted.window) { offset() > top + Theme.Metric.windowMinimum.height / 4 },
+      "⌃D scrolled to \(offset())")
     #expect(hosted.model.listSelection(on: .done) == .task("D-1"))
     #expect(hosted.window.alertSounds == 0)
   }

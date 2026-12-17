@@ -4,10 +4,10 @@ import Testing
 
 @testable import KanbanUI
 
-/// The setup guide in an offscreen window, with its checks slowed until one takes minutes. A check that draws itself
+/// The setup guide in an offscreen window, with its checks slowed until one takes days. A check that draws itself
 /// is then still missing long after its step appeared, and one that was already there is complete.
 @MainActor
-@Suite(.serialized) struct SetupCheckTests {
+@Suite(.serialized, .endsHangs) struct SetupCheckTests {
   @MainActor struct Hosted {
     let window: NSWindow
     let model: SetupModel
@@ -16,13 +16,13 @@ import Testing
 
     func skip() async {
       model.skip()
-      await window.settle()
+      await window.update()
     }
 
     /// Presses the primary button, as a person would, after the guide has drawn the last change.
     func primary() async {
       await model.primary()
-      await window.settle(turns: 4)
+      await window.update()
     }
 
     /// How much green the guide shows, in whole 16 pt checks.
@@ -40,7 +40,7 @@ import Testing
     private func count(_ matches: @escaping @Sendable (Int, Int, Int) -> Bool) async throws -> (
       checks: Double, area: CGRect
     ) {
-      await window.settle()
+      await window.update()
       let host = try #require(window.contentView)
       // Twice the size on every display: a check that has only started is a dot too faint to count at 1x.
       let scale = 2
@@ -60,28 +60,57 @@ import Testing
       )
     }
 
-    /// Off the main actor, which every suite's tests share.
+    /// Off the main actor, which every suite's tests share. A debug build takes most of a second to look at each of
+    /// the picture's four million pixels, so this skips a row that repeats the one above and a pixel that repeats the
+    /// one before.
     @concurrent nonisolated private static func count(
       _ matches: @Sendable (Int, Int, Int) -> Bool, in pixels: Data, rowBytes: Int, width: Int
     ) async -> (Int, CGRect) {
       var count = 0
       var area = CGRect.null
       pixels.withUnsafeBytes { bytes in
+        guard let base = bytes.baseAddress else { return }
+        var inRow = 0
+        var columns = CGRect.null
         for row in 0..<bytes.count / rowBytes {
-          for column in 0..<width {
-            let pixel = row * rowBytes + column * 4
-            if matches(Int(bytes[pixel]), Int(bytes[pixel + 1]), Int(bytes[pixel + 2])) {
-              count += 1
-              area = area.union(CGRect(x: column, y: row, width: 1, height: 1))
-            }
+          let start = base + row * rowBytes
+          if row == 0 || memcmp(start, start - rowBytes, width * 4) != 0 {
+            (inRow, columns) = Self.matches(matches, inRowAt: start.assumingMemoryBound(to: UInt32.self), width: width)
           }
+          count += inRow
+          area = area.union(columns.offsetBy(dx: 0, dy: CGFloat(row)))
         }
       }
       return (count, area)
     }
+
+    nonisolated private static func matches(
+      _ matches: (Int, Int, Int) -> Bool, inRowAt colors: UnsafePointer<UInt32>, width: Int
+    ) -> (Int, CGRect) {
+      var count = 0
+      var first: Int?
+      var last = 0
+      var previous = ~colors[0]
+      var matched = false
+      var column = 0
+      while column < width {
+        let color = colors[column]
+        if color != previous {
+          previous = color
+          matched = matches(Int(color & 0xff), Int(color >> 8 & 0xff), Int(color >> 16 & 0xff))
+        }
+        if matched {
+          count += 1
+          first = first ?? column
+          last = column
+        }
+        column += 1
+      }
+      return (count, first.map { CGRect(x: $0, y: 0, width: last + 1 - $0, height: 1) } ?? .null)
+    }
   }
 
-  private func host(_ service: FakeSetupService, speed: Double = 0.001, reduceMotion: Bool = false) async -> Hosted {
+  private func host(_ service: FakeSetupService, speed: Double = 0.000_001, reduceMotion: Bool = false) async -> Hosted {
     _ = NSApplication.shared
     let model = SetupModel(service: service) { _ in }
     let window = NSWindow(
@@ -95,7 +124,7 @@ import Testing
     let host = NSHostingView(rootView: root)
     host.sizingOptions = []
     window.contentView = host
-    await window.settle()
+    await window.update()
     return Hosted(window: window, model: model)
   }
 
@@ -143,7 +172,7 @@ import Testing
     await hosted.primary()
     #expect(try await hosted.checks() == 0)
     await hosted.primary()
-    #expect(try await hosted.checks() > 2.5)
+    #expect(try await eventually { try await hosted.checks() > 2.5 })
   }
 
   /// Installing hooks shortens the text above the cards, so they move up as the check starts.
@@ -154,6 +183,8 @@ import Testing
       defer { hosted.close() }
       for _ in 0..<5 { await hosted.primary() }
       #expect(hosted.model.installResults != nil)
+      let drawn = speed > 1 ? 0.8 : 0
+      #expect(try await eventually { try await hosted.checks() > drawn })
       areas.append(try await hosted.green().area)
     }
     #expect(!areas[0].isNull && areas[1].insetBy(dx: -1, dy: -1).contains(areas[0]), "\(areas)")
@@ -166,11 +197,11 @@ import Testing
     let model = hosted.model
     for _ in 0..<3 { await hosted.primary() }
     #expect(model.step == .agents)
-    await hosted.window.settle()
+    await hosted.window.update()
 
     model.back()
     #expect(model.step == .tools)
-    #expect(try await hosted.checks() > 2.5)
+    #expect(try await eventually { try await hosted.checks() > 2.5 })
 
     for _ in 0..<4 { await hosted.primary() }
     #expect(model.step == .workflow)
@@ -179,16 +210,16 @@ import Testing
     #expect(model.step == .notify && model.notifications == .on)
     service.authorization = .on
     model.back()
-    await hosted.window.settle()
+    await hosted.window.update()
     #expect(model.step == .workflow)
-    #expect(try await hosted.checks() > 0.8)
+    #expect(try await eventually { try await hosted.checks() > 0.8 })
     model.back()
     #expect(model.step == .review)
-    #expect(try await hosted.checks() > 0.8)
+    #expect(try await eventually { try await hosted.checks() > 0.8 })
     await hosted.primary()
     await hosted.primary()
     #expect(model.step == .notify)
-    #expect(try await hosted.checks() > 0.8)
+    #expect(try await eventually { try await hosted.checks() > 0.8 })
   }
 
   @Test func whatWasAlreadySetUpDoesNotDrawItselfAgain() async throws {
@@ -201,7 +232,7 @@ import Testing
     let entering = Task { await model.primary() }
     await service.waitForPathCheck()
     let tools = 1.6..<2.5
-    #expect(tools.contains(try await hosted.checks()))
+    #expect(try await eventually { tools.contains(try await hosted.checks()) })
     service.resolvePathCheck(.found)
     await entering.value
     #expect(tools.contains(try await hosted.checks()), "the PATH check just ran, so it draws")
@@ -214,7 +245,7 @@ import Testing
     #expect(try await hosted.checks() == 0)
     await hosted.skip()
     #expect(model.step == .notify && model.notifications == .on)
-    #expect(try await hosted.checks() > 0.8)
+    #expect(try await eventually { try await hosted.checks() > 0.8 })
   }
 
   @Test func failuresAndUnansweredStepsGetNoCheck() async throws {
@@ -246,19 +277,18 @@ import Testing
     let hosted = await host(service, speed: 1000)
     defer { hosted.close() }
     for _ in 0..<2 { await hosted.primary() }
-    #expect(try await hosted.red() > 0.3)
+    #expect(try await eventually { try await hosted.red() > 0.3 })
 
-    var during: [Double] = []
+    var during: Double?
     service.nextToolStatuses = nil
-    service.duringInstall = {
-      try await Task.sleep(for: Theme.Motion.loaderDelay + .milliseconds(100))
-      during = [try await hosted.red(), try await hosted.checks()]
-    }
     let before = try await hosted.checks()
+    service.duringInstall = {
+      #expect(try await eventually { try await hosted.checks() > before }, "the arcs are turning")
+      during = try await hosted.red()
+    }
     await hosted.primary()
-    #expect(during.first == 0)
-    #expect(during.last ?? 0 > before, "the arcs are turning")
-    #expect(try await hosted.checks() > 2.5)
+    #expect(during == 0)
+    #expect(try await eventually { try await hosted.checks() > 2.5 })
   }
 
   @Test func retryingHooksShowsProgressOnThatAgent() async throws {
@@ -267,22 +297,20 @@ import Testing
     let hosted = await host(service, speed: 1000)
     defer { hosted.close() }
     for _ in 0..<5 { await hosted.primary() }
+    #expect(try await eventually { try await hosted.checks() > 0.8 })
     let before = try await hosted.green()
     let error = try await hosted.red()
 
-    var during: (checks: Double, area: CGRect)?
-    var oldError: Double?
+    var during: Double?
     service.duringInstall = {
-      try await Task.sleep(for: Theme.Motion.loaderDelay + .milliseconds(300))
-      during = try await hosted.green()
-      oldError = try await hosted.red()
+      #expect(try await eventually { try await hosted.green().area.maxY > before.area.maxY + 40 })
+      // Each red mark is about a third of a check: the one in the header goes, and the one in the callout dims.
+      #expect(try await eventually { try await hosted.red() < error - 0.6 })
+      during = try await hosted.green().checks
     }
     await hosted.model.retry(.codex)
     let retrying = try #require(during)
-    #expect(retrying.checks > before.checks && retrying.checks < before.checks + 0.8)
-    #expect(retrying.area.maxY > before.area.maxY + 40)
-    // Each red mark is about a third of a check: the one in the header goes, and the one in the callout dims.
-    #expect(oldError ?? error < error - 0.6)
+    #expect(retrying > before.checks && retrying < before.checks + 0.8)
   }
 
   @Test func reduceMotionFadesWholeChecksIn() async throws {
@@ -290,7 +318,7 @@ import Testing
     defer { hosted.close() }
     await hosted.primary()
     await hosted.primary()
-    #expect(try await hosted.checks() > 2.5)
+    #expect(try await eventually { try await hosted.checks() > 2.5 })
   }
 
   /// The large check is drawn on arrival, above rows that are already settled.

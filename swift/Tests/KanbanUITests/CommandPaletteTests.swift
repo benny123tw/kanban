@@ -67,8 +67,7 @@ private let resumableBoard = [
   ("j", KeyAction.paletteDown), ("n", .paletteDown), ("k", .paletteUp), ("p", .paletteUp),
 ])
 func controlChordsMoveThePaletteSelection(key: String, movement: KeyAction) throws {
-  let temporary = try TemporaryKeymap()
-  defer { temporary.remove() }
+  let temporary = TemporaryKeymap()
   let letter = try #require(key.first)
   let capital = try #require(key.uppercased().first)
   for phase in [KeyPress.Phases.down, .repeat] {
@@ -82,8 +81,7 @@ func controlChordsMoveThePaletteSelection(key: String, movement: KeyAction) thro
 
 @MainActor
 @Test func defaultPaletteSelectionChordsRequireControlAlone() throws {
-  let temporary = try TemporaryKeymap()
-  defer { temporary.remove() }
+  let temporary = TemporaryKeymap()
   let otherChords: [(KeyEquivalent, EventModifiers)] = [
     ("k", [.control, .shift]), ("k", .command), ("j", [.control, .option]),
     ("k", [.control, .function]), ("j", []), ("k", []), ("d", .control),
@@ -182,8 +180,7 @@ func controlChordsMoveThePaletteSelection(key: String, movement: KeyAction) thro
   #expect(results.id(movingFrom: "task:KAN-1", by: -1) == "task:KAN-1")
   #expect(results.id(movingFrom: "section:catchUp", by: 1) == "section:catchUp")
 
-  let keymap = try TemporaryKeymap()
-  defer { keymap.remove() }
+  let keymap = TemporaryKeymap()
   func keys(_ entries: [PaletteEntry]) -> [String?] {
     entries.map { entry in
       guard case .action(let shortcut) = entry.kind else { return nil }
@@ -267,7 +264,7 @@ private final class ChangingLogs: @unchecked Sendable {
   private let unchanged: TaskView
   private var detailRead: TaskView?
   private var held = false
-  private let gate = DispatchSemaphore(value: 0)
+  private let gate = Hold()
 
   init(_ task: TaskView, beside unchanged: TaskView) {
     board = task
@@ -278,7 +275,7 @@ private final class ChangingLogs: @unchecked Sendable {
     lock.withLock { (self.board, detailRead, held) = (board, detail, holdingTheNextRead) }
   }
 
-  func release() { gate.signal() }
+  func release() { gate.release() }
 
   func snapshot() -> BoardSnapshot { lock.withLock { KanbanUITests.snapshot(tasks: [board, unchanged]) } }
 
@@ -287,13 +284,13 @@ private final class ChangingLogs: @unchecked Sendable {
       defer { held = false }
       return (detailRead ?? board, held)
     }
-    if hold { _ = gate.wait(timeout: .now() + 10) }
+    if hold { gate.wait() }
     return KanbanUITests.detail(task)
   }
 }
 
 @MainActor
-@Test func copyingTheOpenTasksCommandTakesItsDetailOnceThisVisitHasReadIt() async throws {
+@Test(.endsHangs, .opensHolds) func copyingTheOpenTasksCommandTakesItsDetailOnceThisVisitHasReadIt() async throws {
   func needsYou(_ sessions: SessionView...) -> TaskView { task("KAN-1", .needsYou, sessions: sessions) }
   let logs = ChangingLogs(
     needsYou(session("s1", state: .needsInput, last: 1, resume: "claude --resume s1")),
@@ -338,8 +335,7 @@ private final class ChangingLogs: @unchecked Sendable {
 
 @MainActor
 @Test func theFooterShowsTheArrowsAndAddsReboundMoveKeys() throws {
-  let temporary = try TemporaryKeymap()
-  defer { temporary.remove() }
+  let temporary = TemporaryKeymap()
   let keymap = temporary.keymap
   func footer(copyEnabled: Bool = true) -> [String] {
     PaletteFooter.hints(keymap: keymap, copyEnabled: copyEnabled).map { hint in

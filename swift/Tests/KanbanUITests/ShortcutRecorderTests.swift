@@ -132,22 +132,16 @@ private let commandR = KeyChord("r")
   }
 
   @MainActor
-  @Test func aClickOutsideTheArmedFieldDisarmsIt() throws {
+  @Test func aClickOutsideTheArmedFieldDisarmsIt() {
     let window = NSWindow(
       contentRect: NSRect(x: 0, y: 0, width: 300, height: 200), styleMask: [.titled], backing: .buffered, defer: false)
     let field = ShortcutKeyMonitor.MonitorView(frame: NSRect(x: 20, y: 20, width: 96, height: 24))
     window.contentView?.addSubview(field)
-    func click(_ x: CGFloat, _ y: CGFloat, in target: NSWindow? = nil) throws -> NSEvent {
-      try #require(
-        NSEvent.mouseEvent(
-          with: .leftMouseDown, location: NSPoint(x: x, y: y), modifierFlags: [], timestamp: 0,
-          windowNumber: (target ?? window).windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1))
-    }
-    #expect(try !field.disarms(on: click(30, 30)))
-    #expect(try field.disarms(on: click(200, 150)))
+    #expect(!field.disarms(onClickAt: NSPoint(x: 30, y: 30), in: window))
+    #expect(field.disarms(onClickAt: NSPoint(x: 200, y: 150), in: window))
     let other = NSWindow(
       contentRect: NSRect(x: 0, y: 0, width: 300, height: 200), styleMask: [.titled], backing: .buffered, defer: false)
-    #expect(try !field.disarms(on: click(200, 150, in: other)))
+    #expect(!field.disarms(onClickAt: NSPoint(x: 200, y: 150), in: other))
   }
 }
 
@@ -155,8 +149,7 @@ private let commandR = KeyChord("r")
 /// reach SwiftUI's key equivalents without a relaunch.
 @MainActor
 @Test func popoverButtonsFollowARebindingWithoutRelaunch() async throws {
-  let keymap = try TemporaryKeymap()
-  defer { keymap.remove() }
+  let keymap = TemporaryKeymap()
   let model = BoardModel(dataDirectory: nil, launchError: "fixture")
   var boardPresented = 0
   let window = NSWindow(
@@ -166,7 +159,7 @@ private let commandR = KeyChord("r")
       .environment(keymap.keymap))
 
   func press(_ keyCode: Int, _ characters: String, _ flags: NSEvent.ModifierFlags) async throws -> Bool {
-    await window.settle(turns: 3)
+    await window.update()
     model.newTaskRequested = false
     let event = try keyEvent(keyCode, characters, flags)
     _ = window.contentView?.performKeyEquivalent(with: event)

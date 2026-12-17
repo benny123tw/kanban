@@ -108,7 +108,7 @@ extension DetailTarget {
 }
 
 @MainActor
-@Suite(.timeLimit(.minutes(1)))
+@Suite(.endsHangs)
 struct PinSnoozeModelTests {
   /// Wednesday, June 10, 2099 at 14:20 in New York. Core refuses a time that is not in the future of the real clock.
   private static let wednesday = newYork.calendar.date(

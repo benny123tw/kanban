@@ -7,7 +7,7 @@ import Testing
 @testable import KanbanUI
 
 @MainActor
-@Suite(.timeLimit(.minutes(1)))
+@Suite(.endsHangs)
 struct SetupWorkflowTests {
   /// A service whose command-line tools are this app's.
   private func service(_ workflow: [AgentInstructions]? = nil) -> FakeSetupService {
@@ -391,7 +391,7 @@ struct SetupWorkflowTests {
     window.appearance = NSAppearance(named: scheme == .dark ? .darkAqua : .aqua)
     window.contentView = host
     defer { window.close() }
-    await window.settle()
+    #expect(await eventually(in: window) { Self.scrollViews(in: host).count == 3 })
 
     #expect(window.contentMinSize == Theme.Metric.windowMinimum)
     let scrolls = Self.scrollViews(in: host)

@@ -13,11 +13,10 @@ import Testing
     let guide: SetupModel
     let intro: IntroModel
     let player: FakeIntroPlayer
-    let defaults: TemporaryDefaults
 
     func tick(at seconds: TimeInterval) async {
       intro.tick(at: Date(timeIntervalSinceReferenceDate: seconds))
-      await window.settle(turns: 3)
+      await window.update()
     }
 
     func press(_ characters: String, keyCode: UInt16) async throws {
@@ -27,7 +26,7 @@ import Testing
           windowNumber: window.windowNumber, context: nil, characters: characters,
           charactersIgnoringModifiers: characters, isARepeat: false, keyCode: keyCode))
       _ = window.performKeyEquivalent(with: event)
-      await window.settle(turns: 3)
+      await window.update()
     }
 
     func pressReturn() async throws { try await press("\r", keyCode: 36) }
@@ -42,7 +41,6 @@ import Testing
 
     func close() {
       window.close()
-      defaults.remove()
     }
   }
 
@@ -50,10 +48,9 @@ import Testing
     _ size: CGSize = Theme.Metric.windowDefault, appearance: NSAppearance.Name = .darkAqua, reduceMotion: Bool = false
   ) async throws -> Hosted {
     _ = NSApplication.shared
-    let defaults = try TemporaryDefaults()
     let player = FakeIntroPlayer()
     player.starts = false
-    let gate = SetupGate(defaults: defaults.defaults, makeIntroPlayer: { player }) {
+    let gate = SetupGate(defaults: MemoryDefaults(), makeIntroPlayer: { player }) {
       SetupModel(service: FakeSetupService(), finish: $0)
     }
     gate.launch()
@@ -67,10 +64,9 @@ import Testing
     let host = NSHostingView(rootView: root)
     host.sizingOptions = []
     window.contentView = host
-    await window.settle()
+    await window.update()
     return Hosted(
-      window: window, gate: gate, guide: try #require(gate.guide), intro: try #require(gate.intro), player: player,
-      defaults: defaults)
+      window: window, gate: gate, guide: try #require(gate.guide), intro: try #require(gate.intro), player: player)
   }
 
   /// The intro leaves between two frames, so the last one it draws has to be the guide itself.
