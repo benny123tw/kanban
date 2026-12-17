@@ -1,0 +1,52 @@
+name: Repeat the Swift tests
+
+on:
+  workflow_dispatch:
+    inputs:
+      runs:
+        description: Test runs on each of the four runners
+        type: choice
+        options: ["1", "5", "10", "25"]
+        default: "5"
+
+permissions:
+  contents: read
+
+jobs:
+  repeat:
+    name: Runner ${{ matrix.runner }}
+    runs-on: macos-26
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [1, 2, 3, 4]
+
+    steps:
+      - name: Check out source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up the Mac toolchains
+        uses: ./.github/actions/mac-toolchain
+
+      - name: Build the app and the tests
+        run: make -C swift build-tests
+
+      - name: Run the tests again and again
+        shell: bash
+        env:
+          RUNS: ${{ inputs.runs }}
+        run: |
+          failed=0
+          for ((run = 1; run <= RUNS; run++)); do
+            echo "::group::Run $run of $RUNS"
+            make -C swift retest 2>&1 | tee run.log || failed=$((failed + 1))
+            echo "::endgroup::"
+            result=$(grep -E 'Test run with .* (passed|failed) after' run.log || echo 'The test run did not finish.')
+            echo "Run $run: $result" | tee -a "$GITHUB_STEP_SUMMARY"
+            grep -E '✘ Test .* recorded an issue' run.log | tee -a "$GITHUB_STEP_SUMMARY" || true
+          done
+          echo "$failed of $RUNS runs failed." | tee -a "$GITHUB_STEP_SUMMARY"
+          ((failed == 0))
