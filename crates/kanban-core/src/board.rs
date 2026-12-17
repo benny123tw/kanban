@@ -171,7 +171,8 @@ impl BoardSnapshot {
 
     /// Notifications that should be showing now. Unassigned sessions and snoozed tasks are never included.
     pub fn notifications(&self) -> Vec<BoardNotification> {
-        self.asking()
+        self.awake()
+            .flat_map(TaskView::conditions)
             .map(|condition| condition.notification)
             .collect()
     }
@@ -198,9 +199,8 @@ impl BoardSnapshot {
         self.tasks.iter().filter_map(|t| t.snoozed_until_ms).min()
     }
 
-    fn asking(&self) -> impl Iterator<Item = Condition> + '_ {
-        let awake = self.tasks.iter().filter(|t| t.snoozed_until_ms.is_none());
-        awake.flat_map(TaskView::conditions)
+    fn awake(&self) -> impl Iterator<Item = &TaskView> {
+        self.tasks.iter().filter(|t| t.snoozed_until_ms.is_none())
     }
 }
 
@@ -270,31 +270,35 @@ impl TaskView {
     }
 }
 
-/// Return only newly appeared notifications (once, on entering needs_input / blocked). Where a snooze ended in
-/// between, the reminder covers what began before the end, and only what began after it is new. The IDs cannot tell,
-/// because a question that was answered and the next one of the same session share theirs.
+/// Return only newly appeared notifications (once, on entering needs_input / blocked). Where a snooze that `prev`
+/// showed has ended, the reminder covers what began before the end, and only what began after it is new. The IDs
+/// cannot tell, because a question that was answered and the next one of the same session share theirs. A snooze that
+/// came and went between the two never had a reminder, so it covers nothing.
 pub fn new_notifications(
     prev: Option<&BoardSnapshot>,
     next: &BoardSnapshot,
 ) -> Vec<BoardNotification> {
-    let before: HashSet<String> = prev
-        .into_iter()
-        .flat_map(|prev| prev.tasks.iter().flat_map(TaskView::conditions))
-        .map(|condition| condition.notification.id)
-        .collect();
-    let snooze_ended = |task_id: &str| {
-        let end = next.task(task_id)?.snooze_ended_ms?;
-        (end > prev?.now_ms).then_some(end)
-    };
-    next.asking()
-        .filter(
-            |condition| match snooze_ended(&condition.notification.task_id) {
-                Some(end) => condition.since_ms >= end,
-                None => !before.contains(&condition.notification.id),
-            },
-        )
-        .map(|condition| condition.notification)
-        .collect()
+    let mut before = HashSet::new();
+    let mut snoozes = HashMap::new();
+    for task in prev.into_iter().flat_map(|prev| &prev.tasks) {
+        before.extend(task.conditions().into_iter().map(|c| c.notification.id));
+        if let Some(until_ms) = task.snoozed_until_ms {
+            snoozes.insert(task.id.as_str(), until_ms);
+        }
+    }
+    let mut new = Vec::new();
+    for task in next.awake() {
+        let reminded_ms = task
+            .snooze_ended_ms
+            .filter(|end| snoozes.get(task.id.as_str()) == Some(end));
+        let is_new = |condition: &Condition| match reminded_ms {
+            Some(end) => condition.since_ms >= end,
+            None => !before.contains(&condition.notification.id),
+        };
+        let conditions = task.conditions().into_iter().filter(is_new);
+        new.extend(conditions.map(|condition| condition.notification));
+    }
+    new
 }
 
 fn session_title(s: &Session) -> String {

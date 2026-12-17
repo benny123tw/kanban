@@ -334,6 +334,27 @@ fn a_question_from_during_the_snooze_does_not_notify_when_the_snooze_ends() {
 
 /// One publication can span the end of the snooze and everything that came after it.
 #[test]
+fn a_snooze_that_no_board_showed_has_no_reminder_to_cover_a_question() {
+    let board = Board::new();
+    let id = board.task("Title");
+    let before = board.at(90);
+    board
+        .write(TaskCommand::Snooze(END * MIN), &id, 91)
+        .unwrap();
+    board.ask(95, &id, "a");
+    assert_eq!(fresh(&before, &board.at(END)), ["needs-input:claude:a"]);
+
+    let asked = board.at(END);
+    board
+        .write(TaskCommand::Snooze((END + 2) * MIN), &id, END + 1)
+        .unwrap();
+    assert!(
+        fresh(&asked, &board.at(END + 2)).is_empty(),
+        "the question was there before"
+    );
+}
+
+#[test]
 fn what_began_after_the_end_notifies_although_the_same_kind_was_open_before() {
     let board = Board::new();
     let id = board.task("Title");
