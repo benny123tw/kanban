@@ -282,6 +282,13 @@ private struct SessionRowView: View {
   }
 }
 
+extension NotificationAuthorization {
+  /// What to expect at the end of a snooze when macOS cannot show the reminder.
+  var snoozeNotice: String? {
+    self == .on ? nil : "Notifications are off, so look for it in Catch Up."
+  }
+}
+
 private struct PropertiesColumn: View {
   let detail: DetailProjection
   let now: UInt64
@@ -300,8 +307,8 @@ private struct PropertiesColumn: View {
         PropertyRow("Snoozed") {
           VStack(alignment: .leading, spacing: 3) {
             Text("Until \(times.until(untilMs, now: now))").monospacedDigit()
-            if let notifications, notifications != .on {
-              Text("Notifications are off, so it only returns to Needs you.")
+            if let notice = notifications?.snoozeNotice {
+              Text(notice)
                 .font(Theme.Font.small)
                 .foregroundStyle(Theme.inkTertiary)
             }

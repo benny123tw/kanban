@@ -26,6 +26,21 @@ private final class Flag {
   var isSet = false
 }
 
+/// macOS takes a moment to confirm a request.
+@MainActor
+private final class SlowSink: NotificationSink {
+  private(set) var finished: [[BoardReminder]] = []
+
+  func deliveredIDs() async -> Set<String> { [] }
+  func post(_ notification: BoardNotification) {}
+  func withdraw(_ ids: Set<String>) {}
+  func schedule(_ reminders: [BoardReminder]) async -> NotificationAuthorization {
+    try? await Task.sleep(for: .milliseconds(200))
+    finished.append(reminders)
+    return .on
+  }
+}
+
 @MainActor
 @Suite(.timeLimit(.minutes(1)))
 struct QuitTests {
@@ -79,6 +94,39 @@ struct QuitTests {
     #expect(try Board(dataDir: directory.path).snapshot().dismissed.map(\.key) == ["codex:loose"])
     await dismissal.value
     #expect(model.claimingSessions.isEmpty)
+  }
+
+  /// The write has finished when quitting looks, and the board that has the snooze was not read yet.
+  @Test(arguments: [false, true], [false, true])
+  func quittingWaitsUntilMacOSHasTheReminderOfASnoozeInFlight(live: Bool, detailOpen: Bool) async throws {
+    let directory = try LiveFixture.makeDirectory()
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let sink = SlowSink()
+    let model = BoardModel(dataDirectory: directory.path, loadNow: false, notificationSink: sink)
+    if live {
+      await model.startLive()
+      try #require(await eventually { model.phase == .ready })
+    } else {
+      await model.refresh()
+    }
+    if detailOpen { await model.open("KAN-2") }
+    let lock = try HeldTasksLock(in: directory)
+
+    let snooze = Task.immediate { await model.snooze("KAN-2", .tomorrow) }
+    try await shutDown(model, whileWritingBehind: lock)
+    #expect(sink.finished.last?.map(\.taskId) == ["KAN-2"])
+    await snooze.value
+  }
+
+  @Test func quittingWaitsForASnoozeThatMacOSHasNotConfirmed() async throws {
+    let directory = try LiveFixture.makeDirectory()
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let sink = SlowSink()
+    let model = BoardModel(dataDirectory: directory.path, loadNow: false, notificationSink: sink)
+    await model.refresh()
+    await model.snooze("KAN-2", .tomorrow)
+    await model.shutdown()
+    #expect(sink.finished.last?.map(\.taskId) == ["KAN-2"])
   }
 
   @Test func quittingStopsWaitingForAWriteAtTheLimit() async throws {

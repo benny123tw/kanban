@@ -243,6 +243,13 @@ struct PinSnoozeModelTests {
     #expect(sink.posts.isEmpty, "the question was already there")
   }
 
+  @Test func theNoticeNamesThePageThatKeepsAnEndedSnooze() {
+    #expect(NotificationAuthorization.on.snoozeNotice == nil)
+    for without in [NotificationAuthorization.off, .notDetermined] {
+      #expect(without.snoozeNotice == "Notifications are off, so look for it in Catch Up.")
+    }
+  }
+
   @Test func permissionIsReadAgainWhileASnoozeRuns() async throws {
     let sink = FakeNotificationSink()
     sink.authorization = .off

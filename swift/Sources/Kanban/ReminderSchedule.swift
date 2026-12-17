@@ -7,8 +7,9 @@ import UserNotifications
 protocol NotificationRequests {
   func pending() async -> [UNNotificationRequest]
   func delivered() async -> [UNNotificationRequest]
-  /// Replaces a pending request with the same identifier.
-  func add(_ request: UNNotificationRequest)
+  /// Replaces pending requests with the same identifiers. Returns once macOS has them all, and hands them over before
+  /// it first suspends: another comparison can run meanwhile, and its newer request must come later.
+  func add(_ requests: [UNNotificationRequest]) async
   func removePending(_ ids: [String])
   func removeDelivered(_ ids: [String])
 }
@@ -43,10 +44,10 @@ final class ReminderSchedule {
     // macOS removes on a thread of its own, so it could take a request that replaces one of the same ID.
     let replaced = Set(missing.map(\.id))
     requests.removePending(pending.filter { !wanted.contains($0) && !replaced.contains($0.id) }.map(\.id))
-    missing.forEach { requests.add($0.request) }
-
-    let due = Set(wanted.map(\.id)).subtracting(upcoming.map(\.id))
-    requests.removeDelivered(delivered.map(\.id).filter { !due.contains($0) })
+    // An earlier snooze of the task had the same ID, so only the time tells its reminder from the due one.
+    requests.removeDelivered(
+      delivered.filter { shown in !wanted.contains { $0.id == shown.id && $0.dueMs == shown.dueMs } }.map(\.id))
+    await requests.add(missing.map(\.request))
   }
 }
 
@@ -90,8 +91,15 @@ struct SystemRequests: NotificationRequests {
     await center.deliveredNotifications().map(\.request)
   }
 
-  func add(_ request: UNNotificationRequest) {
-    center.add(request, withCompletionHandler: nil)
+  func add(_ requests: [UNNotificationRequest]) async {
+    await withCheckedContinuation { continuation in
+      let added = DispatchGroup()
+      for request in requests {
+        added.enter()
+        center.add(request) { @Sendable _ in added.leave() }
+      }
+      added.notify(queue: .global()) { continuation.resume() }
+    }
   }
 
   func removePending(_ ids: [String]) {

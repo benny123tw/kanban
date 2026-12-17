@@ -16,19 +16,24 @@ private func reminder(_ taskID: String, dueMs: UInt64, body: String = "Fix the l
 /// What macOS keeps for Kanban. Like the system, it drops a request added without permission.
 @MainActor
 private final class FakeRequests: NotificationRequests {
-  var allowed = true
+  var status = UNAuthorizationStatus.authorized
   var waiting: [UNNotificationRequest] = []
   var shown: [UNNotificationRequest] = []
   private(set) var added: [String] = []
+  private(set) var confirmed: [String] = []
 
   func pending() async -> [UNNotificationRequest] { waiting }
   func delivered() async -> [UNNotificationRequest] { shown }
 
-  func add(_ request: UNNotificationRequest) {
-    added.append(request.identifier)
-    guard allowed else { return }
-    waiting.removeAll { $0.identifier == request.identifier }
-    waiting.append(request)
+  func add(_ requests: [UNNotificationRequest]) async {
+    let ids = requests.map(\.identifier)
+    added += ids
+    if status == .authorized {
+      removePending(ids)
+      waiting += requests
+    }
+    for _ in 0..<20 { await Task.yield() }
+    confirmed += ids
   }
 
   func removePending(_ ids: [String]) { waiting.removeAll { ids.contains($0.identifier) } }
@@ -70,6 +75,7 @@ private func question(_ taskID: String) -> UNNotificationRequest {
   await schedule.reconcile(allowed: true)
   #expect(requests.scheduled == [first, second])
   #expect(requests.added == [first.id, second.id])
+  #expect(requests.confirmed == requests.added, "the app may quit right after this")
 
   await schedule.reconcile(allowed: true)
   #expect(requests.added == [first.id, second.id], "what macOS already has is left alone")
@@ -93,7 +99,7 @@ private func question(_ taskID: String) -> UNNotificationRequest {
     var removed: [String] = []
     func pending() async -> [UNNotificationRequest] { await requests.pending() }
     func delivered() async -> [UNNotificationRequest] { [] }
-    func add(_ request: UNNotificationRequest) { requests.add(request) }
+    func add(_ added: [UNNotificationRequest]) async { await requests.add(added) }
     func removePending(_ ids: [String]) { removed += ids }
     func removeDelivered(_ ids: [String]) {}
   }
@@ -148,20 +154,31 @@ private func question(_ taskID: String) -> UNNotificationRequest {
   #expect(requests.shown.isEmpty, "done")
 }
 
+/// Snoozed again with `kan` while Kanban was not running, and both times have passed.
+@MainActor
+@Test func aReminderOfAnEarlierSnoozeGoes() async {
+  let requests = FakeRequests()
+  requests.shown = [reminder("KAN-1", dueMs: nowMs - 9_000).request, question("KAN-9")]
+  let schedule = ReminderSchedule(requests: requests) { now }
+  schedule.want([reminder("KAN-1", dueMs: nowMs - 5_000)])
+  await schedule.reconcile(allowed: true)
+  #expect(requests.shown.map(\.identifier) == ["task-blocked:KAN-9"])
+}
+
 @MainActor
 @Test func remindersWaitForThePermissionAndComeOnceItIsGiven() async {
-  var status: UNAuthorizationStatus = .notDetermined
   let requests = FakeRequests()
+  requests.status = .notDetermined
   let notifications = SystemNotifications(
-    readStatus: { status }, requestPermission: {}, delivery: AuthorizedDelivery { _ in }, requests: requests)
+    readStatus: { requests.status }, requestPermission: {}, delivery: AuthorizedDelivery { _ in }, requests: requests)
   let future = reminder("KAN-1", dueMs: UInt64(Date.distantFuture.timeIntervalSince1970 * 1_000))
 
   #expect(await notifications.schedule([future]) == .notDetermined)
-  status = .denied
+  requests.status = .denied
   #expect(await notifications.schedule([future]) == .off)
   #expect(requests.added.isEmpty)
 
-  status = .authorized
+  requests.status = .authorized
   #expect(await notifications.authorization() == .on)
   #expect(requests.scheduled == [future], "reading the permission in Settings is enough")
 }

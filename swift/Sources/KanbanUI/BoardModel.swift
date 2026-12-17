@@ -201,8 +201,8 @@ public final class BoardModel {
   @ObservationIgnored private var liveDetailLoad: (key: DetailKey, generation: Int, task: Task<Void, Never>)?
   /// Pull reads wait for this, because a board that is still running serves its last publication.
   @ObservationIgnored private var nativeStop: Task<Void, Never>?
-  @ObservationIgnored private var ledgerWrites = 0
-  @ObservationIgnored private var ledgerWritesDrained: [CheckedContinuation<Void, Never>] = []
+  @ObservationIgnored private var quitHolds = 0
+  @ObservationIgnored private var quitWaiters: [CheckedContinuation<Void, Never>] = []
   @ObservationIgnored private let quitWaitLimit: Duration
   /// The newest automatic archive pass. Each waits for the one before, so a pass started by a
   /// setting change does not wait for tasks.lock alongside the previous pass, where both could
@@ -366,7 +366,8 @@ public final class BoardModel {
       attentionNotifier?.reconcile(eligibleIDs: snapshot.notificationIds)
       if reminders != snapshot.reminders {
         reminders = snapshot.reminders
-        Task { await scheduleReminders() }
+        // Immediate, so that quitting right after this already waits for it.
+        Task.immediate { await scheduleReminders() }
       }
     case .failure(let error):
       phase = .failed(Self.message(for: error))
@@ -422,13 +423,13 @@ public final class BoardModel {
   /// later ledger write, then stops the worker off the main actor.
   public func shutdown() async {
     shuttingDown = true
-    if ledgerWrites > 0 {
+    if quitHolds > 0 {
       // A write can hang before it takes tasks.lock, in a Git lookup that has no timeout.
       let deadline = Task { [weak self, quitWaitLimit] in
         do { try await Task.sleep(for: quitWaitLimit) } catch { return }
-        self?.resumeLedgerWaiters()
+        self?.resumeQuitWaiters()
       }
-      await withCheckedContinuation { ledgerWritesDrained.append($0) }
+      await withCheckedContinuation { quitWaiters.append($0) }
       deadline.cancel()
     }
     await stopLive()
@@ -441,11 +442,8 @@ public final class BoardModel {
     _ write: @escaping @Sendable () throws -> T
   ) async -> Result<T, any Error>? {
     guard !shuttingDown else { return nil }
-    ledgerWrites += 1
-    defer {
-      ledgerWrites -= 1
-      if ledgerWrites == 0 { resumeLedgerWaiters() }
-    }
+    quitHolds += 1
+    defer { releaseQuit() }
     let directory = explicitDirectory
     return await runBlocking {
       Result {
@@ -455,9 +453,14 @@ public final class BoardModel {
     }
   }
 
-  private func resumeLedgerWaiters() {
-    let waiters = ledgerWritesDrained
-    ledgerWritesDrained = []
+  private func releaseQuit() {
+    quitHolds -= 1
+    if quitHolds == 0 { resumeQuitWaiters() }
+  }
+
+  private func resumeQuitWaiters() {
+    let waiters = quitWaiters
+    quitWaiters = []
     for waiter in waiters { waiter.resume() }
   }
 
@@ -611,6 +614,8 @@ public final class BoardModel {
 
   private func scheduleReminders() async {
     guard let notificationSink, let reminders else { return }
+    quitHolds += 1
+    defer { releaseQuit() }
     let reading = notificationReading.start()
     notificationReading.show(await notificationSink.schedule(reminders), from: reading)
   }
@@ -968,6 +973,8 @@ public final class BoardModel {
       await updateTask(taskID) { board, _ in try write(board) }
       return
     }
+    quitHolds += 1
+    defer { releaseQuit() }
     guard let board, let result = await writeLedger({ try write(board) }) else { return }
     if case .failure(let error) = result {
       let message = (error as? DirectoryUnavailable)?.message ?? Self.message(for: error)
@@ -1026,6 +1033,8 @@ public final class BoardModel {
     return openTaskID
   }
 
+  /// Holds quitting until the board was read again, because the reminders that macOS keeps while Kanban is not running
+  /// come from that board.
   @discardableResult
   private func updateTask(
     _ taskID: String, _ write: @escaping @Sendable (Board, String) throws -> String
@@ -1036,7 +1045,11 @@ public final class BoardModel {
     }
     guard !isSavingDetail else { return false }
     isSavingDetail = true
-    defer { isSavingDetail = false }
+    quitHolds += 1
+    defer {
+      isSavingDetail = false
+      releaseQuit()
+    }
     detailActionError = nil
     guard let result = await writeLedger({ try write(board, taskID) }) else { return false }
     switch result {
