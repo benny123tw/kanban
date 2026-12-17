@@ -240,7 +240,7 @@ func returningToThePageDuringADismissalDoesNotMoveItOn() async throws {
   await model.open(.session(alpha))
   #expect(model.projection?.session(alpha)?.place == .unassigned)
 
-  _ = try Board(dataDir: directory.path).assignSession(sessionKey: alpha, taskId: "KAN-4")
+  _ = try Board(dataDir: directory.path).assignSession(sessionKey: alpha, taskId: "KAN-4", choice: .undecided)
   await model.refresh()
   #expect(model.page == .session(alpha))
   #expect(model.projection?.session(alpha)?.place == .task("KAN-4"))
@@ -252,7 +252,7 @@ func returningToThePageDuringADismissalDoesNotMoveItOn() async throws {
 @Test func openingASessionThatWasJustAssignedCatchesTheBoardUp() async throws {
   let (model, directory) = try await readyModel()
   defer { try? FileManager.default.removeItem(at: directory) }
-  _ = try Board(dataDir: directory.path).assignSession(sessionKey: alpha, taskId: "KAN-4")
+  _ = try Board(dataDir: directory.path).assignSession(sessionKey: alpha, taskId: "KAN-4", choice: .undecided)
 
   await model.open(.session(alpha))
   #expect(model.page == .session(alpha))
@@ -282,7 +282,7 @@ func returningToThePageDuringADismissalDoesNotMoveItOn() async throws {
   let (model, directory) = try await readyModel()
   defer { try? FileManager.default.removeItem(at: directory) }
   await model.open(.session(alpha))
-  _ = try Board(dataDir: directory.path).assignSession(sessionKey: alpha, taskId: "KAN-5")
+  _ = try Board(dataDir: directory.path).assignSession(sessionKey: alpha, taskId: "KAN-5", choice: .undecided)
 
   _ = await model.assign(session: alpha, to: "KAN-4")
   #expect(model.page == .session(alpha))

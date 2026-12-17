@@ -1,6 +1,7 @@
 mod catch_up;
 mod detail;
 mod error;
+mod filing;
 mod health;
 mod instructions;
 mod live;
@@ -29,6 +30,7 @@ pub use detail::{
     SessionDetail, TaskDetail, TimelineEntry, TimelineEntryKind,
 };
 pub use error::BoardError;
+pub use filing::{BranchChoice, Filing};
 pub use health::{
     event_log_bytes, health_report, AgentHealth, HealthFinding, HealthLevel, HealthReport,
     LogFileSize, PathHealth, ToolHealth,
@@ -263,18 +265,25 @@ impl Board {
         &self,
         session_key: String,
         title: String,
-    ) -> Result<String, BoardError> {
-        Ok(self.kanban.create_task_from_session(&session_key, &title)?)
+        choice: BranchChoice,
+    ) -> Result<Filing, BoardError> {
+        let filing = self
+            .kanban
+            .create_task_from_session(&session_key, &title, &choice.into())?;
+        Ok(filing.into())
     }
 
-    /// Assign an unassigned session, running or ended, to an unfinished task, binding its feature
-    /// branch the way `kan claim` does. Returns the canonical task ID. Call off the UI thread.
+    /// Assign an unassigned session, running or ended, to an unfinished task. Call off the UI thread.
     pub fn assign_session(
         &self,
         session_key: String,
         task_id: String,
-    ) -> Result<String, BoardError> {
-        Ok(self.kanban.assign_session(&session_key, &task_id)?)
+        choice: BranchChoice,
+    ) -> Result<Filing, BoardError> {
+        let filing = self
+            .kanban
+            .assign_session(&session_key, &task_id, &choice.into())?;
+        Ok(filing.into())
     }
 
     /// Hide sessions that no task owns from the unassigned list. Returns the keys it hid, which undo

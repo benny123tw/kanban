@@ -32,7 +32,11 @@ import Testing
 
   let board = try Board(dataDir: directory.path)
   let sessionKey = "codex:swift-fixture"
-  let taskID = try board.createTaskFromSession(sessionKey: sessionKey, title: "Follow up")
+  let filing = try board.createTaskFromSession(sessionKey: sessionKey, title: "Follow up", choice: .undecided)
+  guard case .filed(let taskID) = filing else {
+    Issue.record("expected a filed session, got \(filing)")
+    return
+  }
   let snapshot = try board.snapshot()
   let task = try #require(snapshot.tasks.first { $0.id == taskID })
   #expect(taskID == "KAN-2")
@@ -45,7 +49,7 @@ import Testing
     message: "session \(sessionKey) is already assigned to \(taskID)", taskId: taskID
   )
   #expect(throws: conflict) {
-    _ = try board.createTaskFromSession(sessionKey: sessionKey, title: "Duplicate")
+    _ = try board.createTaskFromSession(sessionKey: sessionKey, title: "Duplicate", choice: .undecided)
   }
 }
 

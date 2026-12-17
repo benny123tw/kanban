@@ -146,7 +146,7 @@ private final class ReadGate: @unchecked Sendable {
   defer { try? FileManager.default.removeItem(at: directory) }
   let model = BoardModel(dataDirectory: directory.path, loadNow: false)
   await model.refresh()
-  _ = try Board(dataDir: directory.path).createTaskFromSession(sessionKey: "codex:loose", title: "CLI")
+  _ = try Board(dataDir: directory.path).createTaskFromSession(sessionKey: "codex:loose", title: "CLI", choice: .undecided)
 
   let outcome = await model.createTask(fromSession: "codex:loose", title: "Mine")
 

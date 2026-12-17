@@ -2,8 +2,8 @@ use std::fs;
 
 use kanban_core::{paths, Kanban};
 use kanban_ffi::{
-    Assignment, Board, BoardError, BoardSnapshot, SessionState, TaskOpKind, TaskRollup, TaskStatus,
-    TimelineEntryKind, UniFfiTag,
+    Assignment, Board, BoardError, BoardSnapshot, BranchChoice, Filing, SessionState, TaskOpKind,
+    TaskRollup, TaskStatus, TimelineEntryKind, UniFfiTag,
 };
 use uniffi::{Lift, Lower};
 
@@ -129,7 +129,11 @@ fn session_detail_matches_the_snapshot_whether_or_not_a_task_owns_the_session() 
     );
 
     board
-        .assign_session("codex:loose".into(), "KAN-1".into())
+        .assign_session(
+            "codex:loose".into(),
+            "KAN-1".into(),
+            BranchChoice::Undecided,
+        )
         .unwrap();
     let assigned = board.session_detail("codex:loose".into()).unwrap();
     assert_eq!(assigned.session.task_id.as_deref(), Some("KAN-1"));
@@ -290,10 +294,20 @@ fn create_task_from_session_updates_the_board_and_returns_typed_conflicts() {
     )
     .unwrap();
 
-    let id = board
-        .create_task_from_session("codex:scratch".into(), "Turn scratch into a task".into())
-        .unwrap();
-    assert_eq!(id, "KAN-3");
+    let create = |title: &str| {
+        board.create_task_from_session(
+            "codex:scratch".into(),
+            title.into(),
+            BranchChoice::Undecided,
+        )
+    };
+    let id = "KAN-3".to_owned();
+    assert_eq!(
+        create("Turn scratch into a task"),
+        Ok(Filing::Filed {
+            task_id: id.clone()
+        })
+    );
 
     let snapshot = board.snapshot().unwrap();
     let task = snapshot.tasks.iter().find(|task| task.id == id).unwrap();
@@ -303,7 +317,7 @@ fn create_task_from_session_updates_the_board_and_returns_typed_conflicts() {
     assert!(snapshot.unassigned.is_empty());
 
     assert_eq!(
-        board.create_task_from_session("codex:scratch".into(), "Duplicate".into()),
+        create("Duplicate"),
         Err(BoardError::Conflict {
             message: "session codex:scratch is already assigned to KAN-3".into(),
             task_id: id,
@@ -322,9 +336,14 @@ fn assign_session_moves_an_unassigned_session_onto_a_task_and_returns_typed_erro
     .unwrap();
     let id = board.create_task("Scratch work".into()).unwrap();
 
+    let assign = |key: &str, task_id: &str| {
+        board.assign_session(key.into(), task_id.into(), BranchChoice::Undecided)
+    };
     assert_eq!(
-        board.assign_session("codex:scratch".into(), id.to_lowercase()),
-        Ok(id.clone())
+        assign("codex:scratch", &id.to_lowercase()),
+        Ok(Filing::Filed {
+            task_id: id.clone()
+        })
     );
     let snapshot = board.snapshot().unwrap();
     let task = snapshot.tasks.iter().find(|task| task.id == id).unwrap();
@@ -333,14 +352,14 @@ fn assign_session_moves_an_unassigned_session_onto_a_task_and_returns_typed_erro
     assert!(snapshot.unassigned.is_empty());
 
     assert_eq!(
-        board.assign_session("codex:scratch".into(), id.clone()),
+        assign("codex:scratch", &id),
         Err(BoardError::Conflict {
             message: format!("session codex:scratch is already assigned to {id}"),
             task_id: id.clone(),
         })
     );
     assert!(matches!(
-        board.assign_session("codex:missing".into(), id),
+        assign("codex:missing", &id),
         Err(BoardError::NotFound { .. })
     ));
 }
