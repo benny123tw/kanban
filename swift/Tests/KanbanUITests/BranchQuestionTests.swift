@@ -204,9 +204,13 @@ extension PaletteWindowTests {
     let filing = Task { await hosted.model.assign(session: loose, to: "KAN-4") }
     #expect(await eventually(in: hosted.window) { hosted.window.attachedSheet != nil })
     let sheet = try #require(hosted.window.attachedSheet)
-    let buttons = Self.buttons(in: try #require(sheet.contentView))
+    let content = try #require(sheet.contentView)
+    #expect(
+      await eventually(in: hosted.window) {
+        Self.buttons(in: content).first { $0.keyEquivalent == "\r" }?.title == BranchQuestion.onlyThisLabel
+      })
+    let buttons = Self.buttons(in: content)
     #expect(Set(buttons.map(\.title)).isSuperset(of: [BranchQuestion.onlyThisLabel, "Include All 2", "Cancel"]))
-    #expect(buttons.first { $0.keyEquivalent == "\r" }?.title == BranchQuestion.onlyThisLabel)
     try #require(buttons.first { $0.title == label }).performClick(nil)
 
     let outcome = await filing.value
