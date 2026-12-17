@@ -94,6 +94,7 @@ extension CatchUpRow {
     case .sessionWaiting: text.map { "\(session) is waiting: \($0)" } ?? "\(session) is waiting for your input"
     case .turnEnded: "\(session) finished its turn"
     case .turnStopped: "\(session) stopped before its turn ended"
+    case .snoozeEnded: "Snooze ended"
     }
   }
 }

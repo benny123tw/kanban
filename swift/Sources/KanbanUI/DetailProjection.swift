@@ -60,6 +60,8 @@ public struct DetailProjection: Sendable {
   public let recap: RecapLine?
   public let isDone: Bool
   let isArchived: Bool
+  let pinned: Bool
+  let snoozedUntilMs: UInt64?
   var archiveButtonTitle: String? { isDone ? (isArchived ? "Unarchive" : "Archive") : nil }
   public let sessions: [SessionRow]
   /// Newest first.
@@ -120,6 +122,8 @@ public struct DetailProjection: Sendable {
     recap = resume.recap.map { RecapLine($0, now: now) }
     isDone = task.status == .done
     isArchived = task.archivedMs != nil
+    pinned = task.pinned
+    snoozedUntilMs = task.snoozedUntilMs
 
     sessions = resume.sessions.map { session in
       SessionRow(

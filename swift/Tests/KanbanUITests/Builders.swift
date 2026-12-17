@@ -36,7 +36,9 @@ func task(
   bindings: [TaskBinding] = [],
   activity: [TaskNote] = [],
   next: NextStep? = nil,
-  intent: String? = nil
+  intent: String? = nil,
+  pinned: Bool = false,
+  snoozedUntil: UInt64? = nil
 ) -> TaskView {
   let status: TaskStatus =
     switch rollup {
@@ -47,7 +49,8 @@ func task(
   return TaskView(
     id: id, title: "Task \(id)", status: status, rollup: rollup, blockedReason: blocked, createdMs: created,
     updatedMs: updated, doneMs: done, bindings: bindings, activity: activity, sessions: sessions,
-    intent: intent.map { Intent(text: $0, source: .firstPrompt, sessionKey: nil, tsMs: created) }, nextStep: next
+    intent: intent.map { Intent(text: $0, source: .firstPrompt, sessionKey: nil, tsMs: created) }, nextStep: next,
+    pinned: pinned, snoozedUntilMs: snoozedUntil
   )
 }
 
@@ -65,7 +68,14 @@ func catchUpEntry(
 ) -> CatchUpEntry {
   CatchUpEntry(
     subject: subject, group: group, changedMs: changed, changes: changes, moreChanges: more,
-    marks: [SeenMark(subject: subject, throughMs: changed)])
+    marks: [SeenMark(source: source(of: subject), throughMs: changed)])
+}
+
+private func source(of subject: SeenSubject) -> SeenSource {
+  switch subject {
+  case .task(let id): .task(id: id)
+  case .session(let key): .session(key: key)
+  }
 }
 
 func catchUpChange(_ kind: CatchUpChangeKind, _ text: String? = nil, agent: String? = "claude") -> CatchUpChange {

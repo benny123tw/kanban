@@ -131,7 +131,7 @@ public final class BoardModel {
   public var detail: TaskDetail? { loadedDetail?.taskDetail }
   public private(set) var detailError: String?
   public var draft: DetailDraft?
-  /// Why the last edit, Done, Reopen, Archive, or Unarchive in the detail failed.
+  /// Why the last edit, Done, Reopen, Archive, Unarchive, pin, or snooze of the open task failed.
   public private(set) var detailActionError: String?
   public private(set) var isSavingDetail = false
 
@@ -148,6 +148,15 @@ public final class BoardModel {
   /// Rust publishes only when the board changes, so relative times need a local clock while live.
   private var clockMs: UInt64 = 0
   public var nowMs: UInt64 { max(clockMs, projection?.nowMs ?? 0) }
+  /// For what a menu shows. A click counts from `clock`, because this can be one tick old.
+  var now: Date { Date(timeIntervalSince1970: TimeInterval(nowMs) / 1_000) }
+  @ObservationIgnored let snoozeTimes: SnoozeTimes
+  @ObservationIgnored private let clock: @MainActor () -> Date
+  /// Nil until it was read, and without a sink.
+  public var notificationAuthorization: NotificationAuthorization? { notificationReading.value }
+  private var notificationReading = LatestReading<NotificationAuthorization>()
+  /// Nil until the board was read.
+  @ObservationIgnored private var reminders: [BoardReminder]?
 
   @ObservationIgnored private let board: Board?
   @ObservationIgnored private let explicitDirectory: String?
@@ -155,6 +164,7 @@ public final class BoardModel {
   @ObservationIgnored private let readDetail: @Sendable (Board, DetailTarget) throws -> LoadedDetail
   @ObservationIgnored private let readLiveDetail: @Sendable (Board, DetailTarget, UInt64) throws -> LoadedDetail
   @ObservationIgnored private let stopBoard: @Sendable (Board) async -> Void
+  @ObservationIgnored private let notificationSink: (any NotificationSink)?
   @ObservationIgnored private let attentionNotifier: AttentionNotifier?
   @ObservationIgnored let copyText: @MainActor (String) -> Void
   /// Bumped per detail load, so a slower load for an earlier selection is discarded.
@@ -236,6 +246,7 @@ public final class BoardModel {
     },
     notificationSink: (any NotificationSink)? = nil,
     copyText: @escaping @MainActor (String) -> Void = { NSPasteboard.general.replaceContents(with: $0) },
+    snoozeTimes: SnoozeTimes = SnoozeTimes(), clock: @escaping @MainActor () -> Date = { Date() },
     quitWaitLimit: Duration = .milliseconds(lockStaleAfterMs())
   ) {
     explicitDirectory = dataDirectory
@@ -245,6 +256,9 @@ public final class BoardModel {
     self.readDetail = readDetail
     self.readLiveDetail = readLiveDetail
     self.stopBoard = stopBoard
+    self.snoozeTimes = snoozeTimes
+    self.clock = clock
+    self.notificationSink = notificationSink
     attentionNotifier = notificationSink.map(AttentionNotifier.init)
     if let launchError {
       board = nil
@@ -350,6 +364,10 @@ public final class BoardModel {
       }
       resolveListSelections()
       attentionNotifier?.reconcile(eligibleIDs: snapshot.notificationIds)
+      if reminders != snapshot.reminders {
+        reminders = snapshot.reminders
+        Task { await scheduleReminders() }
+      }
     case .failure(let error):
       phase = .failed(Self.message(for: error))
     }
@@ -381,7 +399,7 @@ public final class BoardModel {
       id: id, continuation: continuation, observer: observer, consumer: consumer, start: start)
     mode = .live(session)
     invalidateInFlightReads()
-    clockMs = Self.wallClockMs()
+    clockMs = wallClockMs()
     lifetime.begin(session, clock: makeClock())
     // A stopLive that raced this start waits for it before stopping, so the worker cannot outlive it.
     if case .failure(let error) = await start.value, isCurrent(session) {
@@ -458,7 +476,7 @@ public final class BoardModel {
     case .change(let revision, let snapshot):
       guard revision > appliedRevision else { return }
       appliedRevision = revision
-      clockMs = Self.wallClockMs()
+      clockMs = wallClockMs()
       issue = nil
       timeoutShown = false
       apply(.success(snapshot))
@@ -585,13 +603,27 @@ public final class BoardModel {
       while !Task.isCancelled {
         try? await Task.sleep(for: Self.clockTick)
         guard let self, !Task.isCancelled else { return }
-        self.clockMs = Self.wallClockMs()
+        self.clockMs = self.wallClockMs()
+        await self.rescheduleReminders()
       }
     }
   }
 
-  private nonisolated static func wallClockMs() -> UInt64 {
-    UInt64(Date().timeIntervalSince1970 * 1_000)
+  private func scheduleReminders() async {
+    guard let notificationSink, let reminders else { return }
+    let reading = notificationReading.start()
+    notificationReading.show(await notificationSink.schedule(reminders), from: reading)
+  }
+
+  /// System Settings changes the permission without telling Kanban, and a snooze that has not ended still needs its
+  /// request once notifications are on.
+  func rescheduleReminders() async {
+    guard reminders?.contains(where: { $0.dueMs > nowMs }) == true else { return }
+    await scheduleReminders()
+  }
+
+  private func wallClockMs() -> UInt64 {
+    UInt64(clock().timeIntervalSince1970 * 1_000)
   }
 
   /// Loads the open task's detail from the revision on screen, or joins a load already doing so.
@@ -907,6 +939,41 @@ public final class BoardModel {
   func unarchive(on clicked: String? = nil) async {
     guard let taskID = actionTarget(clicked), detail?.task.archivedMs != nil else { return }
     await updateTask(taskID) { board, taskID in try board.unarchive(taskId: taskID) }
+  }
+
+  public func setPinned(_ pinned: Bool, on taskID: String) async {
+    await changeAttention(of: taskID) { board in
+      pinned ? try board.pin(taskId: taskID) : try board.unpin(taskId: taskID)
+    }
+  }
+
+  public func snooze(_ taskID: String, _ preset: SnoozePreset) async {
+    await snooze(taskID, until: snoozeTimes.end(of: preset, from: clock()))
+  }
+
+  func snooze(_ taskID: String, until end: Date) async {
+    let untilMs = UInt64(max(0, end.timeIntervalSince1970) * 1_000)
+    await changeAttention(of: taskID) { board in try board.snooze(taskId: taskID, untilMs: untilMs) }
+  }
+
+  public func endSnooze(of taskID: String) async {
+    await changeAttention(of: taskID) { board in try board.unsnooze(taskId: taskID) }
+  }
+
+  /// A row or the popover can change a task whose detail is not open, and shows no error of its own.
+  private func changeAttention(
+    of taskID: String, _ write: @escaping @Sendable (Board) throws -> String
+  ) async {
+    guard openTaskID != taskID else {
+      await updateTask(taskID) { board, _ in try write(board) }
+      return
+    }
+    guard let board, let result = await writeLedger({ try write(board) }) else { return }
+    if case .failure(let error) = result {
+      let message = (error as? DirectoryUnavailable)?.message ?? Self.message(for: error)
+      unassignedNotice = .failed("\(taskID) was not updated: \(message)")
+    }
+    await refresh()
   }
 
   var archivedTasksLabel: String? {

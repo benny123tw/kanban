@@ -5,6 +5,8 @@ public protocol NotificationSink {
   func deliveredIDs() async -> Set<String>
   func post(_ notification: BoardNotification)
   func withdraw(_ ids: Set<String>)
+  /// Makes the reminders that macOS keeps match `reminders`, and returns whether macOS can show them.
+  func schedule(_ reminders: [BoardReminder]) async -> NotificationAuthorization
 }
 
 @MainActor

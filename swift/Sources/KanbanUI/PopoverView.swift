@@ -45,6 +45,7 @@ public struct PopoverView: View {
     }
     .frame(width: Theme.Metric.popoverWidth)
     .foregroundStyle(Theme.ink)
+    .environment(\.snoozeTimes, model.snoozeTimes)
   }
 
   /// Room for the menu bar, header, footer, update reminder, and a margin below the popover.
@@ -127,8 +128,8 @@ public struct PopoverView: View {
             .padding(.horizontal, 10)
             .padding(.vertical, 8)
         }
-        ForEach(projection.attention.prefix(BoardProjection.popoverAttentionLimit)) { item in
-          PopoverAttentionRow(item: item, now: model.nowMs) { openBoard(showing: .task(item.id)) }
+        ForEach(projection.popoverAttention) { item in
+          PopoverAttentionRow(item: item, model: model) { openBoard(showing: .task(item.id)) }
         }
         let more = projection.attention.count - BoardProjection.popoverAttentionLimit
         if more > 0 {
@@ -150,7 +151,7 @@ public struct PopoverView: View {
         }
       }
 
-      let working = projection.cards(in: .working).prefix(BoardProjection.popoverWorkingLimit)
+      let working = projection.popoverWorking
       if !working.isEmpty {
         Hairline()
         section("Working") {
@@ -303,8 +304,11 @@ private struct PopoverRowButton<Content: View>: View {
 
 private struct PopoverAttentionRow: View {
   let item: AttentionItem
-  let now: UInt64
+  let model: BoardModel
   let open: () -> Void
+  @Environment(\.snoozeTimes) private var times
+  @State private var hovering = false
+  @FocusState private var menuFocused: Bool
 
   var body: some View {
     HStack(alignment: .center, spacing: 8) {
@@ -312,7 +316,7 @@ private struct PopoverAttentionRow: View {
         HStack(alignment: .top, spacing: 10) {
           StatusGlyph(item.status).padding(.top, 3)
           VStack(alignment: .leading, spacing: 3) {
-            Text(item.title).font(Theme.Font.title).lineLimit(2)
+            PinnedTitle(title: item.title, pinned: item.pinned, lines: 2)
             Text(item.text)
               .font(Theme.Font.meta)
               .foregroundStyle(item.status == .blocked ? Theme.blockedText : Theme.inkSecondary)
@@ -324,16 +328,26 @@ private struct PopoverAttentionRow: View {
           }
         }
       }
-      .accessibilityLabel("\(item.id), \(item.title), \(item.status.name), \(item.text)")
+      .accessibilityLabel(item.accessibilityLabel(now: model.nowMs, times: times))
+      .accessibilityActions { SnoozeActions(taskID: item.id, snoozed: false, model: model) }
+      .overlay(alignment: .bottomTrailing) {
+        SnoozeMenu(
+          taskID: item.id, snoozedUntilMs: nil, model: model, label: .compact(height: 20), offersOtherTimes: false
+        )
+        .focused($menuFocused)
+        .opacity(hovering || menuFocused ? 1 : 0)
+        .padding(4)
+      }
       if let command = item.resumeCommand {
         CopyResumeButton(command: command, subject: item.id, height: 26)
           .padding(.trailing, 8)
       }
     }
+    .onHover { hovering = $0 }
   }
 
   private var meta: String {
-    [item.id, item.agent?.name, RelativeTime.short(item.updatedMs, now: now)]
+    [item.id, item.agent?.name, RelativeTime.short(item.updatedMs, now: model.nowMs)]
       .compactMap(\.self).joined(separator: " · ")
   }
 }
@@ -348,7 +362,7 @@ private struct PopoverHalfDoneRow: View {
       HStack(alignment: .top, spacing: 10) {
         StatusGlyph(.waiting).padding(.top, 3)
         VStack(alignment: .leading, spacing: 3) {
-          Text(item.title).font(Theme.Font.title).lineLimit(2)
+          PinnedTitle(title: item.title, pinned: item.pinned, lines: 2)
           if let next = item.next {
             Text("Next: \(next)")
               .font(Theme.Font.meta)
@@ -369,12 +383,13 @@ private struct PopoverWorkingRow: View {
   let card: TaskCard
   let now: UInt64
   let open: () -> Void
+  @Environment(\.snoozeTimes) private var times
 
   var body: some View {
     PopoverRowButton(action: open) {
       HStack(spacing: 10) {
         StatusGlyph(.working)
-        Text(card.title).font(Theme.Font.title).lineLimit(1)
+        PinnedTitle(title: card.title, pinned: card.pinned)
         Spacer(minLength: 4)
         Text(RelativeTime.short(card.updatedMs, now: now))
           .font(.system(size: 11))
@@ -382,6 +397,6 @@ private struct PopoverWorkingRow: View {
           .foregroundStyle(Theme.inkSecondary)
       }
     }
-    .accessibilityLabel(card.accessibilityLabel(now: now))
+    .accessibilityLabel(card.accessibilityLabel(now: now, times: times))
   }
 }

@@ -538,6 +538,7 @@ struct TaskCardView: View {
   /// Takes a dropped session key and says whether it was accepted. Nil where a session cannot go.
   var dropSession: ((String) -> Bool)? = nil
   let select: () -> Void
+  @Environment(\.snoozeTimes) private var times
   @State private var hovering = false
   @State private var dropTargeted = false
 
@@ -547,6 +548,7 @@ struct TaskCardView: View {
       VStack(alignment: .leading, spacing: Theme.Metric.cardGap) {
         HStack(spacing: 6) {
           Text(card.id).font(Theme.Font.meta).foregroundStyle(Theme.inkTertiary)
+          if card.pinned { PinGlyph() }
           Spacer(minLength: 4)
           AgentAvatars(agents: card.agents, ring: hovering ? Theme.cardHover : Theme.card)
         }
@@ -562,6 +564,11 @@ struct TaskCardView: View {
             .foregroundStyle(Theme.blockedText)
             .lineLimit(2)
             .multilineTextAlignment(.leading)
+        }
+        if let untilMs = card.snoozedUntilMs {
+          SnoozedUntil(untilMs: untilMs, now: now)
+            .font(Theme.Font.small)
+            .foregroundStyle(Theme.inkTertiary)
         }
         HStack(spacing: 10) {
           if let label = card.label {
@@ -599,7 +606,7 @@ struct TaskCardView: View {
     .animation(Theme.Motion.hover, value: dropTargeted)
     .sessionDrop(dropSession, targeted: $dropTargeted)
     .opacity(card.column == .done ? 0.55 : 1)
-    .accessibilityLabel(card.accessibilityLabel(now: now))
+    .accessibilityLabel(card.accessibilityLabel(now: now, times: times))
     .accessibilityAddTraits(selected ? .isSelected : [])
     // After the opacity, so a Done card's ring stays at full strength.
     .selectionRing(selected && !dropTargeted, cornerRadius: Theme.Metric.cardRadius)
@@ -639,13 +646,50 @@ extension View {
   }
 }
 
+struct PinGlyph: View {
+  var body: some View {
+    Image(systemName: "pin.fill")
+      .font(.system(size: 9.5))
+      .foregroundStyle(Theme.inkTertiary)
+      .accessibilityLabel("pinned")
+  }
+}
+
+struct PinnedTitle: View {
+  let title: String
+  let pinned: Bool
+  var lines = 1
+
+  var body: some View {
+    HStack(alignment: .firstTextBaseline, spacing: 6) {
+      Text(title).font(Theme.Font.title).lineLimit(lines)
+      if pinned { PinGlyph() }
+    }
+  }
+}
+
+struct SnoozedUntil: View {
+  let untilMs: UInt64
+  let now: UInt64
+  @Environment(\.snoozeTimes) private var times
+
+  var body: some View {
+    HStack(spacing: 4) {
+      Image(systemName: "clock").font(.system(size: 9.5))
+      Text("Until \(times.until(untilMs, now: now))").monospacedDigit().lineLimit(1)
+    }
+  }
+}
+
 struct AttentionRow: View {
   let item: AttentionItem
-  let now: UInt64
+  let model: BoardModel
   var height: CGFloat = Theme.Metric.attentionRowHeight
   var selected = false
   let select: () -> Void
+  @Environment(\.snoozeTimes) private var times
   @State private var hovering = false
+  @FocusState private var menuFocused: Bool
 
   var body: some View {
     HStack(spacing: 12) {
@@ -656,10 +700,8 @@ struct AttentionRow: View {
             .font(Theme.Font.meta)
             .foregroundStyle(Theme.inkTertiary)
             .frame(width: 50, alignment: .leading)
-          Text(item.title)
-            .font(Theme.Font.title)
+          PinnedTitle(title: item.title, pinned: item.pinned)
             .foregroundStyle(Theme.ink)
-            .lineLimit(1)
             .layoutPriority(1)
           Text(item.text)
             .font(Theme.Font.body)
@@ -669,19 +711,22 @@ struct AttentionRow: View {
           if let agent = item.agent {
             AgentAvatars(agents: [agent], ring: Theme.window)
           }
-          Text(RelativeTime.short(item.updatedMs, now: now))
-            .font(Theme.Font.meta)
-            .monospacedDigit()
-            .foregroundStyle(Theme.inkTertiary)
-            .frame(width: 30, alignment: .trailing)
         }
         .contentShape(Rectangle())
       }
       .buttonStyle(.plain)
-      .accessibilityLabel(
-        "\(item.id), \(item.title), \(item.status.name), \(item.text), updated \(RelativeTime.spoken(item.updatedMs, now: now))"
-      )
+      .accessibilityLabel(item.accessibilityLabel(now: model.nowMs, times: times))
       .accessibilityAddTraits(selected ? .isSelected : [])
+      .accessibilityActions { SnoozeActions(taskID: item.id, snoozed: item.snoozedUntilMs != nil, model: model) }
+      ZStack(alignment: .trailing) {
+        time.opacity(offersSnooze ? 0 : 1).allowsHitTesting(false).accessibilityHidden(true)
+        SnoozeMenu(
+          taskID: item.id, snoozedUntilMs: item.snoozedUntilMs, model: model,
+          label: .compact(height: Theme.Metric.rowButtonHeight)
+        )
+        .focused($menuFocused)
+        .opacity(offersSnooze ? 1 : 0)
+      }
       if let command = item.resumeCommand {
         CopyResumeButton(command: command, subject: item.id)
       }
@@ -694,6 +739,23 @@ struct AttentionRow: View {
     .onHover { hovering = $0 }
     .animation(Theme.Motion.hover, value: hovering)
   }
+
+  private var offersSnooze: Bool { hovering || menuFocused }
+
+  @ViewBuilder private var time: some View {
+    if let untilMs = item.snoozedUntilMs {
+      SnoozedUntil(untilMs: untilMs, now: model.nowMs)
+        .font(Theme.Font.meta)
+        .foregroundStyle(Theme.inkTertiary)
+        .fixedSize()
+    } else {
+      Text(RelativeTime.short(item.updatedMs, now: model.nowMs))
+        .font(Theme.Font.meta)
+        .monospacedDigit()
+        .foregroundStyle(Theme.inkTertiary)
+        .frame(width: 30, alignment: .trailing)
+    }
+  }
 }
 
 struct TaskListRow: View {
@@ -704,6 +766,7 @@ struct TaskListRow: View {
   /// Archived rows are dimmed, apart from their selection ring.
   var dimmed = false
   let select: () -> Void
+  @Environment(\.snoozeTimes) private var times
   @State private var hovering = false
 
   var body: some View {
@@ -715,22 +778,28 @@ struct TaskListRow: View {
             .font(Theme.Font.meta)
             .foregroundStyle(Theme.inkTertiary)
             .frame(width: 50, alignment: .leading)
-          Text(card.title)
-            .font(Theme.Font.title)
+          PinnedTitle(title: card.title, pinned: card.pinned)
             .foregroundStyle(status == .done ? Theme.inkBody : Theme.ink)
-            .lineLimit(1)
             .layoutPriority(1)
           Text(card.note ?? "")
             .font(Theme.Font.body)
             .foregroundStyle(Theme.inkSecondary)
             .lineLimit(1)
             .frame(maxWidth: .infinity, alignment: .leading)
-          Text(card.branch ?? "")
-            .font(Theme.Font.monoSmall)
-            .foregroundStyle(Theme.inkTertiary)
-            .lineLimit(1)
-            .truncationMode(.middle)
-            .frame(width: Theme.Metric.listBranchWidth, alignment: .leading)
+          if let untilMs = card.snoozedUntilMs {
+            SnoozedUntil(untilMs: untilMs, now: now)
+              .font(Theme.Font.meta)
+              .foregroundStyle(Theme.inkTertiary)
+              .fixedSize()
+              .frame(minWidth: Theme.Metric.listBranchWidth, alignment: .leading)
+          } else {
+            Text(card.branch ?? "")
+              .font(Theme.Font.monoSmall)
+              .foregroundStyle(Theme.inkTertiary)
+              .lineLimit(1)
+              .truncationMode(.middle)
+              .frame(width: Theme.Metric.listBranchWidth, alignment: .leading)
+          }
           AgentAvatars(agents: card.agents, ring: Theme.window)
             .frame(width: 32, alignment: .trailing)
           Text(card.sessionsText)
@@ -764,7 +833,7 @@ struct TaskListRow: View {
   }
 
   private var accessibilityLabel: String {
-    var label = card.accessibilityLabel(now: now, speakingFinish: true)
+    var label = card.accessibilityLabel(now: now, speakingFinish: true, times: times)
     if let note = card.note { label += ", \(note)" }
     if let branch = card.branch { label += ", branch \(branch)" }
     return label

@@ -32,7 +32,7 @@ extension BoardProjection {
   /// and a refresh does not build a card for every done and archived task.
   func listOrder(_ list: ListPage, showingArchived: Bool) -> [DetailTarget] {
     switch list {
-    case .needsYou: (needsInput + blockedAttention).map { .task($0.id) }
+    case .needsYou: (needsInput + blockedAttention + snoozed).map { .task($0.id) }
     case .working: cards(in: .working).map { .task($0.id) }
     case .waiting: waitingGroups.flatMap(\.cards).map { .task($0.id) }
     case .done: (doneTasks + (showingArchived ? archivedTasks : [])).map { .task($0.id) }

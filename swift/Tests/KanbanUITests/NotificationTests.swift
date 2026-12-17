@@ -5,10 +5,12 @@ import Testing
 @testable import KanbanUI
 
 @MainActor
-private final class FakeNotificationSink: NotificationSink {
+final class FakeNotificationSink: NotificationSink {
   private let delivered: Set<String>
   private(set) var posts: [BoardNotification] = []
   private(set) var withdrawals: [Set<String>] = []
+  private(set) var schedules: [[BoardReminder]] = []
+  var authorization = NotificationAuthorization.on
 
   init(delivered: Set<String> = []) {
     self.delivered = delivered
@@ -17,6 +19,10 @@ private final class FakeNotificationSink: NotificationSink {
   func deliveredIDs() async -> Set<String> { delivered }
   func post(_ notification: BoardNotification) { posts.append(notification) }
   func withdraw(_ ids: Set<String>) { withdrawals.append(ids) }
+  func schedule(_ reminders: [BoardReminder]) async -> NotificationAuthorization {
+    schedules.append(reminders)
+    return authorization
+  }
 }
 
 @MainActor
