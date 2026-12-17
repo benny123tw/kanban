@@ -93,7 +93,10 @@ impl Worker<'_> {
 
         loop {
             let periodic = poll_at.min(project_at).min(self.git_deadline);
-            let deadline = read_at.map_or(periodic, |at| at.min(periodic));
+            let deadline = [read_at, self.snooze_end()]
+                .into_iter()
+                .flatten()
+                .fold(periodic, Instant::min);
             let Some(mut requests) = self.shared.wait(deadline) else {
                 return;
             };
@@ -125,6 +128,7 @@ impl Worker<'_> {
             let reproject = reprojection_requested
                 || now >= project_at
                 || git_expired
+                || self.snooze_ended()
                 || (poll && self.waiting_for_claude());
             let read = read_at.is_some_and(|at| now >= at);
             if !(read || poll || reproject) {
@@ -165,6 +169,22 @@ impl Worker<'_> {
         kanban_core::git::forget_access_failures();
         self.git = CommandGitResolver::new();
         self.git_deadline = now + GIT_TTL;
+    }
+
+    fn next_snooze_end_ms(&self) -> Option<u64> {
+        let current = self.shared.latest.lock().unwrap().clone();
+        current?.reading.snapshot.next_snooze_end()
+    }
+
+    /// None for an end that has passed, so that a board that cannot be read does not wake the loop again at once.
+    fn snooze_end(&self) -> Option<Instant> {
+        let left = self.next_snooze_end_ms()?.checked_sub(now_ms())?;
+        Some(Instant::now() + Duration::from_millis(left).min(SAFETY_POLL))
+    }
+
+    /// `Instant` stands still while the Mac sleeps, so every pass asks the clock.
+    fn snooze_ended(&self) -> bool {
+        self.next_snooze_end_ms().is_some_and(|end| end <= now_ms())
     }
 
     fn waiting_for_claude(&self) -> bool {
