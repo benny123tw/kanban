@@ -435,7 +435,8 @@ impl Kanban {
             let sessions = parsed.fold_sessions();
             let session = sessions.iter().find(|session| session.key == session_key);
             let git = session.and_then(|session| {
-                session.git_info(self.has_ended(session, now_ms()), &mut resolve_git)
+                let (state, ended) = self.effective_state_and_ended(session, now_ms());
+                session.git_info(state, ended, &mut resolve_git)
             });
             if fingerprint(&self.dir)? != before {
                 continue;
@@ -572,9 +573,9 @@ impl Kanban {
             .filter(|key| seen.insert(key.as_str()))
             .filter_map(|key| {
                 let session = by_key.get(key.as_str())?;
-                let ended = self.has_ended(session, now_ms);
+                let (state, ended) = self.effective_state_and_ended(session, now_ms);
                 let resolve = |cwd: &str, recorded_ms| git.resolve_over(cwd, recorded_ms);
-                Some((key, session.git_info(ended, resolve)))
+                Some((key, session.git_info(state, ended, resolve)))
             })
             .collect();
         if known.is_empty() {
@@ -618,8 +619,12 @@ impl Kanban {
     }
 
     fn has_ended(&self, session: &Session, now_ms: u64) -> bool {
+        self.effective_state_and_ended(session, now_ms).1
+    }
+
+    fn effective_state_and_ended(&self, session: &Session, now_ms: u64) -> (SessionState, bool) {
         let probe = &session::claude_transcript_shows_interrupt;
-        session::effective_state_and_ended(session, now_ms, &self.cfg, probe).1
+        session::effective_state_and_ended(session, now_ms, &self.cfg, probe)
     }
 
     /// Return dismissed sessions to the unassigned list. Returns the keys it restored, in the given

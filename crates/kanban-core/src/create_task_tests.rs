@@ -8,6 +8,14 @@ use std::thread;
 const CWD: &str = "/work/feature";
 const SESSION: &str = "claude:work";
 
+/// A board on which no session ages out or goes stale, because the events here are from 1970.
+fn open(dir: &Path) -> Kanban {
+    let mut board = Kanban::open(dir);
+    board.cfg.idle_end_after_ms = u64::MAX;
+    board.cfg.stale_after_ms = u64::MAX;
+    board
+}
+
 fn start(session_id: &str) -> Value {
     json!({
         "agent": "claude", "session_id": session_id, "event": "SessionStart",
@@ -54,7 +62,7 @@ fn create_and_claim_records_the_user_and_binds_only_a_feature_branch() {
         None,
     ] {
         let dir = tempfile::tempdir().unwrap();
-        let board = Kanban::open(dir.path());
+        let board = open(dir.path());
         append_event(&board, start("work"));
 
         let id = create(&board, SESSION, git.as_ref()).unwrap();
@@ -111,7 +119,7 @@ fn create_and_claim_records_the_user_and_binds_only_a_feature_branch() {
 #[test]
 fn invalid_input_and_missing_session_do_not_write_operations() {
     let dir = tempfile::tempdir().unwrap();
-    let board = Kanban::open(dir.path());
+    let board = open(dir.path());
     append_event(&board, start("work"));
 
     assert!(matches!(
@@ -134,7 +142,7 @@ fn invalid_input_and_missing_session_do_not_write_operations() {
 #[test]
 fn an_explicit_claim_to_a_done_task_is_still_an_assignment() {
     let dir = tempfile::tempdir().unwrap();
-    let board = Kanban::open(dir.path());
+    let board = open(dir.path());
     append_event(&board, start("work"));
     let id = board
         .claim(SESSION, ClaimTarget::New("Existing task".into()), None, 20)
@@ -151,7 +159,7 @@ fn an_explicit_claim_to_a_done_task_is_still_an_assignment() {
 #[test]
 fn inherited_claims_use_rotated_history_and_respect_a_successor_release() {
     let dir = tempfile::tempdir().unwrap();
-    let board = Kanban::open(dir.path());
+    let board = open(dir.path());
     append_event(&board, start("work"));
     let id = board
         .claim(SESSION, ClaimTarget::New("Before clear".into()), None, 15)
@@ -202,7 +210,7 @@ fn inherited_claims_use_rotated_history_and_respect_a_successor_release() {
 #[test]
 fn equal_branch_binding_times_prefer_the_later_task_and_skip_done_tasks() {
     let dir = tempfile::tempdir().unwrap();
-    let board = Kanban::open(dir.path());
+    let board = open(dir.path());
     append_event(&board, start("work"));
     let git = git(Some("feature/login"));
     let first = board.create_task("First", "user", Some(&git), 20).unwrap();
@@ -224,7 +232,7 @@ fn equal_branch_binding_times_prefer_the_later_task_and_skip_done_tasks() {
 fn racing_creates_check_the_winning_claim_or_branch_binding() {
     for second_key in [SESSION, "claude:parallel"] {
         let dir = tempfile::tempdir().unwrap();
-        let board = Kanban::open(dir.path());
+        let board = open(dir.path());
         append_event(&board, start("work"));
         append_event(&board, start("parallel"));
         let git = git(Some("feature/login"));
@@ -269,7 +277,7 @@ fn racing_creates_check_the_winning_claim_or_branch_binding() {
 #[test]
 fn event_rotation_at_the_locked_check_retries_with_fresh_git_info() {
     let dir = tempfile::tempdir().unwrap();
-    let board = Kanban::open(dir.path());
+    let board = open(dir.path());
     append_event(&board, start("work"));
     let mut fingerprint_reads = 0;
     let mut git_reads = 0;
@@ -314,7 +322,7 @@ fn event_rotation_at_the_locked_check_retries_with_fresh_git_info() {
 #[test]
 fn continuously_changing_events_can_exhaust_preflight_without_writing() {
     let dir = tempfile::tempdir().unwrap();
-    let board = Kanban::open(dir.path());
+    let board = open(dir.path());
     append_event(&board, start("work"));
     board
         .create_task("Existing task", "agent", None, 20)
@@ -342,7 +350,7 @@ fn continuously_changing_events_can_exhaust_preflight_without_writing() {
 fn a_claim_written_after_a_clear_retry_is_not_inherited_by_the_successor() {
     for clock_ms in [15, 20, 25] {
         let dir = tempfile::tempdir().unwrap();
-        let board = Kanban::open(dir.path());
+        let board = open(dir.path());
         append_event(&board, start("work"));
         let git_reads = std::cell::Cell::new(0);
         let mut clock_reads = 0;
@@ -403,7 +411,7 @@ fn a_claim_written_after_a_clear_retry_is_not_inherited_by_the_successor() {
 #[test]
 fn an_unrepresentable_post_clear_timestamp_does_not_write_operations() {
     let dir = tempfile::tempdir().unwrap();
-    let board = Kanban::open(dir.path());
+    let board = open(dir.path());
     append_event(&board, start("work"));
     append_event(
         &board,
@@ -424,7 +432,7 @@ fn an_unrepresentable_post_clear_timestamp_does_not_write_operations() {
 fn event_and_task_log_io_errors_keep_their_original_path() {
     for name in [paths::EVENTS_FILE, paths::TASKS_FILE] {
         let dir = tempfile::tempdir().unwrap();
-        let board = Kanban::open(dir.path());
+        let board = open(dir.path());
         if name == paths::TASKS_FILE {
             append_event(&board, start("work"));
         }
@@ -462,7 +470,7 @@ fn ledger_bytes(board: &Kanban) -> Vec<u8> {
 #[test]
 fn assigning_claims_an_open_task_as_the_user_and_binds_a_feature_branch() {
     let dir = tempfile::tempdir().unwrap();
-    let board = Kanban::open(dir.path());
+    let board = open(dir.path());
     append_event(&board, start("work"));
     let id = board.create_task("Fix login", "user", None, 20).unwrap();
     let git = git(Some("feature/login"));
@@ -494,7 +502,7 @@ fn assigning_claims_an_open_task_as_the_user_and_binds_a_feature_branch() {
 #[test]
 fn assigning_refuses_a_claimed_session_and_a_missing_or_done_task_but_files_an_ended_session() {
     let dir = tempfile::tempdir().unwrap();
-    let board = Kanban::open(dir.path());
+    let board = open(dir.path());
     append_event(&board, start("work"));
     append_event(&board, start("gone"));
     append_event(
@@ -544,7 +552,7 @@ fn assigning_refuses_a_claimed_session_and_a_missing_or_done_task_but_files_an_e
 #[test]
 fn assigning_while_the_event_log_keeps_moving_is_unavailable_and_writes_nothing() {
     let dir = tempfile::tempdir().unwrap();
-    let board = Kanban::open(dir.path());
+    let board = open(dir.path());
     append_event(&board, start("work"));
     let id = board.create_task("Fix login", "user", None, 20).unwrap();
     let before = ledger_bytes(&board);
@@ -573,7 +581,7 @@ fn creating_and_assigning_bind_the_recorded_branch_once_the_turn_is_over() {
     ] {
         for existing in [false, true] {
             let dir = tempfile::tempdir().unwrap();
-            let board = Kanban::open(dir.path());
+            let board = open(dir.path());
             let mut event = start("work");
             event["event"] = json!(last_event);
             let event: crate::Event = serde_json::from_value(event).unwrap();
@@ -597,6 +605,45 @@ fn creating_and_assigning_bind_the_recorded_branch_once_the_turn_is_over() {
 }
 
 #[test]
+fn old_sessions_without_a_record_stay_out_of_a_task_bound_to_the_branch_of_their_folder() {
+    let dir = tempfile::tempdir().unwrap();
+    let board = open(dir.path());
+    let on_branch = git(Some("feature/login"));
+    let old = |id: &str| {
+        for name in ["UserPromptSubmit", "Stop", "SessionEnd"] {
+            let mut event = start(id);
+            event["event"] = json!(name);
+            append_event(&board, event);
+        }
+    };
+    old("old-1");
+    old("old-2");
+    let running: crate::Event = serde_json::from_value(start("work")).unwrap();
+    for line in [&running, &running.git_line(on_branch.clone())] {
+        append_event(&board, json!(line));
+    }
+
+    let id = create(&board, SESSION, Some(&on_branch)).unwrap();
+    let folder = crate::StaticGitResolver::default().with(
+        &running.cwd,
+        &on_branch.repo_id,
+        &on_branch.worktree,
+        on_branch.branch.as_deref(),
+    );
+    let snapshot = board.snapshot_with(60, &folder, &|_| false).unwrap();
+    let keys = |sessions: &[crate::SessionView]| -> Vec<String> {
+        sessions.iter().map(|s| s.key.clone()).collect()
+    };
+    let task = snapshot.tasks.iter().find(|task| task.id == id).unwrap();
+    assert_eq!(keys(&task.sessions), [SESSION]);
+    assert_eq!(snapshot.unassigned.len(), 2);
+
+    let old_task = create(&board, "claude:old-1", Some(&on_branch)).unwrap();
+    let ledger = board.store().load().unwrap();
+    assert!(ledger.get(&old_task).unwrap().bindings.is_empty());
+}
+
+#[test]
 fn an_open_turn_binds_its_record_while_git_cannot_read_the_branch() {
     let repo = tempfile::tempdir().unwrap();
     let init = std::process::Command::new("git")
@@ -608,7 +655,7 @@ fn an_open_turn_binds_its_record_while_git_cannot_read_the_branch() {
     fs::write(repo.path().join(".git/refs/heads/topic"), "not a commit\n").unwrap();
     for existing in [false, true] {
         let dir = tempfile::tempdir().unwrap();
-        let board = Kanban::open(dir.path());
+        let board = open(dir.path());
         let mut prompt = start("work");
         prompt["event"] = json!("UserPromptSubmit");
         prompt["cwd"] = json!(repo.path());

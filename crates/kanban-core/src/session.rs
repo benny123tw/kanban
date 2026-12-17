@@ -213,14 +213,19 @@ impl Session {
     }
 
     /// The repository, worktree, and branch the session belongs to, by the rule in docs/DESIGN.md §5.5.
-    /// `resolve` has the contract of [`crate::GitResolver::resolve_over`].
+    /// `state` and `ended` are the effective ones. `resolve` has the contract of [`crate::GitResolver::resolve_over`].
     pub(crate) fn git_info(
         &self,
+        state: SessionState,
         ended: bool,
         resolve: impl FnOnce(&str, Option<u64>) -> Option<GitInfo>,
     ) -> Option<GitInfo> {
         let Some(recorded) = &self.recorded_git else {
-            return resolve(&self.cwd, None);
+            let left_behind = ended || state == SessionState::Stale;
+            return resolve(&self.cwd, None).map(|folder| GitInfo {
+                branch: folder.branch.filter(|_| !left_behind),
+                ..folder
+            });
         };
         let turn_open = self.turn_end_unrecorded
             || matches!(

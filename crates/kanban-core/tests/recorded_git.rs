@@ -309,17 +309,31 @@ fn the_folder_finds_only_sessions_that_are_in_it_now() {
 }
 
 #[test]
-fn a_session_without_a_record_follows_the_folder_in_every_state() {
+fn a_session_without_a_record_follows_the_folder_until_it_is_over() {
     let mut events = Vec::new();
     for (name, ts) in [
         ("SessionStart", T0),
         ("UserPromptSubmit", T0 + 1),
-        ("Stop", T0 + 2),
-        ("SessionEnd", T0 + 3),
+        ("PermissionRequest", T0 + 2),
+        ("Stop", T0 + 3),
     ] {
         events.push(event("s", name, ts));
         assert_eq!(place(&view(&events, &folder_on("feature/a"))), A, "{name}");
         assert_eq!(place(&view(&events, &NoGit)), (None, None), "{name}");
+    }
+
+    let on =
+        |events: &[Event], now| view_at(events, &folder_on("feature/a"), now, false, "claude:s");
+    let aged_out = on(&events, T0 + 13 * 60 * MIN);
+    let stale = on(&events[..2], T0 + 60 * MIN);
+    events.push(event("s", "SessionEnd", T0 + 4));
+    let ended = on(&events, T0 + MIN);
+    assert_eq!((stale.state, stale.ended), (SessionState::Stale, false));
+    assert!(aged_out.ended && ended.ended);
+    for view in [stale, aged_out, ended] {
+        assert_eq!(place(&view), (None, None));
+        assert_eq!(view.repo_id.as_deref(), Some(REPO));
+        assert_eq!(view.worktree.as_deref(), Some(CWD));
     }
 }
 

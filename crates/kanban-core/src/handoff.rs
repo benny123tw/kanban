@@ -136,7 +136,7 @@ impl<'a> GitPlace<'a> {
         let newest = match (self.worktree, self.branch) {
             (None, Some(name)) => format!("The newest branch of the task is {}", code(name)),
             (_, Some(name)) => format!("The last session was on {}", code(name)),
-            (_, None) => "The last session was on a detached HEAD".to_owned(),
+            (_, None) => "The last session has no known branch".to_owned(),
         };
         let elsewhere = if others.iter().any(|o| o.repository != self.repository) {
             " For a branch with its own repository or Git directory above, run both commands there instead."
