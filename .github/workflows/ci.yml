@@ -120,7 +120,7 @@ jobs:
             case "$path" in
               swift/*|crates/kanban-ffi/*|crates/kanban-core/*|crates/kanban-cli/*|crates/kanban-hook/*|\
               crates/uniffi-bindgen/*|\
-              homebrew/*|.github/scripts/render-cask.sh|.github/scripts/check-cask.sh|\
+              homebrew/*|.github/scripts/render-cask.sh|.github/scripts/check-cask.sh|.github/scripts/check-cask-style.sh|\
               Cargo.toml|Cargo.lock|rust-toolchain.toml|.github/workflows/ci.yml|.github/actions/*)
                 echo 'mac_changed=true' >> "$GITHUB_OUTPUT"
                 exit 0
@@ -128,6 +128,22 @@ jobs:
             esac
           done < "$changed_paths"
           echo 'mac_changed=false' >> "$GITHUB_OUTPUT"
+
+  cask_style:
+    name: Cask style
+    needs: mac_changes
+    if: needs.mac_changes.outputs.mac_changed == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+
+    steps:
+      - name: Check out source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Check the style of the Homebrew cask
+        run: bash .github/scripts/check-cask-style.sh
 
   mac:
     name: Mac build and test

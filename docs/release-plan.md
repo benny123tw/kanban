@@ -83,10 +83,11 @@ The `~/Library` paths come from the app's code and the source of Sparkle 2.10.1,
 
 The `cask` job in [release.yml](../.github/workflows/release.yml) runs after the publish job, and only for a stable tag. [update-cask.sh](../.github/scripts/update-cask.sh) downloads the DMG from the URL in the cask, checks it against the published SHA-256, and commits the cask to the tap's default branch. It makes no commit if the tap already has the same cask or a newer version. If the tap changes between the read and the write, GitHub refuses the write. The job alone gets `HOMEBREW_TAP_TOKEN`. If it fails, the run is red but the release stays published.
 
-CI has two checks:
+CI has three checks:
 
 - [test-update-cask.sh](../.github/scripts/test-update-cask.sh) runs the script against a stand-in `gh` and `curl` on every change.
-- [check-cask.sh](../.github/scripts/check-cask.sh) runs in CI's **Mac app and cask** job with the real `brew` and the DMG just built. It runs `brew style` and the offline `brew audit --strict`, then installs, uninstalls, and zaps the cask. The zap cases are hooks in both default directories and in one that only the login shell names, the agent instructions, a config that does not parse, and a missing `kan`. The script writes to the real home directory, so it refuses to run anywhere but on a GitHub-hosted runner.
+- [check-cask.sh](../.github/scripts/check-cask.sh) runs in CI's **Mac app and cask** job with the real `brew` and the DMG just built. It runs the offline `brew audit --strict`, then installs, uninstalls, and zaps the cask. The zap cases are hooks in both default directories and in one that only the login shell names, the agent instructions, a config that does not parse, and a missing `kan`. The script writes to the real home directory, so it refuses to run anywhere but on a GitHub-hosted runner.
+- [check-cask-style.sh](../.github/scripts/check-cask-style.sh) runs `brew style` in the **Cask style** job on Linux, for the same changes as the Mac jobs. It needs no Mac, and the Ruby gems that it installs first take about 30 seconds.
 
 `brew audit --online` needs the published DMG and appcast, so it runs by hand after a release. CI does not open the app, so it covers neither **Open Anyway** nor quitting a running Kanban.
 
