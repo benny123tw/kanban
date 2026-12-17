@@ -5,11 +5,13 @@ import UserNotifications
 
 @MainActor
 final class SystemNotifications: NSObject, NotificationSink, UNUserNotificationCenterDelegate {
-  private nonisolated static let taskIDKey = "task_id"
+  nonisolated static let taskIDKey = "task_id"
   private let center: UNUserNotificationCenter?
+  private let requests: (any NotificationRequests)?
   private let readStatus: @MainActor () async -> UNAuthorizationStatus
   private let requestPermission: @MainActor () async throws -> Void
   private let delivery: AuthorizedDelivery
+  private let reminders: ReminderSchedule?
   private var routing: NotificationRouting?
 
   override convenience init() {
@@ -17,19 +19,23 @@ final class SystemNotifications: NSObject, NotificationSink, UNUserNotificationC
     self.init(
       readStatus: { await center.notificationSettings().authorizationStatus },
       requestPermission: { _ = try await center.requestAuthorization(options: [.alert, .sound]) },
-      delivery: AuthorizedDelivery { Self.add($0, to: center) }, center: center)
+      delivery: AuthorizedDelivery { Self.add($0, to: center) },
+      requests: SystemRequests(center: center), center: center)
   }
 
   init(
     readStatus: @escaping @MainActor () async -> UNAuthorizationStatus,
     requestPermission: @escaping @MainActor () async throws -> Void,
     delivery: AuthorizedDelivery,
+    requests: (any NotificationRequests)? = nil,
     center: UNUserNotificationCenter? = nil
   ) {
     self.readStatus = readStatus
     self.requestPermission = requestPermission
     self.delivery = delivery
+    self.requests = requests
     self.center = center
+    reminders = requests.map { ReminderSchedule(requests: $0) }
   }
 
   /// Posts nothing and never asks macOS for permission, so a development build stays out of Notification Center.
@@ -47,13 +53,22 @@ final class SystemNotifications: NSObject, NotificationSink, UNUserNotificationC
     }
   }
 
+  /// Every read also schedules what macOS lacks, because notifications may have been turned on since the last one.
   func authorization() async -> NotificationAuthorization {
-    switch await readStatus() {
-    case .authorized, .provisional, .ephemeral: .on
-    case .denied: .off
-    case .notDetermined: .notDetermined
-    @unknown default: .notDetermined
-    }
+    let status: NotificationAuthorization =
+      switch await readStatus() {
+      case .authorized, .provisional, .ephemeral: .on
+      case .denied: .off
+      case .notDetermined: .notDetermined
+      @unknown default: .notDetermined
+      }
+    await reminders?.reconcile(allowed: status == .on)
+    return status
+  }
+
+  func schedule(_ reminders: [BoardReminder]) async -> NotificationAuthorization {
+    self.reminders?.want(reminders)
+    return await authorization()
   }
 
   func requestAuthorization() async -> NotificationAuthorization {
@@ -71,9 +86,10 @@ final class SystemNotifications: NSObject, NotificationSink, UNUserNotificationC
     }
   }
 
+  /// Without the reminders, which `schedule` withdraws.
   func deliveredIDs() async -> Set<String> {
-    guard let center else { return [] }
-    return Set(await center.deliveredNotifications().map(\.request.identifier))
+    let delivered = await requests?.delivered() ?? []
+    return Set(delivered.filter { BoardReminder($0) == nil }.map(\.identifier))
   }
 
   func post(_ notification: BoardNotification) {
@@ -92,9 +108,8 @@ final class SystemNotifications: NSObject, NotificationSink, UNUserNotificationC
 
   func withdraw(_ ids: Set<String>) {
     delivery.withdraw(ids)
-    let identifiers = Array(ids)
-    center?.removePendingNotificationRequests(withIdentifiers: identifiers)
-    center?.removeDeliveredNotifications(withIdentifiers: identifiers)
+    requests?.removePending(Array(ids))
+    requests?.removeDelivered(Array(ids))
   }
 
   nonisolated func userNotificationCenter(

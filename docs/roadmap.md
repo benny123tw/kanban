@@ -18,6 +18,7 @@ Each step can ship on its own, in this order.
    - Done: the [Catch Up page](DESIGN.md#90-what-the-desktop-app-must-show-required) leads with what needs a response, then shows what finished, what is still running, and other changes. Each row opens the task that explains it, or the session's page when no task has the session. Kanban [remembers what you have seen](DESIGN.md#71-storage) for each task. Opening a task marks it as seen, and **Mark All as Seen** clears the rest. A glance at the menu bar popover changes nothing.
    - Old session activity can [expire after 30 days](DESIGN.md#71-storage). Task notes stay.
 4. **Pin and snooze.** Pin an important task, or snooze its reminder until a chosen time.
+   - Done: a [pinned task](DESIGN.md#90-what-the-desktop-app-must-show-required) stays at the top of wherever its state puts it. A snoozed task stops asking for you until the time you chose. Then macOS shows one reminder, also when Kanban is not running, and **Catch Up** lists the task. Both are in the task detail, the command palette, and `kan`, and the rows under **Needs you** have the snooze.
 5. **Projects.** Group related repositories into a project, mark favorite projects, and filter the board by project or repository. Keep **Needs you** available across all projects. Extend ⌘K search to repository and branch names.
 
 **Done when** a fresh session in either agent continues a real task from the copied handoff alone, and after a day away Catch Up names every task that changed.

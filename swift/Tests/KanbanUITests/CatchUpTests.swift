@@ -45,6 +45,7 @@ import Testing
     (catchUpChange(.sessionWaiting), "Claude is waiting for your input", "A session is waiting for your input"),
     (catchUpChange(.turnEnded), "Claude finished its turn", "A session finished its turn"),
     (catchUpChange(.turnStopped), "Claude stopped before its turn ended", "A session stopped before its turn ended"),
+    (catchUpChange(.snoozeEnded), "Snooze ended", "Snooze ended"),
   ]
   for wording in wordings {
     var alone = wording.change
@@ -321,7 +322,7 @@ struct CatchUpModelTests {
     #expect(away.rows.isEmpty)
     #expect(away.model.projection?.catchUpUnavailable == true)
 
-    await away.model.markSeen([SeenMark(subject: .task(id: "KAN-5"), throughMs: 1)])
+    await away.model.markSeen([SeenMark(source: .task(id: "KAN-5"), throughMs: 1)])
     #expect(away.model.markSeenError?.contains("newer version") == true)
     #expect(try Data(contentsOf: away.seenFile) == newer)
     await away.close()

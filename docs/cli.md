@@ -19,6 +19,9 @@ kan reopen <task>           reopen
 kan intent / next <text>    replace a task's intent or next step (needs --task)
 kan archive <task>          clear a done task from the board
 kan unarchive <task>        return an archived task to Done
+kan pin / unpin <task>      keep a task at the top of its state, or stop
+kan snooze <task> --for 2h  keep a task from asking for you (30m, 2h, 3d)
+kan unsnooze <task>         end the snooze
 kan dismiss <session>...    hide unassigned sessions (--ended hides every ended one)
 kan undismiss <session>...  return them to the unassigned list
 kan whoami                  which session, which task
@@ -47,6 +50,14 @@ The command changes nothing and needs no current session. **Copy handoff** in th
 Archive one task with `kan archive <task>`, or every done task with `kan archive --all-done`. `kan archive --done-before 7d` archives the tasks finished more than 7 days ago. The app runs the same archive at launch and once a day, using the number of days in **Settings › General**, 7 by default.
 
 Find archived tasks with `kan list --archived` and restore them to Done with `kan unarchive <task>`.
+
+## Pin or snooze a task
+
+`kan pin <task>` keeps an unfinished task at the top of its state, on the board and in `kan list`. `kan snooze <task> --for 2h` keeps a task that waits for you from asking until then. It sends no notification, and the menu bar does not count it. At that time the task asks for you again, and the app shows one reminder.
+
+`kan unpin` and `kan unsnooze` take it back, and `kan done` clears both. An agent cannot pin or snooze: the commands refuse in a shell that has an agent's session ID.
+
+The app schedules the reminder, so set the snooze while Kanban runs. One that ends before Kanban starts again shows only under **Needs you** and **Catch Up**.
 
 ## Hide sessions you do not want to track
 

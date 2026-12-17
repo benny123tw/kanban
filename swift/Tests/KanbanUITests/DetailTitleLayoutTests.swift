@@ -4,9 +4,10 @@ import Testing
 
 @testable import KanbanUI
 
-/// The frame of each button of an archived task's title row, in a row of this width.
+/// The frame of each button of a task's title row, in a row of this width.
 @MainActor
-private func buttonFrames(row width: CGFloat) async -> [String: CGRect] {
+private func buttonFrames(archived: Bool, row width: CGFloat) async -> [String: CGRect] {
+  let model = BoardModel(dataDirectory: nil, launchError: "")
   var frames: [String: CGRect] = [:]
   func measured(_ name: String, _ button: some View) -> some View {
     button.onGeometryChange(for: CGRect.self) { $0.frame(in: .named("row")) } action: { frames[name] = $0 }
@@ -16,8 +17,14 @@ private func buttonFrames(row width: CGFloat) async -> [String: CGRect] {
   ) {
     let copy = "Copy handoff"
     measured(copy, CopyButton(text: "", label: copy, title: copy, height: Theme.Metric.buttonHeight))
-    measured("Reopen", Button("Reopen") {})
-    measured("Unarchive", Button("Unarchive") {})
+    if archived {
+      measured("Reopen", Button("Reopen") {})
+      measured("Unarchive", Button("Unarchive") {})
+    } else {
+      measured("Pin", PinButton(taskID: "KAN-1", pinned: true, model: model))
+      measured("Snooze", SnoozeMenu(taskID: "KAN-1", snoozedUntilMs: 1, model: model))
+      measured("Mark done", Button("Mark done") {})
+    }
   }
   let window = NSWindow(
     contentRect: NSRect(x: 0, y: 0, width: width, height: 400), styleMask: [.borderless], backing: .buffered,
@@ -30,12 +37,13 @@ private func buttonFrames(row width: CGFloat) async -> [String: CGRect] {
 }
 
 @MainActor
-@Test(arguments: [Theme.Metric.windowMinimum.width, 1_100, Theme.Metric.windowDefault.width])
-func threeButtonsAndALongTitleFitTheDetail(window width: CGFloat) async throws {
+@Test(arguments: [Theme.Metric.windowMinimum.width, 1_100, Theme.Metric.windowDefault.width], [true, false])
+func theButtonsAndALongTitleFitTheDetail(window width: CGFloat, archived: Bool) async throws {
   let row = width - Theme.Metric.sidebarWidth - Theme.Metric.detailPropertiesWidth - 2 * 48
-  let frames = await buttonFrames(row: row)
-  let roomy = await buttonFrames(row: 2_000)
-  try #require(frames.count == 3 && roomy.count == 3)
+  let frames = await buttonFrames(archived: archived, row: row)
+  let roomy = await buttonFrames(archived: archived, row: 2_000)
+  let count = archived ? 3 : 4
+  try #require(frames.count == count && roomy.count == count)
 
   #expect(frames.mapValues(\.width) == roomy.mapValues(\.width), "no label is cut off")
   #expect(frames.values.allSatisfy { $0.minX >= 0 && $0.maxX <= row })

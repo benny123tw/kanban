@@ -34,6 +34,7 @@ public struct BoardWindowView: View {
       .background(Theme.window)
     }
     .environment(\.showsShortcutBadges, commandHold.held && !model.pagesCovered)
+    .environment(\.snoozeTimes, model.snoozeTimes)
     .background(Theme.window)
     // Extending into the title bar relies on the sidebar's spacer to clear the window controls.
     .ignoresSafeArea(.container, edges: .top)
@@ -1042,7 +1043,7 @@ private struct BoardContentView: View {
           .padding(.horizontal, 10)
       }
       ForEach(projection.attention) { item in
-        AttentionRow(item: item, now: model.nowMs) { Task { await model.open(item.id) } }
+        AttentionRow(item: item, model: model) { Task { await model.open(item.id) } }
       }
     }
   }
@@ -1209,8 +1210,9 @@ private struct NeedsYouListView: View {
             .font(Theme.Font.meta)
             .foregroundStyle(Theme.inkTertiary)
             .padding(.horizontal, 10)
-            .padding(.top, 14)
+            .padding(.vertical, 14)
           }
+          group("Snoozed", status: nil, items: projection.snoozed, selection: selection)
         }
         .padding(.horizontal, 8)
         .padding(.vertical, 8)
@@ -1223,13 +1225,13 @@ private struct NeedsYouListView: View {
   }
 
   @ViewBuilder
-  private func group(_ title: String, status: StatusKind, items: [AttentionItem], selection: DetailTarget?) -> some View {
+  private func group(_ title: String, status: StatusKind?, items: [AttentionItem], selection: DetailTarget?) -> some View {
     if !items.isEmpty {
       GroupHeader(status: status, title: title, count: items.count)
         .padding(.top, 8)
       ForEach(items) { item in
         AttentionRow(
-          item: item, now: model.nowMs, height: Theme.Metric.listRowHeight, selected: .task(item.id) == selection
+          item: item, model: model, height: Theme.Metric.listRowHeight, selected: .task(item.id) == selection
         ) {
           Task { await model.open(item.id) }
         }

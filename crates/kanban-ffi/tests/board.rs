@@ -424,6 +424,29 @@ fn edits_done_and_reopen_write_user_ops_and_show_on_the_task() {
 }
 
 #[test]
+fn pins_and_snoozes_are_written_as_yours_and_show_on_the_task() {
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path().to_str().unwrap();
+    let board = Board::new(Some(dir.into()), Default::default()).unwrap();
+    let id = board.create_task("Fix login".into()).unwrap();
+    let marks = || {
+        let task = board.snapshot().unwrap().tasks.remove(0);
+        (task.pinned, task.snoozed_until_ms)
+    };
+    let end = kanban_core::now_ms() + kanban_core::DAY_MS;
+    assert_eq!(board.pin("kan-1".into()), Ok(id.clone()));
+    assert_eq!(board.snooze(id.clone(), end), Ok(id.clone()));
+    assert_eq!(marks(), (true, Some(end)));
+    assert_eq!(board.unpin(id.clone()), Ok(id.clone()));
+    assert_eq!(board.unsnooze(id.clone()), Ok(id.clone()));
+    assert_eq!(marks(), (false, None));
+    assert!(matches!(
+        board.snooze(id, 1),
+        Err(BoardError::Invalid { .. })
+    ));
+}
+
+#[test]
 fn auto_archive_done_archives_tasks_finished_more_than_the_given_days_ago_as_kanban() {
     let tmp = tempfile::tempdir().unwrap();
     let day = kanban_core::DAY_MS;

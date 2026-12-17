@@ -8,6 +8,8 @@ public enum PaletteAction: Hashable, Sendable {
   case newTask, refresh, keyboardShortcuts, goBack, goForward
   case markDone(String), reopen(String)
   case archive(String), unarchive(String)
+  case pin(String), unpin(String)
+  case snooze(String, SnoozePreset), endSnooze(String)
   case markAllSeen([SeenMark])
 }
 
@@ -160,13 +162,18 @@ extension Character {
 
 extension BoardModel {
   static let paletteTaskLimit = 5
+  private static let paletteSnoozes: [(id: String, title: String, preset: SnoozePreset)] = [
+    ("snoozeOneHour", "Snooze for 1 hour", .oneHour),
+    ("snoozeTomorrow", "Snooze until tomorrow", .tomorrow),
+    ("snoozeNextWeek", "Snooze until next week", .nextWeek),
+  ]
 
   public var paletteEntries: [PaletteEntry] {
     let underPalette = taskUnderPalette
     func resumeCommand(_ taskID: String, _ own: String?) -> String? {
       taskID == underPalette?.id ? underPalette?.resumeCommand : own
     }
-    var entries = (projection?.assignableTasks ?? []).map { card in
+    var entries = (projection?.assignableTasks ?? []).pinnedFirst(\.pinned).map { card in
       PaletteEntry.task(
         card.id, title: card.title, status: card.column.status,
         resumeCommand: resumeCommand(card.id, card.resumeCommand))
@@ -194,6 +201,16 @@ extension BoardModel {
     }
     if let command = underPalette?.resumeCommand {
       entries.append(.command("copyResumeCommand", "Copy resume command", .copyResumeCommand(command)))
+    }
+    if draft == nil, let task = underPalette, task.status != .done {
+      entries.append(
+        task.pinned ? .command("pin", "Unpin", .unpin(task.id)) : .command("pin", "Pin", .pin(task.id)))
+      if task.snoozedUntilMs != nil {
+        entries.append(.command("endSnooze", "End snooze", .endSnooze(task.id)))
+      }
+      for (id, title, preset) in Self.paletteSnoozes {
+        entries.append(.command(id, title, .snooze(task.id, preset)))
+      }
     }
     if page == .catchUp, let marks = projection?.catchUpMarks, !marks.isEmpty {
       entries.append(.command("markAllSeen", "Mark All as Seen", .markAllSeen(marks)))
@@ -233,6 +250,10 @@ extension BoardModel {
     case .reopen(let taskID): await reopen(on: taskID)
     case .archive(let taskID): await archive(on: taskID)
     case .unarchive(let taskID): await unarchive(on: taskID)
+    case .pin(let taskID): await setPinned(true, on: taskID)
+    case .unpin(let taskID): await setPinned(false, on: taskID)
+    case .snooze(let taskID, let preset): await snooze(taskID, preset)
+    case .endSnooze(let taskID): await endSnooze(of: taskID)
     case .markAllSeen(let marks): await markSeen(marks)
     }
   }

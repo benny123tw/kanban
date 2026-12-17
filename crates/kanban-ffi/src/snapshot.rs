@@ -12,6 +12,10 @@ pub struct BoardSnapshot {
     pub bad_task_lines: u64,
     #[uniffi(default)]
     pub notification_ids: Vec<String>,
+    /// One for each snooze that has not been cleared. A reminder whose time has passed is here until the task is
+    /// done or snoozed again, so its notification may stay.
+    #[uniffi(default)]
+    pub reminders: Vec<BoardReminder>,
     #[uniffi(default)]
     pub archived_tasks: Vec<TaskView>,
     /// Sessions hidden from `unassigned`
@@ -28,6 +32,8 @@ pub struct BoardSnapshot {
 impl From<core::BoardSnapshot> for BoardSnapshot {
     fn from(snapshot: core::BoardSnapshot) -> Self {
         let notification_ids = snapshot.notifications().into_iter().map(|n| n.id).collect();
+        let reminders = snapshot.reminders().into_iter();
+        let reminders = reminders.map(BoardReminder::from).collect();
         let core::BoardSnapshot {
             now_ms,
             tasks,
@@ -46,8 +52,37 @@ impl From<core::BoardSnapshot> for BoardSnapshot {
             bad_event_lines,
             bad_task_lines,
             notification_ids,
+            reminders,
             catch_up: Vec::new(),
             catch_up_unavailable: false,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct BoardReminder {
+    pub id: String,
+    pub task_id: String,
+    pub due_ms: u64,
+    pub title: String,
+    pub body: String,
+}
+
+impl From<core::BoardReminder> for BoardReminder {
+    fn from(reminder: core::BoardReminder) -> Self {
+        let core::BoardReminder {
+            id,
+            task_id,
+            due_ms,
+            title,
+            body,
+        } = reminder;
+        Self {
+            id,
+            task_id,
+            due_ms,
+            title,
+            body,
         }
     }
 }
@@ -71,6 +106,11 @@ pub struct TaskView {
     pub next_step: Option<NextStep>,
     #[uniffi(default)]
     pub archived_ms: Option<u64>,
+    #[uniffi(default = false)]
+    pub pinned: bool,
+    /// Set only until that time
+    #[uniffi(default)]
+    pub snoozed_until_ms: Option<u64>,
 }
 
 impl From<core::TaskView> for TaskView {
@@ -90,6 +130,9 @@ impl From<core::TaskView> for TaskView {
             sessions,
             intent,
             next_step,
+            pinned,
+            snoozed_until_ms,
+            snooze_ended_ms: _,
         } = view;
         Self {
             id,
@@ -106,6 +149,8 @@ impl From<core::TaskView> for TaskView {
             sessions: sessions.into_iter().map(SessionView::from).collect(),
             intent: intent.map(Intent::from),
             next_step: next_step.map(NextStep::from),
+            pinned,
+            snoozed_until_ms,
         }
     }
 }
@@ -160,6 +205,7 @@ impl From<core::SessionView> for SessionView {
             task_id,
             assignment,
             notifiable: _,
+            asking_since_ms: _,
         } = view;
         Self {
             key,
@@ -325,6 +371,10 @@ pub enum TaskOpKind {
     NextStep,
     Dismiss,
     Undismiss,
+    Pin,
+    Unpin,
+    Snooze,
+    Unsnooze,
 }
 
 impl From<task::TaskOpKind> for TaskOpKind {
@@ -344,6 +394,10 @@ impl From<task::TaskOpKind> for TaskOpKind {
             task::TaskOpKind::NextStep => Self::NextStep,
             task::TaskOpKind::Dismiss => Self::Dismiss,
             task::TaskOpKind::Undismiss => Self::Undismiss,
+            task::TaskOpKind::Pin => Self::Pin,
+            task::TaskOpKind::Unpin => Self::Unpin,
+            task::TaskOpKind::Snooze => Self::Snooze,
+            task::TaskOpKind::Unsnooze => Self::Unsnooze,
         }
     }
 }

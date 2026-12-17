@@ -86,6 +86,8 @@ public struct TaskCard: Identifiable, Hashable, Sendable {
   public let note: String?
   public let resumeCommand: String?
   public let finishedMs: UInt64?
+  public let pinned: Bool
+  public let snoozedUntilMs: UInt64?
 
   init(task: TaskView) {
     id = task.id
@@ -109,6 +111,8 @@ public struct TaskCard: Identifiable, Hashable, Sendable {
     note = Self.note(task)
     resumeCommand = task.resumeCommand
     finishedMs = task.rollup == .done ? task.doneMs ?? task.updatedMs : nil
+    pinned = task.pinned
+    snoozedUntilMs = task.snoozedUntilMs
   }
 
   /// A done task has no next step to take, so it shows only what it was for. Core already falls
@@ -139,8 +143,11 @@ public struct TaskCard: Identifiable, Hashable, Sendable {
   }
 
   /// Board cards show the last update; the Done list shows when the task finished.
-  public func accessibilityLabel(now: UInt64, speakingFinish: Bool = false) -> String {
+  public func accessibilityLabel(
+    now: UInt64, speakingFinish: Bool = false, times: SnoozeTimes = SnoozeTimes()
+  ) -> String {
     var parts = [id, title, label ?? column.title]
+    parts += spokenMarks(pinned: pinned, snoozedUntilMs: snoozedUntilMs, now: now, times: times)
     if let blockedReason { parts.append(blockedReason) }
     if !agents.isEmpty {
       parts.append(ListFormatter.localizedString(byJoining: agents.map(\.name)))
@@ -160,12 +167,17 @@ public struct TaskCard: Identifiable, Hashable, Sendable {
   }
 }
 
+func spokenMarks(pinned: Bool, snoozedUntilMs: UInt64?, now: UInt64, times: SnoozeTimes) -> [String] {
+  (pinned ? ["pinned"] : []) + (snoozedUntilMs.map { ["snoozed until \(times.until($0, now: now))"] } ?? [])
+}
+
 public struct TaskGroup: Identifiable, Hashable, Sendable {
   public let title: String
   public let cards: [TaskCard]
   public var id: String { title }
 }
 
+/// A task that asks for you, or one that you snoozed.
 public struct AttentionItem: Identifiable, Hashable, Sendable {
   public let id: String
   public let title: String
@@ -174,6 +186,27 @@ public struct AttentionItem: Identifiable, Hashable, Sendable {
   public let agent: AgentBadge?
   public let resumeCommand: String?
   public let updatedMs: UInt64
+  public let pinned: Bool
+  public let snoozedUntilMs: UInt64?
+
+  init(task: TaskView, status: StatusKind, text: String, agent: String?) {
+    id = task.id
+    title = task.title
+    self.status = status
+    self.text = text
+    self.agent = agent.map(AgentBadge.init)
+    resumeCommand = task.resumeCommand
+    updatedMs = task.updatedMs
+    pinned = task.pinned
+    snoozedUntilMs = task.snoozedUntilMs
+  }
+
+  func accessibilityLabel(now: UInt64, times: SnoozeTimes) -> String {
+    ([id, title, status.name]
+      + spokenMarks(pinned: pinned, snoozedUntilMs: snoozedUntilMs, now: now, times: times)
+      + (text.isEmpty ? [] : [text]) + ["updated \(RelativeTime.spoken(updatedMs, now: now))"])
+      .joined(separator: ", ")
+  }
 }
 
 public struct HalfDoneItem: Identifiable, Hashable, Sendable {
@@ -182,6 +215,7 @@ public struct HalfDoneItem: Identifiable, Hashable, Sendable {
   public let label: String
   public let next: String?
   public let updatedMs: UInt64
+  public let pinned: Bool
 }
 
 public struct UnassignedItem: Identifiable, Hashable, Sendable {
@@ -204,6 +238,7 @@ enum SessionPlace: Hashable, Sendable {
   case task(String)
 }
 
+/// Without the snoozed tasks, as the popover's sections and the groups under Needs you are.
 public struct BoardCounts: Hashable, Sendable {
   public var needsYou = 0
   public var blocked = 0
@@ -223,6 +258,8 @@ public struct BoardProjection: Sendable {
   public let nowMs: UInt64
   public let doneOverflow: Int
   public let attention: [AttentionItem]
+  /// Every snoozed task whatever its state, the first to end first.
+  public let snoozed: [AttentionItem]
   public let halfDone: [HalfDoneItem]
   public let unassigned: [UnassignedItem]
   public let dismissed: [UnassignedItem]
@@ -257,11 +294,10 @@ public struct BoardProjection: Sendable {
     catchUp = Self.catchUp(snapshot, tasksByID: tasksByID)
     catchUpUnavailable = snapshot.catchUpUnavailable
 
-    let byUpdate = snapshot.tasks.sorted {
-      ($0.updatedMs, $0.id) > ($1.updatedMs, $1.id)
-    }
+    // Everything below takes its tasks from here in this order.
+    let ordered = snapshot.tasks.sorted { ($0.updatedMs, $0.id) > ($1.updatedMs, $1.id) }.pinnedFirst(\.pinned)
     var columns: [BoardColumn: [TaskCard]] = [:]
-    for task in byUpdate where task.rollup != .done {
+    for task in ordered where task.rollup != .done {
       let card = TaskCard(task: task)
       columns[card.column, default: []].append(card)
     }
@@ -273,11 +309,15 @@ public struct BoardProjection: Sendable {
     doneOverflow = max(0, done.count - Self.doneLimit)
     self.columns = columns
 
-    let unfinished = byUpdate.filter { $0.status != .done }
+    let unfinished = ordered.filter { $0.status != .done }
+    let awake = unfinished.filter { $0.snoozedUntilMs == nil }
     attention =
-      unfinished.filter { $0.rollup == .needsYou }.map(Self.needsYouItem)
-      + unfinished.filter { $0.rollup == .blocked }.map(Self.blockedItem)
-    halfDone = Array(unfinished.compactMap(Self.halfDoneItem).prefix(Self.halfDoneLimit))
+      awake.filter { $0.rollup == .needsYou }.map(Self.needsYouItem)
+      + awake.filter { $0.rollup == .blocked }.map(Self.blockedItem)
+    snoozed = unfinished.compactMap { task in task.snoozedUntilMs.map { (until: $0, task: task) } }
+      .sorted { ($0.until, $0.task.id) < ($1.until, $1.task.id) }
+      .map { Self.snoozedItem($0.task) }
+    halfDone = Array(awake.compactMap(Self.halfDoneItem).prefix(Self.halfDoneLimit))
     unassignedSessions = snapshot.unassigned.newestFirst
     dismissedSessions = snapshot.dismissed.newestFirst
     unassigned = unassignedSessions.map(Self.unassignedItem)
@@ -285,7 +325,7 @@ public struct BoardProjection: Sendable {
     openTaskCount = unfinished.count
 
     var counts = BoardCounts()
-    for task in snapshot.tasks {
+    for task in awake {
       switch task.rollup {
       case .needsYou: counts.needsYou += 1
       case .blocked: counts.blocked += 1
@@ -323,6 +363,15 @@ public struct BoardProjection: Sendable {
 
   private static func taskKey(_ id: String) -> [UInt8] {
     id.utf8.map { (97...122).contains($0) ? $0 - 32 : $0 }
+  }
+
+  /// One list for needs you and blocked, so that its limit drops no pinned task before another.
+  var popoverAttention: [AttentionItem] {
+    Array(attention.pinnedFirst(\.pinned).prefix(Self.popoverAttentionLimit))
+  }
+
+  var popoverWorking: [TaskCard] {
+    Array(cards(in: .working).filter { $0.snoozedUntilMs == nil }.prefix(Self.popoverWorkingLimit))
   }
 
   /// The tasks a session can be assigned to: every open task, in board order.
@@ -426,26 +475,23 @@ public struct BoardProjection: Sendable {
   private static func needsYouItem(_ task: TaskView) -> AttentionItem {
     let session = task.sessions.newestFirst.first { $0.state == .needsInput }
     return AttentionItem(
-      id: task.id,
-      title: task.title,
-      status: .needsYou,
-      text: session?.blockedReason ?? "Waiting for your input",
-      agent: session.map { AgentBadge(agent: $0.agent) },
-      resumeCommand: task.resumeCommand,
-      updatedMs: task.updatedMs
-    )
+      task: task, status: .needsYou, text: session?.blockedReason ?? "Waiting for your input", agent: session?.agent)
   }
 
   private static func blockedItem(_ task: TaskView) -> AttentionItem {
     AttentionItem(
-      id: task.id,
-      title: task.title,
-      status: .blocked,
-      text: task.blockedReason ?? "Blocked",
-      agent: task.sessions.newestFirst.first.map { AgentBadge(agent: $0.agent) },
-      resumeCommand: task.resumeCommand,
-      updatedMs: task.updatedMs
-    )
+      task: task, status: .blocked, text: task.blockedReason ?? "Blocked", agent: task.sessions.newestFirst.first?.agent)
+  }
+
+  private static func snoozedItem(_ task: TaskView) -> AttentionItem {
+    switch task.rollup {
+    case .needsYou: return needsYouItem(task)
+    case .blocked: return blockedItem(task)
+    default:
+      let card = TaskCard(task: task)
+      return AttentionItem(
+        task: task, status: card.column.status, text: card.note ?? "", agent: task.sessions.newestFirst.first?.agent)
+    }
   }
 
   private static func halfDoneItem(_ task: TaskView) -> HalfDoneItem? {
@@ -458,7 +504,9 @@ public struct BoardProjection: Sendable {
     }
     guard task.sessions.contains(where: \.halfDone) || task.nextStep != nil else { return nil }
     let next = task.nextStep?.text
-    return HalfDoneItem(id: task.id, title: task.title, label: label, next: next, updatedMs: task.updatedMs)
+    return HalfDoneItem(
+      id: task.id, title: task.title, label: label, next: next, updatedMs: task.updatedMs,
+      pinned: task.pinned)
   }
 
   private static func unassignedItem(_ session: SessionView) -> UnassignedItem {
@@ -494,6 +542,13 @@ extension TaskView {
     case .needsYou: sessions.newestFirst.first { $0.state == .needsInput }?.resumeCommand
     default: sessions.newestFirst.lazy.compactMap(\.resumeCommand).first
     }
+  }
+}
+
+extension Sequence {
+  /// Pinned tasks lead, and both halves keep their order.
+  func pinnedFirst(_ pinned: (Element) -> Bool) -> [Element] {
+    filter(pinned) + filter { !pinned($0) }
   }
 }
 

@@ -247,6 +247,53 @@ fn a_dismissal_and_its_undo_are_published() {
 }
 
 #[test]
+fn the_end_of_a_snooze_is_published_without_a_write_and_without_a_second_notification() {
+    let directory = tempfile::tempdir().unwrap();
+    let dir = directory.path();
+    append(dir, TASKS_FILE, TASK);
+    let board = board(dir);
+    let receive = start(&board, false);
+    updated(&receive, |s| !s.tasks.is_empty());
+
+    let tomorrow = kanban_core::now_ms() + kanban_core::DAY_MS;
+    board.snooze("KAN-1".into(), tomorrow).unwrap();
+    let (_, snoozed) = updated(&receive, |s| s.tasks[0].snoozed_until_ms.is_some());
+    let reminders = |snapshot: &BoardSnapshot| -> Vec<(String, u64)> {
+        let reminders = snapshot.reminders.iter();
+        reminders.map(|r| (r.id.clone(), r.due_ms)).collect()
+    };
+    assert_eq!(
+        reminders(&snoozed),
+        [("reminder:KAN-1".to_owned(), tomorrow)]
+    );
+    append(
+        dir,
+        TASKS_FILE,
+        r#"{"ts_ms":1,"op":"block","task":"KAN-1","text":"Question"}"#,
+    );
+    let (_, blocked) = updated(&receive, |s| s.tasks[0].status == TaskStatus::Blocked);
+    assert!(blocked.notification_ids.is_empty());
+
+    let end = kanban_core::now_ms() + 1_000;
+    board.snooze("KAN-1".into(), end).unwrap();
+    let (ended, snapshot) = updated(&receive, |s| s.tasks[0].snoozed_until_ms.is_none());
+    assert!(snapshot.now_ms >= end);
+    assert_eq!(
+        reminders(&snapshot),
+        [("reminder:KAN-1".to_owned(), end)],
+        "it may still be showing"
+    );
+    assert_eq!(snapshot.notification_ids, ["task-blocked:KAN-1"]);
+    assert_eq!(snapshot.catch_up.len(), 1);
+    assert_eq!(board.refresh().unwrap(), ended);
+    assert!(
+        receive.try_recv().is_err(),
+        "the block is not a notification of its own"
+    );
+    board.stop();
+}
+
+#[test]
 fn a_mark_is_published_in_a_later_revision_and_stays_in_every_one_after_it() {
     let directory = tempfile::tempdir().unwrap();
     let dir = directory.path();

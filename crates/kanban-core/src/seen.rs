@@ -16,17 +16,29 @@ use crate::BoardLogs;
 
 const VERSION: u64 = 1;
 
+/// What an entry of the Catch Up page is about.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub enum SeenSubject {
-    /// What was done to the task, by the ID that created it. Its sessions have marks of their own.
+    /// By the ID that created it
     Task(String),
     Session(String),
 }
 
-/// Everything in `subject` up to the time of the newest change you were shown.
+/// Where changes come from. The times of one source say nothing about another: both logs get a line a moment after
+/// the time in it, and a snooze ends at the time you chose.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub enum SeenSource {
+    /// What was done to the task
+    Task(String),
+    Session(String),
+    /// The end of the task's snooze
+    Snooze(String),
+}
+
+/// Everything from `source` up to the time of the newest change you were shown.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SeenMark {
-    pub subject: SeenSubject,
+    pub source: SeenSource,
     pub through_ms: u64,
 }
 
@@ -37,6 +49,9 @@ pub struct Seen {
     baseline_ms: u64,
     tasks: BTreeMap<String, u64>,
     sessions: BTreeMap<String, u64>,
+    /// By task ID
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    snoozes: BTreeMap<String, u64>,
 }
 
 impl Seen {
@@ -46,6 +61,7 @@ impl Seen {
             baseline_ms,
             tasks: BTreeMap::new(),
             sessions: BTreeMap::new(),
+            snoozes: BTreeMap::new(),
         }
     }
 
@@ -57,19 +73,27 @@ impl Seen {
         self.through(self.sessions.get(key))
     }
 
+    pub(crate) fn snooze_through(&self, task_id: &str) -> u64 {
+        self.through(self.snoozes.get(task_id))
+    }
+
     fn through(&self, entry: Option<&u64>) -> u64 {
         entry.map_or(self.baseline_ms, |ms| self.baseline_ms.max(*ms))
     }
 
     fn advance(&mut self, mark: &SeenMark) -> bool {
-        let (entries, key, through) = match &mark.subject {
-            SeenSubject::Task(id) => {
+        let (entries, key, through) = match &mark.source {
+            SeenSource::Task(id) => {
                 let through = self.task_through(id);
                 (&mut self.tasks, id, through)
             }
-            SeenSubject::Session(key) => {
+            SeenSource::Session(key) => {
                 let through = self.session_through(key);
                 (&mut self.sessions, key, through)
+            }
+            SeenSource::Snooze(id) => {
+                let through = self.snooze_through(id);
+                (&mut self.snoozes, id, through)
             }
         };
         let advances = mark.through_ms > through;

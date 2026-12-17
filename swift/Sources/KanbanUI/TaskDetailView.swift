@@ -17,7 +17,7 @@ struct TaskDetailView: View {
       DetailScaffold(scroll: scroll) { activityFrames in
         MainColumn(detail: projection, model: model, interactive: interactive, activityFrames: activityFrames)
       } properties: {
-        PropertiesColumn(detail: projection)
+        PropertiesColumn(detail: projection, now: now, notifications: model.notificationAuthorization)
       }
     } else {
       DetailPlaceholder(name: taskID, failure: page.failure, retry: retry)
@@ -48,6 +48,12 @@ private struct MainColumn: View {
           height: Theme.Metric.buttonHeight
         )
         .disabled(handoff == nil)
+        if !detail.isDone {
+          PinButton(taskID: detail.id, pinned: detail.pinned, model: model)
+            .disabled(actionsDisabled)
+          SnoozeMenu(taskID: detail.id, snoozedUntilMs: detail.snoozedUntilMs, model: model)
+            .disabled(actionsDisabled)
+        }
         Button(detail.isDone ? "Reopen" : "Mark done") {
           let taskID = detail.id
           Task { detail.isDone ? await model.reopen(on: taskID) : await model.markDone(on: taskID) }
@@ -226,6 +232,22 @@ private struct DraftEditor: View {
   }
 }
 
+struct PinButton: View {
+  let taskID: String
+  let pinned: Bool
+  let model: BoardModel
+
+  var body: some View {
+    Button {
+      Task { await model.setPinned(!pinned, on: taskID) }
+    } label: {
+      Image(systemName: pinned ? "pin.fill" : "pin").frame(width: Theme.Metric.historyIconWidth)
+    }
+    .help(pinned ? "Unpin" : "Pin to the top")
+    .accessibilityLabel(pinned ? "Unpin \(taskID)" : "Pin \(taskID)")
+  }
+}
+
 private struct SessionRowView: View {
   let row: DetailProjection.SessionRow
   let taskID: String
@@ -260,8 +282,18 @@ private struct SessionRowView: View {
   }
 }
 
+extension NotificationAuthorization {
+  /// What to expect at the end of a snooze when macOS cannot show the reminder.
+  var snoozeNotice: String? {
+    self == .on ? nil : "Notifications are off, so look for it in Catch Up."
+  }
+}
+
 private struct PropertiesColumn: View {
   let detail: DetailProjection
+  let now: UInt64
+  let notifications: NotificationAuthorization?
+  @Environment(\.snoozeTimes) private var times
 
   var body: some View {
     PropertyGrid {
@@ -269,6 +301,18 @@ private struct PropertiesColumn: View {
         HStack(spacing: 8) {
           StatusGlyph(detail.status)
           Text(detail.statusLabel)
+        }
+      }
+      if let untilMs = detail.snoozedUntilMs {
+        PropertyRow("Snoozed") {
+          VStack(alignment: .leading, spacing: 3) {
+            Text("Until \(times.until(untilMs, now: now))").monospacedDigit()
+            if let notice = notifications?.snoozeNotice {
+              Text(notice)
+                .font(Theme.Font.small)
+                .foregroundStyle(Theme.inkTertiary)
+            }
+          }
         }
       }
       if let reason = detail.blockedReason, detail.status == .blocked {

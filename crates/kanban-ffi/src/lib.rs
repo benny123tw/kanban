@@ -22,7 +22,7 @@ use std::{
 use kanban_core::{now_ms, task::BY_AUTO, Kanban, RecapPolicy, SeenStore, TaskCommand, DAY_MS};
 
 pub use catch_up::{
-    CatchUpChange, CatchUpChangeKind, CatchUpEntry, CatchUpGroup, SeenMark, SeenSubject,
+    CatchUpChange, CatchUpChangeKind, CatchUpEntry, CatchUpGroup, SeenMark, SeenSource, SeenSubject,
 };
 pub use detail::{
     Intent, IntentSource, LatestNote, NextStep, NextStepSource, Recap, RecapSource, ResumeContext,
@@ -46,8 +46,8 @@ pub use setup::{
     ToolsRecovery, ToolsState,
 };
 pub use snapshot::{
-    Assignment, BoardSnapshot, SessionState, SessionView, TaskBinding, TaskNote, TaskOpKind,
-    TaskRollup, TaskStatus, TaskView,
+    Assignment, BoardReminder, BoardSnapshot, SessionState, SessionView, TaskBinding, TaskNote,
+    TaskOpKind, TaskRollup, TaskStatus, TaskView,
 };
 
 use reading::Reading;
@@ -213,6 +213,25 @@ impl Board {
 
     pub fn unarchive(&self, task_id: String) -> Result<String, BoardError> {
         self.user_op(TaskCommand::Unarchive, &task_id)
+    }
+
+    /// Keep an unfinished task at the top of its state. Returns the canonical ID. Call off the UI thread.
+    pub fn pin(&self, task_id: String) -> Result<String, BoardError> {
+        self.user_op(TaskCommand::Pin, &task_id)
+    }
+
+    pub fn unpin(&self, task_id: String) -> Result<String, BoardError> {
+        self.user_op(TaskCommand::Unpin, &task_id)
+    }
+
+    /// Keep an unfinished task from asking for attention until a time in the future. Returns the canonical ID.
+    /// Call off the UI thread.
+    pub fn snooze(&self, task_id: String, until_ms: u64) -> Result<String, BoardError> {
+        self.user_op(TaskCommand::Snooze(until_ms), &task_id)
+    }
+
+    pub fn unsnooze(&self, task_id: String) -> Result<String, BoardError> {
+        self.user_op(TaskCommand::Unsnooze, &task_id)
     }
 
     pub fn archive_all_done(&self, expected_count: u64) -> Result<u64, BoardError> {

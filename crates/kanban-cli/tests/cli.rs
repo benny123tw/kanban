@@ -1660,3 +1660,100 @@ fn intent_and_next_edits_need_the_task_and_your_own_terminal() {
         ]
     );
 }
+
+#[test]
+fn pins_and_snoozes_mark_the_task_in_list_show_and_json() {
+    let env = setup();
+    ab_json(&env, &env.repo, &["new", "Waiting task"]);
+    ab_json(&env, &env.repo, &["new", "Newer task"]);
+    let run = |args: &[&str]| {
+        let (code, out, err) = ab(&env, &env.repo, args, &[]);
+        assert_eq!(code, 0, "{args:?}: {err}");
+        out
+    };
+    assert_eq!(run(&["pin", "kan-1"]), "KAN-1 pinned\n");
+    let before = now();
+    assert_eq!(run(&["snooze", "KAN-1", "--for", "2h"]), "KAN-1 snoozed\n");
+    let after = now();
+
+    let marks = " · pinned · snoozed, ends in 2h\n";
+    let list = run(&["list"]);
+    let first = list.split_inclusive('\n').next().unwrap();
+    assert!(
+        first.starts_with("KAN-1 ") && first.ends_with(marks),
+        "{list}"
+    );
+    assert!(run(&["show", "KAN-1"]).starts_with(&format!("KAN-1  Waiting task  [○ open]{marks}")));
+    let shown = ab_json(&env, &env.repo, &["show", "KAN-1"])["task"].clone();
+    let listed = ab_json(&env, &env.repo, &["list"])["tasks"][0].clone();
+    for task in [shown, listed] {
+        assert_eq!(task["pinned"], true);
+        let until = task["snoozed_until_ms"].as_u64().unwrap();
+        let hours = 2 * 3_600_000;
+        assert!((before + hours..=after + hours).contains(&until));
+    }
+
+    assert_eq!(run(&["unpin", "KAN-1"]), "KAN-1 unpinned\n");
+    assert_eq!(run(&["unsnooze", "KAN-1"]), "KAN-1 no longer snoozed\n");
+    let list = run(&["list"]);
+    assert!(
+        !list.contains("pinned") && !list.contains("snoozed"),
+        "{list}"
+    );
+    let task = ab_json(&env, &env.repo, &["show", "KAN-1"])["task"].clone();
+    assert_eq!(
+        (&task["pinned"], &task["snoozed_until_ms"]),
+        (&json!(false), &Value::Null)
+    );
+}
+
+#[test]
+fn an_agent_shell_can_neither_pin_nor_snooze() {
+    let env = setup();
+    ab_json(&env, &env.repo, &["new", "Task"]);
+    let tasks = env.home.join("tasks.jsonl");
+    let before = std::fs::read(&tasks).unwrap();
+    for args in [
+        &["pin", "KAN-1"][..],
+        &["unpin", "KAN-1"],
+        &["snooze", "KAN-1", "--for", "1h"],
+        &["unsnooze", "KAN-1"],
+    ] {
+        for variable in ["CLAUDE_CODE_SESSION_ID", "CODEX_SESSION_ID"] {
+            let (code, _, err) = ab(&env, &env.repo, args, &[(variable, "s1")]);
+            assert_eq!(code, 1, "{args:?} {variable}");
+            assert!(err.contains("pins and snoozes are yours to set"), "{err}");
+        }
+    }
+    assert_eq!(std::fs::read(&tasks).unwrap(), before);
+}
+
+#[test]
+fn snooze_explains_a_missing_or_bad_duration_and_a_done_task() {
+    let env = setup();
+    ab_json(&env, &env.repo, &["new", "Task"]);
+    let tasks = env.home.join("tasks.jsonl");
+    let before = std::fs::read(&tasks).unwrap();
+    for duration in ["0m", "-1h", "2", "h", "1.5h", "2w", "300000000000000d"] {
+        let duration = format!("--for={duration}");
+        let args = ["snooze", "KAN-1", &duration];
+        let (code, _, err) = ab(&env, &env.repo, &args, &[]);
+        assert_eq!(code, 2, "{duration}");
+        assert!(err.contains("with m, h or d, such as 2h"), "{err}");
+    }
+    let missing = ab_json(&env, &env.repo, &["snooze", "KAN-1"]);
+    assert_eq!(
+        missing["error"],
+        "invalid input: missing --for <DURATION>, such as --for 2h"
+    );
+    assert_eq!(std::fs::read(&tasks).unwrap(), before);
+
+    ab_json(&env, &env.repo, &["--task", "KAN-1", "done"]);
+    for args in [&["pin", "KAN-1"][..], &["snooze", "KAN-1", "--for", "1h"]] {
+        let refused = ab_json(&env, &env.repo, args);
+        assert_eq!(
+            refused["error"],
+            "invalid input: KAN-1 is done. Only an unfinished task can be pinned or snoozed."
+        );
+    }
+}

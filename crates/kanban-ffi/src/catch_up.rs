@@ -15,11 +15,29 @@ impl From<core::SeenSubject> for SeenSubject {
     }
 }
 
-impl From<SeenSubject> for core::SeenSubject {
-    fn from(subject: SeenSubject) -> Self {
-        match subject {
-            SeenSubject::Task { id } => Self::Task(id),
-            SeenSubject::Session { key } => Self::Session(key),
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Enum)]
+pub enum SeenSource {
+    Task { id: String },
+    Session { key: String },
+    Snooze { task_id: String },
+}
+
+impl From<core::SeenSource> for SeenSource {
+    fn from(source: core::SeenSource) -> Self {
+        match source {
+            core::SeenSource::Task(id) => Self::Task { id },
+            core::SeenSource::Session(key) => Self::Session { key },
+            core::SeenSource::Snooze(task_id) => Self::Snooze { task_id },
+        }
+    }
+}
+
+impl From<SeenSource> for core::SeenSource {
+    fn from(source: SeenSource) -> Self {
+        match source {
+            SeenSource::Task { id } => Self::Task(id),
+            SeenSource::Session { key } => Self::Session(key),
+            SeenSource::Snooze { task_id } => Self::Snooze(task_id),
         }
     }
 }
@@ -27,18 +45,15 @@ impl From<SeenSubject> for core::SeenSubject {
 /// What the app passes back to `Board.mark_seen` once the user has seen it.
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
 pub struct SeenMark {
-    pub subject: SeenSubject,
+    pub source: SeenSource,
     pub through_ms: u64,
 }
 
 impl From<core::SeenMark> for SeenMark {
     fn from(mark: core::SeenMark) -> Self {
-        let core::SeenMark {
-            subject,
-            through_ms,
-        } = mark;
+        let core::SeenMark { source, through_ms } = mark;
         Self {
-            subject: subject.into(),
+            source: source.into(),
             through_ms,
         }
     }
@@ -46,12 +61,9 @@ impl From<core::SeenMark> for SeenMark {
 
 impl From<SeenMark> for core::SeenMark {
     fn from(mark: SeenMark) -> Self {
-        let SeenMark {
-            subject,
-            through_ms,
-        } = mark;
+        let SeenMark { source, through_ms } = mark;
         Self {
-            subject: subject.into(),
+            source: source.into(),
             through_ms,
         }
     }
@@ -89,6 +101,7 @@ pub enum CatchUpChangeKind {
     SessionWaiting,
     TurnEnded,
     TurnStopped,
+    SnoozeEnded,
 }
 
 impl From<core::CatchUpChangeKind> for CatchUpChangeKind {
@@ -105,6 +118,7 @@ impl From<core::CatchUpChangeKind> for CatchUpChangeKind {
             K::SessionWaiting => Self::SessionWaiting,
             K::TurnEnded => Self::TurnEnded,
             K::TurnStopped => Self::TurnStopped,
+            K::SnoozeEnded => Self::SnoozeEnded,
         }
     }
 }

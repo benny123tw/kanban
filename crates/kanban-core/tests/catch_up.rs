@@ -767,6 +767,90 @@ fn a_session_you_saw_on_its_task_stays_seen_when_the_task_is_done() {
     assert!(after.rows().is_empty(), "{:?}", after.rows());
 }
 
+fn snooze(board: &Board, minute: u64, until: u64) {
+    let line = json!({
+        "ts_ms": START + minute * MIN, "op": "snooze", "task": "KAN-1", "by": "user",
+        "until_ms": START + until * MIN,
+    });
+    board.append(TASKS_FILE, &line);
+}
+
+#[test]
+fn a_snooze_that_ended_needs_you_until_you_look_at_the_task() {
+    let board = Board::new();
+    board.task("KAN-1", &[]);
+    snooze(&board, 2, 10);
+    board.op(3, "KAN-1", "note", "Half way", Some("agent"));
+    board.visit(&task("KAN-1"), 4);
+    assert!(board.at(9).rows().is_empty());
+    assert_eq!(board.at(10).rows(), ["NeedsYou KAN-1: SnoozeEnded"]);
+    assert_eq!(board.at(20).entries()[0].changed_ms, START + 10 * MIN);
+
+    board.visit(&task("KAN-1"), 20);
+    assert!(board.at(21).rows().is_empty());
+    board.op(22, "KAN-1", "note", "More", Some("agent"));
+    assert_eq!(
+        board.at(22).rows(),
+        ["Other KAN-1: Noted More"],
+        "only the end that you have not seen needs you"
+    );
+
+    snooze(&board, 23, 30);
+    board.visit(&task("KAN-1"), 24);
+    assert_eq!(board.at(30).rows(), ["NeedsYou KAN-1: SnoozeEnded"]);
+}
+
+#[test]
+fn a_snooze_you_ended_yourself_or_by_finishing_the_task_leaves_nothing() {
+    for op in ["unsnooze", "done"] {
+        let board = Board::new();
+        board.task("KAN-1", &[]);
+        snooze(&board, 2, 10);
+        board.op(3, "KAN-1", op, "", Some("user"));
+        assert!(board.at(11).rows().is_empty(), "{op}");
+    }
+}
+
+#[test]
+fn a_snoozed_task_with_news_is_listed_without_asking_for_you() {
+    let board = Board::new();
+    board.task("KAN-1", &["claude:a"]);
+    snooze(&board, 2, 10);
+    board.event(3, "claude:a", "UserPromptSubmit");
+    assert_eq!(board.at(3).rows(), ["Working KAN-1: SessionWorking claude"]);
+    board.ask(4, "claude:a", "Push");
+    assert_eq!(
+        board.at(5).rows(),
+        ["Other KAN-1: SessionWaiting claude Push"]
+    );
+    assert_eq!(
+        board.at(10).rows(),
+        ["NeedsYou KAN-1: SnoozeEnded | SessionWaiting claude Push"]
+    );
+}
+
+#[test]
+fn seeing_the_end_of_a_snooze_hides_no_change_that_the_log_gets_later() {
+    let board = Board::new();
+    board.task("KAN-1", &[]);
+    snooze(&board, 2, 10);
+    board.visit(&task("KAN-1"), 10);
+    assert_eq!(
+        board.seen_file(),
+        json!({
+            "version": 1, "baseline_ms": START, "tasks": {}, "sessions": {},
+            "snoozes": { "KAN-1": START + 10 * MIN },
+        })
+    );
+    for minute in [9, 10] {
+        board.op(minute, "KAN-1", "note", "late", Some("agent"));
+    }
+    assert_eq!(
+        board.at(11).rows(),
+        ["Other KAN-1: Noted late | Noted late"]
+    );
+}
+
 #[test]
 fn a_change_between_the_read_and_the_mark_stays_new() {
     let board = Board::new();
