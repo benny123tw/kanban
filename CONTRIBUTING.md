@@ -55,6 +55,16 @@ The app takes its version from `version` in the workspace `Cargo.toml`, the same
 
 `make -C swift smoke` builds both bundles and the DMG, verifies each bundle and the version, and reads test logs through the `--snapshot` command. It also mounts the DMG, checks that it carries the install window layout, and runs the same checks on the app inside it.
 
+### Write a Swift test
+
+The macOS runner in CI is slow and has few cores, and every test shares its main actor. So no test depends on the runner's speed, the length of a path, the time zone, or two times being different.
+
+- **Wait for a state, never for a time.** `eventually` waits until its condition holds and has no limit of its own. The test or its suite carries `.endsHangs`, a time limit that only ends a hang and then names the test.
+- **Hold what must not finish yet.** `Hold` keeps a read or a write waiting until the test lets it go on.
+- **Keep settings in `MemoryDefaults`.** `UserDefaults` hands its writes to a system service. One test covers the real storage.
+- **Host a window only for what a model cannot show**, such as focus, keys, layout, and drawing. `update()` applies what has changed so far. Anything that takes time, such as a read or an animation, needs `eventually(in: window)`. Windows stay off screen, and the tests also pass without a window server.
+- **Prove that nothing happens with a signal**, such as a count of the calls that arrived. Wait a short time only when there is no signal: a slow runner can then miss a bug, but it never fails a correct build.
+
 ### Run the app
 
 `make -C swift run` opens Kanban Dev with its own board. Set `DATA_DIR` to open another directory, which must exist. Quit any running Kanban Dev first.
