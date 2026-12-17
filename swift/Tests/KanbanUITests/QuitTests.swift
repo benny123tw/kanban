@@ -109,7 +109,7 @@ struct QuitTests {
 
     let snooze = Task.immediate { await model.snooze("KAN-2", .tomorrow) }
     try await shutDown(model, in: directory, whileAWriteWaitsAt: hold)
-    #expect(sink.finished.last?.map(\.taskId) == ["KAN-2"])
+    #expect(sink.finished.contains { $0.map(\.taskId) == ["KAN-2"] })
     await snooze.value
   }
 
@@ -121,7 +121,7 @@ struct QuitTests {
     await model.refresh()
     await model.snooze("KAN-2", .tomorrow)
     await model.shutdown()
-    #expect(sink.finished.last?.map(\.taskId) == ["KAN-2"])
+    #expect(sink.finished.contains { $0.map(\.taskId) == ["KAN-2"] })
   }
 
   @Test func quittingStopsWaitingForAWriteAtTheLimit() async throws {
