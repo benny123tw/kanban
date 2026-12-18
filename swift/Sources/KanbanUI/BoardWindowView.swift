@@ -215,8 +215,8 @@ public struct BoardWindowView: View {
     }
     return PageNavigationReader(
       navigationEnabled: navigationEnabled,
-      swipesEnabled: navigationEnabled && model.pageTurn == nil && !model.pagesCovered
-        && (model.page != .board || !BoardContentView.columnsOverflow(in: pageWidth)),
+      swipesEnabled: navigationEnabled && model.pageTurn == nil && !model.pagesCovered,
+      scrollSwipeDirections: model.page == .board ? model.boardSwipeDirections : [.back, .forward],
       canGoBack: model.canGoBack && !model.pagesCovered, canGoForward: model.canGoForward && !model.pagesCovered,
       cancellation: swipeCancellations, update: swiped, keyDown: observeKeyDown,
       flagsChanged: observeFlagsChanged, keyWindowChanged: deactivateCommandHold)
@@ -984,12 +984,6 @@ private struct BoardContentView: View {
   let scroll: PageScroll
   @State private var width: CGFloat = 0
 
-  /// When the columns are wider than the page, horizontal scrolls move them instead of swiping.
-  static func columnsOverflow(in width: CGFloat) -> Bool {
-    let count = CGFloat(BoardColumn.allCases.count)
-    return (width - 32 - Theme.Metric.columnGap * (count - 1)) / count < Theme.Metric.columnMinWidth
-  }
-
   var body: some View {
     Group {
       if isEmpty {
@@ -1084,6 +1078,9 @@ private struct BoardContentView: View {
     }
     .scrollBounceBehavior(.basedOnSize, axes: .horizontal)
     .remembersScroll(.columns, in: scroll)
+    .onScrollGeometryChange(for: Set<PageDirection>.self, of: PageDirection.scrollSwipes(over:)) { _, directions in
+      scroll.recordBoardSwipes?(directions)
+    }
   }
 }
 

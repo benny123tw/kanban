@@ -159,6 +159,8 @@ public final class BoardModel {
   /// Offsets of the scroll views on screen. Views write it as they scroll and read it only when
   /// they appear, so it is not observed.
   @ObservationIgnored public var scroll: [ScrollKey: ScrollSpot] = [:]
+  /// Where a scroll swipe on the board may start, which the columns write as they reach or leave an edge (§9.1).
+  var boardSwipeDirections: Set<PageDirection> = [.back, .forward]
 
   /// Rust publishes only when the board changes, so relative times need a local clock while live.
   private var clockMs: UInt64 = 0

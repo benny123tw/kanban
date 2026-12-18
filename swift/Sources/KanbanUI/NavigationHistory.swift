@@ -176,6 +176,7 @@ extension DetailPage: Equatable where Loaded: Equatable, Partial: Equatable {}
 struct PageScroll {
   let initial: [ScrollKey: ScrollSpot]
   let record: (@MainActor (ScrollKey, ScrollSpot) -> Void)?
+  let recordBoardSwipes: (@MainActor (Set<PageDirection>) -> Void)?
   /// Read by the scroll view that acts on it rather than by the page, so a press redraws only that
   /// scroll view. Nil for a page drawn under a swipe, which never scrolls by key.
   let halfPagePresses: @MainActor () -> HalfPagePresses?
@@ -189,11 +190,15 @@ struct PageScroll {
         guard let model, model.page == page else { return }
         model.scroll[key] = spot
       },
+      recordBoardSwipes: { [weak model] directions in
+        guard let model, model.page == page else { return }
+        model.boardSwipeDirections = directions
+      },
       halfPagePresses: { [weak model] in model?.halfPagePresses })
   }
 
   static func revealed(_ entry: HistoryEntry) -> PageScroll {
-    PageScroll(initial: entry.scroll, record: nil, halfPagePresses: { nil })
+    PageScroll(initial: entry.scroll, record: nil, recordBoardSwipes: nil, halfPagePresses: { nil })
   }
 }
 
