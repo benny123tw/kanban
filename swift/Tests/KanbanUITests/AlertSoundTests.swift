@@ -103,6 +103,20 @@ extension PaletteWindowTests {
     }
   }
 
+  /// AppKit leaves full screen on an Esc that nothing takes, so there the board passes on an Esc it has no use for.
+  @Test(arguments: [BoardSection.board, .needsYou])
+  func escWithNothingToCloseLeavesFullScreen(on section: BoardSection) async throws {
+    let hosted = try await host([task("KAN-1", .idle)], showing: .board())
+    defer { hosted.close() }
+    if section != .board { hosted.model.section = section }
+    try await hosted.waitForTheBoardToTakeKeys()
+    hosted.window.fullScreen = true
+
+    try await hosted.press(.escape)
+    #expect(hosted.window.fullScreenExits == 1)
+    #expect(hosted.window.alertSounds == 0)
+  }
+
   /// An overlay takes the keyboard in a later update than the one that opens it, so keys typed at once reach the
   /// board root.
   @Test(arguments: [Overlay.palette, .shortcuts])

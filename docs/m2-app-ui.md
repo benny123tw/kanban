@@ -929,7 +929,7 @@ Some keys always pass on:
 
 - Keys with ⌘ go on to the menus, the global hotkeys (§4.11), and the system. A ⌘ key that nothing uses still plays the alert sound, as in Finder and other standard Mac apps. ⌘ keys are where Mac apps put their commands, so the sound tells the user that the command they reached for does not exist here. A key that adds ⌃ or ⌥ to ⌘, such as ⌃⌘X, counts as a ⌘ key. ⌃ and ⌥ keys have no such standard meaning outside text, and few apps make a sound for them, so there the sound only reads as an error ([#146](https://github.com/benny123tw/kanban/issues/146)).
 - Tab and Shift-Tab go on to focus navigation, also with ⌃ or ⌥. When an edit is open and the root holds the keyboard, Tab moves the keyboard into the edit's field. Full Keyboard Access moves between controls with them.
-- Esc goes on to the root's Esc handler. SwiftUI does not order two key handlers on the same view, so the fallback leaves Esc alone and cannot take it before that handler runs.
+- Esc goes on to the root's Esc handler. SwiftUI does not order two key handlers on the same view, so the fallback leaves Esc alone and cannot take it before that handler runs. The handler closes the palette, Keyboard Shortcuts, an open edit, or the detail, in that order. With none of them open, it takes Esc and does nothing, except in full screen. AppKit hands an Esc that nothing takes to the window, which leaves full screen when the window fills the screen and otherwise plays the alert sound ([#205](https://github.com/benny123tw/kanban/issues/205)). In full screen the handler therefore passes such an Esc on, so Esc still leaves full screen as in other Mac apps. In Split View the window does not fill the screen, and that Esc plays the sound there.
 - While a text view in the window holds the keyboard, every key goes on to it, and it behaves as standard AppKit text does. This covers the detail's edit field, the title field for a session's new task, and selectable text in a detail, so ⌥ characters and Emacs-style ⌃ keys such as ⌃A still work there. The root's key handlers see a field's keys before the field does, so the root checks the window's first responder rather than its own focus state.
 
 Taking ⌃ and ⌥ keys takes nothing from the shortcuts that use them:
@@ -945,7 +945,7 @@ Settings and the menu bar popover have no key handling of their own apart from t
 
 When nothing in the board window holds the keyboard, no key handler runs, and an unused key plays the alert sound. The root, an overlay, or an edit takes the keyboard back as described above.
 
-The table lists what each place does with a key it has no use for. `PaletteWindowTests` checks the board, task detail, Needs you, Waiting for next, Keyboard Shortcuts, and opening-overlay rows, and the ⌘ row on the board and in Keyboard Shortcuts. It also checks that the board claims no key as a key equivalent, that ⌃D and ⌃ and ⌥ chords bound in Settings still act, that Tab reaches an open edit, and that the edit still gets typing, ⌥ characters, and ⌃A.
+The table lists what each place does with a key it has no use for. `PaletteWindowTests` checks the board, task detail, Needs you, Waiting for next, Keyboard Shortcuts, and opening-overlay rows, the ⌘ row on the board and in Keyboard Shortcuts, and the full-screen row. It also checks that the board claims no key as a key equivalent, that ⌃D and ⌃ and ⌥ chords bound in Settings still act, that Tab reaches an open edit, and that the edit still gets typing, ⌥ characters, and ⌃A. The window hands an Esc on only while it is visible, and a test's window never is, so the test window reports itself visible and counts what reaches the end of the chain as AppKit's window handles it.
 
 | Where | Keys | Alert sound |
 | --- | --- | --- |
@@ -955,6 +955,8 @@ The table lists what each place does with a key it has no use for. `PaletteWindo
 | Keyboard Shortcuts | Every key without ⌘ | No |
 | Detail edit field | Typing, including ⌥ characters. ⌃A, ⌃H, ⌃⇧X. Delete in an empty field. Arrows, Home, and Page Down at an edge. F5, Tab, Shift-Tab | No |
 | Board, task detail, Keyboard Shortcuts | ⌘ keys that no menu item uses, also with ⌃ or ⌥ added | Yes |
+| Board and list pages in full screen | Esc with nothing to close, which leaves full screen | No |
+| Board and list pages in Split View | Esc with nothing to close | Yes |
 | Board window, nothing holding the keyboard | Unused keys | Yes |
 | Settings search field | Letters, Delete in an empty field, Esc, arrows, Return | No |
 | Settings sidebar | Letters, digits, Return, Delete, F5 | Yes |

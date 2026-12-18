@@ -54,9 +54,22 @@ import Testing
     }
 
     /// The window passes such an Esc on as `cancel:` to the first responder, which hands it up the chain to here.
-    /// Without a delegate, a popover, or full screen to take it, AppKit then plays the alert sound.
+    /// Without a delegate or a popover to take it, AppKit then leaves full screen when the window fills the screen in
+    /// it, and otherwise plays the alert sound.
     override func doCommand(by selector: Selector) {
-      alertSounds += 1
+      if selector == Selector(("cancel:")), fullScreen {
+        fullScreenExits += 1
+      } else {
+        alertSounds += 1
+      }
+    }
+
+    /// Stands in for a window in full screen, which a test can't put on screen.
+    var fullScreen = false
+    fileprivate(set) var fullScreenExits = 0
+    override var styleMask: NSWindow.StyleMask {
+      get { fullScreen ? super.styleMask.union(.fullScreen) : super.styleMask }
+      set { super.styleMask = newValue }
     }
 
     /// Another app takes the keyboard, then Kanban takes it back.

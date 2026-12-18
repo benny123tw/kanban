@@ -95,13 +95,16 @@ public struct BoardWindowView: View {
         model.shortcutsOpen = false
         return .handled
       }
-      guard detailOpen, !keysTaken else { return .ignored }
+      guard !keysTaken else { return .ignored }
       // An open edit takes Esc even when its field has lost focus, so the draft is not dropped
       // together with the detail.
       if model.draft != nil {
         model.cancelEditing()
-      } else {
+      } else if detailOpen {
         model.closeDetail()
+      } else if inFullScreen {
+        // AppKit leaves full screen on an Esc that nothing takes.
+        return .ignored
       }
       return .handled
     }
@@ -117,6 +120,8 @@ public struct BoardWindowView: View {
   }
 
   private var detailOpen: Bool { model.openDetail != nil }
+
+  private var inFullScreen: Bool { boardWindow.window?.styleMask.contains(.fullScreen) == true }
 
   private var keysTaken: Bool {
     swipe != nil || model.pagesCovered || unassignedTitleOpen
