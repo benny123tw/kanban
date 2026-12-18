@@ -1,5 +1,6 @@
-import Foundation
+import AppKit
 import KanbanBindings
+import SwiftUI
 import Testing
 
 @testable import KanbanUI
@@ -241,6 +242,26 @@ struct PinSnoozeModelTests {
     try #require(await eventually { sink.schedules.last == [] })
     #expect(sink.schedules.count == 3, "a change of something else schedules nothing")
     #expect(sink.posts.isEmpty, "the question was already there")
+  }
+
+  @Test func returnInTheTimePickerSnoozesUntilTheTimeItShows() async throws {
+    let (model, directory) = try await model()
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let shown = UInt64(newYork.end(of: .tomorrow, from: model.now).timeIntervalSince1970 * 1_000)
+    let window = NSWindow(
+      contentRect: NSRect(x: 0, y: 0, width: 464, height: 360), styleMask: [.titled], backing: .buffered, defer: false)
+    window.isReleasedWhenClosed = false
+    defer { window.close() }
+    window.contentView = NSHostingView(rootView: SnoozeTimePicker(taskID: "KAN-2", model: model))
+    await window.update()
+
+    let press = try #require(
+      NSEvent.keyEvent(
+        with: .keyDown, location: .zero, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+        windowNumber: window.windowNumber, context: nil, characters: "\r", charactersIgnoringModifiers: "\r",
+        isARepeat: false, keyCode: 36))
+    #expect(window.performKeyEquivalent(with: press))
+    #expect(await eventually { model.projection?.task("KAN-2")?.snoozedUntilMs == shown })
   }
 
   @Test func theNoticeNamesThePageThatKeepsAnEndedSnooze() {

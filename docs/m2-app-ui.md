@@ -284,7 +284,7 @@ Accessible labels spell the value out, for example “updated 12 seconds ago”.
 | Within 6 days | Until Mon 9:00 AM |
 | Later | Until Jul 20 at 2:20 PM, with the year from 365 days on |
 
-**The Snooze menu** has **In 1 hour**, **In 3 hours**, **Tomorrow 9:00 AM**, and **Next week, Mon 9:00 AM**, then **Choose a Time…**. While the task is snoozed, **End Snooze** comes first, and the other items replace the time. Choose a Time… opens a popover at the button with a calendar, a time field, **Cancel**, and **Snooze**. It starts at tomorrow 9:00, the snooze ends when the chosen minute begins, and **Snooze** is off for a time that has passed.
+**The Snooze menu** has **In 1 hour**, **In 3 hours**, **Tomorrow 9:00 AM**, and **Next week, Mon 9:00 AM**, then **Choose a Time…**. While the task is snoozed, **End Snooze** comes first, and the other items replace the time.
 
 | Place | Control |
 | --- | --- |
@@ -294,6 +294,40 @@ Accessible labels spell the value out, for example “updated 12 seconds ago”.
 | Command palette | §4.7 |
 
 A hidden button cannot be found with VoiceOver, so the menu's times and **End Snooze** are also actions of the row. A change that fails for a task whose detail is closed shows in the notice of the Unassigned list, as assigning does.
+
+**Choose a Time…** opens a popover at the button with a calendar of its own and a list of common times. It replaces the stock graphical `DatePicker`, which left the right half of the popover empty and marked the chosen day in the system blue ([#189](https://github.com/benny123tw/kanban/issues/189)). The popover keeps the system popover background. It is 464 pt wide with 16 pt padding, and holds, from the top:
+
+- The title, “Snooze KAN-42 until”, in 13 / medium `ink`.
+- 14 pt below the title, the calendar on the left, 210 pt wide, then a 1 pt `hairline` rule and the time column, which fills the rest. 16 pt separates each from the next.
+- A `hairline` from edge to edge of the popover, then the footer. On its left, the end in the locale's format, such as “Sat, Dec 19 at 9:00 AM”, in 12.5 / medium `ink`, with the year from 365 days on, as in the snoozed time above. Below the end, how far away it is, such as “in 45 min”, “in 17 hours”, or “in 3 days”, in 11.5 `inkTertiary`. On the right, **Cancel** (ghost, with an `esc` keycap) and **Snooze** (primary, with `↩`).
+
+The picker starts at tomorrow 9:00, the time of the Tomorrow item. The snooze ends when the chosen minute begins. When the end has passed, the second line of the footer reads “That time has passed” in `needsYou`, and **Snooze** is off. The first weekday, the month and day names, and 12- or 24-hour time follow the snooze calendar and locale, `BoardModel.snoozeTimes`, and never the machine's. `SnoozeChoice` holds the date math beside `SnoozeTimes`, so its tests run with a fixed calendar, locale, and time.
+
+The calendar shows the month and year in 13 / medium `ink` and 24 pt buttons for the previous and next month. Previous is off in the current month, and next has no limit. Below are the locale's short weekday names in 11.5 `inkTertiary`, then the days: 7 columns of 28 pt cells with corner 6, 2 pt apart, with 12.5 pt digits in `inkBody`. The calendar always has 6 weeks, so the popover keeps its height from month to month. Days of other months are empty cells.
+
+| Day | Look |
+| --- | --- |
+| Today | Semibold `ink`, with a 3 pt dot under the digit in the text color |
+| Under the pointer | `popoverRowHover` fill |
+| Chosen | `primaryTop` fill and semibold `primaryInk`, the neutral of the primary button. The system blue would color a day that has no status (§1) |
+| Keyboard focus | A 2 pt ring in the system accent, 1 pt outside the chosen day, as macOS draws its focus ring. It shows only once the keyboard reaches the calendar, with an arrow or Tab. The popover opens without it, and a click on a day gives the calendar the keyboard without it, so a mouse user never sees a ring they did not ask for. No ring surrounds the whole calendar |
+| Before today | `inkTertiary` at 45%, and cannot be chosen |
+
+The time column has a “Time” label in 12 `inkTertiary` above a 28 pt field with the `field` fill, a 1 pt `cardBorderStrong` border, and corner 6. The field shows the chosen time in the locale's format and has a 2 pt ring in the system accent while it has the keyboard. A valid time sets the chosen time as it is typed. The field reads “9”, “930”, “9:30”, “21:30”, and “9:30 pm” in every locale, and also the locale's own text, such as “晚上9:30”. Other text leaves the last valid time in force, and the field shows that time again when it loses the keyboard.
+
+Below the field are 8:00, 9:00, 12:00, 14:00, and 18:00, in the locale's format, as 28 pt rows with corner 6 and the day's hover fill. The row equal to the chosen time, typed or picked, is `ink` medium with a checkmark at the right. While today is chosen, a time that has passed is off.
+
+| Key | In the popover |
+| --- | --- |
+| Left, Right | Moves the chosen day back or forward a day |
+| Up, Down | Moves the chosen day back or forward a week |
+| Tab | Moves from the calendar to the time field, the time rows, **Cancel**, and **Snooze** |
+| Return | Snoozes, also while the time field has the keyboard |
+| Esc | Closes the popover |
+
+An arrow that leaves the month shows the next or previous month. An arrow that would go before today stops at today. The month buttons are left out of the Tab loop, because the arrows already cross months. Without Full Keyboard Access, macOS leaves all buttons out of the Tab loop, so Tab then moves only between the calendar and the time field.
+
+VoiceOver reads each day's full date, such as “Saturday, December 19, 2026”, adds “today” to today, and reads the chosen day as selected. Days before today are not enabled. The time row of the chosen time reads as selected.
 
 ## 4. Board window
 
