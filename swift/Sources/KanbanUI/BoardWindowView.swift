@@ -687,7 +687,7 @@ private struct UnassignedSection: View {
   var body: some View {
     let items = model.projection?.unassigned ?? []
     let expanded = model.unassignedExpanded && !items.isEmpty
-    VStack(alignment: .leading, spacing: 2) {
+    LazyVStack(alignment: .leading, spacing: 2) {
       SessionDisclosure(title: "Unassigned", count: items.count, expanded: expanded) {
         model.unassignedNotice = nil
         model.unassignedExpanded.toggle()
@@ -716,7 +716,7 @@ private struct DismissedSection: View {
   var body: some View {
     let items = model.projection?.dismissed ?? []
     if !items.isEmpty {
-      VStack(alignment: .leading, spacing: 2) {
+      LazyVStack(alignment: .leading, spacing: 2) {
         SessionDisclosure(title: "Dismissed", count: items.count, expanded: model.dismissedExpanded) {
           model.dismissedExpanded.toggle()
         }

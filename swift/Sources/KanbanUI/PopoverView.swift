@@ -52,8 +52,10 @@ public struct PopoverView: View {
   /// Room for the menu bar, header, footer, update reminder, and a margin below the popover.
   private var maxContentHeight: CGFloat {
     let reservedHeight: CGFloat = updateStatus?.availableVersion == nil ? 160 : 204
-    return max(200, (NSScreen.main?.visibleFrame.height ?? 800) - reservedHeight)
+    return max(200, screenHeight - reservedHeight)
   }
+
+  private var screenHeight: CGFloat { max(200, NSScreen.main?.visibleFrame.height ?? 800) }
 
   private var header: some View {
     let counts = model.projection?.counts ?? BoardCounts()
@@ -91,7 +93,9 @@ public struct PopoverView: View {
           }
           sections(projection)
         }
-        .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { contentHeight = $0 }
+        // The Unassigned list is lazy, and it refines its estimated height over dozens of passes. Above the screen's
+        // height those changes can't move the frame, so they must not redraw the popover.
+        .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { contentHeight = min($0, screenHeight) }
       }
       .scrollBounceBehavior(.basedOnSize)
       .frame(height: min(contentHeight, maxContentHeight))
@@ -170,7 +174,7 @@ public struct PopoverView: View {
 
       if !projection.unassigned.isEmpty {
         Hairline()
-        VStack(alignment: .leading, spacing: 0) {
+        LazyVStack(alignment: .leading, spacing: 0) {
           PopoverRowButton {
             model.unassignedNotice = nil
             withAnimation(Theme.Motion.disclosure) { model.unassignedExpanded.toggle() }
