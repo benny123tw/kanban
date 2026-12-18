@@ -3,7 +3,8 @@ use kanban_core::{Event, GitInfo, Kanban};
 use serde_json::{json, Value};
 use std::io::Write;
 use std::path::{Path, PathBuf};
-use std::process::Command;
+use std::process::{Command, Output, Stdio};
+use std::sync::{Mutex, PoisonError};
 
 const BIN: &str = env!("CARGO_BIN_EXE_kan");
 
@@ -14,22 +15,39 @@ mod mixed_board;
 #[path = "../../kanban-core/tests/fixtures/stalled_git.rs"]
 mod stalled_git;
 
+/// Every command starts through here. macOS has no `pipe2`, so Rust marks a new pipe close-on-exec only after
+/// making it, and a command that another thread starts in between keeps the pipe open. A `git` that the command
+/// leaves waiting in a folder that does not answer would then hold the pipe, and its reader would wait for it.
+fn captured(command: &mut Command) -> Output {
+    static STARTING: Mutex<()> = Mutex::new(());
+    let child = {
+        let _starting = STARTING.lock().unwrap_or_else(PoisonError::into_inner);
+        command
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap()
+    };
+    child.wait_with_output().unwrap()
+}
+
 fn git(dir: &Path, args: &[&str]) {
-    let st = Command::new("git")
-        .args([
-            "-c",
-            "user.name=t",
-            "-c",
-            "user.email=t@example.invalid",
-            "-c",
-            "init.defaultBranch=main",
-        ])
-        // The developer's global config may sign commits; a temp repo must not depend on gpg
-        .args(["-c", "commit.gpgsign=false"])
-        .args(args)
-        .current_dir(dir)
-        .output()
-        .unwrap();
+    let st = captured(
+        Command::new("git")
+            .args([
+                "-c",
+                "user.name=t",
+                "-c",
+                "user.email=t@example.invalid",
+                "-c",
+                "init.defaultBranch=main",
+            ])
+            // The developer's global config may sign commits; a temp repo must not depend on gpg
+            .args(["-c", "commit.gpgsign=false"])
+            .args(args)
+            .current_dir(dir),
+    );
     assert!(
         st.status.success(),
         "git {args:?}: {}",
@@ -113,7 +131,7 @@ fn ab(env: &Env, cwd: &Path, args: &[&str], extra: &[(&str, &str)]) -> (i32, Str
     for (k, v) in extra {
         c.env(k, v);
     }
-    let o = c.output().unwrap();
+    let o = captured(&mut c);
     (
         o.status.code().unwrap_or(-1),
         String::from_utf8_lossy(&o.stdout).to_string(),
@@ -560,7 +578,7 @@ fn a_folder_where_git_does_not_answer_is_listed_but_not_claimed() {
 fn a_claim_waits_for_a_folder_that_is_too_slow_for_the_board() {
     use std::os::unix::fs::PermissionsExt;
     let env = setup();
-    let real = Command::new("which").arg("git").output().unwrap().stdout;
+    let real = captured(Command::new("which").arg("git")).stdout;
     let real = String::from_utf8(real).unwrap();
     let slow = env.scratch.join("git");
     std::fs::write(
@@ -725,11 +743,11 @@ fn list_json_matches_the_core_board_projection() {
     let dir = tempfile::tempdir().unwrap();
     mixed_board::write(dir.path());
 
-    let output = Command::new(BIN)
-        .args(["list", "--all", "--json"])
-        .env("KANBAN_HOME", dir.path())
-        .output()
-        .unwrap();
+    let output = captured(
+        Command::new(BIN)
+            .args(["list", "--all", "--json"])
+            .env("KANBAN_HOME", dir.path()),
+    );
     assert!(
         output.status.success(),
         "{}",
@@ -766,14 +784,14 @@ fn show_renders_resume_context_and_timeline_and_adds_them_to_json() {
     )
     .unwrap();
     let show = |id: &str, flags: &[&str]| {
-        let output = Command::new(BIN)
-            .args(["show", id])
-            .args(flags)
-            .env("KANBAN_HOME", dir.path())
-            .env("CODEX_HOME", dir.path().join("codex"))
-            .env_remove("KANBAN_NO_TEXT")
-            .output()
-            .unwrap();
+        let output = captured(
+            Command::new(BIN)
+                .args(["show", id])
+                .args(flags)
+                .env("KANBAN_HOME", dir.path())
+                .env("CODEX_HOME", dir.path().join("codex"))
+                .env_remove("KANBAN_NO_TEXT"),
+        );
         assert!(
             output.status.success(),
             "{}",
@@ -884,15 +902,15 @@ fn show_prints_the_agent_recap_after_the_intent() {
     )
     .unwrap();
     let show = |id: &str, flags: &[&str], env: &[(&str, &str)]| {
-        let output = Command::new(BIN)
-            .args(["show", id])
-            .args(flags)
-            .env("KANBAN_HOME", dir.path())
-            .env("CODEX_HOME", &codex_home)
-            .env_remove("KANBAN_NO_TEXT")
-            .envs(env.iter().copied())
-            .output()
-            .unwrap();
+        let output = captured(
+            Command::new(BIN)
+                .args(["show", id])
+                .args(flags)
+                .env("KANBAN_HOME", dir.path())
+                .env("CODEX_HOME", &codex_home)
+                .env_remove("KANBAN_NO_TEXT")
+                .envs(env.iter().copied()),
+        );
         assert!(output.status.success());
         String::from_utf8(output.stdout).unwrap()
     };
@@ -960,14 +978,14 @@ fn show_escapes_control_characters_in_the_recap_line() {
     )
     .unwrap();
     let show = |flags: &[&str]| {
-        let output = Command::new(BIN)
-            .args(["show", "KAN-1"])
-            .args(flags)
-            .env("KANBAN_HOME", dir.path())
-            .env("CODEX_HOME", dir.path().join("codex"))
-            .env_remove("KANBAN_NO_TEXT")
-            .output()
-            .unwrap();
+        let output = captured(
+            Command::new(BIN)
+                .args(["show", "KAN-1"])
+                .args(flags)
+                .env("KANBAN_HOME", dir.path())
+                .env("CODEX_HOME", dir.path().join("codex"))
+                .env_remove("KANBAN_NO_TEXT"),
+        );
         assert!(output.status.success());
         String::from_utf8(output.stdout).unwrap()
     };
@@ -1425,12 +1443,12 @@ fn version_uses_the_cargo_package_version() {
     let temp = tempfile::tempdir().unwrap();
     let data_dir = temp.path().join("kanhome");
     let run = |args: &[&str]| {
-        let output = Command::new(BIN)
-            .args(args)
-            .current_dir(temp.path())
-            .env("KANBAN_HOME", &data_dir)
-            .output()
-            .unwrap();
+        let output = captured(
+            Command::new(BIN)
+                .args(args)
+                .current_dir(temp.path())
+                .env("KANBAN_HOME", &data_dir),
+        );
         assert!(output.status.success(), "{output:?}");
         assert!(output.stderr.is_empty(), "{output:?}");
         output.stdout
