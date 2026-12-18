@@ -1,6 +1,7 @@
 import Foundation
 import KanbanBindings
 import Observation
+import Synchronization
 import Testing
 
 @testable import KanbanUI
@@ -229,18 +230,25 @@ extension PaletteWindowTests {
     // The field selects its text when it takes the keyboard, so the first key replaces it.
     let a = TypedKey(name: "a", characters: "a", keyCode: 0)
     let b = TypedKey(name: "b", characters: "b", keyCode: 11)
-    try await confirmation("typing invalidates whether an edit is open", expectedCount: 0) { changed in
-      withObservationTracking { _ = hosted.model.draft } onChange: { changed() }
-      for key in [a, b, .delete] { try await hosted.press(key) }
-    }
+    let reader = DraftReader(hosted.model)
+    for key in [a, b, .delete] { try await hosted.press(key) }
+    #expect(!reader.invalidated, "typing does not invalidate whether an edit is open")
     #expect(hosted.model.draft?.text == "a")
 
-    try await confirmation("saving invalidates whether an edit is open") { changed in
-      withObservationTracking { _ = hosted.model.draft } onChange: { changed() }
-      try await hosted.press(.returnKey)
-      try #require(await eventually(in: hosted.window) { hosted.model.draft == nil }, "Return did not save")
-    }
+    try await hosted.press(.returnKey)
+    try #require(await eventually(in: hosted.window) { hosted.model.draft == nil }, "Return did not save")
+    #expect(reader.invalidated, "saving closes the edit, which invalidates whether one is open")
     let task = try #require(hosted.model.detail?.task)
     #expect((field == .intent ? task.intent?.text : task.nextStep?.text) == "a")
+  }
+}
+
+/// Stands in for a view that reads `draft` only to see whether an edit is open.
+private final class DraftReader: Sendable {
+  private let changed = Mutex(false)
+  var invalidated: Bool { changed.withLock { $0 } }
+
+  @MainActor init(_ model: BoardModel) {
+    withObservationTracking { _ = model.draft } onChange: { [self] in changed.withLock { $0 = true } }
   }
 }

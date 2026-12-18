@@ -1008,13 +1008,14 @@ public final class BoardModel {
       cancelEditing()
       return
     }
+    let field = draft.field
     let saved = await updateTask(draft.taskID) { board, taskID in
-      switch draft.field {
+      switch field {
       case .intent: try board.setIntent(taskId: taskID, text: text)
       case .nextStep: try board.setNextStep(taskId: taskID, text: text)
       }
     }
-    if saved, self.draft?.taskID == draft.taskID, self.draft?.field == draft.field {
+    if saved, self.draft?.taskID == draft.taskID, self.draft?.field == field {
       self.draft = nil
     }
   }
