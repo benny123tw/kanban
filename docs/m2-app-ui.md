@@ -171,6 +171,8 @@ Buttons that have a shortcut show it as a keycap after the label.
 
 The icon is the sidebar's board mark on a graphite tile: three bars stepping down, the tallest lit in `needsYou` orange with a soft glow and the other two in white. It follows the macOS tile grid (an 824 px rounded square on a 1024 px canvas). One bold shape on a dark tile reads at Dock size and still matches the app; board layouts with many cards blurred at 32 px and below. Kanban Dev uses the same icon with the tallest bar in `working` blue, so the two copies differ in the Dock.
 
+The tile has no light rim of its own. macOS 26 draws a light edge around every app icon, including Terminal and System Settings, and a rim in the artwork only added to it, so the icon looked outlined on dark windows such as Settings in dark mode ([#202](https://github.com/benny123tw/kanban/issues/202)). The system's edge stays, so the icon matches the other apps there. Drawing the bundle's image without the system's treatment would remove it too, but then the icon in Settings would have different corners, size, and shadow from the Dock and Finder.
+
 `swift/Resources/AppIcon.svg` and `AppIcon-Dev.svg` are the sources. The PNG beside each is its 1024 px rendering, and `bundle-app.sh` builds `AppIcon.icns` from the PNG with `sips` and `iconutil`, so a build needs no SVG renderer. After changing an SVG, render it again at 1024 × 1024 with a transparent background, for example with headless Chrome: `--headless --default-background-color=00000000 --window-size=1024,1024 --screenshot=AppIcon.png AppIcon.svg`.
 
 ### 2.7 DMG install window
