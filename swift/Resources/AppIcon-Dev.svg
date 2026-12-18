@@ -15,7 +15,6 @@
 </defs>
 
 <rect x="100" y="100" width="824" height="824" rx="186" fill="url(#gG)" filter="url(#sG)"/>
-<rect x="101.5" y="101.5" width="821" height="821" rx="184.5" fill="none" stroke="rgba(255,255,255,0.12)" stroke-width="3"/>
 <rect x="231" y="290" width="146" height="474" rx="56" fill="#4EA7FC" opacity="0.45" filter="url(#glowG)"/>
 <rect x="231" y="260" width="146" height="504" rx="56" fill="url(#orG)"/>
 <rect x="439" y="260" width="146" height="336" rx="56" fill="url(#inkG)"/>
