@@ -90,6 +90,42 @@ extension PaletteWindowTests {
     #expect(hosted.window.alertSounds == 0)
   }
 
+  @Test(arguments: ListCase.all)
+  func escClearsTheListsSelectionAndTheNextMoveStartsAtTheFirstRow(on list: ListCase) async throws {
+    let hosted = try await hostLists()
+    defer { hosted.close() }
+    hosted.model.section = list.section
+    try await hosted.waitForTheBoardToTakeKeys()
+    func selection() -> DetailTarget? { hosted.model.listSelection(on: list.list) }
+
+    try await hosted.press(Self.shiftG)
+    #expect(selection() == list.rows[1])
+    try await hosted.pressEscape()
+    #expect(selection() == nil)
+    try await hosted.pressEscape()
+    #expect(hosted.model.page == list.page)
+    try await hosted.press(Self.j)
+    #expect(selection() == list.rows[0])
+    #expect(hosted.window.alertSounds == 0)
+  }
+
+  @Test func escClearsTheBoardsSelectionAndTheNextMoveStartsAtTheFirstCard() async throws {
+    let hosted = try await hostLists()
+    defer { hosted.close() }
+    try await hosted.waitForTheBoardToTakeKeys()
+
+    try await hosted.press(Self.j)
+    try await hosted.press(Self.l)
+    #expect(hosted.model.selectedTaskID == "N-2")
+    try await hosted.pressEscape()
+    #expect(hosted.model.selectedTaskID == nil)
+    try await hosted.pressEscape()
+    #expect(hosted.model.page == .board)
+    try await hosted.press(Self.j)
+    #expect(hosted.model.selectedTaskID == "N-1")
+    #expect(hosted.window.alertSounds == 0)
+  }
+
   @Test(arguments: [ListCase.all[0], ListCase.all[3]])
   func slashAndQuestionMarkOpenTheOverlaysOnAListPage(on list: ListCase) async throws {
     let hosted = try await hostLists()

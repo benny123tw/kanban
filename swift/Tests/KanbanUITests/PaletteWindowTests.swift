@@ -33,6 +33,9 @@ import Testing
     /// window counts them instead of playing it.
     fileprivate(set) var alertSounds = 0
     override var isKeyWindow: Bool { key ?? super.isKeyWindow }
+    /// An Esc that no view takes reaches the window's `cancelOperation(_:)`, which passes it on only while the window
+    /// is visible, as the app's window always is when it gets keys.
+    override var isVisible: Bool { true }
     private var shown = false
     override var occlusionState: NSWindow.OcclusionState { shown ? .visible : super.occlusionState }
 
@@ -48,6 +51,25 @@ import Testing
       } else {
         super.noResponder(for: eventSelector)
       }
+    }
+
+    /// The window passes such an Esc on as `cancel:` to the first responder, which hands it up the chain to here.
+    /// Without a delegate or a popover to take it, AppKit then leaves full screen when the window fills the screen in
+    /// it, and otherwise plays the alert sound.
+    override func doCommand(by selector: Selector) {
+      if selector == Selector(("cancel:")), fullScreen {
+        fullScreenExits += 1
+      } else {
+        alertSounds += 1
+      }
+    }
+
+    /// Stands in for a window in full screen, which a test can't put on screen.
+    var fullScreen = false
+    fileprivate(set) var fullScreenExits = 0
+    override var styleMask: NSWindow.StyleMask {
+      get { fullScreen ? super.styleMask.union(.fullScreen) : super.styleMask }
+      set { super.styleMask = newValue }
     }
 
     /// Another app takes the keyboard, then Kanban takes it back.

@@ -141,16 +141,18 @@ private func makeModel(_ board: PaletteWindowTests.Snapshots) async throws -> (B
   model.moveCursor(.last)
   model.section = .board
   model.moveCursor(.down)
-
-  model.section = .needsYou
-  #expect(model.listSelection(on: .needsYou) == .task("B-1"))
-  #expect(model.listSelection(on: .waiting) == .task("O-1"))
   #expect(model.selectedTaskID == "N-1", "the board's cursor is its own")
-  await model.goBack()?.value
-  #expect(model.page == .board)
+
   await model.goBack()?.value
   #expect(model.page == .waiting)
   #expect(model.listSelection(on: .waiting) == .task("O-1"))
+  await model.goBack()?.value
+  #expect(model.page == .needsYou)
+  #expect(model.listSelection(on: .needsYou) == .task("B-1"))
+  await model.goForward()?.value
+  await model.goForward()?.value
+  #expect(model.page == .board)
+  #expect(model.selectedTaskID == "N-1")
 }
 
 @MainActor
@@ -167,7 +169,9 @@ private func makeModel(_ board: PaletteWindowTests.Snapshots) async throws -> (B
   model.section = .done
   board.snapshot = snapshot(now: now, tasks: [working[0], task("W-2", .done, done: now), working[2]])
   await model.refresh()
-  #expect(model.listSelection(on: .working) == .task("W-3"), "a page that is not on screen follows too")
+  await model.goBack()?.value
+  #expect(model.page == .working)
+  #expect(model.listSelection(on: .working) == .task("W-3"), "also when the row left while another page showed")
 
   board.snapshot = snapshot(now: now, tasks: [working[0]])
   await model.refresh()
@@ -211,18 +215,16 @@ private func makeModel(_ board: PaletteWindowTests.Snapshots) async throws -> (B
   #expect(model.page == .task("W-2"), "J still walks the board column")
   model.closeDetail()
   #expect(model.page == .working)
-  #expect(model.listSelection(on: .working) == .task("W-1"), "the list keeps the row that was opened")
-  #expect(model.selectedTaskID == "W-2", "the board keeps the task J went to")
+  #expect(model.listSelection(on: .working) == .task("W-2"), "the row of the task on screen")
 
-  model.moveCursor(.down)
-  #expect(model.listSelection(on: .working) == .task("W-2"))
   await model.open("W-1")
   model.closeDetail()
   #expect(model.listSelection(on: .working) == .task("W-1"), "a click selects the row it opens")
 }
 
+/// As from the palette.
 @MainActor
-@Test func aTaskOpenedOverAListThatIsNotOnItLeavesTheListsSelection() async throws {
+@Test func aTaskOpenedOverAListThatDoesNotDrawItLeavesNoRowSelected() async throws {
   let board = PaletteWindowTests.Snapshots(snapshot(now: now, tasks: tasks))
   let (model, directory) = try await makeModel(board)
   defer { try? FileManager.default.removeItem(at: directory) }
@@ -232,5 +234,65 @@ private func makeModel(_ board: PaletteWindowTests.Snapshots) async throws -> (B
   #expect(model.page == .task("W-1"))
   model.closeDetail()
   #expect(model.page == .done)
-  #expect(model.listSelection(on: .done) == .task("D-2"))
+  #expect(model.listSelection(on: .done) == nil)
+
+  model.moveCursor(.down)
+  await model.open("W-1")
+  await model.goBack()?.value
+  #expect(model.page == .done)
+  #expect(model.listSelection(on: .done) == nil, "Back too")
+}
+
+/// The menu bar popover and a notification open a task before the window shows it, so the window opening must not
+/// take the task's row away.
+@MainActor
+@Test func returningFromADetailSelectsItsRowWhateverOpenedIt() async throws {
+  let board = PaletteWindowTests.Snapshots(snapshot(now: now, tasks: tasks))
+  let (model, directory) = try await makeModel(board)
+  defer { try? FileManager.default.removeItem(at: directory) }
+  model.section = .working
+  model.moveCursor(.down)
+
+  await model.open("W-2")
+  model.setPagePresentationActive(true)
+  model.closeDetail()
+  #expect(model.page == .working)
+  #expect(model.listSelection(on: .working) == .task("W-2"))
+
+  model.setPagePresentationActive(false)
+  await model.open("W-1")
+  model.setPagePresentationActive(true)
+  await model.goBack()?.value
+  #expect(model.page == .working)
+  #expect(model.listSelection(on: .working) == .task("W-1"))
+
+  await model.open("W-1")
+  await model.open("W-2")
+  model.closeDetail()
+  #expect(model.page == .working)
+  #expect(model.listSelection(on: .working) == .task("W-2"), "a task opened over another detail")
+}
+
+/// History saves a list's selection with the page, as it saves the board's.
+@MainActor
+@Test func backAndForwardReturnToAListWithTheSelectionItWasLeftWith() async throws {
+  let board = PaletteWindowTests.Snapshots(snapshot(now: now, tasks: tasks))
+  let (model, directory) = try await makeModel(board)
+  defer { try? FileManager.default.removeItem(at: directory) }
+  model.section = .working
+  model.moveCursor(.last)
+  model.section = .done
+  model.section = .working
+  #expect(model.listSelection(on: .working) == nil)
+  model.moveCursor(.down)
+
+  await model.goBack()?.value
+  #expect(model.page == .done)
+  #expect(model.listSelection(on: .done) == nil)
+  await model.goBack()?.value
+  #expect(model.page == .working)
+  #expect(model.listSelection(on: .working) == .task("W-2"))
+  await model.goForward()?.value
+  await model.goForward()?.value
+  #expect(model.listSelection(on: .working) == .task("W-1"))
 }
