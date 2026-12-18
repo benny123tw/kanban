@@ -160,7 +160,7 @@ public final class BoardModel {
   /// For what a menu shows. A click counts from `clock`, because this can be one tick old.
   var now: Date { Date(timeIntervalSince1970: TimeInterval(nowMs) / 1_000) }
   @ObservationIgnored let snoozeTimes: SnoozeTimes
-  @ObservationIgnored private let clock: @MainActor () -> Date
+  @ObservationIgnored let clock: @MainActor () -> Date
   /// Nil until it was read, and without a sink.
   public var notificationAuthorization: NotificationAuthorization? { notificationReading.value }
   private var notificationReading = LatestReading<NotificationAuthorization>()

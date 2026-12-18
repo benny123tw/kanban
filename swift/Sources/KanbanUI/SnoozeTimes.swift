@@ -31,11 +31,6 @@ public struct SnoozeTimes: Sendable {
     return calendar.nextDate(after: midnight, matching: morning, matchingPolicy: .nextTime) ?? nextDay
   }
 
-  /// A time chosen to the minute, without the seconds that a date picker keeps from the time it showed before.
-  func wholeMinute(_ chosen: Date) -> Date {
-    calendar.dateInterval(of: .minute, for: chosen)?.start ?? chosen
-  }
-
   func title(_ preset: SnoozePreset, from now: Date) -> String {
     switch preset {
     case .oneHour: return "In 1 hour"
@@ -63,7 +58,7 @@ public struct SnoozeTimes: Sendable {
     }
   }
 
-  private var style: Date.FormatStyle {
+  var style: Date.FormatStyle {
     Date.FormatStyle(locale: locale, calendar: calendar, timeZone: calendar.timeZone)
   }
 
