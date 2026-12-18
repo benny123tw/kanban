@@ -100,3 +100,44 @@ extension PaletteWindowTests {
       }, "the sidebar didn't return to the first row")
   }
 }
+
+extension PaletteWindowTests {
+  /// A lazy list rebuilds a row's views when it scrolls back into view, and the row's state outlives them.
+  @Test func aTypedTitleSurvivesScrollingOutOfViewAndBack() async throws {
+    let hosted = try await hostSessions(1)
+    defer { hosted.close() }
+    let window = NSWindow(
+      contentRect: NSRect(x: 0, y: 0, width: 240, height: 300), styleMask: [.titled], backing: .buffered, defer: false)
+    window.isReleasedWhenClosed = false
+    defer { window.close() }
+    let model = hosted.model
+    window.contentView = NSHostingView(
+      rootView: ScrollView {
+        LazyVStack(spacing: 0) {
+          NewTaskTitleField(sessionKey: "codex:s-1", sessionTitle: "Session s-1", model: model, placement: .sidebar) {}
+          ForEach(1..<200, id: \.self) { Text("Row \($0)").frame(height: 30) }
+        }
+      })
+    #expect(await eventually(in: window) { (window.firstResponder as? NSTextView)?.string == "Session s-1" })
+    let editor = try #require(window.firstResponder as? NSTextView)
+    editor.selectAll(nil)
+    editor.insertText("Keep me", replacementRange: editor.selectedRange())
+    let content = try #require(window.contentView)
+    let scroll = try #require(Self.leftmostScrollView(in: content))
+
+    for y in [4_000.0, 0.0] {
+      scroll.contentView.scroll(to: NSPoint(x: 0, y: y))
+      scroll.reflectScrolledClipView(scroll.contentView)
+      await window.update()
+    }
+
+    #expect(
+      await eventually(in: window) {
+        Self.textFields(in: scroll).map(\.stringValue) == ["Keep me"]
+      }, "the field shows \(Self.textFields(in: scroll).map(\.stringValue))")
+  }
+
+  private static func textFields(in view: NSView) -> [NSTextField] {
+    [view as? NSTextField].compactMap(\.self).filter(\.isEditable) + view.subviews.flatMap { textFields(in: $0) }
+  }
+}

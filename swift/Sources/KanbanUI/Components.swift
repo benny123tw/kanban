@@ -1030,8 +1030,23 @@ struct NewTaskTitleField: View {
   let model: BoardModel
   let placement: Placement
   let close: () -> Void
-  @State private var title = ""
+  /// In a lazy list the row's views are rebuilt each time it scrolls back into view, and its state outlives them. So the
+  /// session's title is only where the text starts, and the field takes the keyboard only when it first opens: AppKit
+  /// takes it away before the row leaves, so a field can't tell whether it still had it.
+  @State private var title: String
+  @State private var tookFocus = false
   @FocusState private var focused: Bool
+
+  init(
+    sessionKey: String, sessionTitle: String, model: BoardModel, placement: Placement, close: @escaping () -> Void
+  ) {
+    self.sessionKey = sessionKey
+    self.sessionTitle = sessionTitle
+    self.model = model
+    self.placement = placement
+    self.close = close
+    _title = State(initialValue: sessionTitle)
+  }
 
   var body: some View {
     let onPage = placement == .page
@@ -1061,7 +1076,8 @@ struct NewTaskTitleField: View {
       }
     }
     .onAppear {
-      title = sessionTitle
+      guard !tookFocus else { return }
+      tookFocus = true
       focused = true
     }
     .preference(key: UnassignedTitleEditing.self, value: true)
