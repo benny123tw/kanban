@@ -63,7 +63,7 @@ public struct SnoozeTimes: Sendable {
     }
   }
 
-  private var style: Date.FormatStyle {
+  var style: Date.FormatStyle {
     Date.FormatStyle(locale: locale, calendar: calendar, timeZone: calendar.timeZone)
   }
 
