@@ -117,6 +117,10 @@ public enum Theme {
     public static let popoverWidth: CGFloat = 376
     public static let popoverPadding: CGFloat = 6
     public static let popoverRowRadius: CGFloat = 10
+    static let snoozePickerWidth: CGFloat = 464
+    static let snoozeCalendarWidth: CGFloat = 210
+    /// A day, a common time, and the time field.
+    static let snoozeCellHeight: CGFloat = 28
     public static let avatarSize: CGFloat = 18
     public static let avatarMarkSize: CGFloat = 11
     public static let emptyTileSize: CGFloat = 36
