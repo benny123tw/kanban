@@ -1,5 +1,7 @@
 import Foundation
 import KanbanBindings
+import Observation
+import Synchronization
 import Testing
 
 @testable import KanbanUI
@@ -32,7 +34,8 @@ func aLiveRefreshWhileEditingKeepsTheDraftAndSaveWritesYourEdit() async throws {
   try #require(await eventually { model.detail?.task.id == "KAN-5" })
 
   model.beginEditing(.nextStep)
-  #expect(model.draft == DetailDraft(taskID: "KAN-5", field: .nextStep, text: "write docs"))
+  let draft = try #require(model.draft)
+  #expect(draft.taskID == "KAN-5" && draft.field == .nextStep && draft.text == "write docs")
   model.draft?.text = "Review the docs with Sam"
   try append(
     #"{"ts_ms":\#(wallMs()),"op":"note","task":"KAN-5","text":"Written while editing"}"#,
@@ -135,7 +138,8 @@ func aLiveRefreshWhileEditingKeepsTheDraftAndSaveWritesYourEdit() async throws {
   #expect(model.draft == nil)
 
   model.beginEditing(.nextStep)
-  #expect(model.draft == DetailDraft(taskID: "KAN-6", field: .nextStep, text: ""))
+  let draft = try #require(model.draft)
+  #expect(draft.taskID == "KAN-6" && draft.field == .nextStep && draft.text.isEmpty)
   model.closeDetail()
   #expect(model.draft == nil)
 }
@@ -210,4 +214,41 @@ func aLiveRefreshWhileEditingKeepsTheDraftAndSaveWritesYourEdit() async throws {
   await model.saveDraft(clicked)
   #expect(try taskLog(directory) == before)
   #expect(model.draft?.text == "Typed on KAN-6")
+}
+
+/// Part of the serialized `PaletteWindowTests`, because these tests host the board window.
+extension PaletteWindowTests {
+  /// The board window and the rest of the task page read `draft` only to see whether an edit is open.
+  @Test(arguments: [DetailField.nextStep, .intent])
+  func typingInAnEditChangesOnlyItsTextAndReturnSavesIt(field: DetailField) async throws {
+    let hosted = try await host(showing: .board(openTask: "KAN-5"), fromLogs: true)
+    defer { hosted.close() }
+    try #require(hosted.model.detail?.task.id == "KAN-5")
+    hosted.model.beginEditing(field)
+    try await hosted.waitForTheEditField()
+
+    // The field selects its text when it takes the keyboard, so the first key replaces it.
+    let a = TypedKey(name: "a", characters: "a", keyCode: 0)
+    let b = TypedKey(name: "b", characters: "b", keyCode: 11)
+    let reader = DraftReader(hosted.model)
+    for key in [a, b, .delete] { try await hosted.press(key) }
+    #expect(!reader.invalidated, "typing does not invalidate whether an edit is open")
+    #expect(hosted.model.draft?.text == "a")
+
+    try await hosted.press(.returnKey)
+    try #require(await eventually(in: hosted.window) { hosted.model.draft == nil }, "Return did not save")
+    #expect(reader.invalidated, "saving closes the edit, which invalidates whether one is open")
+    let task = try #require(hosted.model.detail?.task)
+    #expect((field == .intent ? task.intent?.text : task.nextStep?.text) == "a")
+  }
+}
+
+/// Stands in for a view that reads `draft` only to see whether an edit is open.
+private final class DraftReader: Sendable {
+  private let changed = Mutex(false)
+  var invalidated: Bool { changed.withLock { $0 } }
+
+  @MainActor init(_ model: BoardModel) {
+    withObservationTracking { _ = model.draft } onChange: { [self] in changed.withLock { $0 = true } }
+  }
 }
