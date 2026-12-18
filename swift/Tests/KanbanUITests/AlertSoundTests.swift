@@ -104,14 +104,23 @@ extension PaletteWindowTests {
   }
 
   /// AppKit leaves full screen on an Esc that nothing takes, so there the board passes on an Esc it has no use for.
-  @Test(arguments: [BoardSection.board, .needsYou])
+  /// Clearing the selection comes first.
+  @Test(arguments: [BoardSection.board, .waiting])
   func escWithNothingToCloseLeavesFullScreen(on section: BoardSection) async throws {
     let hosted = try await host([task("KAN-1", .idle)], showing: .board())
     defer { hosted.close() }
     if section != .board { hosted.model.section = section }
     try await hosted.waitForTheBoardToTakeKeys()
     hosted.window.fullScreen = true
+    func selection() -> DetailTarget? {
+      section == .board ? hosted.model.selectedTaskID.map(DetailTarget.task) : hosted.model.listSelection(on: .waiting)
+    }
 
+    try await hosted.press(PaletteWindowTests.j)
+    #expect(selection() == .task("KAN-1"))
+    try await hosted.press(.escape)
+    #expect(selection() == nil)
+    #expect(hosted.window.fullScreenExits == 0)
     try await hosted.press(.escape)
     #expect(hosted.window.fullScreenExits == 1)
     #expect(hosted.window.alertSounds == 0)

@@ -229,3 +229,80 @@ private func makeModel(_ reads: BoardReads = BoardReads()) async throws -> (Boar
   #expect(model.page == .board)
   #expect(model.backHistory.isEmpty)
 }
+
+@MainActor
+@Test func theBoardWindowOpensWithNothingSelectedOnTheBoardOrAList() async throws {
+  let (model, directory) = try await makeModel()
+  defer { try? FileManager.default.removeItem(at: directory) }
+  // Filing a session from the menu bar popover selects its task before the window has ever opened.
+  model.select("W-2")
+  model.setPagePresentationActive(true)
+  #expect(model.selectedTaskID == nil, "at launch")
+
+  model.moveCursor(.down)
+  model.setPagePresentationActive(true)
+  #expect(model.selectedTaskID == "N-1", "a window that comes back into view was open all along")
+
+  model.setPagePresentationActive(false)
+  model.setPagePresentationActive(true)
+  #expect(model.selectedTaskID == nil, "when it opens again after being closed")
+
+  model.section = .working
+  model.moveCursor(.down)
+  model.setPagePresentationActive(false)
+  model.setPagePresentationActive(true)
+  #expect(model.page == .working)
+  #expect(model.listSelection(on: .working) == nil)
+}
+
+@MainActor
+@Test func aPageChosenFromTheSidebarShowsNothingSelected() async throws {
+  let (model, directory) = try await makeModel()
+  defer { try? FileManager.default.removeItem(at: directory) }
+  model.moveCursor(.down)
+  model.section = .working
+  model.moveCursor(.down)
+
+  model.section = .board
+  #expect(model.selectedTaskID == nil)
+  model.moveCursor(.down)
+  model.section = .working
+  #expect(model.listSelection(on: .working) == nil)
+
+  await model.open("W-2")
+  model.section = .board
+  #expect(model.page == .board)
+  #expect(model.selectedTaskID == nil, "the sidebar over a detail is no return from it")
+
+  model.moveCursor(.down)
+  model.section = .board
+  #expect(model.selectedTaskID == nil, "choosing the page on screen starts it anew too")
+}
+
+/// The menu bar popover and a notification open a task before the window shows it, so the window opening must not
+/// take the task's card away.
+@MainActor
+@Test func returningFromADetailSelectsItsCardWhateverOpenedIt() async throws {
+  let (model, directory) = try await makeModel()
+  defer { try? FileManager.default.removeItem(at: directory) }
+  model.moveCursor(.down)
+
+  await model.open("W-2")
+  model.setPagePresentationActive(true)
+  model.closeDetail()
+  #expect(model.page == .board)
+  #expect(model.selectedTaskID == "W-2")
+
+  model.setPagePresentationActive(false)
+  model.setPagePresentationActive(true)
+  await model.open("W-3")
+  await model.goBack()?.value
+  #expect(model.page == .board)
+  #expect(model.selectedTaskID == "W-3", "Back returns to the board with the opened card selected")
+
+  model.setPagePresentationActive(false)
+  await model.open("W-1")
+  model.setPagePresentationActive(true)
+  await model.goBack()?.value
+  #expect(model.selectedTaskID == "W-1")
+}

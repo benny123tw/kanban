@@ -234,3 +234,55 @@ private func makeModel(_ board: PaletteWindowTests.Snapshots) async throws -> (B
   #expect(model.page == .done)
   #expect(model.listSelection(on: .done) == .task("D-2"))
 }
+
+@MainActor
+@Test func returningFromADetailSelectsTheRowOfTheTaskOnScreenWhenTheListDrawsIt() async throws {
+  let board = PaletteWindowTests.Snapshots(snapshot(now: now, tasks: tasks))
+  let (model, directory) = try await makeModel(board)
+  defer { try? FileManager.default.removeItem(at: directory) }
+  model.section = .working
+  model.moveCursor(.down)
+
+  await model.openCursor()
+  await model.openNeighbor(1)
+  #expect(model.page == .task("W-2"), "J walks the board column")
+  model.closeDetail()
+  #expect(model.listSelection(on: .working) == .task("W-2"))
+
+  await model.open("N-1")
+  model.closeDetail()
+  #expect(model.page == .working)
+  #expect(model.listSelection(on: .working) == nil, "a task the list does not draw leaves no row selected")
+
+  model.setPagePresentationActive(true)
+  model.setPagePresentationActive(false)
+  await model.open("W-1")
+  model.setPagePresentationActive(true)
+  await model.goBack()?.value
+  #expect(model.page == .working)
+  #expect(model.listSelection(on: .working) == .task("W-1"), "Back too, after the window opened over the task")
+}
+
+/// History saves a list's selection with the page, as it saves the board's.
+@MainActor
+@Test func backAndForwardReturnToAListWithTheSelectionItWasLeftWith() async throws {
+  let board = PaletteWindowTests.Snapshots(snapshot(now: now, tasks: tasks))
+  let (model, directory) = try await makeModel(board)
+  defer { try? FileManager.default.removeItem(at: directory) }
+  model.section = .working
+  model.moveCursor(.last)
+  model.section = .done
+  model.section = .working
+  #expect(model.listSelection(on: .working) == nil)
+  model.moveCursor(.down)
+
+  await model.goBack()?.value
+  #expect(model.page == .done)
+  #expect(model.listSelection(on: .done) == nil)
+  await model.goBack()?.value
+  #expect(model.page == .working)
+  #expect(model.listSelection(on: .working) == .task("W-2"))
+  await model.goForward()?.value
+  await model.goForward()?.value
+  #expect(model.listSelection(on: .working) == .task("W-1"))
+}

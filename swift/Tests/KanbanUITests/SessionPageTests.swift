@@ -70,6 +70,24 @@ private func loaded(_ model: BoardModel, _ key: String) throws -> SessionDetail 
   #expect(model.selectedTaskID == "KAN-5")
 }
 
+/// A session has no card, so the board comes back with nothing selected.
+@MainActor
+@Test func returningFromASessionOverTheBoardLeavesNoCardSelected() async throws {
+  let (model, directory) = try await readyModel()
+  defer { try? FileManager.default.removeItem(at: directory) }
+  model.select("KAN-5")
+  await model.open(.session(alpha))
+  model.closeDetail()
+  #expect(model.page == .board)
+  #expect(model.selectedTaskID == nil)
+
+  model.select("KAN-5")
+  await model.open(.session(alpha))
+  await model.goBack()?.value
+  #expect(model.page == .board)
+  #expect(model.selectedTaskID == nil)
+}
+
 @MainActor
 @Test(.endsHangs, .opensHolds)
 func aSessionShowsTheSnapshotUntilItsLiveReadAndThenFollowsTheLog() async throws {
