@@ -863,22 +863,26 @@ The keys move the same `ScrollPosition` that history restores (§9.1). Back and 
 
 The cursor is `BoardModel.selectedTaskID`, the selection that a click sets, that the board draws, and that history saves and restores (§9.1). A separate cursor would have to stay in step with all three. A move sets the selection directly and adds no history page, as J and K do in the detail, so Back returns to the previous page rather than to the previous card.
 
-A card is selected only after the user asked for one ([#206](https://github.com/benny123tw/kanban/issues/206)):
+A card is selected only after the user asked for one ([#206](https://github.com/benny123tw/kanban/issues/206)). The table lists every event that changes the selection:
 
 | Event | Selection afterwards |
 | --- | --- |
-| The board window opens, at launch or after it was closed, or its pages return after the setup guide or a failed read | None, on the page it shows |
-| A page is chosen from the sidebar, with ⌘1–⌘5, or from the palette, even the page already on screen | None on that page |
+| The board window opens or closes. Opening includes launch and the pages coming back after the setup guide or a failed read | None. The page under an open detail keeps its task |
+| A page is chosen from the sidebar, with ⌘1–⌘6, or with Go to in the palette. The sidebar and the ⌘ keys also choose the page already on screen, while the palette offers that page only when a detail covers it | None on that page |
 | The first move key with nothing selected | The first card of the first column with cards. `gg` and `G` select the first or last card of that column |
 | A click on a card | That card |
 | Esc, the breadcrumb, or Back out of a detail, whatever opened it: the board, a list, the palette, the menu bar popover, or a notification | The task's card. A session has no card, so nothing |
-| New Task while the board shows | The new card, scrolled into view |
-| Esc with nothing else to close | None. The next move starts again from the first card |
+| New Task, from any page | Board, with the new card selected. A board that was already on screen scrolls to the card |
+| A session filed into a new task, from the sidebar or the menu bar popover | Board, with the new card selected |
+| A session assigned to a task while no detail is open, also from the menu bar popover | Board, with the task's card selected |
+| Esc with nothing else to close | None, also when no ring was visible. The next move starts again from the first card |
 | Back and Forward between pages | What history saved with the page (§9.1) |
 
-A ring that is there before the user moved or clicked reads as if the app picked a task for them. Finder, Linear, and GitHub's J and K lists also show no selection on a fresh page. Returning from a detail is different: the user was just looking at that task, and its ring shows where they were, so J, K, or Return go on from there. The return counts whatever opened the detail, because the task on screen is what the user saw last, whether a card, a notification, or the palette opened it. A task can open before the window shows it, from the popover or a notification, so the window opening clears the selection only of a page that is on screen, never of the page under an open detail.
+A session filed or assigned from its own page is different: the task's detail takes that page's place (§9.2). Filing from the popover while the board window is closed selects the card on a board that is not on screen, and the window clears it when it opens.
 
-While a detail is open, the page under it selects the task or session on screen. J and K in the detail move that selection too, so Esc and the breadcrumb come back to the task the user ended on. Back returns to the page as history saved it, which has the task that was opened (§9.1). When the board does not draw the task's card, as for a task in the Done column's overflow, the board shows no ring and moves start at the first card, as with nothing selected.
+A ring that is there before the user moved or clicked reads as if the app picked a task for them. Finder, Linear, and GitHub's J and K lists also show no selection on a fresh page. Returning from a detail is different: the user was just looking at that task, and its ring shows where they were, so J, K, or Return go on from there. The return counts whatever opened the detail, because the task on screen is what the user saw last, whether a card, a notification, or the palette opened it. A task can open before the window shows it, from the popover or a notification, so the window clears the selection only of a page that is on screen, never of the page under an open detail. It clears on closing as well as on opening, because a window that opens again learns that it is visible only after it is on screen, and until then it could draw the old ring.
+
+While a detail is open, the page under it selects the task or session on screen. J and K in the detail move that selection too, so Esc and the breadcrumb come back to the task the user ended on. Back returns to the page as history saved it, which has the task that was opened (§9.1). When the board does not draw the task's card, as for a task in the Done column's overflow, the board shows no ring and moves start at the first card, as with nothing selected. Esc clears such a selection too. Otherwise the ring could appear later without the user doing anything, as when the overflow shrinks and the card is drawn.
 
 Esc closes, in order, the palette, Keyboard Shortcuts, an open edit, and the detail, and only then clears the selection. The title field for a session's new task keeps its own Esc. With nothing to close and nothing selected, Esc does nothing and makes no sound (Keys with nothing to do, below).
 
@@ -948,7 +952,7 @@ Some keys always pass on:
 
 - Keys with ⌘ go on to the menus, the global hotkeys (§4.11), and the system. A ⌘ key that nothing uses still plays the alert sound, as in Finder and other standard Mac apps. ⌘ keys are where Mac apps put their commands, so the sound tells the user that the command they reached for does not exist here. A key that adds ⌃ or ⌥ to ⌘, such as ⌃⌘X, counts as a ⌘ key. ⌃ and ⌥ keys have no such standard meaning outside text, and few apps make a sound for them, so there the sound only reads as an error ([#146](https://github.com/benny123tw/kanban/issues/146)).
 - Tab and Shift-Tab go on to focus navigation, also with ⌃ or ⌥. When an edit is open and the root holds the keyboard, Tab moves the keyboard into the edit's field. Full Keyboard Access moves between controls with them.
-- Esc goes on to the root's Esc handler. SwiftUI does not order two key handlers on the same view, so the fallback leaves Esc alone and cannot take it before that handler runs. The handler closes the palette, Keyboard Shortcuts, an open edit, or the detail, or else clears the selection, in that order. With none of them to close or clear, it takes Esc and does nothing, except in full screen. AppKit hands an Esc that nothing takes to the window, which leaves full screen when the window fills the screen and otherwise plays the alert sound ([#205](https://github.com/benny123tw/kanban/issues/205)). In full screen the handler therefore passes such an Esc on, so Esc still leaves full screen as in other Mac apps. In Split View the window does not fill the screen, and that Esc plays the sound there.
+- Esc goes on to the root's Esc handler. SwiftUI does not order two key handlers on the same view, so the fallback leaves Esc alone and cannot take it before that handler runs. The handler closes the palette, Keyboard Shortcuts, an open edit, or the detail, or else clears the selection, in that order. When it closed nothing and no ring was visible, it takes Esc and does nothing more, except in full screen. AppKit hands an Esc that nothing takes to the window, which leaves full screen when the window fills the screen and otherwise plays the alert sound ([#205](https://github.com/benny123tw/kanban/issues/205)). In full screen the handler therefore passes such an Esc on, so Esc still leaves full screen as in other Mac apps. Split View is a known limit. A window in Split View is in full screen too, so the handler passes Esc on there as well. The window does not fill the screen, so AppKit plays the sound instead of leaving full screen. A fix needs a check in the running app, which has not been done.
 - While a text view in the window holds the keyboard, every key goes on to it, and it behaves as standard AppKit text does. This covers the detail's edit field, the title field for a session's new task, and selectable text in a detail, so ⌥ characters and Emacs-style ⌃ keys such as ⌃A still work there. The root's key handlers see a field's keys before the field does, so the root checks the window's first responder rather than its own focus state.
 
 Taking ⌃ and ⌥ keys takes nothing from the shortcuts that use them:
@@ -975,7 +979,7 @@ The table lists what each place does with a key it has no use for. `PaletteWindo
 | Detail edit field | Typing, including ⌥ characters. ⌃A, ⌃H, ⌃⇧X. Delete in an empty field. Arrows, Home, and Page Down at an edge. F5, Tab, Shift-Tab | No |
 | Board, task detail, Keyboard Shortcuts | ⌘ keys that no menu item uses, also with ⌃ or ⌥ added | Yes |
 | Board and list pages in full screen | Esc with nothing to close or clear, which leaves full screen | No |
-| Board and list pages in Split View | Esc with nothing to close or clear | Yes |
+| Board and list pages in Split View, a known limit | Esc with nothing to close or clear | Yes |
 | Board window, nothing holding the keyboard | Unused keys | Yes |
 | Settings search field | Letters, Delete in an empty field, Esc, arrows, Return | No |
 | Settings sidebar | Letters, digits, Return, Delete, F5 | Yes |
