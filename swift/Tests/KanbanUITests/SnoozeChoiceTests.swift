@@ -39,7 +39,7 @@ extension SnoozeChoice {
   fileprivate func chosen(_ day: String, at hour: Int, _ minute: Int = 0) throws -> SnoozeChoice {
     var choice = self
     choice.choose(try date("\(day)T12:00:00"))
-    choice.minute = hour * 60 + minute
+    choice.chooseTime(hour * 60 + minute)
     return choice
   }
 }
@@ -240,4 +240,39 @@ func theFooterSaysHowFarAwayTheEndIs(now: String, day: String, hour: Int, remain
   let choice = try picker()
   #expect(choice.accessibilityLabel(of: try date("2026-12-19T00:00:00")) == "Saturday, December 19, 2026")
   #expect(choice.accessibilityLabel(of: try date("2026-12-18T00:00:00")) == "Friday, December 18, 2026, today")
+}
+
+/// The calendar's value, which VoiceOver also announces when an arrow moves the day.
+@Test func voiceOverHearsTheChosenDayMove() throws {
+  var choice = try picker()
+  #expect(choice.chosenDayLabel == "Saturday, December 19, 2026")
+  choice.move(byDays: 1)
+  #expect(choice.chosenDayLabel == "Sunday, December 20, 2026")
+  choice.move(byDays: -7)
+  #expect(choice.chosenDayLabel == "Friday, December 18, 2026, today")
+}
+
+@Test(arguments: [("en_US", "19"), ("ja_JP", "19"), ("zh_TW", "19"), ("ko_KR", "19"), ("ar_EG", "١٩")])
+func aDayIsItsNumberAloneInTheLocalesDigits(locale: String, number: String) throws {
+  let choice = try picker(locale)
+  #expect(choice.number(of: try date("2026-12-19T00:00:00")) == number)
+}
+
+/// The clocks in New York go from 2:00 to 3:00 on Sunday, March 8, 2026, and back from 2:00 to 1:00 on November 1.
+@Test func aTimeTheDaySkipsBecomesTheTimeTheSnoozeEnds() throws {
+  var spring = try picker(now: "2026-03-07T10:00:00")
+  spring.chooseTime(typed: "2:30")
+  #expect(spring.minute == 3 * 60)
+  #expect(plain(spring.timeText) == "3:00 AM")
+  #expect(spring.end == (try date("2026-03-08T03:00:00")))
+
+  var later = try picker(now: "2026-03-07T10:00:00").chosen("2026-03-09", at: 2, 30)
+  #expect(later.minute == 2 * 60 + 30)
+  later.move(byDays: -1)
+  #expect(later.minute == 3 * 60)
+  #expect(plain(later.timeText) == "3:00 AM")
+
+  var autumn = try picker(now: "2026-10-31T10:00:00")
+  autumn.chooseTime(typed: "1:34")
+  #expect(autumn.minute == 60 + 34)
 }

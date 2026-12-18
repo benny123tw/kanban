@@ -11,8 +11,8 @@ struct SnoozeChoice {
   var now: Date
   /// The start of the chosen day.
   private(set) var day: Date
-  /// Minutes after midnight.
-  var minute: Int
+  /// Minutes after midnight, at a time the chosen day has.
+  private(set) var minute: Int
   /// The start of the month on screen.
   private(set) var month: Date
 
@@ -91,15 +91,21 @@ struct SnoozeChoice {
   mutating func choose(_ day: Date) {
     guard isChoosable(day) else { return }
     self.day = calendar.startOfDay(for: day)
+    keepATimeTheDayHas()
   }
 
   mutating func move(byDays days: Int) {
     let moved = calendar.date(byAdding: .day, value: days, to: day) ?? day
     day = max(calendar.startOfDay(for: moved), today)
     month = startOfMonth(day)
+    keepATimeTheDayHas()
   }
 
-  func number(of day: Date) -> String { day.formatted(times.style.day()) }
+  var chosenDayLabel: String { accessibilityLabel(of: day) }
+
+  func number(of day: Date) -> String {
+    calendar.component(.day, from: day).formatted(.number.locale(times.locale).grouping(.never))
+  }
 
   func accessibilityLabel(of day: Date) -> String {
     let date = day.formatted(
@@ -116,8 +122,13 @@ struct SnoozeChoice {
 
   func hasPassed(time minute: Int) -> Bool { isToday(day) && end(at: minute) <= now }
 
+  mutating func chooseTime(_ minute: Int) {
+    self.minute = minute
+    keepATimeTheDayHas()
+  }
+
   mutating func chooseTime(typed text: String) {
-    if let minute = minute(typed: text) { self.minute = minute }
+    if let minute = minute(typed: text) { chooseTime(minute) }
   }
 
   /// Reads “9”, “930”, “9:30”, “21:30”, “9:30 pm”, and the locale's own format, such as “晚上9:30”.
@@ -146,6 +157,13 @@ struct SnoozeChoice {
   }
 
   private var firstCell: Date { calendar.date(byAdding: .day, value: -leadingBlanks, to: month) ?? month }
+
+  /// A time the clocks skip that day, such as 2:30 when they go from 2:00 to 3:00, becomes the time the snooze
+  /// would end at, so the field and the footer agree.
+  private mutating func keepATimeTheDayHas() {
+    let clock = calendar.dateComponents([.hour, .minute], from: end)
+    minute = (clock.hour ?? 0) * 60 + (clock.minute ?? 0)
+  }
 
   private func startOfMonth(_ date: Date) -> Date {
     calendar.dateInterval(of: .month, for: date)?.start ?? calendar.startOfDay(for: date)

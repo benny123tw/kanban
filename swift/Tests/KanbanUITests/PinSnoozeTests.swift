@@ -1,4 +1,5 @@
 import AppKit
+import Carbon.HIToolbox
 import KanbanBindings
 import SwiftUI
 import Testing
@@ -115,11 +116,13 @@ struct PinSnoozeModelTests {
   private static let wednesday = newYork.calendar.date(
     from: DateComponents(year: 2099, month: 6, day: 10, hour: 14, minute: 20))!
 
-  private func model(_ sink: FakeNotificationSink? = nil) async throws -> (BoardModel, URL) {
+  private func model(
+    _ sink: FakeNotificationSink? = nil, clock: @escaping @MainActor () -> Date = { Self.wednesday }
+  ) async throws -> (BoardModel, URL) {
     let directory = try LiveFixture.makeDirectory()
     let model = BoardModel(
       dataDirectory: directory.path, launchError: nil, loadNow: false, readSnapshot: { try $0.snapshot() },
-      notificationSink: sink, snoozeTimes: newYork, clock: { Self.wednesday })
+      notificationSink: sink, snoozeTimes: newYork, clock: clock)
     await model.refresh()
     return (model, directory)
   }
@@ -244,24 +247,73 @@ struct PinSnoozeModelTests {
     #expect(sink.posts.isEmpty, "the question was already there")
   }
 
-  @Test func returnInTheTimePickerSnoozesUntilTheTimeItShows() async throws {
-    let (model, directory) = try await model()
-    defer { try? FileManager.default.removeItem(at: directory) }
-    let shown = UInt64(newYork.end(of: .tomorrow, from: model.now).timeIntervalSince1970 * 1_000)
+  /// The fixture's board is read at the real time, so the clock must not run ahead of it.
+  private func picker(clock: @escaping @MainActor () -> Date = { .distantPast }) async throws -> Picker {
+    let (model, directory) = try await model(clock: clock)
     let window = NSWindow(
       contentRect: NSRect(x: 0, y: 0, width: 464, height: 360), styleMask: [.titled], backing: .buffered, defer: false)
     window.isReleasedWhenClosed = false
-    defer { window.close() }
     window.contentView = NSHostingView(rootView: SnoozeTimePicker(taskID: "KAN-2", model: model))
     await window.update()
+    return Picker(model: model, window: window, directory: directory)
+  }
 
-    let press = try #require(
-      NSEvent.keyEvent(
-        with: .keyDown, location: .zero, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
-        windowNumber: window.windowNumber, context: nil, characters: "\r", charactersIgnoringModifiers: "\r",
-        isARepeat: false, keyCode: 36))
-    #expect(window.performKeyEquivalent(with: press))
-    #expect(await eventually { model.projection?.task("KAN-2")?.snoozedUntilMs == shown })
+  struct Picker {
+    let model: BoardModel
+    let window: NSWindow
+    let directory: URL
+
+    func pressReturn() throws -> Bool {
+      let press = try #require(
+        NSEvent.keyEvent(
+          with: .keyDown, location: .zero, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+          windowNumber: window.windowNumber, context: nil, characters: "\r", charactersIgnoringModifiers: "\r",
+          isARepeat: false, keyCode: 36))
+      return window.performKeyEquivalent(with: press)
+    }
+
+    func close() {
+      window.close()
+      try? FileManager.default.removeItem(at: directory)
+    }
+  }
+
+  @Test func returnInTheTimePickerSnoozesUntilTheTimeItShows() async throws {
+    let picker = try await picker()
+    defer { picker.close() }
+    let shown = UInt64(newYork.end(of: .tomorrow, from: picker.model.now).timeIntervalSince1970 * 1_000)
+    #expect(try picker.pressReturn())
+    #expect(await eventually { picker.model.projection?.task("KAN-2")?.snoozedUntilMs == shown })
+  }
+
+  /// The picker's time can be a clock tick old, so a minute that passed since then would end the snooze at once.
+  @Test func snoozeRefusesATimeThatPassedSinceTheLastTick() async throws {
+    var now = Date.distantPast
+    let picker = try await picker(clock: { now })
+    defer { picker.close() }
+    now = newYork.end(of: .tomorrow, from: picker.model.now).addingTimeInterval(30)
+
+    #expect(try picker.pressReturn())
+    await picker.window.update()
+    #expect(try !picker.pressReturn(), "Snooze is off once the press found the time passed")
+  }
+
+  @Test func onlyTabBringsTheDayRingWhenTheCalendarTakesTheKeyboard() throws {
+    func key(_ code: Int, _ characters: String) throws -> NSEvent {
+      try #require(
+        NSEvent.keyEvent(
+          with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0, windowNumber: 0, context: nil,
+          characters: characters, charactersIgnoringModifiers: characters, isARepeat: false, keyCode: UInt16(code)))
+    }
+    let click = try #require(
+      NSEvent.mouseEvent(
+        with: .leftMouseUp, location: .zero, modifierFlags: [], timestamp: 0, windowNumber: 0, context: nil,
+        eventNumber: 0, clickCount: 1, pressure: 1))
+    #expect(SnoozeTimePicker.isTab(try key(kVK_Tab, "\t")))
+    #expect(!SnoozeTimePicker.isTab(try key(kVK_Return, "\r")), "Return in the menu opens the popover")
+    #expect(!SnoozeTimePicker.isTab(try key(kVK_Space, " ")))
+    #expect(!SnoozeTimePicker.isTab(click))
+    #expect(!SnoozeTimePicker.isTab(nil))
   }
 
   @Test func theNoticeNamesThePageThatKeepsAnEndedSnooze() {

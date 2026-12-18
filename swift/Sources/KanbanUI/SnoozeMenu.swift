@@ -1,3 +1,4 @@
+import Carbon.HIToolbox
 import SwiftUI
 
 struct SnoozeMenu: View {
@@ -129,9 +130,10 @@ struct SnoozeTimePicker: View {
     .frame(width: Theme.Metric.snoozePickerWidth)
     .defaultFocus($focus, .calendar)
     .onChange(of: model.nowMs) { choice.now = model.now }
+    .onChange(of: choice.minute) { if focus != .time { timeText = choice.timeText } }
     .onChange(of: focus) { old, new in
       if old == .time { timeText = choice.timeText }
-      if new == .calendar { showsDayRing = NSApp.currentEvent?.type == .keyDown }
+      if new == .calendar { showsDayRing = Self.isTab(NSApp.currentEvent) }
     }
   }
 
@@ -185,10 +187,12 @@ struct SnoozeTimePicker: View {
       let days = [KeyEquivalent.leftArrow: -1, .rightArrow: 1, .upArrow: -7, .downArrow: 7][press.key] ?? 0
       choice.move(byDays: days)
       showsDayRing = true
+      AccessibilityNotification.Announcement(choice.chosenDayLabel).post()
       return .handled
     }
     .accessibilityElement(children: .contain)
     .accessibilityLabel(choice.monthTitle)
+    .accessibilityValue(choice.chosenDayLabel)
   }
 
   private func monthButton(_ label: String, systemImage: String, action: @escaping () -> Void) -> some View {
@@ -269,7 +273,7 @@ struct SnoozeTimePicker: View {
     let passed = choice.hasPassed(time: minute)
     let text = choice.text(ofTime: minute)
     return Button {
-      choice.minute = minute
+      choice.chooseTime(minute)
       timeText = choice.timeText
     } label: {
       HStack(spacing: 8) {
@@ -323,7 +327,13 @@ struct SnoozeTimePicker: View {
     }
   }
 
+  /// Tab or Shift-Tab, and not the Return that picks Choose a Time… in the menu and opens the popover.
+  static func isTab(_ event: NSEvent?) -> Bool {
+    event?.type == .keyDown && event?.keyCode == UInt16(kVK_Tab)
+  }
+
   private func snooze() {
+    choice.now = max(choice.now, model.clock())
     guard choice.canSnooze else { return }
     let end = choice.end
     dismiss()
