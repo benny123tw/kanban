@@ -3,6 +3,21 @@ import SwiftUI
 
 public enum PageDirection: Sendable {
   case back, forward
+
+  /// Where a scroll swipe may start over content that scrolls sideways, as in Safari: back once the content is
+  /// scrolled to its leading edge, forward once to its trailing edge, within a point. Content that fits is at both.
+  static func scrollSwipes(over geometry: ScrollGeometry) -> Set<PageDirection> {
+    let offset = geometry.contentOffset.x
+    let leading = -geometry.contentInsets.leading
+    let trailing = geometry.contentSize.width + geometry.contentInsets.trailing - geometry.containerSize.width
+    // SwiftUI keeps reporting an offset that history restored after the content grew to fit, while AppKit shows the
+    // content from its start.
+    let fits = trailing <= leading
+    var directions: Set<PageDirection> = []
+    if fits || offset <= leading + 1 { directions.insert(.back) }
+    if fits || offset >= trailing - 1 { directions.insert(.forward) }
+    return directions
+  }
 }
 
 /// What the reader reports: a running swipe, or a single step back or forward.
@@ -28,8 +43,11 @@ enum PageNavigationUpdate {
 /// Finder.
 struct PageNavigationReader: NSViewRepresentable {
   let navigationEnabled: Bool
-  /// Horizontal scrolling and page turns take precedence over starting a swipe.
+  /// Page turns and the overlays that cover the pages take precedence over starting a swipe.
   let swipesEnabled: Bool
+  /// Where a scroll swipe may start, from `PageDirection.scrollSwipes(over:)` when the content under the reader
+  /// scrolls sideways. Discrete swipes never scroll, so they ignore it.
+  let scrollSwipeDirections: Set<PageDirection>
   let canGoBack: Bool
   let canGoForward: Bool
   /// Changing it stops a running swipe, so it cannot commit after the page changed under it.
@@ -59,28 +77,13 @@ struct PageNavigationReader: NSViewRepresentable {
   final class ReaderView: NSView {
     var configuration: PageNavigationReader?
     private var monitor: Any?
-    private var gesture = Gesture.idle
-    /// Movement of the undecided gesture so far; the direction is chosen once it passes the slop.
-    private var travel = CGSize.zero
+    private var gesture = ScrollGesture()
     private var trackerLastHeard = Date.distantPast
     private var cancelRequested = false
 
-    /// Trackpad noise can make the first samples of a vertical flick look horizontal.
-    private static let decisionSlop: CGFloat = 6
     /// The tracker reports at least once per frame while it runs, so a silent one has ended
     /// without completing.
     private static let trackerTimeout: TimeInterval = 0.5
-
-    private enum Gesture {
-      case idle
-      /// Fingers are down and the first movement decides between a swipe and a scroll.
-      case undecided
-      case scrolling
-      case swiping
-      /// The swipe is over but the gesture's remaining scroll and momentum events still arrive;
-      /// they would scroll the page that the swipe revealed.
-      case draining
-    }
 
     override func hitTest(_ point: NSPoint) -> NSView? { nil }
 
@@ -150,7 +153,7 @@ struct PageNavigationReader: NSViewRepresentable {
     }
 
     func cancelSwipe() {
-      if gesture == .swiping { cancelRequested = true }
+      if gesture.isSwiping { cancelRequested = true }
     }
 
     /// Mice number the side buttons 3 (back) and 4 (forward), counting the left button as 0.
@@ -170,61 +173,36 @@ struct PageNavigationReader: NSViewRepresentable {
     }
 
     private func handleScroll(_ event: NSEvent) -> NSEvent? {
-      if event.phase.contains(.began) || event.phase.contains(.mayBegin) {
-        // A new gesture during the release animation would start a second tracker over the first.
-        if gesture == .swiping, Date().timeIntervalSince(trackerLastHeard) < Self.trackerTimeout {
-          return nil
-        }
-        gesture = .undecided
-        travel = .zero
+      let configuration = self.configuration
+      let response = gesture.receive(
+        ScrollGesture.Event(
+          phase: event.phase, momentumPhase: event.momentumPhase,
+          delta: CGVector(dx: event.scrollingDeltaX, dy: event.scrollingDeltaY)),
+        swipeDirections: configuration?.scrollSwipeDirections ?? [],
+        swipesEnabled: NSEvent.isSwipeTrackingFromScrollEventsEnabled && configuration?.swipesEnabled == true
+          && contains(event),
+        trackerRunning: Date().timeIntervalSince(trackerLastHeard) < Self.trackerTimeout)
+      switch response {
+      case .pass:
         return event
-      }
-      switch gesture {
-      case .swiping:
+      case .drop:
         return nil
-      case .draining:
-        // A wheel without phases (not a trackpad or Magic Mouse) starts no gesture to wait for.
-        if event.phase.isEmpty && event.momentumPhase.isEmpty {
-          gesture = .idle
-          return event
-        }
-        if event.momentumPhase.contains(.ended) || event.momentumPhase.contains(.cancelled) {
-          gesture = .idle
-        }
+      case .swipe(let directions):
+        if let configuration { track(event, toward: directions, configuration) }
         return nil
-      case .idle, .scrolling:
-        if event.phase.contains(.ended) || event.phase.contains(.cancelled) { gesture = .idle }
-        return event
-      case .undecided:
-        break
       }
-      // AppKit tracks swipes only from a touch that is still moving.
-      guard event.phase.contains(.changed) else {
-        gesture = .idle
-        return event
-      }
-      travel.width += abs(event.scrollingDeltaX)
-      travel.height += abs(event.scrollingDeltaY)
-      guard max(travel.width, travel.height) >= Self.decisionSlop else { return event }
-      guard travel.width > travel.height, NSEvent.isSwipeTrackingFromScrollEventsEnabled,
-        let configuration, configuration.swipesEnabled, contains(event)
-      else {
-        gesture = .scrolling
-        return event
-      }
-      track(event, configuration)
-      return nil
     }
 
     /// AppKit animates the release: past the threshold the amount runs to ±1 and the phase is
     /// `.ended`; short of it the amount returns to 0 and the phase is `.cancelled`.
-    private func track(_ event: NSEvent, _ configuration: PageNavigationReader) {
-      gesture = .swiping
+    private func track(
+      _ event: NSEvent, toward directions: Set<PageDirection>, _ configuration: PageNavigationReader
+    ) {
       trackerLastHeard = Date()
       cancelRequested = false
       var committed: PageDirection?
-      let canGoBack = configuration.canGoBack
-      let canGoForward = configuration.canGoForward
+      let canGoBack = configuration.canGoBack && directions.contains(.back)
+      let canGoForward = configuration.canGoForward && directions.contains(.forward)
       let update = configuration.update
       event.trackSwipeEvent(
         options: [.lockDirection], dampenAmountThresholdMin: canGoForward ? -1 : 0,
@@ -236,7 +214,7 @@ struct PageNavigationReader: NSViewRepresentable {
           if self.cancelRequested {
             self.cancelRequested = false
             stop.pointee = true
-            self.gesture = .draining
+            self.gesture.swipeEnded()
             return
           }
           // The amount follows the device's scrolling direction, so positive always means back.
@@ -249,7 +227,7 @@ struct PageNavigationReader: NSViewRepresentable {
           }
           if isComplete {
             update(.finished(committed: committed))
-            if self.gesture == .swiping { self.gesture = .draining }
+            self.gesture.swipeEnded()
           } else {
             update(.progress(amount))
           }
@@ -259,6 +237,101 @@ struct PageNavigationReader: NSViewRepresentable {
 
     private func contains(_ event: NSEvent) -> Bool {
       bounds.contains(convert(event.locationInWindow, from: nil))
+    }
+  }
+}
+
+/// One trackpad or Magic Mouse gesture, followed through its scroll events. Its first movement decides whether it
+/// scrolls the views under the reader or swipes between pages.
+struct ScrollGesture {
+  struct Event {
+    var phase: NSEvent.Phase = []
+    var momentumPhase: NSEvent.Phase = []
+    /// `scrollingDeltaX` and `scrollingDeltaY`. A positive x scrolls toward the content's leading edge whichever way
+    /// System Settings sets the scrolling direction, and AppKit's swipe tracker counts the same movement as back.
+    var delta = CGVector.zero
+  }
+
+  enum Response: Equatable {
+    /// The event goes on to the views under the reader.
+    case pass
+    case drop
+    /// The event starts a swipe, which turns the page only toward `directions`.
+    case swipe(Set<PageDirection>)
+  }
+
+  private enum State {
+    case idle
+    /// Fingers are down and the first movement decides between a swipe and a scroll.
+    case undecided(swipeDirections: Set<PageDirection>, travel: CGSize, sideways: CGFloat)
+    case scrolling
+    case swiping
+    /// The swipe is over but the gesture's remaining scroll and momentum events still arrive;
+    /// they would scroll the page that the swipe revealed.
+    case draining
+  }
+
+  private var state = State.idle
+
+  /// Trackpad noise can make the first samples of a vertical flick look horizontal.
+  private static let decisionSlop: CGFloat = 6
+
+  var isSwiping: Bool {
+    if case .swiping = state { true } else { false }
+  }
+
+  mutating func swipeEnded() {
+    if isSwiping { state = .draining }
+  }
+
+  /// `swipeDirections` counts only as a gesture begins. The events before the decision still scroll the content, so
+  /// a gesture that brings it to its edge keeps scrolling. `swipesEnabled` counts when the first movement decides.
+  mutating func receive(
+    _ event: Event, swipeDirections: Set<PageDirection>, swipesEnabled: @autoclosure () -> Bool,
+    trackerRunning: @autoclosure () -> Bool
+  ) -> Response {
+    if event.phase.contains(.began) || event.phase.contains(.mayBegin) {
+      // A new gesture during the release animation would start a second tracker over the first.
+      if isSwiping, trackerRunning() { return .drop }
+      state = .undecided(swipeDirections: swipeDirections, travel: .zero, sideways: 0)
+      return .pass
+    }
+    switch state {
+    case .swiping:
+      return .drop
+    case .draining:
+      // A wheel without phases (not a trackpad or Magic Mouse) starts no gesture to wait for.
+      if event.phase.isEmpty && event.momentumPhase.isEmpty {
+        state = .idle
+        return .pass
+      }
+      if event.momentumPhase.contains(.ended) || event.momentumPhase.contains(.cancelled) {
+        state = .idle
+      }
+      return .drop
+    case .idle, .scrolling:
+      if event.phase.contains(.ended) || event.phase.contains(.cancelled) { state = .idle }
+      return .pass
+    case .undecided(let swipeDirections, var travel, var sideways):
+      // AppKit tracks swipes only from a touch that is still moving.
+      guard event.phase.contains(.changed) else {
+        state = .idle
+        return .pass
+      }
+      travel.width += abs(event.delta.dx)
+      travel.height += abs(event.delta.dy)
+      sideways += event.delta.dx
+      guard max(travel.width, travel.height) >= Self.decisionSlop else {
+        state = .undecided(swipeDirections: swipeDirections, travel: travel, sideways: sideways)
+        return .pass
+      }
+      let direction: PageDirection = sideways > 0 ? .back : .forward
+      guard travel.width > travel.height, swipeDirections.contains(direction), swipesEnabled() else {
+        state = .scrolling
+        return .pass
+      }
+      state = .swiping
+      return .swipe(swipeDirections)
     }
   }
 }
