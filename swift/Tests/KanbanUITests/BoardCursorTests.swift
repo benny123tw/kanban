@@ -244,15 +244,43 @@ private func makeModel(_ reads: BoardReads = BoardReads()) async throws -> (Boar
   #expect(model.selectedTaskID == "N-1", "a window that comes back into view was open all along")
 
   model.setPagePresentationActive(false)
+  #expect(model.selectedTaskID == nil, "when it closes, so it opens again without the old ring")
+  model.select("W-2")
   model.setPagePresentationActive(true)
   #expect(model.selectedTaskID == nil, "when it opens again after being closed")
 
   model.section = .working
   model.moveCursor(.down)
   model.setPagePresentationActive(false)
+  #expect(model.listSelection(on: .working) == nil)
+  model.moveCursor(.down)
   model.setPagePresentationActive(true)
   #expect(model.page == .working)
   #expect(model.listSelection(on: .working) == nil)
+
+  await model.open("W-2")
+  model.setPagePresentationActive(false)
+  model.setPagePresentationActive(true)
+  model.closeDetail()
+  #expect(model.listSelection(on: .working) == .task("W-2"), "the page under an open detail keeps its task")
+}
+
+/// A task in the Done overflow has no card to draw a ring on until the overflow shrinks.
+@MainActor
+@Test func escClearsASelectionTheBoardDoesNotDraw() async throws {
+  let (model, directory) = try await makeModel()
+  defer { try? FileManager.default.removeItem(at: directory) }
+  await model.open("D-1")
+  model.closeDetail()
+  #expect(model.page == .board)
+  #expect(model.selectedTaskID == "D-1")
+
+  #expect(model.clearSelection() == false, "no ring was visible")
+  #expect(model.selectedTaskID == nil)
+
+  model.moveCursor(.down)
+  #expect(model.clearSelection() == true)
+  #expect(model.selectedTaskID == nil)
 }
 
 @MainActor

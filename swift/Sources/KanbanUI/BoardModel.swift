@@ -1217,12 +1217,12 @@ public final class BoardModel {
     }
   }
 
-  /// Esc's last step, after the overlays, an edit, and the detail. False when the page on screen draws no selection.
+  /// Esc's last step, after the overlays, an edit, and the detail. True when the page drew the selection it cleared.
   @discardableResult
   func clearSelection() -> Bool {
-    guard cursorTarget != nil else { return false }
+    let drawn = cursorTarget != nil
     selectOnPage(nil)
-    return true
+    return drawn
   }
 
   /// Selects `target` on the board or list page on screen or under the open detail. A list selects only a row it
@@ -1300,8 +1300,8 @@ public final class BoardModel {
   }
 
   func setPagePresentationActive(_ active: Bool) {
+    if openDetail == nil, active != presentsPages { selectOnPage(nil) }
     if active {
-      if !presentsPages, openDetail == nil { selectOnPage(nil) }
       presentsPages = true
       markVisit()
     } else {
