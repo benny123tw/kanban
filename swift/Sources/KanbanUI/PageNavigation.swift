@@ -193,20 +193,18 @@ struct PageNavigationReader: NSViewRepresentable {
       }
     }
 
-    /// AppKit animates the release: past the threshold the amount runs to ±1 and the phase is
-    /// `.ended`; short of it the amount returns to 0 and the phase is `.cancelled`.
     private func track(
       _ event: NSEvent, toward directions: Set<PageDirection>, _ configuration: PageNavigationReader
     ) {
       trackerLastHeard = Date()
       cancelRequested = false
       var committed: PageDirection?
-      let canGoBack = configuration.canGoBack && directions.contains(.back)
-      let canGoForward = configuration.canGoForward && directions.contains(.forward)
+      let swipe = TrackedSwipe(
+        toward: directions, canGoBack: configuration.canGoBack, canGoForward: configuration.canGoForward)
       let update = configuration.update
       event.trackSwipeEvent(
-        options: [.lockDirection], dampenAmountThresholdMin: canGoForward ? -1 : 0,
-        max: canGoBack ? 1 : 0
+        options: [.lockDirection], dampenAmountThresholdMin: swipe.dampenThresholds.min,
+        max: swipe.dampenThresholds.max
       ) { [weak self] amount, phase, isComplete, stop in
         MainActor.assumeIsolated {
           guard let self else { return }
@@ -217,14 +215,7 @@ struct PageNavigationReader: NSViewRepresentable {
             self.gesture.swipeEnded()
             return
           }
-          // The amount follows the device's scrolling direction, so positive always means back.
-          if phase == .ended {
-            if amount > 0, canGoBack {
-              committed = .back
-            } else if amount < 0, canGoForward {
-              committed = .forward
-            }
-          }
+          if let turn = swipe.commit(amount: amount, phase: phase) { committed = turn }
           if isComplete {
             update(.finished(committed: committed))
             self.gesture.swipeEnded()
@@ -284,8 +275,8 @@ struct ScrollGesture {
     if isSwiping { state = .draining }
   }
 
-  /// `swipeDirections` counts only as a gesture begins. The events before the decision still scroll the content, so
-  /// a gesture that brings it to its edge keeps scrolling. `swipesEnabled` counts when the first movement decides.
+  /// `swipeDirections` counts only as a gesture begins. The moves before the decision can still scroll the content, so
+  /// a gesture that brings it to its edge keeps scrolling. `swipesEnabled` counts only when a move could start a swipe.
   mutating func receive(
     _ event: Event, swipeDirections: Set<PageDirection>, swipesEnabled: @autoclosure () -> Bool,
     trackerRunning: @autoclosure () -> Bool
@@ -321,17 +312,50 @@ struct ScrollGesture {
       travel.width += abs(event.delta.dx)
       travel.height += abs(event.delta.dy)
       sideways += event.delta.dx
-      guard max(travel.width, travel.height) >= Self.decisionSlop else {
-        state = .undecided(swipeDirections: swipeDirections, travel: travel, sideways: sideways)
-        return .pass
+      state = .undecided(swipeDirections: swipeDirections, travel: travel, sideways: sideways)
+      let moving: PageDirection? = event.delta.dx > 0 ? .back : event.delta.dx < 0 ? .forward : nil
+      if max(travel.width, travel.height) >= Self.decisionSlop {
+        let direction: PageDirection = sideways > 0 ? .back : .forward
+        guard travel.width > travel.height, swipeDirections.contains(direction), swipesEnabled() else {
+          state = .scrolling
+          return .pass
+        }
+        // The tracker starts from this event and can lock onto the direction it moves.
+        if moving == direction {
+          state = .swiping
+          return .swipe(swipeDirections)
+        }
       }
-      let direction: PageDirection = sideways > 0 ? .back : .forward
-      guard travel.width > travel.height, swipeDirections.contains(direction), swipesEnabled() else {
-        state = .scrolling
-        return .pass
+      // Content at only one of its edges scrolls sideways, and a move toward that edge would stretch it past the
+      // edge. A swipe then takes the rest of the gesture, so the content would never see the gesture end.
+      if let moving, swipeDirections == [moving], abs(event.delta.dx) > abs(event.delta.dy), swipesEnabled() {
+        return .drop
       }
-      state = .swiping
-      return .swipe(swipeDirections)
+      return .pass
     }
+  }
+}
+
+/// A swipe AppKit's tracker runs. It turns the page only toward a direction it started with that has a page.
+struct TrackedSwipe {
+  let directions: Set<PageDirection>
+
+  init(toward directions: Set<PageDirection>, canGoBack: Bool, canGoForward: Bool) {
+    self.directions = directions.filter { $0 == .back ? canGoBack : canGoForward }
+  }
+
+  /// AppKit stretches the swipe with resistance past these amounts, so a swipe toward no page springs back.
+  var dampenThresholds: (min: CGFloat, max: CGFloat) {
+    (directions.contains(.forward) ? -1 : 0, directions.contains(.back) ? 1 : 0)
+  }
+
+  /// AppKit animates the release: past the threshold the amount runs to ±1 and the phase is `.ended`; short of it
+  /// the amount returns to 0 and the phase is `.cancelled`. The amount follows the device's scrolling direction, so
+  /// positive always means back.
+  func commit(amount: CGFloat, phase: NSEvent.Phase) -> PageDirection? {
+    guard phase == .ended else { return nil }
+    if amount > 0, directions.contains(.back) { return .back }
+    if amount < 0, directions.contains(.forward) { return .forward }
+    return nil
   }
 }

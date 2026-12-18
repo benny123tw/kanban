@@ -57,12 +57,32 @@ private let scrolls = Array(repeating: ScrollGesture.Response.pass, count: 4)
   #expect(responses(to: [towardForward], from: both) == [.pass, .swipe(both)])
 }
 
-/// The sideways movement in all the moves up to the 6 pt decision picks the direction, so a small turn does not.
-@Test func theMovementUpToTheDecisionPicksTheDirection() {
+/// The sideways movement in all the moves up to the 6 pt decision picks the direction. AppKit's tracker starts from
+/// the move that decides and can lock onto the way it moves, so a swipe waits for a move the chosen way.
+@Test func aSwipeStartsOnlyFromAMoveTheWayTheGestureWent() {
   let back = CGVector(dx: 5, dy: 0)
+  let smallBack = CGVector(dx: 2, dy: 0)
   let smallForward = CGVector(dx: -2, dy: 0)
-  #expect(responses(to: [back, smallForward], from: [.back]) == [.pass, .pass, .swipe([.back])])
-  #expect(responses(to: [back, smallForward], from: [.forward]) == [.pass, .pass, .pass])
+  #expect(responses(to: [back, smallForward, smallBack], from: both) == [.pass, .pass, .pass, .swipe(both)])
+  #expect(responses(to: [back, smallForward, smallBack], from: [.back]) == [.pass, .drop, .pass, .swipe([.back])])
+  #expect(responses(to: [back, smallForward, smallBack], from: [.forward]) == scrolls)
+  #expect(
+    responses(to: [back, smallForward, CGVector(dx: -8, dy: 0)], from: both) == [.pass, .pass, .pass, .swipe(both)],
+    "the net movement turned toward forward")
+}
+
+/// A swipe takes every event after it starts, so the content must not be stretched past its edge before then: it
+/// would never see the gesture end and spring back.
+@Test func atAnEdgeTheMovesBeforeTheDecisionNeverStretchTheContentPastIt() {
+  let step = CGVector(dx: 2, dy: 0)
+  #expect(responses(to: [step, step, step], from: [.back]) == [.pass, .drop, .drop, .swipe([.back])])
+  let away = CGVector(dx: -2, dy: 0)
+  #expect(responses(to: [away, away, away, away], from: [.back]) == [.pass, .pass, .pass, .pass, .pass])
+
+  var gesture = ScrollGesture()
+  _ = gesture.begin(swipeDirections: [.back])
+  #expect(gesture.move(step, swipesEnabled: false) == .pass, "no swipe can start, so the scroll stretches as usual")
+  #expect(gesture.move(CGVector(dx: 1, dy: 3)) == .pass, "a mostly vertical move goes on to the board")
 }
 
 @Test func aMostlyVerticalScrollNeverSwipes() {
@@ -109,6 +129,34 @@ private let scrolls = Array(repeating: ScrollGesture.Response.pass, count: 4)
   _ = gesture.move(towardForward)
   gesture.swipeEnded()
   #expect(gesture.send(.init(delta: CGVector(dx: 0, dy: 10))) == .pass)
+}
+
+@Test func aSwipeFromOneEdgeCanTurnThePageOnlyThatWay() {
+  let swipe = TrackedSwipe(toward: [.back], canGoBack: true, canGoForward: true)
+  #expect(swipe.dampenThresholds.min == 0, "past 0 toward forward stretches with resistance")
+  #expect(swipe.dampenThresholds.max == 1)
+  #expect(swipe.commit(amount: 0.9, phase: .ended) == .back)
+  #expect(swipe.commit(amount: -0.9, phase: .ended) == nil, "the content was not at its forward edge")
+
+  let forward = TrackedSwipe(toward: [.forward], canGoBack: true, canGoForward: true)
+  #expect(forward.dampenThresholds.min == -1)
+  #expect(forward.dampenThresholds.max == 0)
+  #expect(forward.commit(amount: -0.9, phase: .ended) == .forward)
+  #expect(forward.commit(amount: 0.9, phase: .ended) == nil)
+}
+
+@Test func aSwipeTowardNoPageStretchesAndNeverTurns() {
+  let swipe = TrackedSwipe(toward: both, canGoBack: false, canGoForward: true)
+  #expect(swipe.dampenThresholds.min == -1)
+  #expect(swipe.dampenThresholds.max == 0)
+  #expect(swipe.commit(amount: 0.9, phase: .ended) == nil)
+  #expect(swipe.commit(amount: -0.9, phase: .ended) == .forward)
+}
+
+@Test func aSwipeReleasedShortOfTheThresholdDoesNotTurn() {
+  let swipe = TrackedSwipe(toward: both, canGoBack: true, canGoForward: true)
+  #expect(swipe.commit(amount: 0.3, phase: .cancelled) == nil)
+  #expect(swipe.commit(amount: 0.6, phase: .changed) == nil)
 }
 
 /// The smallest window's board: five 200 pt columns with their gaps and padding in a 728 pt page.
