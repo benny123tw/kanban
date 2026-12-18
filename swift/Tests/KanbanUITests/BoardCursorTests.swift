@@ -305,4 +305,10 @@ private func makeModel(_ reads: BoardReads = BoardReads()) async throws -> (Boar
   model.setPagePresentationActive(true)
   await model.goBack()?.value
   #expect(model.selectedTaskID == "W-1")
+
+  await model.open("W-2")
+  await model.open("N-1")
+  model.closeDetail()
+  #expect(model.page == .board)
+  #expect(model.selectedTaskID == "N-1", "a task the palette opened over another detail")
 }

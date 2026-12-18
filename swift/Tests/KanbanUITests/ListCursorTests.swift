@@ -243,9 +243,10 @@ private func makeModel(_ board: PaletteWindowTests.Snapshots) async throws -> (B
   #expect(model.listSelection(on: .done) == nil, "Back too")
 }
 
-/// The menu bar popover and a notification open a task before the window shows it.
+/// The menu bar popover and a notification open a task before the window shows it, so the window opening must not
+/// take the task's row away.
 @MainActor
-@Test func aTaskOpenedBeforeTheWindowOpensReturnsToItsRow() async throws {
+@Test func returningFromADetailSelectsItsRowWhateverOpenedIt() async throws {
   let board = PaletteWindowTests.Snapshots(snapshot(now: now, tasks: tasks))
   let (model, directory) = try await makeModel(board)
   defer { try? FileManager.default.removeItem(at: directory) }
@@ -264,6 +265,12 @@ private func makeModel(_ board: PaletteWindowTests.Snapshots) async throws -> (B
   await model.goBack()?.value
   #expect(model.page == .working)
   #expect(model.listSelection(on: .working) == .task("W-1"))
+
+  await model.open("W-1")
+  await model.open("W-2")
+  model.closeDetail()
+  #expect(model.page == .working)
+  #expect(model.listSelection(on: .working) == .task("W-2"), "a task opened over another detail")
 }
 
 /// History saves a list's selection with the page, as it saves the board's.
