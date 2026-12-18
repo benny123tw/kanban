@@ -13,7 +13,11 @@ public enum DetailField: Hashable, Sendable {
 
 /// An edit in progress in the open task's detail. It belongs to one task, so moving to another
 /// task or back to the board drops it, while refreshes of the same task leave it alone.
-public struct DetailDraft: Equatable, Sendable {
+/// Typing changes only `text`, so views that read `BoardModel.draft` to see whether an edit is
+/// open do not run again on each keystroke.
+@MainActor
+@Observable
+public final class DetailDraft {
   public let taskID: String
   public let field: DetailField
   public var text: String
@@ -993,7 +997,7 @@ public final class BoardModel {
   /// writes nothing, so opening and saving an agent's next step does not turn it into your edit.
   /// Pass the draft read at the click, so a save queued behind navigation does not save another.
   public func saveDraft(_ clicked: DetailDraft? = nil) async {
-    guard let draft, draft.taskID == openTaskID, clicked == nil || clicked == draft, canActOnDetail
+    guard let draft, draft.taskID == openTaskID, clicked == nil || clicked === draft, canActOnDetail
     else { return }
     let text = draft.text.trimmingCharacters(in: .whitespacesAndNewlines)
     let task = detail?.task.id == draft.taskID ? detail?.task : nil
