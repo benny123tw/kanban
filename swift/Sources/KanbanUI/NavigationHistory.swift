@@ -98,6 +98,7 @@ public struct HistoryEntry {
   public let section: BoardSection
   public let openDetail: DetailTarget?
   public let selectedTaskID: String?
+  let listSelection: ListSelection?
   /// The detail on screen when the page was left, drawn while a swipe reveals the page and
   /// until its detail loads again.
   public let detail: LoadedDetail?

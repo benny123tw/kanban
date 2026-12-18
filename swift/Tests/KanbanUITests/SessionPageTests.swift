@@ -205,7 +205,6 @@ func filingTheOpenSessionShowsItsTaskInPlaceOfThePage(filing: Filing) async thro
   _ = await filing.file(alpha, in: model)
   #expect(model.page == .task(filing.taskID))
   #expect(model.detail?.task.sessions.map(\.key).contains(alpha) == true)
-  #expect(model.selectedTaskID == filing.taskID)
   #expect(model.section == .working)
   #expect(model.unassignedNotice == nil)
   await model.goBack()?.value

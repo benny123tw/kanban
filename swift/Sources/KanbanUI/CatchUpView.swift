@@ -3,10 +3,10 @@ import SwiftUI
 struct CatchUpView: View {
   let model: BoardModel
   let projection: BoardProjection
+  let selection: DetailTarget?
   let scroll: PageScroll
 
   var body: some View {
-    let selection = model.listSelection(on: .catchUp)
     ScrollViewReader { proxy in
       ScrollView(.vertical) {
         LazyVStack(alignment: .leading, spacing: 0) {

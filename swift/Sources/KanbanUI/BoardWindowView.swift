@@ -102,7 +102,7 @@ public struct BoardWindowView: View {
         model.cancelEditing()
       } else if detailOpen {
         model.closeDetail()
-      } else if inFullScreen {
+      } else if !model.clearSelection(), inFullScreen {
         // AppKit leaves full screen on an Esc that nothing takes.
         return .ignored
       }
@@ -432,13 +432,14 @@ private struct PageView: View, @MainActor Equatable {
   @ViewBuilder private var content: some View {
     let projection = model.projection ?? .empty(now: 0)
     let scroll = revealing.map(PageScroll.revealed) ?? .current(model, page: page)
+    let listSelection = revealing.map { $0.listSelection?.target } ?? page.listPage.flatMap(model.listSelection(on:))
     switch page {
     case .board:
       BoardContentView(
         model: model, projection: projection, loading: model.projection == nil,
         selectedTaskID: revealing.map(\.selectedTaskID) ?? model.selectedTaskID, scroll: scroll)
     case .needsYou:
-      NeedsYouListView(model: model, projection: projection, scroll: scroll)
+      NeedsYouListView(model: model, projection: projection, selection: listSelection, scroll: scroll)
     case .working:
       StatusListView(
         model: model, list: .working, status: .working,
@@ -447,14 +448,14 @@ private struct PageView: View, @MainActor Equatable {
         empty: "No agent is working on a task right now.",
         footnote:
           "Newest activity first. A session with no events for 10 minutes is stale, and a task moves to Waiting for next once none of its sessions is working.",
-        scroll: scroll)
+        selection: listSelection, scroll: scroll)
     case .waiting:
       StatusListView(
         model: model, list: .waiting, status: .waiting, groups: projection.waitingGroups,
         empty: "Nothing is waiting for its next step.",
         footnote:
           "Idle: a session is open and waiting for its next prompt. Stale: no events for 10 minutes. Open: no session running.",
-        scroll: scroll)
+        selection: listSelection, scroll: scroll)
     case .done:
       StatusListView(
         model: model, list: .done, status: .done, groups: projection.doneGroups(now: model.nowMs),
@@ -462,9 +463,9 @@ private struct PageView: View, @MainActor Equatable {
           ? "No finished tasks yet. Use Mark done in a task, or run kan done."
           : "No done tasks on the board.",
         footnote: "A done task no longer binds its branch, so new sessions on that branch are not assigned to it.",
-        scroll: scroll)
+        selection: listSelection, scroll: scroll)
     case .catchUp:
-      CatchUpView(model: model, projection: projection, scroll: scroll)
+      CatchUpView(model: model, projection: projection, selection: listSelection, scroll: scroll)
     case .task(let taskID):
       TaskDetailView(
         model: model, taskID: taskID, page: model.detailPage(for: taskID, revealing: revealing),
@@ -1194,10 +1195,10 @@ private struct ColumnView: View {
 private struct NeedsYouListView: View {
   @Bindable var model: BoardModel
   let projection: BoardProjection
+  let selection: DetailTarget?
   let scroll: PageScroll
 
   var body: some View {
-    let selection = model.listSelection(on: .needsYou)
     ScrollViewReader { proxy in
       ScrollView(.vertical) {
         VStack(alignment: .leading, spacing: 0) {
@@ -1253,10 +1254,10 @@ private struct StatusListView: View {
   let groups: [TaskGroup]
   let empty: String
   let footnote: String
+  let selection: DetailTarget?
   let scroll: PageScroll
 
   var body: some View {
-    let selection = model.listSelection(on: list)
     ScrollViewReader { proxy in
       ScrollView(.vertical) {
         LazyVStack(alignment: .leading, spacing: 0) {

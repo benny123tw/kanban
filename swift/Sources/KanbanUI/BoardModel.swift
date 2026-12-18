@@ -76,20 +76,22 @@ public final class BoardModel {
 
   /// The sidebar item on screen, under the open detail when there is one. Setting it is a navigation the user can go
   /// back from. It leaves any open detail, which Back brings again, so no hidden task decides what Board or a
-  /// selection shows.
+  /// selection shows, and the page it shows starts with nothing selected.
   public var section: BoardSection {
     get { shownSection }
     set {
       navigate {
         shownSection = newValue
         hideDetail()
+        selectOnPage(nil)
       }
     }
   }
   private var shownSection: BoardSection = .board
   public var selectedTaskID: String?
-  /// Each list page keeps its own selection while other pages show.
-  private var listSelections: [ListPage: ListSelection] = [:]
+  /// The selected row of the list page on screen or under the open detail. History saves it with the page, as it
+  /// saves `selectedTaskID` with the board.
+  private var listSelection: ListSelection?
   public var unassignedExpanded = false
   public var dismissedExpanded = false
   public var newTaskRequested = false {
@@ -115,7 +117,7 @@ public final class BoardModel {
   private(set) var halfPagePresses = HalfPagePresses()
   public var unassignedNotice: UnassignedNotice?
   var showsArchivedTasks = false {
-    didSet { resolveListSelections() }
+    didSet { resolveListSelection() }
   }
   private var isArchivingDone = false
   private(set) var archiveDoneError: String?
@@ -374,7 +376,7 @@ public final class BoardModel {
       if let selectedTaskID, !snapshot.tasks.contains(where: { $0.id == selectedTaskID }) {
         self.selectedTaskID = nil
       }
-      resolveListSelections()
+      resolveListSelection()
       attentionNotifier?.reconcile(eligibleIDs: snapshot.notificationIds)
       if reminders != snapshot.reminders {
         reminders = snapshot.reminders
@@ -1183,17 +1185,15 @@ public final class BoardModel {
     await open(.task(taskID))
   }
 
-  /// The detail opens over the page on screen, which Esc returns to.
+  /// The detail opens over the page on screen, which Esc returns to. While it is open, that page selects the task or
+  /// session on screen.
   public func open(_ target: DetailTarget) async {
     // Before `navigate` records the page, so Back returns to it with the opened row selected.
-    if case .task(let taskID) = target, page == .board { selectedTaskID = taskID }
-    if let list = page.listPage, let selection = ListSelection(target, in: listRows(list)) {
-      listSelections[list] = selection
-    }
+    if openDetail == nil { selectOnPage(target) }
     // Opening the detail that is already open, as from a notification, is a visit too.
     visitMarked = false
     navigate {
-      if case .task(let taskID) = target { selectedTaskID = taskID }
+      selectOnPage(target)
       show(target, cached: nil)
     }
     await loadOpenDetail()
@@ -1204,14 +1204,36 @@ public final class BoardModel {
     navigate { hideDetail() }
   }
 
-  func listSelection(on list: ListPage) -> DetailTarget? { listSelections[list]?.target }
+  func listSelection(on list: ListPage) -> DetailTarget? {
+    shownSection.listPage == list ? listSelection?.target : nil
+  }
 
   /// Sets the selection directly: `select` navigates, and a cursor move adds no history page.
   func moveCursor(_ move: CursorMove) {
     if let list = page.listPage {
-      listSelections[list] = ListSelection.target(move, from: listSelections[list], in: listRows(list))
+      listSelection = ListSelection.target(move, from: listSelection, in: listRows(list))
     } else if page == .board, let target = shownBoard?.cursorTarget(move, from: selectedTaskID) {
       selectedTaskID = target
+    }
+  }
+
+  /// Esc's last step, after the overlays, an edit, and the detail. False when the page on screen draws no selection.
+  @discardableResult
+  func clearSelection() -> Bool {
+    guard cursorTarget != nil else { return false }
+    selectOnPage(nil)
+    return true
+  }
+
+  /// Selects `target` on the board or list page on screen or under the open detail. A list selects only a row it
+  /// draws, and the board only a task. Anything else, or nil, leaves the page with nothing selected.
+  private func selectOnPage(_ target: DetailTarget?) {
+    if let list = shownSection.listPage {
+      listSelection = target.flatMap { ListSelection($0, in: listRows(list)) }
+    } else if case .task(let taskID) = target {
+      selectedTaskID = taskID
+    } else {
+      selectedTaskID = nil
     }
   }
 
@@ -1227,7 +1249,7 @@ public final class BoardModel {
   /// What Return opens: the page's selection, while the page draws it.
   private var cursorTarget: DetailTarget? {
     if let list = page.listPage {
-      guard let target = listSelections[list]?.target, listRows(list).contains(target) else { return nil }
+      guard let target = listSelection?.target, listRows(list).contains(target) else { return nil }
       return target
     }
     guard page == .board, let selectedTaskID, shownBoard?.drawsCard(selectedTaskID) == true else { return nil }
@@ -1239,12 +1261,10 @@ public final class BoardModel {
   }
 
   /// A selected row that left its list hands the selection to the row that took its place.
-  private func resolveListSelections() {
-    var resolved: [ListPage: ListSelection] = [:]
-    for (list, selection) in listSelections {
-      resolved[list] = selection.resolved(in: listRows(list))
-    }
-    if resolved != listSelections { listSelections = resolved }
+  private func resolveListSelection() {
+    guard let list = shownSection.listPage, let listSelection else { return }
+    let resolved = listSelection.resolved(in: listRows(list))
+    if resolved != listSelection { self.listSelection = resolved }
   }
 
   /// A failed read replaces the board page with Try again but keeps the last projection.
@@ -1281,6 +1301,7 @@ public final class BoardModel {
 
   func setPagePresentationActive(_ active: Bool) {
     if active {
+      if !presentsPages, openDetail == nil { selectOnPage(nil) }
       presentsPages = true
       markVisit()
     } else {
@@ -1313,6 +1334,7 @@ public final class BoardModel {
   private func entry() -> HistoryEntry {
     HistoryEntry(
       section: shownSection, openDetail: openDetail, selectedTaskID: selectedTaskID,
+      listSelection: shownSection.listPage == nil ? nil : listSelection,
       detail: loadedDetail?.target == openDetail ? loadedDetail : nil, scroll: scroll)
   }
 
@@ -1335,6 +1357,7 @@ public final class BoardModel {
     advanceNavigation(turn: target.page == left.page ? nil : turn, from: left)
     shownSection = target.section
     selectedTaskID = target.selectedTaskID
+    listSelection = target.section.listPage.flatMap { target.listSelection?.resolved(in: listRows($0)) }
     // The destination returns to where it was left; every other page keeps its latest offsets.
     let restored = target.page.scrollKeys
     scroll = scroll.filter { !$0.key.belongsToDetail && !restored.contains($0.key) }
@@ -1469,7 +1492,7 @@ public final class BoardModel {
   private func moveDetail(to target: DetailTarget) async {
     navigation += 1
     pageTurn = nil
-    if case .task(let taskID) = target { selectedTaskID = taskID }
+    selectOnPage(target)
     show(target, cached: nil)
     scroll = scroll.filter { !$0.key.belongsToDetail }
     await loadOpenDetail()

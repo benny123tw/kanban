@@ -13,6 +13,19 @@ enum ListPage: CaseIterable, Hashable, Sendable {
   }
 }
 
+extension BoardSection {
+  var listPage: ListPage? {
+    switch self {
+    case .needsYou: .needsYou
+    case .working: .working
+    case .waiting: .waiting
+    case .done: .done
+    case .catchUp: .catchUp
+    case .board: nil
+    }
+  }
+}
+
 extension Page {
   var listPage: ListPage? {
     switch self {
