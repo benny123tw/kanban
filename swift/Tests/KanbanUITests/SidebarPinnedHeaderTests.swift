@@ -94,17 +94,25 @@ extension PaletteWindowTests {
     }
 
     /// How many pixels of a strip of this picture differ from those of a strip of `other`, across the list from
-    /// `leading` but for the scroller's side.
+    /// `leading` but for the scroller's side. With `offGrid`, a pixel also matches a blend of the other's pixel with the
+    /// one above or below it, as drawn when this strip sits a fraction of a pixel off the other's.
     func difference(
-      at top: CGFloat, from other: ListPicture, at otherTop: CGFloat, height: CGFloat, leading: CGFloat = 0
+      at top: CGFloat, from other: ListPicture, at otherTop: CGFloat, height: CGFloat, leading: CGFloat = 0,
+      offGrid: Bool = false
     ) -> Int {
       let width = Int((size.width - 20) * scale)
+      let neighbors: [CGFloat] = offGrid ? [-1 / scale, 0, 1 / scale] : [0]
       return (0..<Int(height * scale)).reduce(0) { count, row in
         count
           + (Int(leading * scale)..<width).count { column in
             let x = CGFloat(column) / scale
             let y = CGFloat(row) / scale
-            return zip(pixel(x: x, y: top + y), other.pixel(x: x, y: otherTop + y)).contains { abs($0 - $1) > 16 }
+            let mine = pixel(x: x, y: top + y)
+            let theirs = neighbors.map { other.pixel(x: x, y: otherTop + y + $0) }
+            return mine.indices.contains { channel in
+              let values = theirs.map { $0[channel] }
+              return !(values.min()! - 16...values.max()! + 16).contains(mine[channel])
+            }
           }
       }
     }
@@ -219,8 +227,9 @@ extension PaletteWindowTests {
     #expect(difference < Self.similar, "the top of the list differs from the Dismissed header by \(difference)")
   }
 
-  /// Unassigned stays open above, so the collapsed Dismissed header ends up at the bottom of the list. Its chevron
-  /// there can sit half a point off the pixel grid, so only the title and count are compared.
+  /// Unassigned stays open above, so the collapsed Dismissed header ends up at the bottom of the list. There the lazy
+  /// stack's estimates of the rows above can leave the header a fraction of a pixel off the grid, and its chevron half a
+  /// point across, so only the title and count are compared, allowing for the fraction.
   @Test func collapsingDismissedUnderItsPinnedHeaderKeepsTheHeaderInView() async throws {
     let (hosted, list) = try await hostLists(unassigned: 200, dismissed: 120)
     defer { hosted.close() }
@@ -228,21 +237,29 @@ extension PaletteWindowTests {
     hosted.model.unassignedExpanded = true
     hosted.model.dismissedExpanded = true
     await list.settle()
-    await list.scroll(to: list.bottom - 1_000)
+    // Far enough up Dismissed that the collapse alone would leave the view among Unassigned's rows.
+    await list.scroll(to: list.bottom - 3_000)
 
     withAnimation(Theme.Motion.disclosure) { hosted.model.dismissedExpanded = false }
 
     try await list.waitForTheAnimation()
-    var best = Int.max
+    var nearest = (top: CGFloat(0), difference: Int.max)
     #expect(
       await eventually(in: hosted.window) {
         guard let picture = try? list.picture() else { return false }
-        best = stride(from: 0, through: picture.size.height - Self.headerStrip, by: 1).map {
-          picture.difference(
-            at: $0, from: collapsed, at: Self.dismissedHeaderAtRest, height: Self.headerStrip, leading: 20)
-        }.min() ?? .max
-        return best < Self.similar
-      }, "no strip of the list matches the Dismissed header, the nearest differs by \(best)")
+        nearest = stride(from: 0, through: picture.size.height - Self.headerStrip, by: 1).map {
+          let difference = picture.difference(
+            at: $0, from: collapsed, at: Self.dismissedHeaderAtRest, height: Self.headerStrip, leading: 20,
+            offGrid: true)
+          return (top: $0, difference: difference)
+        }.min { $0.difference < $1.difference } ?? nearest
+        return nearest.difference < Self.similar
+      },
+      """
+      no strip of the list matches the Dismissed header, the nearest at \(nearest.top) pt differs by \
+      \(nearest.difference), with \(list.scroll.documentVisibleRect.minY) to \(list.scroll.documentVisibleRect.maxY) \
+      of \(list.scroll.documentView?.bounds.height ?? 0) pt in view
+      """)
   }
 
   /// A click, the palette, and J, K, and Dismiss on a session's page open a session whose row can be just above the
