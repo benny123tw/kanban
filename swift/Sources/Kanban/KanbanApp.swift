@@ -92,7 +92,6 @@ private struct KanbanApp: App {
     .defaultSize(Theme.Metric.settingsDefault)
     .windowResizability(.contentMinSize)
 
-    // Suppressed so a future login-item launch can stay in the menu bar; user launches present it from the delegate.
     Window("Kanban", id: BoardPresenter.windowID) {
       SetupRoot(model: model, setup: gate)
         .background(WindowReader { presenter.track($0) })

@@ -201,10 +201,6 @@ struct KeyboardShortcutsView: View {
   }
 }
 
-extension KeyPress {
-  var hasShortcutModifiers: Bool { !modifiers.isDisjoint(with: [.command, .control, .option]) }
-}
-
 extension KeyEquivalent {
   /// AppKit's `NSBackTabCharacter`, which Shift-Tab types.
   static let backTab = KeyEquivalent("\u{19}")

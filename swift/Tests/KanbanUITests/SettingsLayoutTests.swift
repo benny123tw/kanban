@@ -122,7 +122,6 @@ import Testing
     #expect(service.instructionInstalls.count == 1, "opened again, the sheet offers the change")
   }
 
-  /// Windows saved before #128 restore a narrower sidebar through the split view's autosave.
   @Test func aSavedNarrowSidebarWidensToTheSidebarWidth() async throws {
     let keymap = TemporaryKeymap()
     let hosted = try await host(width: 640, keymap: keymap.keymap, defaults: MemoryDefaults())

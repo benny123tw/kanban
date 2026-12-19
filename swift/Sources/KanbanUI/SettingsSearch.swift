@@ -58,7 +58,7 @@ enum SettingsSearch {
     let report = settings.report
     agentsAndTools += (report?.agents ?? []).map { agent in
       SettingsSearchEntry(
-        id: .agent(agent.agent), pane: .agentsAndTools, label: AgentsToolsSettingsView.name(agent.agent),
+        id: .agent(agent.agent), pane: .agentsAndTools, label: agent.agent.displayName,
         terms: ["Hooks"])
     }
     agentsAndTools.append(

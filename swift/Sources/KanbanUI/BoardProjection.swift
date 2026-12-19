@@ -294,7 +294,6 @@ public struct BoardProjection: Sendable {
     catchUp = Self.catchUp(snapshot, tasksByID: tasksByID)
     catchUpUnavailable = snapshot.catchUpUnavailable
 
-    // Everything below takes its tasks from here in this order.
     let ordered = snapshot.tasks.sorted { ($0.updatedMs, $0.id) > ($1.updatedMs, $1.id) }.pinnedFirst(\.pinned)
     var columns: [BoardColumn: [TaskCard]] = [:]
     for task in ordered where task.rollup != .done {
