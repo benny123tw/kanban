@@ -51,7 +51,7 @@ A new quarantined copy can need this again, even of a version you approved befor
 1. On the first launch, the welcome intro plays first, then the setup guide opens in the board window. It installs `kan` and `kanban-hook` into `~/.kanban/bin`, merges Kanban's hooks into the agents you pick, offers to add the [agent instructions](#agent-instructions), and asks for notification permission. Each of those happens only when you click its button. Reopen the guide any time with **Kanban › Set Up Agents…**.
 2. For Codex, trust the new hooks with `/hooks`. Codex skips a hook until you trust it.
 3. Put `~/.kanban/bin` on your PATH with the line the guide shows, so agents can run `kan`.
-4. If you skipped the guide's **Agent workflow** step, add the [agent instructions](#agent-instructions) later in **Settings › Agents & Tools** or with the command below. They tell agents when to claim a task, ask for help, and finish. Name only the agents you use. This needs a version after 0.6.0. Until then, save [this file](../crates/kanban-core/src/instructions/template.md) as `~/.claude/rules/kanban.md` for Claude Code, and add its text to `~/.codex/AGENTS.md` for Codex.
+4. If you skipped the guide's **Agent workflow** step, add the [agent instructions](#agent-instructions) later in **Settings › Agents & Tools** or with the command below. They tell agents when to claim a task, ask for help, and finish. Name only the agents you use.
 
    ```sh
    ~/.kanban/bin/kan instructions install --agent claude --agent codex
@@ -63,10 +63,7 @@ Opening the app, or choosing **Open Board** (⌘O) from its menu bar icon, shows
 
 ## Agent instructions
 
-The hooks record what your agents do. The instructions tell the agents how to use the board themselves. [This is the text](../crates/kanban-core/src/instructions/template.md). Both agents get the same one, and it applies to all your projects. Adding it from the app or with `kan instructions` needs a version after 0.6.0. Until then, copy the raw file and add the text yourself:
-
-- **Claude Code:** save it as `~/.claude/rules/kanban.md`, with nothing else in the file. After the upgrade, Kanban can adopt the file. If it reports a conflict, the text has changed since you copied it: delete the file, then let Kanban add it.
-- **Codex:** add it to `~/.codex/AGENTS.md`. After the upgrade, delete your copy, then let Kanban add its block.
+The hooks record what your agents do. The instructions tell the agents how to use the board themselves. [This is the text](../crates/kanban-core/src/instructions/template.md). Both agents get the same one, and it applies to all your projects.
 
 | Agent | Where Kanban puts it |
 |---|---|

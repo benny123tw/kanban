@@ -40,7 +40,7 @@ Kanban 每天會檢查一次更新，你同意後才會安裝。完整步驟、D
 ## 快速上手
 
 1. 照設定導覽顯示的那一行，把 `~/.kanban/bin` 加進 PATH。使用 Codex 的話，再用 `/hooks` 信任新的 hook。
-2. 告訴 agent 要使用看板。設定導覽的「Agent workflow」步驟會先列出要替 Claude Code 或 Codex 加上的內容，你確認後才會寫入。0.6.0 還沒有這個步驟。下一版推出前，請自行處理：使用 Claude Code 的話，把[這個檔案](crates/kanban-core/src/instructions/template.md)存成 `~/.claude/rules/kanban.md`；使用 Codex 的話，把檔案內容加進 `~/.codex/AGENTS.md`。
+2. 告訴 agent 要使用看板。設定導覽的「Agent workflow」步驟會先列出要替 Claude Code 或 Codex 加上的內容，你確認後才會寫入。
 3. 建立一個任務，再把編號交給 agent，例如「處理 KAN-1」。其他指令 agent 會在工作時自己執行。`KAN-1` 請換成 `kan new` 顯示的編號：
 
    ```sh
