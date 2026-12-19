@@ -7,9 +7,7 @@ use std::path::PathBuf;
 pub enum BoardError {
     /// An I/O failure at a data directory or file.
     Io { path: PathBuf, source: io::Error },
-    /// Task or session not found
     NotFound(String),
-    /// Invalid input
     Invalid(String),
     /// cwd does not resolve to a unique session; includes candidates
     Ambiguous {

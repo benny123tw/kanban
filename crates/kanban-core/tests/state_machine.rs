@@ -59,8 +59,6 @@ fn one(events: &[Event]) -> Session {
     s.remove(0)
 }
 
-// ───────────── state transitions ─────────────
-
 #[test]
 fn claude_transitions_working_needs_input_idle() {
     let ev = load_fixture("claude_basic.jsonl", None);
@@ -211,8 +209,6 @@ fn stop_failure_goes_idle_with_error() {
     let s = one(&ev);
     assert_eq!(s.raw_state, SessionState::Idle);
 }
-
-// ───────────── Claude Esc interrupt: no Stop ─────────────
 
 #[test]
 fn claude_esc_interrupt_goes_stale_without_transcript() {
@@ -637,8 +633,6 @@ fn late_async_tool_done_does_not_reopen_idle_turn() {
     assert_eq!(one(&after).raw_state, SessionState::Idle);
 }
 
-// ───────────── sessions without SessionStart, Stop is not final, subagents ─────────────
-
 #[test]
 fn stop_is_not_final_for_subagent_activity_and_synthetic_prompts() {
     let ev = load_fixture("claude_subagent.jsonl", None);
@@ -797,8 +791,6 @@ fn unknown_fields_are_ignored_and_agent_id_is_kept() {
     let back: Event = serde_json::from_str(line.trim()).unwrap();
     assert_eq!(back, ev);
 }
-
-// ───────────── /clear continuity ─────────────
 
 fn start_with(agent: &str, sid: &str, cwd: &str, ts: u64, source: &str) -> Event {
     let mut e = ev_at(agent, sid, cwd, "SessionStart", ts);
@@ -1407,8 +1399,6 @@ fn a_repeated_clear_end_is_handed_off_once() {
     assert_eq!(task_of(&snap, "claude:z"), (None, Assignment::Unassigned));
 }
 
-// ───────────── reading: skip bad lines ─────────────
-
 #[test]
 fn bad_lines_are_skipped_and_counted() {
     let out = read_events_file(&fixture_path("bad_lines.jsonl")).unwrap();
@@ -1433,8 +1423,6 @@ fn parse_events_counts_non_objects() {
     assert_eq!(out.events.len(), 0);
     assert_eq!(out.bad_lines, 3);
 }
-
-// ───────────── tasks: claim, branch grouping, unassigned, notifications ─────────────
 
 fn op(
     kind: TaskOpKind,

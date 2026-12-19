@@ -336,21 +336,6 @@ impl Kanban {
         logs.task_detail(&snapshot, task_id, &self.recaps)
     }
 
-    /// The detail for one session on the board, with or without a task, from one read of the logs.
-    /// Unknown keys are `NotFound`. Uses real git and the Claude transcript probe.
-    pub fn session_detail(
-        &self,
-        session_key: &str,
-        now_ms: u64,
-    ) -> Result<SessionDetail, BoardError> {
-        self.session_detail_with(
-            session_key,
-            now_ms,
-            &CommandGitResolver::new(),
-            &session::claude_transcript_shows_interrupt,
-        )
-    }
-
     pub fn session_detail_with(
         &self,
         session_key: &str,
@@ -363,7 +348,6 @@ impl Kanban {
         logs.session_detail(&snapshot, session_key, &self.recaps)
     }
 
-    /// Create a task (human). Returns the new id.
     pub fn create_task(
         &self,
         title: &str,
@@ -391,20 +375,8 @@ impl Kanban {
         git: Option<&GitInfo>,
         now_ms: u64,
     ) -> Result<String, BoardError> {
-        self.claim_as(session_key, target, git, "agent", now_ms)
-    }
-
-    /// Claim an existing or new task and record the actor on the operations.
-    pub fn claim_as(
-        &self,
-        session_key: &str,
-        target: ClaimTarget,
-        git: Option<&GitInfo>,
-        by: &str,
-        now_ms: u64,
-    ) -> Result<String, BoardError> {
         self.store()
-            .transact(|ledger| claim_ops(ledger, session_key, &target, git, by, now_ms))
+            .transact(|ledger| claim_ops(ledger, session_key, &target, git, "agent", now_ms))
     }
 
     /// Create and claim a task if the session is still unassigned.

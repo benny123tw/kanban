@@ -118,7 +118,7 @@ fn explicit(
     }
 }
 
-pub fn describe(s: &SessionView) -> String {
+fn describe(s: &SessionView) -> String {
     format!(
         "{}  [{}]  {}  {}",
         s.key,
