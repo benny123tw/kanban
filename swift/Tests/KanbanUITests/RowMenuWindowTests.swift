@@ -52,11 +52,13 @@ extension PaletteWindowTests {
     return (0..<count).map { NSPoint(x: x, y: band.upperBound + 0.5 - height * (CGFloat($0) + 0.5)) }
   }
 
-  /// Every row of `counts.count` lists of rows of one height, whether or not the lists put space between rows.
+  /// Every row of `counts.count` lists of rows of one height, whether or not the lists put space between rows. A row is
+  /// where a menu starts with `title`.
   private static func rows(
-    _ counts: [Int], in hosted: Hosted, x: CGFloat, from top: CGFloat? = nil, to bottom: CGFloat = 0
+    _ counts: [Int], in hosted: Hosted, x: CGFloat, from top: CGFloat? = nil, to bottom: CGFloat = 0,
+    starting title: String = "Open"
   ) throws -> [[NSPoint]] {
-    let bands = try menuBands(in: hosted, x: x, from: top, to: bottom) { $0.first?.title == "Open" }
+    let bands = try menuBands(in: hosted, x: x, from: top, to: bottom) { $0.first?.title == title }
     if bands.count == counts.count {
       return zip(counts, bands).map { rows($0, in: $1, x: x) }
     }
@@ -88,7 +90,7 @@ extension PaletteWindowTests {
     model.section = .catchUp
     await hosted.window.update()
     let found = try Self.rows([3, 2], in: hosted, x: Self.catchUpColumn)
-    let (s1, s2, s3, kan1) = (found[0][0], found[0][1], found[0][2], found[1][0])
+    let (s1, s2, kan1) = (found[0][0], found[0][1], found[1][0])
 
     let session = try menu(at: s1, in: hosted)
     #expect(session.shown == Self.oneSession)
@@ -117,12 +119,28 @@ extension PaletteWindowTests {
     #expect(model.selection(on: .catchUp)?.rows == selected, "the menu left the selection alone")
   }
 
-  @Test func theSidebarsSessionRowMenusActOnTheSelectionOfTheirList() async throws {
+  /// Waits for the sidebar's lists to stop moving. A collapse from the model animates, and rows probed meanwhile are
+  /// found where they were partway through it.
+  private func waitForTheSessionListsToSettle(in hosted: Hosted) async throws {
+    let scroll = try Self.sessionListsScroll(in: hosted)
+    var heights: [CGFloat] = []
+    try #require(
+      await eventually(in: hosted.window) {
+        heights.append(scroll.documentView?.bounds.height ?? 0)
+        try? await Task.sleep(for: .milliseconds(20))
+        return heights.count > 5 && Set(heights.suffix(5)).count == 1
+      }, "the lists still move: \(heights.suffix(5))")
+  }
+
+  /// CI shows legacy scroll bars, which take width from the rows, so the test runs with both styles.
+  @Test(arguments: [NSScroller.Style.overlay, .legacy])
+  func theSidebarsSessionRowMenusActOnTheSelectionOfTheirList(scrollers: NSScroller.Style) async throws {
     let hosted = try await host(showing: .board())
     defer { hosted.close() }
     let model = hosted.model
     hosted.board.snapshot = Self.sidebarSnapshot
     await model.refresh()
+    try Self.sessionListsScroll(in: hosted).scrollerStyle = scrollers
     model.unassignedExpanded = true
     await hosted.window.update()
     let lists = try Self.sessionLists(in: hosted)
@@ -143,12 +161,15 @@ extension PaletteWindowTests {
     model.toggle(.unassigned)
     #expect(model.pickedSessions(in: .unassigned).isEmpty, "a list that collapses ends its selection")
     model.dismissedExpanded = true
-    await hosted.window.update()
+    try await waitForTheSessionListsToSettle(in: hosted)
     let dismissed = try Self.rows([2], in: hosted, x: x, from: lists.maxY - 1, to: lists.minY)[0]
     #expect(try menu(at: dismissed[0], in: hosted).shown == [.init(title: "Open"), .init(title: "Restore Session")])
     await model.click(session: "codex:d-1", in: .dismissed, .toggle)
     await model.click(session: "codex:d-2", in: .dismissed, .extend)
     await hosted.window.update()
+    #expect(
+      try Self.rows([2], in: hosted, x: x, from: lists.maxY - 1, to: lists.minY, starting: "Restore 2 Sessions")[0]
+        == dismissed, "selecting rows leaves the list where it was")
     #expect(try menu(at: dismissed[0], in: hosted).shown == [.init(title: "Restore 2 Sessions")])
   }
 
@@ -218,15 +239,17 @@ extension PaletteWindowTests {
       "Catch Up reads \(catchUp())")
   }
 
-  @Test func restoringSeveralFromTheDismissedListHasOneUndo() async throws {
+  @Test(arguments: [NSScroller.Style.overlay, .legacy])
+  func restoringSeveralFromTheDismissedListHasOneUndo(scrollers: NSScroller.Style) async throws {
     let (hosted, fixture) = try await hostReturned()
     defer { hosted.close() }
     let model = hosted.model
+    try Self.sessionListsScroll(in: hosted).scrollerStyle = scrollers
     let restoring = Array(fixture.sessions[4...])
     await model.dismiss(sessions: restoring).value
     model.dismissedExpanded = true
     for key in restoring { await model.click(session: key, in: .dismissed, .toggle) }
-    await hosted.window.update()
+    try await waitForTheSessionListsToSettle(in: hosted)
     let lists = try Self.sessionLists(in: hosted)
     let band = try #require(
       try Self.menuBands(in: hosted, x: lists.minX + 50, from: lists.maxY - 1, to: lists.minY) {
