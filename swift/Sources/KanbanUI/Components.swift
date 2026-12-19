@@ -866,6 +866,8 @@ private struct SessionRow<Content: View>: View {
   let item: UnassignedItem
   let model: BoardModel
   let selected: Bool
+  /// In a selection made with ⌘-click or ⇧-click.
+  var picked = false
   /// Nil while the row edits a title, which takes the row's clicks.
   let open: (() -> Void)?
   @ViewBuilder let content: Content
@@ -878,7 +880,7 @@ private struct SessionRow<Content: View>: View {
       .padding(.trailing, 8)
       .background {
         let background = RoundedRectangle(cornerRadius: Theme.Metric.rowRadius)
-          .fill(selected ? Theme.rowSelected : hovering ? Theme.rowHover : .clear)
+          .fill(fill)
           .contentShape(Rectangle())
         if let open {
           Button(action: open) { background }
@@ -886,7 +888,7 @@ private struct SessionRow<Content: View>: View {
             .accessibilityLabel(
               "\(item.title), \(item.agent.name), \(item.state), active \(RelativeTime.spoken(item.lastEventMs, now: model.nowMs))"
             )
-            .accessibilityAddTraits(selected ? .isSelected : [])
+            .accessibilityAddTraits(selected || picked ? .isSelected : [])
             .accessibilitySortPriority(1)
         } else {
           background
@@ -894,6 +896,16 @@ private struct SessionRow<Content: View>: View {
       }
       .accessibilityElement(children: .contain)
       .onHover { hovering = $0 }
+  }
+
+  private var fill: Color {
+    if picked {
+      Theme.rowMultiSelected
+    } else if selected {
+      Theme.rowSelected
+    } else {
+      hovering ? Theme.rowHover : .clear
+    }
   }
 }
 
@@ -918,11 +930,12 @@ struct UnassignedRow: View {
   let model: BoardModel
   var compact = false
   var selected = false
+  var picked = false
   let open: () -> Void
   @State private var editing = false
 
   var body: some View {
-    SessionRow(item: item, model: model, selected: selected, open: editing ? nil : open) {
+    SessionRow(item: item, model: model, selected: selected, picked: picked, open: editing ? nil : open) {
       if editing {
         NewTaskTitleField(
           sessionKey: item.id, sessionTitle: item.title, model: model, placement: compact ? .popover : .sidebar
@@ -971,10 +984,11 @@ struct DismissedRow: View {
   let item: UnassignedItem
   let model: BoardModel
   let selected: Bool
+  var picked = false
   let open: () -> Void
 
   var body: some View {
-    SessionRow(item: item, model: model, selected: selected, open: open) {
+    SessionRow(item: item, model: model, selected: selected, picked: picked, open: open) {
       SessionRowText(text: item.title, font: .system(size: 12.5), style: Theme.inkSecondary)
       HStack(spacing: 0) {
         SessionRowText(text: item.detail(now: model.nowMs), font: Theme.Font.small, style: Theme.inkTertiary)

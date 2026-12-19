@@ -95,6 +95,10 @@ import Testing
       ("/", "?", .shift, .boardShortcuts),
       ("d", "\u{4}", .control, .boardHalfPageDown),
       ("u", "\u{15}", .control, .boardHalfPageUp),
+      ("j", "J", .shift, .listExtendDown),
+      ("k", "K", .shift, .listExtendUp),
+      (.downArrow, "", .shift, .listExtendDown),
+      (.upArrow, "", .shift, .listExtendUp),
     ]
     for (key, characters, modifiers, action) in acting {
       #expect(keymap.action(for: ShortcutPress(key: key, characters: characters, modifiers: modifiers), in: .list) == action)
@@ -102,6 +106,11 @@ import Testing
     for (key, characters) in [(KeyEquivalent("h"), "h"), ("l", "l"), (.leftArrow, ""), (.rightArrow, ""), ("x", "x")] {
       #expect(keymap.action(for: ShortcutPress(key: key, characters: characters), in: .list) == nil, "\(characters)")
     }
+    let shiftDown = ShortcutPress(key: .downArrow, characters: "", modifiers: .shift)
+    let shiftUp = ShortcutPress(key: .upArrow, characters: "", modifiers: .shift)
+    #expect(keymap.action(for: shiftDown, in: .board) == .boardCursorDown)
+    #expect(keymap.action(for: shiftUp, in: .board) == .boardCursorUp)
+    #expect(keymap.action(for: ShortcutPress(key: "j", characters: "J", modifiers: .shift), in: .board) == nil)
     #expect(Page.needsYou.keyScope == .list)
     #expect(Page.done.keyScope == .list)
     #expect(Page.board.keyScope == .board)
@@ -123,18 +132,21 @@ import Testing
     #expect(keymap.action(for: ShortcutPress(key: "/", characters: "?", modifiers: .shift), in: .list) == nil)
   }
 
-  /// The list scope overlaps only itself, and every list action is also a board action, so the defaults keep every
-  /// chord, and a chord a list action holds is refused to the actions that share a page with it.
+  /// The list scope overlaps only itself, so the defaults keep every chord, and a chord a list action holds is refused
+  /// to the actions that share a page with it.
   @Test func theListScopeAddsNoConflictsAndGuardsItsChords() throws {
     let temporary = TemporaryKeymap()
     let keymap = temporary.keymap
     #expect(Keymap.resolve([:]) == Keymap.defaultBindings)
     for action in KeyAction.allCases where action.scopes.contains(.list) {
-      #expect(action.scopes.contains(.board), "\(action)")
       let chord = try #require(action.defaultChord)
       #expect(keymap.refusal(for: chord, binding: action) == nil, "\(action)")
     }
     #expect(keymap.refusal(for: KeyChord("o", []), binding: .boardPalette) == .usedBy(.boardOpen))
+    #expect(keymap.refusal(for: KeyChord("j", .shift), binding: .boardCursorDown) == .usedBy(.listExtendDown))
+    #expect(keymap.refusal(for: KeyChord("k", .shift), binding: .boardHalfPageUp) == .usedBy(.listExtendUp))
+    #expect(keymap.refusal(for: KeyChord("j", .shift), binding: .boardCursorLeft) == nil, "the board has no list keys")
+    #expect(keymap.refusal(for: KeyChord("j", .shift), binding: .detailNext) == nil)
     #expect(keymap.refusal(for: KeyChord("j", .command), binding: .boardCursorDown) == .noCommand)
     #expect(keymap.refusal(for: KeyChord("o", []), binding: .detailNext) == nil, "lists do not overlap task detail")
   }

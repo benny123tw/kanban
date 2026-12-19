@@ -95,9 +95,12 @@ public final class BoardModel {
   }
   private var shownSection: BoardSection = .board
   public var selectedTaskID: String?
-  /// The selected row of the list page on screen or under the open detail. History saves it with the page, as it
+  /// The selected rows of the list page on screen or under the open detail. History saves them with the page, as it
   /// saves `selectedTaskID` with the board.
   private var listSelection: ListSelection?
+  /// The sessions selected in the sidebar's Unassigned or Dismissed list. A click on a row there selects it, and the
+  /// next page change, a cursor key, or a click on Catch Up ends the selection.
+  private(set) var sessionSelection: SessionSelection?
   public var unassignedExpanded = false
   public var dismissedExpanded = false
   public var newTaskRequested = false {
@@ -121,7 +124,11 @@ public final class BoardModel {
   }
   /// The current page's main scroll view carries them out.
   private(set) var halfPagePresses = HalfPagePresses()
-  public var unassignedNotice: UnassignedNotice?
+  public var unassignedNotice: UnassignedNotice? {
+    didSet { noticeOnCatchUp = false }
+  }
+  /// Whether the notice reports an action taken on Catch Up, which shows it while Catch Up is on screen.
+  private(set) var noticeOnCatchUp = false
   var showsArchivedTasks = false {
     didSet { resolveListSelection() }
   }
@@ -385,6 +392,7 @@ public final class BoardModel {
         self.selectedTaskID = nil
       }
       resolveListSelection()
+      resolveSessionSelection()
       attentionNotifier?.reconcile(eligibleIDs: snapshot.notificationIds)
       if reminders != snapshot.reminders {
         reminders = snapshot.reminders
@@ -881,7 +889,12 @@ public final class BoardModel {
   /// Hides sessions from the Unassigned list. The notice then offers Undo for the ones it hid.
   @discardableResult
   public func dismiss(sessions sessionKeys: [String]) -> Task<Void, Never> {
-    changeDismissal(of: sessionKeys, notice: UnassignedNotice.dismissed) {
+    dismiss(sessions: sessionKeys, onCatchUp: false)
+  }
+
+  @discardableResult
+  func dismiss(sessions sessionKeys: [String], onCatchUp: Bool) -> Task<Void, Never> {
+    changeDismissal(of: sessionKeys, notice: UnassignedNotice.dismissed, onCatchUp: onCatchUp) {
       try $0.dismissSessions(sessionKeys: $1)
     }
   }
@@ -901,37 +914,44 @@ public final class BoardModel {
 
   /// Returns dismissed sessions to Unassigned. The notice then offers Undo for the ones it returned.
   @discardableResult
-  public func restoreAll(sessions sessionKeys: [String]) -> Task<Void, Never> {
+  public func restore(sessions sessionKeys: [String]) -> Task<Void, Never> {
     changeDismissal(of: sessionKeys, notice: UnassignedNotice.restored) {
       try $0.undismissSessions(sessionKeys: $1)
     }
   }
 
+  /// An error of the Undo shows where the notice it undoes was.
   @discardableResult
   public func undo(_ notice: UnassignedNotice) -> Task<Void, Never>? {
     switch notice {
     case .failed: nil
-    case .dismissed(let sessionKeys): undismiss(sessions: sessionKeys)
+    case .dismissed(let sessionKeys):
+      changeDismissal(of: sessionKeys, notice: nil, onCatchUp: noticeOnCatchUp) {
+        try $0.undismissSessions(sessionKeys: $1)
+      }
     case .restored(let sessionKeys):
-      changeDismissal(of: sessionKeys, notice: nil) { try $0.dismissSessions(sessionKeys: $1) }
+      changeDismissal(of: sessionKeys, notice: nil, onCatchUp: noticeOnCatchUp) {
+        try $0.dismissSessions(sessionKeys: $1)
+      }
     }
   }
 
   /// Reserves the sessions before the write's task starts, so nothing else can claim them in
   /// between, and leaves out any that another write holds.
   private func changeDismissal(
-    of sessionKeys: [String], notice: (([String]) -> UnassignedNotice)?,
+    of sessionKeys: [String], notice: (([String]) -> UnassignedNotice)?, onCatchUp: Bool = false,
     _ write: @escaping @Sendable (Board, [String]) throws -> [String]
   ) -> Task<Void, Never> {
     let reserved = sessionKeys.filter { claimingSessions.insert($0).inserted }
     let startedOn = navigation
     let listed = projection?.unassigned.map(\.id) ?? []
     return Task {
-      let changed = await writeDismissal(of: reserved, write)
+      let changed = await writeDismissal(of: reserved, onCatchUp: onCatchUp, write)
       // An Undo skips sessions that are still reserved, so the notice waits until they are free.
       guard let notice, !changed.isEmpty else { return }
       let shown = notice(changed)
       unassignedNotice = shown
+      noticeOnCatchUp = onCatchUp
       guard case .dismissed = shown, case .session(let key) = openDetail, changed.contains(key) else { return }
       let next = unassignedSession(after: key, in: listed)
       await replacePage(ofSession: key, with: next.map { .session($0) }, ifStillOn: startedOn)
@@ -949,7 +969,7 @@ public final class BoardModel {
 
   /// Returns the sessions the write changed, once the board shows it. `sessionKeys` are reserved until then.
   private func writeDismissal(
-    of sessionKeys: [String], _ write: @escaping @Sendable (Board, [String]) throws -> [String]
+    of sessionKeys: [String], onCatchUp: Bool, _ write: @escaping @Sendable (Board, [String]) throws -> [String]
   ) async -> [String] {
     defer { claimingSessions.subtract(sessionKeys) }
     guard let board, !sessionKeys.isEmpty else { return [] }
@@ -960,6 +980,7 @@ public final class BoardModel {
       return changed
     case .failure(let error)?:
       unassignedNotice = .failed((error as? DirectoryUnavailable)?.message ?? Self.message(for: error))
+      noticeOnCatchUp = onCatchUp
       return []
     case nil:
       return []
@@ -1216,6 +1237,11 @@ public final class BoardModel {
   /// The detail opens over the page on screen, which Esc returns to. While it is open, that page selects the task or
   /// session on screen.
   public func open(_ target: DetailTarget) async {
+    await open(target, selectingIn: nil)
+  }
+
+  /// `list` is the sidebar list whose row opened the session, which then selects that row alone.
+  private func open(_ target: DetailTarget, selectingIn list: SessionListKind?) async {
     // Before `navigate` records the page, so Back returns to it with the opened row selected.
     if openDetail == nil { selectOnPage(target) }
     // Opening the detail that is already open, as from a notification, is a visit too.
@@ -1223,6 +1249,9 @@ public final class BoardModel {
     navigate {
       selectOnPage(target)
       show(target, cached: nil)
+    }
+    if let list, case .session(let key) = target {
+      sessionSelection = RowSelection(key, in: sessionRows(list)).map { SessionSelection(list: list, rows: $0) }
     }
     await loadOpenDetail()
     markVisit()
@@ -1232,16 +1261,94 @@ public final class BoardModel {
     navigate { hideDetail() }
   }
 
+  /// The cursor's row of `list`.
   func listSelection(on list: ListPage) -> DetailTarget? {
-    shownSection.listPage == list ? listSelection?.target : nil
+    selection(on: list)?.target
+  }
+
+  func selection(on list: ListPage) -> ListSelection? {
+    shownSection.listPage == list ? listSelection : nil
   }
 
   /// Sets the selection directly: `select` navigates, and a cursor move adds no history page.
   func moveCursor(_ move: CursorMove) {
+    sessionSelection = nil
     if let list = page.listPage {
       listSelection = ListSelection.target(move, from: listSelection, in: listRows(list))
     } else if page == .board, let target = shownBoard?.cursorTarget(move, from: selectedTaskID) {
       selectedTaskID = target
+    }
+  }
+
+  /// ⇧J and ⇧K. A list that selects one row at a time moves its cursor instead, as a single-selection table does.
+  func extendSelection(_ move: CursorMove) {
+    guard let list = page.listPage, list.selectsSeveralRows else { return moveCursor(move) }
+    sessionSelection = nil
+    listSelection = ListSelection.extending(move, from: listSelection, in: listRows(list))
+  }
+
+  /// A click on a row of the list page on screen. A list that selects one row at a time opens the row on any click.
+  func click(_ target: DetailTarget, _ click: RowClick) async {
+    guard let list = page.listPage, list.selectsSeveralRows, click != .open else { return await open(target) }
+    let rows = listRows(list)
+    sessionSelection = nil
+    listSelection =
+      if click == .toggle {
+        listSelection.map { $0.toggling(target, in: rows) } ?? ListSelection(target, in: rows)
+      } else {
+        ListSelection.extending(listSelection, to: target, in: rows)
+      }
+  }
+
+  /// A click on a row of the sidebar's Unassigned or Dismissed list. A ⌘-click there starts from the open session's
+  /// row, so a click and then a ⌘-click select two rows, as in Finder.
+  func click(session key: String, in list: SessionListKind, _ click: RowClick) async {
+    guard click != .open else { return await open(.session(key), selectingIn: list) }
+    let rows = sessionRows(list)
+    let current =
+      sessionSelection?.list == list
+      ? sessionSelection?.rows : openSessionKey.flatMap { RowSelection($0, in: rows) }
+    let selected =
+      if click == .toggle {
+        current.map { $0.toggling(key, in: rows) } ?? RowSelection(key, in: rows)
+      } else {
+        RowSelection.extending(current, to: key, in: rows)
+      }
+    sessionSelection = selected.map { SessionSelection(list: list, rows: $0) }
+    listSelection = listSelection?.single
+  }
+
+  /// The selected sessions that `list` draws apart from the open session's own fill: those of a selection of several
+  /// rows, or a row selected without opening it.
+  func pickedSessions(in list: SessionListKind) -> Set<String> {
+    guard let sessionSelection, sessionSelection.list == list, sessionSelection.isPicked(open: openSessionKey) else {
+      return []
+    }
+    return sessionSelection.rows.rows
+  }
+
+  /// Esc's step before closing the detail: ends a selection that a ⌘-click or ⇧-click made. True when it ended one.
+  func clearPickedRows() -> Bool {
+    if let sessionSelection, sessionSelection.isPicked(open: openSessionKey) {
+      self.sessionSelection = nil
+      return true
+    }
+    guard page.listPage != nil, let listSelection, listSelection.isMultiple else { return false }
+    self.listSelection = listSelection.single
+    return true
+  }
+
+  /// ⌫ and ⌘⌫: dismisses the selected sessions of the sidebar's Unassigned list, or of Catch Up while it is on screen.
+  /// A selection that holds a task, or a session that can't be dismissed, is left alone.
+  func dismissSelectedSessions() {
+    if let sessionSelection {
+      guard sessionSelection.list == .unassigned else { return }
+      let keys = sessionSelection.rows.ordered(in: sessionRows(.unassigned))
+      if keys.allSatisfy(canDismiss) { dismiss(sessions: keys) }
+    } else if page == .catchUp, let listSelection {
+      let keys = listSelection.ordered(in: listRows(.catchUp)).compactMap(\.sessionKey)
+      guard keys.count == listSelection.rows.count, keys.allSatisfy(canDismiss) else { return }
+      dismiss(sessions: keys, onCatchUp: true)
     }
   }
 
@@ -1269,8 +1376,15 @@ public final class BoardModel {
     halfPagePresses.append(direction)
   }
 
+  /// Return opens the selected row of the sidebar's lists when it is not open yet, or else the page's cursor. With
+  /// several rows selected, it opens none of them.
   func openCursor() async {
-    guard !pagesCovered, let target = cursorTarget else { return }
+    guard !pagesCovered else { return }
+    if let sessionSelection, sessionSelection.isPicked(open: openSessionKey) {
+      guard !sessionSelection.rows.isMultiple else { return }
+      return await open(.session(sessionSelection.rows.target), selectingIn: sessionSelection.list)
+    }
+    guard page.listPage == nil || listSelection?.isMultiple != true, let target = cursorTarget else { return }
     await open(target)
   }
 
@@ -1293,6 +1407,25 @@ public final class BoardModel {
     guard let list = shownSection.listPage, let listSelection else { return }
     let resolved = listSelection.resolved(in: listRows(list))
     if resolved != listSelection { self.listSelection = resolved }
+  }
+
+  /// The rows `list` draws: none while it is collapsed.
+  func sessionRows(_ list: SessionListKind) -> [String] {
+    guard isExpanded(list), let projection else { return [] }
+    return (list == .unassigned ? projection.unassigned : projection.dismissed).map(\.id)
+  }
+
+  /// Sessions that left their list, or a list that collapsed, leave the sidebar's selection.
+  func resolveSessionSelection() {
+    guard let sessionSelection else { return }
+    let resolved = sessionSelection.rows.keeping(sessionRows(sessionSelection.list))
+    if resolved != sessionSelection.rows {
+      self.sessionSelection = resolved.map { SessionSelection(list: sessionSelection.list, rows: $0) }
+    }
+  }
+
+  private var openSessionKey: String? {
+    if case .session(let key) = openDetail { key } else { nil }
   }
 
   /// A failed read replaces the board page with Try again but keeps the last projection.
@@ -1328,6 +1461,7 @@ public final class BoardModel {
   }
 
   func setPagePresentationActive(_ active: Bool) {
+    if active != presentsPages { sessionSelection = nil }
     if openDetail == nil, active != presentsPages { selectOnPage(nil) }
     if active {
       presentsPages = true
@@ -1400,6 +1534,7 @@ public final class BoardModel {
 
   private func advanceNavigation(turn: PageDirection?, from left: HistoryEntry) {
     navigation += 1
+    sessionSelection = nil
     shortcutsOpen = false
     if presentsPages, let turn {
       pageTurn = PageTurn(id: navigation, direction: turn, from: left, replacing: pageTurn)
@@ -1519,6 +1654,7 @@ public final class BoardModel {
   /// a page, and leave the forward pages alone.
   private func moveDetail(to target: DetailTarget) async {
     navigation += 1
+    sessionSelection = nil
     pageTurn = nil
     selectOnPage(target)
     show(target, cached: nil)

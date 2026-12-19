@@ -21,6 +21,7 @@ struct ShortcutSettingsView: View {
       ("Commands", "While Kanban is active", [.app]),
       ("Board and lists", "Single keys on the board and the list pages", [.board, .list]),
       ("Board", "Single keys while the board has focus", [.board]),
+      ("Lists", "Single keys on the list pages", [.list]),
       ("Every page", "On the board, the lists, and in a task or session", [.board, .list, .detail]),
       ("Task or session", "While a task or session is open", [.detail]),
       ("Command palette", "While the palette is open", [.palette]),

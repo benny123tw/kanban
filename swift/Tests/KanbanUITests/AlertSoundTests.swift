@@ -20,6 +20,7 @@ extension PaletteWindowTests {
     static let shifted = TypedKey(name: "⇧X", characters: "X", keyCode: 7, modifiers: .shift)
     static let space = TypedKey(name: "Space", characters: " ", keyCode: 49)
     static let delete = TypedKey(name: "Delete", characters: "\u{7f}", keyCode: 51)
+    static let commandDelete = TypedKey(name: "⌘Delete", characters: "\u{7f}", keyCode: 51, modifiers: .command)
     static let escape = TypedKey(name: "Esc", characters: "\u{1b}", keyCode: 53)
     static let returnKey = TypedKey(name: "Return", characters: "\r", keyCode: 36)
     static let tab = TypedKey(name: "Tab", characters: "\t", keyCode: 48)
@@ -67,12 +68,13 @@ extension PaletteWindowTests {
     case board, detail, needsYou, waiting
 
     /// Keys with nothing to act on there, besides the unbound ones. On the board and the list pages, Return with
-    /// nothing selected opens nothing. A list has no columns for the side arrows to move between.
+    /// nothing selected opens nothing. A list has no columns for the side arrows to move between. No session is
+    /// selected for ⌘Delete to dismiss.
     var idleKeys: [TypedKey] {
       switch self {
-      case .board: TypedKey.unbound + [.escape, .returnKey]
-      case .detail: TypedKey.unbound + [.returnKey, .up, .down, .left, .right]
-      case .needsYou, .waiting: TypedKey.unbound + [.escape, .returnKey, .left, .right]
+      case .board: TypedKey.unbound + [.commandDelete, .escape, .returnKey]
+      case .detail: TypedKey.unbound + [.commandDelete, .returnKey, .up, .down, .left, .right]
+      case .needsYou, .waiting: TypedKey.unbound + [.commandDelete, .escape, .returnKey, .left, .right]
       }
     }
 

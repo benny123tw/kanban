@@ -1,6 +1,6 @@
 import SwiftUI
 
-enum SessionListKind {
+enum SessionListKind: Hashable, Sendable {
   case unassigned, dismissed
 
   var title: String {
@@ -49,6 +49,7 @@ extension BoardModel {
         dismissedExpanded.toggle()
       }
     }
+    resolveSessionSelection()
   }
 
   /// Leaves out the sessions that other writes hold, which the action would skip.
@@ -65,7 +66,7 @@ extension BoardModel {
   func run(_ action: SessionListAction) -> Task<Void, Never> {
     switch action.list {
     case .unassigned: dismissEnded(sessions: action.sessions)
-    case .dismissed: restoreAll(sessions: action.sessions)
+    case .dismissed: restore(sessions: action.sessions)
     }
   }
 }

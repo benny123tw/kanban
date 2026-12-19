@@ -39,7 +39,7 @@ extension NSMenu {
 
 extension PaletteWindowTests {
   /// The sidebar's lists in window coordinates.
-  private static func sessionLists(in hosted: Hosted) throws -> NSRect {
+  static func sessionLists(in hosted: Hosted) throws -> NSRect {
     func all(_ view: NSView) -> [NSScrollView] {
       [view as? NSScrollView].compactMap(\.self) + view.subviews.flatMap(all)
     }
