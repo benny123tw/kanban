@@ -88,9 +88,13 @@ struct KeyboardShortcutsView: View {
           shortcuts("Back / forward", [.back, .forward])
         }
       }
-      let global = Self.globalRows(keymap: keymap)
-      if !global.isEmpty {
-        GridRow {
+      // Beside the global group, so the sheet grows no taller with both global shortcuts bound.
+      GridRow {
+        group("Selected rows") {
+          shortcuts(Self.selectionRows(keymap: keymap))
+        }
+        let global = Self.globalRows(keymap: keymap)
+        if !global.isEmpty {
           group("Anywhere on your Mac") { shortcuts(global) }
         }
       }
@@ -155,6 +159,12 @@ struct KeyboardShortcutsView: View {
     result += group("Open command palette", [.boardPalette])
     result += group("Toggle keyboard shortcuts", [.boardShortcuts])
     return result
+  }
+
+  /// Extending works on Catch Up, and dismissing also in the sidebar's Unassigned list.
+  static func selectionRows(keymap: Keymap) -> [Row] {
+    rows("Extend selection", [.listExtendDown, .listExtendUp], keymap: keymap, after: ["⇧↓", "⇧↑"])
+      + [("Dismiss selected sessions", ["⌫", "⌘⌫"])]
   }
 
   static func globalRows(keymap: Keymap) -> [Row] {

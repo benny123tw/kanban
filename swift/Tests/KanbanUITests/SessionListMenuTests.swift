@@ -38,13 +38,18 @@ extension NSMenu {
 }
 
 extension PaletteWindowTests {
-  /// The sidebar's lists in window coordinates.
-  private static func sessionLists(in hosted: Hosted) throws -> NSRect {
+  /// The scroll view of the sidebar's lists.
+  static func sessionListsScroll(in hosted: Hosted) throws -> NSScrollView {
     func all(_ view: NSView) -> [NSScrollView] {
       [view as? NSScrollView].compactMap(\.self) + view.subviews.flatMap(all)
     }
-    let scroll = try #require(
+    return try #require(
       all(hosted.host).min { $0.convert($0.bounds, to: nil).minX < $1.convert($1.bounds, to: nil).minX })
+  }
+
+  /// The sidebar's lists in window coordinates.
+  static func sessionLists(in hosted: Hosted) throws -> NSRect {
+    let scroll = try sessionListsScroll(in: hosted)
     return scroll.convert(scroll.bounds, to: nil)
   }
 

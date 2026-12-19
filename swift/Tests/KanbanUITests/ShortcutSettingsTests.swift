@@ -38,12 +38,13 @@ private final class Recording {
     let groups = ShortcutSettingsView.groups
     #expect(
       groups.map(\.title) == [
-        "Global", "Commands", "Board and lists", "Board", "Every page", "Task or session", "Command palette",
+        "Global", "Commands", "Board and lists", "Board", "Lists", "Every page", "Task or session", "Command palette",
       ])
     #expect(
       groups.map(\.note) == [
         "From any app", "While Kanban is active", "Single keys on the board and the list pages",
-        "Single keys while the board has focus", "On the board, the lists, and in a task or session",
+        "Single keys while the board has focus", "Single keys on the list pages",
+        "On the board, the lists, and in a task or session",
         "While a task or session is open", "While the palette is open",
       ])
     #expect(
@@ -55,6 +56,7 @@ private final class Recording {
         ],
         [.boardCursorDown, .boardCursorUp, .boardFirst, .boardLast, .boardOpen],
         [.boardCursorLeft, .boardCursorRight],
+        [.listExtendDown, .listExtendUp],
         [.boardPalette, .boardShortcuts, .boardHalfPageDown, .boardHalfPageUp],
         [.detailNext, .detailPrevious],
         [.paletteDown, .paletteUp],
@@ -69,11 +71,11 @@ private final class Recording {
     let actions = ShortcutSettingsView.groups.dropFirst(2).flatMap(\.actions)
     #expect(
       actions.map { keymap.display($0) }
-        == ["j", "k", "gg", "G", "o", "h", "l", "/", "?", "⌃D", "⌃U", "j", "k", "⌃J", "⌃K"])
+        == ["j", "k", "gg", "G", "o", "h", "l", "⇧J", "⇧K", "/", "?", "⌃D", "⌃U", "j", "k", "⌃J", "⌃K"])
     #expect(
       actions.map { action in keymap.binding(for: action).map(action.spoken) } == [
-        "J", "K", "G G", "Shift G", "O", "H", "L", "Slash", "Question mark", "Control D", "Control U", "J", "K",
-        "Control J", "Control K",
+        "J", "K", "G G", "Shift G", "O", "H", "L", "Shift J", "Shift K", "Slash", "Question mark", "Control D",
+        "Control U", "J", "K", "Control J", "Control K",
       ])
   }
 

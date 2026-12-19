@@ -27,6 +27,11 @@ public enum Theme {
       accent: cardSelectionRing.resolve(in: environment), on: card.resolve(in: environment))
     return needed ? NSColor(Color(inkTertiary.resolve(in: environment))) : .clear
   })
+  /// The backing of each row in a selection of several rows on Catch Up or in the sidebar's session lists.
+  public static let rowMultiSelected = Color(nsColor: NSColor(name: nil) { appearance in
+    let dark = appearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
+    return NSColor.controlAccentColor.withAlphaComponent(dark ? 0.16 : 0.12)
+  })
   public static let field = Color.neutralOverlay(0.04)
   public static let tile = Color(light: 0xEFEFF2, dark: 0x17181B)
   public static let markTile = Color(light: 0xE7E7EC, dark: 0x1F2024)
@@ -115,6 +120,7 @@ public enum Theme {
     public static let buttonRadius: CGFloat = 6
     public static let keycapRadius: CGFloat = 4
     public static let popoverWidth: CGFloat = 376
+    static let catchUpNoticeWidth: CGFloat = 320
     public static let popoverPadding: CGFloat = 6
     public static let popoverRowRadius: CGFloat = 10
     static let snoozePickerWidth: CGFloat = 464

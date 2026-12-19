@@ -100,6 +100,8 @@ public struct BoardWindowView: View {
       // together with the detail.
       if model.draft != nil {
         model.cancelEditing()
+      } else if model.clearPickedRows() {
+        return .handled
       } else if detailOpen {
         model.closeDetail()
       } else if !model.clearSelection(), inFullScreen {
@@ -135,6 +137,10 @@ public struct BoardWindowView: View {
   }
 
   private func handlePageKey(_ press: KeyPress) -> KeyPress.Result {
+    if pageKeyScope != nil, Self.dismissesSelection(press), !textViewHoldsKeys {
+      if press.phase == .down { model.dismissSelectedSessions() }
+      return .handled
+    }
     guard let scope = pageKeyScope, let action = keymap.action(for: ShortcutPress(press), in: scope)
     else { return unboundKey(press) }
     switch action {
@@ -154,6 +160,8 @@ public struct BoardWindowView: View {
     case .boardShortcuts: model.shortcutsOpen = true
     case .boardHalfPageDown: model.scrollHalfPage(.down)
     case .boardHalfPageUp: model.scrollHalfPage(.up)
+    case .listExtendDown: model.extendSelection(.down)
+    case .listExtendUp: model.extendSelection(.up)
     case .detailNext: Task { await model.openNeighbor(1) }
     case .detailPrevious: Task { await model.openNeighbor(-1) }
     default: return unboundKey(press)
@@ -169,8 +177,15 @@ public struct BoardWindowView: View {
   /// so the root would take a menu item bound to such a key.
   private func unboundKey(_ press: KeyPress) -> KeyPress.Result {
     let passesOn = press.modifiers.contains(.command) || [.tab, .backTab, .escape].contains(press.key)
-    let textViewHoldsKeys = boardWindow.window?.firstResponder is NSText
     return keysFocused && !textViewHoldsKeys && !passesOn ? .handled : .ignored
+  }
+
+  private var textViewHoldsKeys: Bool { boardWindow.window?.firstResponder is NSText }
+
+  /// ⌫ and ⌘⌫ are fixed keys: the recorder takes Delete to clear a binding, so it can't record it.
+  static func dismissesSelection(_ press: KeyPress) -> Bool {
+    let modifiers = press.modifiers.subtracting(.capsLock)
+    return press.key == KeyEquivalent("\u{7F}") && (modifiers.isEmpty || modifiers == .command)
   }
 
   private func observeKeyDown(_ event: NSEvent) {
@@ -432,7 +447,8 @@ private struct PageView: View, @MainActor Equatable {
   @ViewBuilder private var content: some View {
     let projection = model.projection ?? .empty(now: 0)
     let scroll = revealing.map(PageScroll.revealed) ?? .current(model, page: page)
-    let listSelection = revealing.map { $0.listSelection?.target } ?? page.listPage.flatMap(model.listSelection(on:))
+    let selection = revealing.map(\.listSelection) ?? page.listPage.flatMap(model.selection(on:))
+    let listSelection = selection?.target
     switch page {
     case .board:
       BoardContentView(
@@ -465,7 +481,10 @@ private struct PageView: View, @MainActor Equatable {
         footnote: "A done task no longer binds its branch, so new sessions on that branch are not assigned to it.",
         selection: listSelection, scroll: scroll)
     case .catchUp:
-      CatchUpView(model: model, projection: projection, selection: listSelection, scroll: scroll)
+      CatchUpView(model: model, projection: projection, selection: selection, scroll: scroll)
+        .safeAreaInset(edge: .bottom, spacing: 0) {
+          if revealing == nil { CatchUpNotice(model: model) }
+        }
     case .task(let taskID):
       TaskDetailView(
         model: model, taskID: taskID, page: model.detailPage(for: taskID, revealing: revealing),
@@ -539,7 +558,7 @@ private struct SidebarView: View {
       SessionLists(model: model)
         .frame(maxHeight: .infinity, alignment: .top)
 
-      if let notice = model.unassignedNotice {
+      if let notice = model.unassignedNotice, !model.catchUpShowsNotice {
         UnassignedNoticeRow(notice: notice, model: model)
           .padding(.leading, 8)
       }
@@ -864,10 +883,14 @@ private struct UnassignedSection: View {
     let items = model.projection?.unassigned ?? []
     Section {
       if model.isExpanded(.unassigned) {
+        let picked = model.pickedSessions(in: .unassigned)
         ForEach(items) { item in
           let selected = model.openDetail == .session(item.id)
-          UnassignedRow(item: item, model: model, selected: selected) {
-            Task { await model.open(.session(item.id)) }
+          UnassignedRow(
+            item: item, model: model, selected: selected, picked: picked.contains(item.id), hasRowMenu: true
+          ) {
+            let click = RowClick.current
+            Task { await model.click(session: item.id, in: .unassigned, click) }
           }
           .uncoversWhenOpened(selected, key: item.id, uncovering)
         }
@@ -897,11 +920,14 @@ private struct DismissedSection: View {
     if !items.isEmpty {
       Section {
         if model.dismissedExpanded {
+          let picked = model.pickedSessions(in: .dismissed)
           ForEach(items) { item in
             let selected = model.openDetail == .session(item.id)
-            DismissedRow(item: item, model: model, selected: selected) {
-              Task { await model.open(.session(item.id)) }
+            DismissedRow(item: item, model: model, selected: selected, picked: picked.contains(item.id)) {
+              let click = RowClick.current
+              Task { await model.click(session: item.id, in: .dismissed, click) }
             }
+            .contextMenu { SessionRowMenu(key: item.id, list: .dismissed, model: model) }
             .uncoversWhenOpened(selected, key: item.id, uncovering)
           }
         }

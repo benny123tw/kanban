@@ -60,6 +60,8 @@ public enum KeyAction: String, CaseIterable, Sendable {
   case boardShortcuts = "board.shortcuts"
   case boardHalfPageDown = "board.halfPageDown"
   case boardHalfPageUp = "board.halfPageUp"
+  case listExtendDown = "list.extendDown"
+  case listExtendUp = "list.extendUp"
   case detailNext = "detail.next"
   case detailPrevious = "detail.previous"
   case paletteDown = "palette.down"
@@ -93,6 +95,8 @@ public enum KeyAction: String, CaseIterable, Sendable {
     case .boardShortcuts: ("Toggle keyboard shortcuts", [.board, .list, .detail], .chord(KeyChord("/", .shift)), false)
     case .boardHalfPageDown: ("Scroll half a page down", [.board, .list, .detail], .chord(KeyChord("d", .control)), false)
     case .boardHalfPageUp: ("Scroll half a page up", [.board, .list, .detail], .chord(KeyChord("u", .control)), false)
+    case .listExtendDown: ("Extend selection down", [.list], .chord(KeyChord("j", .shift)), false)
+    case .listExtendUp: ("Extend selection up", [.list], .chord(KeyChord("k", .shift)), false)
     case .detailNext: ("Next task or session", [.detail], .chord(KeyChord("j", [])), false)
     case .detailPrevious: ("Previous task or session", [.detail], .chord(KeyChord("k", [])), false)
     case .paletteDown: ("Move selection down", [.palette], .chord(KeyChord("j", .control)), false)
@@ -300,7 +304,9 @@ public final class Keymap {
 
   func action(for press: ShortcutPress, in scope: KeyScope) -> KeyAction? {
     guard press.phase == .down || press.phase == .repeat else { return nil }
-    if !press.hasShortcutModifiers, let alias = Self.fixedAlias(press), alias.scopes.contains(scope) { return alias }
+    if !press.hasShortcutModifiers, let alias = Self.fixedAlias(press, in: scope), alias.scopes.contains(scope) {
+      return alias
+    }
     guard let chord = press.chord(in: scope) else { return nil }
     if scope == .palette, let alias = chord.paletteSelectionAlias { return alias }
     return KeyAction.allCases.first {
@@ -308,11 +314,12 @@ public final class Keymap {
     }
   }
 
-  /// Arrows and Return act wherever their action does, whatever its binding.
-  private static func fixedAlias(_ press: ShortcutPress) -> KeyAction? {
-    switch press.key {
-    case .downArrow: .boardCursorDown
-    case .upArrow: .boardCursorUp
+  /// Arrows and Return act wherever their action does, whatever its binding. On a list, ⇧↓ and ⇧↑ extend the selection.
+  private static func fixedAlias(_ press: ShortcutPress, in scope: KeyScope) -> KeyAction? {
+    let extending = scope == .list && press.modifiers.contains(.shift)
+    return switch press.key {
+    case .downArrow: extending ? .listExtendDown : .boardCursorDown
+    case .upArrow: extending ? .listExtendUp : .boardCursorUp
     case .leftArrow: .boardCursorLeft
     case .rightArrow: .boardCursorRight
     case .return where press.phase == .down: .boardOpen
