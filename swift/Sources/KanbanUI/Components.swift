@@ -1082,6 +1082,7 @@ struct NewTaskTitleField: View {
         .background(RoundedRectangle(cornerRadius: Theme.Metric.rowRadius).fill(Theme.field))
         .overlay(RoundedRectangle(cornerRadius: Theme.Metric.rowRadius).strokeBorder(Theme.cardBorderStrong))
         .focused($focused)
+        .reportsUndo(while: focused)
         .disabled(claiming)
         .onSubmit(create)
         .onExitCommand(perform: cancel)

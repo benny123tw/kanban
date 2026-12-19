@@ -365,7 +365,7 @@ The calendar shows the month and year in 13 / medium `ink` and 24 pt buttons for
 | Keyboard focus | A 2 pt ring in the system accent, 1 pt outside the chosen day, as macOS draws its focus ring. It shows only once the keyboard reaches the calendar, with an arrow or Tab. The popover opens without it, also when Return picked **Choose a Time…** in the menu, and a click on a day gives the calendar the keyboard without it, so a mouse user never sees a ring they did not ask for. No ring surrounds the whole calendar |
 | Before today | `inkTertiary` at 45%, and cannot be chosen |
 
-The time column has a “Time” label in 12 `inkTertiary` above a 28 pt field with the `field` fill, a 1 pt `cardBorderStrong` border, and corner 6. The field shows the chosen time in the locale's format and has a 2 pt ring in the system accent while it has the keyboard. A valid time sets the chosen time as it is typed. The field reads “9”, “930”, “9:30”, “21:30”, and “9:30 pm” in every locale, and also the locale's own text, such as “晚上9:30”. Other text leaves the last valid time in force, and the field shows that time again when it loses the keyboard. A time the chosen day skips, such as 2:30 on the day the clocks go from 2:00 to 3:00, becomes 3:00, the time the snooze would end, so the field, the checkmark, and the footer agree; choosing another day keeps 3:00.
+The time column has a “Time” label in 12 `inkTertiary` above a 28 pt field with the `field` fill, a 1 pt `cardBorderStrong` border, and corner 6. The field shows the chosen time in the locale's format and has a 2 pt ring in the system accent while it has the keyboard. A valid time sets the chosen time as it is typed, undone, or redone. The field reads “9”, “930”, “9:30”, “21:30”, and “9:30 pm” in every locale, and also the locale's own text, such as “晚上9:30”. Other text leaves the last valid time in force, and the field shows that time again when it loses the keyboard. A time the chosen day skips, such as 2:30 on the day the clocks go from 2:00 to 3:00, becomes 3:00, the time the snooze would end, so the field, the checkmark, and the footer agree; choosing another day keeps 3:00.
 
 Below the field are 8:00, 9:00, 12:00, 14:00, and 18:00, in the locale's format, as 28 pt rows with corner 6 and the day's hover fill. The row equal to the chosen time, typed or picked, is `ink` medium with a checkmark at the right. While today is chosen, a time that has passed is off.
 
@@ -442,7 +442,7 @@ The popover closes through SwiftUI's `dismiss` action. On macOS 26.5.1, a scratc
 
 ## 6. Actions
 
-All Rust calls run off the main actor. Errors surface as text near the control that triggered them; there are no alerts.
+All Rust calls run off the main actor. Errors surface as text near the control that triggered them; there are no alerts. An action that reads a text field uses the text that the field shows, also right after ⌘Z or ⇧⌘Z ([DESIGN §9.1](DESIGN.md#91-interface)).
 
 | Action | Behavior |
 | --- | --- |
