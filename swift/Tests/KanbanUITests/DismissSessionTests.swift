@@ -7,6 +7,12 @@ import Testing
 /// The live fixture plus two unassigned sessions that have ended.
 private func makeDirectory() throws -> URL {
   let directory = try LiveFixture.makeDirectory()
+  try appendEndedSessions(to: directory)
+  return directory
+}
+
+/// Adds the unassigned sessions `codex:done-1` and `codex:done-2`, which have ended, to the live fixture's logs.
+func appendEndedSessions(to directory: URL) throws {
   let now = wallMs()
   let events = ["done-1", "done-2"].flatMap { id in
     ["SessionStart", "SessionEnd"].map { event in
@@ -14,7 +20,6 @@ private func makeDirectory() throws -> URL {
     }
   }
   try append(events, to: directory)
-  return directory
 }
 
 private func append(_ events: [String], to directory: URL) throws {
@@ -126,4 +131,152 @@ private func keys(_ items: [UnassignedItem]?) -> Set<String> {
     #expect(model.claimingSessions.isEmpty)
   }
   #expect(!FileManager.default.fileExists(atPath: directory.path))
+}
+
+@Test func eachHeaderMenuItemCountsTheSessionsItActsOn() {
+  #expect(SessionListAction(list: .unassigned, sessions: []).title == "No Ended Sessions")
+  #expect(SessionListAction(list: .unassigned, sessions: ["a"]).title == "Dismiss 1 Ended Session")
+  #expect(SessionListAction(list: .unassigned, sessions: ["a", "b", "c"]).title == "Dismiss 3 Ended Sessions")
+  #expect(SessionListAction(list: .dismissed, sessions: ["a"]).title == "Restore 1 Session")
+  #expect(SessionListAction(list: .dismissed, sessions: []).title == "Restore All Sessions")
+  #expect(SessionListAction(list: .dismissed, sessions: ["a", "b"]).title == "Restore All 2 Sessions")
+}
+
+@MainActor
+@Test func theUnassignedMenuDismissesTheEndedSessionsOnScreenAndUndoReturnsThem() async throws {
+  let directory = try makeDirectory()
+  defer { try? FileManager.default.removeItem(at: directory) }
+  let model = await readyModel(directory)
+  let action = model.action(for: .unassigned)
+  #expect(action.title == "Dismiss 2 Ended Sessions")
+
+  await model.run(action).value
+
+  #expect(keys(model.projection?.unassigned) == ["codex:loose"])
+  #expect(keys(model.projection?.dismissed) == ["codex:done-1", "codex:done-2"])
+  let notice = try #require(model.unassignedNotice)
+  guard case .dismissed(let hidden) = notice else {
+    Issue.record("expected a dismissal, got \(notice)")
+    return
+  }
+  #expect(Set(hidden) == ["codex:done-1", "codex:done-2"])
+  #expect(model.action(for: .unassigned).title == "No Ended Sessions")
+
+  await model.undo(notice)?.value
+
+  #expect(keys(model.projection?.unassigned) == ["codex:loose", "codex:done-1", "codex:done-2"])
+  #expect(model.projection?.dismissed.isEmpty == true)
+  #expect(model.unassignedNotice == nil)
+}
+
+@MainActor
+@Test func restoreAllReturnsEveryDismissedSessionAndUndoHidesThemAgainButOneATaskTook() async throws {
+  let directory = try makeDirectory()
+  defer { try? FileManager.default.removeItem(at: directory) }
+  let board = try Board(dataDir: directory.path)
+  let all: Set = ["codex:loose", "codex:done-1", "codex:done-2"]
+  _ = try board.dismissSessions(sessionKeys: Array(all))
+  let model = await readyModel(directory)
+  let action = model.action(for: .dismissed)
+  #expect(action.title == "Restore All 3 Sessions")
+
+  await model.run(action).value
+
+  #expect(keys(model.projection?.unassigned) == all)
+  #expect(model.projection?.dismissed.isEmpty == true)
+  let notice = try #require(model.unassignedNotice)
+  guard case .restored(let returned) = notice else {
+    Issue.record("expected a restore, got \(notice)")
+    return
+  }
+  #expect(Set(returned) == all)
+  _ = try board.assignSession(sessionKey: "codex:done-2", taskId: "KAN-4", choice: .undecided)
+
+  await model.undo(notice)?.value
+
+  #expect(keys(model.projection?.dismissed) == ["codex:loose", "codex:done-1"])
+  #expect(model.projection?.unassigned.isEmpty == true)
+  #expect(model.unassignedNotice == nil)
+  let task = try #require(try board.snapshot().tasks.first { $0.id == "KAN-4" })
+  #expect(task.sessions.contains { $0.key == "codex:done-2" })
+}
+
+@MainActor
+@Test func restoreAllSkipsASessionAssignedSinceTheListWasRead() async throws {
+  let directory = try makeDirectory()
+  defer { try? FileManager.default.removeItem(at: directory) }
+  let board = try Board(dataDir: directory.path)
+  _ = try board.dismissSessions(sessionKeys: ["codex:loose", "codex:done-1"])
+  let model = await readyModel(directory)
+  let onScreen = model.action(for: .dismissed)
+  #expect(Set(onScreen.sessions) == ["codex:loose", "codex:done-1"])
+  _ = try board.assignSession(sessionKey: "codex:done-1", taskId: "KAN-4", choice: .undecided)
+
+  await model.run(onScreen).value
+
+  #expect(model.unassignedNotice == .restored(["codex:loose"]))
+  #expect(model.projection?.dismissed.isEmpty == true)
+  let task = try #require(try board.snapshot().tasks.first { $0.id == "KAN-4" })
+  #expect(task.sessions.contains { $0.key == "codex:done-1" })
+}
+
+/// Restoring adds to Unassigned, so the open page has nothing to move on from.
+@MainActor
+@Test func restoreAllAndItsUndoLeaveTheOpenSessionsPage() async throws {
+  let directory = try makeDirectory()
+  defer { try? FileManager.default.removeItem(at: directory) }
+  _ = try Board(dataDir: directory.path).dismissSessions(sessionKeys: ["codex:loose", "codex:done-1"])
+  let model = await readyModel(directory)
+  await model.open(.session("codex:done-1"))
+
+  await model.run(model.action(for: .dismissed)).value
+  #expect(model.openDetail == .session("codex:done-1"))
+  await model.undo(try #require(model.unassignedNotice))?.value
+
+  #expect(keys(model.projection?.dismissed) == ["codex:loose", "codex:done-1"])
+  #expect(model.openDetail == .session("codex:done-1"))
+}
+
+/// An `undismiss` of sessions that aren't dismissed writes nothing, but holds them while it runs.
+@MainActor
+@Test func aHeaderMenuItemCountsOnlyTheSessionsNoOtherWriteHolds() async throws {
+  let directory = try makeDirectory()
+  defer { try? FileManager.default.removeItem(at: directory) }
+  let model = await readyModel(directory)
+
+  let holding = model.undismiss(sessions: ["codex:done-1"])
+  let action = model.action(for: .unassigned)
+  #expect(action.title == "Dismiss 1 Ended Session")
+  await holding.value
+  #expect(model.action(for: .unassigned).title == "Dismiss 2 Ended Sessions")
+  await model.run(action).value
+
+  #expect(model.unassignedNotice == .dismissed(["codex:done-2"]))
+  #expect(keys(model.projection?.unassigned) == ["codex:loose", "codex:done-1"])
+}
+
+@MainActor
+@Test func thePaletteDismissesTheEndedSessionsNoOtherWriteHolds() async throws {
+  let directory = try makeDirectory()
+  defer { try? FileManager.default.removeItem(at: directory) }
+  let model = await readyModel(directory)
+  func entry() -> PaletteEntry? { model.paletteEntries.first { $0.title == "Dismiss Ended Sessions" } }
+  #expect(entry() != nil)
+
+  let holdingBoth = model.undismiss(sessions: ["codex:done-1", "codex:done-2"])
+  #expect(entry() == nil, "the palette offers sessions that another write holds")
+  await holdingBoth.value
+  let holdingOne = model.undismiss(sessions: ["codex:done-1"])
+  let offered = try #require(entry())
+  await holdingOne.value
+
+  model.paletteOpen = true
+  await model.perform(offered.action)
+
+  #expect(!model.paletteOpen)
+  #expect(model.unassignedNotice == .dismissed(["codex:done-2"]))
+  #expect(keys(model.projection?.unassigned) == ["codex:loose", "codex:done-1"])
+  await model.perform(try #require(entry()).action)
+  #expect(keys(model.projection?.dismissed) == ["codex:done-1", "codex:done-2"])
+  #expect(entry() == nil, "the palette offers to dismiss with no ended session left")
 }

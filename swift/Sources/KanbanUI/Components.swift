@@ -1110,24 +1110,6 @@ struct NewTaskTitleField: View {
   }
 }
 
-struct DismissAllEndedButton: View {
-  let model: BoardModel
-
-  var body: some View {
-    let ended = model.projection?.endedUnassigned ?? []
-    if !ended.isEmpty {
-      Button {
-        model.dismissEnded(sessions: ended)
-      } label: {
-        Text("Dismiss All Ended").foregroundStyle(Theme.inkSecondary)
-      }
-      .buttonStyle(KanbanButtonStyle(kind: .ghost, height: 20))
-      .disabled(model.claimingSessions.isSuperset(of: ended))
-      .help("Dismiss every ended session in this list")
-    }
-  }
-}
-
 /// The board window's root keeps its keys away while a session's title field is open, on its row or its page.
 struct UnassignedTitleEditing: PreferenceKey {
   static let defaultValue = false
@@ -1175,12 +1157,9 @@ struct UnassignedNoticeRow: View {
           .fixedSize(horizontal: false, vertical: true)
         Spacer(minLength: 0)
       case .dismissed(let sessionKeys):
-        Text("Dismissed \(sessionKeys.count) \(sessionKeys.count == 1 ? "session" : "sessions")")
-          .foregroundStyle(Theme.inkSecondary)
-          .lineLimit(1)
-        Spacer(minLength: 0)
-        Button("Undo") { model.undismiss(sessions: sessionKeys) }
-          .buttonStyle(KanbanButtonStyle(kind: .ghost, height: 20))
+        undoable("Dismissed", sessionKeys)
+      case .restored(let sessionKeys):
+        undoable("Restored", sessionKeys)
       }
       Button {
         model.unassignedNotice = nil
@@ -1194,6 +1173,15 @@ struct UnassignedNoticeRow: View {
     .font(Theme.Font.small)
     .padding(.trailing, 8)
     .padding(.vertical, 2)
+  }
+
+  @ViewBuilder private func undoable(_ verb: String, _ sessionKeys: [String]) -> some View {
+    Text("\(verb) \(sessionKeys.count) \(sessionKeys.count == 1 ? "session" : "sessions")")
+      .foregroundStyle(Theme.inkSecondary)
+      .lineLimit(1)
+    Spacer(minLength: 0)
+    Button("Undo") { model.undo(notice) }
+      .buttonStyle(KanbanButtonStyle(kind: .ghost, height: 20))
   }
 }
 

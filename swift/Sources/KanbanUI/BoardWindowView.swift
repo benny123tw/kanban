@@ -652,6 +652,9 @@ private struct SessionLists: View {
   /// The open session, from when it opens until its row is in view below the pinned header, the user scrolls, or a
   /// list opens or closes.
   @State private var rowToUncover: String?
+  /// From when Dismissed collapses under its pinned header until that header is at the bottom of the view, the user
+  /// scrolls, or a list or a session opens.
+  @State private var landingDismissedHeader = false
 
   static let rowGap: CGFloat = 2
   static let listGap: CGFloat = 8
@@ -673,6 +676,7 @@ private struct SessionLists: View {
           }
           DismissedSection(model: model, uncovering: uncovering) {
             // The lazy stack's estimate of where the content ends can be far off.
+            landingDismissedHeader = true
             proxy.scrollTo(DismissedHeader(), anchor: .bottom)
           }
         }
@@ -680,19 +684,39 @@ private struct SessionLists: View {
         .background(alignment: .top) { Color.clear.frame(height: 1).id(ListTop()) }
       }
       .scrollIndicators(.automatic)
+      // The lazy stack measures the rows the scroll brings into view, which can push the header below the view again.
+      .onScrollGeometryChange(for: ListEnd.self, of: ListEnd.init) { old, new in
+        guard landingDismissedHeader else { return }
+        if new.inView {
+          landingDismissedHeader = false
+        } else if new.contentHeight != old.contentHeight {
+          proxy.scrollTo(DismissedHeader(), anchor: .bottom)
+        }
+      }
       // A click, the palette, or J, K, and Dismiss on a session's page can open one whose row is out of view.
       .onChange(of: model.openDetail) {
         rowToUncover = nil
+        landingDismissedHeader = false
         guard case .session(let key) = model.openDetail else { return }
         rowToUncover = key
         proxy.scrollTo(key)
       }
       // `scrollTo` leaves the phase idle, so only the user's own scrolling ends the wait here.
       .onScrollPhaseChange { _, phase in
-        if phase == .tracking || phase == .interacting { rowToUncover = nil }
+        if phase == .tracking || phase == .interacting {
+          rowToUncover = nil
+          landingDismissedHeader = false
+        }
       }
-      .onChange(of: model.unassignedExpanded) { rowToUncover = nil }
-      .onChange(of: model.dismissedExpanded) { rowToUncover = nil }
+      .onChange(of: model.unassignedExpanded) {
+        rowToUncover = nil
+        landingDismissedHeader = false
+      }
+      .onChange(of: model.dismissedExpanded) {
+        rowToUncover = nil
+        // The collapse starts the landing from the header's own `onChange`, which can run before this one.
+        if model.dismissedExpanded { landingDismissedHeader = false }
+      }
     }
   }
 }
@@ -700,6 +724,22 @@ private struct SessionLists: View {
 private struct ListTop: Hashable {}
 
 private struct DismissedHeader: Hashable {}
+
+/// With Dismissed collapsed, its header is the last thing in the list.
+private struct ListEnd: Equatable {
+  /// A scroll can stop a pixel short of the end, which is a whole point on a 1x display.
+  private static let pixel: CGFloat = 1
+
+  let contentHeight: CGFloat
+  /// False while the scroll view is past an end that the lazy stack's estimate put too early.
+  let inView: Bool
+
+  init(_ geometry: ScrollGeometry) {
+    contentHeight = geometry.contentSize.height
+    let below = geometry.contentSize.height - geometry.visibleRect.maxY
+    inView = below >= -SessionLists.rounding && below <= Self.pixel + SessionLists.rounding
+  }
+}
 
 /// The open session's row and the height of a pinned header above it.
 private struct UncoveredRow: Hashable {}
@@ -757,36 +797,43 @@ extension View {
 }
 
 private struct SessionDisclosure: View {
-  let title: String
+  let list: SessionListKind
   let count: Int
-  let expanded: Bool
-  let toggle: () -> Void
+  let model: BoardModel
   /// Runs when the list collapses while it is pinned, from here or from the popover's Unassigned header.
   let collapsedWhilePinned: () -> Void
   /// Pinned, the header has rows under it.
   @State private var pinned = false
 
   var body: some View {
-    Button {
-      withAnimation(Theme.Motion.disclosure, toggle)
-    } label: {
-      HStack(spacing: 8) {
-        Image(systemName: "chevron.right")
-          .font(.system(size: 8.5, weight: .bold))
-          .rotationEffect(.degrees(expanded ? 90 : 0))
-        Text(title).font(.system(size: 12, weight: .medium))
-        Spacer()
-        Text("\(count)").font(Theme.Font.meta).monospacedDigit()
+    let expanded = model.isExpanded(list)
+    HStack(spacing: 2) {
+      Button {
+        model.toggle(list)
+      } label: {
+        HStack(spacing: 8) {
+          Image(systemName: "chevron.right")
+            .font(.system(size: 8.5, weight: .bold))
+            .rotationEffect(.degrees(expanded ? 90 : 0))
+          Text(list.title).font(.system(size: 12, weight: .medium))
+          Spacer()
+          Text("\(count)").font(Theme.Font.meta).monospacedDigit()
+        }
+        .foregroundStyle(Theme.inkTertiary)
+        .padding(.leading, 8)
+        .frame(height: Theme.Metric.navRowHeight)
+        .contentShape(Rectangle())
       }
-      .foregroundStyle(Theme.inkTertiary)
-      .padding(.horizontal, 8)
-      .frame(height: Theme.Metric.navRowHeight)
-      .contentShape(Rectangle())
+      .buttonStyle(.plain)
+      .accessibilityLabel("\(list.title), \(count) sessions")
+      .accessibilityValue(expanded ? "expanded" : "collapsed")
+      SessionListMenu(list: list, model: model)
     }
-    .buttonStyle(.plain)
+    .padding(.trailing, 4)
+    .contentShape(Rectangle())
+    .contextMenu { SessionListMenuItems(list: list, model: model) }
+    // Outside the context menu, so that its items are disabled too.
     .disabled(count == 0)
-    .accessibilityLabel("\(title), \(count) sessions")
-    .accessibilityValue(expanded ? "expanded" : "collapsed")
     .background(Theme.sidebar)
     .overlay(alignment: .bottom) {
       if pinned { Hairline() }
@@ -815,11 +862,8 @@ private struct UnassignedSection: View {
 
   var body: some View {
     let items = model.projection?.unassigned ?? []
-    let expanded = model.unassignedExpanded && !items.isEmpty
     Section {
-      if expanded {
-        DismissAllEndedButton(model: model)
-          .padding(.leading, 17)
+      if model.isExpanded(.unassigned) {
         ForEach(items) { item in
           let selected = model.openDetail == .session(item.id)
           UnassignedRow(item: item, model: model, selected: selected) {
@@ -834,12 +878,7 @@ private struct UnassignedSection: View {
           .padding(.top, 4)
       }
     } header: {
-      SessionDisclosure(title: "Unassigned", count: items.count, expanded: expanded) {
-        model.unassignedNotice = nil
-        model.unassignedExpanded.toggle()
-      } collapsedWhilePinned: {
-        collapsedWhilePinned()
-      }
+      SessionDisclosure(list: .unassigned, count: items.count, model: model, collapsedWhilePinned: collapsedWhilePinned)
     } footer: {
       if model.projection?.dismissed.isEmpty == false {
         Color.clear.frame(height: SessionLists.listGap - 2 * SessionLists.rowGap)
@@ -867,11 +906,9 @@ private struct DismissedSection: View {
           }
         }
       } header: {
-        SessionDisclosure(title: "Dismissed", count: items.count, expanded: model.dismissedExpanded) {
-          model.dismissedExpanded.toggle()
-        } collapsedWhilePinned: {
-          collapsedWhilePinned()
-        }
+        SessionDisclosure(
+          list: .dismissed, count: items.count, model: model, collapsedWhilePinned: collapsedWhilePinned
+        )
         .id(DismissedHeader())
       }
     }
