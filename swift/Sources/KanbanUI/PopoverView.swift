@@ -176,8 +176,7 @@ public struct PopoverView: View {
         Hairline()
         LazyVStack(alignment: .leading, spacing: 0) {
           PopoverRowButton {
-            model.unassignedNotice = nil
-            withAnimation(Theme.Motion.disclosure) { model.unassignedExpanded.toggle() }
+            model.toggle(.unassigned)
           } content: {
             HStack(spacing: 10) {
               Image(systemName: "chevron.right")
@@ -188,13 +187,16 @@ public struct PopoverView: View {
               Text("\(projection.unassigned.count)").font(Theme.Font.meta).monospacedDigit()
             }
             .foregroundStyle(Theme.inkSecondary)
+            // Room for the menu button over the row's trailing edge.
+            .padding(.trailing, 20)
           }
           .accessibilityLabel("Unassigned, \(projection.unassigned.count) sessions")
           .accessibilityValue(model.unassignedExpanded ? "expanded" : "collapsed")
+          .overlay(alignment: .trailing) {
+            SessionListMenu(list: .unassigned, model: model).padding(.trailing, 4)
+          }
+          .contextMenu { SessionListMenuItems(list: .unassigned, model: model) }
           if model.unassignedExpanded {
-            DismissAllEndedButton(model: model)
-              .padding(.leading, 17)
-              .padding(.bottom, 2)
             ForEach(projection.unassigned) { item in
               UnassignedRow(item: item, model: model, compact: true) { openBoard(showing: .session(item.id)) }
             }

@@ -132,11 +132,12 @@ extension PaletteWindowTests {
     }
   }
 
-  private func hostLists(unassigned: Int, dismissed: Int) async throws -> (Hosted, SessionList) {
+  private func hostLists(unassigned: Int, dismissed: Int, ended: Bool = false) async throws -> (Hosted, SessionList) {
     let hosted = try await host(showing: .board())
     hosted.window.appearance = NSAppearance(named: .darkAqua)
     hosted.board.snapshot = snapshot(
-      tasks: Self.listBoard, unassigned: (1...unassigned).map { session("u-\($0)", last: UInt64($0)) },
+      tasks: Self.listBoard,
+      unassigned: (1...unassigned).map { session("u-\($0)", last: UInt64($0), ended: ended) },
       dismissed: (1...dismissed).map { session("d-\($0)", last: UInt64($0)) })
     await hosted.model.refresh()
     let list = try SessionList(hosted)
@@ -199,6 +200,43 @@ extension PaletteWindowTests {
         list.scroll.documentVisibleRect.minY == 0
           && (try? list.picture().difference(at: 0, from: collapsed, at: 0, height: Self.headerStrip)) == 0
       }, "the list is at \(list.scroll.documentVisibleRect.minY) instead of its top")
+  }
+
+  /// Collapse in the header's menu goes the way of a click on the header.
+  @Test func collapsingFromThePinnedHeadersMenuLeavesTheHeaderAtTheTop() async throws {
+    let (hosted, list) = try await hostLists(unassigned: 200, dismissed: 120)
+    defer { hosted.close() }
+    hosted.model.dismissedExpanded = true
+    await list.settle()
+    let collapsed = try list.picture()
+    hosted.model.unassignedExpanded = true
+    await list.scroll(to: 2_000)
+    let frame = list.scroll.convert(list.scroll.bounds, to: nil)
+
+    let menu = try #require(
+      try hosted.host.contextMenu(at: NSPoint(x: frame.minX + 50, y: frame.maxY - Theme.Metric.navRowHeight / 2)))
+    try menu.run("Collapse Unassigned")
+
+    #expect(
+      await eventually(in: hosted.window) {
+        list.scroll.documentVisibleRect.minY == 0
+          && (try? list.picture().difference(at: 0, from: collapsed, at: 0, height: Self.headerStrip)) == 0
+      }, "the list is at \(list.scroll.documentVisibleRect.minY) instead of its top")
+  }
+
+  /// No row of actions sits between the header and the sessions, also with ended ones among them.
+  @Test func theFirstSessionsRowSitsRightBelowItsHeader() async throws {
+    let (hosted, list) = try await hostLists(unassigned: 5, dismissed: 1, ended: true)
+    defer { hosted.close() }
+    hosted.model.unassignedExpanded = true
+    await hosted.model.open(.session("codex:u-5"))
+
+    var row: ClosedRange<CGFloat>?
+    #expect(
+      await eventually(in: hosted.window) {
+        row = try? list.picture().openRow()
+        return row.map { abs($0.lowerBound - Theme.Metric.navRowHeight - 2) < 1 } ?? false
+      }, "the first row starts at \(String(describing: row?.lowerBound))")
   }
 
   /// The popover's Unassigned header collapses the same list, while the sidebar can be deep in Dismissed.

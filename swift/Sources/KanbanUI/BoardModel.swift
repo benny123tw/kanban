@@ -48,6 +48,8 @@ public enum UnassignedNotice: Equatable, Sendable {
   case failed(String)
   /// The sessions a dismissal hid, which Undo returns.
   case dismissed([String])
+  /// The sessions Restore All returned, which Undo hides again.
+  case restored([String])
 }
 
 struct ArchiveDoneConfirmation {
@@ -897,6 +899,24 @@ public final class BoardModel {
     changeDismissal(of: sessionKeys, notice: nil) { try $0.undismissSessions(sessionKeys: $1) }
   }
 
+  /// Returns dismissed sessions to Unassigned. The notice then offers Undo for the ones it returned.
+  @discardableResult
+  public func restoreAll(sessions sessionKeys: [String]) -> Task<Void, Never> {
+    changeDismissal(of: sessionKeys, notice: UnassignedNotice.restored) {
+      try $0.undismissSessions(sessionKeys: $1)
+    }
+  }
+
+  @discardableResult
+  public func undo(_ notice: UnassignedNotice) -> Task<Void, Never>? {
+    switch notice {
+    case .failed: nil
+    case .dismissed(let sessionKeys): undismiss(sessions: sessionKeys)
+    case .restored(let sessionKeys):
+      changeDismissal(of: sessionKeys, notice: nil) { try $0.dismissSessions(sessionKeys: $1) }
+    }
+  }
+
   /// Reserves the sessions before the write's task starts, so nothing else can claim them in
   /// between, and leaves out any that another write holds.
   private func changeDismissal(
@@ -910,8 +930,9 @@ public final class BoardModel {
       let changed = await writeDismissal(of: reserved, write)
       // An Undo skips sessions that are still reserved, so the notice waits until they are free.
       guard let notice, !changed.isEmpty else { return }
-      unassignedNotice = notice(changed)
-      guard case .session(let key) = openDetail, changed.contains(key) else { return }
+      let shown = notice(changed)
+      unassignedNotice = shown
+      guard case .dismissed = shown, case .session(let key) = openDetail, changed.contains(key) else { return }
       let next = unassignedSession(after: key, in: listed)
       await replacePage(ofSession: key, with: next.map { .session($0) }, ifStillOn: startedOn)
     }

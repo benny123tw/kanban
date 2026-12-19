@@ -11,6 +11,7 @@ public enum PaletteAction: Hashable, Sendable {
   case pin(String), unpin(String)
   case snooze(String, SnoozePreset), endSnooze(String)
   case markAllSeen([SeenMark])
+  case dismissEndedSessions([String])
 }
 
 /// In the order the palette lists them.
@@ -215,6 +216,11 @@ extension BoardModel {
     if page == .catchUp, let marks = projection?.catchUpMarks, !marks.isEmpty {
       entries.append(.command("markAllSeen", "Mark All as Seen", .markAllSeen(marks)))
     }
+    let dismissEnded = action(for: .unassigned)
+    if canRun(dismissEnded) {
+      entries.append(
+        .command("dismissEndedSessions", "Dismiss Ended Sessions", .dismissEndedSessions(dismissEnded.sessions)))
+    }
     entries.append(.command("newTask", "New Task", keyAction: .newTask, .newTask))
     entries.append(.command("refresh", "Refresh", keyAction: .refresh, .refresh))
     entries.append(.command("keyboardShortcuts", "Keyboard Shortcuts", .keyboardShortcuts))
@@ -255,6 +261,7 @@ extension BoardModel {
     case .snooze(let taskID, let preset): await snooze(taskID, preset)
     case .endSnooze(let taskID): await endSnooze(of: taskID)
     case .markAllSeen(let marks): await markSeen(marks)
+    case .dismissEndedSessions(let sessionKeys): await dismissEnded(sessions: sessionKeys).value
     }
   }
 }
