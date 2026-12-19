@@ -649,11 +649,14 @@ private struct NavRow<Glyph: View>: View {
 /// while its rows scroll under it, until the next header pushes it out.
 private struct SessionLists: View {
   let model: BoardModel
-  /// The open session, from when it opens until its row is in view below the pinned header.
+  /// The open session, from when it opens until its row is in view below the pinned header, the user scrolls, or a
+  /// list opens or closes.
   @State private var rowToUncover: String?
 
   static let rowGap: CGFloat = 2
   static let listGap: CGFloat = 8
+  /// Positions in the scroll view can be off by a fraction of a point.
+  nonisolated static let rounding: CGFloat = 0.5
   nonisolated static let content = "sessionListContent"
 
   var body: some View {
@@ -665,47 +668,38 @@ private struct SessionLists: View {
       }
       ScrollView(.vertical) {
         LazyVStack(alignment: .leading, spacing: Self.rowGap, pinnedViews: [.sectionHeaders]) {
-          UnassignedSection(model: model, uncovering: uncovering)
-          DismissedSection(model: model, uncovering: uncovering)
+          UnassignedSection(model: model, uncovering: uncovering) {
+            proxy.scrollTo(ListTop(), anchor: .top)
+          }
+          DismissedSection(model: model, uncovering: uncovering) {
+            // The lazy stack's estimate of where the content ends can be far off.
+            proxy.scrollTo(DismissedHeader(), anchor: .bottom)
+          }
         }
         .coordinateSpace(.named(Self.content))
-        .background(alignment: .top) { Color.clear.frame(height: 1).id(ListEnd.top) }
-        .background(alignment: .bottom) { Color.clear.frame(height: 1).id(ListEnd.bottom) }
+        .background(alignment: .top) { Color.clear.frame(height: 1).id(ListTop()) }
       }
       .scrollIndicators(.automatic)
-      // J, K, and Dismiss on a session's page can open one whose row is out of view.
+      // A click, the palette, or J, K, and Dismiss on a session's page can open one whose row is out of view.
       .onChange(of: model.openDetail) {
         rowToUncover = nil
         guard case .session(let key) = model.openDetail else { return }
-        if isListed(key) { rowToUncover = key }
+        rowToUncover = key
         proxy.scrollTo(key)
       }
-      // The lazy stack places a row it hasn't built by estimating the rows above it, so a scroll to the row can end
-      // short of it. Each scroll measures more of those rows, and the next one lands closer.
-      .onScrollGeometryChange(for: CGFloat.self) { $0.contentOffset.y } action: { _, _ in
-        if let rowToUncover { proxy.scrollTo(rowToUncover) }
+      // `scrollTo` leaves the phase idle, so only the user's own scrolling ends the wait here.
+      .onScrollPhaseChange { _, phase in
+        if phase == .tracking || phase == .interacting { rowToUncover = nil }
       }
-      // Collapsing a list from under its pinned header would leave the view in the other list.
-      .onChange(of: model.unassignedExpanded) {
-        if !model.unassignedExpanded { proxy.scrollTo(ListEnd.top, anchor: .top) }
-      }
-      .onChange(of: model.dismissedExpanded) {
-        if !model.dismissedExpanded { proxy.scrollTo(ListEnd.bottom, anchor: .bottom) }
-      }
+      .onChange(of: model.unassignedExpanded) { rowToUncover = nil }
+      .onChange(of: model.dismissedExpanded) { rowToUncover = nil }
     }
   }
-
-  /// Only a row in an expanded list can come into view.
-  private func isListed(_ key: String) -> Bool {
-    let projection = model.projection
-    return model.unassignedExpanded && projection?.unassigned.contains { $0.id == key } == true
-      || model.dismissedExpanded && projection?.dismissed.contains { $0.id == key } == true
-  }
 }
 
-private enum ListEnd: Hashable {
-  case top, bottom
-}
+private struct ListTop: Hashable {}
+
+private struct DismissedHeader: Hashable {}
 
 /// The open session's row and the height of a pinned header above it.
 private struct UncoveredRow: Hashable {}
@@ -718,8 +712,8 @@ private struct Uncovering {
   let finish: () -> Void
 }
 
-/// Its height is the proposed height plus `extra`, so as a bottom-aligned background it reaches `extra` above its view.
-/// A negative top padding or an alignment guide places a view there too, but `scrollTo` then misses the extra height.
+/// Reports the proposed height plus `extra`, so as a bottom-aligned background it reaches `extra` above its view.
+/// `scrollTo` goes by the size a view reports.
 private struct ReachingAbove: Layout {
   let extra: CGFloat
 
@@ -740,7 +734,7 @@ private struct UncoverMark: View {
       .id(UncoveredRow())
       .onGeometryChange(for: Bool.self) { geometry in
         guard let visible = geometry.bounds(of: .scrollView) else { return false }
-        return visible.minY <= 0 && visible.maxY >= geometry.size.height
+        return visible.minY <= SessionLists.rounding && visible.maxY >= geometry.size.height - SessionLists.rounding
       } action: {
         inView = $0
         settle()
@@ -767,7 +761,10 @@ private struct SessionDisclosure: View {
   let count: Int
   let expanded: Bool
   let toggle: () -> Void
-  @State private var rowsUnder = false
+  /// Runs when the list collapses while it is pinned, from here or from the popover's Unassigned header.
+  let collapsedWhilePinned: () -> Void
+  /// Pinned, the header has rows under it.
+  @State private var pinned = false
 
   var body: some View {
     Button {
@@ -792,14 +789,21 @@ private struct SessionDisclosure: View {
     .accessibilityValue(expanded ? "expanded" : "collapsed")
     .background(Theme.sidebar)
     .overlay(alignment: .bottom) {
-      if rowsUnder { Hairline() }
+      if pinned { Hairline() }
     }
-    // A pinned header sits at the top of the scroll view. So does the Unassigned header before the list scrolls, but
-    // only that one is also at the top of the content.
+    // A pinned header is at the top of the scroll view, or partly above it while the next header pushes it out. So is
+    // the Unassigned header before the list scrolls, but only that one is also at the top of the content.
     .onGeometryChange(for: Bool.self) { geometry in
-      geometry.frame(in: .scrollView).minY <= 0 && geometry.frame(in: .named(SessionLists.content)).minY > 0
+      let top = geometry.frame(in: .scrollView).minY
+      return top <= SessionLists.rounding && top > -geometry.size.height
+        && geometry.frame(in: .named(SessionLists.content)).minY > SessionLists.rounding
     } action: {
-      rowsUnder = $0
+      pinned = $0
+    }
+    // Collapsing from under a pinned header would leave the view in the other list. The header still has its place from
+    // before the collapse here.
+    .onChange(of: expanded) {
+      if !expanded && pinned { collapsedWhilePinned() }
     }
   }
 }
@@ -807,6 +811,7 @@ private struct SessionDisclosure: View {
 private struct UnassignedSection: View {
   let model: BoardModel
   let uncovering: Uncovering
+  let collapsedWhilePinned: () -> Void
 
   var body: some View {
     let items = model.projection?.unassigned ?? []
@@ -832,9 +837,13 @@ private struct UnassignedSection: View {
       SessionDisclosure(title: "Unassigned", count: items.count, expanded: expanded) {
         model.unassignedNotice = nil
         model.unassignedExpanded.toggle()
+      } collapsedWhilePinned: {
+        collapsedWhilePinned()
       }
     } footer: {
-      Color.clear.frame(height: SessionLists.listGap - 2 * SessionLists.rowGap)
+      if model.projection?.dismissed.isEmpty == false {
+        Color.clear.frame(height: SessionLists.listGap - 2 * SessionLists.rowGap)
+      }
     }
   }
 }
@@ -842,6 +851,7 @@ private struct UnassignedSection: View {
 private struct DismissedSection: View {
   let model: BoardModel
   let uncovering: Uncovering
+  let collapsedWhilePinned: () -> Void
 
   var body: some View {
     let items = model.projection?.dismissed ?? []
@@ -859,7 +869,10 @@ private struct DismissedSection: View {
       } header: {
         SessionDisclosure(title: "Dismissed", count: items.count, expanded: model.dismissedExpanded) {
           model.dismissedExpanded.toggle()
+        } collapsedWhilePinned: {
+          collapsedWhilePinned()
         }
+        .id(DismissedHeader())
       }
     }
   }

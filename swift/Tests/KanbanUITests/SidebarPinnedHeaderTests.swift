@@ -39,6 +39,40 @@ extension PaletteWindowTests {
       for _ in 0..<5 { await hosted.window.update() }
     }
 
+    /// Drawing the list lets the lazy stack measure the rows it built, which can move the content.
+    func draw() async throws {
+      for _ in 0..<20 {
+        _ = try picture()
+        await hosted.window.update()
+      }
+    }
+
+    /// The list's height follows a collapse over several frames.
+    func waitForTheAnimation() async throws {
+      try await waitUntilStill { scroll.documentView?.bounds.height ?? 0 }
+      try await draw()
+    }
+
+    private func waitUntilStill(_ measure: () -> CGFloat) async throws {
+      var values: [CGFloat] = []
+      try #require(
+        await eventually(in: hosted.window) {
+          _ = try? picture()
+          values.append(measure())
+          try? await Task.sleep(for: .milliseconds(20))
+          return values.count > 5 && Set(values.suffix(5)).count == 1
+        })
+    }
+
+    /// A mouse wheel's turn down the list, far enough to take a row out of view, which SwiftUI reports as the user's
+    /// own scrolling. AppKit can animate the scroll it makes.
+    func turnTheWheel() async throws {
+      let event = try #require(
+        CGEvent(scrollWheelEvent2Source: nil, units: .line, wheelCount: 1, wheel1: -30, wheel2: 0, wheel3: 0))
+      scroll.scrollWheel(with: try #require(NSEvent(cgEvent: event)))
+      try await waitUntilStill { scroll.documentVisibleRect.minY }
+    }
+
     func picture() throws -> ListPicture {
       let frame = scroll.convert(scroll.bounds, to: hosted.host)
       let rep = try #require(hosted.host.bitmapImageRepForCachingDisplay(in: frame))
@@ -59,13 +93,15 @@ extension PaletteWindowTests {
       return sample
     }
 
-    /// How many pixels of a strip of this picture differ from those of a strip of `other`, across the list but for the
-    /// scroller's side.
-    func difference(at top: CGFloat, from other: ListPicture, at otherTop: CGFloat, height: CGFloat) -> Int {
+    /// How many pixels of a strip of this picture differ from those of a strip of `other`, across the list from
+    /// `leading` but for the scroller's side.
+    func difference(
+      at top: CGFloat, from other: ListPicture, at otherTop: CGFloat, height: CGFloat, leading: CGFloat = 0
+    ) -> Int {
       let width = Int((size.width - 20) * scale)
       return (0..<Int(height * scale)).reduce(0) { count, row in
         count
-          + (0..<width).count { column in
+          + (Int(leading * scale)..<width).count { column in
             let x = CGFloat(column) / scale
             let y = CGFloat(row) / scale
             return zip(pixel(x: x, y: top + y), other.pixel(x: x, y: otherTop + y)).contains { abs($0 - $1) > 16 }
@@ -145,6 +181,7 @@ extension PaletteWindowTests {
     }
   }
 
+  /// A header collapses its list in `Theme.Motion.disclosure`, which the scroll must not fight.
   @Test func collapsingUnassignedUnderItsPinnedHeaderLeavesTheHeaderAtTheTop() async throws {
     let (hosted, list) = try await hostLists(unassigned: 200, dismissed: 120)
     defer { hosted.close() }
@@ -154,14 +191,36 @@ extension PaletteWindowTests {
     hosted.model.unassignedExpanded = true
     await list.scroll(to: 2_000)
 
-    hosted.model.unassignedExpanded = false
+    withAnimation(Theme.Motion.disclosure) { hosted.model.unassignedExpanded = false }
 
-    await list.settle()
-    let difference = try list.picture().difference(at: 0, from: collapsed, at: 0, height: Self.headerStrip)
-    #expect(difference < Self.similar, "the top of the list differs from the Unassigned header by \(difference)")
+    #expect(
+      await eventually(in: hosted.window) {
+        list.scroll.documentVisibleRect.minY == 0
+          && (try? list.picture().difference(at: 0, from: collapsed, at: 0, height: Self.headerStrip)) == 0
+      }, "the list is at \(list.scroll.documentVisibleRect.minY) instead of its top")
   }
 
-  /// Unassigned stays open above, so the collapsed Dismissed header ends up at the bottom of the list.
+  /// The popover's Unassigned header collapses the same list, while the sidebar can be deep in Dismissed.
+  @Test func collapsingUnassignedWhileDismissedIsPinnedLeavesDismissedPinned() async throws {
+    let (hosted, list) = try await hostLists(unassigned: 200, dismissed: 120)
+    defer { hosted.close() }
+    hosted.model.dismissedExpanded = true
+    await list.settle()
+    let atRest = try list.picture()
+    hosted.model.unassignedExpanded = true
+    await list.settle()
+    await list.scroll(to: list.bottom - 3_000)
+
+    withAnimation(Theme.Motion.disclosure) { hosted.model.unassignedExpanded = false }
+
+    try await list.waitForTheAnimation()
+    let difference = try list.picture().difference(
+      at: 0, from: atRest, at: Self.dismissedHeaderAtRest, height: Self.headerStrip)
+    #expect(difference < Self.similar, "the top of the list differs from the Dismissed header by \(difference)")
+  }
+
+  /// Unassigned stays open above, so the collapsed Dismissed header ends up at the bottom of the list. Its chevron
+  /// there can sit half a point off the pixel grid, so only the title and count are compared.
   @Test func collapsingDismissedUnderItsPinnedHeaderKeepsTheHeaderInView() async throws {
     let (hosted, list) = try await hostLists(unassigned: 200, dismissed: 120)
     defer { hosted.close() }
@@ -171,18 +230,23 @@ extension PaletteWindowTests {
     await list.settle()
     await list.scroll(to: list.bottom - 1_000)
 
-    hosted.model.dismissedExpanded = false
+    withAnimation(Theme.Motion.disclosure) { hosted.model.dismissedExpanded = false }
 
-    await list.settle()
-    let picture = try list.picture()
-    let lowest = picture.size.height - Theme.Metric.navRowHeight
-    let best = stride(from: 0, through: lowest, by: 1).map {
-      picture.difference(at: $0, from: collapsed, at: Self.dismissedHeaderAtRest, height: Self.headerStrip)
-    }.min() ?? .max
-    #expect(best < Self.similar, "no strip of the list matches the Dismissed header, the nearest differs by \(best)")
+    try await list.waitForTheAnimation()
+    var best = Int.max
+    #expect(
+      await eventually(in: hosted.window) {
+        guard let picture = try? list.picture() else { return false }
+        best = stride(from: 0, through: picture.size.height - Self.headerStrip, by: 1).map {
+          picture.difference(
+            at: $0, from: collapsed, at: Self.dismissedHeaderAtRest, height: Self.headerStrip, leading: 20)
+        }.min() ?? .max
+        return best < Self.similar
+      }, "no strip of the list matches the Dismissed header, the nearest differs by \(best)")
   }
 
-  /// J, K, and Dismiss on a session's page open the next session, whose row can be just above the view or far from it.
+  /// A click, the palette, and J, K, and Dismiss on a session's page open a session whose row can be just above the
+  /// view or far from it.
   @Test(arguments: [true, false])
   func openingASessionLeavesItsRowBelowThePinnedHeader(inUnassigned: Bool) async throws {
     let (hosted, list) = try await hostLists(unassigned: 200, dismissed: 200)
@@ -214,8 +278,51 @@ extension PaletteWindowTests {
     }
 
     await list.scroll(to: 6_000)
-    for _ in 0..<20 { await hosted.window.update() }
+    try await list.draw()
     #expect(list.scroll.documentVisibleRect.minY == 6_000, "the list went back to the open row")
+  }
+
+  /// A long notice below the list leaves it shorter than a row and a header, so the list never finishes going to the
+  /// open row.
+  private func hostAShortList() async throws -> (Hosted, SessionList) {
+    let (hosted, list) = try await hostLists(unassigned: 200, dismissed: 40)
+    hosted.model.unassignedExpanded = true
+    hosted.model.unassignedNotice = .failed(String(repeating: "The session could not be assigned. ", count: 13))
+    await list.settle()
+    let height = list.scroll.bounds.height
+    try #require(height < 2 * Theme.Metric.navRowHeight, "the list is \(height) pt tall")
+    await list.scroll(to: 2_000)
+    await hosted.model.open(.session("codex:u-170"))
+    try await list.draw()
+    return (hosted, list)
+  }
+
+  /// Nothing may pull the list back to the open row once the user scrolls, even while it waits for the row.
+  @Test func scrollingByHandStopsTheListGoingToTheOpenRow() async throws {
+    let (hosted, list) = try await hostAShortList()
+    defer { hosted.close() }
+    let atTheRow = list.scroll.documentVisibleRect.minY
+
+    try await list.turnTheWheel()
+
+    let scrolled = list.scroll.documentVisibleRect.minY
+    try await list.draw()
+    #expect(scrolled > atTheRow + list.scroll.bounds.height, "the wheel did not take the open row out of view")
+    #expect(list.scroll.documentVisibleRect.minY == scrolled, "the list went back to the open row")
+  }
+
+  @Test func closingAListStopsTheListGoingToTheOpenRow() async throws {
+    let (hosted, list) = try await hostAShortList()
+    defer { hosted.close() }
+    hosted.model.unassignedExpanded = false
+    await list.settle()
+    hosted.model.unassignedExpanded = true
+    await list.settle()
+
+    await list.scroll(to: 4_000)
+
+    try await list.draw()
+    #expect(list.scroll.documentVisibleRect.minY == 4_000, "the list went to the open row")
   }
 
   @Test func aSessionOpenedWhileItsListIsCollapsedDoesNotPullTheListLater() async throws {
@@ -230,7 +337,7 @@ extension PaletteWindowTests {
 
     await list.scroll(to: 2_500)
 
-    for _ in 0..<20 { await hosted.window.update() }
+    try await list.draw()
     #expect(list.scroll.documentVisibleRect.minY == 2_500, "the list went to the open session's row")
   }
 
