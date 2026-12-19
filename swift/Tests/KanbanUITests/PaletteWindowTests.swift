@@ -239,7 +239,7 @@ import Testing
     return hosted
   }
 
-  private static func first<View: NSView>(_ type: View.Type, in view: NSView) -> View? {
+  static func first<View: NSView>(_ type: View.Type, in view: NSView) -> View? {
     (view as? View) ?? view.subviews.lazy.compactMap { first(type, in: $0) }.first
   }
 

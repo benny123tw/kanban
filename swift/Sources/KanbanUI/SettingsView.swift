@@ -28,7 +28,7 @@ public struct SettingsView: View {
     NavigationSplitView(columnVisibility: .constant(.all)) {
       // The width must be the sidebar's outermost modifier. Under `.toolbar(removing:)` the split
       // view never sees it and falls back to a 140 pt sidebar.
-      SettingsSidebar(status: settings.status, selection: sidebarSelection)
+      SettingsSidebar(status: settings.status, selection: sidebarSelection, query: $query)
         .toolbar(removing: .sidebarToggle)
         .navigationSplitViewColumnWidth(Theme.Metric.settingsSidebarWidth)
     } detail: {
@@ -36,7 +36,6 @@ public struct SettingsView: View {
         .navigationTitle(searching ? "Search" : settings.history.current.title)
         .toolbar { historyButtons }
     }
-    .searchable(text: $query, placement: .sidebar, prompt: "Search Settings")
     .frame(minWidth: Theme.Metric.settingsMinimum.width, minHeight: Theme.Metric.settingsMinimum.height)
     .task { await settings.refresh() }
     .background(WindowVisibilityReader { onScreen = $0 })
@@ -115,6 +114,9 @@ public struct SettingsView: View {
 private struct SettingsSidebar: View {
   let status: HealthStatus
   @Binding var selection: SettingsPane?
+  @Binding var query: String
+  @FocusState private var listFocused: Bool
+  @FocusState private var searchFocused: Bool
 
   var body: some View {
     List(selection: $selection) {
@@ -138,6 +140,20 @@ private struct SettingsSidebar: View {
       }
     }
     .listStyle(.sidebar)
+    .focused($listFocused)
+    // The search field comes first in the sidebar, so it would otherwise take the keyboard when Settings opens.
+    .onAppear { listFocused = true }
+    .safeAreaInset(edge: .top, spacing: 0) {
+      SettingsSearchField(text: $query) {
+        selection = SettingsPane.allCases.first
+        listFocused = true
+      }
+      .controlSize(.large)
+      .focused($searchFocused)
+      .reportsUndo(while: searchFocused)
+      // Where macOS places the search field of a sidebar.
+      .padding(EdgeInsets(top: 1, leading: 10, bottom: 9, trailing: 10))
+    }
   }
 
   private func paneRow(_ pane: SettingsPane, symbol: String) -> some View {
@@ -151,6 +167,62 @@ private struct SettingsSidebar: View {
         .background(Color(nsColor: .systemGray).gradient, in: RoundedRectangle(cornerRadius: 5))
     }
     .tag(pane)
+  }
+}
+
+/// Stands in for `searchable`, whose field breaks undo and redo (DESIGN §9.1).
+private struct SettingsSearchField: NSViewRepresentable {
+  @Binding var text: String
+  let moveDown: () -> Void
+
+  func makeNSView(context: Context) -> NSSearchField {
+    let field = NSSearchField()
+    field.placeholderString = "Search Settings"
+    field.font = .preferredFont(forTextStyle: .body)
+    field.isAutomaticTextCompletionEnabled = true
+    // An NSSearchField's cell doesn't scroll by default, so a long query would run past the field's edge.
+    field.cell?.isScrollable = true
+    field.delegate = context.coordinator
+    field.target = context.coordinator
+    field.action = #selector(Coordinator.search(_:))
+    return field
+  }
+
+  func updateNSView(_ field: NSSearchField, context: Context) {
+    context.coordinator.parent = self
+    if field.stringValue != text { field.stringValue = text }
+  }
+
+  func makeCoordinator() -> Coordinator { Coordinator(self) }
+
+  @MainActor
+  final class Coordinator: NSObject, NSSearchFieldDelegate {
+    var parent: SettingsSearchField
+
+    init(_ parent: SettingsSearchField) { self.parent = parent }
+
+    func controlTextDidChange(_ notification: Notification) {
+      guard let field = notification.object as? NSSearchField else { return }
+      parent.text = field.stringValue
+    }
+
+    // The clear button empties a field that doesn't hold the keyboard without a text change, and sends only this.
+    @objc func search(_ field: NSSearchField) {
+      parent.text = field.stringValue
+    }
+
+    func control(_ control: NSControl, textView: NSTextView, doCommandBy selector: Selector) -> Bool {
+      switch selector {
+      case #selector(NSResponder.moveDown(_:)):
+        parent.moveDown()
+        return true
+      // With nothing to clear, the field passes Esc on to the window, which plays the alert sound.
+      case #selector(NSResponder.cancelOperation(_:)):
+        return textView.string.isEmpty
+      default:
+        return false
+      }
+    }
   }
 }
 

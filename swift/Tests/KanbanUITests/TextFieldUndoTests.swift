@@ -145,11 +145,9 @@ extension PaletteWindowTests {
     #expect(model.projection?.task("KAN-2")?.snoozedUntilMs == UInt64(eight.timeIntervalSince1970 * 1_000))
   }
 
-  /// SwiftUI writes each change of a `searchable` query back into the field, and each write is an undo step. A write
-  /// after an undo clears the redo stack, so the Settings search leaves its query to typing. The writes after a
-  /// keystroke leave an undo step that changes nothing, so each step undoes until the field changes. Whether a write
-  /// follows an undo depends on timing, so the test redoes after every step.
-  @Test func everyUndoInTheSettingsSearchCanBeRedone() async throws {
+  /// Each ⌘Z takes back one typed step and each ⇧⌘Z puts it back, and the pane follows the query the field shows: the
+  /// results while it has one, and the pane again once it is empty.
+  @Test func eachUndoAndRedoInTheSettingsSearchStepsThroughTheQuery() async throws {
     let keymap = TemporaryKeymap()
     let settings = SettingsModel(
       service: FakeSetupService(), dataDirectory: "/fixture/data", defaults: MemoryDefaults())
@@ -166,19 +164,14 @@ extension PaletteWindowTests {
     try #require(await eventually(in: window) { searchField() != nil })
     let editor = try await Self.giveTheKeyboard(to: searchField(), in: window)
 
-    await Self.type(["a", "b", "c", "d"], into: editor, in: window)
-    for undone in ["abc", "ab", "a", ""] {
-      let shown = editor.string
-      for _ in 0..<3 where editor.string == shown {
-        try await Self.send(["undo:"], to: editor, in: window)
-      }
-      try #require(editor.string == undone)
-      try await Self.send(["redo:"], to: editor, in: window)
-      #expect(editor.string == shown, "⇧⌘Z after the undo to “\(undone)”")
-      if editor.string == shown {
-        try await Self.send(["undo:"], to: editor, in: window)
-      }
-      try #require(editor.string == undone)
+    let pane = settings.history.current.title
+
+    await Self.type(["ab", "c"], into: editor, in: window)
+    let steps = [("undo:", "ab"), ("undo:", ""), ("redo:", "ab"), ("redo:", "abc"), ("undo:", "ab")]
+    for (command, shown) in steps {
+      try await Self.send([command], to: editor, in: window)
+      #expect(editor.string == shown, "\(command) gave “\(editor.string)”")
+      #expect(window.title == (shown.isEmpty ? pane : "Search"), "after \(command) to “\(shown)”")
     }
   }
 
