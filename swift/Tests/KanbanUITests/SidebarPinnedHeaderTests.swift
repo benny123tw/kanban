@@ -234,13 +234,50 @@ extension PaletteWindowTests {
 
     try await list.waitForTheAnimation()
     var best = Int.max
+    var attempt = 0
     #expect(
       await eventually(in: hosted.window) {
         guard let picture = try? list.picture() else { return false }
-        best = stride(from: 0, through: picture.size.height - Self.headerStrip, by: 1).map {
+        let scores = stride(from: 0, through: picture.size.height - Self.headerStrip, by: 1).map {
           picture.difference(
             at: $0, from: collapsed, at: Self.dismissedHeaderAtRest, height: Self.headerStrip, leading: 20)
-        }.min() ?? .max
+        }
+        best = scores.min() ?? .max
+        attempt += 1
+        if let path = ProcessInfo.processInfo.environment["SIDEBAR_CAPTURE"],
+          let top = scores.firstIndex(of: best)
+        {
+          do {
+            let folder = URL(fileURLWithPath: path)
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+            let name = attempt == 1 ? "first" : "latest"
+            for (label, image) in [("reference", collapsed), (name, picture)] {
+              try image.rep.representation(using: .png, properties: [:])?.write(
+                to: folder.appendingPathComponent(label + ".png"))
+            }
+            let scale = CGFloat(picture.rep.pixelsWide) / picture.size.width
+            var points = ["x,y"]
+            for row in 0..<Int(Self.headerStrip * scale) {
+              for column in Int(20 * scale)..<Int((picture.size.width - 20) * scale) {
+                let x = CGFloat(column) / scale
+                let y = CGFloat(row) / scale
+                let actual = picture.pixel(x: x, y: CGFloat(top) + y)
+                let expected = collapsed.pixel(x: x, y: Self.dismissedHeaderAtRest + y)
+                if zip(actual, expected).contains(where: { abs($0 - $1) > 16 }) {
+                  points.append("\(column),\(row)")
+                }
+              }
+            }
+            try points.joined(separator: "\n").write(
+              to: folder.appendingPathComponent(name + ".csv"), atomically: true, encoding: .utf8)
+            let columns = Dictionary(grouping: points.dropFirst()) { point in
+              (Int(point.split(separator: ",")[0]) ?? 0) / 10
+            }.mapValues { $0.count }
+            print("SIDEBAR", attempt, scale, picture.size, top, best, columns)
+          } catch {
+            Issue.record(error)
+          }
+        }
         return best < Self.similar
       }, "no strip of the list matches the Dismissed header, the nearest differs by \(best)")
   }

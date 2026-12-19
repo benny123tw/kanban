@@ -3,7 +3,7 @@ name: CI
 on:
   pull_request:
   push:
-    branches: [main]
+    branches: [main, diagnostic/216-ci-pixels]
 
 permissions:
   contents: read
@@ -165,7 +165,17 @@ jobs:
         run: cargo test --workspace --locked
 
       - name: Build and test Swift bindings
+        env:
+          SIDEBAR_CAPTURE: ${{ runner.temp }}/sidebar-capture
         run: make -C swift test
+
+      - name: Save sidebar comparisons
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: sidebar-comparisons
+          path: ${{ runner.temp }}/sidebar-capture
+          retention-days: 3
 
   mac_app:
     name: Mac app and cask
