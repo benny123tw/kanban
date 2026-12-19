@@ -258,6 +258,7 @@ struct SnoozeTimePicker: View {
           if focus == .time { FocusRing(cornerRadius: Theme.Metric.rowRadius, gap: 0) }
         }
         .focused($focus, equals: .time)
+        .reportsUndo(while: focus == .time)
         .onChange(of: timeText) { choice.chooseTime(typed: timeText) }
         .padding(.top, 6)
       VStack(spacing: 0) {

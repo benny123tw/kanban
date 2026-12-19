@@ -365,7 +365,7 @@ The calendar shows the month and year in 13 / medium `ink` and 24 pt buttons for
 | Keyboard focus | A 2 pt ring in the system accent, 1 pt outside the chosen day, as macOS draws its focus ring. It shows only once the keyboard reaches the calendar, with an arrow or Tab. The popover opens without it, also when Return picked **Choose a Time…** in the menu, and a click on a day gives the calendar the keyboard without it, so a mouse user never sees a ring they did not ask for. No ring surrounds the whole calendar |
 | Before today | `inkTertiary` at 45%, and cannot be chosen |
 
-The time column has a “Time” label in 12 `inkTertiary` above a 28 pt field with the `field` fill, a 1 pt `cardBorderStrong` border, and corner 6. The field shows the chosen time in the locale's format and has a 2 pt ring in the system accent while it has the keyboard. A valid time sets the chosen time as it is typed. The field reads “9”, “930”, “9:30”, “21:30”, and “9:30 pm” in every locale, and also the locale's own text, such as “晚上9:30”. Other text leaves the last valid time in force, and the field shows that time again when it loses the keyboard. A time the chosen day skips, such as 2:30 on the day the clocks go from 2:00 to 3:00, becomes 3:00, the time the snooze would end, so the field, the checkmark, and the footer agree; choosing another day keeps 3:00.
+The time column has a “Time” label in 12 `inkTertiary` above a 28 pt field with the `field` fill, a 1 pt `cardBorderStrong` border, and corner 6. The field shows the chosen time in the locale's format and has a 2 pt ring in the system accent while it has the keyboard. A valid time sets the chosen time as it is typed, undone, or redone. The field reads “9”, “930”, “9:30”, “21:30”, and “9:30 pm” in every locale, and also the locale's own text, such as “晚上9:30”. Other text leaves the last valid time in force, and the field shows that time again when it loses the keyboard. A time the chosen day skips, such as 2:30 on the day the clocks go from 2:00 to 3:00, becomes 3:00, the time the snooze would end, so the field, the checkmark, and the footer agree; choosing another day keeps 3:00.
 
 Below the field are 8:00, 9:00, 12:00, 14:00, and 18:00, in the locale's format, as 28 pt rows with corner 6 and the day's hover fill. The row equal to the chosen time, typed or picked, is `ink` medium with a checkmark at the right. While today is chosen, a time that has passed is off.
 
@@ -442,7 +442,7 @@ The popover closes through SwiftUI's `dismiss` action. On macOS 26.5.1, a scratc
 
 ## 6. Actions
 
-All Rust calls run off the main actor. Errors surface as text near the control that triggered them; there are no alerts.
+All Rust calls run off the main actor. Errors surface as text near the control that triggered them; there are no alerts. An action that reads a text field uses the text that the field shows, also right after ⌘Z or ⇧⌘Z ([DESIGN §9.1](DESIGN.md#91-interface)).
 
 | Action | Behavior |
 | --- | --- |
@@ -887,7 +887,7 @@ The last card, “Reset all shortcuts”, has **Reset All…**. It asks before i
   The instructions are optional, so no state changes the status card or the sidebar item.
 - **Command-line tools** lists `kan`, `kanban-hook`, PATH, Logs, and Version as a label and a value. A tool that is missing, not executable, or not this app's copy, bad log lines, and a Version that waits for Replace Tools show in `needsYou`.
 
-**Search.** The **Search Settings** field in the sidebar finds setting rows by label and shortcuts by name or key, ignoring case and accents. A query replaces the pane with results grouped by pane in sidebar order, and no sidebar item stays selected. A shortcut result shows its keys. Choosing a result clears the search, opens the pane, and scrolls the row to the middle. With no match, the pane says “No settings match “query”.” Search lists only the rows that a pane shows at that moment. **Replace Tools** appears only while it is offered, and agent and tool rows appear only after a report. “Agent workflow for Codex” is also found by “instructions” and by its state. The update row is found by its button's words, so it is **Install** while an update waits and **Check for Updates** otherwise.
+**Search.** The **Search Settings** field in the sidebar finds setting rows by label and shortcuts by name or key, ignoring case and accents. A query replaces the pane with results grouped by pane in sidebar order, and no sidebar item stays selected. A shortcut result shows its keys. Choosing a result clears the search, opens the pane, and scrolls the row to the middle. With no match, the pane says “No settings match “query”.” Search lists only the rows that a pane shows at that moment. **Replace Tools** appears only while it is offered, and agent and tool rows appear only after a report. “Agent workflow for Codex” is also found by “instructions” and by its state. The update row is found by its button's words, so it is **Install** while an update waits and **Check for Updates** otherwise. After ⌘Z or ⇧⌘Z in the field, the results keep the query from before the undo until the next keystroke, so that redo keeps working ([DESIGN §9.1](DESIGN.md#91-interface)).
 
 ### 4.9 Keyboard cursor on the board
 

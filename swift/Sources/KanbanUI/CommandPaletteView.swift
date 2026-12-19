@@ -49,6 +49,7 @@ struct CommandPaletteView: View {
           .font(Theme.Font.paletteQuery)
           .foregroundStyle(Theme.ink)
           .focused($queryFocused)
+          .reportsUndo(while: queryFocused)
           .onKeyPress { press in
             guard model.paletteOpen, queryFocused else { return .ignored }
             if press.key == .return, KeyModifiers(press.modifiers) == .command {

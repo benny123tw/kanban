@@ -1547,6 +1547,7 @@ private struct NewTaskSheet: View {
         .background(RoundedRectangle(cornerRadius: Theme.Metric.rowRadius).fill(Theme.field))
         .overlay(RoundedRectangle(cornerRadius: Theme.Metric.rowRadius).strokeBorder(Theme.cardBorderStrong))
         .focused($focused)
+        .reportsUndo(while: focused)
         .disabled(pending)
         .onSubmit(create)
         .accessibilityLabel("Task title")
