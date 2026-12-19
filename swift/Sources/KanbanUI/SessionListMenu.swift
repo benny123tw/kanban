@@ -47,16 +47,14 @@ extension BoardModel {
     }
   }
 
+  /// Leaves out the sessions that other writes hold, which the action would skip.
   func action(for list: SessionListKind) -> SessionListAction {
-    switch list {
-    case .unassigned: SessionListAction(list: list, sessions: projection?.endedUnassigned ?? [])
-    case .dismissed: SessionListAction(list: list, sessions: projection?.dismissed.map(\.id) ?? [])
-    }
-  }
-
-  /// Other writes can hold every session the action names until they finish.
-  func canRun(_ action: SessionListAction) -> Bool {
-    !action.sessions.isEmpty && !claimingSessions.isSuperset(of: action.sessions)
+    let onScreen =
+      switch list {
+      case .unassigned: projection?.endedUnassigned ?? []
+      case .dismissed: projection?.dismissed.map(\.id) ?? []
+      }
+    return SessionListAction(list: list, sessions: onScreen.filter { !claimingSessions.contains($0) })
   }
 
   @discardableResult
@@ -98,7 +96,7 @@ struct SessionListMenuItems: View {
   var body: some View {
     let action = model.action(for: list)
     Button(action.title) { model.run(action) }
-      .disabled(!model.canRun(action))
+      .disabled(action.sessions.isEmpty)
     Divider()
     Button("\(model.isExpanded(list) ? "Collapse" : "Expand") \(list.title)") { model.toggle(list) }
   }

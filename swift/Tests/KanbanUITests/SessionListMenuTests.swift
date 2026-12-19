@@ -104,6 +104,23 @@ extension PaletteWindowTests {
     #expect(expanded?.last == .init(title: "Collapse Unassigned"), "the menu reads \(String(describing: expanded))")
   }
 
+  /// Expand would close the notice of the dismissal that emptied the list, and open the list once it fills again.
+  @Test func theEmptyUnassignedHeadersMenuIsDisabled() async throws {
+    let hosted = try await host(showing: .board())
+    defer { hosted.close() }
+    hosted.board.snapshot = snapshot(tasks: Self.listBoard, dismissed: [session("d-1", ended: true)])
+    await hosted.model.refresh()
+    await hosted.window.update()
+    let lists = try Self.sessionLists(in: hosted)
+    let header = NSPoint(x: lists.minX + 50, y: lists.maxY - Theme.Metric.navRowHeight / 2)
+
+    #expect(
+      try hosted.host.contextMenu(at: header)?.shown == [
+        .init(title: "No Ended Sessions", enabled: false), .separator,
+        .init(title: "Expand Unassigned", enabled: false),
+      ])
+  }
+
   private func hostPopover(_ hosted: Hosted) async -> (NSWindow, NSView) {
     let window = NSWindow(
       contentRect: NSRect(origin: .zero, size: CGSize(width: Theme.Metric.popoverWidth, height: 700)),

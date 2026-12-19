@@ -148,7 +148,6 @@ private func keys(_ items: [UnassignedItem]?) -> Set<String> {
   let model = await readyModel(directory)
   let action = model.action(for: .unassigned)
   #expect(action.title == "Dismiss 2 Ended Sessions")
-  #expect(model.canRun(action))
 
   await model.run(action).value
 
@@ -160,9 +159,7 @@ private func keys(_ items: [UnassignedItem]?) -> Set<String> {
     return
   }
   #expect(Set(hidden) == ["codex:done-1", "codex:done-2"])
-  let nothingLeft = model.action(for: .unassigned)
-  #expect(nothingLeft.title == "No Ended Sessions")
-  #expect(!model.canRun(nothingLeft))
+  #expect(model.action(for: .unassigned).title == "No Ended Sessions")
 
   await model.undo(notice)?.value
 
@@ -204,7 +201,7 @@ private func keys(_ items: [UnassignedItem]?) -> Set<String> {
 }
 
 @MainActor
-@Test func restoreAllSkipsASessionATaskTookSinceTheListWasRead() async throws {
+@Test func restoreAllSkipsASessionAssignedSinceTheListWasRead() async throws {
   let directory = try makeDirectory()
   defer { try? FileManager.default.removeItem(at: directory) }
   let board = try Board(dataDir: directory.path)
@@ -239,29 +236,46 @@ private func keys(_ items: [UnassignedItem]?) -> Set<String> {
   #expect(model.openDetail == .session("codex:done-1"))
 }
 
+/// An `undismiss` of sessions that aren't dismissed writes nothing, but holds them while it runs.
 @MainActor
-@Test func thePaletteDismissesTheEndedSessionsOnlyWhileOneIsFreeToDismiss() async throws {
+@Test func aHeaderMenuItemCountsOnlyTheSessionsNoOtherWriteHolds() async throws {
+  let directory = try makeDirectory()
+  defer { try? FileManager.default.removeItem(at: directory) }
+  let model = await readyModel(directory)
+
+  let holding = model.undismiss(sessions: ["codex:done-1"])
+  let action = model.action(for: .unassigned)
+  #expect(action.title == "Dismiss 1 Ended Session")
+  await holding.value
+  #expect(model.action(for: .unassigned).title == "Dismiss 2 Ended Sessions")
+  await model.run(action).value
+
+  #expect(model.unassignedNotice == .dismissed(["codex:done-2"]))
+  #expect(keys(model.projection?.unassigned) == ["codex:loose", "codex:done-1"])
+}
+
+@MainActor
+@Test func thePaletteDismissesTheEndedSessionsNoOtherWriteHolds() async throws {
   let directory = try makeDirectory()
   defer { try? FileManager.default.removeItem(at: directory) }
   let model = await readyModel(directory)
   func entry() -> PaletteEntry? { model.paletteEntries.first { $0.title == "Dismiss Ended Sessions" } }
-  let offered = try #require(entry())
-
-  let holding = model.undismiss(sessions: ["codex:done-1", "codex:done-2"])
-  #expect(entry() == nil, "the palette offers sessions that another write holds")
-  await holding.value
   #expect(entry() != nil)
+
+  let holdingBoth = model.undismiss(sessions: ["codex:done-1", "codex:done-2"])
+  #expect(entry() == nil, "the palette offers sessions that another write holds")
+  await holdingBoth.value
+  let holdingOne = model.undismiss(sessions: ["codex:done-1"])
+  let offered = try #require(entry())
+  await holdingOne.value
 
   model.paletteOpen = true
   await model.perform(offered.action)
 
   #expect(!model.paletteOpen)
-  #expect(keys(model.projection?.unassigned) == ["codex:loose"])
+  #expect(model.unassignedNotice == .dismissed(["codex:done-2"]))
+  #expect(keys(model.projection?.unassigned) == ["codex:loose", "codex:done-1"])
+  await model.perform(try #require(entry()).action)
   #expect(keys(model.projection?.dismissed) == ["codex:done-1", "codex:done-2"])
-  guard case .dismissed(let hidden) = model.unassignedNotice else {
-    Issue.record("expected a dismissal, got \(String(describing: model.unassignedNotice))")
-    return
-  }
-  #expect(Set(hidden) == ["codex:done-1", "codex:done-2"])
   #expect(entry() == nil, "the palette offers to dismiss with no ended session left")
 }

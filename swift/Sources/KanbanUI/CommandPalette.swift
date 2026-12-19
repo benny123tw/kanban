@@ -217,7 +217,7 @@ extension BoardModel {
       entries.append(.command("markAllSeen", "Mark All as Seen", .markAllSeen(marks)))
     }
     let dismissEnded = action(for: .unassigned)
-    if canRun(dismissEnded) {
+    if !dismissEnded.sessions.isEmpty {
       entries.append(
         .command("dismissEndedSessions", "Dismiss Ended Sessions", .dismissEndedSessions(dismissEnded.sessions)))
     }

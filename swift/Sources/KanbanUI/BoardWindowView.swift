@@ -790,9 +790,10 @@ private struct SessionDisclosure: View {
       SessionListMenu(list: list, model: model)
     }
     .padding(.trailing, 4)
-    .disabled(count == 0)
     .contentShape(Rectangle())
     .contextMenu { SessionListMenuItems(list: list, model: model) }
+    // Outside the context menu, so that its items are disabled too.
+    .disabled(count == 0)
     .background(Theme.sidebar)
     .overlay(alignment: .bottom) {
       if pinned { Hairline() }
