@@ -259,10 +259,31 @@ extension PaletteWindowTests {
     try await press(.returnKey)
     try #require(window.title == "Search")
     try await press(.down)
-    #expect(window.firstResponder is NSOutlineView)
+    #expect(await eventually(in: window) { window.firstResponder is NSOutlineView })
     #expect(field.stringValue.isEmpty)
-    #expect(window.title == SettingsPane.agentsAndTools.title)
+    #expect(await eventually(in: window) { window.title == SettingsPane.agentsAndTools.title })
     #expect(window.alertSounds == 0)
+  }
+
+  /// A query wider than the field scrolls, so the caret stays where the text is typed.
+  @Test func aLongSettingsSearchKeepsTheCaretInView() async throws {
+    let keymap = TemporaryKeymap()
+    let window = hostSettings(keymap)
+    defer { window.close() }
+    func searchField() -> NSSearchField? { window.contentView.flatMap { Self.first(NSSearchField.self, in: $0) } }
+    try #require(await eventually(in: window) { searchField() != nil })
+    window.makeFirstResponder(searchField())
+    try #require(await eventually(in: window) { window.firstResponder is NSTextView }, "the field never took focus")
+    let editor = try #require(window.firstResponder as? NSTextView)
+
+    editor.insertText("keyboard shortcut for the command palette", replacementRange: editor.selectedRange())
+    await window.update()
+
+    let end = NSRange(location: (editor.string as NSString).length, length: 0)
+    let caretOnScreen = editor.firstRect(forCharacterRange: end, actualRange: nil)
+    let caret = editor.convert(window.convertFromScreen(caretOnScreen), from: nil)
+    let visible = editor.visibleRect
+    #expect(visible.contains(NSPoint(x: caret.minX, y: caret.midY)), "caret \(caret) in \(visible)")
   }
 
   /// A click on the clear button needs no keyboard in the field. The field then changes without typing, and the pane

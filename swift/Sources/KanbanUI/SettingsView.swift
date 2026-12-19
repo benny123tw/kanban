@@ -170,8 +170,7 @@ private struct SettingsSidebar: View {
   }
 }
 
-/// `searchable` writes each change of its query back into its field as an undo step, which leaves steps that undo
-/// nothing and clears redo after an undo. This field takes the query only when the app changes it.
+/// Stands in for `searchable`, whose field breaks undo and redo (DESIGN §9.1).
 private struct SettingsSearchField: NSViewRepresentable {
   @Binding var text: String
   let moveDown: () -> Void
@@ -179,6 +178,10 @@ private struct SettingsSearchField: NSViewRepresentable {
   func makeNSView(context: Context) -> NSSearchField {
     let field = NSSearchField()
     field.placeholderString = "Search Settings"
+    field.font = .preferredFont(forTextStyle: .body)
+    field.isAutomaticTextCompletionEnabled = true
+    // An NSSearchField's cell doesn't scroll by default, so a long query would run past the field's edge.
+    field.cell?.isScrollable = true
     field.delegate = context.coordinator
     field.target = context.coordinator
     field.action = #selector(Coordinator.search(_:))
@@ -192,6 +195,7 @@ private struct SettingsSearchField: NSViewRepresentable {
 
   func makeCoordinator() -> Coordinator { Coordinator(self) }
 
+  @MainActor
   final class Coordinator: NSObject, NSSearchFieldDelegate {
     var parent: SettingsSearchField
 

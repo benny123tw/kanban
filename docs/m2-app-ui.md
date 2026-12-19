@@ -1021,7 +1021,7 @@ Taking ⌃ and ⌥ keys takes nothing from the shortcuts that use them:
 
 The order in the first two points was measured in a test window driven through `NSApplication.sendEvent`, with a menu item bound to the key and a view that takes every key. ⌃H, ⌃⇧X, Fn⌃F, Fn F, and Fn⌃⇧← ran the menu item and never reached the view. ⌥J and ⌥⇧J reached the view, and ran the menu item only when the view passed them on.
 
-Settings and the menu bar popover have no key handling of their own apart from the shortcut recorder, so their controls behave as standard controls do. An armed recorder takes every key except Tab and plays no sound. It shows the reason a key is refused below the row, and VoiceOver announces it (§4.11).
+Settings and the menu bar popover have no key handling of their own apart from the shortcut recorder and the Settings search field, so their controls behave as standard controls do. An armed recorder takes every key except Tab and plays no sound. It shows the reason a key is refused below the row, and VoiceOver announces it (§4.11). The search field takes ↓, which moves the keyboard to the sidebar, and takes Esc in an empty field without the alert sound (§4.8, Search).
 
 When nothing in the board window holds the keyboard, no key handler runs, and an unused key plays the alert sound. The root, an overlay, or an edit takes the keyboard back as described above.
 
