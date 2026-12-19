@@ -1,5 +1,6 @@
 import AppKit
 import KanbanBindings
+import SwiftUI
 import Testing
 
 @testable import KanbanUI
@@ -151,9 +152,9 @@ extension PaletteWindowTests {
     #expect(try menu(at: dismissed[0], in: hosted).shown == [.init(title: "Restore 2 Sessions")])
   }
 
-  private func hostReturned() async throws -> (Hosted, ReturnedFixture) {
+  private func hostReturned(sessions: Int = 7) async throws -> (Hosted, ReturnedFixture) {
     let hosted = try await host(showing: .board(), fromLogs: true)
-    let fixture = try ReturnedFixture(sessions: 7, in: hosted.directory)
+    let fixture = try ReturnedFixture(sessions: sessions, in: hosted.directory)
     await hosted.model.refresh()
     hosted.model.section = .catchUp
     await hosted.window.update()
@@ -281,10 +282,9 @@ extension PaletteWindowTests {
     await model.click(fixture.rows[0], .toggle)
     for key in [TypedKey.delete, .commandDelete] {
       try await hosted.press(key)
+      #expect(model.claimingSessions.isEmpty, "a task in the selection leaves every row alone")
     }
-    try? await Task.sleep(for: .milliseconds(200))
-    await model.refresh()
-    #expect(model.unassignedNotice == nil, "a task in the selection leaves every row alone")
+    #expect(model.unassignedNotice == nil)
     #expect(model.projection?.catchUpRows.count == 8)
 
     model.unassignedExpanded = true
@@ -298,5 +298,93 @@ extension PaletteWindowTests {
       }, "the notice reads \(String(describing: model.unassignedNotice))")
     #expect(!model.noticeOnCatchUp)
     #expect(hosted.window.alertSounds == 0)
+  }
+
+  @Test func deleteWorksDownUnassignedOneSessionPageAtATimeAlsoWithCapsLock() async throws {
+    let (hosted, _) = try await hostReturned()
+    defer { hosted.close() }
+    let model = hosted.model
+    model.unassignedExpanded = true
+    let rows = model.sessionRows(.unassigned)
+    let (first, second, third) = (rows[0], rows[1], rows[2])
+    let capsLockDelete = TypedKey(name: "⇪Delete", characters: "\u{7f}", keyCode: 51, modifiers: .capsLock)
+
+    await model.click(session: first, in: .unassigned, .open)
+    try await hosted.press(.delete)
+    #expect(
+      await eventually(in: hosted.window) {
+        model.unassignedNotice == .dismissed([first]) && model.page == .session(second)
+      }, "the notice reads \(String(describing: model.unassignedNotice)) on \(model.page)")
+    #expect(model.sessionSelection == nil, "the page moved on with nothing selected")
+
+    try await hosted.press(capsLockDelete)
+    #expect(
+      await eventually(in: hosted.window) {
+        model.unassignedNotice == .dismissed([second]) && model.page == .session(third)
+      }, "the notice reads \(String(describing: model.unassignedNotice)) on \(model.page)")
+    #expect(model.projection?.unassigned.contains { [first, second].contains($0.id) } == false)
+    #expect(hosted.window.alertSounds == 0)
+  }
+
+  /// The Catch Up scroll view, scrolled to its end once the lazy stack has measured its rows.
+  private func scrollCatchUpToTheEnd(in hosted: Hosted) async throws {
+    func all(_ view: NSView) -> [NSScrollView] {
+      [view as? NSScrollView].compactMap(\.self) + view.subviews.flatMap(all)
+    }
+    let scroll = try #require(
+      all(hosted.host).first { $0.convert($0.bounds, to: nil).contains(NSPoint(x: Self.catchUpColumn, y: 200)) })
+    let clip = scroll.contentView
+    for _ in 0..<10 {
+      let end = clip.constrainBoundsRect(NSRect(origin: NSPoint(x: 0, y: 100_000), size: clip.bounds.size)).origin
+      clip.scroll(to: end)
+      scroll.reflectScrolledClipView(clip)
+      for _ in 0..<3 { await hosted.window.update() }
+    }
+  }
+
+  /// How far above the bottom of the window the last row of Catch Up, KAN-6's, ends once the page is scrolled to its
+  /// end.
+  private func lastRowsHeight(in hosted: Hosted) async throws -> CGFloat {
+    try await scrollCatchUpToTheEnd(in: hosted)
+    let task: [ShownMenuItem] = [.init(title: "Open"), .init(title: "Mark as Seen")]
+    let band = try #require(
+      try Self.menuBands(in: hosted, x: Self.catchUpColumn) { $0 == task }.last, "no task row on Catch Up")
+    return band.lowerBound
+  }
+
+  @Test func catchUpsNoticeLeavesTheLastRowReachable() async throws {
+    let (hosted, fixture) = try await hostReturned(sessions: 12)
+    defer { hosted.close() }
+    let model = hosted.model
+    let before = try await lastRowsHeight(in: hosted)
+
+    await model.click(fixture.rows[0], .toggle)
+    try await hosted.press(.delete)
+    #expect(await eventually(in: hosted.window) { model.catchUpShowsNotice })
+    let after = try await lastRowsHeight(in: hosted)
+    #expect(after >= before + 40, "the notice moved the end of the list up from \(before) to \(after)")
+  }
+
+  /// An Unassigned row leaves its menu out while it names a new task by giving the menu no items. The title field opens
+  /// from the Assign menu, which a test can't choose from, so this checks a row made without its menu, as the
+  /// popover's rows are.
+  @Test func aRowMenuWithNoItemsOpensNoMenu() async throws {
+    let hosted = try await host(showing: .board())
+    defer { hosted.close() }
+    hosted.board.snapshot = Self.sidebarSnapshot
+    await hosted.model.refresh()
+    let item = try #require(hosted.model.projection?.unassigned.first)
+    for hasRowMenu in [false, true] {
+      let window = NSWindow(
+        contentRect: NSRect(x: 0, y: 0, width: 300, height: 80), styleMask: [.titled], backing: .buffered, defer: false)
+      window.isReleasedWhenClosed = false
+      defer { window.close() }
+      let row = NSHostingView(
+        rootView: UnassignedRow(item: item, model: hosted.model, hasRowMenu: hasRowMenu) {}.frame(width: 300))
+      window.contentView = row
+      for _ in 0..<5 { await window.update() }
+      let menu = try row.contextMenu(at: NSPoint(x: 100, y: row.bounds.midY))
+      #expect((menu != nil) == hasRowMenu, "\(String(describing: menu?.shown))")
+    }
   }
 }

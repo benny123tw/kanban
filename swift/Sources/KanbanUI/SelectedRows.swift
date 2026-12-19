@@ -63,6 +63,14 @@ extension BoardModel {
   func canAssign(_ key: String) -> Bool {
     canDismiss(key) && projection?.assignableTasks.isEmpty == false
   }
+
+  /// Whether Catch Up draws the notice instead of the sidebar: the notice of an action taken there, while the page is
+  /// on screen. A failed read replaces the page with Try again, so the sidebar shows the notice then.
+  var catchUpShowsNotice: Bool {
+    guard noticeOnCatchUp, unassignedNotice != nil, page == .catchUp else { return false }
+    if case .failed = phase { return false }
+    return true
+  }
 }
 
 /// The context menu of a Catch Up row. It offers only what every row it acts on allows.
@@ -138,12 +146,12 @@ private struct AssignToTaskMenu: View {
   }
 }
 
-/// The notice of an action taken on Catch Up, over the bottom of the page, where the action was.
+/// The notice of an action taken on Catch Up, at the bottom of the page, where the action was.
 struct CatchUpNotice: View {
   let model: BoardModel
 
   var body: some View {
-    if model.noticeOnCatchUp, let notice = model.unassignedNotice {
+    if model.catchUpShowsNotice, let notice = model.unassignedNotice {
       UnassignedNoticeRow(notice: notice, model: model)
         .padding(.leading, 12)
         .padding(.trailing, 4)
@@ -156,6 +164,6 @@ struct CatchUpNotice: View {
         }
         .shadow(color: Theme.notificationShadow, radius: 12, y: 4)
         .padding(.bottom, 16)
-        }
+    }
   }
 }

@@ -2,7 +2,6 @@
 enum ListPage: CaseIterable, Hashable, Sendable {
   case needsYou, working, waiting, done, catchUp
 
-  /// Only Catch Up has actions that take several rows at once, so only it selects more than one.
   var selectsSeveralRows: Bool { self == .catchUp }
 
   var scrollKey: ScrollKey {

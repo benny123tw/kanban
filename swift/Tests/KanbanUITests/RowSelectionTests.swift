@@ -1,5 +1,6 @@
 import AppKit
 import Foundation
+import KanbanBindings
 import Testing
 
 @testable import KanbanUI
@@ -109,6 +110,44 @@ struct ReturnedFixture {
   var seenFile: URL { directory.appendingPathComponent("seen.json") }
 }
 
+/// Reads the board until `failFromNow`, then fails as an unreadable log does.
+private final class FailingReads: @unchecked Sendable {
+  private let lock = NSLock()
+  private var failing = false
+
+  func failFromNow() { lock.withLock { failing = true } }
+
+  func read(_ board: Board) throws -> BoardSnapshot {
+    if lock.withLock({ failing }) { throw BoardError.Io(path: "tasks.jsonl", message: "Permission denied") }
+    return try board.snapshot()
+  }
+}
+
+@MainActor
+@Test(.endsHangs) func theSidebarShowsCatchUpsNoticeWhileAFailedReadReplacesThePage() async throws {
+  let fixture = try ReturnedFixture(sessions: 2)
+  defer { try? FileManager.default.removeItem(at: fixture.directory) }
+  let reads = FailingReads()
+  let model = BoardModel(
+    dataDirectory: fixture.directory.path, launchError: nil, loadNow: false, readSnapshot: { try reads.read($0) })
+  await model.refresh()
+  model.section = .catchUp
+  await model.click(fixture.rows[0], .toggle)
+  model.dismissSelectedSessions()
+  #expect(await eventually { model.unassignedNotice != nil })
+  #expect(model.catchUpShowsNotice)
+
+  reads.failFromNow()
+  await model.refresh()
+  guard case .failed = model.phase else {
+    Issue.record("expected Try again, got \(model.phase)")
+    return await model.shutdown()
+  }
+  #expect(model.unassignedNotice != nil)
+  #expect(!model.catchUpShowsNotice, "Try again replaces Catch Up, so the sidebar shows the notice")
+  await model.shutdown()
+}
+
 @MainActor
 @Suite(.endsHangs)
 struct RowSelectionModelTests {
@@ -142,6 +181,7 @@ struct RowSelectionModelTests {
     #expect(selected == [s(1), s(3), s(4), s(5)])
     #expect(model.listSelection(on: .catchUp) == s(5))
     #expect(model.page == .catchUp)
+    #expect(try Data(contentsOf: fixture.seenFile) == seen, "⌘ and ⇧ clicks mark nothing")
 
     await model.click(s(2), .open)
     #expect(model.page == s(2).page)
@@ -175,10 +215,15 @@ struct RowSelectionModelTests {
   @Test func escClearsSeveralRowsFirstAndBackAndForwardKeepThem() async throws {
     await model.click(s(2), .toggle)
     await model.click(s(4), .extend)
+    await model.goBack()?.value
+    #expect(model.page == .board)
+    await model.goForward()?.value
+    #expect(model.page == .catchUp)
+    #expect(selected == [s(2), s(3), s(4)], "Forward")
     model.section = .board
     await model.goBack()?.value
     #expect(model.page == .catchUp)
-    #expect(selected == [s(2), s(3), s(4)])
+    #expect(selected == [s(2), s(3), s(4)], "Back")
 
     #expect(model.clearPickedRows())
     #expect(selected == [s(4)], "the cursor's row stays selected")
@@ -229,10 +274,48 @@ struct RowSelectionModelTests {
     await model.click(s(7), .toggle)
     #expect(selected == [.task("KAN-6"), s(7)])
     model.dismissSelectedSessions()
-    try? await Task.sleep(for: .milliseconds(200))
-    await model.refresh()
+    #expect(model.claimingSessions.isEmpty, "a task in the selection leaves every row alone")
     #expect(model.unassignedNotice == nil)
-    #expect(catchUp == fixture.rows + [.task("KAN-6")])
+    await close()
+  }
+
+  @Test func deleteOnAnUnassignedSessionsPageDismissesItAndMovesOn() async throws {
+    await model.click(s(1), .open)
+    #expect(model.page == .session(fixture.sessions[0]))
+    await model.openNeighbor(1)
+    guard case .session(let neighbor) = model.page else {
+      Issue.record("J opened \(model.page)")
+      return await close()
+    }
+    #expect(neighbor != fixture.sessions[0], "J moved to the next session")
+    #expect(model.pickedSessions(in: .unassigned).isEmpty)
+    model.dismissSelectedSessions()
+    #expect(
+      await eventually { model.unassignedNotice == .dismissed([neighbor]) },
+      "the notice reads \(String(describing: model.unassignedNotice))")
+    #expect(!unassigned.contains(neighbor))
+    #expect(!model.noticeOnCatchUp, "the sidebar shows the notice of a session's page")
+    #expect(model.page != .session(neighbor), "the page moved on")
+
+    await model.open(.session(neighbor))
+    #expect(model.page == .session(neighbor))
+    model.dismissSelectedSessions()
+    #expect(model.claimingSessions.isEmpty, "a dismissed session's page has nothing to dismiss")
+    await model.open(.session("codex:idle"))
+    model.dismissSelectedSessions()
+    #expect(model.claimingSessions.isEmpty, "nor has the page of a task's session")
+
+    model.unassignedExpanded = true
+    let rows = model.sessionRows(.unassigned)
+    await model.click(session: rows[0], in: .unassigned, .open)
+    await model.click(session: rows[1], in: .unassigned, .toggle)
+    await model.click(session: rows[0], in: .unassigned, .toggle)
+    #expect(model.pickedSessions(in: .unassigned) == [rows[1]])
+    model.dismissSelectedSessions()
+    #expect(
+      await eventually { model.unassignedNotice == .dismissed([rows[1]]) },
+      "⌫ takes a selection beside the open session, not the page: \(String(describing: model.unassignedNotice))")
+    #expect(model.page == .session(rows[0]))
     await close()
   }
 

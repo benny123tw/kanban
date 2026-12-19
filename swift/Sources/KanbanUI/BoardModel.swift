@@ -1338,13 +1338,17 @@ public final class BoardModel {
     return true
   }
 
-  /// ⌫ and ⌘⌫: dismisses the selected sessions of the sidebar's Unassigned list, or of Catch Up while it is on screen.
-  /// A selection that holds a task, or a session that can't be dismissed, is left alone.
+  /// ⌫ and ⌘⌫: dismisses the selected sessions of the sidebar's Unassigned list. Without a selection there, it
+  /// dismisses the open session while it is unassigned, so the page moves on and the next press takes the next session,
+  /// or the selected sessions of Catch Up while it is on screen. A selection that holds a task, or a session that can't
+  /// be dismissed, is left alone.
   func dismissSelectedSessions() {
     if let sessionSelection {
       guard sessionSelection.list == .unassigned else { return }
       let keys = sessionSelection.rows.ordered(in: sessionRows(.unassigned))
       if keys.allSatisfy(canDismiss) { dismiss(sessions: keys) }
+    } else if let key = openSessionKey {
+      if canDismiss(key) { dismiss(sessions: [key]) }
     } else if page == .catchUp, let listSelection {
       let keys = listSelection.ordered(in: listRows(.catchUp)).compactMap(\.sessionKey)
       guard keys.count == listSelection.rows.count, keys.allSatisfy(canDismiss) else { return }

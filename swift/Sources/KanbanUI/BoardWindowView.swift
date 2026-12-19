@@ -184,7 +184,8 @@ public struct BoardWindowView: View {
 
   /// ⌫ and ⌘⌫ are fixed keys: the recorder takes Delete to clear a binding, so it can't record it.
   static func dismissesSelection(_ press: KeyPress) -> Bool {
-    press.key == KeyEquivalent("\u{7F}") && (press.modifiers.isEmpty || press.modifiers == .command)
+    let modifiers = press.modifiers.subtracting(.capsLock)
+    return press.key == KeyEquivalent("\u{7F}") && (modifiers.isEmpty || modifiers == .command)
   }
 
   private func observeKeyDown(_ event: NSEvent) {
@@ -481,7 +482,7 @@ private struct PageView: View, @MainActor Equatable {
         selection: listSelection, scroll: scroll)
     case .catchUp:
       CatchUpView(model: model, projection: projection, selection: selection, scroll: scroll)
-        .overlay(alignment: .bottom) {
+        .safeAreaInset(edge: .bottom, spacing: 0) {
           if revealing == nil { CatchUpNotice(model: model) }
         }
     case .task(let taskID):
@@ -557,7 +558,7 @@ private struct SidebarView: View {
       SessionLists(model: model)
         .frame(maxHeight: .infinity, alignment: .top)
 
-      if let notice = model.unassignedNotice, !(model.noticeOnCatchUp && model.page == .catchUp) {
+      if let notice = model.unassignedNotice, !model.catchUpShowsNotice {
         UnassignedNoticeRow(notice: notice, model: model)
           .padding(.leading, 8)
       }
@@ -885,11 +886,12 @@ private struct UnassignedSection: View {
         let picked = model.pickedSessions(in: .unassigned)
         ForEach(items) { item in
           let selected = model.openDetail == .session(item.id)
-          UnassignedRow(item: item, model: model, selected: selected, picked: picked.contains(item.id)) {
+          UnassignedRow(
+            item: item, model: model, selected: selected, picked: picked.contains(item.id), hasRowMenu: true
+          ) {
             let click = RowClick.current
             Task { await model.click(session: item.id, in: .unassigned, click) }
           }
-          .contextMenu { SessionRowMenu(key: item.id, list: .unassigned, model: model) }
           .uncoversWhenOpened(selected, key: item.id, uncovering)
         }
         Text("Unassigned sessions never notify.")

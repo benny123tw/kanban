@@ -931,6 +931,8 @@ struct UnassignedRow: View {
   var compact = false
   var selected = false
   var picked = false
+  /// The board window's sidebar gives the row its context menu, which waits while the row names a new task.
+  var hasRowMenu = false
   let open: () -> Void
   @State private var editing = false
 
@@ -960,6 +962,9 @@ struct UnassignedRow: View {
       }
     }
     .modifier(SessionDrag(item: item, model: model, enabled: !compact && !editing && !claiming))
+    .contextMenu {
+      if hasRowMenu && !editing { SessionRowMenu(key: item.id, list: .unassigned, model: model) }
+    }
   }
 
   private var dismissButton: some View {
