@@ -203,6 +203,8 @@ private struct DraftEditor: View {
       .disabled(model.isSavingDetail)
       .onSubmit(save)
       .onExitCommand { model.cancelEditing() }
+      .onReceive(NotificationCenter.default.publisher(for: .NSUndoManagerDidUndoChange), perform: reportUndo)
+      .onReceive(NotificationCenter.default.publisher(for: .NSUndoManagerDidRedoChange), perform: reportUndo)
       HStack(spacing: 6) {
         Text(hint)
           .font(Theme.Font.small)
@@ -229,6 +231,16 @@ private struct DraftEditor: View {
   private func save() {
     let clicked = model.draft
     Task { await model.saveDraft(clicked) }
+  }
+
+  /// AppKit's field editor posts no text change when it undoes or redoes, so the field's binding, and with it the
+  /// draft that Save writes, would keep the text from before until the next keystroke. Posting the change sends the
+  /// field's text down the same path as typing.
+  private func reportUndo(_ notification: Notification) {
+    guard focused, let undoManager = notification.object as? UndoManager else { return }
+    let editor = NSApp.windows.lazy.compactMap { $0.firstResponder as? NSTextView }
+      .first { $0.undoManager === undoManager }
+    editor?.didChangeText()
   }
 }
 

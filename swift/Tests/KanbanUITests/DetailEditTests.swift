@@ -1,3 +1,4 @@
+import AppKit
 import Foundation
 import KanbanBindings
 import Observation
@@ -240,6 +241,40 @@ extension PaletteWindowTests {
     #expect(reader.invalidated, "saving closes the edit, which invalidates whether one is open")
     let task = try #require(hosted.model.detail?.task)
     #expect((field == .intent ? task.intent?.text : task.nextStep?.text) == "a")
+  }
+
+  /// Edit › Undo and Redo, and ⌘Z and ⇧⌘Z, send `undo:` and `redo:` up the responder chain from the key window's
+  /// first responder. A test's window is never key, so the commands start at the edit's field here.
+  @Test(arguments: [DetailField.nextStep, .intent], [["undo:"], ["undo:", "undo:", "redo:"]])
+  func returnAfterAnUndoOrRedoSavesWhatTheFieldShows(field: DetailField, commands: [String]) async throws {
+    let hosted = try await host(showing: .board(openTask: "KAN-5"), fromLogs: true)
+    defer { hosted.close() }
+    hosted.model.beginEditing(field)
+    try await hosted.waitForTheEditField()
+    let editor = try #require(hosted.window.firstResponder as? NSTextView)
+
+    // The first key replaces the opening text, and the break makes " c" an undo step of its own.
+    let a = TypedKey(name: "a", characters: "a", keyCode: 0)
+    let b = TypedKey(name: "b", characters: "b", keyCode: 11)
+    let c = TypedKey(name: "c", characters: "c", keyCode: 8)
+    for key in [a, b] { try await hosted.press(key) }
+    editor.breakUndoCoalescing()
+    for key in [.space, c] { try await hosted.press(key) }
+    try #require(editor.string == "ab c")
+
+    let reader = DraftReader(hosted.model)
+    for (index, command) in commands.enumerated() {
+      try #require(editor.tryToPerform(Selector(command), with: nil), "nothing took \(command)")
+      await hosted.window.update()
+      #expect(hosted.model.draft?.text == editor.string, "after \(commands[...index])")
+    }
+    #expect(editor.string == "ab")
+    #expect(!reader.invalidated, "undo and redo do not invalidate whether an edit is open")
+
+    try await hosted.press(.returnKey)
+    try #require(await eventually(in: hosted.window) { hosted.model.draft == nil }, "Return did not save")
+    let task = try #require(hosted.model.detail?.task)
+    #expect((field == .intent ? task.intent?.text : task.nextStep?.text) == "ab")
   }
 }
 
