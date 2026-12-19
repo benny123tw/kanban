@@ -21,7 +21,11 @@ struct SessionListAction: Equatable {
     case .unassigned:
       return count == 0 ? "No Ended Sessions" : "Dismiss \(count) Ended \(count == 1 ? "Session" : "Sessions")"
     case .dismissed:
-      return count == 1 ? "Restore 1 Session" : "Restore All \(count) Sessions"
+      switch count {
+      case 0: return "Restore All Sessions"
+      case 1: return "Restore 1 Session"
+      default: return "Restore All \(count) Sessions"
+      }
     }
   }
 }

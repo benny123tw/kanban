@@ -138,6 +138,7 @@ private func keys(_ items: [UnassignedItem]?) -> Set<String> {
   #expect(SessionListAction(list: .unassigned, sessions: ["a"]).title == "Dismiss 1 Ended Session")
   #expect(SessionListAction(list: .unassigned, sessions: ["a", "b", "c"]).title == "Dismiss 3 Ended Sessions")
   #expect(SessionListAction(list: .dismissed, sessions: ["a"]).title == "Restore 1 Session")
+  #expect(SessionListAction(list: .dismissed, sessions: []).title == "Restore All Sessions")
   #expect(SessionListAction(list: .dismissed, sessions: ["a", "b"]).title == "Restore All 2 Sessions")
 }
 
