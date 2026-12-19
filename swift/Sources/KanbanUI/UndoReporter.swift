@@ -4,8 +4,9 @@ import SwiftUI
 extension View {
   /// AppKit's field editor posts no text change for an undo or a redo, and a SwiftUI text field updates its binding
   /// only on a text change. While `focused` says that the field has the keyboard, this posts the change for the field
-  /// editor of the view's own window, so an undo or a redo reaches the binding as typing does. For a `searchable`
-  /// field, apply it to the view that the field searches.
+  /// editor of the view's own window, so an undo or a redo reaches the binding as typing does. It doesn't suit a
+  /// `searchable` field: SwiftUI writes each change of the query back into the field as an undo step, and after an
+  /// undo that write clears the redo stack.
   func reportsUndo(while focused: Bool) -> some View {
     background(UndoReporter(fieldFocused: focused))
   }
@@ -20,6 +21,10 @@ private struct UndoReporter: NSViewRepresentable {
     view.fieldFocused = fieldFocused
   }
 
+  static func dismantleNSView(_ view: ReportingView, coordinator: ()) {
+    view.stopObserving()
+  }
+
   final class ReportingView: NSView {
     var fieldFocused = false
     private var observers: [NSObjectProtocol] = []
@@ -28,17 +33,20 @@ private struct UndoReporter: NSViewRepresentable {
 
     override func viewDidMoveToWindow() {
       super.viewDidMoveToWindow()
-      observers.forEach(NotificationCenter.default.removeObserver)
-      observers =
-        window == nil
-        ? []
-        : [NSNotification.Name.NSUndoManagerDidUndoChange, .NSUndoManagerDidRedoChange].map { name in
-          NotificationCenter.default.addObserver(forName: name, object: nil, queue: .main) { [weak self] notification in
-            guard let undoManager = notification.object as? UndoManager else { return }
-            let sender = ObjectIdentifier(undoManager)
-            MainActor.assumeIsolated { self?.report(from: sender) }
-          }
+      stopObserving()
+      guard window != nil else { return }
+      observers = [NSNotification.Name.NSUndoManagerDidUndoChange, .NSUndoManagerDidRedoChange].map { name in
+        NotificationCenter.default.addObserver(forName: name, object: nil, queue: .main) { [weak self] notification in
+          guard let undoManager = notification.object as? UndoManager else { return }
+          let sender = ObjectIdentifier(undoManager)
+          MainActor.assumeIsolated { self?.report(from: sender) }
         }
+      }
+    }
+
+    func stopObserving() {
+      observers.forEach(NotificationCenter.default.removeObserver)
+      observers = []
     }
 
     private func report(from undoManager: ObjectIdentifier) {

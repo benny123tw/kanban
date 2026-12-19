@@ -39,7 +39,8 @@ extension PaletteWindowTests {
 
   /// A field's editor takes the keyboard in a later update.
   private static func giveTheKeyboard(to field: NSTextField?, in window: NSWindow) async throws -> NSTextView {
-    window.makeFirstResponder(try #require(field))
+    let field = try #require(field)
+    window.makeFirstResponder(field)
     try #require(await eventually(in: window) { window.firstResponder is NSTextView }, "the field never took focus")
     return try #require(window.firstResponder as? NSTextView)
   }
@@ -144,9 +145,11 @@ extension PaletteWindowTests {
     #expect(model.projection?.task("KAN-2")?.snoozedUntilMs == UInt64(eight.timeIntervalSince1970 * 1_000))
   }
 
-  /// After a keystroke, SwiftUI can write the query back into the search field. That write is an undo step that changes
-  /// nothing, so the test undoes until the field is empty.
-  @Test func anUndoThatEmptiesTheSettingsSearchEndsTheSearch() async throws {
+  /// SwiftUI writes each change of a `searchable` query back into the field, and each write is an undo step. A write
+  /// after an undo clears the redo stack, so the Settings search leaves its query to typing. The writes after a
+  /// keystroke leave an undo step that changes nothing, so each step undoes until the field changes. Whether a write
+  /// follows an undo depends on timing, so the test redoes after every step.
+  @Test func everyUndoInTheSettingsSearchCanBeRedone() async throws {
     let keymap = TemporaryKeymap()
     let settings = SettingsModel(
       service: FakeSetupService(), dataDirectory: "/fixture/data", defaults: MemoryDefaults())
@@ -163,13 +166,20 @@ extension PaletteWindowTests {
     try #require(await eventually(in: window) { searchField() != nil })
     let editor = try await Self.giveTheKeyboard(to: searchField(), in: window)
 
-    await Self.type(["x"], into: editor, in: window)
-    try #require(await eventually(in: window) { window.title == "Search" })
-    for _ in 0..<3 where !editor.string.isEmpty {
-      try await Self.send(["undo:"], to: editor, in: window)
+    await Self.type(["a", "b", "c", "d"], into: editor, in: window)
+    for undone in ["abc", "ab", "a", ""] {
+      let shown = editor.string
+      for _ in 0..<3 where editor.string == shown {
+        try await Self.send(["undo:"], to: editor, in: window)
+      }
+      try #require(editor.string == undone)
+      try await Self.send(["redo:"], to: editor, in: window)
+      #expect(editor.string == shown, "⇧⌘Z after the undo to “\(undone)”")
+      if editor.string == shown {
+        try await Self.send(["undo:"], to: editor, in: window)
+      }
+      try #require(editor.string == undone)
     }
-    try #require(editor.string.isEmpty)
-    #expect(await eventually(in: window) { window.title == settings.history.current.title })
   }
 
   /// A field without the modifier stands in for another field, so its binding follows an undo only when a modifier

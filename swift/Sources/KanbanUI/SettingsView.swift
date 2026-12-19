@@ -9,7 +9,6 @@ public struct SettingsView: View {
   let updateStatus: UpdateStatus?
   @Environment(Keymap.self) private var keymap
   @State private var query = ""
-  @FocusState private var searchFocused: Bool
   @State private var scrollTarget: SettingsRowID?
   @State private var onScreen = false
 
@@ -38,8 +37,6 @@ public struct SettingsView: View {
         .toolbar { historyButtons }
     }
     .searchable(text: $query, placement: .sidebar, prompt: "Search Settings")
-    .searchFocused($searchFocused)
-    .reportsUndo(while: searchFocused)
     .frame(minWidth: Theme.Metric.settingsMinimum.width, minHeight: Theme.Metric.settingsMinimum.height)
     .task { await settings.refresh() }
     .background(WindowVisibilityReader { onScreen = $0 })
