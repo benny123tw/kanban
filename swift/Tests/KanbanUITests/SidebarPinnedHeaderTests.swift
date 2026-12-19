@@ -1,0 +1,252 @@
+import AppKit
+import KanbanBindings
+import SwiftUI
+import Testing
+
+@testable import KanbanUI
+
+/// The Unassigned and Dismissed lists as drawn. Their headers and rows have no AppKit views, and SwiftUI gives a test
+/// no accessibility elements for them, so these tests read the pixels: a header is where its picture is, and the open
+/// session's row is where its `rowSelected` fill is.
+extension PaletteWindowTests {
+  /// The header's picture without its bottom line, where the hairline goes.
+  private static let headerStrip = Theme.Metric.navRowHeight - 1
+  /// With Unassigned collapsed, its header, then the 8 pt between the lists.
+  private static let dismissedHeaderAtRest = Theme.Metric.navRowHeight + 8
+
+  @MainActor private struct SessionList {
+    let hosted: Hosted
+    let scroll: NSScrollView
+
+    init(_ hosted: Hosted) throws {
+      self.hosted = hosted
+      func all(_ view: NSView) -> [NSScrollView] {
+        [view as? NSScrollView].compactMap(\.self) + view.subviews.flatMap(all)
+      }
+      scroll = try #require(
+        all(hosted.host).min { $0.convert($0.bounds, to: nil).minX < $1.convert($1.bounds, to: nil).minX })
+    }
+
+    var bottom: CGFloat { (scroll.documentView?.bounds.height ?? 0) - scroll.contentView.bounds.height }
+
+    func scroll(to y: CGFloat) async {
+      scroll.contentView.scroll(to: NSPoint(x: 0, y: min(max(y, 0), bottom)))
+      scroll.reflectScrolledClipView(scroll.contentView)
+      await settle()
+    }
+
+    func settle() async {
+      for _ in 0..<5 { await hosted.window.update() }
+    }
+
+    func picture() throws -> ListPicture {
+      let frame = scroll.convert(scroll.bounds, to: hosted.host)
+      let rep = try #require(hosted.host.bitmapImageRepForCachingDisplay(in: frame))
+      hosted.host.cacheDisplay(in: frame, to: rep)
+      return ListPicture(rep: rep, size: frame.size)
+    }
+  }
+
+  private struct ListPicture {
+    let rep: NSBitmapImageRep
+    let size: CGSize
+
+    private var scale: CGFloat { CGFloat(rep.pixelsWide) / size.width }
+
+    func pixel(x: CGFloat, y: CGFloat) -> [Int] {
+      var sample = [Int](repeating: 0, count: rep.samplesPerPixel)
+      rep.getPixel(&sample, atX: Int(x * scale), y: Int(y * scale))
+      return sample
+    }
+
+    /// How many pixels of a strip of this picture differ from those of a strip of `other`, across the list but for the
+    /// scroller's side.
+    func difference(at top: CGFloat, from other: ListPicture, at otherTop: CGFloat, height: CGFloat) -> Int {
+      let width = Int((size.width - 20) * scale)
+      return (0..<Int(height * scale)).reduce(0) { count, row in
+        count
+          + (0..<width).count { column in
+            let x = CGFloat(column) / scale
+            let y = CGFloat(row) / scale
+            return zip(pixel(x: x, y: top + y), other.pixel(x: x, y: otherTop + y)).contains { abs($0 - $1) > 16 }
+          }
+      }
+    }
+
+    /// The top and bottom of the longest run down the rows' blank leading edge that isn't the list's background. Only
+    /// the open session's row has a fill there.
+    func openRow() -> ClosedRange<CGFloat>? {
+      let x: CGFloat = 20
+      let background = pixel(x: x, y: 1)
+      var runs: [ClosedRange<Int>] = []
+      var start: Int?
+      let rows = Int(size.height * scale)
+      for row in 0...rows {
+        let filled =
+          row < rows && zip(pixel(x: x, y: CGFloat(row) / scale), background).contains { abs($0 - $1) > 3 }
+        if filled, start == nil { start = row }
+        if !filled, let first = start {
+          runs.append(first...(row - 1))
+          start = nil
+        }
+      }
+      let longest = runs.max { $0.count < $1.count }
+      return longest.map { CGFloat($0.lowerBound) / scale...CGFloat($0.upperBound + 1) / scale }
+    }
+  }
+
+  private func hostLists(unassigned: Int, dismissed: Int) async throws -> (Hosted, SessionList) {
+    let hosted = try await host(showing: .board())
+    hosted.window.appearance = NSAppearance(named: .darkAqua)
+    hosted.board.snapshot = snapshot(
+      tasks: Self.listBoard, unassigned: (1...unassigned).map { session("u-\($0)", last: UInt64($0)) },
+      dismissed: (1...dismissed).map { session("d-\($0)", last: UInt64($0)) })
+    await hosted.model.refresh()
+    let list = try SessionList(hosted)
+    await list.settle()
+    return (hosted, list)
+  }
+
+  private static let similar = 3
+
+  @Test func theUnassignedHeaderStaysAtTheTopWhileItsRowsScroll() async throws {
+    let (hosted, list) = try await hostLists(unassigned: 200, dismissed: 40)
+    defer { hosted.close() }
+    hosted.model.unassignedExpanded = true
+    hosted.model.dismissedExpanded = true
+    await list.settle()
+    let atRest = try list.picture()
+
+    for y: CGFloat in [300, 2_000, 5_000] {
+      await list.scroll(to: y)
+      let difference = try list.picture().difference(at: 0, from: atRest, at: 0, height: Self.headerStrip)
+      #expect(difference < Self.similar, "scrolled \(y) pt, the top of the list differs by \(difference)")
+    }
+  }
+
+  /// The Dismissed header at rest, below the collapsed Unassigned one, is the picture to look for at the top.
+  @Test(arguments: [true, false])
+  func scrollingIntoDismissedPinsItsHeaderInstead(unassignedExpanded: Bool) async throws {
+    let (hosted, list) = try await hostLists(unassigned: 200, dismissed: 120)
+    defer { hosted.close() }
+    hosted.model.dismissedExpanded = true
+    await list.settle()
+    let atRest = try list.picture()
+    hosted.model.unassignedExpanded = unassignedExpanded
+    await list.settle()
+    let top = list.bottom - 3_000
+
+    for y in [top, top + 1_500, list.bottom] {
+      await list.scroll(to: y)
+      let picture = try list.picture()
+      let difference = picture.difference(
+        at: 0, from: atRest, at: Self.dismissedHeaderAtRest, height: Self.headerStrip)
+      #expect(difference < Self.similar, "scrolled \(y) pt, the top of the list differs by \(difference)")
+    }
+  }
+
+  @Test func collapsingUnassignedUnderItsPinnedHeaderLeavesTheHeaderAtTheTop() async throws {
+    let (hosted, list) = try await hostLists(unassigned: 200, dismissed: 120)
+    defer { hosted.close() }
+    hosted.model.dismissedExpanded = true
+    await list.settle()
+    let collapsed = try list.picture()
+    hosted.model.unassignedExpanded = true
+    await list.scroll(to: 2_000)
+
+    hosted.model.unassignedExpanded = false
+
+    await list.settle()
+    let difference = try list.picture().difference(at: 0, from: collapsed, at: 0, height: Self.headerStrip)
+    #expect(difference < Self.similar, "the top of the list differs from the Unassigned header by \(difference)")
+  }
+
+  /// Unassigned stays open above, so the collapsed Dismissed header ends up at the bottom of the list.
+  @Test func collapsingDismissedUnderItsPinnedHeaderKeepsTheHeaderInView() async throws {
+    let (hosted, list) = try await hostLists(unassigned: 200, dismissed: 120)
+    defer { hosted.close() }
+    let collapsed = try list.picture()
+    hosted.model.unassignedExpanded = true
+    hosted.model.dismissedExpanded = true
+    await list.settle()
+    await list.scroll(to: list.bottom - 1_000)
+
+    hosted.model.dismissedExpanded = false
+
+    await list.settle()
+    let picture = try list.picture()
+    let lowest = picture.size.height - Theme.Metric.navRowHeight
+    let best = stride(from: 0, through: lowest, by: 1).map {
+      picture.difference(at: $0, from: collapsed, at: Self.dismissedHeaderAtRest, height: Self.headerStrip)
+    }.min() ?? .max
+    #expect(best < Self.similar, "no strip of the list matches the Dismissed header, the nearest differs by \(best)")
+  }
+
+  /// J, K, and Dismiss on a session's page open the next session, whose row can be just above the view or far from it.
+  @Test(arguments: [true, false])
+  func openingASessionLeavesItsRowBelowThePinnedHeader(inUnassigned: Bool) async throws {
+    let (hosted, list) = try await hostLists(unassigned: 200, dismissed: 200)
+    defer { hosted.close() }
+    let prefix = inUnassigned ? "u" : "d"
+    if inUnassigned {
+      hosted.model.unassignedExpanded = true
+    } else {
+      hosted.model.dismissedExpanded = true
+    }
+    await list.settle()
+    await hosted.model.open(.session("codex:\(prefix)-200"))
+    var first: ClosedRange<CGFloat>?
+    try #require(await eventually(in: hosted.window) {
+      first = try? list.picture().openRow()
+      return first != nil
+    })
+    let firstRow = try #require(first)
+    let rowHeight = firstRow.upperBound - firstRow.lowerBound
+    await list.scroll(to: 4_000)
+
+    for number in [120, 121, 122, 123, 124, 180, 30, 31, 32] {
+      await hosted.model.open(.session("codex:\(prefix)-\(number)"))
+      #expect(
+        await eventually(in: hosted.window) {
+          guard let row = try? list.picture().openRow() else { return false }
+          return row.lowerBound >= Theme.Metric.navRowHeight && abs(row.upperBound - row.lowerBound - rowHeight) < 1
+        }, "\(prefix)-\(number) is at \(String(describing: try? list.picture().openRow())), \(rowHeight) pt tall")
+    }
+
+    await list.scroll(to: 6_000)
+    for _ in 0..<20 { await hosted.window.update() }
+    #expect(list.scroll.documentVisibleRect.minY == 6_000, "the list went back to the open row")
+  }
+
+  @Test func aSessionOpenedWhileItsListIsCollapsedDoesNotPullTheListLater() async throws {
+    let (hosted, list) = try await hostLists(unassigned: 200, dismissed: 40)
+    defer { hosted.close() }
+    hosted.model.unassignedExpanded = true
+    await list.settle()
+    await list.scroll(to: 2_000)
+    await hosted.model.open(.session("codex:d-5"))
+    hosted.model.dismissedExpanded = true
+    await list.settle()
+
+    await list.scroll(to: 2_500)
+
+    for _ in 0..<20 { await hosted.window.update() }
+    #expect(list.scroll.documentVisibleRect.minY == 2_500, "the list went to the open session's row")
+  }
+
+  @Test func aHeaderHasAHairlineOnlyWhileRowsAreUnderIt() async throws {
+    let (hosted, list) = try await hostLists(unassigned: 200, dismissed: 40)
+    defer { hosted.close() }
+    hosted.model.unassignedExpanded = true
+    await list.settle()
+    func hairline() throws -> Bool {
+      let picture = try list.picture()
+      let background = picture.pixel(x: 100, y: 1)
+      return zip(picture.pixel(x: 100, y: Theme.Metric.navRowHeight - 0.5), background).contains { abs($0 - $1) > 3 }
+    }
+
+    #expect(try !hairline(), "the header at rest has a hairline")
+    await list.scroll(to: 1_000)
+    #expect(try hairline(), "the pinned header has no hairline")
+  }
+}

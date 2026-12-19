@@ -536,20 +536,8 @@ private struct SidebarView: View {
         }
       }
 
-      ScrollViewReader { proxy in
-        ScrollView(.vertical) {
-          VStack(alignment: .leading, spacing: 8) {
-            UnassignedSection(model: model)
-            DismissedSection(model: model)
-          }
-        }
-        .scrollIndicators(.automatic)
-        // J, K, and Dismiss on a session's page can open one whose row is out of view.
-        .onChange(of: model.openDetail) {
-          if case .session(let key) = model.openDetail { proxy.scrollTo(key) }
-        }
-      }
-      .frame(maxHeight: .infinity, alignment: .top)
+      SessionLists(model: model)
+        .frame(maxHeight: .infinity, alignment: .top)
 
       if let notice = model.unassignedNotice {
         UnassignedNoticeRow(notice: notice, model: model)
@@ -657,11 +645,129 @@ private struct NavRow<Glyph: View>: View {
   }
 }
 
+/// The Unassigned and Dismissed lists, the only part of the sidebar that scrolls. Each list's header stays at the top
+/// while its rows scroll under it, until the next header pushes it out.
+private struct SessionLists: View {
+  let model: BoardModel
+  /// The open session, from when it opens until its row is in view below the pinned header.
+  @State private var rowToUncover: String?
+
+  static let rowGap: CGFloat = 2
+  static let listGap: CGFloat = 8
+  nonisolated static let content = "sessionListContent"
+
+  var body: some View {
+    ScrollViewReader { proxy in
+      let uncovering = Uncovering(key: rowToUncover) {
+        proxy.scrollTo(UncoveredRow())
+      } finish: {
+        rowToUncover = nil
+      }
+      ScrollView(.vertical) {
+        LazyVStack(alignment: .leading, spacing: Self.rowGap, pinnedViews: [.sectionHeaders]) {
+          UnassignedSection(model: model, uncovering: uncovering)
+          DismissedSection(model: model, uncovering: uncovering)
+        }
+        .coordinateSpace(.named(Self.content))
+        .background(alignment: .top) { Color.clear.frame(height: 1).id(ListEnd.top) }
+        .background(alignment: .bottom) { Color.clear.frame(height: 1).id(ListEnd.bottom) }
+      }
+      .scrollIndicators(.automatic)
+      // J, K, and Dismiss on a session's page can open one whose row is out of view.
+      .onChange(of: model.openDetail) {
+        rowToUncover = nil
+        guard case .session(let key) = model.openDetail else { return }
+        if isListed(key) { rowToUncover = key }
+        proxy.scrollTo(key)
+      }
+      // The lazy stack places a row it hasn't built by estimating the rows above it, so a scroll to the row can end
+      // short of it. Each scroll measures more of those rows, and the next one lands closer.
+      .onScrollGeometryChange(for: CGFloat.self) { $0.contentOffset.y } action: { _, _ in
+        if let rowToUncover { proxy.scrollTo(rowToUncover) }
+      }
+      // Collapsing a list from under its pinned header would leave the view in the other list.
+      .onChange(of: model.unassignedExpanded) {
+        if !model.unassignedExpanded { proxy.scrollTo(ListEnd.top, anchor: .top) }
+      }
+      .onChange(of: model.dismissedExpanded) {
+        if !model.dismissedExpanded { proxy.scrollTo(ListEnd.bottom, anchor: .bottom) }
+      }
+    }
+  }
+
+  /// Only a row in an expanded list can come into view.
+  private func isListed(_ key: String) -> Bool {
+    let projection = model.projection
+    return model.unassignedExpanded && projection?.unassigned.contains { $0.id == key } == true
+      || model.dismissedExpanded && projection?.dismissed.contains { $0.id == key } == true
+  }
+}
+
+private enum ListEnd: Hashable {
+  case top, bottom
+}
+
+/// The open session's row and the height of a pinned header above it.
+private struct UncoveredRow: Hashable {}
+
+/// `scrollTo(key)` puts a row that was above the view at the very top, under the pinned header, so the list then
+/// scrolls to the open row's `UncoveredRow` mark. The mark exists only once the lazy stack has built the row.
+private struct Uncovering {
+  let key: String?
+  let scroll: () -> Void
+  let finish: () -> Void
+}
+
+/// Its height is the proposed height plus `extra`, so as a bottom-aligned background it reaches `extra` above its view.
+/// A negative top padding or an alignment guide places a view there too, but `scrollTo` then misses the extra height.
+private struct ReachingAbove: Layout {
+  let extra: CGFloat
+
+  func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+    CGSize(width: proposal.width ?? 0, height: (proposal.height ?? 0) + extra)
+  }
+
+  func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {}
+}
+
+private struct UncoverMark: View {
+  let pending: Bool
+  let uncovering: Uncovering
+  @State private var inView = false
+
+  var body: some View {
+    ReachingAbove(extra: Theme.Metric.navRowHeight + SessionLists.rowGap) {}
+      .id(UncoveredRow())
+      .onGeometryChange(for: Bool.self) { geometry in
+        guard let visible = geometry.bounds(of: .scrollView) else { return false }
+        return visible.minY <= 0 && visible.maxY >= geometry.size.height
+      } action: {
+        inView = $0
+        settle()
+      }
+      .onChange(of: pending, initial: true) { settle() }
+  }
+
+  private func settle() {
+    guard pending else { return }
+    if inView { uncovering.finish() } else { uncovering.scroll() }
+  }
+}
+
+extension View {
+  fileprivate func uncoversWhenOpened(_ open: Bool, key: String, _ uncovering: Uncovering) -> some View {
+    background(alignment: .bottom) {
+      if open { UncoverMark(pending: uncovering.key == key, uncovering: uncovering) }
+    }
+  }
+}
+
 private struct SessionDisclosure: View {
   let title: String
   let count: Int
   let expanded: Bool
   let toggle: () -> Void
+  @State private var rowsUnder = false
 
   var body: some View {
     Button {
@@ -684,27 +790,37 @@ private struct SessionDisclosure: View {
     .disabled(count == 0)
     .accessibilityLabel("\(title), \(count) sessions")
     .accessibilityValue(expanded ? "expanded" : "collapsed")
+    .background(Theme.sidebar)
+    .overlay(alignment: .bottom) {
+      if rowsUnder { Hairline() }
+    }
+    // A pinned header sits at the top of the scroll view. So does the Unassigned header before the list scrolls, but
+    // only that one is also at the top of the content.
+    .onGeometryChange(for: Bool.self) { geometry in
+      geometry.frame(in: .scrollView).minY <= 0 && geometry.frame(in: .named(SessionLists.content)).minY > 0
+    } action: {
+      rowsUnder = $0
+    }
   }
 }
 
 private struct UnassignedSection: View {
   let model: BoardModel
+  let uncovering: Uncovering
 
   var body: some View {
     let items = model.projection?.unassigned ?? []
     let expanded = model.unassignedExpanded && !items.isEmpty
-    LazyVStack(alignment: .leading, spacing: 2) {
-      SessionDisclosure(title: "Unassigned", count: items.count, expanded: expanded) {
-        model.unassignedNotice = nil
-        model.unassignedExpanded.toggle()
-      }
+    Section {
       if expanded {
         DismissAllEndedButton(model: model)
           .padding(.leading, 17)
         ForEach(items) { item in
-          UnassignedRow(item: item, model: model, selected: model.openDetail == .session(item.id)) {
+          let selected = model.openDetail == .session(item.id)
+          UnassignedRow(item: item, model: model, selected: selected) {
             Task { await model.open(.session(item.id)) }
           }
+          .uncoversWhenOpened(selected, key: item.id, uncovering)
         }
         Text("Unassigned sessions never notify.")
           .font(.system(size: 11))
@@ -712,26 +828,37 @@ private struct UnassignedSection: View {
           .padding(.leading, 25)
           .padding(.top, 4)
       }
+    } header: {
+      SessionDisclosure(title: "Unassigned", count: items.count, expanded: expanded) {
+        model.unassignedNotice = nil
+        model.unassignedExpanded.toggle()
+      }
+    } footer: {
+      Color.clear.frame(height: SessionLists.listGap - 2 * SessionLists.rowGap)
     }
   }
 }
 
 private struct DismissedSection: View {
   let model: BoardModel
+  let uncovering: Uncovering
 
   var body: some View {
     let items = model.projection?.dismissed ?? []
     if !items.isEmpty {
-      LazyVStack(alignment: .leading, spacing: 2) {
-        SessionDisclosure(title: "Dismissed", count: items.count, expanded: model.dismissedExpanded) {
-          model.dismissedExpanded.toggle()
-        }
+      Section {
         if model.dismissedExpanded {
           ForEach(items) { item in
-            DismissedRow(item: item, model: model, selected: model.openDetail == .session(item.id)) {
+            let selected = model.openDetail == .session(item.id)
+            DismissedRow(item: item, model: model, selected: selected) {
               Task { await model.open(.session(item.id)) }
             }
+            .uncoversWhenOpened(selected, key: item.id, uncovering)
           }
+        }
+      } header: {
+        SessionDisclosure(title: "Dismissed", count: items.count, expanded: model.dismissedExpanded) {
+          model.dismissedExpanded.toggle()
         }
       }
     }
