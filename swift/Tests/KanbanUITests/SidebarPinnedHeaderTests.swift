@@ -93,26 +93,19 @@ extension PaletteWindowTests {
       return sample
     }
 
-    /// How many pixels of a strip of this picture differ from those of a strip of `other`, across the list from
-    /// `leading` but for the scroller's side. With `offGrid`, a pixel also matches a blend of the other's pixel with the
-    /// one above or below it, as drawn when this strip sits a fraction of a pixel off the other's.
+    /// How many pixels of a strip of this picture differ from those of a strip of `other`, across `columns` or else
+    /// across the list but for the scroller's side.
     func difference(
-      at top: CGFloat, from other: ListPicture, at otherTop: CGFloat, height: CGFloat, leading: CGFloat = 0,
-      offGrid: Bool = false
+      at top: CGFloat, from other: ListPicture, at otherTop: CGFloat, height: CGFloat,
+      across columns: Range<CGFloat>? = nil
     ) -> Int {
-      let width = Int((size.width - 20) * scale)
-      let neighbors: [CGFloat] = offGrid ? [-1 / scale, 0, 1 / scale] : [0]
+      let columns = columns ?? 0..<size.width - 20
       return (0..<Int(height * scale)).reduce(0) { count, row in
         count
-          + (Int(leading * scale)..<width).count { column in
+          + (Int(columns.lowerBound * scale)..<Int(columns.upperBound * scale)).count { column in
             let x = CGFloat(column) / scale
             let y = CGFloat(row) / scale
-            let mine = pixel(x: x, y: top + y)
-            let theirs = neighbors.map { other.pixel(x: x, y: otherTop + y + $0) }
-            return mine.indices.contains { channel in
-              let values = theirs.map { $0[channel] }
-              return !(values.min()! - 16...values.max()! + 16).contains(mine[channel])
-            }
+            return zip(pixel(x: x, y: top + y), other.pixel(x: x, y: otherTop + y)).contains { abs($0 - $1) > 16 }
           }
       }
     }
@@ -227,9 +220,9 @@ extension PaletteWindowTests {
     #expect(difference < Self.similar, "the top of the list differs from the Dismissed header by \(difference)")
   }
 
-  /// Unassigned stays open above, so the collapsed Dismissed header ends up at the bottom of the list. There the lazy
-  /// stack's estimates of the rows above can leave the header a fraction of a pixel off the grid, and its chevron half a
-  /// point across, so only the title and count are compared, allowing for the fraction.
+  /// Unassigned stays open above, so the collapsed Dismissed header is the last row, at the bottom of the list. Only
+  /// its title is compared: a legacy scroller, as on the CI runner, shows only beside a list taller than the view and
+  /// moves the count, and the chevron can sit half a point off the pixel grid.
   @Test func collapsingDismissedUnderItsPinnedHeaderKeepsTheHeaderInView() async throws {
     let (hosted, list) = try await hostLists(unassigned: 200, dismissed: 120)
     defer { hosted.close() }
@@ -243,23 +236,17 @@ extension PaletteWindowTests {
     withAnimation(Theme.Motion.disclosure) { hosted.model.dismissedExpanded = false }
 
     try await list.waitForTheAnimation()
-    var nearest = (top: CGFloat(0), difference: Int.max)
+    var title: CGFloat?
     #expect(
       await eventually(in: hosted.window) {
         guard let picture = try? list.picture() else { return false }
-        nearest = stride(from: 0, through: picture.size.height - Self.headerStrip, by: 1).map {
-          let difference = picture.difference(
-            at: $0, from: collapsed, at: Self.dismissedHeaderAtRest, height: Self.headerStrip, leading: 20,
-            offGrid: true)
-          return (top: $0, difference: difference)
-        }.min { $0.difference < $1.difference } ?? nearest
-        return nearest.difference < Self.similar
-      },
-      """
-      no strip of the list matches the Dismissed header, the nearest at \(nearest.top) pt differs by \
-      \(nearest.difference), with \(list.scroll.documentVisibleRect.minY) to \(list.scroll.documentVisibleRect.maxY) \
-      of \(list.scroll.documentView?.bounds.height ?? 0) pt in view
-      """)
+        title = stride(from: 0, through: picture.size.height - Self.headerStrip, by: 1).first {
+          picture.difference(
+            at: $0, from: collapsed, at: Self.dismissedHeaderAtRest, height: Self.headerStrip, across: 20..<150)
+            < Self.similar
+        }
+        return title.map { abs($0 + Theme.Metric.navRowHeight - picture.size.height) <= 1.5 } ?? false
+      }, "the Dismissed header is at \(String(describing: title)) in a list \(list.scroll.bounds.height) pt tall")
   }
 
   /// A click, the palette, and J, K, and Dismiss on a session's page open a session whose row can be just above the
