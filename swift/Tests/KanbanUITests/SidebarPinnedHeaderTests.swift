@@ -132,7 +132,10 @@ extension PaletteWindowTests {
     }
   }
 
-  private func hostLists(unassigned: Int, dismissed: Int, ended: Bool = false) async throws -> (Hosted, SessionList) {
+  /// `scrollers` sets the list's own scroller style, whatever the system's is.
+  private func hostLists(
+    unassigned: Int, dismissed: Int, ended: Bool = false, scrollers: NSScroller.Style? = nil
+  ) async throws -> (Hosted, SessionList) {
     let hosted = try await host(showing: .board())
     hosted.window.appearance = NSAppearance(named: .darkAqua)
     hosted.board.snapshot = snapshot(
@@ -141,6 +144,7 @@ extension PaletteWindowTests {
       dismissed: (1...dismissed).map { session("d-\($0)", last: UInt64($0)) })
     await hosted.model.refresh()
     let list = try SessionList(hosted)
+    if let scrollers { list.scroll.scrollerStyle = scrollers }
     await list.settle()
     return (hosted, list)
   }
@@ -259,10 +263,12 @@ extension PaletteWindowTests {
   }
 
   /// Unassigned stays open above, so the collapsed Dismissed header is the last row, at the bottom of the list. Only
-  /// its title is compared: a legacy scroller, as on the CI runner, shows only beside a list taller than the view and
-  /// moves the count and the menu button, and the chevron can sit half a point off the pixel grid.
-  @Test func collapsingDismissedUnderItsPinnedHeaderKeepsTheHeaderInView() async throws {
-    let (hosted, list) = try await hostLists(unassigned: 200, dismissed: 120)
+  /// its title is compared: a legacy scroller shows only beside a list taller than the view and moves the count and the
+  /// menu button, and the chevron can sit half a point off the pixel grid. With a legacy scroller, the lazy stack's
+  /// first estimate of where the header is can be hundreds of points short.
+  @Test(arguments: [NSScroller.Style.overlay, .legacy])
+  func collapsingDismissedUnderItsPinnedHeaderKeepsTheHeaderInView(scrollers: NSScroller.Style) async throws {
+    let (hosted, list) = try await hostLists(unassigned: 200, dismissed: 120, scrollers: scrollers)
     defer { hosted.close() }
     let collapsed = try list.picture()
     hosted.model.unassignedExpanded = true

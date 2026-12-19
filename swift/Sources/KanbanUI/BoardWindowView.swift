@@ -652,6 +652,9 @@ private struct SessionLists: View {
   /// The open session, from when it opens until its row is in view below the pinned header, the user scrolls, or a
   /// list opens or closes.
   @State private var rowToUncover: String?
+  /// From when Dismissed collapses under its pinned header until that header is at the bottom of the view, the user
+  /// scrolls, or a list or a session opens.
+  @State private var landingDismissedHeader = false
 
   static let rowGap: CGFloat = 2
   static let listGap: CGFloat = 8
@@ -673,6 +676,7 @@ private struct SessionLists: View {
           }
           DismissedSection(model: model, uncovering: uncovering) {
             // The lazy stack's estimate of where the content ends can be far off.
+            landingDismissedHeader = true
             proxy.scrollTo(DismissedHeader(), anchor: .bottom)
           }
         }
@@ -680,19 +684,39 @@ private struct SessionLists: View {
         .background(alignment: .top) { Color.clear.frame(height: 1).id(ListTop()) }
       }
       .scrollIndicators(.automatic)
+      // The lazy stack measures the rows the scroll brings into view, which can push the header below the view again.
+      .onScrollGeometryChange(for: ListEnd.self, of: ListEnd.init) { old, new in
+        guard landingDismissedHeader else { return }
+        if new.inView {
+          landingDismissedHeader = false
+        } else if new.contentHeight != old.contentHeight {
+          proxy.scrollTo(DismissedHeader(), anchor: .bottom)
+        }
+      }
       // A click, the palette, or J, K, and Dismiss on a session's page can open one whose row is out of view.
       .onChange(of: model.openDetail) {
         rowToUncover = nil
+        landingDismissedHeader = false
         guard case .session(let key) = model.openDetail else { return }
         rowToUncover = key
         proxy.scrollTo(key)
       }
       // `scrollTo` leaves the phase idle, so only the user's own scrolling ends the wait here.
       .onScrollPhaseChange { _, phase in
-        if phase == .tracking || phase == .interacting { rowToUncover = nil }
+        if phase == .tracking || phase == .interacting {
+          rowToUncover = nil
+          landingDismissedHeader = false
+        }
       }
-      .onChange(of: model.unassignedExpanded) { rowToUncover = nil }
-      .onChange(of: model.dismissedExpanded) { rowToUncover = nil }
+      .onChange(of: model.unassignedExpanded) {
+        rowToUncover = nil
+        landingDismissedHeader = false
+      }
+      .onChange(of: model.dismissedExpanded) {
+        rowToUncover = nil
+        // The collapse starts the landing from the header's own `onChange`, which can run before this one.
+        if model.dismissedExpanded { landingDismissedHeader = false }
+      }
     }
   }
 }
@@ -700,6 +724,22 @@ private struct SessionLists: View {
 private struct ListTop: Hashable {}
 
 private struct DismissedHeader: Hashable {}
+
+/// With Dismissed collapsed, its header is the last thing in the list.
+private struct ListEnd: Equatable {
+  /// A scroll can stop a pixel short of the end, which is a whole point on a 1x display.
+  private static let pixel: CGFloat = 1
+
+  let contentHeight: CGFloat
+  /// False while the scroll view is past an end that the lazy stack's estimate put too early.
+  let inView: Bool
+
+  init(_ geometry: ScrollGeometry) {
+    contentHeight = geometry.contentSize.height
+    let below = geometry.contentSize.height - geometry.visibleRect.maxY
+    inView = below >= -SessionLists.rounding && below <= Self.pixel + SessionLists.rounding
+  }
+}
 
 /// The open session's row and the height of a pinned header above it.
 private struct UncoveredRow: Hashable {}
