@@ -18,8 +18,7 @@ use kanban_core::{
 
 use super::{watch::DirectoryWatch, Publication, Shared};
 use crate::{
-    reading::Reading, BoardError, BoardIssue, BoardNotification, BoardObserver, NotificationKind,
-    ObserverError,
+    reading::Reading, BoardError, BoardIssue, BoardNotification, BoardObserver, ObserverError,
 };
 
 const DEBOUNCE: Duration = Duration::from_millis(150);
@@ -378,13 +377,8 @@ pub(super) fn report(observer: &dyn BoardObserver, issue: BoardIssue) {
 
 impl From<kanban_core::BoardNotification> for BoardNotification {
     fn from(notification: kanban_core::BoardNotification) -> Self {
-        let kind = match notification.kind {
-            kanban_core::NotificationKind::SessionNeedsInput => NotificationKind::SessionNeedsInput,
-            kanban_core::NotificationKind::TaskBlocked => NotificationKind::TaskBlocked,
-        };
         Self {
             id: notification.id,
-            kind,
             task_id: notification.task_id,
             session_key: notification.session_key,
             title: notification.title,

@@ -20,7 +20,7 @@ private func detail(_ task: TaskView) -> TaskDetail {
   TaskDetail(
     nowMs: 0, task: task,
     resume: ResumeContext(
-      taskId: task.id, intent: nil, latestNote: nil, nextStep: nil, branch: nil, worktree: nil, sessions: []),
+      intent: nil, latestNote: nil, nextStep: nil, branch: nil, worktree: nil, sessions: []),
     timeline: [], handoff: "")
 }
 

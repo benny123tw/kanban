@@ -18,17 +18,10 @@ pub struct BoardIssue {
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
 pub struct BoardNotification {
     pub id: String,
-    pub kind: NotificationKind,
     pub task_id: String,
     pub session_key: Option<String>,
     pub title: String,
     pub body: String,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
-pub enum NotificationKind {
-    SessionNeedsInput,
-    TaskBlocked,
 }
 
 #[derive(Debug, PartialEq, Eq, uniffi::Error)]

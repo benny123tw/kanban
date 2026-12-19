@@ -588,7 +588,7 @@ func aReleasedLiveModelIsDeallocated() async throws {
   let detail = TaskDetail(
     nowMs: read, task: view,
     resume: ResumeContext(
-      taskId: view.id, intent: nil, latestNote: nil, nextStep: nil, branch: nil, worktree: nil, sessions: []),
+      intent: nil, latestNote: nil, nextStep: nil, branch: nil, worktree: nil, sessions: []),
     timeline: [], handoff: "")
 
   #expect(DetailProjection(detail: detail).updated == "just now")

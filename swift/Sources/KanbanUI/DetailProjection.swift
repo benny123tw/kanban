@@ -91,7 +91,7 @@ public struct DetailProjection: Sendable {
       return LatestNote(tsMs: note.tsMs, text: text, sessionKey: note.session)
     }.max { $0.tsMs < $1.tsMs }
     let resume = ResumeContext(
-      taskId: task.id, intent: task.intent, latestNote: note, nextStep: task.nextStep,
+      intent: task.intent, latestNote: note, nextStep: task.nextStep,
       branch: task.sessions.lazy.compactMap(\.branch).first { !$0.isEmpty }
         ?? task.bindings.reversed().max { $0.boundMs < $1.boundMs }?.branch,
       worktree: task.sessions.lazy.compactMap(\.worktree).first { !$0.isEmpty },

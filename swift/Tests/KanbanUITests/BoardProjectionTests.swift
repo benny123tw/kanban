@@ -115,7 +115,7 @@ import Testing
 
 @Test func halfDoneShowsTheTasksResolvedNextStep() {
   let next = { (text: String, source: NextStepSource) in
-    NextStep(text: text, source: source, sessionKey: nil, agent: nil, tsMs: 1)
+    NextStep(text: text, source: source, agent: nil, tsMs: 1)
   }
   let projection = BoardProjection(
     snapshot: snapshot(tasks: [
@@ -248,8 +248,8 @@ import Testing
 }
 
 @Test func listNoteShowsTheNextStepOrNoteThenAnIntentThatAddsToTheTitle() {
-  let next = NextStep(text: "Run the suite", source: .sessionTurn, sessionKey: nil, agent: nil, tsMs: 3)
-  let note = NextStep(text: "Mirrors the core record", source: .latestNote, sessionKey: nil, agent: nil, tsMs: 3)
+  let next = NextStep(text: "Run the suite", source: .sessionTurn, agent: nil, tsMs: 3)
+  let note = NextStep(text: "Mirrors the core record", source: .latestNote, agent: nil, tsMs: 3)
   let projection = BoardProjection(
     snapshot: snapshot(tasks: [
       task("A", .idle, next: next, intent: "Fix login"),
@@ -308,7 +308,7 @@ import Testing
   let titled = TaskView(
     id: "Z", title: "Fix login\u{200B}", status: .open, rollup: .open, blockedReason: nil, createdMs: 0, updatedMs: 0,
     doneMs: nil, bindings: [], activity: [], sessions: [],
-    intent: Intent(text: "Fix login\u{200B}", source: .firstPrompt, sessionKey: nil, tsMs: 0))
+    intent: Intent(text: "Fix login\u{200B}", source: .firstPrompt, tsMs: 0))
   #expect(BoardProjection(snapshot: snapshot(tasks: [titled])).cards(in: .waiting).first?.note == nil)
 }
 
