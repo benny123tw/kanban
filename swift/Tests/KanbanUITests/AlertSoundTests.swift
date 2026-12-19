@@ -1,4 +1,5 @@
 import AppKit
+import SwiftUI
 import Testing
 
 @testable import KanbanUI
@@ -212,6 +213,83 @@ extension PaletteWindowTests {
     #expect(hosted.window.alertSounds == 1)
   }
 
+  private func hostSettings(_ keymap: TemporaryKeymap) -> SwitchingWindow {
+    let settings = SettingsModel(
+      service: FakeSetupService(), dataDirectory: "/fixture/data", defaults: MemoryDefaults())
+    let window = SwitchingWindow(
+      contentRect: NSRect(origin: .zero, size: Theme.Metric.settingsDefault), styleMask: [.titled, .resizable],
+      backing: .buffered, defer: false)
+    window.isReleasedWhenClosed = false
+    window.contentViewController = NSHostingController(
+      rootView: SettingsView(settings: settings, setUpBusy: false) {}.environment(keymap.keymap))
+    return window
+  }
+
+  @Test func settingsOpensWithTheSidebarHoldingTheKeyboard() async throws {
+    let keymap = TemporaryKeymap()
+    let window = hostSettings(keymap)
+    defer { window.close() }
+
+    #expect(await eventually(in: window) { window.firstResponder is NSOutlineView })
+  }
+
+  /// The Settings search field takes its keys without the alert sound, Delete and Esc also in an empty field, and ↓
+  /// hands the keyboard to the sidebar's first pane, which ends the search.
+  @Test func theSettingsSearchFieldTakesItsKeysQuietly() async throws {
+    let keymap = TemporaryKeymap()
+    let window = hostSettings(keymap)
+    defer { window.close() }
+    func searchField() -> NSSearchField? { window.contentView.flatMap { Self.first(NSSearchField.self, in: $0) } }
+    try #require(await eventually(in: window) { searchField() != nil })
+    let field = try #require(searchField())
+    window.makeFirstResponder(field)
+    try #require(await eventually(in: window) { window.firstResponder is NSTextView }, "the field never took focus")
+    func press(_ key: TypedKey) async throws {
+      window.sendEvent(try key.event(in: window))
+      await window.update()
+    }
+
+    for key: TypedKey in [.letter, .delete, .delete, .letter, .left, .right, .up, .escape, .escape] {
+      try await press(key)
+      #expect(window.alertSounds == 0, "\(key.name) played the alert sound")
+    }
+    #expect(field.stringValue.isEmpty, "Esc left “\(field.stringValue)”")
+
+    try await press(.letter)
+    try await press(.returnKey)
+    try #require(window.title == "Search")
+    try await press(.down)
+    #expect(window.firstResponder is NSOutlineView)
+    #expect(field.stringValue.isEmpty)
+    #expect(window.title == SettingsPane.agentsAndTools.title)
+    #expect(window.alertSounds == 0)
+  }
+
+  /// A click on the clear button needs no keyboard in the field. The field then changes without typing, and the pane
+  /// still follows it.
+  @Test func theSettingsSearchClearButtonEndsTheSearchWithoutTheKeyboard() async throws {
+    let keymap = TemporaryKeymap()
+    let window = hostSettings(keymap)
+    defer { window.close() }
+    func searchField() -> NSSearchField? { window.contentView.flatMap { Self.first(NSSearchField.self, in: $0) } }
+    try #require(await eventually(in: window) { searchField() != nil })
+    let field = try #require(searchField())
+    window.makeFirstResponder(field)
+    try #require(await eventually(in: window) { window.firstResponder is NSTextView }, "the field never took focus")
+    window.sendEvent(try TypedKey.letter.event(in: window))
+    await window.update()
+    try #require(window.title == "Search")
+    window.makeFirstResponder(nil)
+    await window.update()
+
+    let clear = try #require((field.cell as? NSSearchFieldCell)?.cancelButtonCell)
+    // A click ends in this action. `performClick` would also stop the main run loop, which ends the test process.
+    NSApp.sendAction(try #require(clear.action), to: clear.target, from: field)
+
+    #expect(field.stringValue.isEmpty)
+    #expect(await eventually(in: window) { window.title == SettingsPane.general.title })
+  }
+
   /// The first Tab gives the board root the keyboard, which then keeps an x quiet, and the second Tab moves the
   /// keyboard on to the edit's field.
   @Test func tabMovesTheKeyboardFromTheBoardRootIntoAnOpenEdit() async throws {
@@ -252,14 +330,19 @@ extension PaletteWindowTests {
   }
 }
 
-extension PaletteWindowTests.Hosted {
-  func event(_ key: PaletteWindowTests.TypedKey) throws -> NSEvent {
+extension PaletteWindowTests.TypedKey {
+  @MainActor
+  func event(in window: NSWindow) throws -> NSEvent {
     try #require(
       NSEvent.keyEvent(
-        with: .keyDown, location: .zero, modifierFlags: key.modifiers, timestamp: ProcessInfo.processInfo.systemUptime,
-        windowNumber: window.windowNumber, context: nil, characters: key.characters,
-        charactersIgnoringModifiers: key.ignoringModifiers ?? key.characters, isARepeat: false, keyCode: key.keyCode))
+        with: .keyDown, location: .zero, modifierFlags: modifiers, timestamp: ProcessInfo.processInfo.systemUptime,
+        windowNumber: window.windowNumber, context: nil, characters: characters,
+        charactersIgnoringModifiers: ignoringModifiers ?? characters, isARepeat: false, keyCode: keyCode))
   }
+}
+
+extension PaletteWindowTests.Hosted {
+  func event(_ key: PaletteWindowTests.TypedKey) throws -> NSEvent { try key.event(in: window) }
 
   func send(_ key: PaletteWindowTests.TypedKey) throws { window.sendEvent(try event(key)) }
 
