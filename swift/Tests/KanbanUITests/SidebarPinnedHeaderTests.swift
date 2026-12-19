@@ -260,7 +260,7 @@ extension PaletteWindowTests {
 
   /// Unassigned stays open above, so the collapsed Dismissed header is the last row, at the bottom of the list. Only
   /// its title is compared: a legacy scroller, as on the CI runner, shows only beside a list taller than the view and
-  /// moves the count, and the chevron can sit half a point off the pixel grid.
+  /// moves the count and the menu button, and the chevron can sit half a point off the pixel grid.
   @Test func collapsingDismissedUnderItsPinnedHeaderKeepsTheHeaderInView() async throws {
     let (hosted, list) = try await hostLists(unassigned: 200, dismissed: 120)
     defer { hosted.close() }
@@ -280,7 +280,7 @@ extension PaletteWindowTests {
         guard let picture = try? list.picture() else { return false }
         title = stride(from: 0, through: picture.size.height - Self.headerStrip, by: 1).first {
           picture.difference(
-            at: $0, from: collapsed, at: Self.dismissedHeaderAtRest, height: Self.headerStrip, across: 20..<150)
+            at: $0, from: collapsed, at: Self.dismissedHeaderAtRest, height: Self.headerStrip, across: 20..<100)
             < Self.similar
         }
         return title.map { abs($0 + Theme.Metric.navRowHeight - picture.size.height) <= 1.5 } ?? false
