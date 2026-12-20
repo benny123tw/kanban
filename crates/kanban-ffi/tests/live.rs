@@ -607,7 +607,7 @@ fn concurrent_task_and_event_writes_converge_in_one_revision() {
     std::thread::scope(|scope| {
         scope.spawn(|| {
             for i in 0..count {
-                board.create_task(format!("Task {i}")).unwrap();
+                board.create_task(format!("Task {i}"), None).unwrap();
             }
         });
         scope.spawn(|| {
@@ -911,5 +911,32 @@ fn rotation_at_the_threshold_keeps_the_board_and_posts_no_notification() {
     while let Ok(message) = receive.try_recv() {
         assert!(!matches!(message, Message::Notification(_)), "{message:?}");
     }
+    board.stop();
+}
+
+#[test]
+fn a_change_to_the_projects_from_another_process_is_published() {
+    let directory = tempfile::tempdir().unwrap();
+    let dir = directory.path();
+    append(dir, TASKS_FILE, TASK);
+    let board = board(dir);
+    let receive = start(&board, false);
+    let (first, _) = updated(&receive, |s| s.tasks.len() == 1);
+
+    let kan = kanban_core::Kanban::open(dir);
+    let create = kanban_core::ProjectCommand::Create { name: "Acme" };
+    let project = kan.change_project(create, kanban_core::now_ms()).unwrap();
+    let (created, snapshot) = updated(&receive, |s| s.projects.len() == 1);
+    assert!(created > first);
+    assert_eq!(snapshot.projects[0].id, project.id);
+
+    board.set_project_favorite(project.id, true).unwrap();
+    let published = board.snapshot().unwrap();
+    assert!(
+        published.projects[0].favorite,
+        "published before it returns"
+    );
+    let (starred, _) = updated(&receive, |s| s.projects[0].favorite);
+    assert!(starred > created);
     board.stop();
 }

@@ -3,16 +3,17 @@ mod instructions;
 mod picker;
 
 use clap::{error::ErrorKind, CommandFactory, Parser};
-use cli::{Cli, Command, HookAgent, HooksCommand};
+use cli::{Cli, Command, HookAgent, HooksCommand, ProjectCommand};
 use kanban_core::git::resolve_for_claim;
 use kanban_core::health::{self, HealthOptions, HealthReport, Level};
 use kanban_core::hooks::{self, Agent, HookHome, HookReport};
 use kanban_core::login_shell::LoginShell;
+use kanban_core::projects::{find_by_name, repo_folder, ProjectCommand as Change};
 use kanban_core::resolve::{find_session, resolve_session, ResolvedSession, SessionEnv};
 use kanban_core::{
     now_ms, BoardError, BoardSnapshot, ClaimTarget, CommandGitResolver, GitInfo, IntentSource,
-    Kanban, NextStepSource, RecapPolicy, RecapSource, SessionState, SessionView, TaskCommand,
-    TaskRollup, TaskStatus, TaskView, TimelineEntryKind, DAY_MS,
+    Kanban, NextStepSource, Project, RecapPolicy, RecapSource, Repository, Scope, SessionState,
+    SessionView, TaskCommand, TaskRollup, TaskStatus, TaskView, TimelineEntryKind, DAY_MS,
 };
 use serde_json::{json, Value};
 use std::io::{self, IsTerminal};
@@ -104,12 +105,43 @@ impl Ctx {
             .or(self.task.as_deref())
             .ok_or_else(|| BoardError::Invalid("missing task id".into()))
     }
+
+    fn project(&self, name: &str) -> Result<Project, BoardError> {
+        let projects = self.board.project_store().load()?;
+        find_by_name(&projects, name).cloned()
+    }
+
+    fn project_id(&self, name: &str) -> Result<String, BoardError> {
+        Ok(self.project(name)?.id)
+    }
+
+    /// The repository that Git finds at `path`, else one of `known` whose folder is `path`, such as a repository
+    /// that was deleted.
+    fn repository<'a>(
+        &self,
+        path: &Path,
+        mut known: impl Iterator<Item = &'a str>,
+    ) -> Result<String, BoardError> {
+        let path = Path::new(&self.cwd).join(path);
+        let path = std::path::absolute(&path).unwrap_or(path);
+        if let Some(git) = resolve_for_claim(&path.to_string_lossy())? {
+            return Ok(git.repo_id);
+        }
+        known
+            .find(|id| repo_folder(id) == path || Path::new(id) == path)
+            .map(str::to_owned)
+            .ok_or_else(|| {
+                BoardError::Invalid(format!("{} is not in a Git repository", path.display()))
+            })
+    }
 }
 
 fn run(cli: Cli) -> Result<ExitCode, BoardError> {
     let command = cli.command.unwrap_or(Command::List {
         all: false,
         archived: false,
+        project: None,
+        repo: None,
     });
     match command {
         Command::Hooks { command } => return cmd_hooks(command, cli.json),
@@ -136,10 +168,37 @@ fn run(cli: Cli) -> Result<ExitCode, BoardError> {
             print!("{}", Cli::command().render_version());
             Ok(())
         }
-        Command::List { all, archived } => cmd_list(&ctx, cli.all || all, archived),
+        Command::List {
+            all,
+            archived,
+            project,
+            repo,
+        } => {
+            let snap = ctx.snapshot()?;
+            let scope = match (project, repo) {
+                (Some(name), _) => Scope::Project(ctx.project_id(&name)?),
+                (None, Some(path)) => {
+                    let known = snap.repositories();
+                    let known = known.iter().map(|repo| repo.id.as_str());
+                    Scope::Repository(ctx.repository(&path, known)?)
+                }
+                (None, None) => Scope::All,
+            };
+            cmd_list(&ctx, &snap.scoped(&scope), cli.all || all, archived)
+        }
         Command::Show { task_id } => cmd_show(&ctx, ctx.task_id(task_id.as_deref())?),
         Command::Handoff { task_id } => cmd_handoff(&ctx, ctx.task_id(task_id.as_deref())?),
-        Command::New { title, here } => cmd_new(&ctx, &required_text(&title, "task title")?, here),
+        Command::New {
+            title,
+            here,
+            project,
+        } => cmd_new(
+            &ctx,
+            &required_text(&title, "task title")?,
+            here,
+            project.as_deref(),
+        ),
+        Command::Project { command } => cmd_project(&ctx, command.unwrap_or(ProjectCommand::List)),
         Command::Claim { task_id, new } => {
             let target = new
                 .map(ClaimTarget::New)
@@ -660,8 +719,7 @@ fn attention_marks(now: u64, task: &TaskView) -> String {
     [pinned, snoozed].into_iter().flatten().collect()
 }
 
-fn cmd_list(ctx: &Ctx, all: bool, archived: bool) -> Result<(), BoardError> {
-    let snap = ctx.snapshot()?;
+fn cmd_list(ctx: &Ctx, snap: &BoardSnapshot, all: bool, archived: bool) -> Result<(), BoardError> {
     let task_list = if archived {
         &snap.archived_tasks
     } else {
@@ -678,6 +736,7 @@ fn cmd_list(ctx: &Ctx, all: bool, archived: bool) -> Result<(), BoardError> {
             "tasks": tasks,
             "unassigned": if archived { &[][..] } else { &snap.unassigned },
             "dismissed": if archived { &[][..] } else { &snap.dismissed },
+            "projects": snap.projects,
             "notifications": if archived { Vec::new() } else { snap.notifications() },
             "bad_event_lines": snap.bad_event_lines,
             "bad_task_lines": snap.bad_task_lines,
@@ -902,7 +961,8 @@ fn terminal_line(text: &str) -> String {
     line
 }
 
-fn cmd_new(ctx: &Ctx, title: &str, here: bool) -> Result<(), BoardError> {
+fn cmd_new(ctx: &Ctx, title: &str, here: bool, project: Option<&str>) -> Result<(), BoardError> {
+    let project = project.map(|name| ctx.project(name)).transpose()?;
     let git = if here {
         let git = resolve_for_claim(&ctx.cwd)?
             .filter(|git| git.branch.is_some())
@@ -911,13 +971,137 @@ fn cmd_new(ctx: &Ctx, title: &str, here: bool) -> Result<(), BoardError> {
     } else {
         None
     };
+    let project_id = project.as_ref().map(|p| p.id.as_str());
     let id = ctx
         .board
-        .create_task(title, "user", git.as_ref(), ctx.now)?;
+        .create_task(title, "user", git.as_ref(), project_id, ctx.now)?;
     if ctx.json {
         println!("{}", json!({"ok": true, "task": id, "title": title}));
+    } else if let Some(project) = project {
+        println!("created {id} in {}: {title}", project.name);
     } else {
         println!("created {id}: {title}");
+    }
+    Ok(())
+}
+
+fn cmd_project(ctx: &Ctx, command: ProjectCommand) -> Result<(), BoardError> {
+    let change = |change| ctx.board.change_project(change, ctx.now);
+    let (project, repository, message) = match command {
+        ProjectCommand::List => return cmd_project_list(ctx),
+        ProjectCommand::Create { name } => {
+            let project = change(Change::Create { name: &name })?;
+            let message = format!("created project {}", project.name);
+            (project, None, message)
+        }
+        ProjectCommand::Rename { name, new_name } => {
+            let old = ctx.project(&name)?;
+            let project = change(Change::Rename {
+                id: &old.id,
+                name: &new_name,
+            })?;
+            let message = format!("renamed {} to {}", old.name, project.name);
+            (project, None, message)
+        }
+        ProjectCommand::Delete { name } => {
+            let project = change(Change::Delete {
+                id: &ctx.project_id(&name)?,
+            })?;
+            let message = format!("deleted project {}", project.name);
+            (project, None, message)
+        }
+        ProjectCommand::Star { ref name } | ProjectCommand::Unstar { ref name } => {
+            let favorite = matches!(command, ProjectCommand::Star { .. });
+            let project = change(Change::SetFavorite {
+                id: &ctx.project_id(name)?,
+                favorite,
+            })?;
+            let verb = if favorite { "starred" } else { "unstarred" };
+            let message = format!("{verb} {}", project.name);
+            (project, None, message)
+        }
+        ProjectCommand::AddRepo { name, path } => {
+            let id = ctx.project_id(&name)?;
+            let repo_id = ctx.repository(&path, std::iter::empty())?;
+            let project = change(Change::AddRepository {
+                id: &id,
+                repo_id: &repo_id,
+            })?;
+            let folder = repo_folder(&repo_id).display().to_string();
+            let message = format!("added {folder} to {}", project.name);
+            (project, Some(repo_id), message)
+        }
+        ProjectCommand::RemoveRepo { name, path } => {
+            let old = ctx.project(&name)?;
+            let repo_id = ctx.repository(&path, old.repo_ids.iter().map(String::as_str))?;
+            let project = change(Change::RemoveRepository {
+                id: &old.id,
+                repo_id: &repo_id,
+            })?;
+            let folder = repo_folder(&repo_id).display().to_string();
+            let message = if old.repo_ids.contains(&repo_id) {
+                format!("removed {folder} from {}", project.name)
+            } else {
+                format!("{folder} was not in {}", project.name)
+            };
+            (project, Some(repo_id), message)
+        }
+    };
+    if ctx.json {
+        let mut result = json!({"ok": true, "project": project});
+        if let Some(repository) = repository {
+            result["repository"] = json!(repository);
+        }
+        println!("{result}");
+    } else {
+        println!("{message}");
+    }
+    Ok(())
+}
+
+fn cmd_project_list(ctx: &Ctx) -> Result<(), BoardError> {
+    // The board reads a projects file it cannot read as empty, so read it here to report the problem.
+    ctx.board.project_store().load()?;
+    let snap = ctx.snapshot()?;
+    let repositories = snap.repositories();
+    if ctx.json {
+        let result = json!({"ok": true, "projects": snap.projects, "repositories": repositories});
+        println!(
+            "{}",
+            serde_json::to_string_pretty(&result).unwrap_or_default()
+        );
+        return Ok(());
+    }
+    if snap.projects.is_empty() && repositories.is_empty() {
+        println!("(no projects; create one with kan project create NAME)");
+        return Ok(());
+    }
+    let width = repositories
+        .iter()
+        .map(|r| r.name.chars().count())
+        .max()
+        .unwrap_or(0);
+    let print_repos = |listed: Vec<&Repository>| {
+        if listed.is_empty() {
+            println!("    (no repositories)");
+        }
+        for repo in listed {
+            println!("    {:<width$}  {}", repo.name, repo.folder);
+        }
+    };
+    let repository = |id: &String| repositories.iter().find(|r| &r.id == id);
+    for project in &snap.projects {
+        let star = if project.favorite { "★" } else { " " };
+        println!("{star} {}", project.name);
+        print_repos(project.repo_ids.iter().filter_map(repository).collect());
+    }
+    let loose: Vec<_> = repositories
+        .iter()
+        .filter(|r| r.project_id.is_none())
+        .collect();
+    if !loose.is_empty() {
+        println!("Not in a project");
+        print_repos(loose);
     }
     Ok(())
 }

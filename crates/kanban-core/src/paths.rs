@@ -12,6 +12,8 @@ pub const TASKS_FILE: &str = "tasks.jsonl";
 pub const TASKS_LOCK_FILE: &str = "tasks.lock";
 pub const EVENTS_LOCK_FILE: &str = "events.lock";
 pub const SEEN_FILE: &str = "seen.json";
+pub const PROJECTS_FILE: &str = "projects.json";
+pub const PROJECTS_LOCK_FILE: &str = "projects.lock";
 
 pub use crate::archive::is_archive_name;
 

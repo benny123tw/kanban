@@ -512,3 +512,27 @@ fn a_link_into_a_protected_folder_is_named_by_that_folder() {
         Some(crate::git::resolve_links(home).join("Documents"))
     );
 }
+
+#[test]
+fn a_projects_file_that_cannot_be_read_is_a_problem_and_a_missing_one_is_not() {
+    let fixture = Fixture::new();
+    fixture.logs("", "");
+    fixture.install_tools(b"hook");
+    assert!(!codes(&fixture.report(true, None)).contains(&(Level::Warning, "projects_unreadable")));
+
+    for contents in ["{ not json", r#"{"version": 2, "projects": []}"#] {
+        fs::write(fixture.data.join(paths::PROJECTS_FILE), contents).unwrap();
+        let report = fixture.report(true, None);
+        let finding = report
+            .findings
+            .iter()
+            .find(|finding| finding.code == "projects_unreadable")
+            .expect("a warning");
+        assert_eq!(finding.level, Level::Warning);
+        assert!(
+            finding.message.contains("projects.json"),
+            "{}",
+            finding.message
+        );
+    }
+}

@@ -2,8 +2,8 @@ use std::fs;
 
 use kanban_core::{paths, Kanban};
 use kanban_ffi::{
-    Assignment, Board, BoardError, BoardSnapshot, BranchChoice, Filing, SessionState, TaskOpKind,
-    TaskRollup, TaskStatus, TimelineEntryKind, UniFfiTag,
+    Assignment, Board, BoardError, BoardScope, BoardSnapshot, BranchChoice, Filing, Project,
+    ScopeMembers, SessionState, TaskOpKind, TaskRollup, TaskStatus, TimelineEntryKind, UniFfiTag,
 };
 use uniffi::{Lift, Lower};
 
@@ -261,7 +261,9 @@ fn create_task_writes_a_user_task_and_rejects_empty_titles() {
     )
     .unwrap();
 
-    let id = board.create_task("  Plan the popover  ".into()).unwrap();
+    let id = board
+        .create_task("  Plan the popover  ".into(), None)
+        .unwrap();
     assert_eq!(id, "KAN-3");
 
     let snapshot = board.snapshot().unwrap();
@@ -277,7 +279,7 @@ fn create_task_writes_a_user_task_and_rejects_empty_titles() {
     assert!(created.contains(r#""by":"user""#), "{created}");
 
     assert_eq!(
-        board.create_task("   ".into()),
+        board.create_task("   ".into(), None),
         Err(BoardError::Invalid {
             message: "task title must not be empty".into(),
         })
@@ -334,7 +336,7 @@ fn assign_session_moves_an_unassigned_session_onto_a_task_and_returns_typed_erro
         Default::default(),
     )
     .unwrap();
-    let id = board.create_task("Scratch work".into()).unwrap();
+    let id = board.create_task("Scratch work".into(), None).unwrap();
 
     let assign = |key: &str, task_id: &str| {
         board.assign_session(key.into(), task_id.into(), BranchChoice::Undecided)
@@ -401,7 +403,7 @@ fn edits_done_and_reopen_write_user_ops_and_show_on_the_task() {
         Default::default(),
     )
     .unwrap();
-    let id = board.create_task("Fix login".into()).unwrap();
+    let id = board.create_task("Fix login".into(), None).unwrap();
 
     assert_eq!(
         board.set_intent("kan-1".into(), " Land SSO users ".into()),
@@ -447,7 +449,7 @@ fn pins_and_snoozes_are_written_as_yours_and_show_on_the_task() {
     let tmp = tempfile::tempdir().unwrap();
     let dir = tmp.path().to_str().unwrap();
     let board = Board::new(Some(dir.into()), Default::default()).unwrap();
-    let id = board.create_task("Fix login".into()).unwrap();
+    let id = board.create_task("Fix login".into(), None).unwrap();
     let marks = || {
         let task = board.snapshot().unwrap().tasks.remove(0);
         (task.pinned, task.snoozed_until_ms)
@@ -554,7 +556,7 @@ fn without_live_updates_a_mark_is_in_the_next_read() {
     let kanban = Kanban::open(tmp.path());
     let later = kanban_core::now_ms() + 1_000;
     let id = kanban
-        .create_task("From an agent", "agent", None, later)
+        .create_task("From an agent", "agent", None, None, later)
         .unwrap();
     fs::write(
         tmp.path().join(paths::EVENTS_FILE),
@@ -586,7 +588,7 @@ fn a_seen_file_from_a_newer_version_makes_catch_up_unavailable_and_nothing_else(
         Default::default(),
     )
     .unwrap();
-    let id = board.create_task("Title".into()).unwrap();
+    let id = board.create_task("Title".into(), None).unwrap();
     assert!(!board.snapshot().unwrap().catch_up_unavailable);
 
     fs::write(tmp.path().join(paths::SEEN_FILE), r#"{"version":2}"#).unwrap();
@@ -594,4 +596,154 @@ fn a_seen_file_from_a_newer_version_makes_catch_up_unavailable_and_nothing_else(
     assert!(snapshot.catch_up_unavailable);
     assert_eq!(snapshot.tasks[0].id, id);
     assert!(board.task_detail(id).unwrap().unseen.is_empty());
+}
+
+fn git_repo(path: &std::path::Path) -> String {
+    fs::create_dir_all(path).unwrap();
+    let status = std::process::Command::new("git")
+        .args(["init", "-q"])
+        .current_dir(path)
+        .status()
+        .unwrap();
+    assert!(status.success());
+    fs::canonicalize(path.join(".git"))
+        .unwrap()
+        .to_string_lossy()
+        .into_owned()
+}
+
+fn scope(snapshot: &BoardSnapshot, scope: &BoardScope) -> ScopeMembers {
+    let mut members = snapshot
+        .scopes
+        .iter()
+        .find(|s| &s.scope == scope)
+        .unwrap()
+        .clone();
+    members.task_ids.sort();
+    members
+}
+
+#[test]
+fn projects_group_repositories_and_each_scope_lists_what_it_shows() {
+    let tmp = tempfile::tempdir().unwrap();
+    let web = git_repo(&tmp.path().join("src/web"));
+    let api = git_repo(&tmp.path().join("src/api"));
+    let dir = tmp.path().join("data");
+    fs::create_dir_all(&dir).unwrap();
+    let now = kanban_core::now_ms();
+    let start = |id: &str, folder: &str| {
+        let cwd = tmp.path().join(folder);
+        format!(
+            "{{\"ts_ms\":{now},\"agent\":\"codex\",\"session_id\":\"{id}\",\"event\":\"SessionStart\",\"cwd\":{:?}}}\n",
+            cwd.to_str().unwrap()
+        )
+    };
+    let events = start("loose", "src/web") + &start("scratch", "src/api");
+    fs::write(dir.join(paths::EVENTS_FILE), events).unwrap();
+    fs::write(
+        dir.join(paths::TASKS_FILE),
+        format!(
+            "{{\"ts_ms\":1,\"op\":\"create\",\"task\":\"KAN-1\",\"text\":\"Fix login\",\"repo_id\":{web:?}}}\n\
+             {{\"ts_ms\":2,\"op\":\"create\",\"task\":\"KAN-2\",\"text\":\"Rate-limit export\",\"repo_id\":{api:?}}}\n\
+             {{\"ts_ms\":3,\"op\":\"create\",\"task\":\"KAN-3\",\"text\":\"Plan the quarter\"}}\n\
+             {{\"ts_ms\":4,\"op\":\"done\",\"task\":\"KAN-2\"}}\n\
+             {{\"ts_ms\":5,\"op\":\"archive\",\"task\":\"KAN-2\"}}\n\
+             {{\"ts_ms\":6,\"op\":\"dismiss\",\"session\":\"codex:scratch\"}}\n"
+        ),
+    )
+    .unwrap();
+    let board = Board::new(Some(dir.to_str().unwrap().into()), Default::default()).unwrap();
+
+    let snapshot = board.snapshot().unwrap();
+    assert!(snapshot.projects.is_empty());
+    let names: Vec<_> = snapshot
+        .repositories
+        .iter()
+        .map(|r| (r.name.as_str(), r.id.as_str(), r.project_id.clone()))
+        .collect();
+    assert_eq!(
+        names,
+        [("api", api.as_str(), None), ("web", web.as_str(), None)]
+    );
+    assert_eq!(
+        snapshot.unassigned[0].repo_id.as_deref(),
+        Some(web.as_str())
+    );
+
+    let acme = board.create_project(" Acme ".into()).unwrap();
+    let tools = board.create_project("Tools".into()).unwrap();
+    assert!(matches!(
+        board.create_project("acme".into()),
+        Err(BoardError::Invalid { .. })
+    ));
+    board.add_repository(tools.clone(), web.clone()).unwrap();
+    board.add_repository(acme.clone(), web.clone()).unwrap();
+    board.set_project_favorite(acme.clone(), true).unwrap();
+    board
+        .rename_project(acme.clone(), "Acme web".into())
+        .unwrap();
+    let guide = board
+        .create_task("Write the guide".into(), Some(acme.clone()))
+        .unwrap();
+    assert!(matches!(
+        board.create_task("Lost".into(), Some("p0".into())),
+        Err(BoardError::NotFound { .. })
+    ));
+
+    let snapshot = board.snapshot().unwrap();
+    assert_eq!(
+        snapshot.projects,
+        [
+            Project {
+                id: acme.clone(),
+                name: "Acme web".into(),
+                favorite: true,
+            },
+            Project {
+                id: tools.clone(),
+                name: "Tools".into(),
+                favorite: false,
+            },
+        ]
+    );
+    let in_project: Vec<_> = snapshot
+        .repositories
+        .iter()
+        .map(|r| (r.name.as_str(), r.project_id.as_deref()))
+        .collect();
+    assert_eq!(in_project, [("api", None), ("web", Some(acme.as_str()))]);
+    let tasks = snapshot.tasks.iter().chain(&snapshot.archived_tasks);
+    let task = |id: &str| tasks.clone().find(|t| t.id == id).unwrap();
+    assert_eq!(task("KAN-1").project_ids, [acme.as_str()]);
+    assert!(task("KAN-2").project_ids.is_empty());
+    assert_eq!(task(&guide).project_ids, [acme.as_str()]);
+
+    let in_acme = scope(&snapshot, &BoardScope::Project { id: acme.clone() });
+    assert_eq!(in_acme.task_ids, ["KAN-1", "KAN-3", guide.as_str()]);
+    assert_eq!(in_acme.session_keys, ["codex:loose"]);
+    let in_tools = scope(&snapshot, &BoardScope::Project { id: tools.clone() });
+    assert_eq!(in_tools.task_ids, ["KAN-3"]);
+    assert!(in_tools.session_keys.is_empty());
+    let in_api = scope(&snapshot, &BoardScope::Repository { id: api.clone() });
+    assert_eq!(in_api.task_ids, ["KAN-2", "KAN-3"], "an archived task too");
+    assert_eq!(
+        in_api.session_keys,
+        ["codex:scratch"],
+        "a dismissed session too"
+    );
+    assert_eq!(
+        snapshot.scopes.len(),
+        4,
+        "one for each project and repository"
+    );
+
+    board.remove_repository(acme.clone(), web.clone()).unwrap();
+    board.delete_project(acme.clone()).unwrap();
+    let snapshot = board.snapshot().unwrap();
+    assert_eq!(snapshot.projects.len(), 1);
+    assert!(snapshot.repositories.iter().all(|r| r.project_id.is_none()));
+    assert!(matches!(
+        board.delete_project(acme),
+        Err(BoardError::NotFound { .. })
+    ));
 }

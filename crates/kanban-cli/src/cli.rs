@@ -50,6 +50,12 @@ pub(crate) enum Command {
         /// List only archived tasks
         #[arg(long)]
         archived: bool,
+        /// List only what the app shows for this project
+        #[arg(long, value_name = "NAME", conflicts_with = "repo")]
+        project: Option<String>,
+        /// List only what the app shows for the repository of this folder or one of its worktrees
+        #[arg(long, value_name = "PATH")]
+        repo: Option<PathBuf>,
     },
     /// Show task details and activity
     Show {
@@ -72,6 +78,9 @@ pub(crate) enum Command {
         /// Bind the task to the current Git branch
         #[arg(long)]
         here: bool,
+        /// Create the task in this project. It leaves the project once a session claims it in a repository.
+        #[arg(long, value_name = "NAME")]
+        project: Option<String>,
     },
     /// Claim an existing task or create and claim a new one
     #[command(
@@ -202,6 +211,13 @@ pub(crate) enum Command {
         #[arg(long, value_name = "PATH")]
         app: Option<PathBuf>,
     },
+    /// List projects and repositories, or change a project
+    ///
+    /// A project is a named group of repositories. A repository belongs to one project at most.
+    Project {
+        #[command(subcommand)]
+        command: Option<ProjectCommand>,
+    },
     /// Inspect or configure agent hooks
     Hooks {
         #[command(subcommand)]
@@ -211,6 +227,39 @@ pub(crate) enum Command {
     Instructions {
         #[command(subcommand)]
         command: InstructionsCommand,
+    },
+}
+
+#[derive(Subcommand)]
+pub(crate) enum ProjectCommand {
+    /// List the projects and every repository a session ran in
+    #[command(visible_alias = "ls")]
+    List,
+    /// Create a project
+    Create { name: String },
+    /// Rename a project
+    Rename {
+        name: String,
+        #[arg(value_name = "NEW_NAME")]
+        new_name: String,
+    },
+    /// Delete a project. Its tasks and repositories stay.
+    Delete { name: String },
+    /// Add a project to the app's sidebar
+    Star { name: String },
+    /// Take a project out of the app's sidebar
+    Unstar { name: String },
+    /// Add the repository of a folder to a project, moving it out of any other project
+    AddRepo {
+        name: String,
+        #[arg(value_name = "PATH")]
+        path: PathBuf,
+    },
+    /// Take the repository of a folder out of a project
+    RemoveRepo {
+        name: String,
+        #[arg(value_name = "PATH")]
+        path: PathBuf,
     },
 }
 

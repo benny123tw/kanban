@@ -259,6 +259,7 @@ mod tests {
         build_board(
             &fold_sessions(events),
             &TaskLedger::default(),
+            &[],
             &NoGit,
             2_000_000,
             &StateConfig::default(),

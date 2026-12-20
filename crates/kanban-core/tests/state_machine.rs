@@ -308,6 +308,7 @@ fn claude_denied_permission_dialog_resolves_to_idle_via_transcript() {
     let snap = build_board(
         std::slice::from_ref(&s),
         &ledger,
+        &[],
         &NoGit,
         s.last_event_ms + 10_000,
         &cfg,
@@ -840,6 +841,7 @@ fn clear_board(
     build_board(
         &fold_sessions(&events),
         &ledger,
+        &[],
         &git(),
         T0 + 6 * MIN,
         &StateConfig::default(),
@@ -927,6 +929,7 @@ fn clear_inheritance_is_chained_and_matches_by_worktree() {
     let snap = build_board(
         &fold_sessions(&events),
         &ledger,
+        &[],
         &g,
         T0 + 3 * MIN,
         &StateConfig::default(),
@@ -939,6 +942,7 @@ fn clear_inheritance_is_chained_and_matches_by_worktree() {
     let snap = build_board(
         &fold_sessions(&events),
         &ledger,
+        &[],
         &g,
         T0 + 3 * MIN,
         &StateConfig::default(),
@@ -1001,6 +1005,7 @@ fn clear_inheritance_has_strict_conditions() {
     let snap = build_board(
         &fold_sessions(&events),
         &ledger,
+        &[],
         &git(),
         T0 + 2 * MIN,
         &StateConfig::default(),
@@ -1025,6 +1030,7 @@ fn clear_inheritance_has_strict_conditions() {
     let snap = build_board(
         &fold_sessions(&events),
         &ledger,
+        &[],
         &git(),
         T0 + 3_700_000,
         &StateConfig::default(),
@@ -1084,6 +1090,7 @@ fn board_at(events: &[Event], ops: &[TaskOp], now: u64) -> kanban_core::board::B
     build_board(
         &fold_sessions(events),
         &fold_tasks(ops),
+        &[],
         &git(),
         now,
         &StateConfig::default(),
@@ -1503,9 +1510,15 @@ fn idle_sessions_age_out_like_session_end_and_revive_on_activity() {
     let cfg = StateConfig::default();
     let deadline = T0 + 12 * 60 * MIN;
     let snapshot = |events: &[Event], now| {
-        build_board(&fold_sessions(events), &ledger, &NoGit, now, &cfg, &|_| {
-            false
-        })
+        build_board(
+            &fold_sessions(events),
+            &ledger,
+            &[],
+            &NoGit,
+            now,
+            &cfg,
+            &|_| false,
+        )
     };
     let open_unassigned =
         |board: &kanban_core::BoardSnapshot| board.unassigned.iter().filter(|s| !s.ended).count();
@@ -1579,6 +1592,7 @@ fn quiet_working_and_needs_input_sessions_stay_open_and_stale() {
         let board = build_board(
             &fold_sessions(&events),
             &fold_tasks(&[]),
+            &[],
             &NoGit,
             T0 + cfg.idle_end_after_ms + 1,
             &cfg,
@@ -1649,6 +1663,7 @@ fn branch_grouping_and_claim_override() {
     let snap = build_board(
         &fold_sessions(&events),
         &ledger,
+        &[],
         &git(),
         T0 + 60,
         &StateConfig::default(),
@@ -1685,7 +1700,7 @@ fn claim_on_feature_branch_binds_later_sessions() {
     let dir = tempfile::tempdir().unwrap();
     let board = Kanban::open(dir.path());
     let id = board
-        .create_task("login page redirect", "user", None, T0)
+        .create_task("login page redirect", "user", None, None, T0)
         .unwrap();
     assert_eq!(id, "KAN-1");
     let gi = GitInfo {
@@ -1718,6 +1733,7 @@ fn claim_on_feature_branch_binds_later_sessions() {
     let snap = build_board(
         &fold_sessions(&events),
         &ledger,
+        &[],
         &git(),
         T0 + 200,
         &StateConfig::default(),
@@ -1773,6 +1789,7 @@ fn done_task_releases_branch_binding() {
     let snap = build_board(
         &fold_sessions(&events),
         &ledger,
+        &[],
         &git(),
         T0 + 20,
         &StateConfig::default(),
@@ -1812,6 +1829,7 @@ fn unassigned_sessions_never_notify() {
     let before = build_board(
         &fold_sessions(&events),
         &ledger,
+        &[],
         &NoGit,
         T0 + 20,
         &cfg,
@@ -1825,6 +1843,7 @@ fn unassigned_sessions_never_notify() {
     let after = build_board(
         &fold_sessions(&events2),
         &ledger,
+        &[],
         &NoGit,
         T0 + 40,
         &cfg,
@@ -1875,6 +1894,7 @@ fn done_task_sessions_do_not_notify() {
     let snap = build_board(
         &fold_sessions(&events),
         &ledger,
+        &[],
         &NoGit,
         T0 + 20,
         &StateConfig::default(),
@@ -1917,6 +1937,7 @@ fn block_note_done_lifecycle() {
     let snap = build_board(
         &[],
         &ledger,
+        &[],
         &NoGit,
         T0 + 10,
         &StateConfig::default(),
@@ -1964,7 +1985,7 @@ fn task_ids_are_sequential_under_lock() {
             let p = path.clone();
             std::thread::spawn(move || {
                 Kanban::open(p)
-                    .create_task(&format!("t{i}"), "user", None, T0)
+                    .create_task(&format!("t{i}"), "user", None, None, T0)
                     .unwrap()
             })
         })

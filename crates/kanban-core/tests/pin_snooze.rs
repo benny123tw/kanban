@@ -26,7 +26,9 @@ impl Board {
     }
 
     fn task(&self, title: &str) -> String {
-        self.kanban.create_task(title, "user", None, MIN).unwrap()
+        self.kanban
+            .create_task(title, "user", None, None, MIN)
+            .unwrap()
     }
 
     fn write(&self, command: TaskCommand<'_>, id: &str, minute: u64) -> Result<String, BoardError> {

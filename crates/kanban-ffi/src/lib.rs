@@ -6,6 +6,7 @@ mod health;
 mod instructions;
 mod live;
 mod observer;
+mod projects;
 mod reading;
 mod setup;
 mod snapshot;
@@ -20,7 +21,9 @@ use std::{
     },
 };
 
-use kanban_core::{now_ms, task::BY_AUTO, Kanban, RecapPolicy, SeenStore, TaskCommand, DAY_MS};
+use kanban_core::{
+    now_ms, task::BY_AUTO, Kanban, ProjectCommand, RecapPolicy, SeenStore, TaskCommand, DAY_MS,
+};
 
 pub use catch_up::{
     CatchUpChange, CatchUpChangeKind, CatchUpEntry, CatchUpGroup, SeenMark, SeenSource, SeenSubject,
@@ -41,6 +44,7 @@ pub use instructions::{
     InstructionsState, InstructionsWarning,
 };
 pub use observer::{BoardIssue, BoardNotification, BoardObserver, ObserverError};
+pub use projects::{BoardScope, Project, Repository, ScopeMembers};
 pub use setup::{
     assess_tools, hook_status, install_hooks, install_tools, update_tools_at_launch,
     AgentHookStatus, AgentInstallResult, BundleVersion, HookAgent, HookState, ToolFile,
@@ -183,9 +187,63 @@ impl Board {
         Ok(self.live.reproject().ok())
     }
 
-    /// Create an unassigned task for the user and return its ID. Call off the UI thread.
-    pub fn create_task(&self, title: String) -> Result<String, BoardError> {
-        Ok(self.kanban.create_task(&title, "user", None, now_ms())?)
+    /// Create an unassigned task for the user and return its ID. A task created in a project belongs to it until
+    /// a session claims it in a repository. Call off the UI thread.
+    #[uniffi::method(default(project_id))]
+    pub fn create_task(
+        &self,
+        title: String,
+        project_id: Option<String>,
+    ) -> Result<String, BoardError> {
+        let project = project_id.as_deref();
+        Ok(self
+            .kanban
+            .create_task(&title, "user", None, project, now_ms())?)
+    }
+
+    /// Create a project and return its ID. Names are trimmed and unique ignoring case. While the board is live,
+    /// each change to the projects is published before the call returns. Call off the UI thread.
+    pub fn create_project(&self, name: String) -> Result<String, BoardError> {
+        Ok(self
+            .change_project(ProjectCommand::Create { name: &name })?
+            .id)
+    }
+
+    pub fn rename_project(&self, id: String, name: String) -> Result<(), BoardError> {
+        self.change_project(ProjectCommand::Rename {
+            id: &id,
+            name: &name,
+        })
+        .map(drop)
+    }
+
+    /// Its tasks and repositories stay. A task created in it shows in every project until a session claims it.
+    pub fn delete_project(&self, id: String) -> Result<(), BoardError> {
+        self.change_project(ProjectCommand::Delete { id: &id })
+            .map(drop)
+    }
+
+    /// A favorite project has a place in the sidebar.
+    pub fn set_project_favorite(&self, id: String, favorite: bool) -> Result<(), BoardError> {
+        self.change_project(ProjectCommand::SetFavorite { id: &id, favorite })
+            .map(drop)
+    }
+
+    /// Moves the repository out of the project that had it.
+    pub fn add_repository(&self, project_id: String, repo_id: String) -> Result<(), BoardError> {
+        self.change_project(ProjectCommand::AddRepository {
+            id: &project_id,
+            repo_id: &repo_id,
+        })
+        .map(drop)
+    }
+
+    pub fn remove_repository(&self, project_id: String, repo_id: String) -> Result<(), BoardError> {
+        self.change_project(ProjectCommand::RemoveRepository {
+            id: &project_id,
+            repo_id: &repo_id,
+        })
+        .map(drop)
     }
 
     /// Replace the task's intent; empty text clears the edit. Returns the canonical ID. Call off the UI thread.
@@ -323,6 +381,16 @@ pub fn lock_stale_after_ms() -> u64 {
 impl Board {
     fn read(&self) -> Result<Reading, BoardError> {
         Reading::on_demand(&self.kanban, &self.seen)
+    }
+
+    fn change_project(
+        &self,
+        command: ProjectCommand<'_>,
+    ) -> Result<kanban_core::Project, BoardError> {
+        let project = self.kanban.change_project(command, now_ms())?;
+        // Without the live board, the next read shows the change.
+        let _ = self.live.reproject();
+        Ok(project)
     }
 
     fn user_op(&self, command: TaskCommand<'_>, task_id: &str) -> Result<String, BoardError> {

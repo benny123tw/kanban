@@ -265,7 +265,9 @@ fn clear_between(home: &Path, from: &Path, to: &Path) -> impl Fn() -> bool {
     use kanban_core::{now_ms, Assignment, ClaimTarget, Kanban};
 
     let kanban = Kanban::open(home);
-    let task = kanban.create_task("Fix tests", "user", None, 1).unwrap();
+    let task = kanban
+        .create_task("Fix tests", "user", None, None, 1)
+        .unwrap();
     kanban
         .claim("claude:old", ClaimTarget::Existing(task.clone()), None, 2)
         .unwrap();
@@ -591,7 +593,7 @@ fn a_finished_session_keeps_its_task_after_its_worktree_is_deleted() {
     let kanban = Kanban::open(&home);
     let info = CommandGitResolver::new().resolve(linked_path);
     let task = kanban
-        .create_task("Fix crash", "user", info.as_ref(), 1)
+        .create_task("Fix crash", "user", info.as_ref(), None, 1)
         .unwrap();
     for event in ["UserPromptSubmit", "Stop"] {
         record(&home, &linked, event, serde_json::json!({}), &[]);

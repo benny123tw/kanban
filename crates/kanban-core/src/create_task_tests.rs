@@ -231,7 +231,7 @@ fn inherited_claims_use_rotated_history_and_respect_a_successor_release() {
     board.release("claude:next", 23).unwrap();
     let git = git(Some("feature/login"));
     let branch_task = board
-        .create_task("Branch task", "user", Some(&git), 24)
+        .create_task("Branch task", "user", Some(&git), None, 24)
         .unwrap();
     let before = fs::read(board.store().path()).unwrap();
     assert_conflict(create(&board, "claude:next", Some(&git)), &branch_task);
@@ -252,8 +252,12 @@ fn equal_branch_binding_times_prefer_the_later_task_and_skip_done_tasks() {
     let board = open(dir.path());
     append_event(&board, start("work"));
     let git = git(Some("feature/login"));
-    let first = board.create_task("First", "user", Some(&git), 20).unwrap();
-    let second = board.create_task("Second", "user", Some(&git), 20).unwrap();
+    let first = board
+        .create_task("First", "user", Some(&git), None, 20)
+        .unwrap();
+    let second = board
+        .create_task("Second", "user", Some(&git), None, 20)
+        .unwrap();
     let before = fs::read(board.store().path()).unwrap();
 
     assert_conflict(create(&board, SESSION, Some(&git)), &second);
@@ -366,7 +370,7 @@ fn continuously_changing_events_can_exhaust_preflight_without_writing() {
     let board = open(dir.path());
     append_event(&board, start("work"));
     board
-        .create_task("Existing task", "agent", None, 20)
+        .create_task("Existing task", "agent", None, None, 20)
         .unwrap();
     let before = fs::read(board.store().path()).unwrap();
     let mut attempts = 0;
@@ -530,7 +534,9 @@ fn assigning_claims_an_open_task_as_the_user_and_binds_a_feature_branch() {
     let dir = tempfile::tempdir().unwrap();
     let board = open(dir.path());
     append_event(&board, start("work"));
-    let id = board.create_task("Fix login", "user", None, 20).unwrap();
+    let id = board
+        .create_task("Fix login", "user", None, None, 20)
+        .unwrap();
     let git = git(Some("feature/login"));
 
     assert_eq!(
@@ -570,8 +576,8 @@ fn assigning_refuses_a_claimed_session_and_a_missing_or_done_task_but_files_an_e
             "ts_ms": 15, "detail": {"reason": "logout"},
         }),
     );
-    let open = board.create_task("Open", "user", None, 20).unwrap();
-    let done = board.create_task("Done", "user", None, 21).unwrap();
+    let open = board.create_task("Open", "user", None, None, 20).unwrap();
+    let done = board.create_task("Done", "user", None, None, 21).unwrap();
     board
         .task_op(TaskCommand::Done, &done, None, "user", 22)
         .unwrap();
@@ -612,7 +618,9 @@ fn assigning_while_the_event_log_keeps_moving_is_unavailable_and_writes_nothing(
     let dir = tempfile::tempdir().unwrap();
     let board = open(dir.path());
     append_event(&board, start("work"));
-    let id = board.create_task("Fix login", "user", None, 20).unwrap();
+    let id = board
+        .create_task("Fix login", "user", None, None, 20)
+        .unwrap();
     let before = ledger_bytes(&board);
 
     let result = board.assign_session_with(
@@ -700,7 +708,9 @@ fn creating_and_assigning_bind_the_recorded_branch_once_the_turn_is_over() {
             }
             let choice = whole_branch(Some(&git(Some(expected))));
             let filing = if existing {
-                let id = board.create_task("Fix login", "user", None, 20).unwrap();
+                let id = board
+                    .create_task("Fix login", "user", None, None, 20)
+                    .unwrap();
                 assign_choosing(&board, SESSION, &id, Some(&folder_now), &choice)
             } else {
                 create_choosing(&board, SESSION, Some(&folder_now), &choice)
@@ -777,7 +787,9 @@ fn an_open_turn_binds_its_record_while_git_cannot_read_the_branch() {
         }
         let choice = whole_branch(Some(&git(Some("topic"))));
         let filing = if existing {
-            let id = board.create_task("Fix login", "user", None, 20).unwrap();
+            let id = board
+                .create_task("Fix login", "user", None, None, 20)
+                .unwrap();
             board.assign_session(SESSION, &id, &choice)
         } else {
             board.create_task_from_session(SESSION, "Fix login", &choice)
@@ -838,7 +850,9 @@ fn a_shared_branch_is_asked_about_before_anything_is_written() {
                 }
             };
             if existing {
-                board.create_task("Fix login", "user", None, 40).unwrap();
+                board
+                    .create_task("Fix login", "user", None, None, 40)
+                    .unwrap();
             }
             let before = ledger_bytes(&board);
             for unanswered in [&BranchChoice::Undecided, &another_branch] {

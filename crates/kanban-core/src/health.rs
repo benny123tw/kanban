@@ -15,7 +15,7 @@ use serde::Serialize;
 use crate::hooks::{self, Agent, HookHome, HookState};
 use crate::rotate::ROTATE_BYTES;
 use crate::tools::TOOL_NAMES;
-use crate::{paths, reader, TaskStore};
+use crate::{paths, reader, ProjectStore, TaskStore};
 
 const REINSTALL: &str = "Choose Replace Tools in Kanban’s Settings to replace them.";
 const INSTALL: &str = "Install the tools from Kanban › Set Up Agents…";
@@ -206,6 +206,16 @@ pub fn report(options: &HealthOptions<'_>) -> HealthReport {
                 "task_log_unreadable",
                 format!("{} could not be read: {error}", path.display()),
             )),
+        }
+    }
+    if data_dir_exists {
+        if let Err(error) = ProjectStore::new(&data_dir).load() {
+            findings.push(warning(
+                "projects_unreadable",
+                format!(
+                    "{error}. The board shows no projects, and Kanban changes none, until the file can be read."
+                ),
+            ));
         }
     }
     if bad_task_lines > 0 {

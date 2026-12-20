@@ -3,12 +3,15 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use kanban_core::paths::{is_archive_name, EVENTS_FILE, EVENTS_ROTATED_FILE, TASKS_FILE};
+use kanban_core::paths::{
+    is_archive_name, EVENTS_FILE, EVENTS_ROTATED_FILE, PROJECTS_FILE, TASKS_FILE,
+};
 use notify::{event::ModifyKind, Event, EventKind, RecommendedWatcher, RecursiveMode, Watcher};
 
 #[derive(Debug, Clone, Copy)]
 pub(super) enum Change {
     Files,
+    Projects,
     Rescan,
     WatchLost,
 }
@@ -118,7 +121,14 @@ fn classify(root: &Path, event: &Event) -> Option<Change> {
                     || is_archive_name(name)
             })
     });
-    (root_changed || log_changed).then_some(Change::Files)
+    let projects_changed = event.paths.iter().any(|path| {
+        path.parent() == Some(root) && path.file_name() == Some(PROJECTS_FILE.as_ref())
+    });
+    if root_changed || log_changed {
+        Some(Change::Files)
+    } else {
+        projects_changed.then_some(Change::Projects)
+    }
 }
 
 #[cfg(test)]
@@ -141,6 +151,15 @@ fn classify_rescans_root_changes_and_log_writes() {
         Some(Change::Files)
     ));
     assert!(classify(root, &event(EventKind::Any, &root.join("tasks.lock"))).is_none());
+    assert!(matches!(
+        classify(root, &event(EventKind::Any, &root.join(PROJECTS_FILE))),
+        Some(Change::Projects)
+    ));
+    assert!(classify(
+        root,
+        &event(EventKind::Any, &root.join("projects.json.kanban-tmp"))
+    )
+    .is_none());
     let archive =
         root.join("events.archive-00000000000000000001-00000001766000000000-1-2-ff-00000000000000000000000000000004.jsonl");
     assert!(matches!(

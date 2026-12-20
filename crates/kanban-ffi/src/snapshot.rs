@@ -2,6 +2,7 @@ use kanban_core::{board as core, session, task};
 
 use crate::catch_up::CatchUpEntry;
 use crate::detail::{Intent, NextStep};
+use crate::projects::{scope_members, Project, Repository, ScopeMembers};
 
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
 pub struct BoardSnapshot {
@@ -27,6 +28,15 @@ pub struct BoardSnapshot {
     /// `seen.json` cannot be read, so an empty `catch_up` does not mean that nothing changed.
     #[uniffi(default = false)]
     pub catch_up_unavailable: bool,
+    /// In the order of `projects.json`. Empty when it cannot be read, which the health report says.
+    #[uniffi(default)]
+    pub projects: Vec<Project>,
+    /// By name
+    #[uniffi(default)]
+    pub repositories: Vec<Repository>,
+    /// What each project and each repository shows. Needs you, notifications, and reminders stay with every task.
+    #[uniffi(default)]
+    pub scopes: Vec<ScopeMembers>,
 }
 
 impl From<core::BoardSnapshot> for BoardSnapshot {
@@ -34,12 +44,15 @@ impl From<core::BoardSnapshot> for BoardSnapshot {
         let notification_ids = snapshot.notifications().into_iter().map(|n| n.id).collect();
         let reminders = snapshot.reminders().into_iter();
         let reminders = reminders.map(BoardReminder::from).collect();
+        let repositories = snapshot.repositories();
+        let scopes = scope_members(&snapshot, &repositories);
         let core::BoardSnapshot {
             now_ms,
             tasks,
             archived_tasks,
             unassigned,
             dismissed,
+            projects,
             bad_event_lines,
             bad_task_lines,
         } = snapshot;
@@ -55,6 +68,9 @@ impl From<core::BoardSnapshot> for BoardSnapshot {
             reminders,
             catch_up: Vec::new(),
             catch_up_unavailable: false,
+            projects: projects.into_iter().map(Project::from).collect(),
+            repositories: repositories.into_iter().map(Repository::from).collect(),
+            scopes,
         }
     }
 }
@@ -111,6 +127,10 @@ pub struct TaskView {
     /// Set only until that time
     #[uniffi(default)]
     pub snoozed_until_ms: Option<u64>,
+    /// For the project tag: the projects of the repositories where it was created or claimed, or, while it has
+    /// none, the project it was created in
+    #[uniffi(default)]
+    pub project_ids: Vec<String>,
 }
 
 impl From<core::TaskView> for TaskView {
@@ -126,6 +146,8 @@ impl From<core::TaskView> for TaskView {
             done_ms,
             archived_ms,
             bindings,
+            repo_ids: _,
+            project_ids,
             activity,
             sessions,
             intent,
@@ -151,6 +173,7 @@ impl From<core::TaskView> for TaskView {
             next_step: next_step.map(NextStep::from),
             pinned,
             snoozed_until_ms,
+            project_ids,
         }
     }
 }
@@ -175,6 +198,9 @@ pub struct SessionView {
     pub resume_command: Option<String>,
     pub task_id: Option<String>,
     pub assignment: Assignment,
+    /// `Repository.id`
+    #[uniffi(default)]
+    pub repo_id: Option<String>,
 }
 
 impl From<core::SessionView> for SessionView {
@@ -185,7 +211,7 @@ impl From<core::SessionView> for SessionView {
             session_id: _,
             cwd,
             repo,
-            repo_id: _,
+            repo_id,
             worktree,
             branch,
             state,
@@ -225,6 +251,7 @@ impl From<core::SessionView> for SessionView {
             resume_command,
             task_id,
             assignment: assignment.into(),
+            repo_id,
         }
     }
 }
