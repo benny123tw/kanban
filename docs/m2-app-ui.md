@@ -396,11 +396,11 @@ From top to bottom:
 3. **Unassigned** disclosure with the session count, collapsed at launch. Expanded, it lists §3.6 rows, each with a ghost **Assign** menu (**New Task…**, then the open tasks; see DESIGN §9.0), followed by “Unassigned sessions never notify.” It is disabled at zero. Each row also has **Dismiss**. The header's `…` menu and context menu dismiss the ended sessions, and collapse or expand the list (§3.6). Click a row to open the session's page, or drag it onto a card that is not Done to assign it. The list scrolls to the row of a session that opens out of view, as when J, K, or **Dismiss** on the page moves to one, and the header stays at the top while its rows scroll (§3.6). Below it, a **Dismissed** disclosure appears only when there are dismissed sessions, also when Unassigned is empty. It is collapsed at launch and shows its count. Its rows have the title in `inkSecondary`, the same detail line, and a ghost **Restore** button, and open the session's page too. Its header's menu has **Restore All** (§3.6). Only these two lists scroll: navigation above it and the footer below it stay in the window.
 4. Footer pinned to the bottom: the resolved data directory from `Board.data_dir()` in SF Mono 10.5, `inkTertiary`, selectable. When the snapshot skipped lines, add “N log lines skipped” above it.
 
-M2 has no other sidebar items. See [§12](#12-deferred-to-m3). M3 adds the status lists in §4.6, and M4 adds **Catch Up** below them (§4.12). Holding ⌘ shows the section shortcuts beside their labels (§4.10).
+M2 has no other sidebar items. See [§12](#12-deferred-to-m3). M3 adds the status lists in §4.6, and M4 adds **Catch Up** below them (§4.12) and the **Projects** section between Catch Up and Unassigned (§4.13). Holding ⌘ shows the section shortcuts beside their labels (§4.10).
 
 ### 4.2 Toolbar
 
-On the leading edge, **Back** and **Forward** as ghost icon buttons (‹ ›, see §9.1). Then the title of the current view (“Board” or “Needs you”) and a subtitle in `inkTertiary` (“N open tasks” or “Agents waiting on you”). The trailing edge holds the key hints when available (§4.9), then **Refresh** (secondary, ⌘R) and **New Task** (primary, ⌘N). When the window is too narrow to show every hint on one line, the toolbar shows none of them, so nothing wraps or is cut off. Refresh and New Task always show their keycaps. Back and Forward show theirs on a held ⌘ (§4.10).
+On the leading edge, **Back** and **Forward** as ghost icon buttons (‹ ›, see §9.1). Then the title of the current view and a subtitle in `inkTertiary` (“N open tasks” or “Agents waiting on you”). The board's title is the project or repository it shows, or “All projects” (§4.13). The trailing edge holds the key hints when available (§4.9), then **Refresh** (secondary, ⌘R) and **New Task** (primary, ⌘N). When the window is too narrow to show every hint on one line, the toolbar shows none of them, so nothing wraps or is cut off. Refresh and New Task always show their keycaps. Back and Forward show theirs on a held ⌘ (§4.10).
 
 ### 4.3 Board view
 
@@ -412,6 +412,8 @@ Clicking a card selects it and opens its detail (§9). Closing the detail or goi
 ### 4.4 Needs you view
 
 The attention set as a full-height list in two groups, **Needs input** and **Blocked**, each with a group header like §4.3. Rows are 44 pt with the same fields as the board’s attention rows. A footer line reads: “These are the tasks that send notifications. A row leaves once the agent gets its answer or the task is unblocked.” With nothing to show: “All clear. You will get a notification when an agent asks.”
+
+Needs you lists every project's tasks whatever the board shows. Each row has a tag with its project before the time (§4.13).
 
 Below them, a **Snoozed** group lists every snoozed task whatever its state, the first to end first, with the same fields and the time instead of the age (§3.8). Its header has no glyph, because the rows have different states, and the sidebar's count leaves them out. It shows also when the rest is all clear. The keyboard cursor goes through it like the other groups.
 
@@ -785,6 +787,7 @@ The list is at most 389 pt tall: the padding, both headers, and eight and a half
 | Actions | **New Task** (⌘N), **Refresh** (⌘R), **Keyboard Shortcuts** | Always |
 | Actions | **Back** (⌘[), **Forward** (⌘]) | When there is a page to go to |
 | Actions | **Go to** each sidebar section (⌘1 to ⌘6) | Every section except the one on screen. With a detail open, every section, because Go to the section under the detail closes the detail |
+| Actions | **Add P to Favorites** or **Remove P from Favorites** for each project | Only for a query (§4.13) |
 
 Tasks come first because the palette is mostly for jumping to a task, as its placeholder says. 0.2 listed commands first.
 
@@ -793,6 +796,8 @@ An empty query lists at most 5 tasks. Unfinished tasks take the rows first, in t
 The cap keeps the actions in view when the palette opens. The list holds about eight and a half task rows with both headers, so 5 task rows leave the Actions header and 3 to 4 action rows in view. **Mark done**, **Reopen**, **Archive**, **Copy handoff**, and **Copy resume command** have no toolbar button, so the palette must show them without a scroll. A task has at most three of them at once, because a done task has no resume command. The pin and the snoozes come after them, because the detail has buttons for both. Done tasks fill free rows so that the Tasks section is not empty when every task is done. The cap is `BoardModel.paletteTaskLimit`, separate from the Done column's 10.
 
 The task the palette opens over gets no exception to the cap. When its row falls past the first 5, an empty query leaves the row out. Over a detail, the row would only open the task already on screen. On the board, Return opens the selected card without the palette (§4.9). The task's actions, **Copy resume command** included, stay in Actions. A query finds the row, and ⌘Return on it copies what that action copies.
+
+Two more sections come before Tasks, **Show on the board** and **Branches**, and list only matches of a query (§4.13).
 
 Matching ignores case and surrounding whitespace, and looks at the title and the task ID. The tiers, best first, are an exact ID (`kan-12` or `12` finds KAN-12), a title prefix, a word in the title that starts with the query, a substring of the title or the ID, and the query's characters in order. Each section ranks its own matches. Within a tier, entries keep the order above. Tasks stay above actions whatever their tiers. Entries that match nothing are dropped. An empty query, or one of only whitespace, shows every entry except the tasks past the first 5.
 
@@ -818,7 +823,7 @@ Settings is one window laid out like macOS System Settings ([#128](https://githu
 
 Back and forward buttons sit in the toolbar. They move through the panes visited in this window while Kanban runs, and they are disabled at either end. Picking a pane after going back drops the panes ahead. They have no keyboard shortcuts.
 
-**Sidebar.** **Agents & Tools** comes first, as a status item: the app icon, the title, and a line from the last health check. A gap follows, then **General** and **Shortcuts**, each with an SF Symbol (`gearshape` and `command`) on a gray tile. VoiceOver reads the status item as one element, such as “Agents & Tools, Tools need an update”.
+**Sidebar.** **Agents & Tools** comes first, as a status item: the app icon, the title, and a line from the last health check. A gap follows, then **General** and **Shortcuts**, each with an SF Symbol (`gearshape` and `command`) on a gray tile, and **Projects** with `square.grid.2x2` on an indigo tile (§4.13). VoiceOver reads the status item as one element, such as “Agents & Tools, Tools need an update”.
 
 | Last check | Sidebar line | Title of the status card |
 | --- | --- | --- |
@@ -1302,6 +1307,36 @@ Choices left out:
 - No toolbar buttons for the selection. The menu and ⌫ act on it where the rows are, and the toolbar keeps the room that **Mark All as Seen** needs at the minimum window width.
 
 With no rows, the page reads “You’re all caught up.” When `seen.json` cannot be read, it reads “Kanban can’t tell what is new. It could not read seen.json in its data directory, or a newer version of Kanban wrote it.” A mark that could not be saved shows its error above the rows in `blockedText`, and the rows stay.
+
+### 4.13 Projects (M4)
+
+The board can show all projects, one project, or one repository ([#230](https://github.com/benny123tw/kanban/issues/230)). [DESIGN §5.7](DESIGN.md#57-projects-and-the-boards-scope--m4-projectsrs) has the projects and the rule for what each choice shows. The layout follows the M4 mockups, approved on 2026-12-19.
+
+**Sidebar.** A **Projects** section sits below Catch Up. Its header has “Projects” in the style of the Unassigned header and a ghost `+` that opens the New Project sheet. Below it come **All projects**, each favorite with a ★, and **More**. Each row shows the number of unfinished tasks its choice shows. More shows the number of projects that are not favorites plus the repositories in no project. The row of the board's choice has the `rowSelected` fill while a page other than Needs you is on screen. A project's row also stands for one of its repositories. More opens a menu:
+
+- **Projects**: every project, in the order of `projects.json`, a star on the favorites, with its count as the item's badge.
+- **Not in a project**: every repository in no project, with its count, then **New Project From** with those repositories as a submenu. Choosing one opens the New Project sheet with the repository's name. The project holds that repository.
+- **Edit Projects…** opens Settings at Projects.
+
+The New Project sheet is the New Task sheet's layout with “New project”, a name field, **Cancel**, and **Create**. A project made from the sidebar gets a star, so it has a row there, and the board shows it at once. A name that core refuses, such as one already taken, shows its error in the sheet.
+
+**What the choice changes.** Board, Working, Waiting for next, Done with its archive, Catch Up, Unassigned, and Dismissed show only the tasks and sessions of the choice, and so do their sidebar counts, the toolbar subtitle, the list cursor, **Mark All as Seen**, **Dismiss Ended Sessions**, and **Archive All Done…**, which archives only the done tasks the page lists. Needs you, its count, notifications, the menu bar number, and the popover show every project. Choosing a project while Needs you is on screen shows the board. On another page the page stays, with nothing selected and any detail closed. Opening a task from Needs you does not change the choice. J and K in a task from another project walk that task's column of the whole board. The choice is not a page, so Back and Forward don't change it.
+
+**Toolbar.** The board's title is the project's name, the name of a repository in no project, or “All projects”. A project with more than one repository gets a compact secondary menu button after the title. It reads “All repositories”, or the repository the board shows, and lists **All repositories**, a separator, and each repository with its count. The checked item is the one the board shows. A repository of a project keeps the project's title. The subtitle is “N repositories · N open tasks” for a project, “Repository, not in a project · N open tasks” for a repository in no project, and “N open tasks” for all projects. While a choice is made, Needs you reads “All projects · board shows Acme web”, and the other list pages put the choice's name before their subtitle, as in “Acme web · Your move”.
+
+**Cards** name the repository of their newest session that ran in one, in `inkSecondary` before the branch, while the board shows all projects or a project with more than one repository and no repository is chosen.
+
+**Needs you** rows carry a tag before the time: the names of the task's projects, or else the names of the repositories its sessions ran in. A task with neither has no tag. The tag is 11.5 pt `inkSecondary` on a 6% neutral fill with 5 pt corners. While a choice is made, the Needs input header reads “Every project, whatever the board shows” on its right. The board's own attention band follows the choice, because it is part of the board.
+
+**New Task** creates the task in the project the board shows, or in the project of the repository it shows. A repository in no project, and All projects, create it in none. The sheet's title says where: “New task in Acme web”. A project deleted meanwhile fails with “That project no longer exists.” This applies to New Task from the popover too, because there is one New Task sheet.
+
+**Remembered choice.** The choice is kept per data folder in the app's defaults, under `boardScopes`, as `project:<id>` or `repository:<repo_id>`. A launch shows it again once a snapshot has it. Until then, and while a snapshot lacks it, the board shows all projects and the choice stays. A snapshot that lists at least one project read `projects.json`, so when such a snapshot lacks the chosen project or repository, the choice is gone and the board goes back to all projects for good. A snapshot with no projects can't tell an unreadable file from an empty one, so it keeps the choice: a project that disappears for a moment, while an editor rewrites the file, comes back chosen. Deleting the chosen project in Settings forgets the choice at once.
+
+**Settings › Projects.** The pane is a grouped `Form` like the others, with **New Project** in the toolbar. Each project is a section. Its first row has the star as a button, which puts the project in the sidebar or takes it out, the name in semibold, “N repositories”, and a `···` menu with **Rename…** and **Delete…**. Its repository rows show the name, the folder in monospace with the home folder as `~`, and a **Remove** link. **Add Repository…** lists the repositories in no project, and shows only while there are any. A last section, **Not in a project**, lists those repositories with **Add to Project…**, a menu of the projects. Its footer reads “Repositories appear here once a session has run in them. A repository belongs to one project at most. The star puts a project in the sidebar; ··· renames or deletes it. Deleting a project keeps its tasks and repositories.” **Delete…** asks first, “Delete “Acme web”?”, and says “Its tasks and repositories stay.” Rename uses the New Project sheet with the name filled in. An error from core shows at the top of the pane. Search finds **New Project**, each project by its name and its repositories' names and folders, and each repository in no project by its name and folder.
+
+**⌘K.** For a query, **Show on the board** lists the projects and repositories that match, and **Branches** every branch a task was bound to or one of its sessions recorded, old ones included. A repository also matches its folder, and a project its repositories' names and folders. A project row reads “Project”, a repository “Repository in Acme web” or “Repository, not in a project”. When the match was not the title, the row names it: “Project · has api”, “Repository in Acme web · ~/src/acme/api”. A branch row has the branch in monospace and the task's ID and title, and names the repository when that matched. Choosing a project or repository shows it on the board, as a click in the sidebar does. Choosing a branch opens its task. While a choice is made, **All projects** is a result too. An empty query lists none of them, so the palette opens as before.
+
+**Keys.** ⌘1 to ⌘6 already go to the sidebar's pages, so the favorites have no number keys yet (#230).
 
 ## 12. Deferred to M3
 

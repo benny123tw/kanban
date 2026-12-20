@@ -574,6 +574,8 @@ A **project** is a named group of repositories, such as the web app, the API, an
 - The rule covers Board, Working, Waiting for next, Done, the archive, Unassigned, Dismissed, and Catch Up, whose rows are tasks and sessions. A session under a task shows with its task.
 - 💡 **Needs you stays global.** A question or a block in another project still asks for you, so the scope does not hide it. Each task carries its projects (`TaskView.project_ids`) for the tag that says where it is from. Notifications and reminders do not follow the scope either.
 - 💡 **A task with neither shows everywhere** so that a task that was created before any session cannot get lost.
+- 💡 **The app remembers the choice per data folder** and shows all projects while a snapshot lacks it. Only a snapshot that lists a project proves that `projects.json` was read, so only such a snapshot that lacks the choice makes the app forget it. A file that can't be read for a moment, which shows no projects, keeps the choice. Deleting the chosen project in the app forgets it at once ([m2-app-ui §4.13](m2-app-ui.md#413-projects-m4)).
+- 💡 **Archive All Done… under a choice archives only the listed tasks.** `archive_all_done` takes the IDs of the done tasks that the Done page lists, under the same lock and count check as before. Archiving every project's done tasks from a page that shows one project would archive tasks the user never saw.
 
 ---
 
