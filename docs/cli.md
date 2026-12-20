@@ -5,7 +5,7 @@ Agents use `kan` to keep the board up to date, and you can run it from any termi
 Task and session commands accept `--json`. Help and version print plain text. [DESIGN §7.6](DESIGN.md#76-cli-contract--kanban-cli-binary-kan) has the exit codes and JSON shapes.
 
 ```
-kan list [--all]            tasks and their sessions (unassigned collapsed; --all expands)
+kan list [--all] [--archived]  tasks and their sessions (unassigned collapsed; --all expands; --archived lists archived tasks)
 kan show <task>             details, agent recap, resume command, activity
 kan handoff <task>          text that a new agent session can continue the task from
 kan new <title> [--here]    open a task (--here binds the current git branch)
@@ -16,7 +16,7 @@ kan note <text>             add a note on the current task
 kan block <reason>          mark the task blocked (notifies)
 kan unblock / done          unblock / complete
 kan reopen <task>           reopen
-kan intent / next <text>    replace a task's intent or next step (needs --task)
+kan intent / next <text>    replace a task's intent or next step, or --clear the edit (needs --task)
 kan archive <task>          clear a done task from the board
 kan unarchive <task>        return an archived task to Done
 kan pin / unpin <task>      keep a task at the top of its state, or stop
@@ -27,7 +27,7 @@ kan undismiss <session>...  return them to the unassigned list
 kan whoami                  which session, which task
 kan hooks <command>         status, install, or uninstall of the agent hooks
 kan instructions <command>  status, install, or uninstall of the agent instructions
-kan doctor                  check hooks, installed tools, PATH, and logs
+kan doctor [--app <path>]   check hooks, installed tools, PATH, and logs
 kan --version               print the CLI version (also -V or kan version)
 
 Common flags: --json, --session <agent:id>, --task <task>
@@ -64,6 +64,33 @@ The app schedules the reminder, so set the snooze while Kanban runs. One that en
 Use `kan dismiss <session>`, or `kan dismiss --ended` for every unassigned session that has ended. Dismissing deletes nothing, and a dismissed session stays hidden when it becomes active again.
 
 Find dismissed sessions with `kan list --all` and bring them back with `kan undismiss <session>`. Claiming a dismissed session also brings it back.
+
+## Connect the agent hooks
+
+`kan hooks` records whether each Claude Code and Codex session is working, idle, or waiting for you. The [install guide](install.md#build-from-source) covers what it writes and where.
+
+```
+kan hooks status
+kan hooks install [--agent <AGENT>...] [--dry-run]
+kan hooks uninstall (--agent <AGENT>... | --all)
+```
+
+`<AGENT>` is `claude` or `codex`. Repeat `--agent` to name both.
+
+| State | Meaning |
+|---|---|
+| `not_found` | The agent has no config directory |
+| `not_connected` | No event has a working Kanban hook: they are missing, or every one needs repair |
+| `partial` | Some of Kanban's hooks are there, and others are missing or need repair |
+| `connected` | Kanban's hooks are there |
+| `invalid` | The config cannot be read or parsed |
+
+- Without `--agent`, `install` asks which detected agents to install when stdin and stdout are a terminal and `--json` is not set. Otherwise it prints status and usage and changes nothing.
+- `--dry-run` shows what would change and writes nothing.
+- `uninstall` requires exactly one of `--agent` or `--all`. `--agent` edits the config that `CLAUDE_CONFIG_DIR` or `CODEX_HOME` names. `--all` removes Kanban's hooks from every Claude Code and Codex config that has them, and Kanban's instructions from every file where it added them.
+- An agent whose config directory does not exist reports `not_found` and is never written. A config that cannot be parsed reports `invalid` and is left untouched.
+
+A command that fails for one agent still handles the others, and exits 1. The exception is `uninstall --all`, which changes nothing if it cannot check every file.
 
 ## Tell agents how to use the board
 
