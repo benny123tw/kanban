@@ -404,6 +404,24 @@ enum Acme {
     #expect(!crowded.moreShows(.project(id: "p3")))
   }
 
+  /// A number key chooses as the favorite's sidebar row does, also from Needs you.
+  @Test func aNumberKeyShowsItsFavoriteAndAnEmptySlotDoesNothing() async throws {
+    let (model, directory) = try await Acme.model()
+    defer { try? FileManager.default.removeItem(at: directory) }
+    model.section = .needsYou
+    #expect(!model.chooseFavorite(at: 1))
+    #expect(model.scope == nil)
+    #expect(model.section == .needsYou)
+    #expect(model.chooseFavorite(at: 0))
+    #expect(model.scope == Acme.acme)
+    #expect(model.section == .board)
+
+    model.paletteOpen = true
+    model.chooseByKey(nil)
+    #expect(model.scope == nil)
+    #expect(!model.paletteOpen)
+  }
+
   @Test func anEmptyProjectSaysSoInsteadOfTheFirstRunBlock() async throws {
     let index = ProjectIndex(Acme.snapshot())
     #expect(index.emptyBoard(of: nil) == nil)

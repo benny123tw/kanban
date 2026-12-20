@@ -130,6 +130,10 @@ private struct KanbanApp: App {
         Button("Forward") { model.goForward() }
           .keyboardShortcut(keymap.keyboardShortcut(for: .forward))
           .disabled(gate.isShowing || !model.canGoForward || model.sheetOpen)
+        Divider()
+        ProjectCommands(model: model, keymap: keymap, available: !gate.isShowing && !model.sheetOpen) {
+          presenter.present()
+        }
       }
     }
   }
@@ -154,6 +158,32 @@ private struct KanbanApp: App {
         notificationSink: notificationSink)
     } catch {
       return BoardModel(dataDirectory: nil, launchError: error.localizedDescription)
+    }
+  }
+}
+
+/// A key chooses as a click on the sidebar's row does, and brings the board forward from Settings or the popover.
+private struct ProjectCommands: View {
+  let model: BoardModel
+  let keymap: Keymap
+  let available: Bool
+  let presentBoard: @MainActor () -> Void
+
+  var body: some View {
+    Button("All Projects") {
+      presentBoard()
+      model.chooseByKey(nil)
+    }
+    .keyboardShortcut(keymap.keyboardShortcut(for: .showAllProjects))
+    .disabled(!available || model.projection == nil)
+    let favorites = model.projection?.index.favorites ?? []
+    ForEach(Array(KeyAction.favoriteSlots.enumerated()), id: \.offset) { slot, action in
+      Button(favorites.indices.contains(slot) ? favorites[slot].name : "Favorite Project \(slot + 1)") {
+        presentBoard()
+        model.chooseFavorite(at: slot)
+      }
+      .keyboardShortcut(keymap.keyboardShortcut(for: action))
+      .disabled(!available || !favorites.indices.contains(slot))
     }
   }
 }

@@ -34,7 +34,10 @@ private let shiftCommandT = KeyChord("t", [.shift, .command])
     let keymap = TemporaryKeymap()
     #expect(
       KeyAction.allCases.filter { $0.scopes.contains(.app) }.map(keymap.keymap.display)
-        == ["⌘K", "⌘N", "⌘R", "⌘1", "⌘2", "⌘3", "⌘4", "⌘5", "⌘6", "⌘[", "⌘]", "⌘,", "⌘O"])
+        == [
+          "⌘K", "⌘N", "⌘R", "⌥⌘1", "⌥⌘2", "⌥⌘3", "⌥⌘4", "⌥⌘5", "⌥⌘6", "⌘0", "⌘1", "⌘2", "⌘3", "⌘4", "⌘5", "⌘6",
+          "⌘7", "⌘8", "⌘9", "⌘[", "⌘]", "⌘,", "⌘O",
+        ])
     #expect(KeyAction.allCases.filter(\.isFixed) == [.settings, .openBoard])
     #expect(KeyAction.allCases.filter { $0.defaultBinding == nil } == [.globalCommandPalette])
     for action in KeyAction.allCases {
@@ -42,6 +45,16 @@ private let shiftCommandT = KeyChord("t", [.shift, .command])
       #expect(keymap.keymap.refusal(for: chord, binding: action) == nil, "\(action)")
     }
     #expect(keymap.stored == nil)
+  }
+
+  /// The page keys and the project keys take ⌥⌘ and ⌘ with every digit, which macOS and the menu bar leave free.
+  @Test func theDigitChordsCollideWithNothing() {
+    for digit in "0123456789" {
+      for chord in [KeyChord(digit), KeyChord(digit, .optionCommand)] {
+        #expect(!KeyChord.reservedBySystem.contains(chord), "\(chord.display)")
+        #expect(chord.menuItem(typing: nil) == nil, "\(chord.display)")
+      }
+    }
   }
 
   @Test func shiftedAndUppercaseLettersStoreTheBaseLetterWithShift() {

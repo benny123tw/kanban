@@ -44,6 +44,16 @@ public enum KeyAction: String, CaseIterable, Sendable {
   case showWaiting = "app.showWaiting"
   case showDone = "app.showDone"
   case showCatchUp = "app.showCatchUp"
+  case showAllProjects = "app.showAllProjects"
+  case showFavorite1 = "app.showFavorite1"
+  case showFavorite2 = "app.showFavorite2"
+  case showFavorite3 = "app.showFavorite3"
+  case showFavorite4 = "app.showFavorite4"
+  case showFavorite5 = "app.showFavorite5"
+  case showFavorite6 = "app.showFavorite6"
+  case showFavorite7 = "app.showFavorite7"
+  case showFavorite8 = "app.showFavorite8"
+  case showFavorite9 = "app.showFavorite9"
   case back = "app.back"
   case forward = "app.forward"
   case settings = "app.settings"
@@ -74,12 +84,16 @@ public enum KeyAction: String, CaseIterable, Sendable {
     case .commandPalette: ("Command Palette", [.app], .chord(KeyChord("k")), false)
     case .newTask: ("New Task", [.app], .chord(KeyChord("n")), false)
     case .refresh: ("Refresh", [.app], .chord(KeyChord("r")), false)
-    case .showBoard: ("Go to \(BoardSection.board.title)", [.app], .chord(KeyChord("1")), false)
-    case .showNeedsYou: ("Go to \(BoardSection.needsYou.title)", [.app], .chord(KeyChord("2")), false)
-    case .showWorking: ("Go to \(BoardSection.working.title)", [.app], .chord(KeyChord("3")), false)
-    case .showWaiting: ("Go to \(BoardSection.waiting.title)", [.app], .chord(KeyChord("4")), false)
-    case .showDone: ("Go to \(BoardSection.done.title)", [.app], .chord(KeyChord("5")), false)
-    case .showCatchUp: ("Go to \(BoardSection.catchUp.title)", [.app], .chord(KeyChord("6")), false)
+    case .showBoard: ("Go to \(BoardSection.board.title)", [.app], .chord(KeyChord("1", .optionCommand)), false)
+    case .showNeedsYou: ("Go to \(BoardSection.needsYou.title)", [.app], .chord(KeyChord("2", .optionCommand)), false)
+    case .showWorking: ("Go to \(BoardSection.working.title)", [.app], .chord(KeyChord("3", .optionCommand)), false)
+    case .showWaiting: ("Go to \(BoardSection.waiting.title)", [.app], .chord(KeyChord("4", .optionCommand)), false)
+    case .showDone: ("Go to \(BoardSection.done.title)", [.app], .chord(KeyChord("5", .optionCommand)), false)
+    case .showCatchUp: ("Go to \(BoardSection.catchUp.title)", [.app], .chord(KeyChord("6", .optionCommand)), false)
+    case .showAllProjects: ("Go to All projects", [.app], .chord(KeyChord("0")), false)
+    case .showFavorite1, .showFavorite2, .showFavorite3, .showFavorite4, .showFavorite5, .showFavorite6,
+      .showFavorite7, .showFavorite8, .showFavorite9:
+      ("Go to favorite project \(favoriteSlot! + 1)", [.app], .chord(KeyChord(Character("\(favoriteSlot! + 1)"))), false)
     case .back: ("Back", [.app], .chord(KeyChord("[")), false)
     case .forward: ("Forward", [.app], .chord(KeyChord("]")), false)
     case .settings: ("Settings", [.app], .chord(KeyChord(",")), true)
@@ -103,6 +117,16 @@ public enum KeyAction: String, CaseIterable, Sendable {
     case .paletteUp: ("Move selection up", [.palette], .chord(KeyChord("k", .control)), false)
     }
   }
+
+  public static let favoriteSlots: [KeyAction] = [
+    .showFavorite1, .showFavorite2, .showFavorite3, .showFavorite4, .showFavorite5, .showFavorite6, .showFavorite7,
+    .showFavorite8, .showFavorite9,
+  ]
+
+  static let projectKeys: [KeyAction] = [.showAllProjects] + favoriteSlots
+
+  /// Which favorite the action shows, counting from 0 in the sidebar's order.
+  var favoriteSlot: Int? { Self.favoriteSlots.firstIndex(of: self) }
 
   public var title: String { entry.title }
   public var scopes: Set<KeyScope> { entry.scopes }

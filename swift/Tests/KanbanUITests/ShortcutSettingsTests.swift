@@ -52,8 +52,8 @@ private final class Recording {
         [.globalShowBoard, .globalCommandPalette],
         [
           .commandPalette, .newTask, .refresh, .showBoard, .showNeedsYou, .showWorking, .showWaiting, .showDone,
-          .showCatchUp, .back, .forward, .settings, .openBoard,
-        ],
+          .showCatchUp, .showAllProjects,
+        ] + KeyAction.favoriteSlots + [.back, .forward, .settings, .openBoard],
         [.boardCursorDown, .boardCursorUp, .boardFirst, .boardLast, .boardOpen],
         [.boardCursorLeft, .boardCursorRight],
         [.listExtendDown, .listExtendUp],

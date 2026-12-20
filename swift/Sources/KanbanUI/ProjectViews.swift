@@ -36,14 +36,14 @@ struct ProjectsSection: View {
       header
       ProjectRow(
         title: "All projects", star: false, count: index.map { _ in model.projection?.openTaskCount ?? 0 },
-        selected: onBoard && scope == nil
+        selected: onBoard && scope == nil, keyAction: .showAllProjects
       ) {
         model.choose(nil)
       }
-      ForEach(index?.sidebarFavorites ?? [], id: \.id) { project in
+      ForEach(Array((index?.sidebarFavorites ?? []).enumerated()), id: \.element.id) { slot, project in
         ProjectRow(
           title: project.name, star: true, count: index?.openCount(in: .project(id: project.id)),
-          selected: onBoard && index?.shows(project, for: scope) == true
+          selected: onBoard && index?.shows(project, for: scope) == true, keyAction: KeyAction.favoriteSlots[slot]
         ) {
           model.choose(.project(id: project.id))
         }
@@ -118,17 +118,20 @@ struct ProjectsSection: View {
   }
 }
 
+/// The Go menu holds the keys of these rows, so ⌘1 to ⌘9 also reach the favorites that only More lists.
 private struct ProjectRow: View {
   let title: String
   let star: Bool
   let count: Int?
   let selected: Bool
+  let keyAction: KeyAction
   let action: () -> Void
+  @Environment(Keymap.self) private var keymap
   @State private var hovering = false
 
   var body: some View {
     Button(action: action) {
-      SidebarRowLabel(title: title, count: count, selected: selected, hovering: hovering) {
+      SidebarRowLabel(title: title, count: count, selected: selected, hovering: hovering, keyAction: keyAction) {
         Text(star ? "★" : "")
           .font(.system(size: 11))
           .foregroundStyle(Theme.inkBody)
@@ -141,6 +144,7 @@ private struct ProjectRow: View {
     .accessibilityLabel(star ? "\(title), favorite" : title)
     .accessibilityValue(count.map { "\($0) open \($0 == 1 ? "task" : "tasks")" } ?? "")
     .accessibilityAddTraits(selected ? .isSelected : [])
+    .help(keymap.help(title, for: keyAction))
   }
 }
 

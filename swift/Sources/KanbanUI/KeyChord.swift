@@ -9,6 +9,7 @@ public struct KeyModifiers: OptionSet, Hashable, Sendable {
   public static let option = Self(rawValue: 1 << 1)
   public static let shift = Self(rawValue: 1 << 2)
   public static let command = Self(rawValue: 1 << 3)
+  public static let optionCommand: Self = [.option, .command]
 
   /// In the order macOS draws them. The names are the stored form, so renaming one loses stored
   /// bindings.

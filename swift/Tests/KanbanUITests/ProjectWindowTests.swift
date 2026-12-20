@@ -68,6 +68,32 @@ extension PaletteWindowTests {
     await hosted.window.update()
     try savePicture(of: hosted.host, named: "needs-you-tags-\(suffix)")
   }
+
+  /// The badges that a held ⌘ shows on the sidebar, and the Keyboard Shortcuts sheet.
+  @Test(arguments: [NSAppearance.Name.darkAqua, .aqua])
+  func picturesOfTheNumberKeys(_ appearance: NSAppearance.Name) async throws {
+    guard ProcessInfo.processInfo.environment["KANBAN_TEST_PICTURES"] != nil else { return }
+    let suffix = appearance == .darkAqua ? "dark" : "light"
+    let hosted = try await hostProjects(appearance)
+    defer { hosted.close() }
+    hosted.window.setContentSize(Theme.Metric.windowDefault)
+    await hosted.window.switchAppsAndBack()
+    // The board reads ⌘ from the app's local event monitor, which sees only what NSApp dispatches.
+    let holdCommand = try #require(
+      NSEvent.keyEvent(
+        with: .flagsChanged, location: .zero, modifierFlags: .command,
+        timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: hosted.window.windowNumber, context: nil,
+        characters: "", charactersIgnoringModifiers: "", isARepeat: false, keyCode: 55))
+    NSApp.sendEvent(holdCommand)
+    try await Task.sleep(for: .milliseconds(700))
+    await hosted.window.update()
+    try savePicture(of: hosted.host, named: "badges-\(suffix)")
+
+    let sheet = NSHostingView(rootView: KeyboardShortcutsView {}.environment(hosted.keymap.keymap))
+    sheet.appearance = NSAppearance(named: appearance)
+    sheet.frame = NSRect(origin: .zero, size: sheet.fittingSize)
+    try savePicture(of: sheet, named: "shortcuts-sheet-\(suffix)")
+  }
 }
 
 extension PaletteWindowTests {
@@ -178,4 +204,21 @@ extension PaletteWindowTests {
   #expect(long.fittingSize.width <= ProjectTag.maxTextWidth + 14 + 1)
   let short = NSHostingView(rootView: ProjectTag(name: "api"))
   #expect(short.fittingSize.width < 50)
+}
+
+extension PaletteWindowTests {
+  /// The six section keys on ⌥⌘ and the ten project keys read as one keycap each, so the sheet keeps its size.
+  @Test func theShortcutsSheetShowsTheNumberKeysAsRanges() {
+    let keymap = TemporaryKeymap()
+    #expect(
+      KeyboardShortcutsView.numberedRows("Go to section", BoardSection.allCases.map(\.keyAction), keymap: keymap.keymap)
+        .map(\.keys) == [["⌥⌘1–6"]])
+    #expect(
+      KeyboardShortcutsView.numberedRows("Go to All projects / a favorite", KeyAction.projectKeys, keymap: keymap.keymap)
+        .map(\.keys) == [["⌘0–9"]])
+    #expect(keymap.keymap.bind(KeyChord("p", [.option, .command]), to: .showFavorite3) == nil)
+    #expect(
+      KeyboardShortcutsView.numberedRows("Go to All projects / a favorite", KeyAction.projectKeys, keymap: keymap.keymap)
+        .count == 10)
+  }
 }

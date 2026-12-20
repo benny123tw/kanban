@@ -764,6 +764,21 @@ public final class BoardModel {
     resolveSessionSelection()
   }
 
+  /// A project key closes the palette and Keyboard Shortcuts as a page key does, also when the page stays the same.
+  public func chooseByKey(_ scope: BoardScope?) {
+    paletteOpen = false
+    shortcutsOpen = false
+    choose(scope)
+  }
+
+  /// ⌘1 to ⌘9 show the favorites in the sidebar's order. Returns false for a slot with no favorite.
+  @discardableResult
+  public func chooseFavorite(at slot: Int) -> Bool {
+    guard let favorites = projection?.index.favorites, favorites.indices.contains(slot) else { return false }
+    chooseByKey(.project(id: favorites[slot].id))
+    return true
+  }
+
   private func remember(_ scope: BoardScope?) {
     chosenScope = scope
     scopeMemory.write(scope)

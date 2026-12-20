@@ -41,7 +41,7 @@ public struct ProjectIndex: Sendable {
   /// The unfinished tasks `scope` shows.
   func openCount(in scope: BoardScope) -> Int { openCounts[scope] ?? 0 }
 
-  var favorites: [Project] { projects.filter(\.favorite) }
+  public var favorites: [Project] { projects.filter(\.favorite) }
 
   /// The repositories in no project, which have a scope of their own.
   var looseRepositories: [Repository] { repositories.filter { $0.projectId == nil } }
