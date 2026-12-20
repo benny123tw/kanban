@@ -997,7 +997,9 @@ fn a_missing_data_directory_stays_missing() {
 fn kan_never_writes_what_you_have_seen() {
     let dir = tempfile::tempdir().unwrap();
     let kanban = Kanban::open(dir.path());
-    let id = kanban.create_task("Title", "agent", None, START).unwrap();
+    let id = kanban
+        .create_task("Title", "agent", None, None, START)
+        .unwrap();
     kanban.snapshot(START + HOUR).unwrap();
     kanban.task_detail(&id, START + HOUR).unwrap();
     assert!(!dir.path().join(SEEN_FILE).exists());

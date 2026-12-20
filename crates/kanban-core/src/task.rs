@@ -70,6 +70,9 @@ pub struct TaskOp {
     /// When a snooze ends
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub until_ms: Option<u64>,
+    /// Only in a `create`: the ID of the project the task was created in
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub project: Option<String>,
 }
 
 impl TaskOp {
@@ -86,6 +89,7 @@ impl TaskOp {
             worktree: None,
             branch: None,
             until_ms: None,
+            project: None,
         }
     }
 }
@@ -150,6 +154,10 @@ pub struct Task {
     /// `by` of the `archive` op, while the task is archived
     pub archived_by: Option<String>,
     pub bindings: Vec<Binding>,
+    /// Where it was created or claimed, in order, from the ops that name a repository
+    pub repo_ids: Vec<String>,
+    /// The `create` op's project
+    pub project: Option<String>,
     /// The `create` op, which `activity` leaves out
     pub creation: TaskNote,
     pub activity: Vec<TaskNote>,
@@ -262,6 +270,8 @@ pub fn fold_tasks(ops: &[TaskOp]) -> TaskLedger {
                 archived_ms: None,
                 archived_by: None,
                 bindings: Vec::new(),
+                repo_ids: Vec::new(),
+                project: op.project.clone(),
                 creation: TaskNote::of(op),
                 activity: Vec::new(),
                 intent_edit: None,
@@ -269,7 +279,7 @@ pub fn fold_tasks(ops: &[TaskOp]) -> TaskLedger {
                 pinned: false,
                 snooze_until_ms: None,
             };
-            add_binding(&mut task, op);
+            record_git(&mut task, op);
             index.insert(k, ledger.tasks.len());
             ledger.tasks.push(task);
             continue;
@@ -332,7 +342,7 @@ pub fn fold_tasks(ops: &[TaskOp]) -> TaskLedger {
                         .or_default()
                         .push((op.ts_ms, Some(task.id.clone())));
                 }
-                add_binding(task, op);
+                record_git(task, op);
             }
             TaskOpKind::Note => {}
             TaskOpKind::Block => {
@@ -394,7 +404,11 @@ fn task_edit(op: &TaskOp) -> Option<TaskEdit> {
     })
 }
 
-fn add_binding(task: &mut Task, op: &TaskOp) {
+/// The repository of a `create` or `claim`, and the binding of its feature branch.
+fn record_git(task: &mut Task, op: &TaskOp) {
+    if let Some(repo) = op.repo_id.as_ref().filter(|r| !task.repo_ids.contains(r)) {
+        task.repo_ids.push(repo.clone());
+    }
     let (Some(repo), Some(branch)) = (&op.repo_id, &op.branch) else {
         return;
     };
@@ -541,7 +555,9 @@ mod tests {
             let board = Kanban::open(dir.path());
             std::fs::write(board.store().path(), tail).unwrap();
 
-            let id = board.create_task("new task", "user", None, 2).unwrap();
+            let id = board
+                .create_task("new task", "user", None, None, 2)
+                .unwrap();
             assert_eq!(id, expected_id);
             let ledger = board.store().load().unwrap();
             assert_eq!(ledger.get(&id).unwrap().title, "new task");
@@ -562,7 +578,7 @@ mod tests {
         let original = std::fs::remove_file(&lock_path).unwrap_err();
 
         let error = Kanban::open(dir.path())
-            .create_task("new task", "user", None, 1)
+            .create_task("new task", "user", None, None, 1)
             .unwrap_err();
 
         assert!(matches!(error, BoardError::Io { path, source }

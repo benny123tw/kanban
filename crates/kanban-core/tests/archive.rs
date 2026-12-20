@@ -9,7 +9,9 @@ use std::fs;
 fn archive_is_only_available_for_done_tasks_and_reopen_clears_it() {
     let dir = tempfile::tempdir().unwrap();
     let board = Kanban::open(dir.path());
-    let id = board.create_task("Finish me", "user", None, 1).unwrap();
+    let id = board
+        .create_task("Finish me", "user", None, None, 1)
+        .unwrap();
     let write = |command, ts| board.task_op(command, &id, None, "user", ts);
     let task = || board.store().load().unwrap().tasks.remove(0);
     let ledger_path = board.store().path();
@@ -82,9 +84,11 @@ fn board_omits_archived_tasks_but_detail_keeps_them_and_their_timeline() {
     let git =
         StaticGitResolver::default().with("/app", "/app/.git", "/app", Some("feature/finished"));
     let id = board
-        .create_task("Finished", "user", git.resolve("/app").as_ref(), 1)
+        .create_task("Finished", "user", git.resolve("/app").as_ref(), None, 1)
         .unwrap();
-    let visible = board.create_task("Still open", "user", None, 1).unwrap();
+    let visible = board
+        .create_task("Still open", "user", None, None, 1)
+        .unwrap();
     board
         .claim("codex:work", ClaimTarget::Existing(id.clone()), None, 2)
         .unwrap();
@@ -142,7 +146,7 @@ fn bulk_archive_checks_the_count_and_appends_only_eligible_tasks() {
     let ids: Vec<_> = (0..4)
         .map(|i| {
             board
-                .create_task(&format!("Task {i}"), "user", None, 1)
+                .create_task(&format!("Task {i}"), "user", None, None, 1)
                 .unwrap()
         })
         .collect();
@@ -182,7 +186,7 @@ fn archive_done_before_takes_tasks_finished_before_the_cutoff_in_one_append() {
     let dir = tempfile::tempdir().unwrap();
     let board = Kanban::open(dir.path());
     let task = |title: &str, commands: &[(TaskCommand<'_>, u64)]| {
-        let id = board.create_task(title, "user", None, 1).unwrap();
+        let id = board.create_task(title, "user", None, None, 1).unwrap();
         for &(command, ts) in commands {
             board.task_op(command, &id, None, "user", ts).unwrap();
         }
@@ -256,7 +260,7 @@ fn archive_done_before_takes_tasks_finished_before_the_cutoff_in_one_append() {
 fn a_task_unarchived_since_it_was_finished_is_archived_again_only_after_it_is_finished_again() {
     let dir = tempfile::tempdir().unwrap();
     let board = Kanban::open(dir.path());
-    let id = board.create_task("Keep me", "user", None, 1).unwrap();
+    let id = board.create_task("Keep me", "user", None, None, 1).unwrap();
     let write = |command, ts| board.task_op(command, &id, None, "user", ts).unwrap();
     let archived_by = || {
         let (ops, _) = board.store().load_ops().unwrap();
@@ -321,7 +325,7 @@ fn archive_done_before_asks_for_the_cutoff_under_the_lock_and_none_archives_noth
     let dir = tempfile::tempdir().unwrap();
     let board = Kanban::open(dir.path());
     let id = board
-        .create_task("Finished long ago", "user", None, 1)
+        .create_task("Finished long ago", "user", None, None, 1)
         .unwrap();
     board
         .task_op(TaskCommand::Done, &id, None, "user", 2)

@@ -165,7 +165,9 @@ fn claiming_clears_the_dismissal_even_after_a_release() {
     for assign in [false, true] {
         let (_dir, board) = two_sessions();
         dismiss(&board, &[SCRATCH]);
-        let id = board.create_task("Track it", "user", None, 110).unwrap();
+        let id = board
+            .create_task("Track it", "user", None, None, 110)
+            .unwrap();
         if assign {
             board
                 .assign_session(SCRATCH, &id, &BranchChoice::Undecided)
@@ -207,7 +209,13 @@ fn a_session_a_task_owns_cannot_be_dismissed() {
         board.claim(session, title, None, ts).unwrap();
     }
     board
-        .create_task("Login", "user", git.resolve("/work/login").as_ref(), 13)
+        .create_task(
+            "Login",
+            "user",
+            git.resolve("/work/login").as_ref(),
+            None,
+            13,
+        )
         .unwrap();
     let before = log(&board);
 
@@ -245,7 +253,7 @@ fn a_finished_turn_is_dismissed_by_its_recorded_branch() {
         );
         let login = on("feature/login");
         board
-            .create_task("Login", "user", Some(&login), 20)
+            .create_task("Login", "user", Some(&login), None, 20)
             .unwrap();
 
         let folder = StaticGitResolver::default().with(
@@ -274,7 +282,13 @@ fn a_task_shows_a_dismissed_session_once_it_owns_its_branch_and_adds_no_activity
     let key = keys(&["codex:branch"]);
     board.dismiss_sessions_with(&key, "user", 20, &git).unwrap();
     let id = board
-        .create_task("Login", "user", git.resolve("/work/login").as_ref(), 30)
+        .create_task(
+            "Login",
+            "user",
+            git.resolve("/work/login").as_ref(),
+            None,
+            30,
+        )
         .unwrap();
 
     let snap = snapshot(&board, &git);

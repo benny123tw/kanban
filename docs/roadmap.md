@@ -20,6 +20,7 @@ Each step can ship on its own, in this order.
 4. **Pin and snooze.** Pin an important task, or snooze its reminder until a chosen time.
    - Done: a [pinned task](DESIGN.md#90-what-the-desktop-app-must-show-required) stays at the top of wherever its state puts it. A snoozed task stops asking for you until the time you chose. Then macOS shows one reminder, also when Kanban is not running, and **Catch Up** lists the task. Both are in the task detail, the command palette, and `kan`, and the rows under **Needs you** have the snooze.
 5. **Projects.** Group related repositories into a project, mark favorite projects, and filter the board by project or repository. Keep **Needs you** available across all projects. Extend ⌘K search to repository and branch names.
+   - In progress: [projects](DESIGN.md#57-projects-and-the-boards-scope--m4-projectsrs), their storage, and the rule for what a project or a repository shows are in the core, `kan project`, `kan list --project` and `--repo`, and the app's bindings. The app's sidebar, Settings, and ⌘K come next.
 
 **Done when** a fresh session in either agent continues a real task from the copied handoff alone, and after a day away Catch Up names every task that changed.
 

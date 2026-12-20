@@ -4,6 +4,7 @@ use std::path::Path;
 
 use crate::detail::{task_intent, task_next_step, Intent, NextStep};
 use crate::git::{GitInfo, GitResolver};
+use crate::projects::{task_project_ids, Project};
 use crate::schema::trunc_chars;
 use crate::session::{
     effective_state_and_ended, half_done, ClearMark, Session, SessionChangeKind, SessionState,
@@ -89,6 +90,12 @@ pub struct TaskView {
     pub done_ms: Option<u64>,
     pub archived_ms: Option<u64>,
     pub bindings: Vec<Binding>,
+    /// The repositories where it was created or claimed
+    #[serde(default)]
+    pub repo_ids: Vec<String>,
+    /// The projects of `repo_ids`, or, while it has none, the project it was created in
+    #[serde(default)]
+    pub project_ids: Vec<String>,
     pub activity: Vec<TaskNote>,
     pub sessions: Vec<SessionView>,
     /// What the task set out to do: a hand edit, else the first prompt
@@ -144,6 +151,9 @@ pub struct BoardSnapshot {
     /// Sessions that no task owns and the user hid from `unassigned`
     #[serde(default)]
     pub dismissed: Vec<SessionView>,
+    /// From `projects.json`, in its order
+    #[serde(default)]
+    pub projects: Vec<Project>,
     pub bad_event_lines: u64,
     pub bad_task_lines: u64,
 }
@@ -493,6 +503,7 @@ impl<'a> AssignmentLookup<'a> {
 pub fn build_board(
     sessions: &[Session],
     ledger: &TaskLedger,
+    projects: &[Project],
     git: &dyn GitResolver,
     now_ms: u64,
     cfg: &StateConfig,
@@ -578,6 +589,8 @@ pub fn build_board(
                 done_ms: t.done_ms,
                 archived_ms: t.archived_ms,
                 bindings: t.bindings.clone(),
+                repo_ids: t.repo_ids.clone(),
+                project_ids: task_project_ids(projects, &t.repo_ids, t.project.as_deref()),
                 activity: t.activity.clone(),
                 intent: task_intent(t, &sessions),
                 next_step: task_next_step(t, &sessions),
@@ -605,6 +618,7 @@ pub fn build_board(
         archived_tasks,
         unassigned,
         dismissed,
+        projects: projects.to_vec(),
         bad_event_lines: 0,
         bad_task_lines: ledger.bad_lines,
     }

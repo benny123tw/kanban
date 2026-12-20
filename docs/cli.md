@@ -6,9 +6,10 @@ Task and session commands accept `--json`. Help and version print plain text. [D
 
 ```
 kan list [--all] [--archived]  tasks and their sessions (unassigned collapsed; --all expands; --archived lists archived tasks)
+kan list --project <name>   only one project (or --repo <path> for one repository)
 kan show <task>             details, agent recap, resume command, activity
 kan handoff <task>          text that a new agent session can continue the task from
-kan new <title> [--here]    open a task (--here binds the current git branch)
+kan new <title> [--here]    open a task (--here binds the current git branch; --project <name> puts it in a project)
 kan claim <task>            current session claims a task
 kan claim --new <title>     open a new task and claim it
 kan release                 drop the claim
@@ -24,6 +25,7 @@ kan snooze <task> --for 2h  keep a task from asking for you (30m, 2h, 3d)
 kan unsnooze <task>         end the snooze
 kan dismiss <session>...    hide unassigned sessions (--ended hides every ended one)
 kan undismiss <session>...  return them to the unassigned list
+kan project <command>       list, create, rename, delete, star, unstar, add-repo, or remove-repo
 kan whoami                  which session, which task
 kan hooks <command>         status, install, or uninstall of the agent hooks
 kan instructions <command>  status, install, or uninstall of the agent instructions
@@ -58,6 +60,14 @@ Find archived tasks with `kan list --archived` and restore them to Done with `ka
 `kan unpin` and `kan unsnooze` take it back, and `kan done` clears both. An agent cannot pin or snooze: the commands refuse in a shell that has an agent's session ID.
 
 The app schedules the reminder, so set the snooze while Kanban runs. One that ends before Kanban starts again shows only under **Needs you** and **Catch Up**.
+
+## Group repositories into projects
+
+A project is a named group of repositories, such as the web app, the API, and the docs of one product. `kan project create Acme` makes one, and `kan project add-repo Acme ~/src/web` adds the repository of a folder. Any folder or file in the repository or in one of its worktrees names it, and so does its `.git`. A repository is in one project at most, so adding it to another moves it, and `kan` says so.
+
+`kan project` lists the projects with their repositories, then the repositories that are in no project: every one that a session ran in, or that a task names. `kan project star Acme` puts a project in the app's sidebar.
+
+`kan list --project Acme` shows only what the app shows for the project: tasks worked on in its repositories, and unassigned sessions that ran in them. `kan list --repo .` does the same for the repository you are in. A task that has no repository yet shows in every project, unless you created it with `kan new --project Acme`. It then stays in that project until a session claims it in a repository of another project. `kan new --here --project Acme` fails when the branch's repository is in another project, because the task would belong to that one. [DESIGN §5.7](DESIGN.md#57-projects-and-the-boards-scope--m4-projectsrs) has the whole rule.
 
 ## Hide sessions you do not want to track
 

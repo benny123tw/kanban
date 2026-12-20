@@ -10,10 +10,10 @@ use std::{
 
 use kanban_core::{
     new_notifications, now_ms,
-    reader::{log_fingerprint, LogFingerprint},
+    reader::{log_fingerprint, FileFingerprint, LogFingerprint},
     rotate::{rotate_events, ROTATE_BYTES},
     session::{claude_transcript_shows_interrupt, SessionState},
-    BoardLogs, BoardSnapshot, CommandGitResolver, Kanban, SeenStore,
+    BoardLogs, BoardSnapshot, CommandGitResolver, Kanban, Project, SeenStore,
 };
 
 use super::{watch::DirectoryWatch, Publication, Shared};
@@ -33,6 +33,12 @@ struct Replay {
     logs: Arc<BoardLogs>,
 }
 
+/// The last projects that could be read, and the file they were read from.
+struct KnownProjects {
+    fingerprint: Option<FileFingerprint>,
+    list: Vec<Project>,
+}
+
 struct Worker<'a> {
     kanban: Kanban,
     seen: &'a SeenStore,
@@ -42,6 +48,7 @@ struct Worker<'a> {
     explicit_directory: bool,
     watch: DirectoryWatch,
     replay: Option<Replay>,
+    projects: Option<KnownProjects>,
     issue: Option<BoardIssue>,
     git: CommandGitResolver,
     git_deadline: Instant,
@@ -57,24 +64,35 @@ pub(super) fn run(
     revision: &AtomicU64,
     observer: &dyn BoardObserver,
 ) {
-    Worker {
-        kanban: Kanban::open(path.clone()),
-        seen,
-        observer,
-        shared,
-        revision,
-        explicit_directory,
-        watch: DirectoryWatch::new(path),
-        replay: None,
-        issue: None,
-        git: CommandGitResolver::new(),
-        git_deadline: Instant::now() + GIT_TTL,
-        dropped_history: false,
-    }
-    .run();
+    Worker::new(path, explicit_directory, seen, shared, revision, observer).run();
 }
 
-impl Worker<'_> {
+impl<'a> Worker<'a> {
+    fn new(
+        path: PathBuf,
+        explicit_directory: bool,
+        seen: &'a SeenStore,
+        shared: &'a Arc<Shared>,
+        revision: &'a AtomicU64,
+        observer: &'a dyn BoardObserver,
+    ) -> Self {
+        Worker {
+            kanban: Kanban::open(path.clone()),
+            seen,
+            observer,
+            shared,
+            revision,
+            explicit_directory,
+            watch: DirectoryWatch::new(path),
+            replay: None,
+            projects: None,
+            issue: None,
+            git: CommandGitResolver::new(),
+            git_deadline: Instant::now() + GIT_TTL,
+            dropped_history: false,
+        }
+    }
+
     fn ensure_watch(&mut self) {
         let shared = self.shared.clone();
         self.watch.ensure(move |change| shared.schedule(change));
@@ -164,6 +182,29 @@ impl Worker<'_> {
         }
     }
 
+    /// Whether the projects changed. A file that cannot be read leaves the last projects that could, so that an
+    /// editor's save in progress does not empty the sidebar. It is read again on the next pass, and Health warns.
+    fn reload_projects(&mut self) -> bool {
+        let store = self.kanban.project_store();
+        let Ok(fingerprint) = store.fingerprint() else {
+            return false;
+        };
+        if let Some(known) = &self.projects {
+            if known.fingerprint == fingerprint {
+                return false;
+            }
+        }
+        let Ok(list) = store.load() else {
+            return false;
+        };
+        let changed = self
+            .projects
+            .as_ref()
+            .is_none_or(|known| known.list != list);
+        self.projects = Some(KnownProjects { fingerprint, list });
+        changed
+    }
+
     fn reset_git(&mut self, now: Instant) {
         kanban_core::git::forget_access_failures();
         self.git = CommandGitResolver::new();
@@ -204,6 +245,7 @@ impl Worker<'_> {
     }
 
     fn reconcile(&mut self, force: bool, reproject: bool) -> Result<Option<u64>, BoardError> {
+        let projects_changed = self.reload_projects();
         let dir = self.kanban.dir();
         if self.explicit_directory {
             require_directory(dir)?;
@@ -228,7 +270,7 @@ impl Worker<'_> {
                 || (reproject && replay.logs.awaits_codex_rollout(now_ms(), ROLLOUT_WAIT_MS))
         });
         let recovering = self.issue.is_some();
-        if !changed && !force && !recovering && !reproject {
+        if !changed && !force && !recovering && !reproject && !projects_changed {
             return Ok(previous.map(|current| current.revision));
         }
 
@@ -250,8 +292,10 @@ impl Worker<'_> {
         if force {
             self.reset_git(Instant::now());
         }
-        let snapshot = self.kanban.project_board(
+        let projects = self.projects.as_ref().map_or(&[][..], |known| &known.list);
+        let snapshot = self.kanban.project_board_with_projects(
             &logs,
+            projects,
             now_ms(),
             &self.git,
             &claude_transcript_shows_interrupt,
@@ -335,6 +379,7 @@ fn has_new_evidence(
 
 fn same_board(left: &BoardSnapshot, right: &BoardSnapshot) -> bool {
     left.tasks == right.tasks
+        && left.projects == right.projects
         && left.archived_tasks == right.archived_tasks
         && left.unassigned == right.unassigned
         && left.dismissed == right.dismissed
@@ -390,7 +435,65 @@ impl From<kanban_core::BoardNotification> for BoardNotification {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use kanban_core::{paths, NoGit};
+    use kanban_core::{paths, NoGit, ProjectCommand};
+
+    struct Quiet;
+
+    impl BoardObserver for Quiet {
+        fn on_change(&self, _: u64, _: crate::BoardSnapshot) -> Result<(), ObserverError> {
+            Ok(())
+        }
+
+        fn on_notification(&self, _: BoardNotification) -> Result<(), ObserverError> {
+            Ok(())
+        }
+
+        fn on_error(&self, _: BoardIssue) -> Result<(), ObserverError> {
+            Ok(())
+        }
+    }
+
+    fn published_projects(shared: &Shared) -> Vec<String> {
+        let latest = shared.latest.lock().unwrap();
+        let projects = &latest.as_ref().unwrap().reading.snapshot.projects;
+        projects
+            .iter()
+            .map(|project| project.name.clone())
+            .collect()
+    }
+
+    #[test]
+    fn every_pass_reads_a_changed_projects_file_and_keeps_the_last_one_it_could_read() {
+        let dir = tempfile::tempdir().unwrap();
+        let (seen, shared, revision) = (
+            SeenStore::new(dir.path()),
+            Arc::new(Shared::default()),
+            AtomicU64::new(0),
+        );
+        let path = dir.path().to_path_buf();
+        let mut worker = Worker::new(path, true, &seen, &shared, &revision, &Quiet);
+        worker.reconcile(false, false).unwrap();
+        assert!(published_projects(&shared).is_empty());
+
+        let kanban = Kanban::open(dir.path());
+        let create = ProjectCommand::Create { name: "Acme" };
+        kanban.change_project(create, now_ms()).unwrap();
+        // A pass without a reprojection is what a file event and the safety poll make.
+        worker.reconcile(false, false).unwrap();
+        assert_eq!(published_projects(&shared), ["Acme"]);
+
+        let file = kanban.project_store().path();
+        fs::write(&file, r#"{"version":1,"projects":[{"id":"p1","#).unwrap();
+        worker.reconcile(false, false).unwrap();
+        worker.reconcile(false, true).unwrap();
+        assert_eq!(published_projects(&shared), ["Acme"], "a save in progress");
+
+        let saved =
+            r#"{"version":1,"projects":[{"id":"p1","name":"Acme"},{"id":"p2","name":"Tools"}]}"#;
+        fs::write(&file, saved).unwrap();
+        worker.reconcile(false, false).unwrap();
+        assert_eq!(published_projects(&shared), ["Acme", "Tools"]);
+    }
 
     #[test]
     fn after_dropped_history_only_a_session_with_a_new_event_notifies() {

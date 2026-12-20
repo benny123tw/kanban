@@ -79,10 +79,12 @@ fn view_at(
 ) -> SessionView {
     let cfg = StateConfig::default();
     let sessions = fold_sessions(events);
-    build_board(&sessions, &ledger(REPO), git, now, &cfg, &|_| interrupted)
-        .session(key)
-        .unwrap()
-        .clone()
+    build_board(&sessions, &ledger(REPO), &[], git, now, &cfg, &|_| {
+        interrupted
+    })
+    .session(key)
+    .unwrap()
+    .clone()
 }
 
 fn view(events: &[Event], git: &dyn GitResolver) -> SessionView {
@@ -296,7 +298,9 @@ fn the_folder_finds_only_sessions_that_are_in_it_now() {
         let git = folder_on("feature/a");
         let sessions = fold_sessions(events);
         let cfg = StateConfig::default();
-        let board = build_board(&sessions, &ledger(REPO), &git, T0 + MIN, &cfg, &|_| false);
+        let board = build_board(&sessions, &ledger(REPO), &[], &git, T0 + MIN, &cfg, &|_| {
+            false
+        });
         resolve_session(&board, None, &SessionEnv::default(), CWD, &git).map(|found| found.key)
     };
     assert_eq!(found(&events).unwrap(), "claude:s");
@@ -401,9 +405,15 @@ fn git(cwd: &str, args: &[&str]) {
 fn shown(events: &[Event], resolver: &CommandGitResolver) -> Option<String> {
     let sessions = fold_sessions(events);
     let cfg = StateConfig::default();
-    let board = build_board(&sessions, &ledger(REPO), resolver, now_ms(), &cfg, &|_| {
-        false
-    });
+    let board = build_board(
+        &sessions,
+        &ledger(REPO),
+        &[],
+        resolver,
+        now_ms(),
+        &cfg,
+        &|_| false,
+    );
     let session = board.session("claude:s").unwrap();
     assert!(session.repo_id.is_some() && session.worktree.is_some());
     session.branch.clone()

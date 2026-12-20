@@ -213,8 +213,9 @@ impl EventLogFingerprint {
     }
 }
 
+/// What says that a file changed: its size, times, and identity.
 #[derive(Debug, PartialEq, Eq)]
-struct FileFingerprint {
+pub struct FileFingerprint {
     len: u64,
     modified: Option<SystemTime>,
     special: bool,
@@ -236,7 +237,7 @@ impl FileFingerprint {
         left.is_some() == right.is_some()
     }
 
-    fn read(path: &Path, archives: &[Archive]) -> Result<Option<Self>, BoardError> {
+    pub(crate) fn read(path: &Path, archives: &[Archive]) -> Result<Option<Self>, BoardError> {
         let metadata = match fs::metadata(path) {
             Ok(metadata) => metadata,
             Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),

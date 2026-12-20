@@ -440,7 +440,7 @@ Replaying these `v: 1` operations yields tasks, the claim map, and the dismissed
 
 | `op` | Effect |
 | --- | --- |
-| `create` | Create an open task |
+| `create` | Create an open task. A task created in a project carries its ID as `project` (§5.7) |
 | `claim` / `release` | Set or clear a session's explicit claim |
 | `note` | Add a note |
 | `block` / `unblock` | Set or clear a block |
@@ -458,6 +458,7 @@ Replaying these `v: 1` operations yields tasks, the claim map, and the dismissed
 - Every write is taken under `tasks.lock` (`O_EXCL` create as a lock, standard library only; a lock older than 10 seconds is treated as leftover and removed).
 - A duplicate create of the same id keeps the first; ops that refer to a missing task are ignored; bad lines are skipped and counted (🧪).
 - 🧪 **Version skew (M3).** A `kan` older than the `intent` and `next_step` ops counts those lines as bad lines and skips them, so it shows the derived intent and next step. It still writes its own ops, and a newer `kan` reads the mixed log. Checked on 2026-12-09 by running the `kan` from before the ops against a ledger with them. The health report (M3 PR 6) surfaces the skew. A `kan` or app older than `dismiss` and `undismiss` treats them the same way: it counts each line as a bad line and lists the dismissed sessions as unassigned. Nothing is lost, and a newer version reading the same log hides them again. 🧪 (M4) The same goes for `pin`, `unpin`, `snooze`, and `unsnooze`: a version older than them counts each as a bad line, lists the tasks without the pins, and still notifies about a snoozed task.
+- 🧪 **The `project` field of `create` (M4).** Ops are parsed without rejecting unknown fields, so a `kan` or app older than projects reads such a `create` as before and ignores the field. Checked on 2026-12-20 by running the `kan` of 0.9.0 against a ledger with it. A `create` without the field, from any older version, has no project.
 
 ### 5.5 Session → task assignment (🧪 `board.rs`)
 
@@ -534,6 +535,45 @@ Priority order:
   - **When it began is not when it was last heard of.** A question counts from the event that first asked it (`SessionView.asking_since_ms`, the time of the change that Catch Up shows). Claude's reminder of it, or a parallel tool that finishes, leaves that time. A block counts from the first of the latest `block` ops in a row with the same reason. Neither time is part of the JSON that `kan` prints.
 - **`BoardSnapshot::reminders()` is a list to match, not a list of events.** It has one entry for each snooze that was not cleared: a stable ID (`reminder:<task>`), the time, and the text. The app makes the requests that macOS has equal to it ([M2 app UI §10](m2-app-ui.md#10-notifications-pr-7)). A snooze that ended stays in the list, because that is the moment macOS shows the reminder. The entry goes when the task is done. A new snooze gives it a new time.
 - **The live worker wakes when the next snooze ends.** The end is not a line in a log, so no file event reports it. The worker also compares with the wall clock on each pass, because its own timer stands still while the Mac sleeps.
+
+### 5.7 Projects and the board's scope (🧪 M4, `projects.rs`)
+
+A **project** is a named group of repositories, such as the web app, the API, and the docs of one product. The board can show all projects, one project, or one repository ([#230](https://github.com/benny123tw/kanban/issues/230)).
+
+- **Repositories.** A repository is its `repo_id` (§5.5), so every worktree of it counts as the same one. The board knows every repository that a session ran in, or that a task or a project names. Its name is the folder's name, or `parent/name` when two known repositories have folders of the same name. A bare repository is its own folder, named without one `.git` at the end. A submodule's repository is in `.git/modules/` of the repository that contains it, so its folder is the one that `core.worktree` in its `config` names. Without that setting, the folder is the repository itself.
+- **A repository is in one project at most.** Adding it to a project moves it out of any other. A repository that is in no project still has a scope of its own.
+- **Names** are trimmed, must not be empty, and are unique ignoring case. A project has a stable ID (`p` and a hex timestamp), so a rename changes nothing else.
+- **A favorite** is a project that the app puts in its sidebar. It changes nothing on the board.
+
+**Storage: `projects.json`.** Projects are settings, not history, so they are not ops in `tasks.jsonl`.
+
+```json
+{"version": 1,
+ "projects": [{"id": "p19b2c4d1e2f", "name": "Acme web", "favorite": true,
+               "repo_ids": ["/Users/benny/src/web/.git", "/Users/benny/src/api/.git"]}]}
+```
+
+- 💡 **Each change writes the whole file**, under `projects.lock`, a lock like `tasks.lock` (§5.4), to `projects.json.kanban-tmp`, which then replaces the file. A change that changes nothing writes nothing. Projects keep the order in which they were created, and repositories the order in which they were added.
+- 💡 **Fields this version does not know are kept**, in the file and in each project, so a later version can add one without an older `kan` or app dropping it on its next write. A newer `version` is still refused, because a change in what a known field means cannot be kept that way.
+- 💡 **A missing file holds no projects.** A file that cannot be read, or one with a newer `version`, is never replaced. Every change fails with the problem, and so do `kan project`, `kan list --project`, and `kan new --project`. The board and the app go on as if there were no projects, and the health report warns (§7.7).
+- 💡 **The app keeps the last projects it could read.** An editor that saves the file in place, or an error that passes, would otherwise empty the sidebar for a moment. The live worker checks the file on each pass, after a file event and at the 2-second poll, and reads it again when its size, times, or identity changed. Only the first read, before any copy could be read, shows no projects.
+
+**Which projects a task belongs to.** A task's repositories are those of its `create` and `claim` ops that name one, including a claim on `main`. A release does not take one away. The task belongs to the project of each of them, so a task that was worked on in two projects' repositories is in both. When none of them is in a project, which is always so while it has none, the task belongs to the project that its `create` names. That is where the app's **New task** puts it when a project is open, and where `kan new --project` puts it. Once a session claims it in a repository of a project, that project decides. A task whose project was deleted belongs to none.
+- 💡 **A task is not created in one project on a branch of another.** `create_task` refuses a project together with a binding whose repository is in another project, and says which project has the repository. The task would land in that project at once. A repository in the same project or in none is fine.
+
+**The scope rule** (`BoardSnapshot::shows_task`, `shows_session`, and `scoped`). `kan list` and the app use the same rule.
+
+| What | All projects | One project | One repository |
+|---|---|---|---|
+| A task that has repositories | Shown | When it belongs to the project | When it is one of its repositories |
+| A task with only a project | Shown | When it belongs to the project | When the repository is in that project |
+| A task with neither | Shown | Shown | Shown |
+| An unassigned or dismissed session | Shown | When its repository is in the project | When it is that repository |
+| A session outside any repository | Shown | Not shown | Not shown |
+
+- The rule covers Board, Working, Waiting for next, Done, the archive, Unassigned, Dismissed, and Catch Up, whose rows are tasks and sessions. A session under a task shows with its task.
+- 💡 **Needs you stays global.** A question or a block in another project still asks for you, so the scope does not hide it. Each task carries its projects (`TaskView.project_ids`) for the tag that says where it is from. Notifications and reminders do not follow the scope either.
+- 💡 **A task with neither shows everywhere** so that a task that was created before any session cannot get lost.
 
 ---
 
@@ -681,6 +721,8 @@ One file under two paths is one entry. If both agents' paths lead to one file, t
   - 💡 **Each write drops the sessions that the logs no longer have**, so the file cannot grow without end. Tasks never leave the log, and their entries stay.
   - 💡 **The end of a snooze has a time of its own**, in a third map, `snoozes`, by task ID. The end is the time you chose and not the time of an op. Under the task's own time, seeing the end could hide a note that reaches the log late with an earlier time. The map is left out while it is empty, and the format version stays 1. A version without the map drops it on its next write, and an end that you have seen can then show once more.
 
+- 🧪 **Projects (M4).** `projects.json` sits next to the logs and holds the projects and their repositories (§5.7). It is replaced whole on each change, like `seen.json`, but under `projects.lock`, so two copies of the app and `kan` do not lose each other's changes.
+
 ### 7.2 Workspace layout
 
 - Crates: `kanban-core`, `kanban-hook`, `kanban-cli`, `kanban-ffi`, `uniffi-bindgen`.
@@ -692,7 +734,8 @@ One file under two paths is one entry. If both agents' paths lead to one file, t
 - Snapshots use owned data for the UniFFI adapter. The Rust `TaskCommand` borrows note text and block reasons. The persisted `TaskOp` owns its data.
 - Main records: `SessionView` (key, agent, cwd, repo, worktree, branch, state, half_done, title, intent, next_step, blocked_reason, resume_command, task_id, assignment, notifiable, …), `TaskView` (id, title, status, rollup, pinned, snoozed until, bindings, activity, sessions), `BoardSnapshot` (tasks, unassigned, dismissed, bad-line counts), `TaskDetail` (task, resume context, timeline, handoff text), `SessionDetail` (session, dismissed, next step, recap, timeline), `BoardNotification` (deliberately not named `Notification`, to avoid clashing with Swift Foundation), `BoardReminder` (§5.6).
 - 🧪 `SessionDetail` covers any session on the board, not only those without a task, because a session can be claimed while its page is open. `session.task_id` then names the task. Its timeline holds only the session's own rows, built by the same code as the session rows of `task_timeline`. Claims, dismissals, and notes stay with the task. Its next step is the session's own `NEXT:` line, and `NEXT: done` or a blank line gives none. Its recap follows the rules in §6.
-- main entry point `Kanban`: `open(dir)`, `snapshot(now)`, `task_detail`, `session_detail_with`, `create_task`, `claim`, `release`, `task_op`, `dismiss_sessions`, `dismiss_ended_sessions`, `undismiss_sessions`. All `&self`.
+- main entry point `Kanban`: `open(dir)`, `snapshot(now)`, `task_detail`, `session_detail_with`, `create_task`, `claim`, `release`, `task_op`, `dismiss_sessions`, `dismiss_ended_sessions`, `undismiss_sessions`, `change_project`. All `&self`.
+- 🧪 (M4) `create_task(title, by, binding, project, now)` returns `Invalid` when `binding` is in a repository of a project other than `project`, naming that project (§5.7). `kan new --here --project` therefore fails in a worktree of another project's repository, and works when the repository is in that project or in none.
 - `BoardError::Io` carries the failed path and the original `std::io::Error`. The UniFFI adapter maps core errors to its own error type.
 - `Kanban::snapshot` creates a `CommandGitResolver` per read. The resolver's `RefCell` cache stays local to the call, so the UniFFI `Board` can be shared across threads.
 
@@ -715,9 +758,14 @@ One file under two paths is one entry. If both agents' paths lead to one file, t
 |---|---|---|
 | `kan list [--all]` | human / agent | Tasks and their sessions. Within one state, pinned tasks come first. A pinned or snoozed task says so, such as `pinned · snoozed, ends in 2h`. `--all` includes unarchived Done tasks, unassigned details, and dismissed sessions in their own section. Without it, one line counts the unassigned sessions and, after them, the dismissed ones. The line also shows when every one of them is dismissed. |
 | `kan list --archived` | human / agent | Archived tasks and their sessions |
+| `kan list --project <name>` / `--repo <path>` | human / agent | Only what the app shows for a project, or for the repository of a folder, which can be any folder in it or in one of its worktrees (§5.7). Combines with `--all` and `--archived`. A project name ignores case. A folder outside Git still finds a known repository whose folder it is, such as one that was deleted |
+| `kan project` / `kan project list` | human | Projects with their repositories, then the repositories that are in no project. A favorite is marked `★` |
+| `kan project create / rename / delete <name>` | human | Change a project. `rename` takes the new name after the old one. Deleting a project leaves its tasks and repositories |
+| `kan project star / unstar <name>` | human | Put a project in the app's sidebar, or take it out |
+| `kan project add-repo / remove-repo <name> <path>` | human | Add the repository of a folder to a project, moving it out of any other, or take it out. The output says when the repository moved from another project or was already in this one. `<path>` and `--repo` take any folder or file of the repository, its `.git`, or a file in it |
 | `kan show <task>` | human / agent | Task details, session resume commands, activity |
 | `kan handoff <task>` | human | Print the text that a fresh agent session continues the task from (§9.0, item 5), and nothing else. It writes nothing and needs no current session |
-| `kan new <title> [--here]` | human | Open a task; `--here` binds the current git branch (default branches are not bound) |
+| `kan new <title> [--here] [--project <name>]` | human | Open a task; `--here` binds the current git branch (default branches are not bound). `--project` creates it in a project, which it keeps until a session claims it in a repository of another project. With `--here`, the branch's repository must be in that project or in none (§7.3) |
 | `kan claim <task>` | agent | Current session claims a task; missing ids error (**never created silently**) |
 | `kan claim --new <title>` | agent | Open a new task and claim it |
 | `kan release` | agent | Drop the claim |
@@ -765,11 +813,14 @@ For task and session commands, `--json` writes a result to stdout. Success inclu
 
 | Command | JSON on success |
 |---|---|
-| `kan list --json [--all]` or `kan list --archived --json` | `{ok, now_ms, tasks: [TaskView], unassigned: [SessionView], dismissed: [SessionView], notifications: [BoardNotification], bad_event_lines, bad_task_lines}`. `--all` includes unarchived Done tasks. `dismissed` holds the sessions hidden from `unassigned`. `--archived` returns archived tasks and empty `unassigned`, `dismissed`, and `notifications` arrays. |
+| `kan list --json [--all]` or `kan list --archived --json` | `{ok, now_ms, tasks: [TaskView], unassigned: [SessionView], dismissed: [SessionView], projects: [Project], notifications: [BoardNotification], bad_event_lines, bad_task_lines}`. `--project` and `--repo` keep only the tasks and sessions of the scope; `projects` and `notifications` are those of the whole board and of the tasks shown. `--all` includes unarchived Done tasks. `dismissed` holds the sessions hidden from `unassigned`. `--archived` returns archived tasks and empty `unassigned`, `dismissed`, and `notifications` arrays. |
 | `kan show <task> --json` | `{ok, task: TaskView, resume: ResumeContext, timeline: [TimelineEntry]}`. It leaves out the handoff text, which only repeats these records. |
 | `kan handoff <task> --json` | `{ok, task, handoff}`, with the task ID and the text |
 | `kan whoami --json` | `{ok, session, via, task, in_log, assignment}`. The `session` is a session key, `via` is `--session`, `KANBAN_SESSION`, `CLAUDE_CODE_SESSION_ID`, `CODEX_SESSION_ID`, or `cwd`, and `in_log` is a boolean. The `task` ID and `assignment` can be `null`. |
 | `kan new <title> --json` | `{ok, task, title}` |
+| `kan project --json` | `{ok, projects: [Project], repositories: [Repository]}`. `Project` is `{id, name, favorite, repo_ids}`. `Repository` is `{id, name, folder, project_id}`, sorted by name |
+| `kan project create / rename / delete / star / unstar --json` | `{ok, project: Project}`, as the command left it, or as it was before `delete` |
+| `kan project add-repo / remove-repo --json` | `{ok, project: Project, repository}`, with the repository ID |
 | `kan claim <task> --json` or `kan claim --new <title> --json` | `{ok, task, session, branch}`. The `branch` can be `null`. |
 | `kan release --json` | `{ok, session}` |
 | `kan note / block / unblock / done --json` | `{ok, op, task, session}`. The `session` can be `null` when targeting a task directly with `--task`. |
@@ -782,7 +833,7 @@ For task and session commands, `--json` writes a result to stdout. Success inclu
 | `kan instructions status / install / uninstall --json` | `{ok, agents[{agent, file_path, resolved_path, state, reason, adoptable, warnings[{kind, path, message}], change{kind, text, diff}, backup_path, changed, error}]}`. `ok` is false when any entry has an `error`, and the exit code is then 1. `change` is what an install changed or, with `--dry-run`, would change. Its `kind` is `add`, `update`, or `adopt`. A warning's `kind` is `not_loaded`, `other_instructions`, or `not_checked`. If `uninstall --all` cannot read the record, the result is `{ok: false, error}`. |
 | `kan doctor --json` | `{ok, data_dir, data_dir_exists, log_files[{name, bytes}], archive_count, archive_bytes, bad_event_lines, bad_task_lines, agents[{agent, config_path, hook_state, events_to_add, events_to_fix, error, last_event_ms}], tools[{name, path, present, executable, matches_app}], reference_tools, path{source, bin_on_path, kan}, findings[{level, code, message}]}`. `ok` is false when any finding is a `warning`, and the exit code is then 1. |
 
-`TaskView` fields: `id`, `title`, `status`, `rollup`, `pinned`, `snoozed_until_ms` (`null` once the time has passed), `blocked_reason`, `created_ms`, `updated_ms`, `done_ms`, `archived_ms`, `bindings[{repo_id, branch, bound_ms}]`, `activity[{op, session, text, ts_ms}]`, `sessions[SessionView]`, `intent{text, source, session_key, ts_ms}`, `next_step{text, source, session_key, agent, ts_ms}`. The intent `source` is `first_prompt` or `edited`. The next-step `source` is `session_turn`, `latest_note`, or `edited`.
+`TaskView` fields: `id`, `title`, `status`, `rollup`, `pinned`, `snoozed_until_ms` (`null` once the time has passed), `blocked_reason`, `created_ms`, `updated_ms`, `done_ms`, `archived_ms`, `bindings[{repo_id, branch, bound_ms}]`, `activity[{op, session, text, ts_ms}]`, `sessions[SessionView]`, `intent{text, source, session_key, ts_ms}`, `next_step{text, source, session_key, agent, ts_ms}`, `repo_ids` (where it was created or claimed), `project_ids` (§5.7). The intent `source` is `first_prompt` or `edited`. The next-step `source` is `session_turn`, `latest_note`, or `edited`.
 `ResumeContext` fields: `task_id`, `intent`, `latest_note{ts_ms, text, session_key}`, `next_step`, `branch`, `worktree`, `sessions[SessionView]`, `recap{text, source, ts_ms, session_key}`. The recap `source` is `claude_recap` or `codex_thread_title`, and its `ts_ms` can be `null` (§6).
 `SessionView` fields: `key`, `agent`, `session_id`, `cwd`, `repo`, `repo_id`, `worktree`, `branch`, `state`, `ended`, `half_done`, `title`, `intent`, `next_step`, `blocked_reason`, `started_ms`, `last_event_ms`, `resume_command`, `task_id`, `assignment`, `notifiable`.
 
@@ -795,6 +846,7 @@ The UniFFI adapter maps the same core snapshot that `kan list --json` uses into 
 | Check | How | Finding |
 |---|---|---|
 | Data directory and log sizes | `events.jsonl`, `events.1.jsonl`, and `tasks.jsonl` sizes. Archive count and total bytes are `kan doctor` output only; Settings shows only the event log's total | A missing directory is a note: it appears with the first event. A path that is not a directory, or cannot be read, is a warning. An `events.jsonl` of twice the rotation size (20 MB) is a warning: only the running app rotates it (§7.1) |
+| Projects | Reads `projects.json` as `kan project` does | A file that cannot be read, or one from a newer version, is a warning: the board shows no projects and no change is written until it can be read (§5.7). A missing file is fine |
 | Bad lines | The board's event replay reads the committed archives and both raw generations together. The task parser reads `tasks.jsonl` | Bad raw lines, unreadable logs, and skipped archive segments produce warnings. A torn write or a task op from a newer `kan` can make a bad raw line (§7.5, version skew) |
 | Hooks per agent | `hooks::status`, the same check as `kan hooks status` | Not installed, needing repair, or an unreadable config is a warning. A missing config directory is a note |
 | Last event per agent | Newest `ts_ms` per agent in the event log, with the board's agent aliases | Never a warning: a quiet log only means no agent ran. A connected agent with no events is a note, unless a log could not be read |
@@ -839,6 +891,7 @@ The adapter uses typed records and enums. Use `kan list --json` to inspect the c
 - 🧪 `dismiss_sessions(session_keys) -> Result<Vec<String>, BoardError>` and `undismiss_sessions(session_keys) -> Result<Vec<String>, BoardError>` hide unassigned sessions and return them (§5.6). Each returns the keys it changed. A key that needs no change is skipped without an error, and `dismiss_sessions` also skips one that a task owns. `dismiss_ended_sessions(session_keys)` does the same for a bulk dismissal and also skips a session that has resumed. Undo passes the returned keys to the other call. `BoardSnapshot.dismissed` lists the hidden sessions.
 - 🧪 (M4) `BoardSnapshot.catch_up` lists what Catch Up shows (§9.0, item 7): the task or session, its group, its newest changes, and the marks that make it seen. `catch_up_unavailable` is true when `seen.json` cannot be read. `TaskDetail.unseen` and `SessionDetail.unseen` are the marks for what that page shows, also for an archived task or a dismissed session, and empty when nothing is new. `mark_seen(marks) -> Result<Option<u64>, BoardError>` writes them. It returns the live revision that shows the result, or `None` when the caller has to read the board again. At that revision the page's `unseen` is empty too, also when the mark changed no row. `SeenMark.source` names the task, the session, or the snooze that the mark is about.
 - 🧪 (M4) `pin(task_id)`, `unpin(task_id)`, `snooze(task_id, until_ms)`, and `unsnooze(task_id)` write your pins and snoozes (§5.6). Each returns the task ID, writes nothing when nothing changes, and returns `Invalid` for a done task or a time that is not in the future. `BoardSnapshot.reminders` is what macOS should have scheduled or may still be showing. `notification_ids` leaves it out, because that list says which questions are still open.
+- 🧪 (M4) **Projects** (§5.7). `BoardSnapshot.projects` and `repositories` are what Settings and the sidebar list. A project's repositories are those whose `project_id` is its ID. `scopes` has one entry for each project and each repository, with the IDs of the tasks (also archived) and the keys of the unassigned and dismissed sessions that it shows. All projects shows everything and has no entry. The rule stays in Rust: the app keeps the rows whose ID is in the entry, and a Catch Up row by its task or session. `TaskView.project_ids` is for the tag in Needs you, and `SessionView.repo_id` is the session's repository. `create_project(name)` returns the new ID. `rename_project`, `delete_project`, `set_project_favorite`, `add_repository(project_id, repo_id)`, and `remove_repository` change one project. `create_task(title, project_id)` creates the task in a project. While the board is live, each change is published before the call returns. A change from another process, such as `kan project`, shows after the next file event or poll, and a file that cannot be read keeps the last projects (§5.7).
 
 ### 8.3 Swift integration
 

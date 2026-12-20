@@ -12,6 +12,7 @@ pub mod instructions;
 mod lock;
 pub mod login_shell;
 pub mod paths;
+pub mod projects;
 pub mod reader;
 pub mod recap;
 pub mod resolve;
@@ -34,6 +35,7 @@ pub use detail::{
 pub use error::BoardError;
 pub use git::{CommandGitResolver, GitInfo, GitResolver, NoGit, StaticGitResolver};
 pub use lock::LOCK_STALE_AFTER;
+pub use projects::{Project, ProjectCommand, ProjectStore, Repository, Scope};
 pub use recap::{Recap, RecapPolicy, RecapSource};
 pub use schema::{Agent, Event, Kind};
 pub use seen::{Seen, SeenMark, SeenSource, SeenStore, SeenSubject};
@@ -258,6 +260,19 @@ impl Kanban {
         TaskStore::new(&self.dir)
     }
 
+    pub fn project_store(&self) -> ProjectStore {
+        ProjectStore::new(&self.dir)
+    }
+
+    /// Returns the project as the command left it, or as it was before `Delete`.
+    pub fn change_project(
+        &self,
+        command: ProjectCommand<'_>,
+        now_ms: u64,
+    ) -> Result<Project, BoardError> {
+        self.project_store().change(command, now_ms)
+    }
+
     /// Uses real git and the Claude transcript probe.
     pub fn snapshot(&self, now_ms: u64) -> Result<BoardSnapshot, BoardError> {
         self.snapshot_with(
@@ -294,6 +309,7 @@ impl Kanban {
         })
     }
 
+    /// Reads `projects.json` for the board, as having no projects when it cannot be read.
     pub fn project_board(
         &self,
         logs: &BoardLogs,
@@ -301,9 +317,24 @@ impl Kanban {
         git: &dyn GitResolver,
         interrupt_probe: &dyn Fn(&str) -> bool,
     ) -> BoardSnapshot {
+        // The board does not depend on reading projects.json: Health warns about a file it cannot read, and every
+        // change to the file fails until it can.
+        let projects = self.project_store().load().unwrap_or_default();
+        self.project_board_with_projects(logs, &projects, now_ms, git, interrupt_probe)
+    }
+
+    pub fn project_board_with_projects(
+        &self,
+        logs: &BoardLogs,
+        projects: &[Project],
+        now_ms: u64,
+        git: &dyn GitResolver,
+        interrupt_probe: &dyn Fn(&str) -> bool,
+    ) -> BoardSnapshot {
         let mut snapshot = build_board(
             &logs.sessions,
             &logs.ledger,
+            projects,
             git,
             now_ms,
             &self.cfg,
@@ -348,20 +379,39 @@ impl Kanban {
         logs.session_detail(&snapshot, session_key, &self.recaps)
     }
 
+    /// `project` is the ID of the project to create the task in. The task leaves it once a session claims it in a
+    /// repository of another project. A `binding` in a repository of another project is refused.
     pub fn create_task(
         &self,
         title: &str,
         by: &str,
         binding: Option<&GitInfo>,
+        project: Option<&str>,
         now_ms: u64,
     ) -> Result<String, BoardError> {
         let title = task_title(title)?;
+        if let Some(id) = project {
+            let projects = self.project_store().load()?;
+            let project = projects.iter().find(|p| p.id == id);
+            let project = project.ok_or_else(|| BoardError::NotFound(format!("project {id}")))?;
+            let repo = binding.map(|git| git.repo_id.as_str()).unwrap_or_default();
+            let other = projects::project_of(&projects, repo);
+            if let Some(other) = other.filter(|other| other.id != project.id) {
+                return Err(BoardError::Invalid(format!(
+                    "{} is in project {}, so a task created there cannot be in {}",
+                    projects::repo_folder(repo).display(),
+                    other.name,
+                    project.name
+                )));
+            }
+        }
         self.store().transact(|ledger| {
             let id = ledger.next_id();
             let mut op = TaskOp::new(TaskOpKind::Create, now_ms);
             op.task = Some(id.clone());
             op.text = Some(title.to_string());
             op.by = Some(by.to_string());
+            op.project = project.map(str::to_owned);
             set_git(&mut op, binding);
             Ok((vec![op], id))
         })
@@ -1006,7 +1056,7 @@ mod tests {
     fn task_commands_keep_the_log_format() {
         let dir = tempfile::tempdir().unwrap();
         let board = Kanban::open(dir.path());
-        let id = board.create_task("test", "user", None, 1).unwrap();
+        let id = board.create_task("test", "user", None, None, 1).unwrap();
 
         for command in [TaskCommand::Note(" \n"), TaskCommand::Block(" \t")] {
             let err = board.task_op(command, &id, None, "user", 2).unwrap_err();
@@ -1079,7 +1129,7 @@ mod tests {
         const PER_THREAD: usize = 25;
         let dir = tempfile::tempdir().unwrap();
         let board = Kanban::open(dir.path());
-        let id = board.create_task("test", "user", None, 1).unwrap();
+        let id = board.create_task("test", "user", None, None, 1).unwrap();
 
         let writers: Vec<_> = (0..4)
             .map(|writer| {
@@ -1115,7 +1165,7 @@ mod tests {
     fn an_edit_that_waited_for_the_lock_is_not_older_than_the_edit_before_it() {
         let dir = tempfile::tempdir().unwrap();
         let board = Kanban::open(dir.path());
-        let id = board.create_task("test", "user", None, 1).unwrap();
+        let id = board.create_task("test", "user", None, None, 1).unwrap();
         board
             .task_op(TaskCommand::NextStep("later"), &id, None, "user", 30)
             .unwrap();
