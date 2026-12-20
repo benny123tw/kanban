@@ -542,7 +542,7 @@ enum Acme {
       {"ts_ms":1,"op":"create","task":"KAN-1","text":"Dotfiles task","repo_id":"\(Acme.dotfiles)","branch":"main"}
       {"ts_ms":1,"op":"create","task":"KAN-2","text":"Web task","repo_id":"\(Acme.web)","branch":"main"}
       """.write(to: directory.appendingPathComponent("tasks.jsonl"), atomically: true, encoding: .utf8)
-    return try await makeModel(in: directory, defaults: defaults)
+    return try await KanbanUITests.makeModel(in: directory, defaults: defaults)
   }
 
   @Test func settingsCreatesStarsRenamesFillsAndDeletesAProject() async throws {
