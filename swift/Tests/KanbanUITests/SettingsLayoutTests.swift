@@ -126,7 +126,7 @@ import Testing
   }
 
   @Test(arguments: [(NSAppearance.Name.aqua, NSAppearance.Name.darkAqua), (.darkAqua, .aqua)])
-  func anAppearanceChangeBuildsBackAndForwardAgain(from: NSAppearance.Name, to: NSAppearance.Name) async throws {
+  func anAppearanceChangeReplacesBackAndForward(from: NSAppearance.Name, to: NSAppearance.Name) async throws {
     let keymap = TemporaryKeymap()
     let hosted = try await host(width: 640, keymap: keymap.keymap, defaults: MemoryDefaults(), appearance: from)
     defer { hosted.window.close() }

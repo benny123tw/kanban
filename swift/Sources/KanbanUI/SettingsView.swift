@@ -44,8 +44,8 @@ public struct SettingsView: View {
         .toolbar { if historyShown { historyButtons } }
         // On macOS 26 the toolbar's glass behind Back and Forward keeps the colors it was built
         // with while the window is key, so the Appearance setting leaves it light in a dark window.
-        // Taking the item out for one turn of the run loop makes AppKit build it again in the new
-        // colors.
+        // The item has to leave the toolbar for one turn of the run loop: a new item id in the same
+        // place keeps the old glass.
         .onChange(of: colorScheme) {
           historyShown = false
           DispatchQueue.main.async { historyShown = true }
