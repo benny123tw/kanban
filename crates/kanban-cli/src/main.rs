@@ -1325,7 +1325,7 @@ fn cmd_user_task_op(
 
 fn cmd_archive_done(ctx: &Ctx, older_than_days: Option<u64>) -> Result<(), BoardError> {
     let count = match older_than_days {
-        None => ctx.board.archive_all_done(ctx.now, None)?,
+        None => ctx.board.archive_all_done(ctx.now, None, None)?,
         Some(days) => {
             let cutoff = ctx.now.saturating_sub(days.saturating_mul(DAY_MS));
             ctx.board

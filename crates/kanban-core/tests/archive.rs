@@ -160,9 +160,9 @@ fn bulk_archive_checks_the_count_and_appends_only_eligible_tasks() {
         .unwrap();
     let path = board.store().path();
     let before = fs::read(&path).unwrap();
-    assert!(board.archive_all_done(4, Some(3)).is_err());
+    assert!(board.archive_all_done(4, None, Some(3)).is_err());
     assert_eq!(fs::read(&path).unwrap(), before);
-    assert_eq!(board.archive_all_done(5, Some(2)).unwrap(), 2);
+    assert_eq!(board.archive_all_done(5, None, Some(2)).unwrap(), 2);
     let after = fs::read(&path).unwrap();
     assert!(after.starts_with(&before));
     let (ops, _) = board.store().load_ops().unwrap();
@@ -177,8 +177,42 @@ fn bulk_archive_checks_the_count_and_appends_only_eligible_tasks() {
             (ids[2].as_str(), 5)
         ]
     );
-    assert_eq!(board.archive_all_done(6, None).unwrap(), 0);
+    assert_eq!(board.archive_all_done(6, None, None).unwrap(), 0);
     assert_eq!(fs::read(&path).unwrap(), after);
+}
+
+#[test]
+fn bulk_archive_among_listed_tasks_leaves_the_others_and_counts_only_the_listed() {
+    let dir = tempfile::tempdir().unwrap();
+    let board = Kanban::open(dir.path());
+    let ids: Vec<_> = (0..4)
+        .map(|i| {
+            let id = board
+                .create_task(&format!("Task {i}"), "user", None, None, 1)
+                .unwrap();
+            board
+                .task_op(TaskCommand::Done, &id, None, "user", 2)
+                .unwrap();
+            id
+        })
+        .collect();
+    let listed = [ids[1].clone(), ids[3].clone()];
+    let path = board.store().path();
+    let before = fs::read(&path).unwrap();
+
+    assert!(board.archive_all_done(3, Some(&listed), Some(4)).is_err());
+    assert_eq!(fs::read(&path).unwrap(), before);
+    assert_eq!(
+        board.archive_all_done(4, Some(&listed), Some(2)).unwrap(),
+        2
+    );
+    let (ops, _) = board.store().load_ops().unwrap();
+    let archived: Vec<_> = ops
+        .iter()
+        .filter(|op| op.op == TaskOpKind::Archive)
+        .map(|op| op.task.as_deref().unwrap())
+        .collect();
+    assert_eq!(archived, [ids[1].as_str(), ids[3].as_str()]);
 }
 
 #[test]
