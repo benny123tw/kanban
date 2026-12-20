@@ -6,6 +6,7 @@ use kanban_core::{
 use serde_json::{json, Value};
 use std::fs;
 use std::io::Write;
+use std::path::Path;
 
 const WEB: &str = "/src/acme/web/.git";
 const API: &str = "/src/acme/api/.git";
@@ -336,7 +337,7 @@ fn a_task_belongs_to_the_projects_of_the_repositories_it_was_claimed_in() {
 }
 
 #[test]
-fn a_task_created_in_a_project_belongs_to_it_until_a_session_claims_it() {
+fn a_task_created_in_a_project_stays_until_a_repository_of_a_project_has_it() {
     let f = Fixture::new();
     let acme = f.project("Acme", &[WEB, API]);
     let guide = f.created("Write the guide", Some(&acme));
@@ -357,7 +358,65 @@ fn a_task_created_in_a_project_belongs_to_it_until_a_session_claims_it() {
         .unwrap();
     let snapshot = f.snapshot();
     assert_eq!(snapshot.task(&guide).unwrap().repo_ids, [DOTFILES]);
-    assert_eq!(project_ids(&snapshot, &guide), Vec::<&str>::new());
+    assert_eq!(
+        project_ids(&snapshot, &guide),
+        [acme.as_str()],
+        "a repository in no project leaves it where it was created"
+    );
+
+    let tools = f.project("Tools", &[DOTFILES]);
+    assert_eq!(project_ids(&f.snapshot(), &guide), [tools.as_str()]);
+}
+
+#[test]
+fn a_task_cannot_be_created_in_one_project_on_a_branch_of_another() {
+    let f = Fixture::new();
+    let acme = f.project("Acme", &[API]);
+    let beta = f.project("Beta", &[WEB]);
+    let login = f.git.resolve("/src/acme/web-login").unwrap();
+    let dotfiles = f.git.resolve("/src/dotfiles").unwrap();
+    let create = |git: &GitInfo, project: &str| {
+        f.board
+            .create_task("Fix login", "user", Some(git), Some(project), 20)
+    };
+
+    let Err(BoardError::Invalid(refused)) = create(&login, &acme) else {
+        panic!("a task in Acme on a branch of Beta");
+    };
+    assert_eq!(
+        refused,
+        "/src/acme/web is in project Beta, so a task created there cannot be in Acme"
+    );
+    assert!(!f.board.dir().join("tasks.jsonl").exists());
+    let in_beta = create(&login, &beta).unwrap();
+    let in_none = create(&dotfiles, &acme).unwrap();
+
+    let snapshot = f.snapshot();
+    assert_eq!(project_ids(&snapshot, &in_beta), [beta.as_str()]);
+    assert_eq!(project_ids(&snapshot, &in_none), [acme.as_str()]);
+}
+
+#[test]
+fn fields_from_a_later_version_survive_a_change() {
+    let f = Fixture::new();
+    let path = f.board.project_store().path();
+    fs::write(
+        &path,
+        r#"{"version":1,"layout":"grid","projects":[{"id":"p1","name":"Acme","color":"teal"}]}"#,
+    )
+    .unwrap();
+
+    f.change(ProjectCommand::SetFavorite {
+        id: "p1",
+        favorite: true,
+    })
+    .unwrap();
+    assert_eq!(
+        f.projects_file(),
+        json!({"version": 1, "layout": "grid", "projects": [
+            {"id": "p1", "name": "Acme", "favorite": true, "repo_ids": [], "color": "teal"}
+        ]})
+    );
 }
 
 #[test]
@@ -489,7 +548,7 @@ fn known_repositories_are_named_by_folder_and_by_parent_when_names_clash() {
         .clone()
         .with("/work/web", "/work/web/.git", "/work/web", Some("main"))
         .with("/srv/bare.git", "/srv/bare.git", "/srv/bare.git", None);
-    let acme = f.project("Acme", &[API, "/gone/old/.git"]);
+    let acme = f.project("Acme", &[API, "/gone/old/.git", "/srv/mirror.git.git"]);
     for (id, cwd) in [
         ("a", "/src/acme/web"),
         ("b", "/src/acme/web-login"),
@@ -521,6 +580,12 @@ fn known_repositories_are_named_by_folder_and_by_parent_when_names_clash() {
                 "/srv/bare.git".into(),
                 "/srv/bare.git".into(),
                 None
+            ),
+            (
+                "mirror.git".into(),
+                "/srv/mirror.git.git".into(),
+                "/srv/mirror.git.git".into(),
+                Some(acme.clone())
             ),
             (
                 "old".into(),
@@ -601,4 +666,34 @@ fn a_scope_also_filters_archived_tasks() {
         .map(|task| task.id)
         .collect();
     assert_eq!(archived, [web]);
+}
+
+#[test]
+fn a_submodule_works_in_the_folder_that_its_config_names() {
+    let f = Fixture::new();
+    let root = f.board.dir().join("super");
+    let git_dir = root.join(".git/modules/libs/ui");
+    fs::create_dir_all(&git_dir).unwrap();
+    fs::write(
+        git_dir.join("config"),
+        "[core]\n\tbare = false\n\tworktree = ../../../../libs/ui\n",
+    )
+    .unwrap();
+    let id = git_dir.to_str().unwrap();
+    f.project("Acme", &[id]);
+
+    let repositories = f.snapshot().repositories();
+    let folder = root.join("libs/ui");
+    assert_eq!(
+        (
+            repositories[0].name.as_str(),
+            repositories[0].folder.as_str()
+        ),
+        ("ui", folder.to_str().unwrap())
+    );
+    assert_eq!(
+        kanban_core::projects::repo_folder("/gone/.git/modules/x"),
+        Path::new("/gone/.git/modules/x"),
+        "without its config, a submodule's repository is its own folder"
+    );
 }

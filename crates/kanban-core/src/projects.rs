@@ -1,11 +1,13 @@
 //! Named groups of repositories, and the scope that a project or a repository gives the board
 //! (docs/DESIGN.md §5.7). Projects are settings, not history, so they live in `projects.json` and not in the logs.
 
+use std::borrow::Cow;
 use std::collections::{BTreeSet, HashMap};
 use std::fs;
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
+use serde_json::{Map, Value};
 
 use crate::board::{BoardSnapshot, SessionView, TaskView};
 use crate::config_file::{
@@ -14,6 +16,7 @@ use crate::config_file::{
 use crate::error::BoardError;
 use crate::lock::FileLock;
 use crate::paths::{PROJECTS_FILE, PROJECTS_LOCK_FILE};
+use crate::reader::FileFingerprint;
 
 const VERSION: u64 = 1;
 
@@ -27,6 +30,17 @@ pub struct Project {
     /// `GitInfo::repo_id` of each repository, in the order they were added. A repository is in one project at most.
     #[serde(default)]
     pub repo_ids: Vec<String>,
+    /// Fields from a later version, kept so that this version's writes do not drop them
+    #[serde(flatten)]
+    pub extra: Map<String, Value>,
+}
+
+#[derive(Debug, Default, Serialize, Deserialize)]
+struct ProjectsFile {
+    version: u64,
+    projects: Vec<Project>,
+    #[serde(flatten)]
+    extra: Map<String, Value>,
 }
 
 /// A repository that the board knows of.
@@ -92,17 +106,17 @@ impl ProjectStore {
 
     /// A missing file holds no projects. A file that cannot be read is an error, and so is one from a newer version.
     pub fn load(&self) -> Result<Vec<Project>, BoardError> {
+        Ok(self.read()?.projects)
+    }
+
+    fn read(&self) -> Result<ProjectsFile, BoardError> {
         #[derive(Deserialize)]
         struct Header {
             version: u64,
         }
-        #[derive(Deserialize)]
-        struct File {
-            projects: Vec<Project>,
-        }
         let path = self.path();
         let Some(file) = read_file(&path)? else {
-            return Ok(Vec::new());
+            return Ok(ProjectsFile::default());
         };
         let header: Header =
             serde_json::from_slice(&file.bytes).map_err(|e| invalid_config(&path, e))?;
@@ -112,9 +126,12 @@ impl ProjectStore {
                 path.display()
             )));
         }
-        let file: File =
-            serde_json::from_slice(&file.bytes).map_err(|e| invalid_config(&path, e))?;
-        Ok(file.projects)
+        serde_json::from_slice(&file.bytes).map_err(|e| invalid_config(&path, e))
+    }
+
+    /// Changes whenever the file is replaced or written, so that a reader can tell when to load it again.
+    pub fn fingerprint(&self) -> Result<Option<FileFingerprint>, BoardError> {
+        FileFingerprint::read(&self.path(), &[])
     }
 
     /// Under the lock, applies `command` and writes the whole file if anything changed. Returns the project as the
@@ -122,22 +139,22 @@ impl ProjectStore {
     pub fn change(&self, command: ProjectCommand<'_>, now_ms: u64) -> Result<Project, BoardError> {
         fs::create_dir_all(&self.dir).map_err(|source| BoardError::io(&self.dir, source))?;
         let _lock = FileLock::acquire(&self.dir.join(PROJECTS_LOCK_FILE))?;
-        let mut projects = self.load()?;
-        let before = projects.clone();
-        let project = apply(&mut projects, command, now_ms)?;
-        if projects != before {
-            self.write(&projects)?;
+        let mut file = self.read()?;
+        let before = file.projects.clone();
+        let project = apply(&mut file.projects, command, now_ms)?;
+        if file.projects != before {
+            file.version = VERSION;
+            self.write(&file)?;
         }
         Ok(project)
     }
 
-    fn write(&self, projects: &[Project]) -> Result<(), BoardError> {
+    fn write(&self, file: &ProjectsFile) -> Result<(), BoardError> {
         let path = self.path();
         let staged = sidecar(&path, STAGED_SUFFIX);
         // Only a writer that was killed under the lock leaves a staged file, and staging never replaces one.
         remove_if_present(&staged)?;
-        let file = serde_json::json!({ "version": VERSION, "projects": projects });
-        let mut bytes = serde_json::to_vec_pretty(&file)
+        let mut bytes = serde_json::to_vec_pretty(file)
             .map_err(|error| BoardError::Invalid(error.to_string()))?;
         bytes.push(b'\n');
         StagedFile::write(staged, &bytes, None)?.rename(&path)
@@ -161,6 +178,7 @@ fn apply(
                 name,
                 favorite: false,
                 repo_ids: Vec::new(),
+                extra: Map::new(),
             });
             projects.len() - 1
         }
@@ -241,22 +259,29 @@ pub fn find_by_name<'a>(projects: &'a [Project], name: &str) -> Result<&'a Proje
         .ok_or_else(|| BoardError::NotFound(format!("project {}", name.trim())))
 }
 
-/// The projects a task belongs to: those of the repositories where it was created or claimed, or, while it has none,
-/// the project it was created in.
+/// The project that has the repository.
+pub fn project_of<'a>(projects: &'a [Project], repo_id: &str) -> Option<&'a Project> {
+    projects
+        .iter()
+        .find(|project| project.repo_ids.iter().any(|repo| repo == repo_id))
+}
+
+/// The projects a task belongs to: those of the repositories where it was created or claimed, or, when none of them
+/// is in a project, the project it was created in.
 pub(crate) fn task_project_ids(
     projects: &[Project],
     repo_ids: &[String],
     created_in: Option<&str>,
 ) -> Vec<String> {
-    let belongs = |project: &&Project| {
-        if repo_ids.is_empty() {
-            created_in == Some(project.id.as_str())
-        } else {
-            project.repo_ids.iter().any(|repo| repo_ids.contains(repo))
-        }
-    };
-    let ids = projects.iter().filter(belongs);
-    ids.map(|project| project.id.clone()).collect()
+    let of_repos = projects
+        .iter()
+        .filter(|project| project.repo_ids.iter().any(|repo| repo_ids.contains(repo)));
+    let mut ids: Vec<String> = of_repos.map(|project| project.id.clone()).collect();
+    if ids.is_empty() {
+        let created = projects.iter().find(|p| Some(p.id.as_str()) == created_in);
+        ids.extend(created.map(|project| project.id.clone()));
+    }
+    ids
 }
 
 impl BoardSnapshot {
@@ -329,7 +354,8 @@ impl BoardSnapshot {
             .chain(project_repos.map(String::as_str))
             .collect();
 
-        let folders: Vec<(&str, &Path)> = ids.into_iter().map(|id| (id, repo_folder(id))).collect();
+        let folders: Vec<(&str, Cow<'_, Path>)> =
+            ids.into_iter().map(|id| (id, repo_folder(id))).collect();
         let mut same_name: HashMap<String, usize> = HashMap::new();
         for (_, folder) in &folders {
             *same_name
@@ -339,7 +365,7 @@ impl BoardSnapshot {
         let mut repositories: Vec<Repository> = folders
             .into_iter()
             .map(|(id, folder)| {
-                let base = folder_name(folder);
+                let base = folder_name(&folder);
                 let parent = folder.parent().and_then(Path::file_name);
                 let name = match parent {
                     Some(parent) if same_name[&base.to_lowercase()] > 1 => {
@@ -364,18 +390,65 @@ impl BoardSnapshot {
     }
 }
 
-/// The folder a repository's sessions work in: the one that holds its `.git`, or a bare repository itself.
-pub fn repo_folder(repo_id: &str) -> &Path {
+/// The folder a repository's sessions work in: the one that holds its `.git`, the working folder that a submodule's
+/// `core.worktree` names, or a bare repository itself.
+pub fn repo_folder(repo_id: &str) -> Cow<'_, Path> {
     let path = Path::new(repo_id);
     match (path.file_name(), path.parent()) {
-        (Some(name), Some(parent)) if name == ".git" => parent,
-        _ => path,
+        (Some(name), Some(parent)) if name == ".git" => Cow::Borrowed(parent),
+        _ if is_submodule(path) => {
+            configured_worktree(path).map_or(Cow::Borrowed(path), Cow::Owned)
+        }
+        _ => Cow::Borrowed(path),
     }
+}
+
+/// Git keeps a submodule's repository in `.git/modules/` of the repository that contains it.
+fn is_submodule(path: &Path) -> bool {
+    let names: Vec<_> = path.components().map(Component::as_os_str).collect();
+    names
+        .windows(2)
+        .any(|pair| pair[0] == ".git" && pair[1] == "modules")
+}
+
+fn configured_worktree(git_dir: &Path) -> Option<PathBuf> {
+    let config = fs::read_to_string(git_dir.join("config")).ok()?;
+    let mut in_core = false;
+    for line in config.lines().map(str::trim) {
+        if line.starts_with('[') {
+            in_core = line.eq_ignore_ascii_case("[core]");
+        } else if let (true, Some((key, value))) = (in_core, line.split_once('=')) {
+            if key.trim().eq_ignore_ascii_case("worktree") {
+                let value = value.trim().trim_matches('"');
+                return Some(lexically_normal(&git_dir.join(value)));
+            }
+        }
+    }
+    None
+}
+
+/// `path` without `.` and with each `..` taking away the name before it, without asking the file system.
+pub fn lexically_normal(path: &Path) -> PathBuf {
+    let mut normal = PathBuf::new();
+    for component in path.components() {
+        match component {
+            Component::CurDir => {}
+            Component::ParentDir if normal.file_name().is_some() => {
+                normal.pop();
+            }
+            Component::ParentDir if normal.has_root() => {}
+            other => normal.push(other),
+        }
+    }
+    normal
 }
 
 fn folder_name(folder: &Path) -> String {
     folder.file_name().map_or_else(
         || folder.to_string_lossy().into_owned(),
-        |name| name.to_string_lossy().trim_end_matches(".git").to_owned(),
+        |name| {
+            let name = name.to_string_lossy();
+            name.strip_suffix(".git").unwrap_or(&name).to_owned()
+        },
     )
 }

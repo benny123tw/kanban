@@ -15,6 +15,7 @@ impl From<core::Project> for Project {
             name,
             favorite,
             repo_ids: _,
+            extra: _,
         } = project;
         Self { id, name, favorite }
     }

@@ -309,6 +309,7 @@ impl Kanban {
         })
     }
 
+    /// Reads `projects.json` for the board, as having no projects when it cannot be read.
     pub fn project_board(
         &self,
         logs: &BoardLogs,
@@ -319,10 +320,21 @@ impl Kanban {
         // The board does not depend on reading projects.json: Health warns about a file it cannot read, and every
         // change to the file fails until it can.
         let projects = self.project_store().load().unwrap_or_default();
+        self.project_board_with_projects(logs, &projects, now_ms, git, interrupt_probe)
+    }
+
+    pub fn project_board_with_projects(
+        &self,
+        logs: &BoardLogs,
+        projects: &[Project],
+        now_ms: u64,
+        git: &dyn GitResolver,
+        interrupt_probe: &dyn Fn(&str) -> bool,
+    ) -> BoardSnapshot {
         let mut snapshot = build_board(
             &logs.sessions,
             &logs.ledger,
-            &projects,
+            projects,
             git,
             now_ms,
             &self.cfg,
@@ -368,7 +380,7 @@ impl Kanban {
     }
 
     /// `project` is the ID of the project to create the task in. The task leaves it once a session claims it in a
-    /// repository.
+    /// repository of another project. A `binding` in a repository of another project is refused.
     pub fn create_task(
         &self,
         title: &str,
@@ -380,8 +392,17 @@ impl Kanban {
         let title = task_title(title)?;
         if let Some(id) = project {
             let projects = self.project_store().load()?;
-            if !projects.iter().any(|p| p.id == id) {
-                return Err(BoardError::NotFound(format!("project {id}")));
+            let project = projects.iter().find(|p| p.id == id);
+            let project = project.ok_or_else(|| BoardError::NotFound(format!("project {id}")))?;
+            let repo = binding.map(|git| git.repo_id.as_str()).unwrap_or_default();
+            let other = projects::project_of(&projects, repo);
+            if let Some(other) = other.filter(|other| other.id != project.id) {
+                return Err(BoardError::Invalid(format!(
+                    "{} is in project {}, so a task created there cannot be in {}",
+                    projects::repo_folder(repo).display(),
+                    other.name,
+                    project.name
+                )));
             }
         }
         self.store().transact(|ledger| {
