@@ -16,14 +16,6 @@ private let board =
 
 private let projection = BoardProjection(snapshot: snapshot(tasks: board))
 
-private func detail(_ task: TaskView) -> TaskDetail {
-  TaskDetail(
-    nowMs: 0, task: task,
-    resume: ResumeContext(
-      intent: nil, latestNote: nil, nextStep: nil, branch: nil, worktree: nil, sessions: []),
-    timeline: [], handoff: "")
-}
-
 /// Serves `board` until told to fail every later read.
 private final class BoardReads: @unchecked Sendable {
   private let lock = NSLock()
@@ -40,19 +32,15 @@ private final class BoardReads: @unchecked Sendable {
 /// A pull model over `board`. The directory only has to exist; nothing is written to it.
 @MainActor
 private func makeModel(_ reads: BoardReads = BoardReads()) async throws -> (BoardModel, URL) {
-  let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-  try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
   let snapshot = snapshot(tasks: board)
-  let model = BoardModel(
-    dataDirectory: directory.path, launchError: nil, loadNow: false, readSnapshot: { _ in try reads.read() },
+  return try await makeModel(
+    readSnapshot: { _ in try reads.read() },
     readDetail: taskReads { _, taskID in
       guard let task = snapshot.tasks.first(where: { $0.id == taskID }) else {
         throw BoardError.NotFound(message: "task \(taskID)")
       }
       return detail(task)
     })
-  await model.refresh()
-  return (model, directory)
 }
 
 @Test func aCursorOnNoDrawnCardStartsAtTheFirstCardOfTheFirstNonEmptyColumn() {

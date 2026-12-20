@@ -17,11 +17,6 @@ extension BoardModel {
   }
 }
 
-@MainActor
-private final class Flag {
-  var isSet = false
-}
-
 /// macOS takes a moment to confirm a request, and can confirm a later one first.
 @MainActor
 private final class SlowSink: NotificationSink {

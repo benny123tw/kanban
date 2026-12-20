@@ -106,22 +106,14 @@ private let projection = BoardProjection(snapshot: snapshot(now: now, tasks: tas
 /// A pull model whose reads return `board.snapshot`, so a test can change what the next refresh finds.
 @MainActor
 private func makeModel(_ board: PaletteWindowTests.Snapshots) async throws -> (BoardModel, URL) {
-  let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-  try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-  let model = BoardModel(
-    dataDirectory: directory.path, launchError: nil, loadNow: false, readSnapshot: { _ in board.snapshot },
+  try await makeModel(
+    readSnapshot: { _ in board.snapshot },
     readDetail: taskReads { _, taskID in
       guard let task = board.snapshot.tasks.first(where: { $0.id == taskID }) else {
         throw BoardError.NotFound(message: "task \(taskID)")
       }
-      return TaskDetail(
-        nowMs: now, task: task,
-        resume: ResumeContext(
-          intent: nil, latestNote: nil, nextStep: nil, branch: nil, worktree: nil, sessions: []),
-        timeline: [], handoff: "")
+      return detail(task, now: now, sessions: [])
     })
-  await model.refresh()
-  return (model, directory)
 }
 
 @MainActor

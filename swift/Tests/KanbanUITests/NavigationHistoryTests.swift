@@ -7,11 +7,7 @@ import Testing
 
 @MainActor
 private func makeModel() async throws -> (BoardModel, URL) {
-  let directory = try LiveFixture.makeDirectory()
-  let model = BoardModel(
-    dataDirectory: directory.path, launchError: nil, loadNow: false, readSnapshot: { try $0.snapshot() })
-  await model.refresh()
-  return (model, directory)
+  try await makeModel(in: try LiveFixture.makeDirectory())
 }
 
 @MainActor

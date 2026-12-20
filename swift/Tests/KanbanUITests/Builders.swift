@@ -1,5 +1,6 @@
 import Foundation
 import KanbanBindings
+import Testing
 
 @testable import KanbanUI
 
@@ -61,6 +62,66 @@ func snapshot(
   BoardSnapshot(
     nowMs: now, tasks: tasks, unassigned: unassigned, badEventLines: bad, badTaskLines: 0, archivedTasks: archived,
     dismissed: dismissed, catchUp: catchUp)
+}
+
+func detail(
+  _ task: TaskView, now: UInt64 = 0, timeline: [TimelineEntry] = [], intent: String? = nil,
+  note: LatestNote? = nil, next: NextStep? = nil, branch: String? = nil, worktree: String? = nil,
+  recap: Recap? = nil, sessions: [SessionView]? = nil, handoff: String = ""
+) -> TaskDetail {
+  TaskDetail(
+    nowMs: now, task: task,
+    resume: ResumeContext(
+      intent: intent.map { Intent(text: $0, source: .firstPrompt, tsMs: 0) },
+      latestNote: note, nextStep: next, branch: branch, worktree: worktree,
+      sessions: sessions ?? [], recap: recap),
+    timeline: timeline, handoff: handoff)
+}
+
+/// A pull-mode model that has refreshed once. The directory only has to exist unless a reader uses its logs.
+@MainActor
+func makeModel(
+  in existing: URL? = nil, defaults: UserDefaults = .standard,
+  copyText: (@MainActor (String) -> Void)? = nil,
+  readSnapshot: @escaping @Sendable (Board) throws -> BoardSnapshot = { try $0.snapshot() },
+  readDetail: @escaping @Sendable (Board, DetailTarget) throws -> LoadedDetail = { try $0.detail(of: $1) }
+) async throws -> (BoardModel, URL) {
+  let directory: URL
+  if let existing {
+    directory = existing
+  } else {
+    directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+  }
+  let model: BoardModel
+  if let copyText {
+    model = BoardModel(
+      dataDirectory: directory.path, launchError: nil, loadNow: false, readSnapshot: readSnapshot,
+      readDetail: readDetail, copyText: copyText, defaults: defaults)
+  } else {
+    model = BoardModel(
+      dataDirectory: directory.path, launchError: nil, loadNow: false, readSnapshot: readSnapshot,
+      readDetail: readDetail, defaults: defaults)
+  }
+  await model.refresh()
+  return (model, directory)
+}
+
+@MainActor
+final class Flag {
+  var isSet = false
+}
+
+func times(_ zone: String = "America/New_York", locale: String = "en_US") throws -> SnoozeTimes {
+  var calendar = Calendar(identifier: .gregorian)
+  calendar.timeZone = try #require(TimeZone(identifier: zone))
+  return SnoozeTimes(calendar: calendar, locale: Locale(identifier: locale))
+}
+
+/// The space before AM and the word between a date and its time depend on the version of macOS.
+func plain(_ text: String) -> String {
+  text.replacingOccurrences(of: "\u{202F}", with: " ").replacingOccurrences(of: "\u{A0}", with: " ")
+    .replacingOccurrences(of: " at ", with: ", ")
 }
 
 func catchUpEntry(
