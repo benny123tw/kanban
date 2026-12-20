@@ -11,7 +11,6 @@ use notify::{event::ModifyKind, Event, EventKind, RecommendedWatcher, RecursiveM
 #[derive(Debug, Clone, Copy)]
 pub(super) enum Change {
     Files,
-    Projects,
     Rescan,
     WatchLost,
 }
@@ -112,23 +111,17 @@ fn classify(root: &Path, event: &Event) -> Option<Change> {
     {
         return Some(Change::WatchLost);
     }
-    let log_changed = event.paths.iter().any(|path| {
+    let read_file_changed = event.paths.iter().any(|path| {
         path.parent() == Some(root)
             && path.file_name().is_some_and(|name| {
                 name == EVENTS_FILE
                     || name == EVENTS_ROTATED_FILE
                     || name == TASKS_FILE
+                    || name == PROJECTS_FILE
                     || is_archive_name(name)
             })
     });
-    let projects_changed = event.paths.iter().any(|path| {
-        path.parent() == Some(root) && path.file_name() == Some(PROJECTS_FILE.as_ref())
-    });
-    if root_changed || log_changed {
-        Some(Change::Files)
-    } else {
-        projects_changed.then_some(Change::Projects)
-    }
+    (root_changed || read_file_changed).then_some(Change::Files)
 }
 
 #[cfg(test)]
@@ -153,7 +146,7 @@ fn classify_rescans_root_changes_and_log_writes() {
     assert!(classify(root, &event(EventKind::Any, &root.join("tasks.lock"))).is_none());
     assert!(matches!(
         classify(root, &event(EventKind::Any, &root.join(PROJECTS_FILE))),
-        Some(Change::Projects)
+        Some(Change::Files)
     ));
     assert!(classify(
         root,

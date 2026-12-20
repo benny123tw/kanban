@@ -43,8 +43,6 @@ struct Requests {
     stopped: bool,
     exited: bool,
     files_changed: bool,
-    /// `projects.json` changes the projection and not the logs.
-    projects_changed: bool,
     rescan: bool,
     watch_lost: bool,
     refreshes: Vec<Waiter>,
@@ -55,7 +53,6 @@ impl Requests {
     fn has_work(&self) -> bool {
         self.stopped
             || self.files_changed
-            || self.projects_changed
             || self.rescan
             || self.watch_lost
             || !self.refreshes.is_empty()
@@ -93,7 +90,6 @@ impl Shared {
         let mut requests = self.requests.lock().unwrap();
         match change {
             watch::Change::Files => requests.files_changed = true,
-            watch::Change::Projects => requests.projects_changed = true,
             watch::Change::Rescan => requests.rescan = true,
             watch::Change::WatchLost => requests.watch_lost = true,
         }
