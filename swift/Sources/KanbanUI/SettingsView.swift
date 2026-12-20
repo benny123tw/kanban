@@ -13,6 +13,8 @@ public struct SettingsView: View {
   @State private var query = ""
   @State private var scrollTarget: SettingsRowID?
   @State private var onScreen = false
+  @Environment(\.colorScheme) private var colorScheme
+  @State private var historyShown = true
 
   public init(
     settings: SettingsModel,
@@ -39,7 +41,15 @@ public struct SettingsView: View {
     } detail: {
       detail
         .navigationTitle(searching ? "Search" : shownPane.title)
-        .toolbar { historyButtons }
+        .toolbar { if historyShown { historyButtons } }
+        // On macOS 26 the toolbar's glass behind Back and Forward keeps the colors it was built
+        // with while the window is key, so the Appearance setting leaves it light in a dark window.
+        // The item has to leave the toolbar for one turn of the run loop: a new item id in the same
+        // place keeps the old glass.
+        .onChange(of: colorScheme) {
+          historyShown = false
+          DispatchQueue.main.async { historyShown = true }
+        }
     }
     .frame(minWidth: Theme.Metric.settingsMinimum.width, minHeight: Theme.Metric.settingsMinimum.height)
     .task { await settings.refresh() }
