@@ -17,12 +17,15 @@ import Testing
     }
   }
 
-  private func host(width: CGFloat, keymap: Keymap, defaults: UserDefaults) async throws -> HostedSettings {
+  private func host(
+    width: CGFloat, keymap: Keymap, defaults: UserDefaults, appearance: NSAppearance.Name? = nil
+  ) async throws -> HostedSettings {
     let settings = SettingsModel(service: FakeSetupService(), dataDirectory: "/fixture/data", defaults: defaults)
     let window = NSWindow(
       contentRect: NSRect(x: 0, y: 0, width: width, height: 760), styleMask: [.titled, .resizable, .closable],
       backing: .buffered, defer: false)
     window.isReleasedWhenClosed = false
+    window.appearance = appearance.flatMap(NSAppearance.init(named:))
     window.contentViewController = NSHostingController(
       rootView: SettingsView(settings: settings, setUpBusy: false) {}.environment(keymap))
     window.setContentSize(NSSize(width: width, height: 760))
@@ -120,6 +123,22 @@ import Testing
     workflow.forgetOutcome(of: .codex)
     #expect(try await press(kVK_Return, "\r"))
     #expect(service.instructionInstalls.count == 1, "opened again, the sheet offers the change")
+  }
+
+  @Test(arguments: [(NSAppearance.Name.aqua, NSAppearance.Name.darkAqua), (.darkAqua, .aqua)])
+  func anAppearanceChangeBuildsBackAndForwardAgain(from: NSAppearance.Name, to: NSAppearance.Name) async throws {
+    let keymap = TemporaryKeymap()
+    let hosted = try await host(width: 640, keymap: keymap.keymap, defaults: MemoryDefaults(), appearance: from)
+    defer { hosted.window.close() }
+    let window = hosted.window
+    func items() -> [ObjectIdentifier] { (window.toolbar?.items ?? []).map(ObjectIdentifier.init) }
+    try #require(await eventually(in: window) { !items().isEmpty })
+    let before = items()
+
+    window.appearance = NSAppearance(named: to)
+    #expect(
+      await eventually(in: window) { items().count == before.count && Set(items()) != Set(before) },
+      "the toolbar items made in the old appearance are replaced")
   }
 
   @Test func aSavedNarrowSidebarWidensToTheSidebarWidth() async throws {
