@@ -97,6 +97,7 @@ private struct KanbanApp: App {
         .background(WindowReader { presenter.track($0) })
         .environment(keymap)
     }
+    // Never opens itself: AppDelegate presents it on launch and reopen.
     .defaultLaunchBehavior(.suppressed)
     .defaultSize(Theme.Metric.windowDefault)
     .windowStyle(.hiddenTitleBar)
