@@ -86,7 +86,6 @@ pub struct EnvInfo {
 pub struct Event {
     pub v: u32,
     pub ts_ms: u64,
-    /// "claude" | "codex" | "unknown"
     pub agent: String,
     /// Raw hook event name (PascalCase, e.g. "PermissionRequest")
     pub event: String,
