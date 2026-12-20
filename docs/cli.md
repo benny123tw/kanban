@@ -63,11 +63,11 @@ The app schedules the reminder, so set the snooze while Kanban runs. One that en
 
 ## Group repositories into projects
 
-A project is a named group of repositories, such as the web app, the API, and the docs of one product. `kan project create Acme` makes one, and `kan project add-repo Acme ~/src/web` adds the repository of a folder. Any folder in the repository or in one of its worktrees names it. A repository is in one project at most, so adding it to another moves it.
+A project is a named group of repositories, such as the web app, the API, and the docs of one product. `kan project create Acme` makes one, and `kan project add-repo Acme ~/src/web` adds the repository of a folder. Any folder or file in the repository or in one of its worktrees names it, and so does its `.git`. A repository is in one project at most, so adding it to another moves it, and `kan` says so.
 
-`kan project` lists the projects with their repositories, then every repository that a session ran in and that is in no project. `kan project star Acme` puts a project in the app's sidebar.
+`kan project` lists the projects with their repositories, then the repositories that are in no project: every one that a session ran in, or that a task names. `kan project star Acme` puts a project in the app's sidebar.
 
-`kan list --project Acme` shows only what the app shows for the project: tasks worked on in its repositories, and unassigned sessions that ran in them. `kan list --repo .` does the same for the repository you are in. A task that has no repository yet shows in every project, unless you created it with `kan new --project Acme`. It then stays in that project until a session claims it in a repository. [DESIGN §5.7](DESIGN.md#57-projects-and-the-boards-scope--m4-projectsrs) has the whole rule.
+`kan list --project Acme` shows only what the app shows for the project: tasks worked on in its repositories, and unassigned sessions that ran in them. `kan list --repo .` does the same for the repository you are in. A task that has no repository yet shows in every project, unless you created it with `kan new --project Acme`. It then stays in that project until a session claims it in a repository of another project. `kan new --here --project Acme` fails when the branch's repository is in another project, because the task would belong to that one. [DESIGN §5.7](DESIGN.md#57-projects-and-the-boards-scope--m4-projectsrs) has the whole rule.
 
 ## Hide sessions you do not want to track
 
