@@ -145,6 +145,7 @@ private struct SettingsSidebar: View {
   @Binding var query: String
   @FocusState private var listFocused: Bool
   @FocusState private var searchFocused: Bool
+  @State private var closed = false
 
   var body: some View {
     List(selection: $selection) {
@@ -172,8 +173,17 @@ private struct SettingsSidebar: View {
     }
     .listStyle(.sidebar)
     .focused($listFocused)
-    // The search field comes first in the sidebar, so it would otherwise take the keyboard when Settings opens.
+    // The search field comes first in the sidebar, so AppKit gives it the keyboard whenever Settings opens. SwiftUI
+    // keeps a closed window's views, so `onAppear` runs only on the first open.
     .onAppear { listFocused = true }
+    .background(
+      WindowVisibilityReader { visible in
+        guard visible, closed else { return }
+        closed = false
+        listFocused = true
+      } onClose: {
+        closed = true
+      })
     .safeAreaInset(edge: .top, spacing: 0) {
       SettingsSearchField(text: $query) {
         selection = SettingsPane.allCases.first
