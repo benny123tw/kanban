@@ -84,7 +84,7 @@ public struct BoardWindowView: View {
     .onChange(of: keymap.binding(for: .boardFirst)) { gPrefix.reset() }
     // Key repeat is left out: a held Esc would cancel the edit and then close the detail.
     .onKeyPress(.escape, phases: .down) { press in
-      guard !press.hasShortcutModifiers else { return .ignored }
+      guard !ShortcutPress(press).hasShortcutModifiers else { return .ignored }
       // An overlay handles its own Esc while it holds the keyboard, so Esc under one reaches the root
       // only after focus has left the overlay.
       if model.paletteOpen {

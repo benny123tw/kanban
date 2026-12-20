@@ -35,7 +35,6 @@ extension PaletteWindowTests {
     return fastest
   }
 
-  /// Before the rows were lazy, 370 sessions took about 26 times as long as 10.
   private static func expectNoGrowth(short: Duration, long: Duration, _ list: String) {
     #expect(long < short * 4 + .milliseconds(50), "\(list): 10 sessions open in \(short), 370 in \(long)")
   }

@@ -123,7 +123,6 @@ private final class FakeRegistrar: HotKeyRegistrar {
     #expect(try load(["key": "k", "modifiers": ["command"]]) == ["⌘K", nil])
   }
 
-  /// A user who bound ⌃⌥⌘K before Show board had it as its default keeps the binding.
   @Test func aNewDefaultNeverTakesAChordTheUserBound() throws {
     let newTaskOverride: [String: Any] = ["key": "k", "modifiers": ["control", "option", "command"]]
     let temporary = TemporaryKeymap(

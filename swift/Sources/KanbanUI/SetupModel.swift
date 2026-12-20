@@ -91,7 +91,7 @@ public final class SetupModel {
     case .agents: return "Continue"
     case .review:
       guard let installResults else { return "Install Hooks" }
-      let failures = installResults.filter { $0.error != nil }.map { Self.name(of: $0.agent) }
+      let failures = installResults.filter { $0.error != nil }.map { $0.agent.displayName }
       return failures.isEmpty
         ? "Continue" : "Continue Without \(failures.joined(separator: " and "))"
     case .workflow:
@@ -410,15 +410,8 @@ public final class SetupModel {
     finish(outcome)
   }
 
-  private static func name(of agent: HookAgent) -> String {
-    switch agent {
-    case .claude: "Claude Code"
-    case .codex: "Codex"
-    }
-  }
-
   private func agentSummary(_ agent: HookAgent) -> SummaryRow {
-    let label = Self.name(of: agent)
+    let label = agent.displayName
     if let result = hookResults[agent] {
       if result.error != nil {
         return SummaryRow(label: label, note: "Not changed", mark: .skipped)

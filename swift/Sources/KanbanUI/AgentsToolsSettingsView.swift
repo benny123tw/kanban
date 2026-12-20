@@ -162,10 +162,6 @@ struct AgentsToolsSettingsView: View {
 
   // MARK: Text
 
-  static func name(_ agent: HookAgent) -> String {
-    agent == .claude ? "Claude Code" : "Codex"
-  }
-
   static func agentLine(_ agent: AgentHealth, now: UInt64) -> String {
     let state =
       switch agent.hookState {
@@ -218,7 +214,7 @@ private struct AgentRow: View {
     HStack(spacing: 10) {
       glyph
       VStack(alignment: .leading, spacing: 2) {
-        Text(AgentsToolsSettingsView.name(agent.agent))
+        Text(agent.agent.displayName)
         Text(DetailProjection.abbreviatingHome(agent.configPath))
           .font(.system(.subheadline, design: .monospaced))
           .foregroundStyle(.secondary)
