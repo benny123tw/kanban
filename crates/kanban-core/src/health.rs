@@ -14,7 +14,7 @@ use serde::Serialize;
 
 use crate::hooks::{self, Agent, HookHome, HookState};
 use crate::rotate::ROTATE_BYTES;
-use crate::tools::TOOL_NAMES;
+use crate::tools::{self, TOOL_NAMES};
 use crate::{paths, reader, ProjectStore, TaskStore};
 
 const REINSTALL: &str = "Choose Replace Tools in Kanban’s Settings to replace them.";
@@ -256,8 +256,8 @@ pub fn report(options: &HealthOptions<'_>) -> HealthReport {
         &mut findings,
     );
 
-    let bin = options.hook_home.home.join(".kanban/bin");
-    // The guide installs into an empty folder; anything else is Replace Tools, as in kanban-core's tools module.
+    let bin = tools::bin_dir(&options.hook_home.home);
+    // The guide installs into an empty folder; anything else is Replace Tools.
     let empty_bin = TOOL_NAMES
         .iter()
         .all(|name| fs::symlink_metadata(bin.join(name)).is_err());

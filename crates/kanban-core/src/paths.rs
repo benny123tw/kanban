@@ -2,7 +2,7 @@ use std::ffi::OsString;
 use std::path::PathBuf;
 
 /// A nonempty override takes precedence over platform defaults so tests can isolate their logs.
-pub const HOME_ENV: &str = "KANBAN_HOME";
+const HOME_ENV: &str = "KANBAN_HOME";
 /// Keeps conversation text out of Kanban: the hook stores none, and a detail reads no recap.
 pub const NO_TEXT_ENV: &str = "KANBAN_NO_TEXT";
 pub const EVENTS_FILE: &str = "events.jsonl";
@@ -30,7 +30,7 @@ pub fn data_dir() -> PathBuf {
     )
 }
 
-pub fn data_dir_from(
+fn data_dir_from(
     kanban_home: Option<PathBuf>,
     home: Option<PathBuf>,
     xdg_data_home: Option<PathBuf>,

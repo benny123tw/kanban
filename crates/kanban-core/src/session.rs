@@ -8,7 +8,6 @@ use std::path::Path;
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum SessionState {
-    /// The agent is running
     Working,
     /// Blocked on you: permission, question, or MCP form
     NeedsInput,
