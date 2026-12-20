@@ -8,7 +8,9 @@ use kanban_core::git::resolve_for_claim;
 use kanban_core::health::{self, HealthOptions, HealthReport, Level};
 use kanban_core::hooks::{self, Agent, HookHome, HookReport};
 use kanban_core::login_shell::LoginShell;
-use kanban_core::projects::{find_by_name, repo_folder, ProjectCommand as Change};
+use kanban_core::projects::{
+    find_by_name, lexically_normal, project_of, repo_folder, ProjectCommand as Change,
+};
 use kanban_core::resolve::{find_session, resolve_session, ResolvedSession, SessionEnv};
 use kanban_core::{
     now_ms, BoardError, BoardSnapshot, ClaimTarget, CommandGitResolver, GitInfo, IntentSource,
@@ -122,17 +124,51 @@ impl Ctx {
         path: &Path,
         mut known: impl Iterator<Item = &'a str>,
     ) -> Result<String, BoardError> {
-        let path = Path::new(&self.cwd).join(path);
-        let path = std::path::absolute(&path).unwrap_or(path);
-        if let Some(git) = resolve_for_claim(&path.to_string_lossy())? {
+        let folder = repository_folder(&Path::new(&self.cwd).join(path));
+        if let Some(git) = resolve_for_claim(&folder.to_string_lossy())? {
             return Ok(git.repo_id);
         }
         known
-            .find(|id| repo_folder(id) == path || Path::new(id) == path)
+            .find(|id| repo_folder(id) == folder || Path::new(id) == folder)
             .map(str::to_owned)
             .ok_or_else(|| {
-                BoardError::Invalid(format!("{} is not in a Git repository", path.display()))
+                BoardError::Invalid(format!("{} is not in a Git repository", folder.display()))
             })
+    }
+}
+
+/// The folder to ask Git about for `path`: the folder that holds a `.git` that `path` is in, or the folder of a file.
+/// Git answers neither inside `.git` nor for a file.
+fn repository_folder(path: &Path) -> PathBuf {
+    let path = canonical_as_far_as_it_exists(&lexically_normal(path));
+    let names: Vec<_> = path.components().collect();
+    if let Some(git) = names.iter().position(|name| name.as_os_str() == ".git") {
+        return names[..git].iter().collect();
+    }
+    match path.parent() {
+        Some(parent) if path.is_file() => parent.to_path_buf(),
+        _ => path,
+    }
+}
+
+/// Repository IDs are canonical, so a folder that is gone must still resolve links such as `/tmp` above it.
+fn canonical_as_far_as_it_exists(path: &Path) -> PathBuf {
+    let mut missing = Vec::new();
+    let mut existing = path;
+    loop {
+        if let Ok(found) = std::fs::canonicalize(existing) {
+            return missing
+                .iter()
+                .rev()
+                .fold(found, |path, name| path.join(name));
+        }
+        match (existing.parent(), existing.file_name()) {
+            (Some(parent), Some(name)) => {
+                missing.push(name);
+                existing = parent;
+            }
+            _ => return path.to_path_buf(),
+        }
     }
 }
 
@@ -1021,14 +1057,19 @@ fn cmd_project(ctx: &Ctx, command: ProjectCommand) -> Result<(), BoardError> {
             (project, None, message)
         }
         ProjectCommand::AddRepo { name, path } => {
-            let id = ctx.project_id(&name)?;
+            let projects = ctx.board.project_store().load()?;
+            let id = find_by_name(&projects, &name)?.id.clone();
             let repo_id = ctx.repository(&path, std::iter::empty())?;
             let project = change(Change::AddRepository {
                 id: &id,
                 repo_id: &repo_id,
             })?;
             let folder = repo_folder(&repo_id).display().to_string();
-            let message = format!("added {folder} to {}", project.name);
+            let message = match project_of(&projects, &repo_id) {
+                Some(old) if old.id == id => format!("{folder} is already in {}", project.name),
+                Some(old) => format!("moved {folder} from {} to {}", old.name, project.name),
+                None => format!("added {folder} to {}", project.name),
+            };
             (project, Some(repo_id), message)
         }
         ProjectCommand::RemoveRepo { name, path } => {

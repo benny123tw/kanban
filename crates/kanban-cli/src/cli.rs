@@ -78,7 +78,8 @@ pub(crate) enum Command {
         /// Bind the task to the current Git branch
         #[arg(long)]
         here: bool,
-        /// Create the task in this project. It leaves the project once a session claims it in a repository.
+        /// Create the task in this project, which it keeps until a session claims it in a repository of another
+        /// project. With --here, the branch's repository must be in this project or in none.
         #[arg(long, value_name = "NAME")]
         project: Option<String>,
     },

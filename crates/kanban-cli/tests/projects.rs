@@ -172,13 +172,19 @@ fn kan_project_creates_stars_fills_renames_and_deletes_a_project() {
         env.git_dir(&web),
         "a worktree folder names its repository"
     );
-    let moved = env.json(cwd, &["project", "add-repo", "Acme web", "acme/web"]);
+    let (code, text, _) = env.kan(cwd, &["project", "add-repo", "Acme web", "acme/web"]);
+    let moved = format!("moved {} from Tools to Acme web", web.display());
+    assert_eq!((code, text.trim()), (0, moved.as_str()));
+    let moved = env.json(cwd, &["project", "add-repo", "Acme web", "acme/web/.git"]);
     assert_eq!(moved["project"]["repo_ids"], json!([env.git_dir(&web)]));
     let (code, text, _) = env.kan(&api, &["project", "add-repo", "Acme web", "."]);
     assert_eq!(
         (code, text.trim()),
         (0, format!("added {} to Acme web", api.display()).as_str())
     );
+    let (code, text, _) = env.kan(&api, &["project", "add-repo", "acme web", "src/README"]);
+    let already = format!("{} is already in Acme web", api.display());
+    assert_eq!((code, text.trim()), (0, already.as_str()));
 
     let listed = env.json(cwd, &["project", "list"]);
     let names: Vec<_> = listed["projects"]
@@ -361,8 +367,12 @@ fn a_deleted_repository_is_still_found_by_its_folder() {
     env.json(cwd, &["project", "add-repo", "Acme", "old"]);
     std::fs::remove_dir_all(&old).unwrap();
 
-    let listed = env.json(cwd, &["list", "--all", "--repo", "old"]);
-    assert_eq!(task_ids(&listed), [on_old]);
+    let alias = env.root.join("alias");
+    std::os::unix::fs::symlink(&env.root, &alias).unwrap();
+    for path in ["old", "gone/../old/", "alias/old", "old/.git"] {
+        let listed = env.json(cwd, &["list", "--all", "--repo", path]);
+        assert_eq!(task_ids(&listed), [on_old.as_str()], "{path}");
+    }
     let (code, text, _) = env.kan(cwd, &["project", "remove-repo", "Acme", "web"]);
     assert_eq!(
         (code, text.trim()),
@@ -378,4 +388,53 @@ fn a_deleted_repository_is_still_found_by_its_folder() {
         .as_str()
         .unwrap()
         .contains("not in a Git repository"));
+}
+
+#[test]
+fn kan_new_here_takes_a_project_only_where_the_branch_is_in_it_or_in_none() {
+    let env = Env::new();
+    let cwd = &env.root;
+    let web = env.repo("web");
+    let notes = env.repo("notes");
+    let worktree = env.root.join("web-login");
+    git(
+        &web,
+        &[
+            "worktree",
+            "add",
+            "-q",
+            "-b",
+            "login",
+            worktree.to_str().unwrap(),
+        ],
+    );
+    git(&notes, &["checkout", "-q", "-b", "draft"]);
+    env.json(cwd, &["project", "create", "Acme"]);
+    env.json(cwd, &["project", "create", "Beta"]);
+    env.json(cwd, &["project", "add-repo", "Beta", "web"]);
+
+    let refused = env.json(
+        &worktree,
+        &["new", "Fix login", "--here", "--project", "Acme"],
+    );
+    let expected = format!(
+        "{} is in project Beta, so a task created there cannot be in Acme",
+        web.display()
+    );
+    assert!(
+        refused["error"].as_str().unwrap().ends_with(&expected),
+        "{refused}"
+    );
+    assert!(!env.home.join("tasks.jsonl").exists());
+
+    let (code, text, _) = env.kan(
+        &worktree,
+        &["new", "Fix login", "--here", "--project", "Beta"],
+    );
+    assert_eq!((code, text.trim()), (0, "created KAN-1 in Beta: Fix login"));
+    env.json(&notes, &["new", "Outline", "--here", "--project", "Acme"]);
+    let acme = env.json(cwd, &["list", "--project", "Acme"]);
+    assert_eq!(task_ids(&acme), ["KAN-2"]);
+    let beta = env.json(cwd, &["list", "--project", "Beta"]);
+    assert_eq!(task_ids(&beta), ["KAN-1"]);
 }
