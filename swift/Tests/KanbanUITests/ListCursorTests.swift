@@ -117,7 +117,7 @@ private func makeModel(_ board: PaletteWindowTests.Snapshots) async throws -> (B
       return TaskDetail(
         nowMs: now, task: task,
         resume: ResumeContext(
-          taskId: taskID, intent: nil, latestNote: nil, nextStep: nil, branch: nil, worktree: nil, sessions: []),
+          intent: nil, latestNote: nil, nextStep: nil, branch: nil, worktree: nil, sessions: []),
         timeline: [], handoff: "")
     })
   await model.refresh()

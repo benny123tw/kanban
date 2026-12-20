@@ -6,7 +6,7 @@ import UserNotifications
 
 private func blocked(_ taskID: String) -> BoardNotification {
   BoardNotification(
-    id: "task-blocked:\(taskID)", kind: .taskBlocked, taskId: taskID, sessionKey: nil,
+    id: "task-blocked:\(taskID)", taskId: taskID, sessionKey: nil,
     title: "\(taskID) is blocked", body: "Need a label")
 }
 

@@ -18,7 +18,7 @@ func session(
   task: String? = nil
 ) -> SessionView {
   SessionView(
-    key: "\(agent):\(id)", agent: agent, sessionId: id, cwd: cwd ?? "/tmp/\(id)", repo: nil,
+    key: "\(agent):\(id)", agent: agent, cwd: cwd ?? "/tmp/\(id)", repo: nil,
     worktree: nil, branch: branch, state: state, ended: ended, halfDone: halfDone, title: "Session \(id)",
     intent: nil, nextStep: next, blockedReason: blocked, startedMs: 0, lastEventMs: last,
     resumeCommand: resume, taskId: task, assignment: task == nil ? .unassigned : .claimed
@@ -49,7 +49,7 @@ func task(
   return TaskView(
     id: id, title: "Task \(id)", status: status, rollup: rollup, blockedReason: blocked, createdMs: created,
     updatedMs: updated, doneMs: done, bindings: bindings, activity: activity, sessions: sessions,
-    intent: intent.map { Intent(text: $0, source: .firstPrompt, sessionKey: nil, tsMs: created) }, nextStep: next,
+    intent: intent.map { Intent(text: $0, source: .firstPrompt, tsMs: created) }, nextStep: next,
     pinned: pinned, snoozedUntilMs: snoozedUntil
   )
 }
@@ -79,7 +79,7 @@ private func source(of subject: SeenSubject) -> SeenSource {
 }
 
 func catchUpChange(_ kind: CatchUpChangeKind, _ text: String? = nil, agent: String? = "claude") -> CatchUpChange {
-  CatchUpChange(tsMs: 1, kind: kind, text: text, agent: agent)
+  CatchUpChange(kind: kind, text: text, agent: agent)
 }
 
 /// Adapts a read of one task to the model's. Sessions are read from the logs.

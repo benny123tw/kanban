@@ -57,7 +57,7 @@ import Testing
 
 @Test func aRowCountsTheChangesItLeavesOutAndShowsTheNextStepOfAFinishedTask() throws {
   func next(_ source: NextStepSource) -> NextStep {
-    NextStep(text: "Ship it", source: source, sessionKey: nil, agent: nil, tsMs: 1)
+    NextStep(text: "Ship it", source: source, agent: nil, tsMs: 1)
   }
   func lines(_ task: TaskView, _ group: CatchUpGroup, more: UInt64 = 0) throws -> [String] {
     let entry = catchUpEntry(.task(id: task.id), group, [catchUpChange(.turnEnded)], more: more)

@@ -207,7 +207,6 @@ impl From<tools::ToolsState> for ToolsState {
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
 pub struct ToolFile {
     pub name: String,
-    pub path: String,
     pub present: bool,
     pub matches_app: bool,
 }
@@ -238,7 +237,6 @@ impl From<tools::ToolsAssessment> for ToolsAssessment {
                 .into_iter()
                 .map(|file| ToolFile {
                     name: file.name.to_string(),
-                    path: file.path.to_string_lossy().into_owned(),
                     present: file.present,
                     matches_app: file.matches_app,
                 })
@@ -262,7 +260,6 @@ pub enum ToolsRecovery {
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
 pub struct ToolsLaunchUpdate {
     pub recovered: Option<ToolsRecovery>,
-    pub updated: bool,
     pub assessment: ToolsAssessment,
 }
 
@@ -293,7 +290,6 @@ pub fn update_tools_at_launch(
             tools::Recovered::RolledBack => ToolsRecovery::RolledBack,
             tools::Recovered::Abandoned => ToolsRecovery::Abandoned,
         }),
-        updated: update.updated,
         assessment: update.assessment.into(),
     })
 }

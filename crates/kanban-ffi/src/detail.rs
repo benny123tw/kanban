@@ -119,7 +119,6 @@ impl From<core::IntentSource> for IntentSource {
 pub struct Intent {
     pub text: String,
     pub source: IntentSource,
-    pub session_key: Option<String>,
     pub ts_ms: u64,
 }
 
@@ -128,13 +127,12 @@ impl From<core::Intent> for Intent {
         let core::Intent {
             text,
             source,
-            session_key,
+            session_key: _,
             ts_ms,
         } = intent;
         Self {
             text,
             source: source.into(),
-            session_key,
             ts_ms,
         }
     }
@@ -144,7 +142,6 @@ impl From<core::Intent> for Intent {
 pub struct NextStep {
     pub text: String,
     pub source: NextStepSource,
-    pub session_key: Option<String>,
     pub agent: Option<String>,
     pub ts_ms: u64,
 }
@@ -154,14 +151,13 @@ impl From<core::NextStep> for NextStep {
         let core::NextStep {
             text,
             source,
-            session_key,
+            session_key: _,
             agent,
             ts_ms,
         } = step;
         Self {
             text,
             source: source.into(),
-            session_key,
             agent,
             ts_ms,
         }
@@ -232,7 +228,6 @@ impl From<recap::Recap> for Recap {
 
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
 pub struct ResumeContext {
-    pub task_id: String,
     pub intent: Option<Intent>,
     pub latest_note: Option<LatestNote>,
     pub next_step: Option<NextStep>,
@@ -246,7 +241,7 @@ pub struct ResumeContext {
 impl From<core::ResumeContext> for ResumeContext {
     fn from(context: core::ResumeContext) -> Self {
         let core::ResumeContext {
-            task_id,
+            task_id: _,
             intent,
             latest_note,
             next_step,
@@ -256,7 +251,6 @@ impl From<core::ResumeContext> for ResumeContext {
             recap,
         } = context;
         Self {
-            task_id,
             intent: intent.map(Intent::from),
             latest_note: latest_note.map(LatestNote::from),
             next_step: next_step.map(NextStep::from),

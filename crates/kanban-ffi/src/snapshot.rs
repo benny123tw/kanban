@@ -159,7 +159,6 @@ impl From<core::TaskView> for TaskView {
 pub struct SessionView {
     pub key: String,
     pub agent: String,
-    pub session_id: String,
     pub cwd: String,
     pub repo: Option<String>,
     pub worktree: Option<String>,
@@ -183,7 +182,7 @@ impl From<core::SessionView> for SessionView {
         let core::SessionView {
             key,
             agent,
-            session_id,
+            session_id: _,
             cwd,
             repo,
             repo_id: _,
@@ -210,7 +209,6 @@ impl From<core::SessionView> for SessionView {
         Self {
             key,
             agent,
-            session_id,
             cwd,
             repo,
             worktree,

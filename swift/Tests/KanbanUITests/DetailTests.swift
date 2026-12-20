@@ -23,7 +23,7 @@ private func detail(
   TaskDetail(
     nowMs: now, task: task,
     resume: ResumeContext(
-      taskId: task.id, intent: intent.map { Intent(text: $0, source: .firstPrompt, sessionKey: nil, tsMs: 0) },
+      intent: intent.map { Intent(text: $0, source: .firstPrompt, tsMs: 0) },
       latestNote: note, nextStep: next, branch: branch, worktree: worktree,
       sessions: task.sessions, recap: recap),
     timeline: timeline, handoff: "Continue \(task.id)")
@@ -39,7 +39,7 @@ private func detail(
       task("KAN-19", .working, updated: friday - 12_000, sessions: sessions),
       intent: "  Add task_timeline  ",
       next: NextStep(
-        text: "Cover equal timestamps", source: .sessionTurn, sessionKey: "claude:7f3a2c1e", agent: "claude",
+        text: "Cover equal timestamps", source: .sessionTurn, agent: "claude",
         tsMs: friday - 12_000),
       branch: "feat/core-timeline",
       worktree: FileManager.default.homeDirectoryForCurrentUser.path + "/src/kanban"),
@@ -110,7 +110,7 @@ private func detail(
     detail: detail(
       task("KAN-5", .idle),
       note: LatestNote(tsMs: friday - 300_000, text: "check CI", sessionKey: "codex:abc"),
-      next: NextStep(text: "check CI", source: .latestNote, sessionKey: "codex:abc", agent: nil, tsMs: friday - 300_000)),
+      next: NextStep(text: "check CI", source: .latestNote, agent: nil, tsMs: friday - 300_000)),
     timeZone: utc)
 
   #expect(projection.nextStep?.source == "from the latest note, 5m ago")
@@ -203,7 +203,7 @@ private func detail(
     entry(.nextStepEdited, friday - 240_000, text: "Review the copy", by: "user"),
     entry(.intentEdited, friday - 120_000, by: "user"),
   ]
-  let next = NextStep(text: "Review the copy", source: .edited, sessionKey: nil, agent: nil, tsMs: friday - 240_000)
+  let next = NextStep(text: "Review the copy", source: .edited, agent: nil, tsMs: friday - 240_000)
   let projection = DetailProjection(
     detail: detail(task("KAN-21", .idle), timeline: timeline, next: next), timeZone: utc)
 

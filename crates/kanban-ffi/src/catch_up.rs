@@ -125,7 +125,6 @@ impl From<core::CatchUpChangeKind> for CatchUpChangeKind {
 
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
 pub struct CatchUpChange {
-    pub ts_ms: u64,
     pub kind: CatchUpChangeKind,
     pub text: Option<String>,
     pub agent: Option<String>,
@@ -134,13 +133,12 @@ pub struct CatchUpChange {
 impl From<core::CatchUpChange> for CatchUpChange {
     fn from(change: core::CatchUpChange) -> Self {
         let core::CatchUpChange {
-            ts_ms,
+            ts_ms: _,
             kind,
             text,
             agent,
         } = change;
         Self {
-            ts_ms,
             kind: kind.into(),
             text,
             agent,

@@ -40,7 +40,7 @@ pub use instructions::{
     InstalledInstructions, InstructionsChange, InstructionsChangeKind, InstructionsResult,
     InstructionsState, InstructionsWarning,
 };
-pub use observer::{BoardIssue, BoardNotification, BoardObserver, NotificationKind, ObserverError};
+pub use observer::{BoardIssue, BoardNotification, BoardObserver, ObserverError};
 pub use setup::{
     assess_tools, hook_status, install_hooks, install_tools, update_tools_at_launch,
     AgentHookStatus, AgentInstallResult, BundleVersion, HookAgent, HookState, ToolFile,
