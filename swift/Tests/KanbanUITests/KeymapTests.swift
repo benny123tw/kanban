@@ -38,6 +38,8 @@ private let shiftCommandT = KeyChord("t", [.shift, .command])
           "⌘K", "⌘N", "⌘R", "⌥⌘1", "⌥⌘2", "⌥⌘3", "⌥⌘4", "⌥⌘5", "⌥⌘6", "⌘0", "⌘1", "⌘2", "⌘3", "⌘4", "⌘5", "⌘6",
           "⌘7", "⌘8", "⌘9", "⌘[", "⌘]", "⌘,", "⌘O",
         ])
+    #expect(keymap.keymap.display(.nextProject) == "⌃Tab")
+    #expect(keymap.keymap.display(.previousProject) == "⌃⇧Tab")
     #expect(KeyAction.allCases.filter(\.isFixed) == [.settings, .openBoard])
     #expect(KeyAction.allCases.filter { $0.defaultBinding == nil } == [.globalCommandPalette])
     for action in KeyAction.allCases {
@@ -55,6 +57,35 @@ private let shiftCommandT = KeyChord("t", [.shift, .command])
         #expect(chord.menuItem(typing: nil) == nil, "\(chord.display)")
       }
     }
+  }
+
+  /// Shift-Tab types the back-tab character, so ⌃⇧Tab reads as Tab with Shift on every page.
+  @Test func controlTabAndControlShiftTabStepThroughTheProjectsOnEveryPage() {
+    let keymap = TemporaryKeymap().keymap
+    let controlTab = ShortcutPress(key: .tab, characters: "\t", modifiers: .control)
+    let controlShiftTab = ShortcutPress(key: .backTab, characters: "\u{19}", modifiers: [.control, .shift])
+    let controlShiftTabAsTab = ShortcutPress(key: .tab, characters: "\u{19}", modifiers: [.control, .shift])
+    for scope in [KeyScope.board, .list, .detail] {
+      #expect(keymap.action(for: controlTab, in: scope) == .nextProject)
+      #expect(keymap.action(for: controlShiftTab, in: scope) == .previousProject)
+      #expect(keymap.action(for: controlShiftTabAsTab, in: scope) == .previousProject)
+    }
+    #expect(keymap.action(for: ShortcutPress(key: .tab, characters: "\t"), in: .board) == nil)
+    #expect(keymap.action(for: ShortcutPress(key: .tab, characters: "\t", modifiers: .control), in: .palette) == nil)
+    let held = ShortcutPress(key: .tab, characters: "\t", modifiers: .control, phase: .repeat)
+    #expect(keymap.action(for: held, in: .board) == nil)
+  }
+
+  /// Only the window's key monitor sees ⌃Tab, and it handles only the project keys.
+  @Test func onlyTheProjectKeysTakeATabChord() {
+    let keymap = TemporaryKeymap().keymap
+    #expect(keymap.refusal(for: KeyChord("\t", .control), binding: .boardOpen) == .unsupportedKey)
+    #expect(keymap.refusal(for: KeyChord("\t", [.control, .option]), binding: .nextProject) == .unsupportedKey)
+    #expect(keymap.refusal(for: KeyChord("\t", []), binding: .nextProject) == .unsupportedKey)
+    #expect(keymap.refusal(for: KeyChord("\t", .control), binding: .previousProject) == .usedBy(.nextProject))
+    #expect(keymap.bind(KeyChord("]", []), to: .nextProject) == nil)
+    #expect(keymap.bind(KeyChord("\t", .control), to: .previousProject) == nil)
+    #expect(keymap.display(.previousProject) == "⌃Tab")
   }
 
   @Test func shiftedAndUppercaseLettersStoreTheBaseLetterWithShift() {

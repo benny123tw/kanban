@@ -70,6 +70,8 @@ public enum KeyAction: String, CaseIterable, Sendable {
   case boardShortcuts = "board.shortcuts"
   case boardHalfPageDown = "board.halfPageDown"
   case boardHalfPageUp = "board.halfPageUp"
+  case nextProject = "board.nextProject"
+  case previousProject = "board.previousProject"
   case listExtendDown = "list.extendDown"
   case listExtendUp = "list.extendUp"
   case detailNext = "detail.next"
@@ -109,6 +111,9 @@ public enum KeyAction: String, CaseIterable, Sendable {
     case .boardShortcuts: ("Toggle keyboard shortcuts", [.board, .list, .detail], .chord(KeyChord("/", .shift)), false)
     case .boardHalfPageDown: ("Scroll half a page down", [.board, .list, .detail], .chord(KeyChord("d", .control)), false)
     case .boardHalfPageUp: ("Scroll half a page up", [.board, .list, .detail], .chord(KeyChord("u", .control)), false)
+    case .nextProject: ("Next project", [.board, .list, .detail], .chord(KeyChord("\t", .control)), false)
+    case .previousProject:
+      ("Previous project", [.board, .list, .detail], .chord(KeyChord("\t", [.control, .shift])), false)
     case .listExtendDown: ("Extend selection down", [.list], .chord(KeyChord("j", .shift)), false)
     case .listExtendUp: ("Extend selection up", [.list], .chord(KeyChord("k", .shift)), false)
     case .detailNext: ("Next task or session", [.detail], .chord(KeyChord("j", [])), false)
@@ -137,10 +142,14 @@ public enum KeyAction: String, CaseIterable, Sendable {
 
   var acceptsRepeat: Bool {
     switch self {
-    case .boardOpen, .boardPalette, .boardShortcuts: false
+    case .boardOpen, .boardPalette, .boardShortcuts, .nextProject, .previousProject: false
     default: true
     }
   }
+
+  /// SwiftUI's focus handling takes ⌃Tab and ⌃⇧Tab before the board's key handlers. The board window's key monitor
+  /// sees them first, and it handles only these actions.
+  var takesTabChords: Bool { self == .nextProject || self == .previousProject }
 
   var isPageAction: Bool { scopes.contains(where: \.isPage) }
 
@@ -449,7 +458,7 @@ public final class Keymap {
     if KeyChord.reservedBySystem.contains(chord) { return .reservedBySystem }
     if let item = chord.menuItem(typing: typed) { return .usedByMenu(item) }
     if let refusal = action.scopes.compactMap({ $0.refusal(for: chord) }).first { return refusal }
-    guard chord.isRecordable else { return .unsupportedKey }
+    guard chord.isRecordable || chord.isTabChord && action.takesTabChords else { return .unsupportedKey }
     if action.scopes.contains(where: { $0.overlaps(.palette) }),
       chord.paletteSelectionAlias != nil || chord.isPaletteEditingKey && action.defaultChord != chord
     {

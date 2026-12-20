@@ -779,6 +779,11 @@ public final class BoardModel {
     return true
   }
 
+  func chooseNextScope(_ step: Int) {
+    guard let index = projection?.index else { return }
+    choose(index.choice(after: scope, step: step))
+  }
+
   private func remember(_ scope: BoardScope?) {
     chosenScope = scope
     scopeMemory.write(scope)

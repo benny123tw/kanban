@@ -127,7 +127,7 @@ enum RecorderKey: Equatable {
   case refused(KeyChord, ChordRefusal)
   case cancel
   case clear
-  /// Tab and Shift-Tab end the recording and still move focus.
+  /// Tab and Shift-Tab end the recording and still move focus. An action that takes ⌃Tab records it instead.
   case leave
   case ignore
 
@@ -136,7 +136,7 @@ enum RecorderKey: Equatable {
     switch Int(event.keyCode) {
     case _ where event.isARepeat: self = .ignore
     case kVK_Escape: self = .cancel
-    case kVK_Tab: self = .leave
+    case kVK_Tab where !(action.takesTabChords && event.modifierFlags.contains(.control)): self = .leave
     case kVK_Delete, kVK_ForwardDelete: self = shortcutModifiers ? Self(chord: event, for: action) : .clear
     default: self = Self(chord: event, for: action)
     }

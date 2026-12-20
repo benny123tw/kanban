@@ -161,6 +161,17 @@ extension ProjectIndex {
     }
   }
 
+  /// The choice ⌃Tab (`step` 1) or ⌃⇧Tab (`step` -1) moves to: All projects, then the favorites in the sidebar's
+  /// order, wrapping. A repository of a favorite stands at its project's place. Any other choice steps to the first
+  /// favorite or the last.
+  func choice(after scope: BoardScope?, step: Int) -> BoardScope? {
+    let choices: [BoardScope?] = [nil] + favorites.map { .project(id: $0.id) }
+    let position: Int? =
+      if let scope { favorites.firstIndex { shows($0, for: scope) }.map { $0 + 1 } } else { 0 }
+    guard let position else { return step > 0 ? choices[min(1, choices.count - 1)] : choices.last ?? nil }
+    return choices[((position + step) % choices.count + choices.count) % choices.count]
+  }
+
   static let sidebarFavoriteLimit = 3
 
   /// The favorites with a row of their own. More lists the rest, so the session lists below keep their room.

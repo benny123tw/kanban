@@ -222,3 +222,75 @@ extension PaletteWindowTests {
         .count == 10)
   }
 }
+
+extension PaletteWindowTests {
+  private static let controlTab = TypedKey(name: "⌃Tab", characters: "\t", keyCode: 48, modifiers: .control)
+  private static let controlShiftTab = TypedKey(
+    name: "⌃⇧Tab", characters: "\u{19}", keyCode: 48, modifiers: [.control, .shift])
+
+  /// SwiftUI's focus handling takes ⌃Tab before the board root's key handlers, so the window's key monitor steps the
+  /// project.
+  @Test func controlTabStepsTheProjectOnEveryPageButNotUnderThePalette() async throws {
+    let hosted = try await hostProjects(scope: nil)
+    defer { hosted.close() }
+    await hosted.window.switchAppsAndBack()
+    try await hosted.waitForTheBoardToTakeKeys()
+    let press = { (key: TypedKey) in try await hosted.pressThroughTheApp(key) }
+
+    try await press(Self.controlTab)
+    #expect(hosted.model.scope == Acme.acme)
+    try await press(Self.controlTab)
+    #expect(hosted.model.scope == nil)
+    try await press(Self.controlShiftTab)
+    #expect(hosted.model.scope == Acme.acme)
+
+    hosted.model.section = .working
+    try await hosted.waitForTheBoardToTakeKeys()
+    try await press(Self.controlShiftTab)
+    #expect(hosted.model.scope == nil)
+    #expect(hosted.model.section == .working)
+
+    hosted.model.section = .board
+    await hosted.model.open("KAN-1")
+    try await hosted.waitForTheBoardToTakeKeys()
+    try await press(Self.controlTab)
+    #expect(hosted.model.scope == Acme.acme)
+
+    hosted.model.paletteOpen = true
+    #expect(await eventually(in: hosted.window) { hosted.window.firstResponder is NSTextView })
+    try await press(Self.controlTab)
+    #expect(hosted.model.scope == Acme.acme)
+  }
+
+  /// The edit's field keeps ⌃Tab.
+  @Test func controlTabLeavesAnOpenEditAlone() async throws {
+    let hosted = try await host(showing: .board(openTask: "KAN-5"), fromLogs: true)
+    defer { hosted.close() }
+    try #require(await hosted.model.createProject(named: "Docs", favorite: true).get().isEmpty == false)
+    await hosted.window.switchAppsAndBack()
+    try await hosted.waitForTheBoardToTakeKeys()
+    try await hosted.pressThroughTheApp(Self.controlTab)
+    let docs = try #require(hosted.model.scope)
+    hosted.model.choose(nil)
+
+    await hosted.model.open("KAN-5")
+    try #require(await eventually(in: hosted.window) { hosted.model.canActOnDetail })
+    hosted.model.beginEditing(.nextStep)
+    try await hosted.waitForTheEditField()
+    try await hosted.pressThroughTheApp(Self.controlTab)
+    #expect(hosted.model.scope == nil)
+    #expect(hosted.model.draft != nil)
+    hosted.model.cancelEditing()
+    try await hosted.waitForTheBoardToTakeKeys()
+    try await hosted.pressThroughTheApp(Self.controlShiftTab)
+    #expect(hosted.model.scope == docs)
+  }
+}
+
+extension PaletteWindowTests.Hosted {
+  /// The board window's key monitor sees only what NSApp dispatches, as in the app.
+  func pressThroughTheApp(_ key: PaletteWindowTests.TypedKey) async throws {
+    NSApp.sendEvent(try event(key))
+    await window.update()
+  }
+}

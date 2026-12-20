@@ -84,7 +84,8 @@ struct ShortcutPress {
       default: break
       }
     }
-    let base = key.character
+    // Shift-Tab types the back-tab character, and a binding stores it as Tab with Shift.
+    let base = key == .backTab ? "\t" : key.character
     let chord = KeyChord(base.lowercased().first ?? base, modifiers)
     if scope.isPage, chord == .questionMark {
       // On layouts where this chord types another symbol, it must not open the shortcuts sheet.
@@ -131,6 +132,9 @@ public struct KeyChord: Hashable, Sendable {
     else { return nil }
     self.init(characters: characters, flags: event.modifierFlags)
   }
+
+  /// ⌃Tab or ⌃⇧Tab. Tab and ⇧Tab move focus, and other modifiers with Tab belong to the system.
+  var isTabChord: Bool { key == "\t" && (modifiers == .control || modifiers == [.control, .shift]) }
 
   var isRecordable: Bool {
     let functionKeys: ClosedRange<UInt32> = 0xF700...0xF8FF

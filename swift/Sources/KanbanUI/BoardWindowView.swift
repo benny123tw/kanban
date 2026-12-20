@@ -191,9 +191,18 @@ public struct BoardWindowView: View {
     return press.key == KeyEquivalent("\u{7F}") && (modifiers.isEmpty || modifiers == .command)
   }
 
-  private func observeKeyDown(_ event: NSEvent) {
+  /// The project keys act here, because SwiftUI's focus handling takes ⌃Tab before the root's key handlers.
+  private func observeKeyDown(_ event: NSEvent) -> Bool {
     commandHold.keyDown(event.modifierFlags)
-    if ShortcutPress(event).map(keymap.matchesBoardFirstPrefix) != true { gPrefix.reset() }
+    let press = ShortcutPress(event)
+    if press.map(keymap.matchesBoardFirstPrefix) != true { gPrefix.reset() }
+    guard let scope = pageKeyScope, !textViewHoldsKeys, let press else { return false }
+    switch keymap.action(for: press, in: scope) {
+    case .nextProject: model.chooseNextScope(1)
+    case .previousProject: model.chooseNextScope(-1)
+    default: return false
+    }
+    return true
   }
 
   private func observeFlagsChanged(_ event: NSEvent) {

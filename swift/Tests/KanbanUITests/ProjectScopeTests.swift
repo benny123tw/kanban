@@ -404,6 +404,31 @@ enum Acme {
     #expect(!crowded.moreShows(.project(id: "p3")))
   }
 
+  /// ⌃Tab walks All projects, then the favorites, and wraps. A choice outside them steps in at either end.
+  @Test func controlTabWalksAllProjectsAndTheFavorites() {
+    var board = Acme.snapshot()
+    board.projects = [
+      Project(id: "acme", name: "Acme web", favorite: true), Project(id: "tools", name: "Internal tools", favorite: false),
+      Project(id: "docs", name: "Docs", favorite: true),
+    ]
+    board.scopes.append(ScopeMembers(scope: .project(id: "docs"), taskIds: [], sessionKeys: []))
+    let index = ProjectIndex(board)
+    let docs = BoardScope.project(id: "docs")
+    #expect(index.choice(after: nil, step: 1) == Acme.acme)
+    #expect(index.choice(after: Acme.acme, step: 1) == docs)
+    #expect(index.choice(after: docs, step: 1) == nil)
+    #expect(index.choice(after: nil, step: -1) == docs)
+    #expect(index.choice(after: Acme.acme, step: -1) == nil)
+    #expect(index.choice(after: .repository(id: Acme.api), step: 1) == docs)
+    for outside in [Acme.internalTools, .repository(id: Acme.tools), .repository(id: Acme.dotfiles)] {
+      #expect(index.choice(after: outside, step: 1) == Acme.acme)
+      #expect(index.choice(after: outside, step: -1) == docs)
+    }
+    board.projects = board.projects.map { Project(id: $0.id, name: $0.name, favorite: false) }
+    #expect(ProjectIndex(board).choice(after: Acme.internalTools, step: 1) == nil)
+    #expect(ProjectIndex(board).choice(after: nil, step: -1) == nil)
+  }
+
   /// A number key chooses as the favorite's sidebar row does, also from Needs you.
   @Test func aNumberKeyShowsItsFavoriteAndAnEmptySlotDoesNothing() async throws {
     let (model, directory) = try await Acme.model()

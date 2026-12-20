@@ -68,7 +68,7 @@ struct KeyboardShortcutsView: View {
 
   private var groups: some View {
     Grid(alignment: .topLeading, horizontalSpacing: 24, verticalSpacing: 16) {
-      // The window's six rows sit beside the board's seven, so the project keys add no height to the sheet.
+      // Seven rows beside the board's seven, so the project keys add no height to the sheet.
       GridRow {
         group("Board and lists") {
           shortcuts(Self.pageRows(in: .board, keymap: keymap))
@@ -79,6 +79,7 @@ struct KeyboardShortcutsView: View {
           shortcuts("Refresh", [.refresh])
           shortcuts(Self.numberedRows("Go to section", BoardSection.allCases.map(\.keyAction), keymap: keymap))
           shortcuts(Self.numberedRows("Go to All projects / a favorite", KeyAction.projectKeys, keymap: keymap))
+          shortcuts("Next / previous project", [.nextProject, .previousProject])
           shortcuts("Back / forward", [.back, .forward])
         }
       }
