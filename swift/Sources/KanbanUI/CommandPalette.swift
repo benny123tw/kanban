@@ -12,14 +12,19 @@ public enum PaletteAction: Hashable, Sendable {
   case snooze(String, SnoozePreset), endSnooze(String)
   case markAllSeen([SeenMark])
   case dismissEndedSessions([String])
+  /// Nil shows all projects.
+  case showScope(BoardScope?)
+  case setFavorite(projectID: String, Bool)
 }
 
 /// In the order the palette lists them.
 public enum PaletteSection: CaseIterable, Hashable, Sendable {
-  case tasks, actions
+  case scopes, branches, tasks, actions
 
   public var title: String {
     switch self {
+    case .scopes: "Show on the board"
+    case .branches: "Branches"
     case .tasks: "Tasks"
     case .actions: "Actions"
     }
@@ -30,6 +35,10 @@ public struct PaletteEntry: Identifiable, Hashable, Sendable {
   public enum Kind: Hashable, Sendable {
     case task(id: String, status: StatusKind, resumeCommand: String?)
     case action(shortcut: KeyAction?)
+    /// A project or repository. `detail` says which.
+    case scope(detail: String)
+    /// A branch a session of the task recorded.
+    case branch(detail: String)
   }
 
   /// Stable across board updates, so the selection survives a live refresh.
@@ -38,12 +47,37 @@ public struct PaletteEntry: Identifiable, Hashable, Sendable {
   public let kind: Kind
   public let action: PaletteAction
   public var searchOnly = false
+  /// Other words that find the entry, such as a repository's folder or a project's repositories. The row names the
+  /// one that matched when its title does not.
+  public var keywords: [Keyword] = []
+
+  public struct Keyword: Hashable, Sendable {
+    let text: String
+    /// How the row names it.
+    let shown: String
+  }
 
   public var section: PaletteSection {
     switch kind {
     case .task: .tasks
     case .action: .actions
+    case .scope: .scopes
+    case .branch: .branches
     }
+  }
+
+  /// The detail the row shows for `query`.
+  func detail(for query: String) -> String? {
+    let base: String
+    switch kind {
+    case .scope(let detail), .branch(let detail): base = detail
+    case .task, .action: return nil
+    }
+    let query = query.trimmingCharacters(in: .whitespacesAndNewlines)
+    guard !query.isEmpty, !PaletteSearch.contains(title, query),
+      let keyword = keywords.first(where: { PaletteSearch.contains($0.text, query) })
+    else { return base }
+    return "\(base) · \(keyword.shown)"
   }
 
   public var taskID: String? {
@@ -61,6 +95,7 @@ public struct PaletteEntry: Identifiable, Hashable, Sendable {
     switch kind {
     case .task(let id, let status, _): [title, id, status.name].joined(separator: ", ")
     case .action: title
+    case .scope(let detail), .branch(let detail): [title, detail].joined(separator: ", ")
     }
   }
 
@@ -134,11 +169,19 @@ enum PaletteSearch {
     let starts = title.ranges(of: query).map(\.lowerBound)
     if starts.first == title.startIndex { return .prefix }
     if starts.contains(where: { !title[title.index(before: $0)].isLetterOrNumber }) { return .wordStart }
-    if !starts.isEmpty || taskID?.contains(query) == true { return .substring }
+    if !starts.isEmpty || taskID?.contains(query) == true
+      || entry.keywords.contains(where: { folded($0.text).contains(query) })
+    {
+      return .substring
+    }
     if isSubsequence(query, of: title) || taskID.map({ isSubsequence(query, of: $0) }) == true {
       return .subsequence
     }
     return nil
+  }
+
+  static func contains(_ text: String, _ query: String) -> Bool {
+    folded(text).contains(folded(query))
   }
 
   /// Case folding, unlike lowercasing, also matches letters with several lowercase forms, such as
@@ -213,13 +256,16 @@ extension BoardModel {
         entries.append(.command(id, title, .snooze(task.id, preset)))
       }
     }
-    if page == .catchUp, let marks = projection?.catchUpMarks, !marks.isEmpty {
+    if page == .catchUp, let marks = scoped?.catchUpMarks, !marks.isEmpty {
       entries.append(.command("markAllSeen", "Mark All as Seen", .markAllSeen(marks)))
     }
     let dismissEnded = action(for: .unassigned)
     if !dismissEnded.sessions.isEmpty {
       entries.append(
         .command("dismissEndedSessions", "Dismiss Ended Sessions", .dismissEndedSessions(dismissEnded.sessions)))
+    }
+    if let index = projection?.index {
+      entries += scopeEntries(index) + branchEntries(index) + favoriteEntries(index)
     }
     entries.append(.command("newTask", "New Task", keyAction: .newTask, .newTask))
     entries.append(.command("refresh", "Refresh", keyAction: .refresh, .refresh))
@@ -230,6 +276,53 @@ extension BoardModel {
     let sectionOnScreen = openDetail == nil ? section : nil
     entries += BoardSection.allCases.filter { $0 != sectionOnScreen }.map(PaletteEntry.section)
     return entries
+  }
+
+  private func scopeEntries(_ index: ProjectIndex) -> [PaletteEntry] {
+    let all =
+      scope == nil
+      ? []
+      : [
+        PaletteEntry(
+          id: "scope:all", title: "All projects", kind: .scope(detail: "Every project"), action: .showScope(nil),
+          searchOnly: true)
+      ]
+    let projects = index.projects.map { project in
+      let repositories = index.repositories(in: project.id)
+      return PaletteEntry(
+        id: "scope:project:\(project.id)", title: project.name, kind: .scope(detail: "Project"),
+        action: .showScope(.project(id: project.id)), searchOnly: true,
+        keywords: repositories.map { .init(text: $0.name, shown: "has \($0.name)") }
+          + repositories.map { .init(text: $0.folder, shown: "has \($0.name)") })
+    }
+    let repositories = index.repositories.map { repository in
+      let detail = repository.projectId.flatMap(index.project).map { "Repository in \($0.name)" }
+      return PaletteEntry(
+        id: "scope:repository:\(repository.id)", title: repository.name,
+        kind: .scope(detail: detail ?? "Repository, not in a project"),
+        action: .showScope(.repository(id: repository.id)), searchOnly: true,
+        keywords: [.init(text: repository.folder, shown: DetailProjection.abbreviatingHome(repository.folder))])
+    }
+    return all + repositories + projects
+  }
+
+  private func branchEntries(_ index: ProjectIndex) -> [PaletteEntry] {
+    index.branches.map { branch in
+      PaletteEntry(
+        id: "branch:\(branch.taskID):\(branch.name)", title: branch.name,
+        kind: .branch(detail: "\(branch.taskID) \(branch.taskTitle)"), action: .openTask(branch.taskID),
+        searchOnly: true, keywords: branch.repositories.map { .init(text: $0, shown: $0) })
+    }
+  }
+
+  private func favoriteEntries(_ index: ProjectIndex) -> [PaletteEntry] {
+    index.projects.map { project in
+      PaletteEntry(
+        id: "command:favorite:\(project.id)",
+        title: project.favorite ? "Remove \(project.name) from Favorites" : "Add \(project.name) to Favorites",
+        kind: .action(shortcut: nil), action: .setFavorite(projectID: project.id, !project.favorite),
+        searchOnly: true)
+    }
   }
 
   /// In pull mode the open task's detail can be newer than the board, so it wins once read.
@@ -262,6 +355,8 @@ extension BoardModel {
     case .endSnooze(let taskID): await endSnooze(of: taskID)
     case .markAllSeen(let marks): await markSeen(marks)
     case .dismissEndedSessions(let sessionKeys): await dismissEnded(sessions: sessionKeys).value
+    case .showScope(let scope): choose(scope)
+    case .setFavorite(let projectID, let favorite): _ = await setFavorite(favorite, project: projectID)
     }
   }
 }

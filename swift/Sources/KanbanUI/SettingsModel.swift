@@ -61,6 +61,10 @@ public final class SettingsModel {
     didSet { defaults.set(history.current.rawValue, forKey: Self.paneKey) }
   }
 
+  public func showProjects() {
+    history.visit(.projects)
+  }
+
   static let appearanceKey = "appearance"
   static let autoArchiveKey = "autoArchiveDays"
   static let paneKey = "settingsPane"

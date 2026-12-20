@@ -54,6 +54,8 @@ public enum UnassignedNotice: Equatable, Sendable {
 
 struct ArchiveDoneConfirmation {
   let count: Int
+  /// The done tasks of the chosen project or repository. Nil archives every done task.
+  var taskIDs: [String]?
 
   var title: String { "Archive \(count) done \(count == 1 ? "task" : "tasks")?" }
 }
@@ -74,7 +76,13 @@ public final class BoardModel {
   }
 
   public private(set) var phase: Phase = .loading
+  /// Every project's tasks and sessions, which Needs you, notifications, and the popover show.
   public private(set) var projection: BoardProjection?
+  /// What the chosen project or repository shows: Board, Working, Waiting for next, Done, Catch Up, and the
+  /// sidebar's Unassigned and Dismissed lists. It is `projection` while the board shows all projects.
+  public private(set) var scoped: BoardProjection?
+  /// The project or repository the user chose for this data folder. Nil is All projects.
+  public private(set) var chosenScope: BoardScope?
   public private(set) var isRefreshing = false
   /// A live read failure reported while the last good board stays on screen.
   public private(set) var issue: String?
@@ -106,6 +114,10 @@ public final class BoardModel {
   public var newTaskRequested = false {
     didSet { if newTaskRequested { shortcutsOpen = false } }
   }
+  var projectNameRequest: ProjectNameRequest? {
+    didSet { if projectNameRequest != nil { shortcutsOpen = false } }
+  }
+  public var sheetOpen: Bool { newTaskRequested || projectNameRequest != nil }
   public var paletteOpen = false {
     didSet {
       if paletteOpen { shortcutsOpen = false }
@@ -120,7 +132,7 @@ public final class BoardModel {
   private(set) var paletteOpenings = 0
   private(set) var shortcutsOpenings = 0
   var pagesCovered: Bool {
-    newTaskRequested || paletteOpen || shortcutsOpen || branchQuestion(on: .board) != nil
+    sheetOpen || paletteOpen || shortcutsOpen || branchQuestion(on: .board) != nil
   }
   /// The current page's main scroll view carries them out.
   private(set) var halfPagePresses = HalfPagePresses()
@@ -186,6 +198,9 @@ public final class BoardModel {
 
   @ObservationIgnored private let board: Board?
   @ObservationIgnored private let explicitDirectory: String?
+  @ObservationIgnored private let defaults: UserDefaults
+  /// The last snapshot read, which a change of scope narrows again.
+  @ObservationIgnored private var snapshot: BoardSnapshot?
   @ObservationIgnored private let readSnapshot: @Sendable (Board) throws -> BoardSnapshot
   @ObservationIgnored private let readDetail: @Sendable (Board, DetailTarget) throws -> LoadedDetail
   @ObservationIgnored private let readLiveDetail: @Sendable (Board, DetailTarget, UInt64) throws -> LoadedDetail
@@ -251,11 +266,13 @@ public final class BoardModel {
   /// `environment` is the app's, which decides the recaps a detail reads (`Board`).
   public convenience init(
     dataDirectory: String?, launchError: String? = nil, loadNow: Bool = true, live: Bool = false,
-    environment: [String: String] = [:], notificationSink: (any NotificationSink)? = nil
+    environment: [String: String] = [:], notificationSink: (any NotificationSink)? = nil,
+    defaults: UserDefaults = .standard
   ) {
     self.init(
       dataDirectory: dataDirectory, launchError: launchError, loadNow: loadNow && !live,
-      environment: environment, readSnapshot: { try $0.snapshot() }, notificationSink: notificationSink)
+      environment: environment, readSnapshot: { try $0.snapshot() }, notificationSink: notificationSink,
+      defaults: defaults)
     if live && loadNow && board != nil {
       Task { await self.startLive() }
     }
@@ -275,9 +292,10 @@ public final class BoardModel {
     notificationSink: (any NotificationSink)? = nil,
     copyText: @escaping @MainActor (String) -> Void = { NSPasteboard.general.replaceContents(with: $0) },
     snoozeTimes: SnoozeTimes = SnoozeTimes(), clock: @escaping @MainActor () -> Date = { Date() },
-    quitWaitLimit: Duration = .milliseconds(lockStaleAfterMs())
+    quitWaitLimit: Duration = .milliseconds(lockStaleAfterMs()), defaults: UserDefaults = .standard
   ) {
     explicitDirectory = dataDirectory
+    self.defaults = defaults
     self.copyText = copyText
     self.quitWaitLimit = quitWaitLimit
     self.readSnapshot = readSnapshot
@@ -305,6 +323,7 @@ public final class BoardModel {
       phase = .failed(Self.message(for: error))
       return
     }
+    chosenScope = scopeMemory.read()
     if loadNow {
       Task { await self.refresh() }
     }
@@ -386,7 +405,10 @@ public final class BoardModel {
   private func apply(_ result: Result<BoardSnapshot, any Error>) {
     switch result {
     case .success(let snapshot):
+      self.snapshot = snapshot
       projection = BoardProjection(snapshot: snapshot)
+      forgetVanishedScope()
+      narrow()
       phase = .ready
       if let selectedTaskID, !snapshot.tasks.contains(where: { $0.id == selectedTaskID }) {
         self.selectedTaskID = nil
@@ -714,13 +736,132 @@ public final class BoardModel {
     }
   }
 
+  // MARK: Scope
+
+  /// What the board shows: the chosen project or repository once the snapshot has it, or else all projects.
+  public var scope: BoardScope? {
+    guard let chosenScope, projection?.index.knows(chosenScope) == true else { return nil }
+    return chosenScope
+  }
+
+  private var scopeMemory: ScopeMemory { ScopeMemory(defaults: defaults, dataDirectory: dataDirectory) }
+
+  /// Shows `scope` on Board, Working, Waiting for next, Done, Catch Up and the sidebar's session lists. Needs you
+  /// shows every project, so choosing there goes to Board.
+  public func choose(_ scope: BoardScope?) {
+    remember(scope)
+    navigate {
+      if shownSection == .needsYou { shownSection = .board }
+      hideDetail()
+      selectOnPage(nil)
+    }
+    resolveSessionSelection()
+  }
+
+  private func remember(_ scope: BoardScope?) {
+    chosenScope = scope
+    scopeMemory.write(scope)
+    narrow()
+  }
+
+  /// The chosen scope stays while a snapshot lacks it, because projects.json can be unreadable for a moment, and such
+  /// a snapshot lists no projects at all. A snapshot that lists projects read the file, so one that lacks the chosen
+  /// project or repository shows that it is gone.
+  private func forgetVanishedScope() {
+    guard let chosenScope, let index = projection?.index, !index.projects.isEmpty, !index.knows(chosenScope) else {
+      return
+    }
+    remember(nil)
+  }
+
+  private func narrow() {
+    guard let snapshot, let projection, let scope else {
+      scoped = projection
+      return
+    }
+    scoped = BoardProjection(snapshot: snapshot.narrowed(to: scope, in: projection.index))
+  }
+
+  /// Where New Task puts a task: the chosen project, or the project of the chosen repository.
+  var newTaskProject: Project? {
+    scope.flatMap { projection?.index.project(of: $0) }
+  }
+
+  /// Creates a project, with a repository when one is given. A project made from the sidebar gets a star, so it
+  /// appears there.
+  func createProject(named name: String, holding repoID: String? = nil, favorite: Bool = false) async -> Result<
+    String, ProjectsError
+  > {
+    let name = name.trimmingCharacters(in: .whitespacesAndNewlines)
+    guard !name.isEmpty else { return .failure(ProjectsError("Enter a name.")) }
+    return await writeProjects { board in
+      let id = try board.createProject(name: name)
+      if let repoID { try board.addRepository(projectId: id, repoId: repoID) }
+      if favorite { try board.setProjectFavorite(id: id, favorite: true) }
+      return id
+    }
+  }
+
+  func renameProject(_ id: String, to name: String) async -> ProjectsError? {
+    let name = name.trimmingCharacters(in: .whitespacesAndNewlines)
+    guard !name.isEmpty else { return ProjectsError("Enter a name.") }
+    return await writeProjects { try $0.renameProject(id: id, name: name) }.failure
+  }
+
+  /// Its tasks and repositories stay. A board that showed it shows all projects.
+  func deleteProject(_ id: String) async -> ProjectsError? {
+    let failure = await writeProjects { try $0.deleteProject(id: id) }.failure
+    if failure == nil, chosenScope == .project(id: id) { remember(nil) }
+    return failure
+  }
+
+  func setFavorite(_ favorite: Bool, project id: String) async -> ProjectsError? {
+    await writeProjects { try $0.setProjectFavorite(id: id, favorite: favorite) }.failure
+  }
+
+  func addRepository(_ repoID: String, to projectID: String) async -> ProjectsError? {
+    await writeProjects { try $0.addRepository(projectId: projectID, repoId: repoID) }.failure
+  }
+
+  func removeRepository(_ repoID: String, from projectID: String) async -> ProjectsError? {
+    await writeProjects { try $0.removeRepository(projectId: projectID, repoId: repoID) }.failure
+  }
+
+  /// Returns once the board shows the change.
+  private func writeProjects<T: Sendable>(_ write: @escaping @Sendable (Board) throws -> T) async -> Result<
+    T, ProjectsError
+  > {
+    guard let board else { return .failure(ProjectsError("The board is not available.")) }
+    guard let result = await writeLedger({ try write(board) }) else {
+      return .failure(ProjectsError("Kanban is quitting."))
+    }
+    switch result {
+    case .success(let value):
+      await refresh()
+      return .success(value)
+    case .failure(let error):
+      if case .NotFound = error as? BoardError {
+        await refresh()
+        return .failure(ProjectsError("That project no longer exists."))
+      }
+      return .failure(ProjectsError((error as? DirectoryUnavailable)?.message ?? Self.message(for: error)))
+    }
+  }
+
   // MARK: Actions
 
   public func createTask(title: String) async -> ActionOutcome {
     let title = title.trimmingCharacters(in: .whitespacesAndNewlines)
     guard let board else { return .failed("The board is not available.") }
     guard !title.isEmpty else { return .failed("Enter a title.") }
-    guard let result = await writeLedger({ try board.createTask(title: title) }) else { return .quitting }
+    let projectID = newTaskProject?.id
+    guard let result = await writeLedger({ try board.createTask(title: title, projectId: projectID) }) else {
+      return .quitting
+    }
+    if case .failure(let error) = result, case .NotFound = error as? BoardError {
+      await refresh()
+      return .failed("That project no longer exists.")
+    }
     return await finish(result)
   }
 
@@ -944,7 +1085,7 @@ public final class BoardModel {
   ) -> Task<Void, Never> {
     let reserved = sessionKeys.filter { claimingSessions.insert($0).inserted }
     let startedOn = navigation
-    let listed = projection?.unassigned.map(\.id) ?? []
+    let listed = scoped?.unassigned.map(\.id) ?? []
     return Task {
       let changed = await writeDismissal(of: reserved, onCatchUp: onCatchUp, write)
       // An Undo skips sessions that are still reserved, so the notice waits until they are free.
@@ -961,7 +1102,7 @@ public final class BoardModel {
   /// The session to show once `key` has left the Unassigned list: the one below it in `listed`, the list as it was,
   /// else the one above it. Sessions that have left since are passed over.
   private func unassignedSession(after key: String, in listed: [String]) -> String? {
-    let current = projection?.unassigned.map(\.id) ?? []
+    let current = scoped?.unassigned.map(\.id) ?? []
     return listed.drop { $0 != key }.first(where: current.contains)
       ?? listed.prefix { $0 != key }.last(where: current.contains)
       ?? current.first
@@ -1136,19 +1277,19 @@ public final class BoardModel {
   }
 
   var archivedTasksLabel: String? {
-    guard let count = projection?.archivedCount, count > 0 else { return nil }
+    guard let count = scoped?.archivedCount, count > 0 else { return nil }
     return "\(count) archived"
   }
 
   var visibleArchivedCards: [TaskCard] {
-    showsArchivedTasks ? projection?.archivedCards ?? [] : []
+    showsArchivedTasks ? scoped?.archivedCards ?? [] : []
   }
 
   var archiveDoneConfirmation: ArchiveDoneConfirmation? {
     guard page == .done, phase == .ready, !isArchivingDone, !isSavingDetail, draft == nil,
-      let count = projection?.doneCount, count > 0
+      let scoped, scoped.doneCount > 0
     else { return nil }
-    return ArchiveDoneConfirmation(count: count)
+    return ArchiveDoneConfirmation(count: scoped.doneCount, taskIDs: scope == nil ? nil : scoped.doneTasks.map(\.id))
   }
 
   func archiveAllDone(confirmed: ArchiveDoneConfirmation) async {
@@ -1156,7 +1297,10 @@ public final class BoardModel {
     isArchivingDone = true
     defer { isArchivingDone = false }
     archiveDoneError = nil
-    guard let result = await writeLedger({ try board.archiveAllDone(expectedCount: UInt64(confirmed.count)) })
+    guard
+      let result = await writeLedger({
+        try board.archiveAllDone(expectedCount: UInt64(confirmed.count), taskIds: confirmed.taskIDs)
+      })
     else { return }
     if case .failure(let error) = result {
       archiveDoneError = (error as? DirectoryUnavailable)?.message ?? Self.message(for: error)
@@ -1403,7 +1547,17 @@ public final class BoardModel {
   }
 
   private func listRows(_ list: ListPage) -> [DetailTarget] {
-    projection?.listOrder(list, showingArchived: showsArchivedTasks) ?? []
+    projection(for: list)?.listOrder(list, showingArchived: showsArchivedTasks) ?? []
+  }
+
+  /// Needs you lists every project's tasks, and the other pages follow the scope.
+  func projection(for list: ListPage) -> BoardProjection? {
+    list == .needsYou ? projection : scoped
+  }
+
+  /// The popover lists every project's sessions, and the board window's sidebar follows the scope.
+  func projection(for surface: FilingSurface) -> BoardProjection? {
+    surface == .popover ? projection : scoped
   }
 
   /// A selected row that left its list hands the selection to the row that took its place.
@@ -1415,8 +1569,8 @@ public final class BoardModel {
 
   /// The rows `list` draws: none while it is collapsed.
   func sessionRows(_ list: SessionListKind) -> [String] {
-    guard isExpanded(list), let projection else { return [] }
-    return (list == .unassigned ? projection.unassigned : projection.dismissed).map(\.id)
+    guard isExpanded(list), let scoped else { return [] }
+    return (list == .unassigned ? scoped.unassigned : scoped.dismissed).map(\.id)
   }
 
   /// Sessions that left their list, or a list that collapsed, leave the sidebar's selection.
@@ -1433,7 +1587,7 @@ public final class BoardModel {
   }
 
   /// A failed read replaces the board page with Try again but keeps the last projection.
-  private var shownBoard: BoardProjection? { phase == .ready ? projection : nil }
+  private var shownBoard: BoardProjection? { phase == .ready ? scoped : nil }
 
   /// Pass `animated: false` for a swipe that has already revealed the previous page.
   @discardableResult
@@ -1641,13 +1795,15 @@ public final class BoardModel {
   private func neighbors(of target: DetailTarget) -> [DetailTarget] {
     switch target {
     case .task(let taskID):
-      guard let projection, let column = projection.column(of: taskID) else { return [] }
-      return projection.navigableCards(in: column).map { .task($0.id) }
+      // A task opened from Needs you can be outside the chosen project.
+      let shown = scoped?.column(of: taskID) == nil ? projection : scoped
+      guard let shown, let column = shown.column(of: taskID) else { return [] }
+      return shown.navigableCards(in: column).map { .task($0.id) }
     case .session(let key):
       let list =
         switch projection?.session(key)?.place {
-        case .unassigned: projection?.unassigned
-        case .dismissed: projection?.dismissed
+        case .unassigned: scoped?.unassigned
+        case .dismissed: scoped?.dismissed
         case .task, nil: nil as [UnassignedItem]?
         }
       return (list ?? []).map { .session($0.id) }
@@ -1770,6 +1926,19 @@ public final class BoardModel {
     case .Superseded:
       return "The board changed while this was loading."
     }
+  }
+}
+
+/// Why a change to the projects failed, as Settings and the sidebar show it.
+struct ProjectsError: Error, Equatable {
+  let message: String
+
+  init(_ message: String) { self.message = message }
+}
+
+extension Result {
+  var failure: Failure? {
+    if case .failure(let error) = self { error } else { nil }
   }
 }
 

@@ -118,6 +118,9 @@ public struct BoardWindowView: View {
     .sheet(isPresented: $model.newTaskRequested) {
       NewTaskSheet(model: model)
     }
+    .sheet(item: $model.projectNameRequest) { request in
+      ProjectNameSheet(request: request) { name in await model.submitProjectName(name, for: request) }
+    }
     .modifier(BranchQuestionAlert(model: model))
   }
 
@@ -445,7 +448,7 @@ private struct PageView: View, @MainActor Equatable {
   }
 
   @ViewBuilder private var content: some View {
-    let projection = model.projection ?? .empty(now: 0)
+    let projection = model.scoped ?? .empty(now: 0)
     let scroll = revealing.map(PageScroll.revealed) ?? .current(model, page: page)
     let selection = revealing.map(\.listSelection) ?? page.listPage.flatMap(model.selection(on:))
     let listSelection = selection?.target
@@ -455,7 +458,9 @@ private struct PageView: View, @MainActor Equatable {
         model: model, projection: projection, loading: model.projection == nil,
         selectedTaskID: revealing.map(\.selectedTaskID) ?? model.selectedTaskID, scroll: scroll)
     case .needsYou:
-      NeedsYouListView(model: model, projection: projection, selection: listSelection, scroll: scroll)
+      NeedsYouListView(
+        model: model, projection: model.projection(for: ListPage.needsYou) ?? .empty(now: 0), selection: listSelection,
+        scroll: scroll)
     case .working:
       StatusListView(
         model: model, list: .working, status: .working,
@@ -521,6 +526,7 @@ private struct SidebarView: View {
 
   var body: some View {
     let projection = model.projection
+    let scoped = model.scoped
     VStack(alignment: .leading, spacing: 14) {
       // Clear the window controls where BoardWindowView ignores the top safe area.
       Color.clear.frame(height: 30)
@@ -545,15 +551,17 @@ private struct SidebarView: View {
         } action: {
           model.section = .needsYou
         }
-        statusRow(.working, count: projection?.cards(in: .working).count)
-        statusRow(.waiting, count: projection?.cards(in: .waiting).count)
-        statusRow(.done, count: projection?.doneCount)
-        NavRow(section: .catchUp, count: projection?.catchUpRows.count, selected: model.section == .catchUp) {
+        statusRow(.working, count: scoped?.cards(in: .working).count)
+        statusRow(.waiting, count: scoped?.cards(in: .waiting).count)
+        statusRow(.done, count: scoped?.doneCount)
+        NavRow(section: .catchUp, count: scoped?.catchUpRows.count, selected: model.section == .catchUp) {
           CatchUpGlyph()
         } action: {
           model.section = .catchUp
         }
       }
+
+      ProjectsSection(model: model)
 
       SessionLists(model: model)
         .frame(maxHeight: .infinity, alignment: .top)
@@ -636,31 +644,50 @@ private struct NavRow<Glyph: View>: View {
 
   var body: some View {
     Button(action: action) {
-      HStack(spacing: 10) {
-        glyph
-        Text(section.title).font(Theme.Font.title)
-        Spacer()
-          .overlay(alignment: .trailing) {
-            ShortcutBadge(section.keyAction)
-          }
-        if let count, count > 0 {
-          Text("\(count)").font(Theme.Font.meta).monospacedDigit().foregroundStyle(countColor)
-        }
-      }
-      .foregroundStyle(selected ? Theme.ink : Theme.inkNav)
-      .padding(.horizontal, 8)
-      .frame(height: Theme.Metric.navRowHeight)
-      .background(
-        RoundedRectangle(cornerRadius: Theme.Metric.rowRadius)
-          .fill(selected ? Theme.rowSelected : hovering ? Theme.rowHover : .clear)
-      )
-      .contentShape(Rectangle())
+      SidebarRowLabel(
+        title: section.title, count: count, countColor: countColor, selected: selected, hovering: hovering,
+        keyAction: section.keyAction
+      ) { glyph }
     }
     .buttonStyle(.plain)
     .keyboardShortcut(keymap.keyboardShortcut(for: section.keyAction))
     .onHover { hovering = $0 }
     .accessibilityAddTraits(selected ? .isSelected : [])
     .help(keymap.help(section.title, for: section.keyAction))
+  }
+}
+
+/// The look of a sidebar row, which the navigation and the Projects section share.
+struct SidebarRowLabel<Glyph: View>: View {
+  let title: String
+  let count: Int?
+  var countColor = Theme.inkTertiary
+  var titleColor: Color?
+  let selected: Bool
+  let hovering: Bool
+  var keyAction: KeyAction?
+  @ViewBuilder let glyph: Glyph
+
+  var body: some View {
+    HStack(spacing: 10) {
+      glyph
+      Text(title).font(Theme.Font.title).lineLimit(1)
+      Spacer()
+        .overlay(alignment: .trailing) {
+          if let keyAction { ShortcutBadge(keyAction) }
+        }
+      if let count, count > 0 {
+        Text("\(count)").font(Theme.Font.meta).monospacedDigit().foregroundStyle(countColor)
+      }
+    }
+    .foregroundStyle(titleColor ?? (selected ? Theme.ink : Theme.inkNav))
+    .padding(.horizontal, 8)
+    .frame(height: Theme.Metric.navRowHeight)
+    .background(
+      RoundedRectangle(cornerRadius: Theme.Metric.rowRadius)
+        .fill(selected ? Theme.rowSelected : hovering ? Theme.rowHover : .clear)
+    )
+    .contentShape(Rectangle())
   }
 }
 
@@ -880,7 +907,7 @@ private struct UnassignedSection: View {
   let collapsedWhilePinned: () -> Void
 
   var body: some View {
-    let items = model.projection?.unassigned ?? []
+    let items = model.scoped?.unassigned ?? []
     Section {
       if model.isExpanded(.unassigned) {
         let picked = model.pickedSessions(in: .unassigned)
@@ -903,7 +930,7 @@ private struct UnassignedSection: View {
     } header: {
       SessionDisclosure(list: .unassigned, count: items.count, model: model, collapsedWhilePinned: collapsedWhilePinned)
     } footer: {
-      if model.projection?.dismissed.isEmpty == false {
+      if model.scoped?.dismissed.isEmpty == false {
         Color.clear.frame(height: SessionLists.listGap - 2 * SessionLists.rowGap)
       }
     }
@@ -916,7 +943,7 @@ private struct DismissedSection: View {
   let collapsedWhilePinned: () -> Void
 
   var body: some View {
-    let items = model.projection?.dismissed ?? []
+    let items = model.scoped?.dismissed ?? []
     if !items.isEmpty {
       Section {
         if model.dismissedExpanded {
@@ -1070,7 +1097,10 @@ private struct ToolbarView: View {
         if let detail = model.openDetail {
           Breadcrumb(section: model.section, detail: detail) { model.closeDetail() }
         } else {
-          Text(model.section.title).font(Theme.Font.heading)
+          Text(title).font(Theme.Font.heading)
+          if model.section == .board, let project = model.projection?.index.repositoryChoice(for: model.scope) {
+            RepositoryMenu(model: model, project: project)
+          }
           Text(subtitle).font(Theme.Font.meta).foregroundStyle(Theme.inkTertiary)
         }
       }
@@ -1116,7 +1146,7 @@ private struct ToolbarView: View {
         .disabled(model.archiveDoneConfirmation == nil)
     }
     if model.page == .catchUp {
-      let marks = model.projection?.catchUpMarks ?? []
+      let marks = model.scoped?.catchUpMarks ?? []
       Button("Mark All as Seen") { Task { await model.markSeen(marks) } }
         .buttonStyle(KanbanButtonStyle(kind: .secondary))
         .disabled(marks.isEmpty)
@@ -1142,22 +1172,29 @@ private struct ToolbarView: View {
     .help(keymap.help("New Task", for: .newTask))
   }
 
+  private var title: String {
+    guard model.section == .board else { return model.section.title }
+    return index.title(of: model.scope)
+  }
+
+  private var index: ProjectIndex { model.projection?.index ?? ProjectIndex.empty }
+
   private var subtitle: String {
+    let scope = model.scope
+    let line: String
     switch model.section {
     case .board:
-      let count = model.projection?.openTaskCount ?? 0
-      return "\(count) open \(count == 1 ? "task" : "tasks")"
+      return index.subtitle(of: scope, openTasks: model.scoped?.openTaskCount ?? 0)
     case .needsYou:
-      return "Agents waiting on you"
-    case .working:
-      return "At least one session running"
-    case .waiting:
-      return "Your move"
-    case .done:
-      return "Finished tasks, newest first"
-    case .catchUp:
-      return "Since you last looked"
+      guard let scope, let name = index.name(of: scope) else { return "Agents waiting on you" }
+      return "All projects · board shows \(name)"
+    case .working: line = "At least one session running"
+    case .waiting: line = "Your move"
+    case .done: line = "Finished tasks, newest first"
+    case .catchUp: line = "Since you last looked"
     }
+    guard let scope, let name = index.name(of: scope) else { return line }
+    return "\(name) · \(line)"
   }
 }
 
@@ -1258,6 +1295,10 @@ private struct BoardContentView: View {
     return max(Theme.Metric.columnMinWidth, (available / count).rounded(.down))
   }
 
+  private var repositories: [String: String] {
+    model.projection?.index.cardRepositories(for: model.scope) ?? [:]
+  }
+
   private var columnScroller: some View {
     ScrollView(.horizontal) {
       HStack(alignment: .top, spacing: Theme.Metric.columnGap) {
@@ -1270,7 +1311,8 @@ private struct BoardContentView: View {
             now: model.nowMs,
             showEmpty: !loading && projection.taskCount > 0,
             dimmed: isEmpty,
-            selectedTaskID: selectedTaskID
+            selectedTaskID: selectedTaskID,
+            repositories: repositories
           ) { id in Task { await model.open(id) } }
           .frame(width: columnWidth, alignment: .topLeading)
         }
@@ -1349,6 +1391,8 @@ private struct ColumnView: View {
   let showEmpty: Bool
   let dimmed: Bool
   let selectedTaskID: String?
+  /// Repository names by ID, empty where the board shows one repository.
+  var repositories: [String: String] = [:]
   let select: (String) -> Void
 
   var body: some View {
@@ -1376,6 +1420,7 @@ private struct ColumnView: View {
       ForEach(cards) { card in
         TaskCardView(
           card: card, now: now, selected: card.id == selectedTaskID,
+          repository: card.repositoryID.flatMap { repositories[$0] },
           dropSession: dropSession.map { drop in { key in drop(key, card.id) } }
         ) { select(card.id) }
         .id(CardScrollID(taskID: card.id))
@@ -1409,7 +1454,9 @@ private struct NeedsYouListView: View {
               .padding(.horizontal, 10)
               .padding(.vertical, 14)
           } else {
-            group("Needs input", status: .needsYou, items: projection.needsInput, selection: selection)
+            group(
+              "Needs input", status: .needsYou, items: projection.needsInput, selection: selection,
+              note: model.scope == nil ? nil : "Every project, whatever the board shows")
             group("Blocked", status: .blocked, items: projection.blockedAttention, selection: selection)
             Text(
               "These are the tasks that send notifications. A row leaves once the agent gets its answer or the task is unblocked."
@@ -1432,13 +1479,16 @@ private struct NeedsYouListView: View {
   }
 
   @ViewBuilder
-  private func group(_ title: String, status: StatusKind?, items: [AttentionItem], selection: DetailTarget?) -> some View {
+  private func group(
+    _ title: String, status: StatusKind?, items: [AttentionItem], selection: DetailTarget?, note: String? = nil
+  ) -> some View {
     if !items.isEmpty {
-      GroupHeader(status: status, title: title, count: items.count)
+      GroupHeader(status: status, title: title, count: items.count, note: note)
         .padding(.top, 8)
       ForEach(items) { item in
         AttentionRow(
-          item: item, model: model, height: Theme.Metric.listRowHeight, selected: .task(item.id) == selection
+          item: item, model: model, height: Theme.Metric.listRowHeight, selected: .task(item.id) == selection,
+          tagged: true
         ) {
           Task { await model.open(item.id) }
         }
@@ -1538,7 +1588,7 @@ private struct NewTaskSheet: View {
 
   var body: some View {
     VStack(alignment: .leading, spacing: 14) {
-      Text("New task").font(Theme.Font.heading)
+      Text(model.newTaskProject.map { "New task in \($0.name)" } ?? "New task").font(Theme.Font.heading)
       TextField("Task title", text: $title)
         .textFieldStyle(.plain)
         .font(Theme.Font.title)

@@ -535,6 +535,8 @@ struct TaskCardView: View {
   let card: TaskCard
   let now: UInt64
   let selected: Bool
+  /// Shown where the board holds more than one repository.
+  var repository: String?
   /// Takes a dropped session key and says whether it was accepted. Nil where a session cannot go.
   var dropSession: ((String) -> Bool)? = nil
   let select: () -> Void
@@ -573,6 +575,9 @@ struct TaskCardView: View {
         HStack(spacing: 10) {
           if let label = card.label {
             Text(label)
+          }
+          if let repository {
+            Text(repository).foregroundStyle(Theme.inkSecondary).lineLimit(1)
           }
           if let branch = card.branch {
             HStack(spacing: 4) {
@@ -686,6 +691,8 @@ struct AttentionRow: View {
   let model: BoardModel
   var height: CGFloat = Theme.Metric.attentionRowHeight
   var selected = false
+  /// Needs you lists every project's tasks, so its rows name the project.
+  var tagged = false
   let select: () -> Void
   @Environment(\.snoozeTimes) private var times
   @State private var hovering = false
@@ -711,11 +718,14 @@ struct AttentionRow: View {
           if let agent = item.agent {
             AgentAvatars(agents: [agent], ring: Theme.window)
           }
+          if tagged, let tag = item.tag {
+            ProjectTag(name: tag)
+          }
         }
         .contentShape(Rectangle())
       }
       .buttonStyle(.plain)
-      .accessibilityLabel(item.accessibilityLabel(now: model.nowMs, times: times))
+      .accessibilityLabel(item.accessibilityLabel(now: model.nowMs, times: times, tagged: tagged))
       .accessibilityAddTraits(selected ? .isSelected : [])
       .accessibilityActions { SnoozeActions(taskID: item.id, snoozed: item.snoozedUntilMs != nil, model: model) }
       ZStack(alignment: .trailing) {
@@ -844,6 +854,7 @@ struct GroupHeader: View {
   let status: StatusKind?
   let title: String
   let count: Int
+  var note: String?
 
   var body: some View {
     HStack(spacing: 10) {
@@ -851,12 +862,31 @@ struct GroupHeader: View {
       Text(title).font(.system(size: 12.5, weight: .medium)).foregroundStyle(Theme.inkBody)
       Text("\(count)").font(Theme.Font.body).monospacedDigit().foregroundStyle(Theme.inkTertiary)
       Spacer()
+      if let note {
+        Text(note).font(Theme.Font.body).foregroundStyle(Theme.inkTertiary).lineLimit(1)
+      }
     }
     .padding(.horizontal, 10)
     .frame(height: Theme.Metric.groupHeaderHeight)
     .background(RoundedRectangle(cornerRadius: Theme.Metric.rowRadius).fill(Theme.groupBand))
     .accessibilityElement(children: .combine)
     .accessibilityAddTraits(.isHeader)
+  }
+}
+
+/// Where a task under Needs you is from.
+struct ProjectTag: View {
+  let name: String
+
+  var body: some View {
+    Text(name)
+      .font(Theme.Font.small)
+      .foregroundStyle(Theme.inkSecondary)
+      .lineLimit(1)
+      .padding(.horizontal, 7)
+      .padding(.vertical, 1)
+      .background(RoundedRectangle(cornerRadius: 5).fill(Theme.tagFill))
+      .fixedSize()
   }
 }
 

@@ -4,6 +4,8 @@ import SwiftUI
 
 public struct SettingsView: View {
   @Bindable var settings: SettingsModel
+  /// Projects lists the board's projects and repositories. Without a board it is left out.
+  let board: BoardModel?
   let setUpAgents: @MainActor () -> Void
   let setUpBusy: Bool
   let updateStatus: UpdateStatus?
@@ -14,11 +16,13 @@ public struct SettingsView: View {
 
   public init(
     settings: SettingsModel,
+    board: BoardModel? = nil,
     setUpBusy: Bool,
     updateStatus: UpdateStatus? = nil,
     setUpAgents: @escaping @MainActor () -> Void
   ) {
     self.settings = settings
+    self.board = board
     self.setUpBusy = setUpBusy
     self.updateStatus = updateStatus
     self.setUpAgents = setUpAgents
@@ -28,12 +32,13 @@ public struct SettingsView: View {
     NavigationSplitView(columnVisibility: .constant(.all)) {
       // The width must be the sidebar's outermost modifier. Under `.toolbar(removing:)` the split
       // view never sees it and falls back to a 140 pt sidebar.
-      SettingsSidebar(status: settings.status, selection: sidebarSelection, query: $query)
+      SettingsSidebar(
+        status: settings.status, panes: panes, selection: sidebarSelection, query: $query)
         .toolbar(removing: .sidebarToggle)
         .navigationSplitViewColumnWidth(Theme.Metric.settingsSidebarWidth)
     } detail: {
       detail
-        .navigationTitle(searching ? "Search" : settings.history.current.title)
+        .navigationTitle(searching ? "Search" : shownPane.title)
         .toolbar { historyButtons }
     }
     .frame(minWidth: Theme.Metric.settingsMinimum.width, minHeight: Theme.Metric.settingsMinimum.height)
@@ -56,9 +61,16 @@ public struct SettingsView: View {
 
   private var searching: Bool { !query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
 
+  private var panes: [SettingsPane] { board == nil ? SettingsPane.allCases.filter { $0 != .projects } : SettingsPane.allCases }
+
+  private var shownPane: SettingsPane {
+    let current = settings.history.current
+    return panes.contains(current) ? current : .general
+  }
+
   private var sidebarSelection: Binding<SettingsPane?> {
     Binding {
-      searching ? nil : settings.history.current
+      searching ? nil : shownPane
     } set: { pane in
       guard let pane else { return }
       query = ""
@@ -71,14 +83,14 @@ public struct SettingsView: View {
       SettingsSearchResults(
         query: query,
         groups: SettingsSearch.results(
-          query, in: SettingsSearch.entries(settings: settings, keymap: keymap, updateStatus: updateStatus))
+          query, in: SettingsSearch.entries(settings: settings, keymap: keymap, updateStatus: updateStatus, board: board))
       ) { entry in
         query = ""
         settings.history.visit(entry.pane)
         scrollTarget = entry.id
       }
     } else {
-      switch settings.history.current {
+      switch shownPane {
       case .agentsAndTools:
         AgentsToolsSettingsView(settings: settings, setUpBusy: setUpBusy, setUpAgents: setUpAgents)
           .scrollsToSearchResult($scrollTarget)
@@ -88,6 +100,11 @@ public struct SettingsView: View {
       case .shortcuts:
         ShortcutSettingsView()
           .scrollsToSearchResult($scrollTarget)
+      case .projects:
+        if let board {
+          ProjectsSettingsView(board: board)
+            .scrollsToSearchResult($scrollTarget)
+        }
       }
     }
   }
@@ -113,6 +130,7 @@ public struct SettingsView: View {
 
 private struct SettingsSidebar: View {
   let status: HealthStatus
+  let panes: [SettingsPane]
   @Binding var selection: SettingsPane?
   @Binding var query: String
   @FocusState private var listFocused: Bool
@@ -137,6 +155,9 @@ private struct SettingsSidebar: View {
       Section {
         paneRow(.general, symbol: "gearshape")
         paneRow(.shortcuts, symbol: "command")
+        if panes.contains(.projects) {
+          paneRow(.projects, symbol: "square.grid.2x2", tile: .indigo)
+        }
       }
     }
     .listStyle(.sidebar)
@@ -156,7 +177,7 @@ private struct SettingsSidebar: View {
     }
   }
 
-  private func paneRow(_ pane: SettingsPane, symbol: String) -> some View {
+  private func paneRow(_ pane: SettingsPane, symbol: String, tile: Color = Color(nsColor: .systemGray)) -> some View {
     Label {
       Text(pane.title)
     } icon: {
@@ -164,7 +185,7 @@ private struct SettingsSidebar: View {
         .font(.system(size: 11, weight: .semibold))
         .foregroundStyle(.white)
         .frame(width: 20, height: 20)
-        .background(Color(nsColor: .systemGray).gradient, in: RoundedRectangle(cornerRadius: 5))
+        .background(tile.gradient, in: RoundedRectangle(cornerRadius: 5))
     }
     .tag(pane)
   }

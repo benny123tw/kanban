@@ -193,9 +193,9 @@ public struct PopoverView: View {
           .accessibilityLabel("Unassigned, \(projection.unassigned.count) sessions")
           .accessibilityValue(model.unassignedExpanded ? "expanded" : "collapsed")
           .overlay(alignment: .trailing) {
-            SessionListMenu(list: .unassigned, model: model).padding(.trailing, 4)
+            SessionListMenu(list: .unassigned, model: model, surface: .popover).padding(.trailing, 4)
           }
-          .contextMenu { SessionListMenuItems(list: .unassigned, model: model) }
+          .contextMenu { SessionListMenuItems(list: .unassigned, model: model, surface: .popover) }
           if model.unassignedExpanded {
             ForEach(projection.unassigned) { item in
               UnassignedRow(item: item, model: model, compact: true) { openBoard(showing: .session(item.id)) }

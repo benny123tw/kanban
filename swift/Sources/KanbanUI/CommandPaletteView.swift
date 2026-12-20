@@ -128,7 +128,7 @@ struct CommandPaletteView: View {
                     .padding(.top, index == 0 ? 0 : Theme.Metric.paletteSectionGap)
                 }
                 PaletteRow(
-                  entry: entry, idTemplate: idTemplate, selected: entry.id == selected?.id,
+                  entry: entry, query: query, idTemplate: idTemplate, selected: entry.id == selected?.id,
                   run: { run(entry.action) }, runAlternate: entry.alternateAction.map { action in { run(action) } }
                 )
               }
@@ -156,7 +156,7 @@ struct CommandPaletteView: View {
       let rowHeight =
         switch section.kind {
         case .tasks: Theme.Metric.paletteTaskRowHeight
-        case .actions: Theme.Metric.paletteActionRowHeight
+        case .actions, .scopes, .branches: Theme.Metric.paletteActionRowHeight
         }
       return height + (index == 0 ? 0 : Theme.Metric.paletteSectionGap) + Theme.Metric.paletteHeaderHeight
         + CGFloat(section.entries.count) * rowHeight
@@ -201,6 +201,7 @@ private struct PaletteSectionHeader: View {
 
 private struct PaletteRow: View {
   let entry: PaletteEntry
+  let query: String
   /// The longest task ID listed. Every row sizes its ID column to it, so titles line up and no ID
   /// is cut off.
   let idTemplate: String
@@ -235,6 +236,22 @@ private struct PaletteRow: View {
           if let keys = shortcut.flatMap(keymap.display) {
             Keycap(text: keys)
           }
+        case .scope:
+          icon("square.grid.2x2")
+          Text(entry.title)
+            .font(Theme.Font.paletteRow)
+            .foregroundStyle(Theme.ink)
+            .lineLimit(1)
+            .fixedSize()
+          detail
+        case .branch:
+          icon("arrow.triangle.branch")
+          Text(entry.title)
+            .font(Theme.Font.command)
+            .foregroundStyle(Theme.ink)
+            .lineLimit(1)
+            .layoutPriority(1)
+          detail
         }
       }
       .padding(.horizontal, 12)
@@ -256,6 +273,22 @@ private struct PaletteRow: View {
     }
   }
 
+  private func icon(_ symbol: String) -> some View {
+    Image(systemName: symbol)
+      .font(.system(size: 11, weight: .medium))
+      .foregroundStyle(Theme.inkTertiary)
+      .frame(width: 14)
+      .accessibilityHidden(true)
+  }
+
+  private var detail: some View {
+    Text(entry.detail(for: query) ?? "")
+      .font(Theme.Font.meta)
+      .foregroundStyle(Theme.inkTertiary)
+      .lineLimit(1)
+      .frame(maxWidth: .infinity, alignment: .leading)
+  }
+
   private var title: some View {
     Text(entry.title)
       .font(Theme.Font.paletteRow)
@@ -267,7 +300,7 @@ private struct PaletteRow: View {
   private var height: CGFloat {
     switch entry.kind {
     case .task: Theme.Metric.paletteTaskRowHeight
-    case .action: Theme.Metric.paletteActionRowHeight
+    case .action, .scope, .branch: Theme.Metric.paletteActionRowHeight
     }
   }
 

@@ -82,6 +82,8 @@ public struct TaskCard: Identifiable, Hashable, Sendable {
   public let agents: [AgentBadge]
   public let sessionCount: Int
   public let branch: String?
+  /// Where the newest session that ran in a known repository ran.
+  public let repositoryID: String?
   public let updatedMs: UInt64
   public let note: String?
   public let resumeCommand: String?
@@ -107,6 +109,7 @@ public struct TaskCard: Identifiable, Hashable, Sendable {
     branch =
       task.sessions.newestFirst.lazy.compactMap(\.branch).first { !$0.isEmpty }
       ?? task.bindings.max { $0.boundMs < $1.boundMs }?.branch
+    repositoryID = task.sessions.newestFirst.lazy.compactMap(\.repoId).first
     updatedMs = task.updatedMs
     note = Self.note(task)
     resumeCommand = task.resumeCommand
@@ -188,8 +191,10 @@ public struct AttentionItem: Identifiable, Hashable, Sendable {
   public let updatedMs: UInt64
   public let pinned: Bool
   public let snoozedUntilMs: UInt64?
+  /// The project or repository the task is from, which the rows under Needs you show.
+  public let tag: String?
 
-  init(task: TaskView, status: StatusKind, text: String, agent: String?) {
+  init(task: TaskView, status: StatusKind, text: String, agent: String?, tag: String?) {
     id = task.id
     title = task.title
     self.status = status
@@ -199,12 +204,14 @@ public struct AttentionItem: Identifiable, Hashable, Sendable {
     updatedMs = task.updatedMs
     pinned = task.pinned
     snoozedUntilMs = task.snoozedUntilMs
+    self.tag = tag
   }
 
-  func accessibilityLabel(now: UInt64, times: SnoozeTimes) -> String {
+  func accessibilityLabel(now: UInt64, times: SnoozeTimes, tagged: Bool = false) -> String {
     ([id, title, status.name]
       + spokenMarks(pinned: pinned, snoozedUntilMs: snoozedUntilMs, now: now, times: times)
-      + (text.isEmpty ? [] : [text]) + ["updated \(RelativeTime.spoken(updatedMs, now: now))"])
+      + (text.isEmpty ? [] : [text]) + (tagged ? [tag].compactMap { $0 } : [])
+      + ["updated \(RelativeTime.spoken(updatedMs, now: now))"])
       .joined(separator: ", ")
   }
 }
@@ -271,6 +278,7 @@ public struct BoardProjection: Sendable {
   public let catchUp: [CatchUpRowGroup]
   /// Kanban could not read what the user has seen, so nothing can be called new.
   public let catchUpUnavailable: Bool
+  public let index: ProjectIndex
   /// Every done task, newest first. Cards for all of them are built only when asked for, so a
   /// long Done list slows neither a live publish nor a palette keystroke. The Done column keeps
   /// only `doneLimit`.
@@ -293,6 +301,8 @@ public struct BoardProjection: Sendable {
     self.tasksByID = tasksByID
     catchUp = Self.catchUp(snapshot, tasksByID: tasksByID)
     catchUpUnavailable = snapshot.catchUpUnavailable
+    let index = ProjectIndex(snapshot)
+    self.index = index
 
     let ordered = snapshot.tasks.sorted { ($0.updatedMs, $0.id) > ($1.updatedMs, $1.id) }.pinnedFirst(\.pinned)
     var columns: [BoardColumn: [TaskCard]] = [:]
@@ -311,11 +321,11 @@ public struct BoardProjection: Sendable {
     let unfinished = ordered.filter { $0.status != .done }
     let awake = unfinished.filter { $0.snoozedUntilMs == nil }
     attention =
-      awake.filter { $0.rollup == .needsYou }.map(Self.needsYouItem)
-      + awake.filter { $0.rollup == .blocked }.map(Self.blockedItem)
+      awake.filter { $0.rollup == .needsYou }.map { Self.needsYouItem($0, in: index) }
+      + awake.filter { $0.rollup == .blocked }.map { Self.blockedItem($0, in: index) }
     snoozed = unfinished.compactMap { task in task.snoozedUntilMs.map { (until: $0, task: task) } }
       .sorted { ($0.until, $0.task.id) < ($1.until, $1.task.id) }
-      .map { Self.snoozedItem($0.task) }
+      .map { Self.snoozedItem($0.task, in: index) }
     halfDone = Array(awake.compactMap(Self.halfDoneItem).prefix(Self.halfDoneLimit))
     unassignedSessions = snapshot.unassigned.newestFirst
     dismissedSessions = snapshot.dismissed.newestFirst
@@ -471,25 +481,28 @@ public struct BoardProjection: Sendable {
     }
   }
 
-  private static func needsYouItem(_ task: TaskView) -> AttentionItem {
+  private static func needsYouItem(_ task: TaskView, in index: ProjectIndex) -> AttentionItem {
     let session = task.sessions.newestFirst.first { $0.state == .needsInput }
     return AttentionItem(
-      task: task, status: .needsYou, text: session?.blockedReason ?? "Waiting for your input", agent: session?.agent)
+      task: task, status: .needsYou, text: session?.blockedReason ?? "Waiting for your input", agent: session?.agent,
+      tag: index.tag(for: task))
   }
 
-  private static func blockedItem(_ task: TaskView) -> AttentionItem {
+  private static func blockedItem(_ task: TaskView, in index: ProjectIndex) -> AttentionItem {
     AttentionItem(
-      task: task, status: .blocked, text: task.blockedReason ?? "Blocked", agent: task.sessions.newestFirst.first?.agent)
+      task: task, status: .blocked, text: task.blockedReason ?? "Blocked", agent: task.sessions.newestFirst.first?.agent,
+      tag: index.tag(for: task))
   }
 
-  private static func snoozedItem(_ task: TaskView) -> AttentionItem {
+  private static func snoozedItem(_ task: TaskView, in index: ProjectIndex) -> AttentionItem {
     switch task.rollup {
-    case .needsYou: return needsYouItem(task)
-    case .blocked: return blockedItem(task)
+    case .needsYou: return needsYouItem(task, in: index)
+    case .blocked: return blockedItem(task, in: index)
     default:
       let card = TaskCard(task: task)
       return AttentionItem(
-        task: task, status: card.column.status, text: card.note ?? "", agent: task.sessions.newestFirst.first?.agent)
+        task: task, status: card.column.status, text: card.note ?? "", agent: task.sessions.newestFirst.first?.agent,
+        tag: index.tag(for: task))
     }
   }
 
