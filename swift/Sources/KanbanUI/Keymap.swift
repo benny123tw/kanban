@@ -315,13 +315,21 @@ public final class Keymap {
   private var bindings: [KeyAction: KeyBinding]
   /// Stored entries this version doesn't edit, written back unchanged.
   @ObservationIgnored private var preserved: [String: Any]
+  /// Defaults that a stored binding holds the chord of. They are unbound but not cleared, so a write leaves them out
+  /// and they come back once the chord is free when the keymap is read again.
+  @ObservationIgnored private var displaced: Set<KeyAction>
   private let defaults: UserDefaults
   private let didChange: @MainActor () -> Void
 
   public init(defaults: UserDefaults = .standard, didChange: @escaping @MainActor () -> Void = {}) {
     let stored = KeyBindingsStorage.decode(defaults.object(forKey: Self.defaultsKey))
-    bindings = Self.resolve(stored.overrides)
+    let resolved = Self.resolve(stored.overrides)
+    bindings = resolved
     preserved = stored.preserved
+    displaced = Set(
+      Self.defaultBindings.keys.filter { action in
+        resolved[action] == nil && stored.overrides[action].map { $0 != nil } ?? true
+      })
     self.defaults = defaults
     self.didChange = didChange
   }
@@ -423,6 +431,7 @@ public final class Keymap {
       updated[other] = nil
     }
     updated[action] = binding
+    displaced.remove(action)
     commit(updated)
     return nil
   }
@@ -431,15 +440,20 @@ public final class Keymap {
     precondition(!action.isFixed, "\(action) is fixed")
     var updated = bindings
     updated[action] = nil
-    commit(updated)
+    let wasDisplaced = displaced.remove(action) != nil
+    commit(updated, storing: wasDisplaced)
   }
 
-  public func resetAll() { commit(Self.defaultBindings) }
+  public func resetAll() {
+    displaced = []
+    commit(Self.defaultBindings)
+  }
 
-  private func commit(_ updated: [KeyAction: KeyBinding]) {
-    guard updated != bindings else { return }
+  /// `storing` writes even when no binding changes, as when the user clears a displaced default.
+  private func commit(_ updated: [KeyAction: KeyBinding], storing: Bool = false) {
+    guard updated != bindings || storing else { return }
     bindings = updated
-    if let value = KeyBindingsStorage.encode(bindings, preserving: preserved) {
+    if let value = KeyBindingsStorage.encode(bindings, preserving: preserved, leavingOut: displaced) {
       defaults.set(value, forKey: Self.defaultsKey)
     } else {
       defaults.removeObject(forKey: Self.defaultsKey)
@@ -524,9 +538,12 @@ enum KeyBindingsStorage {
     return (overrides, preserved)
   }
 
-  static func encode(_ bindings: [KeyAction: KeyBinding], preserving preserved: [String: Any]) -> [String: Any]? {
+  static func encode(
+    _ bindings: [KeyAction: KeyBinding], preserving preserved: [String: Any], leavingOut displaced: Set<KeyAction> = []
+  ) -> [String: Any]? {
     var stored = preserved
-    for action in KeyAction.allCases where !action.isFixed && bindings[action] != action.defaultBinding {
+    for action in KeyAction.allCases
+    where !action.isFixed && !displaced.contains(action) && bindings[action] != action.defaultBinding {
       stored[action.rawValue] = bindings[action].map { entry($0.trigger) } ?? cleared
     }
     return stored.isEmpty ? nil : ["version": version, "bindings": stored]

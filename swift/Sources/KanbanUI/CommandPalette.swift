@@ -130,22 +130,28 @@ struct PaletteResults: Equatable {
   }
 
   let sections: [Section]
+  /// The row that matches the query best, a task on a tie, since the sections put tasks below projects and branches.
+  private let bestID: String?
 
   init(query: String, entries: [PaletteEntry]) {
-    sections = PaletteSection.allCases.compactMap { kind in
-      let matches = PaletteSearch.results(for: query, in: entries.filter { $0.section == kind })
-      return matches.isEmpty ? nil : Section(kind: kind, entries: matches)
+    let ranked = PaletteSection.allCases.map { kind in
+      (kind, PaletteSearch.ranked(for: query, in: entries.filter { $0.section == kind }))
     }
+    sections = ranked.compactMap { kind, matches in
+      matches.isEmpty ? nil : Section(kind: kind, entries: matches.map(\.entry))
+    }
+    let matches = ranked.flatMap(\.1)
+    let best = matches.compactMap(\.match).min()
+    let top = matches.filter { $0.match == best }.map(\.entry)
+    bestID = (top.first { $0.section == .tasks } ?? top.first)?.id
   }
 
   var rows: [PaletteEntry] { sections.flatMap(\.entries) }
 
-  /// The first task, or else the first row, stands in only until the user selects one, so Return opens a task
-  /// whenever one matches. A selected row that a live update takes out of the list leaves no selection, so Return
-  /// and ⌘Return never run a row the user did not select.
+  /// The best match stands in only until the user selects a row. A selected row that a live update takes out of the
+  /// list leaves no selection, so Return and ⌘Return never run a row the user did not select.
   func selection(_ id: String?) -> PaletteEntry? {
-    guard let id else { return rows.first { $0.section == .tasks } ?? rows.first }
-    return rows.first { $0.id == id }
+    rows.first { $0.id == (id ?? bestID) }
   }
 
   func id(movingFrom id: String?, by step: Int) -> String? {
@@ -157,15 +163,22 @@ struct PaletteResults: Equatable {
 
 enum PaletteSearch {
   /// How well an entry matches, best first.
-  private enum Match: CaseIterable {
+  enum Match: Int, CaseIterable, Comparable {
     case id, prefix, wordStart, substring, subsequence
+
+    static func < (lhs: Self, rhs: Self) -> Bool { lhs.rawValue < rhs.rawValue }
   }
 
   static func results(for query: String, in entries: [PaletteEntry]) -> [PaletteEntry] {
+    ranked(for: query, in: entries).map(\.entry)
+  }
+
+  /// Best match first. An empty query lists the entries that show without one, unranked.
+  static func ranked(for query: String, in entries: [PaletteEntry]) -> [(entry: PaletteEntry, match: Match?)] {
     let query = folded(query.trimmingCharacters(in: .whitespacesAndNewlines))
-    guard !query.isEmpty else { return entries.filter { !$0.searchOnly } }
-    let matched = entries.compactMap { entry in match(entry, query).map { (entry, $0) } }
-    return Match.allCases.flatMap { tier in matched.filter { $0.1 == tier }.map(\.0) }
+    guard !query.isEmpty else { return entries.filter { !$0.searchOnly }.map { ($0, nil) } }
+    let matched = entries.compactMap { entry in match(entry, query).map { (entry: entry, match: Match?.some($0)) } }
+    return Match.allCases.flatMap { tier in matched.filter { $0.match == tier } }
   }
 
   private static func match(_ entry: PaletteEntry, _ query: String) -> Match? {
@@ -299,8 +312,8 @@ extension BoardModel {
         id: "scope:project:\(project.id)", title: project.name, kind: .scope(detail: "Project"),
         action: .showScope(.project(id: project.id)), searchOnly: true,
         keywords: repositories.map { .init(text: $0.name, shown: "has \($0.name)") }
-          + repositories.map {
-            .init(text: DetailProjection.abbreviatingHome($0.folder), shown: "has \($0.name)", isFolder: true)
+          + repositories.flatMap { repository in
+            Self.folderForms(repository.folder).map { .init(text: $0, shown: "has \(repository.name)", isFolder: true) }
           })
     }
     let repositories = index.repositories.map { repository in
@@ -310,9 +323,14 @@ extension BoardModel {
         id: "scope:repository:\(repository.id)", title: repository.name,
         kind: .scope(detail: detail ?? "Repository, not in a project"),
         action: .showScope(.repository(id: repository.id)), searchOnly: true,
-        keywords: [.init(text: folder, shown: folder, isFolder: true)])
+        keywords: Self.folderForms(repository.folder).map { .init(text: $0, shown: folder, isFolder: true) })
     }
     return all + repositories + projects
+  }
+
+  /// The folder as the row shows it, with the home folder as `~`, and as a pasted path has it.
+  private static func folderForms(_ folder: String) -> [String] {
+    [DetailProjection.abbreviatingHome(folder), folder]
   }
 
   private func branchEntries(_ index: ProjectIndex) -> [PaletteEntry] {

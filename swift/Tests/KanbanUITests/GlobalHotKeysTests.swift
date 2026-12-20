@@ -137,13 +137,10 @@ private final class FakeRegistrar: HotKeyRegistrar {
     #expect(registrar.registered.isEmpty)
 
     keymap.clear(.refresh)
-    #expect(
-      temporary.stored
-        == [
-          "version": 1,
-          "bindings": ["app.newTask": newTaskOverride, "app.refresh": "none", "global.showBoard": "none"],
-        ])
-    #expect(temporary.reopened().chord(for: .newTask) == showBoardDefault)
+    #expect(temporary.stored == ["version": 1, "bindings": ["app.newTask": newTaskOverride, "app.refresh": "none"]])
+    let reopened = temporary.reopened()
+    #expect(reopened.chord(for: .newTask) == showBoardDefault)
+    #expect(reopened.binding(for: .globalShowBoard) == nil)
   }
 
   @Test func theRowWithoutADefaultResetsByClearing() throws {

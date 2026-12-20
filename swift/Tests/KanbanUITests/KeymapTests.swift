@@ -293,6 +293,33 @@ private let shiftCommandT = KeyChord("t", [.shift, .command])
     #expect(try load(["app.settings": entry("p")]) == defaults)
   }
 
+  /// ⌘3 bound to New Task before the favorite keys existed keeps it from Go to favorite project 3, and a later write
+  /// must not store that favorite as cleared, so it gets ⌘3 back once New Task lets go.
+  @Test func aDefaultThatAStoredBindingDisplacesIsNotStoredAsCleared() throws {
+    let commandThree = ["key": "3", "modifiers": ["command"]] as [String: Any]
+    let temporary = TemporaryKeymap(stored: ["version": 1, "bindings": ["app.newTask": commandThree]] as [String: Any])
+    let keymap = temporary.keymap
+    #expect(keymap.display(.newTask) == "⌘3")
+    #expect(keymap.display(.showFavorite3) == nil)
+
+    #expect(keymap.bind(shiftCommandT, to: .refresh) == nil)
+    let written = try #require(temporary.stored?["bindings"] as? [String: Any])
+    #expect(written["app.showFavorite3"] == nil)
+    #expect(temporary.reopened().display(.showFavorite3) == nil)
+
+    #expect(keymap.bind(KeyChord("n"), to: .newTask) == nil)
+    #expect(temporary.reopened().display(.showFavorite3) == "⌘3")
+
+    keymap.clear(.showFavorite4)
+    #expect(keymap.bind(KeyChord("4"), to: .newTask) == nil)
+    #expect(keymap.bind(KeyChord("n"), to: .newTask) == nil)
+    #expect(temporary.reopened().display(.showFavorite4) == nil, "a clear the user made stays")
+
+    let cleared = TemporaryKeymap(stored: ["version": 1, "bindings": ["app.newTask": commandThree]] as [String: Any])
+    cleared.keymap.clear(.showFavorite3)
+    #expect((cleared.stored?["bindings"] as? [String: Any])?["app.showFavorite3"] as? String == "none")
+  }
+
   @Test func helpAndShortcutsFollowTheEffectiveBinding() throws {
     let keymap = TemporaryKeymap()
     #expect(keymap.keymap.help("Refresh", for: .refresh) == "Refresh (⌘R)")

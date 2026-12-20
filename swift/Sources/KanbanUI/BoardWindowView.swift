@@ -60,7 +60,7 @@ public struct BoardWindowView: View {
     .onChange(of: model.sheetOpen) {
       if model.sheetOpen { model.paletteOpen = false }
     }
-    // A shortcut that changes the page while the palette is open, such as ⌘2 or ⌘[, also closes it.
+    // A shortcut that changes the page while the palette is open, such as ⌥⌘2 or ⌘[, also closes it.
     .onChange(of: model.navigation) { model.paletteOpen = false }
     .onDisappear {
       deactivateCommandHold()

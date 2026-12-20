@@ -161,9 +161,9 @@ extension ProjectIndex {
     }
   }
 
-  /// The choice ⌃Tab (`step` 1) or ⌃⇧Tab (`step` -1) moves to: All projects, then the favorites in the sidebar's
-  /// order, wrapping. A repository of a favorite stands at its project's place. Any other choice steps to the first
-  /// favorite or the last.
+  /// The choice Next project (`step` 1) or Previous project (`step` -1) moves to: All projects, then the favorites in
+  /// the sidebar's order, wrapping. A repository of a favorite stands at its project's place. Any other choice steps
+  /// to the first favorite or the last.
   func choice(after scope: BoardScope?, step: Int) -> BoardScope? {
     let choices: [BoardScope?] = [nil] + favorites.map { .project(id: $0.id) }
     let position: Int? =

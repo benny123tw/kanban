@@ -118,7 +118,7 @@ struct ProjectsSection: View {
   }
 }
 
-/// The Go menu holds the keys of these rows, so ⌘1 to ⌘9 also reach the favorites that only More lists.
+/// The Go menu holds the keys of these rows, so the favorite keys also reach the favorites that only More lists.
 private struct ProjectRow: View {
   let title: String
   let star: Bool

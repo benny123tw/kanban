@@ -68,7 +68,8 @@ struct KeyboardShortcutsView: View {
 
   private var groups: some View {
     Grid(alignment: .topLeading, horizontalSpacing: 24, verticalSpacing: 16) {
-      // Seven rows beside the board's seven, so the project keys add no height to the sheet.
+      // With the default keys, seven rows beside the board's seven, so the project keys add no height to the sheet. A
+      // rebound project key splits its row, and the sheet may then scroll.
       GridRow {
         group("Board and lists") {
           shortcuts(Self.pageRows(in: .board, keymap: keymap))

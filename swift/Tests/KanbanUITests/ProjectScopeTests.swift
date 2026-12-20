@@ -334,6 +334,44 @@ enum Acme {
     #expect(scopes("src/").count == 6)
   }
 
+  /// A repository under the home folder shows as `~/…`, and a pasted absolute path still finds it.
+  @Test func aFolderUnderTheHomeFolderMatchesBothForms() async throws {
+    let home = FileManager.default.homeDirectoryForCurrentUser.path
+    var board = Acme.snapshot()
+    board.repositories = board.repositories.map {
+      Repository(id: $0.id, name: $0.name, folder: home + $0.folder, projectId: $0.projectId)
+    }
+    let (model, directory) = try await Acme.model(board: PaletteWindowTests.Snapshots(board))
+    defer { try? FileManager.default.removeItem(at: directory) }
+    func scopes(_ query: String) -> [String] {
+      PaletteResults(query: query, entries: model.paletteEntries).sections.first { $0.kind == .scopes }?.entries
+        .map(\.title) ?? []
+    }
+    #expect(scopes("~/src/acme/api") == ["api", "Acme web"])
+    #expect(scopes(home + "/src/acme/api") == ["api", "Acme web"])
+    let api = PaletteResults(query: home + "/src/acme/api", entries: model.paletteEntries).rows.first
+    #expect(api?.detail(for: home + "/src/acme/api") == "Repository in Acme web · ~/src/acme/api")
+  }
+
+  /// Return runs the best match, a task on a tie, so an exact repository or branch name beats a task that only has its
+  /// letters in order.
+  @Test func returnRunsTheBestMatchAndATaskOnATie() {
+    let pipeline = PaletteEntry.task("KAN-20", title: "Update pipeline docs", status: .waiting, resumeCommand: nil)
+    let alerts = PaletteEntry.task("KAN-21", title: "Fix CI/CD rate-limit alerts", status: .waiting, resumeCommand: nil)
+    let api = PaletteEntry(
+      id: "scope:repository:api", title: "api", kind: .scope(detail: "Repository in Acme web"),
+      action: .showScope(.repository(id: Acme.api)), searchOnly: true)
+    let branch = PaletteEntry(
+      id: "branch:KAN-1:fix/rate-limit", title: "fix/rate-limit", kind: .branch(detail: "KAN-1 Task KAN-1"),
+      action: .openTask("KAN-1"), searchOnly: true)
+    let entries = [pipeline, alerts, api, branch]
+    #expect(PaletteResults(query: "api", entries: entries).selection(nil)?.id == api.id)
+    #expect(PaletteResults(query: "fix/rate-limit", entries: entries).selection(nil)?.id == branch.id)
+    let apiDocs = PaletteEntry.task("KAN-22", title: "API docs", status: .waiting, resumeCommand: nil)
+    #expect(PaletteResults(query: "api", entries: entries + [apiDocs]).selection(nil)?.id == apiDocs.id)
+    #expect(PaletteResults(query: "", entries: [api, pipeline]).selection(nil)?.id == pipeline.id)
+  }
+
   /// The branch issue-12 comes first in the list, and Return still opens KAN-12.
   @Test func returnOpensTheMatchingTaskBeforeABranchOrAProject() async throws {
     var board = Acme.snapshot()
@@ -378,6 +416,38 @@ enum Acme {
     #expect(model.unassignedNotice == .dismissed(["codex:u-dot"]))
     #expect(model.page == .session("codex:u-none"), "the session below it in the popover's list takes its place")
     #expect(model.scope == Acme.acme)
+  }
+
+  /// A detail opened outside the chosen project walks every project's list until it closes, also once a step lands
+  /// inside the project, so the step back returns.
+  @Test func aStepBackReturnsToADetailFromAnotherProject() async throws {
+    let directory = try TemporaryDirectory().url
+    try ["u-web", "u-dot", "u-none"].map { id in
+      #"{"ts_ms":\#(wallMs()),"agent":"codex","session_id":"\#(id)","event":"SessionStart","cwd":"/tmp"}"# + "\n"
+    }.joined().write(to: directory.appendingPathComponent("events.jsonl"), atomically: true, encoding: .utf8)
+    let (model, _) = try await Acme.model(directory: directory, board: PaletteWindowTests.Snapshots(Acme.snapshot()))
+    defer { try? FileManager.default.removeItem(at: directory) }
+    model.choose(Acme.acme)
+
+    await model.open(.session("codex:u-dot"))
+    await model.openNeighbor(-1)
+    #expect(model.page == .session("codex:u-web"))
+    await model.openNeighbor(1)
+    #expect(model.page == .session("codex:u-dot"))
+
+    await model.open(.task("KAN-8"))
+    let column = try #require(model.projection?.column(of: "KAN-8"))
+    let cards = try #require(model.projection?.navigableCards(in: column).map(\.id))
+    let step = cards.firstIndex(of: "KAN-1")! < cards.firstIndex(of: "KAN-8")! ? -1 : 1
+    await model.openNeighbor(step)
+    #expect(model.page == .task("KAN-1"))
+    await model.openNeighbor(-step)
+    #expect(model.page == .task("KAN-8"))
+
+    model.closeDetail()
+    await model.open(.task("KAN-1"))
+    await model.openNeighbor(step == -1 ? 1 : -1)
+    #expect(model.page == .task("KAN-1"), "a task opened inside the project walks the project's column")
   }
 
   /// Three favorites have rows. More holds the rest and stands for a choice without a row.

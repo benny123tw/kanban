@@ -162,7 +162,7 @@ private struct KanbanApp: App {
   }
 }
 
-/// A key chooses as a click on the sidebar's row does, and brings the board forward from Settings or the popover.
+/// The keys also work from Settings or the popover, so each brings the board forward first.
 private struct ProjectCommands: View {
   let model: BoardModel
   let keymap: Keymap

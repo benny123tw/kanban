@@ -119,7 +119,7 @@ public final class BoardModel {
   }
   public var sheetOpen: Bool { newTaskRequested || projectNameRequest != nil }
 
-  /// The window shows one sheet at a time, so New Task waits for the project sheet to close.
+  /// The window shows one sheet at a time, so New Task does nothing while the project sheet is open.
   public func requestNewTask() {
     guard projectNameRequest == nil else { return }
     newTaskRequested = true
@@ -225,6 +225,7 @@ public final class BoardModel {
   /// a failure takes their place, although the model still opens and reads details then.
   @ObservationIgnored private(set) var presentsPages = false
   @ObservationIgnored private var completedReads = 0
+  @ObservationIgnored private var detailOpenedOutsideScope = false
   @ObservationIgnored private var reader: Task<Void, Never>?
 
   @ObservationIgnored private var mode: Mode = .pull
@@ -771,7 +772,7 @@ public final class BoardModel {
     choose(scope)
   }
 
-  /// ⌘1 to ⌘9 show the favorites in the sidebar's order. Returns false for a slot with no favorite.
+  /// The favorite keys show the favorites in the sidebar's order. Returns false for a slot with no favorite.
   @discardableResult
   public func chooseFavorite(at slot: Int) -> Bool {
     guard let favorites = projection?.index.favorites, favorites.indices.contains(slot) else { return false }
@@ -1114,7 +1115,7 @@ public final class BoardModel {
   ) -> Task<Void, Never> {
     let reserved = sessionKeys.filter { claimingSessions.insert($0).inserted }
     let startedOn = navigation
-    let outsideScope = openSessionKey.map { !listsInScope($0, in: .unassigned) } ?? false
+    let outsideScope = openSessionKey.map { walksEveryProject(from: .session($0)) } ?? false
     let listed = sessions(in: .unassigned, everyProject: outsideScope)
     return Task {
       let changed = await writeDismissal(of: reserved, onCatchUp: onCatchUp, write)
@@ -1737,6 +1738,7 @@ public final class BoardModel {
     endDetailEditing()
     detailWasRead = false
     openDetail = target
+    detailOpenedOutsideScope = !inScope(target)
     if loadedDetail?.target != target { loadedDetail = cached?.target == target ? cached : nil }
     detailError = nil
     loadedKey = nil
@@ -1746,6 +1748,7 @@ public final class BoardModel {
     leaveDetail()
     endDetailEditing()
     detailWasRead = false
+    detailOpenedOutsideScope = false
     detailGeneration += 1
     openDetail = nil
     loadedDetail = nil
@@ -1823,26 +1826,36 @@ public final class BoardModel {
 
   /// The details J and K walk, in the order the board or the sidebar draws them.
   private func neighbors(of target: DetailTarget) -> [DetailTarget] {
+    let everyProject = walksEveryProject(from: target)
     switch target {
     case .task(let taskID):
-      // A task opened from Needs you can be outside the chosen project.
-      let shown = scoped?.column(of: taskID) == nil ? projection : scoped
-      guard let shown, let column = shown.column(of: taskID) else { return [] }
+      guard let shown = everyProject ? projection : scoped, let column = shown.column(of: taskID) else { return [] }
       return shown.navigableCards(in: column).map { .task($0.id) }
     case .session(let key):
-      let list: SessionListKind
-      switch projection?.session(key)?.place {
-      case .unassigned: list = .unassigned
-      case .dismissed: list = .dismissed
-      case .task, nil: return []
-      }
-      return sessions(in: list, everyProject: !listsInScope(key, in: list)).map { .session($0) }
+      guard let list = sessionList(of: key) else { return [] }
+      return sessions(in: list, everyProject: everyProject).map { .session($0) }
     }
   }
 
-  /// A session opened from the popover, which lists every project's sessions, can be outside the chosen project.
-  private func listsInScope(_ key: String, in list: SessionListKind) -> Bool {
-    sessions(in: list, everyProject: false).contains(key)
+  /// A task opened from Needs you, or a session from the popover, which list every project, can be outside the chosen
+  /// project. J and K then walk every project's list until the detail closes, so a step back returns.
+  private func walksEveryProject(from target: DetailTarget) -> Bool {
+    detailOpenedOutsideScope || !inScope(target)
+  }
+
+  private func inScope(_ target: DetailTarget) -> Bool {
+    switch target {
+    case .task(let taskID): scoped?.column(of: taskID) != nil
+    case .session(let key): sessionList(of: key).map { sessions(in: $0, everyProject: false).contains(key) } ?? true
+    }
+  }
+
+  private func sessionList(of key: String) -> SessionListKind? {
+    switch projection?.session(key)?.place {
+    case .unassigned: .unassigned
+    case .dismissed: .dismissed
+    case .task, nil: nil
+    }
   }
 
   private func sessions(in list: SessionListKind, everyProject: Bool) -> [String] {
@@ -1853,11 +1866,13 @@ public final class BoardModel {
   /// J and K move within one visit to the detail, so they replace the open detail instead of adding
   /// a page, and leave the forward pages alone.
   private func moveDetail(to target: DetailTarget) async {
+    let openedOutsideScope = detailOpenedOutsideScope
     navigation += 1
     sessionSelection = nil
     pageTurn = nil
     selectOnPage(target)
     show(target, cached: nil)
+    detailOpenedOutsideScope = openedOutsideScope
     scroll = scroll.filter { !$0.key.belongsToDetail }
     await loadOpenDetail()
   }
