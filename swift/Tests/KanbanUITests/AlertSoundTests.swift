@@ -233,6 +233,40 @@ extension PaletteWindowTests {
     #expect(await eventually(in: window) { window.firstResponder is NSOutlineView })
   }
 
+  @Test func settingsReopensWithTheSidebarHoldingTheKeyboard() async throws {
+    let keymap = TemporaryKeymap()
+    let window = hostSettings(keymap)
+    defer { window.close() }
+    try #require(await eventually(in: window) { window.firstResponder is NSOutlineView })
+    let field = try #require(window.contentView.flatMap { Self.first(NSSearchField.self, in: $0) })
+
+    window.close()
+    await window.update()
+    window.makeKeyAndOrderFront(nil)
+    // What AppKit does as the window opens again: the search field is the window's first key view.
+    window.makeFirstResponder(field)
+    window.reportShown()
+
+    #expect(
+      await eventually(in: window) { window.firstResponder is NSOutlineView },
+      "\(String(describing: window.firstResponder)) holds the keyboard")
+  }
+
+  @Test func settingsComingIntoViewWithoutAReopenLeavesTheSearchFieldItsKeyboard() async throws {
+    let keymap = TemporaryKeymap()
+    let window = hostSettings(keymap)
+    defer { window.close() }
+    try #require(await eventually(in: window) { window.firstResponder is NSOutlineView })
+    let field = try #require(window.contentView.flatMap { Self.first(NSSearchField.self, in: $0) })
+    window.makeFirstResponder(field)
+    try #require(await eventually(in: window) { window.firstResponder is NSTextView }, "the field never took focus")
+
+    window.reportShown()
+    for _ in 0..<5 { await window.update() }
+
+    #expect(window.firstResponder is NSTextView, "\(String(describing: window.firstResponder)) holds the keyboard")
+  }
+
   /// The Settings search field takes its keys without the alert sound, Delete and Esc also in an empty field, and ↓
   /// hands the keyboard to the sidebar's first pane, which ends the search.
   @Test func theSettingsSearchFieldTakesItsKeysQuietly() async throws {
