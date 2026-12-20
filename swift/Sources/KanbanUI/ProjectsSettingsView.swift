@@ -147,7 +147,6 @@ private struct RepositoryRow<Action: View>: View {
   }
 }
 
-/// A menu that looks like the link buttons beside it.
 private struct LinkMenu<Content: View>: View {
   let title: String
   @ViewBuilder let content: Content

@@ -55,6 +55,12 @@ public struct PaletteEntry: Identifiable, Hashable, Sendable {
     let text: String
     /// How the row names it.
     let shown: String
+    /// A folder matches only a query with a slash, because the folders share their first components, such as `src`.
+    var isFolder = false
+
+    func matches(_ query: String) -> Bool {
+      (!isFolder || query.contains("/")) && PaletteSearch.contains(text, query)
+    }
   }
 
   public var section: PaletteSection {
@@ -75,7 +81,7 @@ public struct PaletteEntry: Identifiable, Hashable, Sendable {
     }
     let query = query.trimmingCharacters(in: .whitespacesAndNewlines)
     guard !query.isEmpty, !PaletteSearch.contains(title, query),
-      let keyword = keywords.first(where: { PaletteSearch.contains($0.text, query) })
+      let keyword = keywords.first(where: { $0.matches(query) })
     else { return base }
     return "\(base) · \(keyword.shown)"
   }
@@ -134,11 +140,11 @@ struct PaletteResults: Equatable {
 
   var rows: [PaletteEntry] { sections.flatMap(\.entries) }
 
-  /// The first row stands in only until the user selects one. A selected row that a live update
-  /// takes out of the list leaves no selection, so Return and ⌘Return never run a row the user did
-  /// not select.
+  /// The first task, or else the first row, stands in only until the user selects one, so Return opens a task
+  /// whenever one matches. A selected row that a live update takes out of the list leaves no selection, so Return
+  /// and ⌘Return never run a row the user did not select.
   func selection(_ id: String?) -> PaletteEntry? {
-    guard let id else { return rows.first }
+    guard let id else { return rows.first { $0.section == .tasks } ?? rows.first }
     return rows.first { $0.id == id }
   }
 
@@ -170,7 +176,7 @@ enum PaletteSearch {
     if starts.first == title.startIndex { return .prefix }
     if starts.contains(where: { !title[title.index(before: $0)].isLetterOrNumber }) { return .wordStart }
     if !starts.isEmpty || taskID?.contains(query) == true
-      || entry.keywords.contains(where: { folded($0.text).contains(query) })
+      || entry.keywords.contains(where: { $0.matches(query) })
     {
       return .substring
     }
@@ -293,15 +299,18 @@ extension BoardModel {
         id: "scope:project:\(project.id)", title: project.name, kind: .scope(detail: "Project"),
         action: .showScope(.project(id: project.id)), searchOnly: true,
         keywords: repositories.map { .init(text: $0.name, shown: "has \($0.name)") }
-          + repositories.map { .init(text: $0.folder, shown: "has \($0.name)") })
+          + repositories.map {
+            .init(text: DetailProjection.abbreviatingHome($0.folder), shown: "has \($0.name)", isFolder: true)
+          })
     }
     let repositories = index.repositories.map { repository in
       let detail = repository.projectId.flatMap(index.project).map { "Repository in \($0.name)" }
+      let folder = DetailProjection.abbreviatingHome(repository.folder)
       return PaletteEntry(
         id: "scope:repository:\(repository.id)", title: repository.name,
         kind: .scope(detail: detail ?? "Repository, not in a project"),
         action: .showScope(.repository(id: repository.id)), searchOnly: true,
-        keywords: [.init(text: repository.folder, shown: DetailProjection.abbreviatingHome(repository.folder))])
+        keywords: [.init(text: folder, shown: folder, isFolder: true)])
     }
     return all + repositories + projects
   }
@@ -340,7 +349,7 @@ extension BoardModel {
     case .openTask(let taskID): await open(taskID)
     case .copyResumeCommand(let text), .copyHandoff(let text): copyText(text)
     case .showSection(let section): self.section = section
-    case .newTask: newTaskRequested = true
+    case .newTask: requestNewTask()
     case .refresh: await refresh()
     case .keyboardShortcuts: shortcutsOpen = true
     case .goBack: await goBack()?.value
@@ -356,7 +365,11 @@ extension BoardModel {
     case .markAllSeen(let marks): await markSeen(marks)
     case .dismissEndedSessions(let sessionKeys): await dismissEnded(sessions: sessionKeys).value
     case .showScope(let scope): choose(scope)
-    case .setFavorite(let projectID, let favorite): _ = await setFavorite(favorite, project: projectID)
+    case .setFavorite(let projectID, let favorite):
+      let name = projection?.index.project(projectID)?.name ?? "The project"
+      if let failure = await setFavorite(favorite, project: projectID) {
+        unassignedNotice = .failed("\(name) was not updated: \(failure.message)")
+      }
     }
   }
 }

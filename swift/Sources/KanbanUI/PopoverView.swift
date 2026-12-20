@@ -233,7 +233,7 @@ public struct PopoverView: View {
 
       Button {
         openBoard()
-        model.newTaskRequested = true
+        model.requestNewTask()
       } label: {
         ShortcutLabel(title: "New Task", keys: keymap.display(.newTask))
       }

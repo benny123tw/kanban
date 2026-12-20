@@ -319,6 +319,111 @@ enum Acme {
     await model.perform(.showScope(nil))
     #expect(model.scope == nil)
   }
+
+  /// Every repository's folder starts with the same components, so a folder matches only a query with a slash.
+  @Test func aFolderMatchesOnlyAQueryWithASlash() async throws {
+    let (model, directory) = try await Acme.model()
+    defer { try? FileManager.default.removeItem(at: directory) }
+    func scopes(_ query: String) -> [String] {
+      PaletteResults(query: query, entries: model.paletteEntries).sections.first { $0.kind == .scopes }?.entries
+        .map(\.title) ?? []
+    }
+    #expect(scopes("src").isEmpty)
+    #expect(scopes("acme") == ["Acme web"])
+    #expect(scopes("acme/api") == ["api", "Acme web"])
+    #expect(scopes("src/").count == 6)
+  }
+
+  /// The branch issue-12 comes first in the list, and Return still opens KAN-12.
+  @Test func returnOpensTheMatchingTaskBeforeABranchOrAProject() async throws {
+    var board = Acme.snapshot()
+    board.tasks.append(Acme.task("KAN-12", .idle, in: []))
+    let index = try #require(board.tasks.firstIndex { $0.id == "KAN-3" })
+    board.tasks[index].sessions = [Acme.session("i3", in: Acme.tools, branch: "issue-12")]
+    let (model, directory) = try await Acme.model(board: PaletteWindowTests.Snapshots(board))
+    defer { try? FileManager.default.removeItem(at: directory) }
+
+    let twelve = PaletteResults(query: "12", entries: model.paletteEntries)
+    #expect(twelve.rows.first?.title == "issue-12")
+    #expect(twelve.selection(nil)?.taskID == "KAN-12")
+    let task = try #require(twelve.rows.firstIndex { $0.taskID == "KAN-12" })
+    #expect(twelve.id(movingFrom: nil, by: -1) == twelve.rows[task - 1].id, "Up from KAN-12 reaches the branch")
+    #expect(PaletteResults(query: "acme/api", entries: model.paletteEntries).selection(nil)?.title == "api")
+  }
+
+  /// The popover lists every project's sessions, so one can open while the board shows another project.
+  @Test func aSessionFromAnotherProjectWalksAndLeavesEveryProjectsList() async throws {
+    let directory = try TemporaryDirectory().url
+    try ["u-web", "u-dot", "u-none"].map { id in
+      #"{"ts_ms":\#(wallMs()),"agent":"codex","session_id":"\#(id)","event":"SessionStart","cwd":"/tmp"}"# + "\n"
+    }.joined().write(to: directory.appendingPathComponent("events.jsonl"), atomically: true, encoding: .utf8)
+    let board = PaletteWindowTests.Snapshots(Acme.snapshot())
+    let (model, _) = try await Acme.model(directory: directory, board: board)
+    defer { try? FileManager.default.removeItem(at: directory) }
+    model.choose(Acme.acme)
+    #expect(model.scoped?.unassigned.map(\.id) == ["codex:u-web"])
+
+    await model.open(.session("codex:u-dot"))
+    await model.openNeighbor(1)
+    #expect(model.page == .session("codex:u-none"))
+    await model.openNeighbor(-1)
+    #expect(model.page == .session("codex:u-dot"))
+
+    var dismissed = Acme.snapshot()
+    let session = try #require(dismissed.unassigned.first { $0.key == "codex:u-dot" })
+    dismissed.unassigned.removeAll { $0.key == session.key }
+    dismissed.dismissed.append(session)
+    board.snapshot = dismissed
+    await model.dismiss(sessions: ["codex:u-dot"]).value
+    #expect(model.unassignedNotice == .dismissed(["codex:u-dot"]))
+    #expect(model.page == .session("codex:u-none"), "the session below it in the popover's list takes its place")
+    #expect(model.scope == Acme.acme)
+  }
+
+  /// Three favorites have rows. More holds the rest and stands for a choice without a row.
+  @Test func moreHoldsTheFavoritesPastThreeAndStandsForAChoiceWithoutARow() async throws {
+    let (model, directory) = try await Acme.model()
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let index = try #require(model.projection?.index)
+    #expect(index.sidebarFavorites.map(\.id) == ["acme"])
+    #expect(index.moreCount == 2)
+    #expect(!index.moreShows(nil))
+    #expect(!index.moreShows(Acme.acme))
+    #expect(!index.moreShows(.repository(id: Acme.api)))
+    #expect(index.moreShows(Acme.internalTools))
+    #expect(index.moreShows(.repository(id: Acme.tools)))
+    #expect(index.moreShows(.repository(id: Acme.dotfiles)))
+
+    var many = Acme.snapshot()
+    many.projects = (1...7).map { Project(id: "p\($0)", name: "Project \($0)", favorite: true) }
+    many.scopes += many.projects.map { ScopeMembers(scope: .project(id: $0.id), taskIds: [], sessionKeys: []) }
+    let crowded = ProjectIndex(many)
+    #expect(crowded.sidebarFavorites.map(\.id) == ["p1", "p2", "p3"])
+    #expect(crowded.moreCount == 4 + crowded.looseRepositories.count)
+    #expect(crowded.moreShows(.project(id: "p4")))
+    #expect(!crowded.moreShows(.project(id: "p3")))
+  }
+
+  @Test func anEmptyProjectSaysSoInsteadOfTheFirstRunBlock() async throws {
+    let index = ProjectIndex(Acme.snapshot())
+    #expect(index.emptyBoard(of: nil) == nil)
+    #expect(index.emptyBoard(of: Acme.acme)?.title == "No tasks in Acme web yet")
+    #expect(index.emptyBoard(of: .repository(id: Acme.dotfiles))?.title == "No tasks in dotfiles yet")
+  }
+
+  @Test func newTaskWaitsForTheProjectSheet() async throws {
+    let (model, directory) = try await Acme.model()
+    defer { try? FileManager.default.removeItem(at: directory) }
+    model.projectNameRequest = ProjectNameRequest(purpose: .create(holding: nil))
+    #expect(model.sheetOpen)
+    model.requestNewTask()
+    await model.perform(.newTask)
+    #expect(!model.newTaskRequested)
+    model.projectNameRequest = nil
+    #expect(!model.pagesCovered)
+    model.requestNewTask()
+    #expect(model.newTaskRequested)
+  }
 }
 
 /// Project changes go through a real board in a temporary folder.
@@ -376,6 +481,26 @@ enum Acme {
     #expect(model.projection?.index.repositories(in: project.id).map(\.name) == ["dotfiles"])
     #expect(model.scope == .project(id: project.id))
     #expect(model.scoped?.taskCount == 1)
+  }
+
+  /// Each change is a write of its own, so a later one that fails takes the project out again.
+  @Test func aProjectWhoseRepositoryCannotBeAddedIsNotLeftBehind() async throws {
+    let (model, directory) = try await makeModel()
+    defer { try? FileManager.default.removeItem(at: directory) }
+    #expect(await model.createProject(named: "Acme web", holding: "", favorite: true).failure != nil)
+    #expect(model.projection?.index.projects.isEmpty == true)
+    let id = try await model.createProject(named: "Acme web", holding: Acme.web, favorite: true).get()
+    #expect(model.projection?.index.favorites.map(\.id) == [id])
+  }
+
+  @Test func aFavoriteThePaletteCannotChangeSaysWhy() async throws {
+    let (model, directory) = try await makeModel()
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let id = try await model.createProject(named: "Acme web").get()
+    try Board(dataDir: directory.path).deleteProject(id: id)
+    await model.perform(.setFavorite(projectID: id, true))
+    #expect(model.unassignedNotice == .failed("Acme web was not updated: That project no longer exists."))
+    #expect(model.projection?.index.projects.isEmpty == true)
   }
 
   @Test func newTaskGoesToTheProjectTheBoardShows() async throws {

@@ -146,6 +146,39 @@ extension ProjectIndex {
   func shows(_ project: Project, for scope: BoardScope?) -> Bool {
     scope.flatMap(self.project(of:))?.id == project.id
   }
+
+  /// What an empty board says while it shows one project or repository.
+  func emptyBoard(of scope: BoardScope?) -> EmptyScope? {
+    guard let scope, let name = name(of: scope) else { return nil }
+    switch scope {
+    case .project:
+      return EmptyScope(
+        title: "No tasks in \(name) yet",
+        body: "New Task creates a task in this project. Tasks whose sessions run in its repositories show up here too.")
+    case .repository:
+      return EmptyScope(
+        title: "No tasks in \(name) yet", body: "Tasks whose sessions run in this repository show up here.")
+    }
+  }
+
+  static let sidebarFavoriteLimit = 3
+
+  /// The favorites with a row of their own. More lists the rest, so the session lists below keep their room.
+  var sidebarFavorites: [Project] { Array(favorites.prefix(Self.sidebarFavoriteLimit)) }
+
+  /// The projects and repositories that only More lists.
+  var moreCount: Int { projects.count - sidebarFavorites.count + looseRepositories.count }
+
+  /// More's row stands for a choice that has no row of its own.
+  func moreShows(_ scope: BoardScope?) -> Bool {
+    guard let scope else { return false }
+    return !sidebarFavorites.contains { shows($0, for: scope) }
+  }
+}
+
+struct EmptyScope: Equatable {
+  let title: String
+  let body: String
 }
 
 /// The scope chosen for each data folder, kept across launches.

@@ -29,11 +29,22 @@ extension PaletteWindowTests {
     return hosted
   }
 
-  /// The sidebar's lists keep room below the Projects section at the smallest window.
+  /// The sidebar's lists keep room for both headers below the Projects section at the smallest window, also with more
+  /// favorites than have rows.
   @Test func theSessionListsKeepRoomUnderTheProjectsSection() async throws {
     let hosted = try await hostProjects()
     defer { hosted.close() }
-    #expect(await eventually(in: hosted.window) { (try? Self.sessionLists(in: hosted).height ?? 0) ?? 0 > 0 })
+    var crowded = Acme.snapshot()
+    crowded.projects = (1...9).map { Project(id: "p\($0)", name: "Project \($0)", favorite: true) }
+    crowded.scopes += crowded.projects.map { ScopeMembers(scope: .project(id: $0.id), taskIds: [], sessionKeys: []) }
+    hosted.board.snapshot = crowded
+    await hosted.model.refresh()
+    var height: CGFloat = 0
+    #expect(
+      await eventually(in: hosted.window) {
+        height = (try? Self.sessionLists(in: hosted).height) ?? 0
+        return height >= 2 * Theme.Metric.navRowHeight
+      }, "the lists are \(height) pt tall")
   }
 
   @Test(arguments: [NSAppearance.Name.darkAqua, .aqua])
@@ -48,6 +59,10 @@ extension PaletteWindowTests {
     hosted.model.choose(.repository(id: Acme.api))
     await hosted.window.update()
     try savePicture(of: hosted.host, named: "board-acme-api-\(suffix)")
+
+    hosted.model.choose(Acme.internalTools)
+    await hosted.window.update()
+    try savePicture(of: hosted.host, named: "board-more-chosen-\(suffix)")
 
     hosted.model.section = .needsYou
     await hosted.window.update()
@@ -129,4 +144,38 @@ extension PaletteWindowTests {
       $0.pane != .projects
     })
   }
+}
+
+extension PaletteWindowTests {
+  /// Either sheet hands the keyboard back to the edit that was open under it.
+  @Test(arguments: [false, true])
+  func closingASheetGivesTheKeyboardBackToAnOpenEdit(projectSheet: Bool) async throws {
+    let hosted = try await host(showing: .board(openTask: "KAN-5"), fromLogs: true)
+    defer { hosted.close() }
+    try #require(hosted.model.detail?.task.id == "KAN-5")
+    hosted.model.beginEditing(.nextStep)
+    try await hosted.waitForTheEditField()
+
+    if projectSheet {
+      hosted.model.projectNameRequest = ProjectNameRequest(purpose: .create(holding: nil))
+    } else {
+      hosted.model.requestNewTask()
+    }
+    try #require(await eventually(in: hosted.window) { hosted.window.attachedSheet != nil }, "no sheet opened")
+    // In the app the sheet takes the keyboard, and the window keeps it once the sheet closes. An offscreen sheet never
+    // becomes key, so the test takes the keyboard from the edit itself.
+    hosted.window.makeFirstResponder(nil)
+    if projectSheet { hosted.model.projectNameRequest = nil } else { hosted.model.newTaskRequested = false }
+    try #require(await eventually(in: hosted.window) { hosted.window.attachedSheet == nil }, "the sheet stayed")
+    try await hosted.waitForTheEditField()
+    #expect(hosted.model.draft != nil)
+  }
+}
+
+@MainActor
+@Test func aLongProjectTagTruncatesAndAShortOneKeepsItsWidth() {
+  let long = NSHostingView(rootView: ProjectTag(name: String(repeating: "Acme web, ", count: 12)))
+  #expect(long.fittingSize.width <= ProjectTag.maxTextWidth + 14 + 1)
+  let short = NSHostingView(rootView: ProjectTag(name: "api"))
+  #expect(short.fittingSize.width < 50)
 }

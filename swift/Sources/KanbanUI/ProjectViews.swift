@@ -40,7 +40,7 @@ struct ProjectsSection: View {
       ) {
         model.choose(nil)
       }
-      ForEach(index?.favorites ?? [], id: \.id) { project in
+      ForEach(index?.sidebarFavorites ?? [], id: \.id) { project in
         ProjectRow(
           title: project.name, star: true, count: index?.openCount(in: .project(id: project.id)),
           selected: onBoard && index?.shows(project, for: scope) == true
@@ -48,7 +48,7 @@ struct ProjectsSection: View {
           model.choose(.project(id: project.id))
         }
       }
-      more(index)
+      more(index, selected: onBoard && index?.moreShows(scope) == true)
     }
   }
 
@@ -75,9 +75,8 @@ struct ProjectsSection: View {
     .accessibilityAddTraits(.isHeader)
   }
 
-  private func more(_ index: ProjectIndex?) -> some View {
-    let others = (index?.projects.filter { !$0.favorite }.count ?? 0) + (index?.looseRepositories.count ?? 0)
-    return Menu {
+  private func more(_ index: ProjectIndex?, selected: Bool) -> some View {
+    Menu {
       if let index, !index.projects.isEmpty {
         Section("Projects") {
           ForEach(index.projects, id: \.id) { project in
@@ -109,12 +108,13 @@ struct ProjectsSection: View {
       Divider()
       Button("Edit Projects…") { editProjects?() }
     } label: {
-      MoreRowLabel(count: others)
+      MoreRowLabel(count: index?.moreCount ?? 0, selected: selected)
     }
     .menuStyle(.button)
     .menuIndicator(.hidden)
     .buttonStyle(.plain)
     .accessibilityLabel("More projects")
+    .accessibilityAddTraits(selected ? .isSelected : [])
   }
 }
 
@@ -139,18 +139,20 @@ private struct ProjectRow: View {
     .buttonStyle(.plain)
     .onHover { hovering = $0 }
     .accessibilityLabel(star ? "\(title), favorite" : title)
-    .accessibilityValue(count.map { "\($0) open tasks" } ?? "")
+    .accessibilityValue(count.map { "\($0) open \($0 == 1 ? "task" : "tasks")" } ?? "")
     .accessibilityAddTraits(selected ? .isSelected : [])
   }
 }
 
 private struct MoreRowLabel: View {
   let count: Int
+  let selected: Bool
   @State private var hovering = false
 
   var body: some View {
     SidebarRowLabel(
-      title: "More", count: count, titleColor: Theme.inkTertiary, selected: false, hovering: hovering
+      title: "More", count: count, titleColor: selected ? nil : Theme.inkTertiary, selected: selected,
+      hovering: hovering
     ) {
       Image(systemName: "ellipsis")
         .font(.system(size: 9, weight: .bold))
@@ -162,7 +164,6 @@ private struct MoreRowLabel: View {
   }
 }
 
-/// Names a new project, or renames one.
 struct ProjectNameSheet: View {
   let request: ProjectNameRequest
   /// Returns why the name was refused, or nil once the change is made.
@@ -247,7 +248,6 @@ extension BoardModel {
   }
 }
 
-/// Narrows a project with several repositories to one of them.
 struct RepositoryMenu: View {
   let model: BoardModel
   let project: Project

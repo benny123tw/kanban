@@ -572,24 +572,12 @@ struct TaskCardView: View {
             .font(Theme.Font.small)
             .foregroundStyle(Theme.inkTertiary)
         }
-        HStack(spacing: 10) {
-          if let label = card.label {
-            Text(label)
-          }
-          if let repository {
-            Text(repository).foregroundStyle(Theme.inkSecondary).lineLimit(1)
-          }
-          if let branch = card.branch {
-            HStack(spacing: 4) {
-              Image(systemName: "arrow.triangle.branch").font(.system(size: 9.5))
-              Text(branch).font(Theme.Font.mono).lineLimit(1).truncationMode(.tail)
-            }
-          }
-          Spacer(minLength: 4)
-          Text("\(card.sessionsText) · \(RelativeTime.short(card.updatedMs, now: now))")
-            .monospacedDigit()
-            .lineLimit(1)
-            .layoutPriority(1)
+        // A narrow card leaves out the session count, then the repository, before the branch truncates, because the
+        // branch tells the cards apart.
+        ViewThatFits(in: .horizontal) {
+          footer(repository: repository, sessions: true)
+          footer(repository: repository, sessions: false)
+          footer(repository: nil, sessions: false)
         }
         .font(Theme.Font.small)
         .foregroundStyle(Theme.inkTertiary)
@@ -615,6 +603,29 @@ struct TaskCardView: View {
     .accessibilityAddTraits(selected ? .isSelected : [])
     // After the opacity, so a Done card's ring stays at full strength.
     .selectionRing(selected && !dropTargeted, cornerRadius: Theme.Metric.cardRadius)
+  }
+
+  private func footer(repository: String?, sessions: Bool) -> some View {
+    let time = RelativeTime.short(card.updatedMs, now: now)
+    return HStack(spacing: 10) {
+      if let label = card.label {
+        Text(label)
+      }
+      if let repository {
+        Text(repository).foregroundStyle(Theme.inkSecondary).lineLimit(1)
+      }
+      if let branch = card.branch {
+        HStack(spacing: 4) {
+          Image(systemName: "arrow.triangle.branch").font(.system(size: 9.5))
+          Text(branch).font(Theme.Font.mono).lineLimit(1).truncationMode(.tail)
+        }
+      }
+      Spacer(minLength: 4)
+      Text(sessions ? "\(card.sessionsText) · \(time)" : time)
+        .monospacedDigit()
+        .lineLimit(1)
+        .layoutPriority(1)
+    }
   }
 }
 
@@ -876,6 +887,7 @@ struct GroupHeader: View {
 
 /// Where a task under Needs you is from.
 struct ProjectTag: View {
+  static let maxTextWidth: CGFloat = 140
   let name: String
 
   var body: some View {
@@ -883,10 +895,11 @@ struct ProjectTag: View {
       .font(Theme.Font.small)
       .foregroundStyle(Theme.inkSecondary)
       .lineLimit(1)
+      .frame(maxWidth: Self.maxTextWidth, alignment: .leading)
+      .fixedSize()
       .padding(.horizontal, 7)
       .padding(.vertical, 1)
       .background(RoundedRectangle(cornerRadius: 5).fill(Theme.tagFill))
-      .fixedSize()
   }
 }
 

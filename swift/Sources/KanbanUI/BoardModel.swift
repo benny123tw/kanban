@@ -118,6 +118,12 @@ public final class BoardModel {
     didSet { if projectNameRequest != nil { shortcutsOpen = false } }
   }
   public var sheetOpen: Bool { newTaskRequested || projectNameRequest != nil }
+
+  /// The window shows one sheet at a time, so New Task waits for the project sheet to close.
+  public func requestNewTask() {
+    guard projectNameRequest == nil else { return }
+    newTaskRequested = true
+  }
   public var paletteOpen = false {
     didSet {
       if paletteOpen { shortcutsOpen = false }
@@ -788,7 +794,8 @@ public final class BoardModel {
   }
 
   /// Creates a project, with a repository when one is given. A project made from the sidebar gets a star, so it
-  /// appears there.
+  /// appears there. The core writes each change on its own, so a later change that fails deletes the project again,
+  /// and the name stays free for the next try.
   func createProject(named name: String, holding repoID: String? = nil, favorite: Bool = false) async -> Result<
     String, ProjectsError
   > {
@@ -796,8 +803,13 @@ public final class BoardModel {
     guard !name.isEmpty else { return .failure(ProjectsError("Enter a name.")) }
     return await writeProjects { board in
       let id = try board.createProject(name: name)
-      if let repoID { try board.addRepository(projectId: id, repoId: repoID) }
-      if favorite { try board.setProjectFavorite(id: id, favorite: true) }
+      do {
+        if let repoID { try board.addRepository(projectId: id, repoId: repoID) }
+        if favorite { try board.setProjectFavorite(id: id, favorite: true) }
+      } catch {
+        try? board.deleteProject(id: id)
+        throw error
+      }
       return id
     }
   }
@@ -827,7 +839,7 @@ public final class BoardModel {
     await writeProjects { try $0.removeRepository(projectId: projectID, repoId: repoID) }.failure
   }
 
-  /// Returns once the board shows the change.
+  /// Returns once the board shows the change, or what a failed write left.
   private func writeProjects<T: Sendable>(_ write: @escaping @Sendable (Board) throws -> T) async -> Result<
     T, ProjectsError
   > {
@@ -835,15 +847,12 @@ public final class BoardModel {
     guard let result = await writeLedger({ try write(board) }) else {
       return .failure(ProjectsError("Kanban is quitting."))
     }
+    await refresh()
     switch result {
     case .success(let value):
-      await refresh()
       return .success(value)
     case .failure(let error):
-      if case .NotFound = error as? BoardError {
-        await refresh()
-        return .failure(ProjectsError("That project no longer exists."))
-      }
+      if case .NotFound = error as? BoardError { return .failure(ProjectsError("That project no longer exists.")) }
       return .failure(ProjectsError((error as? DirectoryUnavailable)?.message ?? Self.message(for: error)))
     }
   }
@@ -1085,7 +1094,8 @@ public final class BoardModel {
   ) -> Task<Void, Never> {
     let reserved = sessionKeys.filter { claimingSessions.insert($0).inserted }
     let startedOn = navigation
-    let listed = scoped?.unassigned.map(\.id) ?? []
+    let outsideScope = openSessionKey.map { !listsInScope($0, in: .unassigned) } ?? false
+    let listed = sessions(in: .unassigned, everyProject: outsideScope)
     return Task {
       let changed = await writeDismissal(of: reserved, onCatchUp: onCatchUp, write)
       // An Undo skips sessions that are still reserved, so the notice waits until they are free.
@@ -1094,15 +1104,15 @@ public final class BoardModel {
       unassignedNotice = shown
       noticeOnCatchUp = onCatchUp
       guard case .dismissed = shown, case .session(let key) = openDetail, changed.contains(key) else { return }
-      let next = unassignedSession(after: key, in: listed)
+      let next = unassignedSession(after: key, in: listed, everyProject: outsideScope)
       await replacePage(ofSession: key, with: next.map { .session($0) }, ifStillOn: startedOn)
     }
   }
 
   /// The session to show once `key` has left the Unassigned list: the one below it in `listed`, the list as it was,
   /// else the one above it. Sessions that have left since are passed over.
-  private func unassignedSession(after key: String, in listed: [String]) -> String? {
-    let current = scoped?.unassigned.map(\.id) ?? []
+  private func unassignedSession(after key: String, in listed: [String], everyProject: Bool) -> String? {
+    let current = sessions(in: .unassigned, everyProject: everyProject)
     return listed.drop { $0 != key }.first(where: current.contains)
       ?? listed.prefix { $0 != key }.last(where: current.contains)
       ?? current.first
@@ -1569,8 +1579,8 @@ public final class BoardModel {
 
   /// The rows `list` draws: none while it is collapsed.
   func sessionRows(_ list: SessionListKind) -> [String] {
-    guard isExpanded(list), let scoped else { return [] }
-    return (list == .unassigned ? scoped.unassigned : scoped.dismissed).map(\.id)
+    guard isExpanded(list) else { return [] }
+    return sessions(in: list, everyProject: false)
   }
 
   /// Sessions that left their list, or a list that collapsed, leave the sidebar's selection.
@@ -1800,14 +1810,24 @@ public final class BoardModel {
       guard let shown, let column = shown.column(of: taskID) else { return [] }
       return shown.navigableCards(in: column).map { .task($0.id) }
     case .session(let key):
-      let list =
-        switch projection?.session(key)?.place {
-        case .unassigned: scoped?.unassigned
-        case .dismissed: scoped?.dismissed
-        case .task, nil: nil as [UnassignedItem]?
-        }
-      return (list ?? []).map { .session($0.id) }
+      let list: SessionListKind
+      switch projection?.session(key)?.place {
+      case .unassigned: list = .unassigned
+      case .dismissed: list = .dismissed
+      case .task, nil: return []
+      }
+      return sessions(in: list, everyProject: !listsInScope(key, in: list)).map { .session($0) }
     }
+  }
+
+  /// A session opened from the popover, which lists every project's sessions, can be outside the chosen project.
+  private func listsInScope(_ key: String, in list: SessionListKind) -> Bool {
+    sessions(in: list, everyProject: false).contains(key)
+  }
+
+  private func sessions(in list: SessionListKind, everyProject: Bool) -> [String] {
+    guard let shown = everyProject ? projection : scoped else { return [] }
+    return (list == .unassigned ? shown.unassigned : shown.dismissed).map(\.id)
   }
 
   /// J and K move within one visit to the detail, so they replace the open detail instead of adding

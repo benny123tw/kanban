@@ -143,9 +143,10 @@ struct CommandPaletteView: View {
       .onChange(of: selected?.id) {
         if let selected { proxy.scrollTo(selected.id) }
       }
-      // A new query selects its first row, which can be the row that was already selected.
+      // A new query selects its first task or row, which can be the row that was already selected.
       .onChange(of: query) {
         if let first = results.rows.first { proxy.scrollTo(first.id, anchor: .top) }
+        if let selected, selected.id != results.rows.first?.id { proxy.scrollTo(selected.id) }
       }
     }
   }

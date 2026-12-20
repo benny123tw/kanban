@@ -57,8 +57,8 @@ public struct BoardWindowView: View {
         reclaimKeys()
       }
     }
-    .onChange(of: model.newTaskRequested) {
-      if model.newTaskRequested { model.paletteOpen = false }
+    .onChange(of: model.sheetOpen) {
+      if model.sheetOpen { model.paletteOpen = false }
     }
     // A shortcut that changes the page while the palette is open, such as ⌘2 or ⌘[, also closes it.
     .onChange(of: model.navigation) { model.paletteOpen = false }
@@ -657,7 +657,6 @@ private struct NavRow<Glyph: View>: View {
   }
 }
 
-/// The look of a sidebar row, which the navigation and the Projects section share.
 struct SidebarRowLabel<Glyph: View>: View {
   let title: String
   let count: Int?
@@ -1163,7 +1162,7 @@ private struct ToolbarView: View {
     .disabled(model.isRefreshing)
 
     Button {
-      model.newTaskRequested = true
+      model.requestNewTask()
     } label: {
       ShortcutLabel(title: "New Task", keys: keymap.display(.newTask), onPrimary: true)
     }
@@ -1268,7 +1267,7 @@ private struct BoardContentView: View {
   private var emptyBoard: some View {
     VStack(spacing: 0) {
       columnScroller
-      EmptyBoardBlock { model.newTaskRequested = true }
+      EmptyBoardBlock(empty: model.projection?.index.emptyBoard(of: model.scope)) { model.requestNewTask() }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
   }
@@ -1330,6 +1329,8 @@ private struct BoardContentView: View {
 }
 
 private struct EmptyBoardBlock: View {
+  /// Nil while the board shows all projects.
+  let empty: EmptyScope?
   let newTask: () -> Void
   @Environment(Keymap.self) private var keymap
 
@@ -1339,14 +1340,17 @@ private struct EmptyBoardBlock: View {
         size: Theme.Metric.emptyTileSize, radius: Theme.Metric.emptyTileRadius, fill: Theme.tile,
         markSize: 16, style: .outlined(Theme.inkTertiary))
       VStack(spacing: 6) {
-        Text("No tasks yet")
+        Text(empty?.title ?? "No tasks yet")
           .font(Theme.Font.emptyTitle)
           .foregroundStyle(Theme.ink)
           .accessibilityAddTraits(.isHeader)
-        Text("Create a task for the work you hand to an agent. Its sessions, branch, and questions show up here.")
-          .font(Theme.Font.emptyBody)
-          .foregroundStyle(Theme.inkSecondary)
-          .lineSpacing(3)
+        Text(
+          empty?.body
+            ?? "Create a task for the work you hand to an agent. Its sessions, branch, and questions show up here."
+        )
+        .font(Theme.Font.emptyBody)
+        .foregroundStyle(Theme.inkSecondary)
+        .lineSpacing(3)
       }
       .frame(maxWidth: Theme.Metric.emptyTextMaxWidth)
       HStack(spacing: 10) {
@@ -1354,24 +1358,28 @@ private struct EmptyBoardBlock: View {
           ShortcutLabel(title: "New Task", keys: keymap.display(.newTask))
         }
         .buttonStyle(KanbanButtonStyle(kind: .secondary))
-        Text("or run")
+        if empty == nil {
+          Text("or run")
+            .font(Theme.Font.meta)
+            .foregroundStyle(Theme.inkTertiary)
+          Text(#"kan new "Fix the login redirect""#)
+            .font(Theme.Font.command)
+            .foregroundStyle(Theme.inkBody)
+            .textSelection(.enabled)
+            .padding(.horizontal, 10)
+            .frame(height: Theme.Metric.buttonHeight)
+            .background(RoundedRectangle(cornerRadius: Theme.Metric.rowRadius).fill(Theme.card))
+            .overlay(RoundedRectangle(cornerRadius: Theme.Metric.rowRadius).strokeBorder(Theme.cardBorder))
+        }
+      }
+      if empty == nil {
+        Text("Agent sessions that start without a task appear under Unassigned in the sidebar.")
           .font(Theme.Font.meta)
           .foregroundStyle(Theme.inkTertiary)
-        Text(#"kan new "Fix the login redirect""#)
-          .font(Theme.Font.command)
-          .foregroundStyle(Theme.inkBody)
-          .textSelection(.enabled)
-          .padding(.horizontal, 10)
-          .frame(height: Theme.Metric.buttonHeight)
-          .background(RoundedRectangle(cornerRadius: Theme.Metric.rowRadius).fill(Theme.card))
-          .overlay(RoundedRectangle(cornerRadius: Theme.Metric.rowRadius).strokeBorder(Theme.cardBorder))
+          .lineSpacing(3)
+          .frame(maxWidth: Theme.Metric.emptyTextMaxWidth)
+          .padding(.top, 6)
       }
-      Text("Agent sessions that start without a task appear under Unassigned in the sidebar.")
-        .font(Theme.Font.meta)
-        .foregroundStyle(Theme.inkTertiary)
-        .lineSpacing(3)
-        .frame(maxWidth: Theme.Metric.emptyTextMaxWidth)
-        .padding(.top, 6)
     }
     .multilineTextAlignment(.center)
     .fixedSize(horizontal: false, vertical: true)
