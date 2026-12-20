@@ -31,9 +31,9 @@ struct SessionListAction: Equatable {
 }
 
 extension BoardModel {
-  func isExpanded(_ list: SessionListKind) -> Bool {
+  func isExpanded(_ list: SessionListKind, on surface: FilingSurface = .board) -> Bool {
     switch list {
-    case .unassigned: unassignedExpanded && projection?.unassigned.isEmpty == false
+    case .unassigned: unassignedExpanded && projection(for: surface)?.unassigned.isEmpty == false
     case .dismissed: dismissedExpanded
     }
   }
@@ -53,11 +53,12 @@ extension BoardModel {
   }
 
   /// Leaves out the sessions that other writes hold, which the action would skip.
-  func action(for list: SessionListKind) -> SessionListAction {
+  func action(for list: SessionListKind, on surface: FilingSurface = .board) -> SessionListAction {
+    let listed = projection(for: surface)
     let onScreen =
       switch list {
-      case .unassigned: projection?.endedUnassigned ?? []
-      case .dismissed: projection?.dismissed.map(\.id) ?? []
+      case .unassigned: listed?.endedUnassigned ?? []
+      case .dismissed: listed?.dismissed.map(\.id) ?? []
       }
     return SessionListAction(list: list, sessions: onScreen.filter { !claimingSessions.contains($0) })
   }
@@ -74,10 +75,11 @@ extension BoardModel {
 struct SessionListMenu: View {
   let list: SessionListKind
   let model: BoardModel
+  var surface = FilingSurface.board
 
   var body: some View {
     Menu {
-      SessionListMenuItems(list: list, model: model)
+      SessionListMenuItems(list: list, model: model, surface: surface)
     } label: {
       Image(systemName: "ellipsis")
         .font(.system(size: 10, weight: .bold))
@@ -97,12 +99,13 @@ struct SessionListMenu: View {
 struct SessionListMenuItems: View {
   let list: SessionListKind
   let model: BoardModel
+  var surface = FilingSurface.board
 
   var body: some View {
-    let action = model.action(for: list)
+    let action = model.action(for: list, on: surface)
     Button(action.title) { model.run(action) }
       .disabled(action.sessions.isEmpty)
     Divider()
-    Button("\(model.isExpanded(list) ? "Collapse" : "Expand") \(list.title)") { model.toggle(list) }
+    Button("\(model.isExpanded(list, on: surface) ? "Collapse" : "Expand") \(list.title)") { model.toggle(list) }
   }
 }

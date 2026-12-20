@@ -223,8 +223,8 @@ private struct DraftEditor: View {
       await Task.yield()
       focused = true
     }
-    // Closing the New Task sheet hands the keyboard back to the window, not to this field.
-    .onChange(of: model.newTaskRequested) { if !model.newTaskRequested { focused = true } }
+    // Closing a sheet hands the keyboard back to the window, not to this field.
+    .onChange(of: model.sheetOpen) { if !model.sheetOpen { focused = true } }
   }
 
   private func save() {

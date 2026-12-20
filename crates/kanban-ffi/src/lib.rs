@@ -294,10 +294,16 @@ impl Board {
         self.user_op(TaskCommand::Unsnooze, &task_id)
     }
 
-    pub fn archive_all_done(&self, expected_count: u64) -> Result<u64, BoardError> {
+    /// `task_ids` limits it to the done tasks that a project's Done list shows.
+    #[uniffi::method(default(task_ids))]
+    pub fn archive_all_done(
+        &self,
+        expected_count: u64,
+        task_ids: Option<Vec<String>>,
+    ) -> Result<u64, BoardError> {
         Ok(self
             .kanban
-            .archive_all_done(now_ms(), Some(expected_count))?)
+            .archive_all_done(now_ms(), task_ids.as_deref(), Some(expected_count))?)
     }
 
     /// The threshold `auto_archive_done` reads once it holds the ledger lock. None turns it off.

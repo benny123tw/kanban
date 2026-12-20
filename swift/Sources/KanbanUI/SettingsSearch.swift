@@ -6,6 +6,7 @@ enum SettingsRowID: Hashable {
   case updates, appearance, notifications, autoArchive, dataFolder, eventLog
   case shortcut(KeyAction), resetShortcuts
   case healthCheck, replaceTools, agent(HookAgent), setUpAgents, instructions(HookAgent), tool(String), path, logs, toolsVersion
+  case newProject, project(String), repository(String), looseRepositories
 }
 
 struct SettingsSearchEntry: Equatable, Identifiable {
@@ -27,7 +28,7 @@ struct SettingsSearchGroup: Equatable, Identifiable {
 enum SettingsSearch {
   /// The rows each pane shows now, so a result never opens a pane without its row.
   @MainActor static func entries(
-    settings: SettingsModel, keymap: Keymap, updateStatus: UpdateStatus?
+    settings: SettingsModel, keymap: Keymap, updateStatus: UpdateStatus?, board: BoardModel? = nil
   ) -> [SettingsSearchEntry] {
     let general = [
       SettingsSearchEntry(
@@ -80,7 +81,23 @@ enum SettingsSearch {
     if settings.tools != nil {
       agentsAndTools.append(SettingsSearchEntry(id: .toolsVersion, pane: .agentsAndTools, label: "Version"))
     }
-    return agentsAndTools + general + shortcuts
+    return agentsAndTools + general + shortcuts + (board.map(projectEntries) ?? [])
+  }
+
+  @MainActor private static func projectEntries(_ board: BoardModel) -> [SettingsSearchEntry] {
+    let index = board.projection?.index ?? .empty
+    let projects = index.projects.map { project in
+      SettingsSearchEntry(
+        id: .project(project.id), pane: .projects, label: project.name,
+        terms: ["Project", "Favorite"] + index.repositories(in: project.id).flatMap { [$0.name, $0.folder] })
+    }
+    let loose = index.looseRepositories.map { repository in
+      SettingsSearchEntry(
+        id: .repository(repository.id), pane: .projects, label: repository.name,
+        terms: ["Repository", "Not in a project", repository.folder])
+    }
+    return [SettingsSearchEntry(id: .newProject, pane: .projects, label: "New Project", terms: ["Projects", "Repositories"])]
+      + projects + loose
   }
 
   /// Entries whose label, keys, or terms contain `query`, ignoring case and accents, grouped by

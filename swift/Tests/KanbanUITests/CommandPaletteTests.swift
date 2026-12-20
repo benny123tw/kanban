@@ -187,7 +187,7 @@ func controlChordsMoveThePaletteSelection(key: String, movement: KeyAction) thro
       return shortcut.flatMap(keymap.keymap.display)
     }
   }
-  #expect(keys(actions(model)) == ["⌘N", "⌘R", nil, "⌘2", "⌘3", "⌘4", "⌘5", "⌘6"])
+  #expect(keys(actions(model)) == ["⌘N", "⌘R", nil, "⌥⌘2", "⌥⌘3", "⌥⌘4", "⌥⌘5", "⌥⌘6"])
   keymap.keymap.clear(.refresh)
   #expect(keymap.keymap.bind(KeyChord("t", [.shift, .command]), to: .newTask) == nil)
   #expect(keys(Array(actions(model).prefix(3))) == ["⇧⌘T", nil, nil])

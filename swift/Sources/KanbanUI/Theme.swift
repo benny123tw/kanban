@@ -33,6 +33,7 @@ public enum Theme {
     return NSColor.controlAccentColor.withAlphaComponent(dark ? 0.16 : 0.12)
   })
   public static let field = Color.neutralOverlay(0.04)
+  static let tagFill = Color.neutralOverlay(0.06)
   public static let tile = Color(light: 0xEFEFF2, dark: 0x17181B)
   public static let markTile = Color(light: 0xE7E7EC, dark: 0x1F2024)
   public static let tileBorder = Color.neutralOverlay(0.08)

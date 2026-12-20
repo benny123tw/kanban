@@ -33,7 +33,7 @@ extension DetailTarget {
 extension BoardModel {
   /// Catch Up's rows that a row's context menu acts on: the selection when the row is in it, or else the row alone.
   func catchUpMenuRows(for row: DetailTarget) -> [CatchUpRow] {
-    let rows = projection?.catchUpRows ?? []
+    let rows = scoped?.catchUpRows ?? []
     guard let selection = selection(on: .catchUp), selection.rows.contains(row) else {
       return rows.filter { $0.id == row }
     }

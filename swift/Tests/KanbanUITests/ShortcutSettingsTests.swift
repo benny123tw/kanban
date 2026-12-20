@@ -52,12 +52,12 @@ private final class Recording {
         [.globalShowBoard, .globalCommandPalette],
         [
           .commandPalette, .newTask, .refresh, .showBoard, .showNeedsYou, .showWorking, .showWaiting, .showDone,
-          .showCatchUp, .back, .forward, .settings, .openBoard,
-        ],
+          .showCatchUp, .showAllProjects,
+        ] + KeyAction.favoriteSlots + [.back, .forward, .settings, .openBoard],
         [.boardCursorDown, .boardCursorUp, .boardFirst, .boardLast, .boardOpen],
         [.boardCursorLeft, .boardCursorRight],
         [.listExtendDown, .listExtendUp],
-        [.boardPalette, .boardShortcuts, .boardHalfPageDown, .boardHalfPageUp],
+        [.boardPalette, .boardShortcuts, .boardHalfPageDown, .boardHalfPageUp, .nextProject, .previousProject],
         [.detailNext, .detailPrevious],
         [.paletteDown, .paletteUp],
       ])
@@ -71,11 +71,13 @@ private final class Recording {
     let actions = ShortcutSettingsView.groups.dropFirst(2).flatMap(\.actions)
     #expect(
       actions.map { keymap.display($0) }
-        == ["j", "k", "gg", "G", "o", "h", "l", "⇧J", "⇧K", "/", "?", "⌃D", "⌃U", "j", "k", "⌃J", "⌃K"])
+        == [
+          "j", "k", "gg", "G", "o", "h", "l", "⇧J", "⇧K", "/", "?", "⌃D", "⌃U", "⌃Tab", "⌃⇧Tab", "j", "k", "⌃J", "⌃K",
+        ])
     #expect(
       actions.map { action in keymap.binding(for: action).map(action.spoken) } == [
         "J", "K", "G G", "Shift G", "O", "H", "L", "Shift J", "Shift K", "Slash", "Question mark", "Control D",
-        "Control U", "J", "K", "Control J", "Control K",
+        "Control U", "Control Tab", "Control Shift Tab", "J", "K", "Control J", "Control K",
       ])
   }
 
@@ -98,6 +100,13 @@ private final class Recording {
         == .chord(KeyChord("d", .control), typing: "d"))
     #expect(try key(kVK_Escape, "\u{1B}", for: .boardOpen) == .cancel)
     #expect(try key(kVK_Tab, "\t", for: .boardOpen) == .leave)
+    #expect(
+      try key(kVK_Tab, "\t", .control, for: .nextProject) == .chord(KeyChord("\t", .control), typing: "\t"))
+    #expect(
+      try key(kVK_Tab, "\u{19}", [.control, .shift], for: .previousProject)
+        == .chord(KeyChord("\t", [.control, .shift]), typing: "\u{19}"))
+    #expect(try key(kVK_Tab, "\t", for: .nextProject) == .leave)
+    #expect(try key(kVK_Tab, "\t", .control, for: .boardOpen) == .leave)
     #expect(try key(kVK_Delete, "\u{7F}", for: .boardOpen) == .clear)
     #expect(try key(kVK_ANSI_Keypad1, "1", .numericPad, for: .boardOpen) == .refused(KeyChord("1", []), .keypadKey))
     #expect(try key(kVK_ANSI_B, "b", .function, for: .boardOpen) == .refused(KeyChord("b", []), .fnKey))

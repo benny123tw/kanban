@@ -68,24 +68,28 @@ struct KeyboardShortcutsView: View {
 
   private var groups: some View {
     Grid(alignment: .topLeading, horizontalSpacing: 24, verticalSpacing: 16) {
+      // With the default keys, seven rows beside the board's seven, so the project keys add no height to the sheet. A
+      // rebound project key splits its row, and the sheet may then scroll.
       GridRow {
         group("Board and lists") {
           shortcuts(Self.pageRows(in: .board, keymap: keymap))
-        }
-        group("Task or session") {
-          shortcuts(Self.pageRows(in: .detail, keymap: keymap))
-        }
-      }
-      GridRow {
-        group("Command palette") {
-          shortcuts(Self.pageRows(in: .palette, keymap: keymap))
         }
         group("Anywhere in the window") {
           shortcuts("Toggle command palette", [.commandPalette])
           shortcuts("New task", [.newTask])
           shortcuts("Refresh", [.refresh])
-          shortcuts("Go to section", BoardSection.allCases.map(\.keyAction))
+          shortcuts(Self.numberedRows("Go to section", BoardSection.allCases.map(\.keyAction), keymap: keymap))
+          shortcuts(Self.numberedRows("Go to All projects / a favorite", KeyAction.projectKeys, keymap: keymap))
+          shortcuts("Next / previous project", [.nextProject, .previousProject])
           shortcuts("Back / forward", [.back, .forward])
+        }
+      }
+      GridRow {
+        group("Task or session") {
+          shortcuts(Self.pageRows(in: .detail, keymap: keymap))
+        }
+        group("Command palette") {
+          shortcuts(Self.pageRows(in: .palette, keymap: keymap))
         }
       }
       // Beside the global group, so the sheet grows no taller with both global shortcuts bound.
@@ -165,6 +169,17 @@ struct KeyboardShortcutsView: View {
   static func selectionRows(keymap: Keymap) -> [Row] {
     rows("Extend selection", [.listExtendDown, .listExtendUp], keymap: keymap, after: ["⇧↓", "⇧↑"])
       + [("Dismiss selected sessions", ["⌫", "⌘⌫"])]
+  }
+
+  /// Keys on consecutive digits with the same modifiers read as one keycap, such as ⌥⌘1–6, so the row fits the sheet.
+  static func numberedRows(_ title: String, _ actions: [KeyAction], keymap: Keymap) -> [Row] {
+    let chords = actions.compactMap(keymap.chord)
+    let digits = chords.compactMap(\.key.wholeNumberValue)
+    guard let first = chords.first, let last = digits.last, chords.count == actions.count,
+      digits.count == chords.count, chords.allSatisfy({ $0.modifiers == first.modifiers }),
+      zip(digits, digits.dropFirst()).allSatisfy({ $1 == $0 + 1 })
+    else { return rows(title, actions, keymap: keymap) }
+    return [(title, ["\(first.display)–\(last)"])]
   }
 
   static func globalRows(keymap: Keymap) -> [Row] {

@@ -274,8 +274,16 @@ extension PaletteWindowTests {
     hosted.model.unassignedExpanded = true
     hosted.model.dismissedExpanded = true
     await list.settle()
-    // Far enough up Dismissed that the collapse alone would leave the view among Unassigned's rows.
-    await list.scroll(to: list.bottom - 3_000)
+    // Far enough up Dismissed that the collapse alone would leave the view among Unassigned's rows. The lazy stack
+    // corrects its estimate of the end as it measures rows, so the scroll repeats until Dismissed's header is pinned.
+    try #require(
+      await eventually(in: hosted.window) {
+        await list.scroll(to: list.bottom - 3_000)
+        guard let picture = try? list.picture() else { return false }
+        return picture.difference(
+          at: 0, from: collapsed, at: Self.dismissedHeaderAtRest, height: Self.headerStrip, across: 20..<100)
+          < Self.similar
+      }, "Dismissed's header is not pinned")
 
     withAnimation(Theme.Motion.disclosure) { hosted.model.dismissedExpanded = false }
 
@@ -335,7 +343,7 @@ extension PaletteWindowTests {
   private func hostAShortList() async throws -> (Hosted, SessionList) {
     let (hosted, list) = try await hostLists(unassigned: 200, dismissed: 40)
     hosted.model.unassignedExpanded = true
-    hosted.model.unassignedNotice = .failed(String(repeating: "The session could not be assigned. ", count: 13))
+    hosted.model.unassignedNotice = .failed(String(repeating: "The session could not be assigned. ", count: 7))
     await list.settle()
     let height = list.scroll.bounds.height
     try #require(height < 2 * Theme.Metric.navRowHeight, "the list is \(height) pt tall")

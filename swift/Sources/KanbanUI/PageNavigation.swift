@@ -53,7 +53,8 @@ struct PageNavigationReader: NSViewRepresentable {
   /// Changing it stops a running swipe, so it cannot commit after the page changed under it.
   let cancellation: Int
   let update: (PageNavigationUpdate) -> Void
-  let keyDown: (NSEvent) -> Void
+  /// Returns true for a key the board took, which then goes no further.
+  let keyDown: (NSEvent) -> Bool
   let flagsChanged: (NSEvent) -> Void
   let keyWindowChanged: () -> Void
 
@@ -128,8 +129,7 @@ struct PageNavigationReader: NSViewRepresentable {
       case .otherMouseDown: return handleMouseButton(event)
       case .keyDown:
         // Menu shortcuts can consume a key before it reaches SwiftUI's focused view.
-        configuration?.keyDown(event)
-        return event
+        return configuration?.keyDown(event) == true ? nil : event
       case .flagsChanged:
         configuration?.flagsChanged(event)
         return event

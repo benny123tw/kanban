@@ -83,4 +83,12 @@ private struct TemporarySuite {
       let reopened = settings(nextLaunch)
       return reopened.appearance == .dark && reopened.autoArchive == .off && reopened.history.current == .shortcuts
     })
+
+  let data = try TemporaryDirectory()
+  defer { data.remove() }
+  BoardModel(dataDirectory: data.url.path, loadNow: false, defaults: suite.defaults).choose(Acme.acme)
+  #expect(
+    await eventually {
+      BoardModel(dataDirectory: data.url.path, loadNow: false, defaults: nextLaunch).chosenScope == Acme.acme
+    })
 }

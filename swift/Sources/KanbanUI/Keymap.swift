@@ -44,6 +44,16 @@ public enum KeyAction: String, CaseIterable, Sendable {
   case showWaiting = "app.showWaiting"
   case showDone = "app.showDone"
   case showCatchUp = "app.showCatchUp"
+  case showAllProjects = "app.showAllProjects"
+  case showFavorite1 = "app.showFavorite1"
+  case showFavorite2 = "app.showFavorite2"
+  case showFavorite3 = "app.showFavorite3"
+  case showFavorite4 = "app.showFavorite4"
+  case showFavorite5 = "app.showFavorite5"
+  case showFavorite6 = "app.showFavorite6"
+  case showFavorite7 = "app.showFavorite7"
+  case showFavorite8 = "app.showFavorite8"
+  case showFavorite9 = "app.showFavorite9"
   case back = "app.back"
   case forward = "app.forward"
   case settings = "app.settings"
@@ -60,6 +70,8 @@ public enum KeyAction: String, CaseIterable, Sendable {
   case boardShortcuts = "board.shortcuts"
   case boardHalfPageDown = "board.halfPageDown"
   case boardHalfPageUp = "board.halfPageUp"
+  case nextProject = "board.nextProject"
+  case previousProject = "board.previousProject"
   case listExtendDown = "list.extendDown"
   case listExtendUp = "list.extendUp"
   case detailNext = "detail.next"
@@ -74,12 +86,16 @@ public enum KeyAction: String, CaseIterable, Sendable {
     case .commandPalette: ("Command Palette", [.app], .chord(KeyChord("k")), false)
     case .newTask: ("New Task", [.app], .chord(KeyChord("n")), false)
     case .refresh: ("Refresh", [.app], .chord(KeyChord("r")), false)
-    case .showBoard: ("Go to \(BoardSection.board.title)", [.app], .chord(KeyChord("1")), false)
-    case .showNeedsYou: ("Go to \(BoardSection.needsYou.title)", [.app], .chord(KeyChord("2")), false)
-    case .showWorking: ("Go to \(BoardSection.working.title)", [.app], .chord(KeyChord("3")), false)
-    case .showWaiting: ("Go to \(BoardSection.waiting.title)", [.app], .chord(KeyChord("4")), false)
-    case .showDone: ("Go to \(BoardSection.done.title)", [.app], .chord(KeyChord("5")), false)
-    case .showCatchUp: ("Go to \(BoardSection.catchUp.title)", [.app], .chord(KeyChord("6")), false)
+    case .showBoard: ("Go to \(BoardSection.board.title)", [.app], .chord(KeyChord("1", .optionCommand)), false)
+    case .showNeedsYou: ("Go to \(BoardSection.needsYou.title)", [.app], .chord(KeyChord("2", .optionCommand)), false)
+    case .showWorking: ("Go to \(BoardSection.working.title)", [.app], .chord(KeyChord("3", .optionCommand)), false)
+    case .showWaiting: ("Go to \(BoardSection.waiting.title)", [.app], .chord(KeyChord("4", .optionCommand)), false)
+    case .showDone: ("Go to \(BoardSection.done.title)", [.app], .chord(KeyChord("5", .optionCommand)), false)
+    case .showCatchUp: ("Go to \(BoardSection.catchUp.title)", [.app], .chord(KeyChord("6", .optionCommand)), false)
+    case .showAllProjects: ("Go to All projects", [.app], .chord(KeyChord("0")), false)
+    case .showFavorite1, .showFavorite2, .showFavorite3, .showFavorite4, .showFavorite5, .showFavorite6,
+      .showFavorite7, .showFavorite8, .showFavorite9:
+      ("Go to favorite project \(favoriteSlot! + 1)", [.app], .chord(KeyChord(Character("\(favoriteSlot! + 1)"))), false)
     case .back: ("Back", [.app], .chord(KeyChord("[")), false)
     case .forward: ("Forward", [.app], .chord(KeyChord("]")), false)
     case .settings: ("Settings", [.app], .chord(KeyChord(",")), true)
@@ -95,6 +111,9 @@ public enum KeyAction: String, CaseIterable, Sendable {
     case .boardShortcuts: ("Toggle keyboard shortcuts", [.board, .list, .detail], .chord(KeyChord("/", .shift)), false)
     case .boardHalfPageDown: ("Scroll half a page down", [.board, .list, .detail], .chord(KeyChord("d", .control)), false)
     case .boardHalfPageUp: ("Scroll half a page up", [.board, .list, .detail], .chord(KeyChord("u", .control)), false)
+    case .nextProject: ("Next project", [.board, .list, .detail], .chord(KeyChord("\t", .control)), false)
+    case .previousProject:
+      ("Previous project", [.board, .list, .detail], .chord(KeyChord("\t", [.control, .shift])), false)
     case .listExtendDown: ("Extend selection down", [.list], .chord(KeyChord("j", .shift)), false)
     case .listExtendUp: ("Extend selection up", [.list], .chord(KeyChord("k", .shift)), false)
     case .detailNext: ("Next task or session", [.detail], .chord(KeyChord("j", [])), false)
@@ -103,6 +122,16 @@ public enum KeyAction: String, CaseIterable, Sendable {
     case .paletteUp: ("Move selection up", [.palette], .chord(KeyChord("k", .control)), false)
     }
   }
+
+  public static let favoriteSlots: [KeyAction] = [
+    .showFavorite1, .showFavorite2, .showFavorite3, .showFavorite4, .showFavorite5, .showFavorite6, .showFavorite7,
+    .showFavorite8, .showFavorite9,
+  ]
+
+  static let projectKeys: [KeyAction] = [.showAllProjects] + favoriteSlots
+
+  /// Which favorite the action shows, counting from 0 in the sidebar's order.
+  var favoriteSlot: Int? { Self.favoriteSlots.firstIndex(of: self) }
 
   public var title: String { entry.title }
   public var scopes: Set<KeyScope> { entry.scopes }
@@ -113,10 +142,14 @@ public enum KeyAction: String, CaseIterable, Sendable {
 
   var acceptsRepeat: Bool {
     switch self {
-    case .boardOpen, .boardPalette, .boardShortcuts: false
+    case .boardOpen, .boardPalette, .boardShortcuts, .nextProject, .previousProject: false
     default: true
     }
   }
+
+  /// SwiftUI's focus handling takes ⌃Tab and ⌃⇧Tab before the board's key handlers. The board window's key monitor
+  /// sees them first, and it handles only these actions.
+  var takesTabChords: Bool { self == .nextProject || self == .previousProject }
 
   var isPageAction: Bool { scopes.contains(where: \.isPage) }
 
@@ -282,13 +315,21 @@ public final class Keymap {
   private var bindings: [KeyAction: KeyBinding]
   /// Stored entries this version doesn't edit, written back unchanged.
   @ObservationIgnored private var preserved: [String: Any]
+  /// Defaults that a stored binding holds the chord of. They are unbound but not cleared, so a write leaves them out
+  /// and they come back once the chord is free when the keymap is read again.
+  @ObservationIgnored private var displaced: Set<KeyAction>
   private let defaults: UserDefaults
   private let didChange: @MainActor () -> Void
 
   public init(defaults: UserDefaults = .standard, didChange: @escaping @MainActor () -> Void = {}) {
     let stored = KeyBindingsStorage.decode(defaults.object(forKey: Self.defaultsKey))
-    bindings = Self.resolve(stored.overrides)
+    let resolved = Self.resolve(stored.overrides)
+    bindings = resolved
     preserved = stored.preserved
+    displaced = Set(
+      Self.defaultBindings.keys.filter { action in
+        resolved[action] == nil && stored.overrides[action].map { $0 != nil } ?? true
+      })
     self.defaults = defaults
     self.didChange = didChange
   }
@@ -390,6 +431,7 @@ public final class Keymap {
       updated[other] = nil
     }
     updated[action] = binding
+    displaced.remove(action)
     commit(updated)
     return nil
   }
@@ -398,15 +440,20 @@ public final class Keymap {
     precondition(!action.isFixed, "\(action) is fixed")
     var updated = bindings
     updated[action] = nil
-    commit(updated)
+    let wasDisplaced = displaced.remove(action) != nil
+    commit(updated, storing: wasDisplaced)
   }
 
-  public func resetAll() { commit(Self.defaultBindings) }
+  public func resetAll() {
+    displaced = []
+    commit(Self.defaultBindings)
+  }
 
-  private func commit(_ updated: [KeyAction: KeyBinding]) {
-    guard updated != bindings else { return }
+  /// `storing` writes even when no binding changes, as when the user clears a displaced default.
+  private func commit(_ updated: [KeyAction: KeyBinding], storing: Bool = false) {
+    guard updated != bindings || storing else { return }
     bindings = updated
-    if let value = KeyBindingsStorage.encode(bindings, preserving: preserved) {
+    if let value = KeyBindingsStorage.encode(bindings, preserving: preserved, leavingOut: displaced) {
       defaults.set(value, forKey: Self.defaultsKey)
     } else {
       defaults.removeObject(forKey: Self.defaultsKey)
@@ -425,7 +472,7 @@ public final class Keymap {
     if KeyChord.reservedBySystem.contains(chord) { return .reservedBySystem }
     if let item = chord.menuItem(typing: typed) { return .usedByMenu(item) }
     if let refusal = action.scopes.compactMap({ $0.refusal(for: chord) }).first { return refusal }
-    guard chord.isRecordable else { return .unsupportedKey }
+    guard chord.isRecordable || chord.isTabChord && action.takesTabChords else { return .unsupportedKey }
     if action.scopes.contains(where: { $0.overlaps(.palette) }),
       chord.paletteSelectionAlias != nil || chord.isPaletteEditingKey && action.defaultChord != chord
     {
@@ -491,9 +538,12 @@ enum KeyBindingsStorage {
     return (overrides, preserved)
   }
 
-  static func encode(_ bindings: [KeyAction: KeyBinding], preserving preserved: [String: Any]) -> [String: Any]? {
+  static func encode(
+    _ bindings: [KeyAction: KeyBinding], preserving preserved: [String: Any], leavingOut displaced: Set<KeyAction> = []
+  ) -> [String: Any]? {
     var stored = preserved
-    for action in KeyAction.allCases where !action.isFixed && bindings[action] != action.defaultBinding {
+    for action in KeyAction.allCases
+    where !action.isFixed && !displaced.contains(action) && bindings[action] != action.defaultBinding {
       stored[action.rawValue] = bindings[action].map { entry($0.trigger) } ?? cleared
     }
     return stored.isEmpty ? nil : ["version": version, "bindings": stored]

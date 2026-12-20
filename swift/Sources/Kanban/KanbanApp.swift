@@ -78,6 +78,7 @@ private struct KanbanApp: App {
     Window("Settings", id: BoardPresenter.settingsWindowID) {
       SettingsView(
         settings: settings,
+        board: model,
         setUpBusy: gate.guide?.isBusy == true,
         updateStatus: updateStatus
       ) {
@@ -96,6 +97,10 @@ private struct KanbanApp: App {
       SetupRoot(model: model, setup: gate)
         .background(WindowReader { presenter.track($0) })
         .environment(keymap)
+        .editsProjects {
+          settings.showProjects()
+          presenter.present(.settings)
+        }
     }
     // Never opens itself: AppDelegate presents it on launch and reopen.
     .defaultLaunchBehavior(.suppressed)
@@ -121,10 +126,14 @@ private struct KanbanApp: App {
         Divider()
         Button("Back") { model.goBack() }
           .keyboardShortcut(keymap.keyboardShortcut(for: .back))
-          .disabled(gate.isShowing || !model.canGoBack || model.newTaskRequested)
+          .disabled(gate.isShowing || !model.canGoBack || model.sheetOpen)
         Button("Forward") { model.goForward() }
           .keyboardShortcut(keymap.keyboardShortcut(for: .forward))
-          .disabled(gate.isShowing || !model.canGoForward || model.newTaskRequested)
+          .disabled(gate.isShowing || !model.canGoForward || model.sheetOpen)
+        Divider()
+        ProjectCommands(model: model, keymap: keymap, available: !gate.isShowing && !model.sheetOpen) {
+          presenter.present()
+        }
       }
     }
   }
@@ -153,8 +162,34 @@ private struct KanbanApp: App {
   }
 }
 
+/// The keys also work from Settings or the popover, so each brings the board forward first.
+private struct ProjectCommands: View {
+  let model: BoardModel
+  let keymap: Keymap
+  let available: Bool
+  let presentBoard: @MainActor () -> Void
+
+  var body: some View {
+    Button("All Projects") {
+      presentBoard()
+      model.chooseByKey(nil)
+    }
+    .keyboardShortcut(keymap.keyboardShortcut(for: .showAllProjects))
+    .disabled(!available || model.projection == nil)
+    let favorites = model.projection?.index.favorites ?? []
+    ForEach(Array(KeyAction.favoriteSlots.enumerated()), id: \.offset) { slot, action in
+      Button(favorites.indices.contains(slot) ? favorites[slot].name : "Favorite Project \(slot + 1)") {
+        presentBoard()
+        model.chooseFavorite(at: slot)
+      }
+      .keyboardShortcut(keymap.keyboardShortcut(for: action))
+      .disabled(!available || !favorites.indices.contains(slot))
+    }
+  }
+}
+
 @MainActor private func paletteAvailable(model: BoardModel, gate: SetupGate) -> Bool {
-  !gate.isShowing && !model.newTaskRequested && model.draft == nil
+  !gate.isShowing && !model.sheetOpen && model.draft == nil
 }
 
 private struct AppInfoCommands: Commands {

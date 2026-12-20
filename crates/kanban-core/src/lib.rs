@@ -901,16 +901,22 @@ impl Kanban {
         })
     }
 
-    /// Archive every eligible task under one ledger lock. A caller that showed a confirmation
-    /// can require the same count before any operations are appended.
+    /// Archive every eligible task under one ledger lock, or only those of `among` when the board
+    /// shows one project. A caller that showed a confirmation can require the same count before any
+    /// operations are appended.
     pub fn archive_all_done(
         &self,
         now_ms: u64,
+        among: Option<&[String]>,
         expected_count: Option<u64>,
     ) -> Result<u64, BoardError> {
         self.store().transact(|ledger| {
+            let listed = |task: &Task| among.is_none_or(|ids| ids.contains(&task.id));
             let ops = archive_ops(
-                ledger.tasks.iter().filter(|task| task.can_archive()),
+                ledger
+                    .tasks
+                    .iter()
+                    .filter(|task| task.can_archive() && listed(task)),
                 "user",
                 now_ms,
             );

@@ -34,7 +34,12 @@ private let shiftCommandT = KeyChord("t", [.shift, .command])
     let keymap = TemporaryKeymap()
     #expect(
       KeyAction.allCases.filter { $0.scopes.contains(.app) }.map(keymap.keymap.display)
-        == ["⌘K", "⌘N", "⌘R", "⌘1", "⌘2", "⌘3", "⌘4", "⌘5", "⌘6", "⌘[", "⌘]", "⌘,", "⌘O"])
+        == [
+          "⌘K", "⌘N", "⌘R", "⌥⌘1", "⌥⌘2", "⌥⌘3", "⌥⌘4", "⌥⌘5", "⌥⌘6", "⌘0", "⌘1", "⌘2", "⌘3", "⌘4", "⌘5", "⌘6",
+          "⌘7", "⌘8", "⌘9", "⌘[", "⌘]", "⌘,", "⌘O",
+        ])
+    #expect(keymap.keymap.display(.nextProject) == "⌃Tab")
+    #expect(keymap.keymap.display(.previousProject) == "⌃⇧Tab")
     #expect(KeyAction.allCases.filter(\.isFixed) == [.settings, .openBoard])
     #expect(KeyAction.allCases.filter { $0.defaultBinding == nil } == [.globalCommandPalette])
     for action in KeyAction.allCases {
@@ -42,6 +47,45 @@ private let shiftCommandT = KeyChord("t", [.shift, .command])
       #expect(keymap.keymap.refusal(for: chord, binding: action) == nil, "\(action)")
     }
     #expect(keymap.stored == nil)
+  }
+
+  /// The page keys and the project keys take ⌥⌘ and ⌘ with every digit, which macOS and the menu bar leave free.
+  @Test func theDigitChordsCollideWithNothing() {
+    for digit in "0123456789" {
+      for chord in [KeyChord(digit), KeyChord(digit, .optionCommand)] {
+        #expect(!KeyChord.reservedBySystem.contains(chord), "\(chord.display)")
+        #expect(chord.menuItem(typing: nil) == nil, "\(chord.display)")
+      }
+    }
+  }
+
+  /// Shift-Tab types the back-tab character, so ⌃⇧Tab reads as Tab with Shift on every page.
+  @Test func controlTabAndControlShiftTabStepThroughTheProjectsOnEveryPage() {
+    let keymap = TemporaryKeymap().keymap
+    let controlTab = ShortcutPress(key: .tab, characters: "\t", modifiers: .control)
+    let controlShiftTab = ShortcutPress(key: .backTab, characters: "\u{19}", modifiers: [.control, .shift])
+    let controlShiftTabAsTab = ShortcutPress(key: .tab, characters: "\u{19}", modifiers: [.control, .shift])
+    for scope in [KeyScope.board, .list, .detail] {
+      #expect(keymap.action(for: controlTab, in: scope) == .nextProject)
+      #expect(keymap.action(for: controlShiftTab, in: scope) == .previousProject)
+      #expect(keymap.action(for: controlShiftTabAsTab, in: scope) == .previousProject)
+    }
+    #expect(keymap.action(for: ShortcutPress(key: .tab, characters: "\t"), in: .board) == nil)
+    #expect(keymap.action(for: ShortcutPress(key: .tab, characters: "\t", modifiers: .control), in: .palette) == nil)
+    let held = ShortcutPress(key: .tab, characters: "\t", modifiers: .control, phase: .repeat)
+    #expect(keymap.action(for: held, in: .board) == nil)
+  }
+
+  /// Only the window's key monitor sees ⌃Tab, and it handles only the project keys.
+  @Test func onlyTheProjectKeysTakeATabChord() {
+    let keymap = TemporaryKeymap().keymap
+    #expect(keymap.refusal(for: KeyChord("\t", .control), binding: .boardOpen) == .unsupportedKey)
+    #expect(keymap.refusal(for: KeyChord("\t", [.control, .option]), binding: .nextProject) == .unsupportedKey)
+    #expect(keymap.refusal(for: KeyChord("\t", []), binding: .nextProject) == .unsupportedKey)
+    #expect(keymap.refusal(for: KeyChord("\t", .control), binding: .previousProject) == .usedBy(.nextProject))
+    #expect(keymap.bind(KeyChord("]", []), to: .nextProject) == nil)
+    #expect(keymap.bind(KeyChord("\t", .control), to: .previousProject) == nil)
+    #expect(keymap.display(.previousProject) == "⌃Tab")
   }
 
   @Test func shiftedAndUppercaseLettersStoreTheBaseLetterWithShift() {
@@ -247,6 +291,33 @@ private let shiftCommandT = KeyChord("t", [.shift, .command])
     #expect(try load(["app.commandPalette": "none", "app.back": entry("k")]) == ["⌘N", "⌘R", nil, "⌘K", "⌘,"])
     #expect(try load(["app.newTask": entry("t", [])]) == defaults)
     #expect(try load(["app.settings": entry("p")]) == defaults)
+  }
+
+  /// ⌘3 bound to New Task before the favorite keys existed keeps it from Go to favorite project 3, and a later write
+  /// must not store that favorite as cleared, so it gets ⌘3 back once New Task lets go.
+  @Test func aDefaultThatAStoredBindingDisplacesIsNotStoredAsCleared() throws {
+    let commandThree = ["key": "3", "modifiers": ["command"]] as [String: Any]
+    let temporary = TemporaryKeymap(stored: ["version": 1, "bindings": ["app.newTask": commandThree]] as [String: Any])
+    let keymap = temporary.keymap
+    #expect(keymap.display(.newTask) == "⌘3")
+    #expect(keymap.display(.showFavorite3) == nil)
+
+    #expect(keymap.bind(shiftCommandT, to: .refresh) == nil)
+    let written = try #require(temporary.stored?["bindings"] as? [String: Any])
+    #expect(written["app.showFavorite3"] == nil)
+    #expect(temporary.reopened().display(.showFavorite3) == nil)
+
+    #expect(keymap.bind(KeyChord("n"), to: .newTask) == nil)
+    #expect(temporary.reopened().display(.showFavorite3) == "⌘3")
+
+    keymap.clear(.showFavorite4)
+    #expect(keymap.bind(KeyChord("4"), to: .newTask) == nil)
+    #expect(keymap.bind(KeyChord("n"), to: .newTask) == nil)
+    #expect(temporary.reopened().display(.showFavorite4) == nil, "a clear the user made stays")
+
+    let cleared = TemporaryKeymap(stored: ["version": 1, "bindings": ["app.newTask": commandThree]] as [String: Any])
+    cleared.keymap.clear(.showFavorite3)
+    #expect((cleared.stored?["bindings"] as? [String: Any])?["app.showFavorite3"] as? String == "none")
   }
 
   @Test func helpAndShortcutsFollowTheEffectiveBinding() throws {
