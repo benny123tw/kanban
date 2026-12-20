@@ -80,7 +80,7 @@ kan hooks uninstall (--agent <AGENT>... | --all)
 | State | Meaning |
 |---|---|
 | `not_found` | The agent has no config directory |
-| `not_connected` | Kanban's hooks are missing, or a handler needs repair |
+| `not_connected` | No event has a working Kanban hook: they are missing, or every one needs repair |
 | `partial` | Some of Kanban's hooks are there, and others are missing or need repair |
 | `connected` | Kanban's hooks are there |
 | `invalid` | The config cannot be read or parsed |
@@ -90,7 +90,7 @@ kan hooks uninstall (--agent <AGENT>... | --all)
 - `uninstall` requires exactly one of `--agent` or `--all`. `--agent` edits the config that `CLAUDE_CONFIG_DIR` or `CODEX_HOME` names. `--all` removes Kanban's hooks from every Claude Code and Codex config that has them, and Kanban's instructions from every file where it added them.
 - An agent whose config directory does not exist reports `not_found` and is never written. A config that cannot be parsed reports `invalid` and is left untouched.
 
-A command that fails for one agent still handles the others, and exits 1.
+A command that fails for one agent still handles the others, and exits 1. The exception is `uninstall --all`, which changes nothing if it cannot check every file.
 
 ## Tell agents how to use the board
 
