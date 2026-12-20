@@ -42,4 +42,5 @@ commit_parsers = [
 ]
 tag_pattern = "^v[0-9]+\\.[0-9]+\\.[0-9]+(-rc\\.[0-9]+)?$"
 sort_commits = "oldest"
-topo_order = true
+# Leave `topo_order` off. With it, git-cliff keeps the tags in name order, so v0.10.0 comes before
+# v0.9.0 and `--latest` reads the range between them backwards.
