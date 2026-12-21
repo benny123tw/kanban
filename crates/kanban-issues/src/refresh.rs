@@ -6,9 +6,9 @@ use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use kanban_core::issues::{IssueCopyStore, IssueServer, TaskIssue};
+use kanban_core::issues::{Candidate, CandidateServers, IssueCopyStore, IssueServer, TaskIssue};
 use kanban_core::{
-    now_ms, BoardError, FailedRead, IssueKey, IssueProblem, IssueSystem, IssueValues,
+    now_ms, BoardError, FailedRead, IssueKey, IssueProblem, IssueServers, IssueSystem, IssueValues,
 };
 
 use crate::connection::{Connection, Issues};
@@ -20,7 +20,43 @@ const REQUESTS_AT_ONCE: usize = 4;
 /// Each save replaces `issues.json`, and the board reads it again.
 const SAVE_GAP: Duration = Duration::from_secs(1);
 
+/// How long an answer about a candidate counts. Most candidates are words with a number, such as `utf-8`, and the
+/// server has no such issue. An issue that is created later is found after this time.
+const CANDIDATE_GAP_MS: u64 = 60 * 60 * 1000;
+
 type Outcome = (IssueKey, Result<IssueValues, FailedRead>);
+
+/// What the branches of the board name, for a refresh of all of it
+pub struct Candidates<'a> {
+    pub named: Vec<Candidate>,
+    /// Asked before each request for a candidate, because the user can turn the suggestions off during a refresh
+    pub wanted: &'a (dyn Fn() -> bool + Sync),
+}
+
+impl Candidates<'_> {
+    /// Those to ask for now
+    fn due(&self) -> impl Iterator<Item = &TaskIssue> {
+        let open = self.named.iter().filter(|candidate| !candidate.declined);
+        open.map(|candidate| &candidate.issue)
+            .filter(|issue| is_due(issue, now_ms()))
+    }
+
+    fn servers(&self, servers: &IssueServers) -> CandidateServers {
+        let server_of = |key: &IssueKey| Some(servers.get(key.system())?.id.clone());
+        let keys = self.named.iter().map(|candidate| &candidate.issue.key);
+        keys.filter_map(|key| Some((key.clone(), server_of(key)?)))
+            .collect()
+    }
+}
+
+/// A problem of the server or the token says nothing about the issue, so the next round asks again.
+fn is_due(candidate: &TaskIssue, now_ms: u64) -> bool {
+    candidate.last_try.is_none_or(|last| {
+        let answered = last.problem.is_none_or(IssueProblem::is_refusal);
+        // A saved time that is still to come is from a clock that was wrong.
+        !answered || now_ms.abs_diff(last.ts_ms) >= CANDIDATE_GAP_MS
+    })
+}
 
 /// Ends refreshes for good. A request cannot be stopped, but nothing is sent or saved after `close` returns.
 #[derive(Default)]
@@ -55,43 +91,54 @@ impl<S: TokenStore> Issues<S> {
     /// that refuses the token or does not answer gets one or two requests, and its other issues share that outcome.
     /// A server that is disconnected or replaced meanwhile gets no more requests, and none of its answers is saved.
     ///
+    /// `candidates` are asked for in the same way after the linked issues, each at most once an hour while the server
+    /// answers.
+    ///
     /// It returns after the last request, or early with the error when the outcomes cannot be saved. True means that a
     /// server did not answer at all, so another try can go better soon.
     pub fn refresh(
         &self,
         linked: &[TaskIssue],
+        candidates: Option<&Candidates<'_>>,
         copies: &IssueCopyStore,
         gate: &RefreshGate,
     ) -> Result<bool, IssueError> {
         let servers = self.servers()?;
         let rounds: Vec<_> = IssueSystem::ALL
             .into_iter()
-            .filter_map(|system| Some((system, servers.get(system)?, keys_of(system, linked))))
-            .filter(|(_, _, keys)| !keys.is_empty())
+            .filter_map(|system| {
+                let asks = asks_of(system, linked, candidates);
+                Some((system, servers.get(system)?, asks))
+            })
+            .filter(|(_, _, asks)| !asks.is_empty())
             .collect();
         if rounds.is_empty() {
             return Ok(false);
         }
         let unsaved = AtomicBool::new(false);
         let ended = || gate.is_closed() || unsaved.load(Ordering::SeqCst);
+        let wants_candidates = || candidates.is_some_and(|candidates| (candidates.wanted)());
+        let named = candidates.map(|candidates| candidates.servers(&servers));
         // A server connected after this check answers later, and the copies keep the newest try.
         let save = |mut outcomes: Vec<Outcome>| {
             let now = self.servers.load()?;
             outcomes.retain(|(key, _)| now.get(key.system()) == servers.get(key.system()));
-            match outcomes.is_empty() {
-                true => Ok(()),
-                false => copies.record(&outcomes),
+            match (outcomes.is_empty(), &named) {
+                (true, _) => Ok(()),
+                (false, Some(named)) => copies.record_with_candidates(&outcomes, named),
+                (false, None) => copies.record(&outcomes),
             }
         };
         thread::scope(|scope| {
             let (send, outcomes) = mpsc::channel();
             let rounds: Vec<_> = rounds
                 .into_iter()
-                .map(|(system, server, keys)| {
-                    let (send, ended) = (send.clone(), &ended);
+                .map(|(system, server, asks)| {
+                    let (send, ended, wants_candidates) = (send.clone(), &ended, &wants_candidates);
                     scope.spawn(move || {
                         let ended = || ended() || !self.is_connected(system, server);
-                        self.refresh_server(system, server, keys, &send, &ended)
+                        let round = (asks, wants_candidates as &(dyn Fn() -> bool + Sync));
+                        self.refresh_server(system, server, round, &send, &ended)
                     })
                 })
                 .collect();
@@ -117,7 +164,7 @@ impl<S: TokenStore> Issues<S> {
         &self,
         system: IssueSystem,
         server: &IssueServer,
-        keys: VecDeque<IssueKey>,
+        (asks, wants_candidates): (VecDeque<Ask>, &(dyn Fn() -> bool + Sync)),
         send: &Sender<Outcome>,
         ended: &(impl Fn() -> bool + Sync),
     ) -> bool {
@@ -125,14 +172,14 @@ impl<S: TokenStore> Issues<S> {
             return false;
         }
         match self.open_server(system, server) {
-            Ok(connection) => Round::new(&connection, keys).run(send, ended),
+            Ok(connection) => Round::new(&connection, asks, wants_candidates).run(send, ended),
             Err(_) => {
                 let failed = FailedRead {
                     ts_ms: now_ms(),
                     problem: IssueProblem::NoToken,
                 };
-                for key in keys {
-                    let _ = send.send((key, Err(failed)));
+                for ask in asks {
+                    let _ = send.send((ask.key, Err(failed)));
                 }
                 false
             }
@@ -140,19 +187,40 @@ impl<S: TokenStore> Issues<S> {
     }
 }
 
-/// Each issue once. The one with the oldest try comes first, so that each gets its turn, also when no round reaches them
-/// all. A server that fails as a whole marks every issue at the same time, and then the oldest values decide.
-fn keys_of(system: IssueSystem, linked: &[TaskIssue]) -> VecDeque<IssueKey> {
+struct Ask {
+    key: IssueKey,
+    /// Whether only a branch names it
+    is_candidate: bool,
+}
+
+/// Each issue once, the linked ones first. Within each, the one with the oldest try comes first, so that each gets its
+/// turn, also when no round reaches them all. A server that fails as a whole marks every issue at the same time, and
+/// then the oldest values decide.
+fn asks_of(
+    system: IssueSystem,
+    linked: &[TaskIssue],
+    candidates: Option<&Candidates<'_>>,
+) -> VecDeque<Ask> {
     let mut seen = HashSet::new();
+    let linked = linked.iter().map(|issue| (issue, false));
+    let candidates = candidates.into_iter().flat_map(Candidates::due);
     let mut issues: Vec<_> = linked
-        .iter()
-        .filter(|issue| issue.key.system() == system && seen.insert(&issue.key))
+        .chain(candidates.map(|issue| (issue, true)))
+        .filter(|(issue, _)| issue.key.system() == system && seen.insert(&issue.key))
         .collect();
-    issues.sort_by_key(|issue| {
+    issues.sort_by_key(|(issue, is_candidate)| {
         let read_ms = issue.values.as_ref().map(|values| values.read_ms);
-        (issue.last_try.map(|last| last.ts_ms), read_ms)
+        (
+            *is_candidate,
+            issue.last_try.map(|last| last.ts_ms),
+            read_ms,
+        )
     });
-    issues.into_iter().map(|issue| issue.key.clone()).collect()
+    let asks = issues.into_iter().map(|(issue, is_candidate)| Ask {
+        key: issue.key.clone(),
+        is_candidate,
+    });
+    asks.collect()
 }
 
 /// Saves the first outcome at once and then what came in each `SAVE_GAP`, until every sender is gone.
@@ -188,16 +256,22 @@ enum Server {
 /// One server's part of a refresh
 struct Round<'a> {
     connection: &'a Connection,
-    keys: Mutex<VecDeque<IssueKey>>,
+    asks: Mutex<VecDeque<Ask>>,
+    wants_candidates: &'a (dyn Fn() -> bool + Sync),
     server: Mutex<Server>,
     unanswered: AtomicBool,
 }
 
 impl<'a> Round<'a> {
-    fn new(connection: &'a Connection, keys: VecDeque<IssueKey>) -> Self {
+    fn new(
+        connection: &'a Connection,
+        asks: VecDeque<Ask>,
+        wants_candidates: &'a (dyn Fn() -> bool + Sync),
+    ) -> Self {
         Self {
             connection,
-            keys: Mutex::new(keys),
+            asks: Mutex::new(asks),
+            wants_candidates,
             server: Mutex::new(Server::Unproven),
             unanswered: AtomicBool::new(false),
         }
@@ -213,15 +287,15 @@ impl<'a> Round<'a> {
                 *server = Server::Answered;
             }
         }
-        let left = lock(&self.keys).len();
+        let left = lock(&self.asks).len();
         thread::scope(|scope| {
             for _ in 0..left.min(REQUESTS_AT_ONCE) {
                 scope.spawn(|| while self.read_next(send, ended) {});
             }
         });
         if let Server::Failed(failed) = *lock(&self.server) {
-            for key in lock(&self.keys).drain(..) {
-                let _ = send.send((key, Err(failed)));
+            for ask in lock(&self.asks).drain(..) {
+                let _ = send.send((ask.key, Err(failed)));
             }
         }
         self.unanswered.into_inner()
@@ -232,9 +306,12 @@ impl<'a> Round<'a> {
         if ended() || matches!(*lock(&self.server), Server::GaveUp | Server::Failed(_)) {
             return false;
         }
-        let Some(key) = lock(&self.keys).pop_front() else {
+        let Some(Ask { key, is_candidate }) = lock(&self.asks).pop_front() else {
             return false;
         };
+        if is_candidate && !(self.wants_candidates)() {
+            return true;
+        }
         let read = match self.connection.read(&key) {
             Ok(values) => Ok(values),
             Err(error) => match self.judge(error.failed_read(), ended) {

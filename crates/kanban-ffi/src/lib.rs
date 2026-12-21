@@ -47,8 +47,8 @@ pub use instructions::{
 };
 pub use issues::{
     issue_server_address, CheckedIssueServer, IssueConnectionError, IssueConnections, IssuePreview,
-    IssueProblem, IssueReadError, IssueServer, IssueServerAddress, IssueSystem, IssueTry,
-    IssueValues, IssuesToRefresh, ReadIssue, TaskIssue,
+    IssueProblem, IssueReadError, IssueServer, IssueServerAddress, IssueSuggestion, IssueSystem,
+    IssueTry, IssueValues, IssuesToRefresh, ReadIssue, TaskIssue,
 };
 pub use observer::{BoardIssue, BoardNotification, BoardObserver, ObserverError};
 pub use projects::{BoardScope, Project, Repository, ScopeMembers};
@@ -63,8 +63,8 @@ pub use snapshot::{
     TaskOpKind, TaskRollup, TaskStatus, TaskView,
 };
 
-use kanban_issues::{IssueError, Issues, RefreshGate, SecurityTool, TokenStore};
-use reading::Reading;
+use kanban_issues::{Candidates, IssueError, Issues, RefreshGate, SecurityTool, TokenStore};
+use reading::{Reading, Suggestions};
 
 uniffi::setup_scaffolding!();
 
@@ -73,6 +73,7 @@ uniffi::setup_scaffolding!();
 pub struct Board {
     kanban: Kanban,
     seen: Arc<SeenStore>,
+    suggestions: Arc<Suggestions>,
     explicit_directory: bool,
     live: live::LiveBoard,
     auto_archive_days: AtomicU32,
@@ -123,11 +124,32 @@ impl Board {
     /// the canonical ID. Call off the UI thread.
     pub fn link_issue(&self, task_id: String, issue: Arc<ReadIssue>) -> Result<String, BoardError> {
         let ReadIssue(values) = &*issue;
-        let id = self.user_op(TaskCommand::Link(&values.key), &task_id)?;
-        // The link stands without the copy, which the next refresh reads again.
-        let copy = [(values.key.clone(), Ok(values.clone()))];
-        let _ = self.kanban.issue_copies().record(&copy);
-        Ok(id)
+        self.link(TaskCommand::Link(&values.key), &task_id, values)
+    }
+
+    /// Whether the board suggests the issues that branches name, which is off at first. The next reading of the board
+    /// follows it, and a running `refresh_issues` asks for no more of them.
+    pub fn set_suggests_issues(&self, on: bool) {
+        self.suggestions.turn(on);
+    }
+
+    /// Links the task to the issue that the board suggests for it, with the values that the board shows. `key` is
+    /// `IssueSuggestion.key`. Fails when the board no longer suggests that issue. Returns the canonical ID. Call off
+    /// the UI thread.
+    pub fn link_suggested_issue(&self, task_id: String, key: String) -> Result<String, BoardError> {
+        let issue = self.ask(|reading| reading.suggested(&task_id, &key))??;
+        self.link(TaskCommand::LinkSuggested(&issue.key), &task_id, &issue)
+    }
+
+    /// Never suggests the issue for the task again. It fails as `link_suggested_issue` does. Returns the canonical ID.
+    /// Call off the UI thread.
+    pub fn decline_suggested_issue(
+        &self,
+        task_id: String,
+        key: String,
+    ) -> Result<String, BoardError> {
+        let issue = self.ask(|reading| reading.suggested(&task_id, &key))??;
+        self.user_op(TaskCommand::Decline(&issue.key), &task_id)
     }
 
     /// Returns the canonical ID. Call off the UI thread.
@@ -135,20 +157,27 @@ impl Board {
         self.user_op(TaskCommand::Unlink, &task_id)
     }
 
-    /// Reads the issues from the connected servers and saves what came of it. While the board is live, the result is
-    /// published before the call returns. It can take 20 seconds or more, and holds no lock while it waits. Two calls at
-    /// once would read each issue twice. Call off the UI thread.
+    /// Reads the issues from the connected servers and saves what came of it. While the board suggests issues, `All` and
+    /// `OpenTasks` also ask for those that branches name, each at most once an hour. While the board is live, the
+    /// result is published before the call returns. It can take 20 seconds or more, and holds no lock while it waits.
+    /// Two calls at once would read each issue twice. Call off the UI thread.
     ///
     /// True means that a server did not answer at all, so a try with `Unanswered` can go better soon.
     pub fn refresh_issues(&self, which: IssuesToRefresh) -> Result<bool, BoardError> {
-        let linked = match self.live.publication()? {
-            Some(current) => current.reading.linked_issues(&which),
-            None => self.read()?.linked_issues(&which),
-        };
+        let asks_candidates = matches!(which, IssuesToRefresh::All | IssuesToRefresh::OpenTasks);
+        let (linked, named) = self.ask(|reading| {
+            let named = asks_candidates.then(|| reading.candidates());
+            (reading.linked_issues(&which), named)
+        })?;
+        let wanted = || self.suggestions.are_on();
+        let candidates = named.map(|named| Candidates {
+            named,
+            wanted: &wanted,
+        });
         let copies = self.kanban.issue_copies();
         let unanswered = self
             .issues
-            .refresh(&linked, &copies, &self.issue_refreshes)
+            .refresh(&linked, candidates.as_ref(), &copies, &self.issue_refreshes)
             .map_err(|error| match error {
                 IssueError::Settings(error) => error.into(),
                 error => BoardError::Unavailable {
@@ -203,7 +232,7 @@ impl Board {
         self.live.start(
             self.kanban.dir(),
             self.explicit_directory,
-            self.seen.clone(),
+            (self.seen.clone(), self.suggestions.clone()),
             observer,
         )
     }
@@ -459,6 +488,7 @@ impl Board {
     fn with(kanban: Kanban, explicit_directory: bool, tokens: Arc<dyn TokenStore>) -> Self {
         Self {
             seen: Arc::new(SeenStore::new(kanban.dir())),
+            suggestions: Arc::default(),
             issues: Issues::new(kanban.issue_servers(), tokens),
             kanban,
             explicit_directory,
@@ -469,7 +499,29 @@ impl Board {
     }
 
     fn read(&self) -> Result<Reading, BoardError> {
-        Reading::on_demand(&self.kanban, &self.seen)
+        Reading::on_demand(&self.kanban, &self.seen, &self.suggestions)
+    }
+
+    /// Asks the current publication, or a new reading while the board is not live
+    fn ask<T>(&self, question: impl FnOnce(&Reading) -> T) -> Result<T, BoardError> {
+        Ok(match self.live.publication()? {
+            Some(current) => question(&current.reading),
+            None => question(&self.read()?),
+        })
+    }
+
+    /// Links the task to an issue with what the server said about it.
+    fn link(
+        &self,
+        command: TaskCommand<'_>,
+        task_id: &str,
+        issue: &kanban_core::IssueValues,
+    ) -> Result<String, BoardError> {
+        let id = self.user_op(command, task_id)?;
+        // The link stands without the copy, which the next refresh reads again.
+        let copy = [(issue.key.clone(), Ok(issue.clone()))];
+        let _ = self.kanban.issue_copies().record(&copy);
+        Ok(id)
     }
 
     fn change_project(

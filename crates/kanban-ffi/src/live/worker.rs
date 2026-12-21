@@ -9,18 +9,19 @@ use std::{
 };
 
 use kanban_core::{
-    issues::IssueCopies,
+    issues::{BranchIssues, IssueCopies},
     new_notifications, now_ms,
     reader::{log_fingerprint, FileFingerprint, LogFingerprint},
     rotate::{rotate_events, ROTATE_BYTES},
     session::{claude_transcript_shows_interrupt, SessionState},
     BoardError as CoreError, BoardLogs, BoardSnapshot, CommandGitResolver, IssueServers, Kanban,
-    Project, SeenStore, TaskView,
+    Project, SeenStore, TaskIssue, TaskView,
 };
 
 use super::{watch::DirectoryWatch, Publication, Shared};
 use crate::{
-    reading::Reading, BoardError, BoardIssue, BoardNotification, BoardObserver, ObserverError,
+    reading::{Reading, Suggestions},
+    BoardError, BoardIssue, BoardNotification, BoardObserver, ObserverError,
 };
 
 const DEBOUNCE: Duration = Duration::from_millis(150);
@@ -72,6 +73,7 @@ impl<T: PartialEq> Known<T> {
 struct Worker<'a> {
     kanban: Kanban,
     seen: &'a SeenStore,
+    suggestions: &'a Suggestions,
     observer: &'a dyn BoardObserver,
     shared: &'a Arc<Shared>,
     revision: &'a AtomicU64,
@@ -91,19 +93,20 @@ struct Worker<'a> {
 pub(super) fn run(
     path: PathBuf,
     explicit_directory: bool,
-    seen: &SeenStore,
+    (seen, suggestions): (&SeenStore, &Suggestions),
     shared: &Arc<Shared>,
     revision: &AtomicU64,
     observer: &dyn BoardObserver,
 ) {
-    Worker::new(path, explicit_directory, seen, shared, revision, observer).run();
+    let stores = (seen, suggestions);
+    Worker::new(path, explicit_directory, stores, shared, revision, observer).run();
 }
 
 impl<'a> Worker<'a> {
     fn new(
         path: PathBuf,
         explicit_directory: bool,
-        seen: &'a SeenStore,
+        (seen, suggestions): (&'a SeenStore, &'a Suggestions),
         shared: &'a Arc<Shared>,
         revision: &'a AtomicU64,
         observer: &'a dyn BoardObserver,
@@ -111,6 +114,7 @@ impl<'a> Worker<'a> {
         Worker {
             kanban: Kanban::open(path.clone()),
             seen,
+            suggestions,
             observer,
             shared,
             revision,
@@ -319,7 +323,7 @@ impl<'a> Worker<'a> {
         if force {
             self.reset_git(Instant::now());
         }
-        let snapshot = self.kanban.project_board_with(
+        let mut snapshot = self.kanban.project_board_with(
             &logs,
             &self.projects.value,
             &self.issue_copies.value,
@@ -329,6 +333,9 @@ impl<'a> Worker<'a> {
         );
 
         let servers = self.issue_servers.value.clone();
+        let copies = &self.issue_copies.value;
+        self.suggestions
+            .add_to(&mut snapshot, &logs, &servers, copies);
         let mut reading = Reading::new(snapshot, logs.clone(), self.seen, servers);
 
         let unchanged = previous.as_ref().is_some_and(|current| {
@@ -428,16 +435,25 @@ fn same_board(left: &BoardSnapshot, right: &BoardSnapshot) -> bool {
 
 /// A refresh that finds nothing new changes only when each issue was read, and must not draw the board again.
 fn same_tasks(left: &[TaskView], right: &[TaskView]) -> bool {
+    fn alike<T>(left: &Option<T>, right: &Option<T>, same: impl Fn(&T, &T) -> bool) -> bool {
+        match (left, right) {
+            (Some(left), Some(right)) => same(left, right),
+            _ => left.is_none() && right.is_none(),
+        }
+    }
     let same_but_for_times = |left: &TaskView, right: &TaskView| {
-        let issues = left.issue.as_ref().zip(right.issue.as_ref());
-        issues.is_some_and(|(left, right)| left.says_the_same(right)) && {
-            let issue = left.issue.clone();
-            *left
+        alike(&left.issue, &right.issue, TaskIssue::says_the_same)
+            && alike(
+                &left.branch_issues,
+                &right.branch_issues,
+                BranchIssues::says_the_same,
+            )
+            && *left
                 == TaskView {
-                    issue,
+                    issue: left.issue.clone(),
+                    branch_issues: left.branch_issues.clone(),
                     ..right.clone()
                 }
-        }
     };
     let mut pairs = left.iter().zip(right);
     left.len() == right.len()
@@ -522,13 +538,15 @@ mod tests {
     #[test]
     fn every_pass_reads_a_changed_projects_file_and_keeps_the_last_one_it_could_read() {
         let dir = tempfile::tempdir().unwrap();
-        let (seen, shared, revision) = (
+        let (seen, suggestions, shared, revision) = (
             SeenStore::new(dir.path()),
+            Suggestions::default(),
             Arc::new(Shared::default()),
             AtomicU64::new(0),
         );
         let path = dir.path().to_path_buf();
-        let mut worker = Worker::new(path, true, &seen, &shared, &revision, &Quiet);
+        let stores = (&seen, &suggestions);
+        let mut worker = Worker::new(path, true, stores, &shared, &revision, &Quiet);
         worker.reconcile(false, false).unwrap();
         assert!(published_projects(&shared).is_empty());
 

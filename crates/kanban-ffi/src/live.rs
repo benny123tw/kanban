@@ -15,7 +15,10 @@ use std::{
 
 use kanban_core::SeenStore;
 
-use crate::{reading::Reading, BoardError, BoardIssue, BoardObserver};
+use crate::{
+    reading::{Reading, Suggestions},
+    BoardError, BoardIssue, BoardObserver,
+};
 
 type Waiter = SyncSender<Result<u64, BoardError>>;
 
@@ -125,7 +128,7 @@ impl LiveBoard {
         &self,
         directory: &Path,
         explicit_directory: bool,
-        seen: Arc<SeenStore>,
+        (seen, suggestions): (Arc<SeenStore>, Arc<Suggestions>),
         observer: Arc<dyn BoardObserver>,
     ) -> Result<(), BoardError> {
         let mut subscription = self.subscription.lock().unwrap();
@@ -161,7 +164,7 @@ impl LiveBoard {
                         worker::run(
                             path,
                             explicit_directory,
-                            &seen,
+                            (&seen, &suggestions),
                             &shared,
                             &revision,
                             &*observer,

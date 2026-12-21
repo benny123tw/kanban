@@ -199,6 +199,28 @@ impl TaskIssue {
     }
 }
 
+/// An issue that the branch of a task names and the server has. Only the user can say whether the task is about it.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct IssueSuggestion {
+    pub system: IssueSystem,
+    /// The key that the server uses. It differs from the one in the branch when the issue has moved.
+    pub key: String,
+    pub values: IssueValues,
+    pub branch: String,
+}
+
+impl IssueSuggestion {
+    pub(crate) fn new(issues: &core::BranchIssues) -> Option<Self> {
+        let values = issues.suggested()?;
+        Some(Self {
+            system: values.key.system().into(),
+            key: values.key.shown(),
+            values: IssueValues::new(values.clone()),
+            branch: issues.branch.clone(),
+        })
+    }
+}
+
 /// An issue that a server answered with. Linking it saves what it said, without another request.
 #[derive(uniffi::Object)]
 pub struct ReadIssue(pub(crate) core::IssueValues);

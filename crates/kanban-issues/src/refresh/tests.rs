@@ -1,8 +1,10 @@
 use super::*;
 use crate::connection::tests::server::{respond, Server};
 use crate::token::{Token, TokenError};
-use kanban_core::issues::{IssueServer, ServerAddress};
-use kanban_core::{Kanban, TaskCommand};
+use kanban_core::issues::{read_branches, GitRemote, IssueServer, ServerAddress};
+use kanban_core::{ClaimTarget, GitInfo, Kanban, NoGit, TaskCommand, TaskView};
+use serde_json::Value;
+use std::fs;
 use std::net::{TcpListener, TcpStream};
 use std::sync::atomic::AtomicUsize;
 use std::sync::{Arc, Condvar};
@@ -94,7 +96,79 @@ impl Fixture {
 
     fn refresh(&self) -> Result<bool, IssueError> {
         let issues = Issues::new(self.board.issue_servers(), self.tokens.clone());
-        issues.refresh(&self.linked(), &self.board.issue_copies(), &self.gate)
+        issues.refresh(&self.linked(), None, &self.board.issue_copies(), &self.gate)
+    }
+
+    /// A task that is bound to `branch` of the repository acme/web
+    fn task_on(&self, branch: &str) -> String {
+        let git = GitInfo {
+            repo_id: "/work/web/.git".into(),
+            worktree: "/work/web".into(),
+            branch: Some(branch.into()),
+        };
+        let sessions = self.board.store().load().unwrap().claims.len();
+        let task = ClaimTarget::New("A task".into());
+        let session = format!("codex:{sessions}");
+        self.board.claim(&session, task, Some(&git), 1).unwrap()
+    }
+
+    fn board(&self) -> Vec<TaskView> {
+        let logs = self.board.read_board_logs().unwrap();
+        let mut board = self
+            .board
+            .project_board(&logs, now_ms(), &NoGit, &|_| false);
+        let servers = self.board.issue_servers().load().unwrap();
+        let copies = self.board.issue_copies().load();
+        read_branches(&mut board, &logs, &servers, &copies, |_| {
+            let address = servers.gitea.as_ref()?.address.to_string();
+            GitRemote::parse(&format!("{address}/acme/web.git"))
+        });
+        board.tasks
+    }
+
+    fn named(&self) -> Vec<Candidate> {
+        let issues = self.board().into_iter().filter_map(|t| t.branch_issues);
+        issues.flat_map(|issues| issues.candidates).collect()
+    }
+
+    /// The refresh of a board that suggests issues, until `wanted` says otherwise
+    fn refresh_while(&self, wanted: &(dyn Fn() -> bool + Sync)) {
+        let issues = Issues::new(self.board.issue_servers(), self.tokens.clone());
+        let candidates = Candidates {
+            named: self.named(),
+            wanted,
+        };
+        let copies = self.board.issue_copies();
+        issues
+            .refresh(&self.linked(), Some(&candidates), &copies, &self.gate)
+            .unwrap();
+    }
+
+    fn refresh_all(&self) {
+        self.refresh_while(&|| true);
+    }
+
+    fn suggested(&self) -> Vec<String> {
+        let issues = self.board().into_iter().filter_map(|t| t.branch_issues);
+        let suggested = issues.filter_map(|issues| Some(issues.suggested()?.key.shown()));
+        suggested.collect()
+    }
+
+    /// As if every saved answer were this much older
+    fn age_answers(&self, ms: u64) {
+        let file = self.board.dir().join("issues.json");
+        let mut saved: Value = serde_json::from_slice(&fs::read(&file).unwrap()).unwrap();
+        for section in ["issues", "candidates"] {
+            let entries = saved[section].as_object_mut().into_iter().flatten();
+            for (_, entry) in entries {
+                for pointer in ["/last_try/ts_ms", "/values/read_ms"] {
+                    if let Some(time) = entry.pointer_mut(pointer) {
+                        *time = (time.as_u64().unwrap() - ms).into();
+                    }
+                }
+            }
+        }
+        fs::write(&file, saved.to_string()).unwrap();
     }
 
     fn issue(&self, key: &IssueKey) -> TaskIssue {
@@ -417,7 +491,8 @@ fn the_issue_with_the_oldest_try_is_first() {
         linked(6, Some(10), Some(10)),
         linked(7, Some(5), None),
     ];
-    let order: Vec<_> = keys_of(IssueSystem::Jira, &issues).into();
+    let asks = asks_of(IssueSystem::Jira, &issues, None);
+    let order: Vec<_> = asks.into_iter().map(|ask| ask.key).collect();
     assert_eq!(order, [3, 7, 6, 4, 5, 2, 1].map(auth));
 }
 
@@ -702,4 +777,192 @@ fn a_token_refused_during_a_round_marks_every_issue_left() {
         "{:?}",
         paths(&server)
     );
+}
+
+/// Has the first ten issues of the project AUTH, and none of any other.
+fn jira_with_ten_issues() -> Server {
+    Server::new(|path, stream| match asked(path) {
+        Some(1..=10) => answer(stream, path, "Open"),
+        None if path == CHECK => answer(stream, path, "Open"),
+        _ => respond(stream, "404 Not Found", "{}"),
+    })
+}
+
+const HOUR: u64 = 60 * 60 * 1000;
+
+#[test]
+fn what_branches_name_is_asked_for_once_with_the_linked_issues() {
+    let f = Fixture::new();
+    let server = jira_with_ten_issues();
+    f.connect(IssueSystem::Jira, &server.address);
+    f.link(&auth(1));
+    for branch in [
+        "fix/AUTH-1",
+        "auth-2-redirect",
+        "AUTH-2-tests",
+        "AUTH-50",
+        "utf-8-names",
+        "KAN-3",
+        "52-new-tokens",
+        "main-page",
+    ] {
+        f.task_on(branch);
+    }
+    f.refresh_all();
+    let mut asked = paths(&server);
+    asked.sort_unstable();
+    let issue = |key: &str| format!("/rest/api/2/issue/{key}?fields=summary,status,assignee");
+    let expected = ["AUTH-1", "AUTH-2", "AUTH-50", "UTF-8"].map(issue);
+    assert_eq!(asked, expected);
+    assert_eq!(f.tokens.reads.load(Ordering::SeqCst), 1);
+    assert_eq!(f.suggested(), ["AUTH-1", "AUTH-2", "AUTH-2"]);
+    assert_eq!(f.status(&auth(1)).as_deref(), Some("Open"));
+}
+
+#[test]
+fn an_answer_about_a_candidate_counts_for_an_hour() {
+    let f = Fixture::new();
+    let server = jira_with_ten_issues();
+    f.connect(IssueSystem::Jira, &server.address);
+    f.task_on("AUTH-1");
+    f.task_on("utf-8-names");
+    // A round whose first answer is a 404 also checks the server.
+    let reads = || paths(&server).iter().filter(|path| *path != CHECK).count();
+    f.refresh_all();
+    assert_eq!(reads(), 2);
+    f.refresh_all();
+    f.age_answers(HOUR - 60_000);
+    f.refresh_all();
+    assert_eq!(reads(), 2, "less than an hour");
+    assert_eq!(f.tokens.reads.load(Ordering::SeqCst), 1);
+    f.age_answers(60_000);
+    f.refresh_all();
+    assert_eq!(reads(), 4);
+    assert_eq!(f.suggested(), ["AUTH-1"]);
+
+    f.link(&auth(2));
+    f.refresh_all();
+    f.refresh_all();
+    assert_eq!(
+        issues_asked(&server)[2..]
+            .iter()
+            .filter(|n| **n == 2)
+            .count(),
+        2
+    );
+    assert_eq!(reads(), 6, "a linked issue is read each time");
+}
+
+#[test]
+fn an_issue_that_is_created_later_is_found() {
+    let f = Fixture::new();
+    let created = Arc::new(AtomicBool::new(false));
+    let exists = created.clone();
+    let server = Server::new(move |path, stream| match exists.load(Ordering::SeqCst) {
+        true => answer(stream, path, "Open"),
+        false => respond(stream, "404 Not Found", "{}"),
+    });
+    f.connect(IssueSystem::Jira, &server.address);
+    f.task_on("AUTH-7");
+    f.refresh_all();
+    created.store(true, Ordering::SeqCst);
+    f.age_answers(HOUR);
+    f.refresh_all();
+    assert_eq!(f.suggested(), ["AUTH-7"]);
+}
+
+#[test]
+fn a_server_that_is_down_costs_candidates_no_more_requests_than_linked_issues() {
+    for (status, requests) in [("401 Unauthorized", 1), ("503 Service Unavailable", 2)] {
+        let f = Fixture::new();
+        let server = Server::new(move |_, stream| respond(stream, status, "{}"));
+        f.connect(IssueSystem::Jira, &server.address);
+        for number in 1..=20 {
+            f.task_on(&format!("AUTH-{number}"));
+        }
+        f.refresh_all();
+        assert_eq!(server.requests().len(), requests, "{status}");
+        assert_eq!(f.suggested(), [""; 0]);
+        f.refresh_all();
+        let again = server.requests().len();
+        assert_eq!(again, 2 * requests, "it says nothing about an issue");
+    }
+}
+
+#[test]
+fn without_a_candidate_or_a_connected_server_nothing_is_asked() {
+    let f = Fixture::new();
+    f.task_on("AUTH-1");
+    f.refresh_all();
+    let server = jira_with_ten_issues();
+    f.connect(IssueSystem::Gitea, &server.address);
+    f.refresh_all();
+
+    let without = Fixture::new();
+    without.connect(IssueSystem::Jira, &server.address);
+    without.task_on("52-new-tokens");
+    without.task_on("KAN-3-tokens");
+    let declined = without.task_on("AUTH-1");
+    let named = auth(1);
+    let decline = TaskCommand::Decline(&named);
+    let answer = without.board.task_op(decline, &declined, None, "user", 2);
+    answer.unwrap();
+    without.refresh_all();
+    for f in [&f, &without] {
+        assert_eq!(f.tokens.reads.load(Ordering::SeqCst), 0);
+        assert!(!f.board.dir().join("issues.json").exists());
+    }
+    assert!(server.requests().is_empty());
+}
+
+#[test]
+fn linked_issues_come_before_what_branches_name() {
+    let f = Fixture::new();
+    let server = jira_with_ten_issues();
+    f.connect(IssueSystem::Jira, &server.address);
+    f.task_on("AUTH-1");
+    f.link(&auth(2));
+    f.refresh_all();
+    assert_eq!(issues_asked(&server)[0], 2);
+}
+
+#[test]
+fn no_candidate_is_asked_for_after_suggestions_were_turned_off() {
+    let f = Fixture::new();
+    let on = Arc::new(AtomicBool::new(true));
+    let turned = on.clone();
+    let server = Server::new(move |path, stream| {
+        turned.store(false, Ordering::SeqCst);
+        answer(stream, path, "Open");
+    });
+    f.connect(IssueSystem::Jira, &server.address);
+    for number in 1..=20 {
+        f.task_on(&format!("AUTH-{number}"));
+    }
+    f.refresh_while(&|| on.load(Ordering::SeqCst));
+    assert_eq!(server.requests().len(), 1);
+    f.link(&auth(30));
+    f.refresh_while(&|| on.load(Ordering::SeqCst));
+    assert_eq!(issues_asked(&server)[1..], [30], "linked issues are read");
+}
+
+#[test]
+fn a_gitea_pull_request_is_no_suggestion() {
+    let f = Fixture::new();
+    let server = Server::new(|path, stream| {
+        let number = path.strip_prefix("/api/v1/repos/acme/web/issues/").unwrap();
+        let pull_request = if number == "53" { "{}" } else { "null" };
+        let body = format!(
+            r#"{{"number": {number}, "title": "New tokens", "state": "open", "assignees": null,
+                "pull_request": {pull_request}, "repository": {{"full_name": "acme/web"}}}}"#
+        );
+        respond(stream, "200 OK", &body);
+    });
+    f.connect(IssueSystem::Gitea, &server.address);
+    f.task_on("52-new-tokens");
+    f.task_on("53-more-tokens");
+    f.refresh_all();
+    f.refresh_all();
+    assert_eq!(f.suggested(), ["acme/web#52"]);
+    assert_eq!(server.requests().len(), 2);
 }
