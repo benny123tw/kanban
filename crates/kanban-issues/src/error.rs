@@ -97,12 +97,22 @@ impl ServerError {
                 "Your Mac doesn’t trust the certificate of {host}, so Kanban sent it nothing."
             ),
             (IssueProblem::TokenRefused, _) => format!("{system} refused the token."),
-            (IssueProblem::NoPermission, _) => {
+            (IssueProblem::NoPermission, None) => {
                 let hint = match self.system {
                     IssueSystem::Jira => "",
                     IssueSystem::Gitea => " Give it the issue permission set to Read.",
                 };
                 format!("{system} accepted the token, but it can’t read issues.{hint}")
+            }
+            (IssueProblem::NoPermission, Some(key)) => {
+                let hint = match self.system {
+                    IssueSystem::Jira => "",
+                    IssueSystem::Gitea => " It needs the issue permission set to Read.",
+                };
+                format!(
+                    "{system} accepted the token, but it can’t read {}.{hint}",
+                    key.shown()
+                )
             }
             (IssueProblem::NotFound, Some(key)) => format!(
                 "{system} has no issue {}, or your token can’t see it.",

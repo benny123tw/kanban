@@ -45,7 +45,7 @@ struct LinkedIssueTests {
   @Test(
     arguments: [
       (.tokenRefused, "Jira refused the token.", true),
-      (.noPermission, "Jira accepted the token, but it can’t read issues.", true),
+      (.noPermission, "Jira accepted the token, but it can’t read this issue.", true),
       (.noToken, "Kanban couldn’t read the token for jira.acme.test from the macOS keychain.", true),
       (
         .unavailable,

@@ -212,7 +212,7 @@ pub(crate) fn print_in_detail(issue: &TaskIssue, now: u64) {
             IssueProblem::Unavailable => "the server reported an error or was busy",
             IssueProblem::UntrustedCertificate => "your Mac doesn’t trust the server’s certificate",
             IssueProblem::TokenRefused => "the server refused the token",
-            IssueProblem::NoPermission => "the token can’t read issues",
+            IssueProblem::NoPermission => "the token can’t read it",
             IssueProblem::NotFound => "deleted, or your token can’t see it",
             IssueProblem::PullRequest => "it is a pull request now",
             IssueProblem::UnexpectedAnswer => "the answer wasn’t an issue",

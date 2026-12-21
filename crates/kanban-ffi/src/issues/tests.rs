@@ -166,6 +166,12 @@ fn a_problem_of_the_server_says_whether_the_settings_can_help() {
         typed(&board, "auth-123"),
         IssueReadError::Server { message }
     );
+    jira.says("403 Forbidden", "{}");
+    let message = "Jira accepted the token, but it can’t read AUTH-123.".into();
+    assert_eq!(
+        typed(&board, "AUTH-123"),
+        IssueReadError::Settings { message }
+    );
 }
 
 #[test]

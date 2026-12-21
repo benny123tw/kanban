@@ -596,6 +596,35 @@ fn only_the_app_names_the_permission_for_the_local_network() {
 }
 
 #[test]
+fn no_permission_for_one_issue_says_nothing_about_the_others() {
+    let error = |system, key| {
+        let address = ServerAddress::parse("https://acme.test").unwrap();
+        let problem = IssueProblem::NoPermission;
+        let error = ServerError {
+            system,
+            address,
+            key,
+            problem,
+            ts_ms: 1,
+        };
+        IssueError::from(error).reason()
+    };
+    let (jira, gitea) = (IssueSystem::Jira, IssueSystem::Gitea);
+    assert_eq!(
+        error(jira, IssueKey::jira("AUTH-123")),
+        "Jira accepted the token, but it can’t read AUTH-123."
+    );
+    assert_eq!(
+        error(gitea, IssueKey::gitea("acme/web#45")),
+        "Gitea accepted the token, but it can’t read acme/web#45. It needs the issue permission set to Read."
+    );
+    assert_eq!(
+        error(gitea, None),
+        "Gitea accepted the token, but it can’t read issues. Give it the issue permission set to Read."
+    );
+}
+
+#[test]
 fn a_token_and_its_server_are_saved_together_or_not_at_all() {
     let mut f = Fixture::new();
     f.tokens.broken = Some(TokenError::Locked);

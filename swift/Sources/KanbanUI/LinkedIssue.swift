@@ -52,7 +52,7 @@ public struct LinkedIssue: Hashable, Sendable {
     case .unavailable: "\(host) can’t answer right now. It may be restarting or busy."
     case .untrustedCertificate: "Your Mac doesn’t trust the certificate of \(host), so Kanban sent it nothing."
     case .tokenRefused: "\(system.name) refused the token."
-    case .noPermission: "\(system.name) accepted the token, but it can’t read issues."
+    case .noPermission: "\(system.name) accepted the token, but it can’t read this issue."
     case .notFound: "Deleted, or your token can’t see it."
     case .pullRequest: "\(key) is a pull request, not an issue."
     case .unexpectedAnswer: "\(host) didn’t answer like a \(system.name) server. It may ask for a sign-in first."

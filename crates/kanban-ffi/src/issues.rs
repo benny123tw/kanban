@@ -239,7 +239,9 @@ impl From<IssueError> for IssueReadError {
         let message = message(&error);
         match error {
             IssueError::Task(_) => Self::Typed { message },
-            IssueError::Server(ServerError { problem, .. }) if problem != Problem::TokenRefused => {
+            IssueError::Server(ServerError { problem, .. })
+                if !matches!(problem, Problem::TokenRefused | Problem::NoPermission) =>
+            {
                 Self::Server { message }
             }
             IssueError::NotConnected(_)
