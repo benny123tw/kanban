@@ -111,7 +111,8 @@ struct IssueServerSheet: View {
       focus = empty
       return
     }
-    Task { if await sheet.connect() { dismiss() } }
+    let field = focus
+    Task { if await sheet.connect(from: field) { dismiss() } }
   }
 }
 

@@ -527,6 +527,18 @@ public final class BoardModel {
     }
   }
 
+  /// Reads the data directory apart from the board. A directory that is gone fails here too, instead of reading as one
+  /// without files.
+  func readLedger<T: Sendable>(_ read: @escaping @Sendable () throws -> T) async -> Result<T, any Error> {
+    let directory = explicitDirectory
+    return await runBlocking {
+      Result {
+        try DirectoryUnavailable.check(directory)
+        return try read()
+      }
+    }
+  }
+
   private func releaseQuit() {
     quitHolds -= 1
     if quitHolds == 0 { resumeQuitWaiters() }

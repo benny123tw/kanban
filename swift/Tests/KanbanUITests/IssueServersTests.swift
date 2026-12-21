@@ -17,11 +17,19 @@ final class FakeIssueConnections: IssueConnectionsProtocol, @unchecked Sendable 
     required init(unsafeFromHandle handle: UInt64) { fatalError("this stands in for a handle") }
   }
 
+  struct Sent: Equatable {
+    let system: IssueSystem
+    let address: String
+    let token: String
+  }
+
   private let lock = NSLock()
   private var saved: [IssueSystem: IssueServer] = [:]
   private var nextID = 0
   private var checked: [IssueSystem] = []
   private var answeredConnects = 0
+  private var sent: [Sent] = []
+  private var disconnects = 0
   nonisolated(unsafe) var readError: IssueConnectionError?
   nonisolated(unsafe) var checkErrors: [IssueSystem: IssueConnectionError] = [:]
   nonisolated(unsafe) var connectError: IssueConnectionError?
@@ -31,9 +39,13 @@ final class FakeIssueConnections: IssueConnectionsProtocol, @unchecked Sendable 
   nonisolated(unsafe) var checks: Hold?
   nonisolated(unsafe) var connects: Hold?
   nonisolated(unsafe) var saves: Hold?
+  nonisolated(unsafe) var disconnections: Hold?
 
   /// The systems of every `check`, in order
   var checkedSystems: [IssueSystem] { lock.withLock { checked } }
+  /// What every `connect` got, in order
+  var sentTokens: [Sent] { lock.withLock { sent } }
+  var disconnectCalls: Int { lock.withLock { disconnects } }
   /// How many calls of `connect` have an answer
   var connectAnswers: Int { lock.withLock { answeredConnects } }
 
@@ -69,6 +81,7 @@ final class FakeIssueConnections: IssueConnectionsProtocol, @unchecked Sendable 
   }
 
   func connect(system: IssueSystem, address: String, token: String) throws -> CheckedIssueServer {
+    lock.withLock { sent.append(Sent(system: system, address: address, token: token)) }
     connects?.wait()
     defer { lock.withLock { answeredConnects += 1 } }
     if let connectError { throw connectError }
@@ -84,6 +97,8 @@ final class FakeIssueConnections: IssueConnectionsProtocol, @unchecked Sendable 
   }
 
   func disconnect(system: IssueSystem) throws {
+    lock.withLock { disconnects += 1 }
+    disconnections?.wait()
     if let disconnectError { throw disconnectError }
     lock.withLock { saved[system] = nil }
   }
@@ -99,6 +114,11 @@ struct IssueServersFixture {
   let directory: TemporaryDirectory
   let board: BoardModel
   let servers: IssueServersModel
+  let announced = Announcements()
+
+  final class Announcements {
+    fileprivate(set) var texts: [String] = []
+  }
 
   init(tasks: @escaping @Sendable () -> [TaskView] = { [] }, linked: [IssueSystem: UInt64] = [:]) throws {
     directory = try TemporaryDirectory()
@@ -109,7 +129,7 @@ struct IssueServersFixture {
         board.linkedTasks = linked
         return board
       }, defaults: MemoryDefaults())
-    servers = IssueServersModel(connections: fake, board: board)
+    servers = IssueServersModel(connections: fake, board: board) { [announced] in announced.texts.append($0) }
   }
 
   /// A sheet with both fields filled in
@@ -218,6 +238,12 @@ struct IssueServersFixture {
     await f.servers.check()
     #expect(f.servers.servers?.count == 1)
     #expect(f.servers.readError == nil)
+
+    f.directory.remove()
+    await f.servers.check()
+    #expect(f.servers.servers == nil, "a folder that is gone is not one without servers")
+    #expect(f.servers.readError == "data directory does not exist: \(f.directory.url.path)")
+    #expect(f.fake.checkedSystems == [.jira])
   }
 
   @Test func disconnectKeepsAServerWhoseTokenStays() async throws {
@@ -230,7 +256,8 @@ struct IssueServersFixture {
     f.fake.disconnectError = .Other(message: "The keychain is locked.")
     await f.servers.disconnect(.jira)
     #expect(f.servers.servers?.count == 2)
-    #expect(f.servers.disconnectErrors == [.jira: "The keychain is locked."])
+    #expect(f.servers.disconnectErrors == [.jira: "Not disconnected. The keychain is locked."])
+    #expect(f.announced.texts == ["Not disconnected. The keychain is locked."])
     await f.servers.check()
     #expect(f.servers.disconnectErrors.count == 1, "the app becomes active when the keychain’s dialog closes")
     await f.servers.paneOpened()
@@ -242,13 +269,89 @@ struct IssueServersFixture {
     #expect(f.servers.disconnecting.isEmpty)
   }
 
-  @Test func linkedTasksComeFromTheBoard() async throws {
+  /// The token goes first, so a failure after that leaves a server without one.
+  @Test(arguments: [false, true])
+  func aDisconnectThatFailsHalfwayChecksTheServerAgain(duringACheck: Bool) async throws {
+    let f = try Fixture()
+    defer { f.directory.remove() }
+    let jira = f.fake.add(.jira, Fixture.jira)
+    await f.servers.check()
+    #expect(try #require(f.servers.lastCheck(of: jira)).problem == nil)
+    let answers = Hold()
+    if duringACheck { f.fake.checks = answers }
+    let before = duringACheck ? Task { await f.servers.check() } : nil
+    if duringACheck { #expect(await eventually { answers.arrivals == 1 }) }
+
+    f.fake.checkErrors[.jira] = .Token(message: "Kanban has no Jira token.")
+    f.fake.disconnectError = .Other(message: "The disk is full (/data).")
+    let disconnect = Task { await f.servers.disconnect(.jira) }
+    if duringACheck {
+      #expect(await eventually { f.servers.lastCheck(of: jira) == nil && f.servers.disconnecting.isEmpty })
+    }
+    answers.open()
+    await disconnect.value
+    await before?.value
+    #expect(f.problem(.jira) == "Kanban has no Jira token.")
+    #expect(f.servers.disconnectErrors[.jira] == "Not disconnected. The disk is full (/data).")
+  }
+
+  @Test func noServerIsAskedOnceTheFolderIsGone() async throws {
+    let f = try Fixture()
+    defer { f.directory.remove() }
+    let jira = f.fake.add(.jira, Fixture.jira)
+    let answers = Hold()
+    f.fake.checks = answers
+    let check = Task { await f.servers.check() }
+    #expect(await eventually { answers.arrivals == 1 })
+    f.directory.remove()
+    await f.servers.disconnect(.jira)
+    #expect(f.fake.disconnectCalls == 0)
+    let gone = "data directory does not exist: \(f.directory.url.path)"
+    #expect(f.servers.disconnectErrors[.jira] == "Not disconnected. \(gone)")
+    #expect(f.servers.readError == gone)
+    answers.open()
+    await check.value
+    #expect(f.fake.checkedSystems == [.jira], "the failed disconnect asks for another check")
+    #expect(try #require(f.servers.lastCheck(of: jira)).problem == gone)
+  }
+
+  @Test func quittingWaitsForADisconnectAndStartsNone() async throws {
+    let f = try Fixture()
+    defer { f.directory.remove() }
+    f.fake.add(.jira, Fixture.jira)
+    f.fake.add(.gitea, Fixture.gitea)
+    await f.servers.read()
+    let keychain = Hold()
+    f.fake.disconnections = keychain
+    let disconnect = Task { await f.servers.disconnect(.jira) }
+    #expect(await eventually { keychain.arrivals == 1 })
+    var quit = false
+    let shutdown = Task {
+      await f.board.shutdown()
+      quit = true
+    }
+    await Task.yield()
+    await f.servers.disconnect(.gitea)
+    #expect(f.fake.disconnectCalls == 1)
+    #expect(!quit)
+    keychain.open()
+    await disconnect.value
+    await shutdown.value
+    #expect(f.fake.server(.jira) == nil)
+    #expect(f.fake.server(.gitea) != nil)
+  }
+
+  @Test func linkedTasksAreUnknownUntilTheBoardIsRead() async throws {
     let f = try Fixture(linked: [.jira: 4])
     defer { f.directory.remove() }
-    #expect(f.servers.linkedTasks(.jira) == 0)
+    #expect(f.servers.linkedTasks(.jira) == nil)
     await f.board.refresh()
     #expect(f.servers.linkedTasks(.jira) == 4)
     #expect(f.servers.linkedTasks(.gitea) == 0)
+
+    f.directory.remove()
+    await f.board.refresh()
+    #expect(f.servers.linkedTasks(.jira) == nil)
   }
 
   @Test(arguments: IssueSystem.all)
@@ -266,6 +369,7 @@ struct IssueServersFixture {
 
     #expect(await sheet.connect())
     #expect(sheet.token.isEmpty)
+    #expect(f.fake.sentTokens == [.init(system: system, address: "acme.test", token: Fixture.typed)])
     let server = try #require(f.servers.servers?[system])
     #expect(server == f.fake.server(system))
     #expect(server.address.host == "acme.test")
@@ -291,20 +395,26 @@ struct IssueServersFixture {
     #expect(f.problem(.jira) == nil)
   }
 
+  /// The keyboard was in `from`, and an error that is about neither field leaves it there.
   @Test(arguments: [
-    (IssueConnectionError.Address(message: "git.acme.test:3000 didn’t answer."), IssueServerSheetModel.Field.address),
-    (.Token(message: "Gitea refused the token."), .token),
-    (.Other(message: "git.acme.test:3000 can’t answer right now."), .token),
+    (
+      IssueConnectionError.Address(message: "git.acme.test:3000 didn’t answer like a Gitea server."),
+      IssueServerSheetModel.Field.token, IssueServerSheetModel.Field.address
+    ),
+    (.Token(message: "Gitea refused the token."), .address, .token),
+    (.Other(message: "git.acme.test:3000 didn’t answer."), .address, .address),
+    (.Other(message: "git.acme.test:3000 didn’t answer."), .token, .token),
   ])
   func aFailedCheckSavesNothingAndAsksForTheFieldToChange(
-    error: IssueConnectionError, field: IssueServerSheetModel.Field
+    error: IssueConnectionError, from: IssueServerSheetModel.Field, field: IssueServerSheetModel.Field
   ) async throws {
     let f = try Fixture()
     defer { f.directory.remove() }
     let sheet = f.filledSheet(.gitea, Fixture.gitea)
     f.fake.connectError = error
-    #expect(!(await sheet.connect()))
+    #expect(!(await sheet.connect(from: from)))
     #expect(sheet.error == error.message)
+    #expect(f.announced.texts == [error.message])
     #expect(sheet.neededField == field)
     #expect(sheet.token == Fixture.typed, "the user can try again")
     #expect(!sheet.pending)
@@ -362,9 +472,11 @@ struct IssueServersFixture {
   @Test func nothingIsSavedOnceKanbanQuitsOrItsFolderIsGone() async throws {
     let missing = try Fixture()
     missing.directory.remove()
+    let gone = "data directory does not exist: \(missing.directory.url.path)"
     let lost = missing.filledSheet(.jira, Fixture.jira)
     #expect(!(await lost.connect()))
-    #expect(lost.error?.contains(missing.directory.url.path) == true, "\(lost.error ?? "")")
+    #expect(lost.error == gone)
+    #expect(missing.fake.sentTokens.isEmpty, "the token stays here")
     #expect(missing.fake.server(.jira) == nil)
 
     let f = try Fixture()
@@ -390,6 +502,8 @@ struct IssueServersFixture {
 
     f.fake.add(.jira, Fixture.jira)
     await f.servers.read()
+    #expect(found("jira", issues: f.servers) == ["Jira"], "the board was not read yet")
+    await f.board.refresh()
     #expect(found("jira", issues: f.servers) == ["Jira", "Tasks linked to Jira"])
     #expect(found("jira.acme.test", issues: f.servers) == ["Jira"])
     #expect(found("disconnect", issues: f.servers) == ["Jira"])

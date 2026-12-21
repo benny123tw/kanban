@@ -84,7 +84,7 @@ enum SettingsSearch {
       agentsAndTools.append(SettingsSearchEntry(id: .toolsVersion, pane: .agentsAndTools, label: "Version"))
     }
     return agentsAndTools + general + shortcuts + (board.map(projectEntries) ?? [])
-      + (issues?.servers.map(issueEntries) ?? [])
+      + (issues.map(issueEntries) ?? [])
   }
 
   @MainActor private static func projectEntries(_ board: BoardModel) -> [SettingsSearchEntry] {
@@ -103,13 +103,14 @@ enum SettingsSearch {
       + projects + loose
   }
 
-  private static func issueEntries(_ servers: [IssueSystem: IssueServer]) -> [SettingsSearchEntry] {
-    IssueSystem.all.flatMap { system -> [SettingsSearchEntry] in
+  @MainActor private static func issueEntries(_ issues: IssueServersModel) -> [SettingsSearchEntry] {
+    guard let servers = issues.servers else { return [] }
+    return IssueSystem.all.flatMap { system -> [SettingsSearchEntry] in
       let server = SettingsSearchEntry(
         id: .issueServer(system), pane: .issues, label: system.name,
         terms: ["Issues", "Server", "Tickets"]
           + (servers[system].map { ["Change Token", "Disconnect", $0.address.url] } ?? ["Connect", "Token"]))
-      guard servers[system] != nil else { return [server] }
+      guard servers[system] != nil, issues.linkedTasks(system) != nil else { return [server] }
       let linked = SettingsSearchEntry(
         id: .linkedTasks(system), pane: .issues, label: "Tasks linked to \(system.name)", terms: ["Linked tasks", "Issues"])
       return [server, linked]

@@ -1,6 +1,7 @@
 import Foundation
 import KanbanBindings
 import Observation
+import SwiftUI
 
 extension IssueSystem {
   /// In the order Settings shows them
@@ -42,9 +43,13 @@ public final class IssueServersModel {
   /// replaced therefore never shows.
   private var checks: [String: Check] = [:]
   private var checking: Set<String> = []
+  /// The servers whose check on the way may have used a token that is gone since. Its answer no longer counts.
+  private var outdated: Set<String> = []
   private var reading = LatestReading<Result<[IssueSystem: IssueServer], any Error>>()
   @ObservationIgnored private let connections: any IssueConnectionsProtocol
   @ObservationIgnored private let board: BoardModel
+  /// Tells VoiceOver about an error that appears without the focus moving to it.
+  @ObservationIgnored let announce: @MainActor (String) -> Void
 
   /// Nil when the board can't be opened, so there is no data folder.
   public convenience init?(board: BoardModel) {
@@ -52,22 +57,37 @@ public final class IssueServersModel {
     self.init(connections: connections, board: board)
   }
 
-  init(connections: any IssueConnectionsProtocol, board: BoardModel) {
+  init(
+    connections: any IssueConnectionsProtocol, board: BoardModel,
+    announce: @escaping @MainActor (String) -> Void = IssueServersModel.announceError
+  ) {
     self.connections = connections
     self.board = board
+    self.announce = announce
+  }
+
+  /// The keyboard moves to a field at the same time, and VoiceOver reads that field over an announcement of the default
+  /// priority.
+  static func announceError(_ text: String) {
+    var announcement = AttributedString(text)
+    announcement.accessibilitySpeechAnnouncementPriority = .high
+    AccessibilityNotification.Announcement(announcement).post()
   }
 
   func lastCheck(of server: IssueServer) -> Check? { checks[server.id] }
 
-  /// The unarchived tasks with an issue of `system`
-  func linkedTasks(_ system: IssueSystem) -> UInt64 { board.projection?.linkedTasks[system] ?? 0 }
+  /// The unarchived tasks with an issue of `system`. Nil while the board can't be read.
+  func linkedTasks(_ system: IssueSystem) -> UInt64? {
+    guard board.phase == .ready else { return nil }
+    return board.projection.map { $0.linkedTasks[system] ?? 0 }
+  }
 
   /// Reads the settings file, and asks no server.
   func read() async {
     let read = reading.start()
     let connections = connections
-    let servers = await runBlocking {
-      Result { Dictionary(uniqueKeysWithValues: try connections.servers().map { ($0.system, $0) }) }
+    let servers = await board.readLedger {
+      Dictionary(uniqueKeysWithValues: try connections.servers().map { ($0.system, $0) })
     }
     reading.show(servers, from: read)
   }
@@ -90,7 +110,11 @@ public final class IssueServersModel {
   private func check(_ server: IssueServer) async {
     guard checking.insert(server.id).inserted else { return }
     let connections = connections
-    let result = await runBlocking { Result { try connections.check(system: server.system) } }
+    var result: Result<Void, any Error>
+    repeat {
+      outdated.remove(server.id)
+      result = await board.readLedger { try connections.check(system: server.system) }
+    } while outdated.contains(server.id)
     checking.remove(server.id)
     checks[server.id] = Check(atMs: Date().ms, problem: result.failure.map(Self.message))
   }
@@ -100,10 +124,8 @@ public final class IssueServersModel {
     _ system: IssueSystem, address: String, token: String
   ) async -> Result<CheckedIssueServer, IssueConnectionError> {
     let connections = connections
-    return await runBlocking {
-      Result { try connections.connect(system: system, address: address, token: token) }
-    }
-    .mapError(Self.connectionError)
+    return await board.readLedger { try connections.connect(system: system, address: address, token: token) }
+      .mapError(Self.connectionError)
   }
 
   /// Nil once the server and its token are saved.
@@ -122,14 +144,24 @@ public final class IssueServersModel {
 
   func disconnect(_ system: IssueSystem) async {
     guard disconnecting.insert(system).inserted else { return }
-    defer { disconnecting.remove(system) }
     disconnectErrors[system] = nil
     let connections = connections
-    switch await board.writeLedger({ try connections.disconnect(system: system) }) {
-    case .success: await read()
-    case .failure(let error): disconnectErrors[system] = Self.message(for: error)
-    case nil: break
+    let result = await board.writeLedger { try connections.disconnect(system: system) }
+    // A disconnect that failed can have deleted the token already, so what the last check said is in doubt.
+    var doubtful: IssueServer?
+    if case .failure(let error) = result {
+      let message = "Not disconnected. \(Self.message(for: error))"
+      disconnectErrors[system] = message
+      announce(message)
+      doubtful = servers?[system]
+      if let doubtful {
+        checks[doubtful.id] = nil
+        outdated.insert(doubtful.id)
+      }
     }
+    await read()
+    disconnecting.remove(system)
+    if let doubtful, servers?[system] == doubtful { await check(doubtful) }
   }
 
   private static func connectionError(_ error: any Error) -> IssueConnectionError {
@@ -155,8 +187,8 @@ final class IssueServerSheetModel {
   var address: String
   var token = ""
   private(set) var error: String?
-  /// The field that needs input next
-  private(set) var neededField: Field
+  /// The field that gets the keyboard next
+  private(set) var neededField: Field?
   private var work: Work?
   private var closed = false
   @ObservationIgnored private let servers: IssueServersModel
@@ -183,7 +215,8 @@ final class IssueServerSheetModel {
 
   /// Whether the server is connected. The check can't be stopped, so the save is a step of its own that a closed sheet
   /// never takes. Both happen on the main actor, so no close can come between the two.
-  func connect() async -> Bool {
+  /// An error about neither field gives the keyboard back to `field`.
+  func connect(from field: Field? = nil) async -> Bool {
     guard canConnect, !closed else { return false }
     work = .checking
     error = nil
@@ -200,7 +233,13 @@ final class IssueServerSheetModel {
       return true
     }
     error = failure.message
-    neededField = if case .Address = failure { .address } else { .token }
+    servers.announce(failure.message)
+    neededField =
+      switch failure {
+      case .Address: .address
+      case .Token: .token
+      case .Other: field
+      }
     return false
   }
 

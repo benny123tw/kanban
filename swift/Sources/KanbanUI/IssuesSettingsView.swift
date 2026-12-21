@@ -92,8 +92,10 @@ struct IssuesSettingsView: View {
         .accessibilityLabel("Disconnect \(system.name)…")
         .disabled(issues.disconnecting.contains(system))
     }
-    LabeledContent("Linked tasks") { Text("\(issues.linkedTasks(system))") }
-      .id(SettingsRowID.linkedTasks(system))
+    if let linked = issues.linkedTasks(system) {
+      LabeledContent("Linked tasks") { Text("\(linked)") }
+        .id(SettingsRowID.linkedTasks(system))
+    }
   }
 }
 
