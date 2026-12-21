@@ -48,7 +48,7 @@ pub use instructions::{
 pub use issues::{
     issue_server_address, CheckedIssueServer, IssueConnectionError, IssueConnections, IssuePreview,
     IssueProblem, IssueReadError, IssueServer, IssueServerAddress, IssueSystem, IssueTry,
-    IssueValues, ReadIssue, TaskIssue,
+    IssueValues, IssuesToRefresh, ReadIssue, TaskIssue,
 };
 pub use observer::{BoardIssue, BoardNotification, BoardObserver, ObserverError};
 pub use projects::{BoardScope, Project, Repository, ScopeMembers};
@@ -135,19 +135,19 @@ impl Board {
         self.user_op(TaskCommand::Unlink, &task_id)
     }
 
-    /// Reads the issue of every task that is not archived from the connected servers and saves what came of it, or only
-    /// the issue of one task. While the board is live, the result is published before the call returns. It can take
-    /// 20 seconds or more, and holds no lock while it waits. Two calls at once would read each issue twice. Call off the
-    /// UI thread.
-    #[uniffi::method(default(task_id))]
-    pub fn refresh_issues(&self, task_id: Option<String>) -> Result<(), BoardError> {
-        let task_id = task_id.as_deref();
+    /// Reads the issues from the connected servers and saves what came of it. While the board is live, the result is
+    /// published before the call returns. It can take 20 seconds or more, and holds no lock while it waits. Two calls at
+    /// once would read each issue twice. Call off the UI thread.
+    ///
+    /// True means that a server did not answer at all, so a try with `Unanswered` can go better soon.
+    pub fn refresh_issues(&self, which: IssuesToRefresh) -> Result<bool, BoardError> {
         let linked = match self.live.publication()? {
-            Some(current) => current.reading.linked_issues(task_id),
-            None => self.read()?.linked_issues(task_id),
+            Some(current) => current.reading.linked_issues(&which),
+            None => self.read()?.linked_issues(&which),
         };
         let copies = self.kanban.issue_copies();
-        self.issues
+        let unanswered = self
+            .issues
             .refresh(&linked, &copies, &self.issue_refreshes)
             .map_err(|error| match error {
                 IssueError::Settings(error) => error.into(),
@@ -156,7 +156,7 @@ impl Board {
                 },
             })?;
         let _ = self.live.reproject();
-        Ok(())
+        Ok(unanswered)
     }
 
     /// Ends `refresh_issues` for good, for an app that quits. Nothing is sent or saved after it returns. It waits for a

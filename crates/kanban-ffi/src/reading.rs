@@ -5,7 +5,7 @@ use kanban_core::{
     SeenStore, SeenSubject, TaskIssue, TaskView,
 };
 
-use crate::{BoardError, BoardSnapshot, SessionDetail, TaskDetail};
+use crate::{BoardError, BoardSnapshot, IssuesToRefresh, SessionDetail, TaskDetail};
 
 /// Everything the app shows comes from one of these: one read of the logs, with what the user had seen at the time.
 pub(crate) struct Reading {
@@ -54,18 +54,30 @@ impl Reading {
         self.seen == other.seen
     }
 
-    /// The issues of every task that is not archived, or the one of `task_id`
-    pub(crate) fn linked_issues(&self, task_id: Option<&str>) -> Vec<TaskIssue> {
+    pub(crate) fn linked_issues(&self, which: &IssuesToRefresh) -> Vec<TaskIssue> {
         let core::BoardSnapshot {
             tasks,
             archived_tasks,
             ..
         } = &self.snapshot;
         let linked = |task: &TaskView| task.issue.clone();
-        match task_id {
-            None => tasks.iter().filter_map(linked).collect(),
-            Some(id) => {
-                let task = tasks.iter().chain(archived_tasks).find(|t| t.id == id);
+        let unanswered = |issue: &TaskIssue| {
+            let problem = issue.last_try.and_then(|last| last.problem);
+            problem == Some(core::IssueProblem::NoAnswer)
+        };
+        match which {
+            IssuesToRefresh::All => tasks.iter().filter_map(linked).collect(),
+            IssuesToRefresh::OpenTasks => tasks
+                .iter()
+                .filter(|task| task.status != core::TaskStatus::Done)
+                .filter_map(linked)
+                .collect(),
+            IssuesToRefresh::Unanswered => {
+                let issues = tasks.iter().filter_map(linked);
+                issues.filter(unanswered).collect()
+            }
+            IssuesToRefresh::Task { id } => {
+                let task = tasks.iter().chain(archived_tasks).find(|t| t.id == *id);
                 task.and_then(linked).into_iter().collect()
             }
         }

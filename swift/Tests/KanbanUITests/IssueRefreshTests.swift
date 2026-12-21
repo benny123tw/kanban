@@ -38,7 +38,7 @@ import Testing
     let f = try await refreshed([linked])
     defer { f.directory.remove() }
     #expect(await eventually { f.timer.sleeping == 1 })
-    #expect(f.service.calls == [.refresh(nil)])
+    #expect(f.service.calls == [.refresh(.all)])
     #expect(f.timer.durations == [.seconds(300)])
     f.timer.pass()
     #expect(await eventually { f.service.rounds == 2 && f.timer.sleeping == 1 })
@@ -73,6 +73,73 @@ import Testing
     f.model.appBecameActive()
     #expect(await eventually { f.service.rounds == 2 && f.timer.sleeping == 1 })
     #expect(f.timer.cancellations == 1, "the five minutes start again")
+  }
+
+  /// Done tasks wait for the five minutes, a launch, or Refresh.
+  @Test func aReturnReadsTheIssuesOfOpenTasks() async throws {
+    let f = try await refreshed([linked])
+    defer { f.directory.remove() }
+    #expect(await eventually { f.timer.sleeping == 1 })
+    f.pass(.seconds(30))
+    f.model.appBecameActive()
+    #expect(await eventually { f.service.rounds == 2 && f.timer.sleeping == 1 })
+    f.timer.pass()
+    #expect(await eventually { f.service.rounds == 3 && f.timer.sleeping == 1 })
+    await f.model.refreshWithIssues()
+    #expect(await eventually { f.service.rounds == 4 })
+    #expect(f.service.calls == [.refresh(.all), .refresh(.openTasks), .refresh(.all), .refresh(.all)])
+  }
+
+  @Test func aRefreshDuringTheRoundOfAReturnReadsEveryIssueAfterIt() async throws {
+    let f = try await refreshed([linked])
+    defer { f.directory.remove() }
+    #expect(await eventually { f.timer.sleeping == 1 })
+    let answers = Hold()
+    f.service.refreshes = answers
+    f.pass(.seconds(30))
+    f.model.appBecameActive()
+    #expect(await eventually { answers.arrivals == 1 })
+    await f.model.refreshWithIssues()
+    f.model.appBecameActive()
+    answers.open()
+    #expect(await eventually { f.service.rounds == 3 && f.timer.sleeping == 1 })
+    #expect(f.service.calls == [.refresh(.all), .refresh(.openTasks), .refresh(.all)])
+  }
+
+  /// Right after the Mac wakes, or after a login, the network may not be up yet.
+  @Test func aRoundWithoutAnAnswerIsTriedOnceMoreSoon() async throws {
+    let f = try IssueBoard([linked])
+    defer { f.directory.remove() }
+    f.service.unanswered = true
+    await f.model.refresh()
+    #expect(await eventually { f.timer.sleeping == 1 })
+    #expect(f.timer.durations == [IssueRefreshSchedule.retryDelay])
+    #expect(IssueRefreshSchedule.retryDelay < IssueRefreshSchedule.returnGap)
+    f.timer.pass()
+    #expect(await eventually { f.service.rounds == 2 && f.timer.sleeping == 1 })
+    #expect(f.service.calls == [.refresh(.all), .refresh(.unanswered)])
+    #expect(f.timer.durations.last == .seconds(300), "once only")
+  }
+
+  @Test func aRoundWithoutAnAnswerDoesNotCountForAReturn() async throws {
+    let f = try IssueBoard([linked])
+    defer { f.directory.remove() }
+    f.service.unanswered = true
+    await f.model.refresh()
+    #expect(await eventually { f.timer.sleeping == 1 })
+    f.pass(.seconds(5))
+    f.model.appBecameActive()
+    #expect(await eventually { f.service.rounds == 2 && f.timer.sleeping == 1 })
+    #expect(f.timer.cancellations == 1, "the return takes the place of the retry")
+    #expect(f.timer.durations.last == IssueRefreshSchedule.retryDelay)
+
+    f.service.unanswered = false
+    f.timer.pass()
+    #expect(await eventually { f.service.rounds == 3 && f.timer.sleeping == 1 })
+    f.pass(.seconds(29))
+    f.model.appBecameActive()
+    await f.model.refresh()
+    #expect(f.service.calls == [.refresh(.all), .refresh(.openTasks), .refresh(.unanswered)])
   }
 
   /// A write reads the board again too, and starts no request.
@@ -152,7 +219,7 @@ import Testing
     answers.open()
     f.model.appBecameActive()
     await f.model.refreshIssue(of: "KAN-1")
-    #expect(f.service.calls == [.refresh(nil), .stop])
+    #expect(f.service.calls == [.refresh(.all), .stop])
     #expect(f.timer.durations.isEmpty)
   }
 
@@ -164,9 +231,10 @@ import Testing
       ends += 1
       return .now
     }
-    schedule.round = {
+    schedule.round = { _ in
       rounds += 1
       while !answered.isSet { await Task.yield() }
+      return false
     }
     schedule.boardChanged(servers: [issueServer(.jira)], linkedTasks: [.jira: 1])
     #expect(await eventually { rounds == 1 })
@@ -205,7 +273,7 @@ import Testing
     #expect(await eventually { answers.arrivals == 2 })
     #expect(f.model.refreshingIssues == ["KAN-1"])
     await f.model.refreshIssue(of: "KAN-1")
-    #expect(f.service.calls == [.refresh(nil), .refresh("KAN-1")])
+    #expect(f.service.calls == [.refresh(.all), .refresh(.task(id: "KAN-1"))])
     f.service.refreshError = .Invalid(message: "The copy could not be saved.")
     answers.open()
     await first.value
@@ -238,7 +306,7 @@ import Testing
     let message = "data directory does not exist: \(f.directory.url.path)"
     #expect(f.model.detailActionError == message)
     #expect(f.announced == [message])
-    #expect(f.service.calls == [.refresh(nil)])
+    #expect(f.service.calls == [.refresh(.all)])
   }
 
   @Test func anUnlinkThatFailsIsSpoken() async throws {
@@ -249,6 +317,39 @@ import Testing
     await f.model.unlinkIssue(of: "KAN-1")
     await f.model.unlinkIssue(of: "KAN-2")
     #expect(f.announced == ["tasks.jsonl is locked", "KAN-2 was not updated: tasks.jsonl is locked"])
+  }
+
+  /// A round that finds nothing new publishes no revision, so the detail has to read the times again.
+  @Test func aRoundReadsTheOpenDetailOfTheLiveBoardAgain() async throws {
+    let directory = try LiveFixture.makeDirectory()
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let servers = #"{"version":1,"jira":{"id":"jira-1","address":"https://jira.acme.test"}}"#
+    try Data(servers.utf8).write(to: directory.appendingPathComponent("issue-servers.json"))
+    let log = try FileHandle(forWritingTo: directory.appendingPathComponent("tasks.jsonl"))
+    try log.seekToEnd()
+    let link = #"{"ts_ms":2,"op":"link","task":"KAN-6","by":"user","issue":"jira:AUTH-123"}"#
+    try log.write(contentsOf: Data((link + "\n").utf8))
+    try log.close()
+
+    let (service, reads, answers) = (FakeIssueService(), CallCount(), Hold())
+    service.refreshes = answers
+    let model = BoardModel(
+      dataDirectory: directory.path, launchError: nil, loadNow: false, readSnapshot: { try $0.snapshot() },
+      readLiveDetail: { board, target, revision in
+        reads.add()
+        return try board.detail(of: target, at: revision)
+      }, issueService: service, defaults: MemoryDefaults())
+    await model.startLive()
+    #expect(await eventually { answers.arrivals == 1 }, "the launch reads the issues")
+    await model.open("KAN-6")
+    #expect(await eventually { model.detail?.task.issue?.key == "AUTH-123" })
+    let read = reads.count
+    answers.open()
+    #expect(await eventually { reads.count == read + 1 })
+    await model.refreshIssue(of: "KAN-6")
+    #expect(reads.count == read + 2)
+    #expect(service.calls == [.refresh(.all), .refresh(.task(id: "KAN-6"))])
+    await model.shutdown()
   }
 
   /// Every reader of the projection draws again when it is set, so a round without news must not set it.

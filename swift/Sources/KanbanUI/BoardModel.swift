@@ -364,7 +364,7 @@ public final class BoardModel {
       return
     }
     chosenScope = scopeMemory.read()
-    issueRefresh.round = { [weak self] in await self?.refreshEveryIssue() }
+    issueRefresh.round = { [weak self] in await self?.roundOfIssues($0) ?? false }
     if loadNow {
       Task { await self.refresh() }
     }
@@ -1402,9 +1402,10 @@ public final class BoardModel {
     issueRefresh.appBecameActive()
   }
 
-  private func refreshEveryIssue() async {
-    // A failure to save says nothing about a server. The next round tries again.
-    _ = await refreshIssues(of: nil)
+  /// True when a server did not answer at all. A failure to save says nothing about a server, and the next round tries
+  /// again.
+  private func roundOfIssues(_ which: IssuesToRefresh) async -> Bool {
+    (try? await refreshIssues(which).get()) ?? false
   }
 
   /// Reads the issue of one task now, also while a round is running, which could still have to wait for a dead server.
@@ -1412,9 +1413,9 @@ public final class BoardModel {
     guard refreshingIssues.insert(taskID).inserted else { return }
     defer { refreshingIssues.remove(taskID) }
     if openTaskID == taskID { detailActionError = nil }
-    let error = await refreshIssues(of: taskID)
+    let result = await refreshIssues(.task(id: taskID))
     guard openTaskID == taskID, !shuttingDown else { return }
-    if let error {
+    if case .failure(let error) = result {
       let message = (error as? DirectoryUnavailable)?.message ?? Self.message(for: error)
       detailActionError = message
       announce(message)
@@ -1423,17 +1424,18 @@ public final class BoardModel {
     }
   }
 
-  private func refreshIssues(of taskID: String?) async -> (any Error)? {
-    guard let issueService, !shuttingDown else { return nil }
-    let result = await readLedger { try issueService.refreshIssues(taskId: taskID) }
-    guard !shuttingDown else { return nil }
+  private func refreshIssues(_ which: IssuesToRefresh) async -> Result<Bool, any Error> {
+    guard let issueService, !shuttingDown else { return .success(false) }
+    let result = await readLedger { try issueService.refreshIssues(which: which) }
+    guard !shuttingDown else { return .success(false) }
     // A read that found nothing new publishes no revision, but the detail shows when it was.
-    if let openTaskID, detail?.task.issue != nil, taskID == nil || taskID == openTaskID {
+    let readsOpenTask = if case .task(let id) = which { id == openTaskID } else { true }
+    if openTaskID != nil, detail?.task.issue != nil, readsOpenTask {
       if isLive { await ensureLiveDetail(reread: true) } else { await refresh() }
     } else if !isLive {
       await refresh()
     }
-    return result.failure
+    return result
   }
 
   /// Only the save that a refresh has begun holds the quit. Its requests do not.

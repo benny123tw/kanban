@@ -274,7 +274,7 @@ fn a_refresh_publishes_only_what_changed_on_the_board() {
     let before = snapshot.tasks[0].issue.clone().unwrap();
 
     thread::sleep(Duration::from_millis(2));
-    board.refresh_issues(None).unwrap();
+    assert!(!board.refresh_issues(IssuesToRefresh::All).unwrap());
     assert_eq!(
         board.refresh().unwrap(),
         first,
@@ -290,21 +290,22 @@ fn a_refresh_publishes_only_what_changed_on_the_board() {
     assert_eq!(after.last_try.unwrap().ts_ms, read_ms(&after));
 
     jira.says("200 OK", IN_REVIEW);
-    board.refresh_issues(Some(id.clone())).unwrap();
+    let task = IssuesToRefresh::Task { id: id.clone() };
+    board.refresh_issues(task).unwrap();
     let (second, snapshot) = next(&changes).unwrap();
     assert!(second > first, "no revision came between");
     let issue = snapshot.tasks[0].issue.clone().unwrap();
     assert_eq!(issue.values.unwrap().status, "In Review");
 
     jira.says("503 Service Unavailable", "");
-    board.refresh_issues(None).unwrap();
+    assert!(!board.refresh_issues(IssuesToRefresh::All).unwrap());
     let (third, snapshot) = next(&changes).unwrap();
     let issue = snapshot.tasks[0].issue.clone().unwrap();
     assert_eq!(issue.values.unwrap().status, "In Review");
     let problem = issue.last_try.unwrap().problem;
     assert_eq!(problem, Some(IssueProblem::Unavailable));
     thread::sleep(Duration::from_millis(2));
-    board.refresh_issues(None).unwrap();
+    board.refresh_issues(IssuesToRefresh::All).unwrap();
     assert_eq!(board.refresh().unwrap(), third, "the same problem again");
     board.stop();
     assert_eq!(changes.try_iter().count(), 0);
@@ -320,16 +321,76 @@ fn archived_tasks_are_refreshed_only_when_asked_for() {
     board.link_issue(id.clone(), read).unwrap();
     board.mark_done(id.clone()).unwrap();
     board.archive(id.clone()).unwrap();
-    board.refresh_issues(None).unwrap();
+    for which in [
+        IssuesToRefresh::All,
+        IssuesToRefresh::OpenTasks,
+        IssuesToRefresh::Unanswered,
+    ] {
+        board.refresh_issues(which).unwrap();
+    }
     assert_eq!(jira.requests(), 1);
     jira.says("200 OK", IN_REVIEW);
-    board.refresh_issues(Some(id.clone())).unwrap();
+    let task = || IssuesToRefresh::Task { id: id.clone() };
+    board.refresh_issues(task()).unwrap();
     assert_eq!(jira.requests(), 2);
     let values = issue_of(&board, &id).unwrap().values.unwrap();
     assert_eq!(values.status, "In Review");
     board.stop_refreshing_issues();
-    board.refresh_issues(Some(id)).unwrap();
+    board.refresh_issues(task()).unwrap();
     assert_eq!(jira.requests(), 2);
+}
+
+/// Links each task to an issue of its own, AUTH-1 and up, without a request.
+fn link_each(board: &Board, ids: &[&str]) -> Vec<IssueKey> {
+    let kanban = &board.kanban;
+    let keys: Vec<_> = (1..=ids.len())
+        .map(|number| IssueKey::jira(&format!("AUTH-{number}")).unwrap())
+        .collect();
+    for (id, key) in ids.iter().zip(&keys) {
+        kanban
+            .task_op(TaskCommand::Link(key), id, None, "user", 2)
+            .unwrap();
+    }
+    keys
+}
+
+#[test]
+fn a_return_reads_the_issues_of_open_tasks_and_a_retry_those_without_an_answer() {
+    let dir = tempfile::tempdir().unwrap();
+    let board = board(dir.path());
+    let nobody = TcpListener::bind("127.0.0.1:0").unwrap();
+    let nowhere = format!("http://{}", nobody.local_addr().unwrap());
+    drop(nobody);
+    connect(dir.path(), core::IssueSystem::Jira, &nowhere);
+    let ids: Vec<_> = ["Open", "Blocked", "Done", "Also open"]
+        .map(|title| board.create_task(title.into(), None).unwrap())
+        .into();
+    board.mark_done(ids[2].clone()).unwrap();
+    let ids: Vec<_> = ids.iter().map(String::as_str).collect();
+    link_each(&board, &ids);
+    let kanban = Kanban::open(dir.path());
+    let block = TaskCommand::Block("Waiting for a review");
+    kanban.task_op(block, ids[1], None, "user", 3).unwrap();
+    let problem = |id: &str| issue_of(&board, id).and_then(|issue| issue.last_try?.problem);
+
+    assert!(board.refresh_issues(IssuesToRefresh::OpenTasks).unwrap());
+    let tried: Vec<_> = ids.iter().map(|id| problem(id)).collect();
+    let no_answer = Some(IssueProblem::NoAnswer);
+    assert_eq!(tried, [no_answer, no_answer, None, no_answer]);
+
+    let jira = Jira::new();
+    jira.says("200 OK", r#"{"displayName": "Dana Reyes"}"#);
+    connect(dir.path(), core::IssueSystem::Jira, &jira.address);
+    let answered = board.refresh_issues(IssuesToRefresh::Unanswered).unwrap();
+    assert!(!answered);
+    assert_eq!(jira.requests(), 4, "the check and three issues");
+    let tried: Vec<_> = ids.iter().map(|id| problem(id)).collect();
+    let gone = Some(IssueProblem::NotFound);
+    assert_eq!(tried, [gone, gone, None, gone]);
+    board.refresh_issues(IssuesToRefresh::Unanswered).unwrap();
+    assert_eq!(jira.requests(), 4, "no issue is left without an answer");
+    board.refresh_issues(IssuesToRefresh::All).unwrap();
+    assert_eq!(jira.requests(), 9, "the done task's too");
 }
 
 #[test]

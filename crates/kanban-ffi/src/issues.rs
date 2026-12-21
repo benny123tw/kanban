@@ -213,6 +213,19 @@ pub struct IssuePreview {
     pub read: Arc<ReadIssue>,
 }
 
+/// Which linked issues [`crate::Board::refresh_issues`] reads
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Enum)]
+pub enum IssuesToRefresh {
+    /// Those of every task that is not archived
+    All,
+    /// Those of the tasks that are neither done nor archived
+    OpenTasks,
+    /// Those of the tasks that are not archived, whose last try got no answer
+    Unanswered,
+    /// The one of this task, also when it is archived
+    Task { id: String },
+}
+
 /// Why a typed issue could not be read. The text is ready to show.
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Error)]
 pub enum IssueReadError {

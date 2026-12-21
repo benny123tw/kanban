@@ -6,7 +6,7 @@ protocol IssueService: Sendable {
   func readIssue(text: String) throws -> IssuePreview
   func linkIssue(taskId: String, issue: ReadIssue) throws -> String
   func unlinkIssue(taskId: String) throws -> String
-  func refreshIssues(taskId: String?) throws
+  func refreshIssues(which: IssuesToRefresh) throws -> Bool
   func stopRefreshingIssues()
 }
 
@@ -18,21 +18,23 @@ final class IssueRefreshSchedule {
   static let interval: Duration = .seconds(5 * 60)
   /// macOS may wake the app this much later, together with other timers.
   static let tolerance: Duration = .seconds(30)
-  /// A return sooner after the last round starts none. Changing an issue in the browser takes longer than this, and
-  /// switching between two apps does not.
+  /// A return sooner after the last round that got an answer starts none. Changing an issue in the browser takes
+  /// longer than this, and switching between two apps does not.
   static let returnGap: Duration = .seconds(30)
+  /// After a round that got no answer at all, such as right after the Mac wakes and before the network is up
+  static let retryDelay: Duration = .seconds(15)
 
-  /// Reads every linked issue once.
-  var round: (@MainActor () async -> Void)?
+  /// Reads each of the linked issues once. True when a server did not answer at all.
+  var round: (@MainActor (IssuesToRefresh) async -> Bool)?
   private let sleep: @Sendable (Duration) async throws -> Void
   private let now: @MainActor () -> ContinuousClock.Instant
   private var servers: Set<String> = []
   private var hasLinkedIssues = false
-  private var running: Task<Void, Never>?
+  private var running: (round: Task<Void, Never>, which: IssuesToRefresh)?
   private var timer: Task<Void, Never>?
   private var lastEnd: ContinuousClock.Instant?
-  /// A server came while a round was running, which may not ask it.
-  private var needsAnotherRound = false
+  /// What the running round does not read, such as a server that came while it ran
+  private var next: IssuesToRefresh?
   private var stopped = false
 
   /// The default sleep leaves out the time the Mac sleeps, because right after it wakes no server can be reached yet.
@@ -60,27 +62,33 @@ final class IssueRefreshSchedule {
       return
     }
     if isNew {
-      needsAnotherRound = running != nil
+      if running != nil { next = .all }
       start()
     } else if timer == nil, running == nil {
       startTimer()
     }
   }
 
+  /// The issues of done tasks wait for the five minutes, a launch, or Refresh.
   func appBecameActive() {
     if let lastEnd, now() - lastEnd < Self.returnGap { return }
-    start()
+    start(.openTasks)
   }
 
-  /// Joins a round that is already running.
-  func start() {
-    guard hasLinkedIssues, !stopped, running == nil else { return }
+  /// Joins a round that is already running and reads those issues too, or else runs once it ends.
+  func start(_ which: IssuesToRefresh = .all) {
+    guard hasLinkedIssues, !stopped else { return }
+    if let running {
+      if running.which != .all, running.which != which { next = next.map { $0 == which ? which : .all } ?? which }
+      return
+    }
     timer?.cancel()
     timer = nil
-    running = Task { [weak self, round] in
-      await round?()
-      self?.ended()
+    let round = Task { [weak self, round] in
+      let unanswered = await round?(which) ?? false
+      self?.ended(which, unanswered: unanswered)
     }
+    running = (round, which)
   }
 
   func stop() {
@@ -89,22 +97,24 @@ final class IssueRefreshSchedule {
     timer = nil
   }
 
-  private func ended() {
+  private func ended(_ which: IssuesToRefresh, unanswered: Bool) {
     running = nil
-    lastEnd = now()
-    if needsAnotherRound {
-      needsAnotherRound = false
-      start()
+    if !unanswered { lastEnd = now() }
+    if let next {
+      self.next = nil
+      start(next)
+    } else if unanswered, which != .unanswered {
+      startTimer(Self.retryDelay, then: .unanswered)
     } else if hasLinkedIssues {
       startTimer()
     }
   }
 
-  private func startTimer() {
+  private func startTimer(_ delay: Duration = interval, then which: IssuesToRefresh = .all) {
     guard !stopped else { return }
     timer = Task { [weak self, sleep] in
-      do { try await sleep(Self.interval) } catch { return }
-      self?.start()
+      do { try await sleep(delay) } catch { return }
+      self?.start(which)
     }
   }
 }

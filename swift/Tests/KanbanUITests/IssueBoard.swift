@@ -43,8 +43,7 @@ final class FakeIssueService: IssueService, @unchecked Sendable {
     case read(String)
     case link(task: String, issue: String)
     case unlink(String)
-    /// Nil refreshes every issue.
-    case refresh(String?)
+    case refresh(IssuesToRefresh)
     case stop
   }
 
@@ -55,16 +54,25 @@ final class FakeIssueService: IssueService, @unchecked Sendable {
   nonisolated(unsafe) var issues: [String: Result<TaskIssue, IssueReadError>] = [:]
   nonisolated(unsafe) var writeError: BoardError?
   nonisolated(unsafe) var refreshError: BoardError?
+  /// What a refresh returns: whether a server did not answer at all
+  nonisolated(unsafe) var unanswered = false
   /// Changes the board that the model reads, as a write to the logs does.
   nonisolated(unsafe) var onLink: @Sendable (String, TaskIssue?) -> Void = { _, _ in }
-  nonisolated(unsafe) var onRefresh: @Sendable (String?) -> Void = { _ in }
+  nonisolated(unsafe) var onRefresh: @Sendable (IssuesToRefresh) -> Void = { _ in }
   /// Each holds its call before the answer.
   nonisolated(unsafe) var reads: Hold?
   nonisolated(unsafe) var refreshes: Hold?
   nonisolated(unsafe) var stops: Hold?
 
   var calls: [Call] { lock.withLock { allCalls } }
-  var rounds: Int { calls.count { $0 == .refresh(nil) } }
+  /// The refreshes of more than one task's issue
+  var rounds: Int {
+    calls.count {
+      guard case .refresh(let which) = $0 else { return false }
+      if case .task = which { return false }
+      return true
+    }
+  }
   /// How many calls of `readIssue` have an answer
   var readAnswers: Int { lock.withLock { answered } }
 
@@ -94,17 +102,28 @@ final class FakeIssueService: IssueService, @unchecked Sendable {
     return taskId
   }
 
-  func refreshIssues(taskId: String?) throws {
-    note(.refresh(taskId))
+  func refreshIssues(which: IssuesToRefresh) throws -> Bool {
+    note(.refresh(which))
     refreshes?.wait()
     if let refreshError { throw refreshError }
-    onRefresh(taskId)
+    onRefresh(which)
+    return unanswered
   }
 
   func stopRefreshingIssues() {
     note(.stop)
     stops?.wait()
   }
+}
+
+/// Counts calls from any thread
+final class CallCount: @unchecked Sendable {
+  private let lock = NSLock()
+  private var value = 0
+
+  var count: Int { lock.withLock { value } }
+
+  func add() { lock.withLock { value += 1 } }
 }
 
 /// A time to wait, which passes only when a test says so
