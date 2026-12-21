@@ -19,32 +19,20 @@ private func actions(_ model: BoardModel) -> [PaletteEntry] {
   model.paletteEntries.filter { $0.section == .actions }
 }
 
-private func detail(_ task: TaskView) -> TaskDetail {
-  TaskDetail(
-    nowMs: 0, task: task,
-    resume: ResumeContext(
-      intent: nil, latestNote: nil, nextStep: nil, branch: nil, worktree: nil, sessions: []),
-    timeline: [], handoff: "Continue \(task.id)")
-}
-
 /// A pull model over a fixed snapshot. The directory only has to exist; nothing is written to it.
 @MainActor
 private func makeModel(
   _ tasks: [TaskView], archived: [TaskView] = [], copied: CopiedText = CopiedText()
 ) async throws -> (BoardModel, URL) {
-  let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-  try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
   let board = snapshot(tasks: tasks, archived: archived)
-  let model = BoardModel(
-    dataDirectory: directory.path, launchError: nil, loadNow: false, readSnapshot: { _ in board },
+  return try await makeModel(
+    copyText: copied.copy, readSnapshot: { _ in board },
     readDetail: taskReads { _, taskID in
       guard let task = board.tasks.first(where: { $0.id == taskID }) else {
         throw BoardError.NotFound(message: "task \(taskID)")
       }
-      return detail(task)
-    }, copyText: copied.copy)
-  await model.refresh()
-  return (model, directory)
+      return detail(task, handoff: "Continue \(task.id)")
+    })
 }
 
 private let mixedBoard = [
@@ -285,7 +273,7 @@ private final class ChangingLogs: @unchecked Sendable {
       return (detailRead ?? board, held)
     }
     if hold { gate.wait() }
-    return KanbanUITests.detail(task)
+    return KanbanUITests.detail(task, handoff: "Continue \(task.id)")
   }
 }
 
@@ -509,7 +497,7 @@ private let twelveDone = (1...12).map { number in
       guard let task = taskID == "D-1" ? reopened : board.tasks.first(where: { $0.id == taskID }) else {
         throw BoardError.NotFound(message: "task \(taskID)")
       }
-      return detail(task)
+      return detail(task, handoff: "Continue \(task.id)")
     })
   await model.refresh()
   await model.open("D-1")

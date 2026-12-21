@@ -3,6 +3,27 @@ import KanbanBindings
 import Synchronization
 import Testing
 
+extension Trait where Self == TimeLimitTrait {
+  /// For every test that waits. The limit only ends a hang, so it is far above what the slowest runner needs.
+  static var endsHangs: Self { .timeLimit(.minutes(3)) }
+}
+
+/// Waits until `condition` holds, however long that takes. The test's time limit cancels a wait that hangs, which then
+/// returns false, so every caller needs `.endsHangs`.
+func eventually(
+  sourceLocation: SourceLocation = #_sourceLocation, _ condition: () async throws -> Bool
+) async rethrows -> Bool {
+  guard Test.current?.timeLimit != nil else {
+    Issue.record("a test that waits needs .endsHangs", sourceLocation: sourceLocation)
+    return false
+  }
+  while try await !condition() {
+    guard !Task.isCancelled else { return false }
+    try? await Task.sleep(for: .milliseconds(5))
+  }
+  return true
+}
+
 @Test func readsBoardFixtureThroughSwiftBindings() throws {
   let fixtures = try #require(Bundle.module.url(forResource: "Fixtures", withExtension: nil))
   let board = try Board(dataDir: fixtures.path)
@@ -74,7 +95,7 @@ private final class RecordingObserver: BoardObserver {
   func onError(issue: BoardIssue) throws {}
 }
 
-@Test(.timeLimit(.minutes(3)))
+@Test(.endsHangs)
 func liveBoardDeliversRevisionsThroughSwiftAndStops() async throws {
   let fixtures = try #require(Bundle.module.url(forResource: "Fixtures", withExtension: nil))
   let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
@@ -86,7 +107,7 @@ func liveBoardDeliversRevisionsThroughSwiftAndStops() async throws {
   try board.start(observer: observer)
   defer { board.stop() }
   #expect(throws: BoardError.self) { try board.start(observer: RecordingObserver()) }
-  while observer.revisions.isEmpty { try await Task.sleep(for: .milliseconds(5)) }
+  try #require(await eventually { !observer.revisions.isEmpty })
   let baseline = try #require(observer.revisions.last)
 
   let created = try board.createTask(title: "Live")

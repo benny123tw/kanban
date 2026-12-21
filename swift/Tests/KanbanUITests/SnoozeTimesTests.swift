@@ -3,12 +3,6 @@ import Testing
 
 @testable import KanbanUI
 
-private func times(_ zone: String = "America/New_York", locale: String = "en_US") throws -> SnoozeTimes {
-  var calendar = Calendar(identifier: .gregorian)
-  calendar.timeZone = try #require(TimeZone(identifier: zone))
-  return SnoozeTimes(calendar: calendar, locale: Locale(identifier: locale))
-}
-
 extension SnoozeTimes {
   fileprivate func date(_ text: String) throws -> Date {
     try Date(text, strategy: Date.ISO8601FormatStyle(timeZone: calendar.timeZone).year().month().day().time(includingFractionalSeconds: false))
@@ -23,12 +17,6 @@ extension SnoozeTimes {
     func ms(_ text: String) throws -> UInt64 { UInt64(try date(text).timeIntervalSince1970 * 1_000) }
     return plain(until(try ms(end), now: try ms(now)))
   }
-}
-
-/// The space before AM and the word between a date and its time depend on the version of macOS.
-private func plain(_ text: String) -> String {
-  text.replacingOccurrences(of: "\u{202F}", with: " ").replacingOccurrences(of: "\u{A0}", with: " ")
-    .replacingOccurrences(of: " at ", with: ", ")
 }
 
 /// The clocks in New York go forward on Sunday, March 8, 2026.
