@@ -318,6 +318,27 @@ extension PaletteWindowTests {
     #expect(f.board.service.calls.isEmpty)
   }
 
+  @Test func theSheetDropsTheIssueOfAServerThatWentAndSaysWhatIsLinked() async throws {
+    let f = try await hostIssues([Self.working("KAN-35", Self.read("AUTH-123"))])
+    defer { f.close() }
+    f.board.service.issues = ["AUTH-123": .success(taskIssue("AUTH-123"))]
+    let sheet = try await sheetWindow(of: f)
+    try await withVoiceOver {
+      #expect(await eventually(in: sheet) { sheet.firstResponder is NSTextView })
+      try Self.type("AUTH-123", in: sheet)
+      #expect(await eventually(in: sheet) { sheet.speaks("KAN-35 is already linked to AUTH-123.") })
+      #expect(sheet.isEnabled("Link") == false)
+      #expect(!sheet.speaks("The link replaces AUTH-123."))
+
+      f.board.board.snapshot.issueServers = [issueServer(.jira, id: "new token")]
+      await f.model.refresh()
+      #expect(await eventually(in: sheet) { sheet.speaks("The issue shows here before you link it.") })
+      #expect(await eventually(in: sheet) { sheet.speaks("KAN-35 is already linked to AUTH-123.") })
+      let reads = f.board.service.calls.filter { if case .read = $0 { true } else { false } }
+      #expect(reads == [.read("AUTH-123"), .read("AUTH-123")])
+    }
+  }
+
   @Test func thePaletteOpensOnTheTasksIssue() async throws {
     let f = try await hostIssues([Self.working("KAN-35", Self.read("AUTH-123")), Self.working("KAN-36", nil)])
     defer { f.close() }

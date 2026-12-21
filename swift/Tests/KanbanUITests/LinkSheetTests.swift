@@ -139,7 +139,7 @@ import Testing
     f.board.board.snapshot.issueServers = [issueServer(.jira)]
     await f.board.model.refresh()
     #expect(f.sheet.hasServer)
-    f.sheet.serverConnected()
+    f.sheet.serversChanged()
     #expect(await eventually { f.pause.sleeping == 1 })
     f.pause.pass()
     #expect(await eventually { f.shown == "AUTH-123" })
@@ -160,7 +160,7 @@ import Testing
   @Test func aLinkThatCouldNotBeSavedKeepsTheSheet() async throws {
     let f = try await fixture(gitea)
     defer { f.board.directory.remove() }
-    #expect(f.sheet.replacedKey == "acme/web#45")
+    #expect(f.sheet.linkNote == "The link replaces acme/web#45.")
     f.sheet.text = "AUTH-123"
     _ = await f.sheet.submit()
     f.service.writeError = .Invalid(message: "tasks.jsonl is locked")
@@ -170,6 +170,87 @@ import Testing
     #expect(f.sheet.canLink)
     f.service.writeError = nil
     #expect(await f.sheet.submit())
+  }
+
+  @Test(arguments: [[], [IssueSystem.gitea]])
+  func anIssueOfAServerThatWentIsDropped(servers: [IssueSystem]) async throws {
+    let f = try await fixture()
+    defer { f.board.directory.remove() }
+    f.sheet.text = "AUTH-123"
+    _ = await f.sheet.submit()
+    #expect(f.sheet.canLink)
+    f.board.board.snapshot.issueServers = servers.map { issueServer($0) }
+    await f.board.model.refresh()
+    #expect(f.isEmpty && !f.sheet.canLink)
+    #expect(await f.sheet.submit() == false)
+    #expect(!f.service.calls.contains { if case .link = $0 { true } else { false } })
+  }
+
+  /// Settings gives each connection a new ID, also a new token for the same address.
+  @Test func aNewTokenReadsTheTextAgain() async throws {
+    let f = try await fixture()
+    defer { f.board.directory.remove() }
+    f.sheet.text = "AUTH-9"
+    _ = await f.sheet.submit()
+    #expect(f.failure == "Jira refused the token.")
+    let ids = f.sheet.servers
+    f.board.board.snapshot.issueServers = [issueServer(.jira, id: "new token"), issueServer(.gitea)]
+    await f.board.model.refresh()
+    #expect(f.sheet.servers != ids)
+    #expect(f.isEmpty, "the old answer is gone at once")
+    f.service.issues["AUTH-9"] = .success(jira)
+    f.sheet.serversChanged()
+    #expect(await eventually { f.pause.sleeping == 1 })
+    f.pause.pass()
+    #expect(await eventually { f.shown == "AUTH-123" })
+    #expect(f.sheet.canLink)
+  }
+
+  @Test func theIssueThatIsAlreadyLinkedOffersNoLink() async throws {
+    let f = try await fixture(taskIssue("auth-123"))
+    defer { f.board.directory.remove() }
+    #expect(f.sheet.linkNote == "The link replaces auth-123.")
+    f.sheet.text = "AUTH-123"
+    #expect(await f.sheet.submit() == false)
+    #expect(f.shown == "AUTH-123")
+    #expect(f.sheet.linkNote == "KAN-36 is already linked to AUTH-123.")
+    #expect(!f.sheet.canLink)
+    #expect(await f.sheet.submit() == false)
+    #expect(f.service.calls.last == .read("AUTH-123"), "no link")
+    #expect(
+      f.board.announced == ["AUTH-123, Login redirect drops the query string, In Progress. KAN-36 is already linked to it."])
+
+    f.sheet.text = "https://git.acme.test/acme/web/issues/45"
+    _ = await f.sheet.submit()
+    #expect(f.sheet.linkNote == "The link replaces auth-123.")
+    #expect(f.sheet.canLink)
+  }
+
+  @Test func aSheetThatTheWindowNoLongerShowsIsClosed() async throws {
+    let f = try await fixture()
+    defer { f.board.directory.remove() }
+    let model = f.board.model
+    model.requestLink(of: "KAN-36")
+    let first = try #require(model.linkSheet)
+    first.text = "AUTH-123"
+    _ = await first.submit()
+    #expect(first.canLink)
+    model.linkSheet = nil
+    #expect(!first.canLink)
+    #expect(await first.submit() == false)
+
+    model.requestLink(of: "KAN-36")
+    let second = try #require(model.linkSheet)
+    let servers = Hold()
+    f.service.reads = servers
+    second.text = "AUTH-123"
+    let reading = Task { await second.submit() }
+    #expect(await eventually { servers.arrivals == 1 })
+    model.linkSheet = LinkSheetModel(taskID: "KAN-36", board: model)
+    servers.open()
+    _ = await reading.value
+    #expect(!second.canLink)
+    #expect(f.service.calls.filter { if case .link = $0 { true } else { false } }.isEmpty)
   }
 
   @Test func theWindowShowsOneSheet() async throws {

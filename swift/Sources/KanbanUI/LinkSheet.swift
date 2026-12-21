@@ -21,7 +21,8 @@ final class LinkSheetModel: Identifiable {
   var text = "" {
     didSet { if Self.trimmed(text) != Self.trimmed(oldValue) { textChanged() } }
   }
-  private(set) var preview: Preview = .empty
+  /// An answer from servers that have gone since shows nothing.
+  var preview: Preview { shown.servers == servers ? shown.preview : .empty }
   private(set) var linking = false
   /// Why the link could not be saved
   private(set) var linkError: String?
@@ -32,6 +33,7 @@ final class LinkSheetModel: Identifiable {
   @ObservationIgnored private var generation = 0
   @ObservationIgnored private var waiting: Task<Void, Never>?
   @ObservationIgnored private var closed = false
+  private var shown: (preview: Preview, servers: [String]) = (.empty, [])
 
   init(
     taskID: String, board: BoardModel,
@@ -42,13 +44,20 @@ final class LinkSheetModel: Identifiable {
     self.sleep = sleep
   }
 
-  var hasServer: Bool { board.projection?.issueServers.isEmpty == false }
+  /// The connected servers. A new token gets a new ID too.
+  var servers: [String] { board.projection?.issueServers.map(\.id) ?? [] }
 
-  /// The key of the issue that a link takes the place of
-  var replacedKey: String? { board.projection?.task(taskID)?.issue?.key }
+  var hasServer: Bool { !servers.isEmpty }
+
+  /// What a link would do to the task's link
+  var linkNote: String? {
+    guard let linked = board.projection?.task(taskID)?.issue else { return nil }
+    if case .issue(let issue) = preview, isLinked(issue) { return "\(taskID) is already linked to \(issue.key)." }
+    return "The link replaces \(linked.key)."
+  }
 
   var canLink: Bool {
-    if case .issue = preview { !linking && !closed } else { false }
+    if case .issue(let issue) = preview { !linking && !closed && !isLinked(issue) } else { false }
   }
 
   /// Return links the issue on show. Without one it reads the text now, also again after a failure. True once the task
@@ -73,8 +82,8 @@ final class LinkSheetModel: Identifiable {
     return linkError == nil
   }
 
-  /// Reads what was typed before the server was connected.
-  func serverConnected() { textChanged() }
+  /// Reads the text again, because what a server answered says nothing about another server or token.
+  func serversChanged() { textChanged() }
 
   /// Drops a read that is still on its way.
   func close() {
@@ -88,7 +97,7 @@ final class LinkSheetModel: Identifiable {
     generation += 1
     waiting?.cancel()
     waiting = nil
-    preview = .empty
+    show(.empty)
     linkError = nil
     guard !Self.trimmed(text).isEmpty, !closed else { return }
     waiting = Task { [weak self, sleep] in
@@ -102,20 +111,31 @@ final class LinkSheetModel: Identifiable {
     waiting = nil
     let text = Self.trimmed(text)
     guard let service = board.issueService, hasServer, !text.isEmpty, !closed else { return }
-    let reading = generation
-    preview = .reading
+    let (reading, servers) = (generation, servers)
+    show(.reading)
     let result = await board.readLedger { try service.readIssue(text: text) }
     guard reading == generation else { return }
     // The keyboard stays in the field, so VoiceOver would say nothing about either result.
     switch result {
     case .success(let issue):
-      preview = .issue(issue)
-      board.announce([issue.key, issue.values.title, issue.values.status].joined(separator: ", "))
+      show(.issue(issue), from: servers)
+      let linked = isLinked(issue) ? ". \(taskID) is already linked to it." : ""
+      board.announce([issue.key, issue.values.title, issue.values.status].joined(separator: ", ") + linked)
     case .failure(let error):
       let (message, needsSettings) = Self.failure(error)
-      preview = .failed(message, needsSettings: needsSettings)
+      show(.failed(message, needsSettings: needsSettings), from: servers)
       board.announce(message)
     }
+  }
+
+  private func show(_ preview: Preview, from servers: [String]? = nil) {
+    shown = (preview, servers ?? self.servers)
+  }
+
+  /// A link to it would write nothing.
+  private func isLinked(_ issue: IssuePreview) -> Bool {
+    guard let linked = board.projection?.task(taskID)?.issue else { return false }
+    return linked.system == issue.system && linked.key.caseInsensitiveCompare(issue.key) == .orderedSame
   }
 
   private static func failure(_ error: any Error) -> (message: String, needsSettings: Bool) {
@@ -159,8 +179,8 @@ struct LinkSheet: View {
         .overlay(RoundedRectangle(cornerRadius: Theme.Metric.cardRadius).strokeBorder(Theme.cardBorder))
         .padding(.top, 6)
       note("AUTH-123, acme/web#45, or a copied address all work.")
-      if let key = sheet.replacedKey {
-        note("The link replaces \(key).")
+      if let linkNote = sheet.linkNote {
+        note(linkNote)
       }
       if let error = sheet.linkError {
         note(error, Theme.blockedText)
@@ -188,10 +208,9 @@ struct LinkSheet: View {
     .onAppear { focused = true }
     // A field gives the keyboard up while it is disabled.
     .onChange(of: sheet.linking) { if !sheet.linking { focused = true } }
-    .onChange(of: sheet.hasServer) {
-      guard sheet.hasServer else { return }
-      sheet.serverConnected()
-      focused = true
+    .onChange(of: sheet.servers) {
+      sheet.serversChanged()
+      if sheet.hasServer { focused = true }
     }
     .onDisappear { sheet.close() }
   }
