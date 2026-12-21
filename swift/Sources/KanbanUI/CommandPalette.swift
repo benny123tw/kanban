@@ -368,7 +368,7 @@ extension BoardModel {
     case .copyResumeCommand(let text), .copyHandoff(let text): copyText(text)
     case .showSection(let section): self.section = section
     case .newTask: requestNewTask()
-    case .refresh: await refresh()
+    case .refresh: await refreshWithIssues()
     case .keyboardShortcuts: shortcutsOpen = true
     case .goBack: await goBack()?.value
     case .goForward: await goForward()?.value

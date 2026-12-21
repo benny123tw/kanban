@@ -39,7 +39,7 @@ struct IssuesSettingsView: View {
       Section {
       } footer: {
         Text(
-          "Kanban only reads issues. It never changes anything in Jira or Gitea. Disconnecting deletes the token and keeps the links with their last known values."
+          "Kanban only reads issues. It never changes anything in Jira or Gitea. While the app is open it checks linked issues every 5 minutes, when you return to it, and on Refresh. Disconnecting deletes the token and keeps the links with their last known values."
         )
         .font(.footnote)
         .foregroundStyle(.secondary)

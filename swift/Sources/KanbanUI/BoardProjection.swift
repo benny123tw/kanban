@@ -280,6 +280,8 @@ public struct BoardProjection: Sendable {
   public let catchUpUnavailable: Bool
   public let index: ProjectIndex
   let linkedTasks: [IssueSystem: UInt64]
+  /// The connected servers
+  let issueServers: [IssueServer]
   /// Every done task, newest first. Cards for all of them are built only when asked for, so a
   /// long Done list slows neither a live publish nor a palette keystroke. The Done column keeps
   /// only `doneLimit`.
@@ -303,6 +305,7 @@ public struct BoardProjection: Sendable {
     catchUp = Self.catchUp(snapshot, tasksByID: tasksByID)
     catchUpUnavailable = snapshot.catchUpUnavailable
     linkedTasks = snapshot.linkedTasks
+    issueServers = snapshot.issueServers
     let index = ProjectIndex(snapshot)
     self.index = index
 

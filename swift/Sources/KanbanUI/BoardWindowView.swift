@@ -1160,7 +1160,7 @@ private struct ToolbarView: View {
         .disabled(marks.isEmpty)
     }
     Button {
-      Task { await model.refresh() }
+      Task { await model.refreshWithIssues() }
     } label: {
       RefreshIcon(model: model)
       ShortcutLabel(title: "Refresh", keys: keymap.display(.refresh))

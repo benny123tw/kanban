@@ -260,6 +260,7 @@ private final class AppDelegate: NSObject, NSApplicationDelegate {
   /// Another app may have released a chord that macOS refused, so activation tries again.
   func applicationDidBecomeActive(_ notification: Notification) {
     hotKeys.update(from: keymap)
+    model?.appBecameActive()
   }
 
   private func hotKeyPressed(_ action: KeyAction) {
