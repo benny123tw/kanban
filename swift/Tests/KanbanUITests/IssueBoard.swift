@@ -26,6 +26,14 @@ func taskIssue(
     url: "\(server.address.url)/\(path)", host: connected ? server.address.host : nil)
 }
 
+func issueSuggestion(
+  _ key: String, branch: String, title: String = "Move buttons to the new tokens", status: String = "Open",
+  assignee: String? = nil
+) -> IssueSuggestion {
+  let values = IssueValues(title: title, status: status, assignee: assignee, readMs: 0)
+  return IssueSuggestion(system: key.contains("#") ? .gitea : .jira, key: key, values: values, branch: branch)
+}
+
 /// Stands in for the servers and the keychain.
 final class FakeIssueService: IssueService, @unchecked Sendable {
   private final class Read: ReadIssue, @unchecked Sendable {
@@ -43,6 +51,9 @@ final class FakeIssueService: IssueService, @unchecked Sendable {
     case read(String)
     case link(task: String, issue: String)
     case unlink(String)
+    case linkSuggested(task: String, key: String)
+    case decline(task: String, key: String)
+    case suggest(Bool)
     case refresh(IssuesToRefresh)
     case stop
   }
@@ -58,6 +69,8 @@ final class FakeIssueService: IssueService, @unchecked Sendable {
   nonisolated(unsafe) var unanswered = false
   /// Changes the board that the model reads, as a write to the logs does.
   nonisolated(unsafe) var onLink: @Sendable (String, TaskIssue?) -> Void = { _, _ in }
+  /// The key when the task got the suggested issue, and nil when it was not this one
+  nonisolated(unsafe) var onAnswer: @Sendable (String, String?) -> Void = { _, _ in }
   nonisolated(unsafe) var onRefresh: @Sendable (IssuesToRefresh) -> Void = { _ in }
   /// Each holds its call before the answer.
   nonisolated(unsafe) var reads: Hold?
@@ -101,6 +114,22 @@ final class FakeIssueService: IssueService, @unchecked Sendable {
     onLink(taskId, nil)
     return taskId
   }
+
+  func linkSuggestedIssue(taskId: String, key: String) throws -> String {
+    note(.linkSuggested(task: taskId, key: key))
+    if let writeError { throw writeError }
+    onAnswer(taskId, key)
+    return taskId
+  }
+
+  func declineSuggestedIssue(taskId: String, key: String) throws -> String {
+    note(.decline(task: taskId, key: key))
+    if let writeError { throw writeError }
+    onAnswer(taskId, nil)
+    return taskId
+  }
+
+  func setSuggestsIssues(on: Bool) { note(.suggest(on)) }
 
   func refreshIssues(which: IssuesToRefresh) throws -> Bool {
     note(.refresh(which))
@@ -214,6 +243,7 @@ final class IssueBoard {
       issueRefresh: IssueRefreshSchedule(sleep: timer.sleep, now: { time.now }),
       clock: { Date(timeIntervalSince1970: TimeInterval(now) / 1_000) }, defaults: MemoryDefaults())
     service.onLink = { taskID, issue in board.link(taskID, issue) }
+    service.onAnswer = { taskID, key in board.link(taskID, key.map { taskIssue($0) }) }
   }
 
   func pass(_ duration: Duration) { time.now += duration }
@@ -224,8 +254,11 @@ extension PaletteWindowTests.Snapshots {
     var changed = snapshot
     guard let index = changed.tasks.firstIndex(where: { $0.id == taskID }) else { return }
     changed.tasks[index].issue = issue
+    changed.tasks[index].suggestion = nil
     changed.linkedTasks = Dictionary(
       changed.tasks.compactMap { $0.issue.map { ($0.system, 1) } }, uniquingKeysWith: +)
+    changed.candidateTasks = Dictionary(
+      changed.tasks.compactMap { $0.suggestion.map { ($0.system, 1) } }, uniquingKeysWith: +)
     snapshot = changed
   }
 }

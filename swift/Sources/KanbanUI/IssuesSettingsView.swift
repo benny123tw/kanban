@@ -4,6 +4,7 @@ import SwiftUI
 
 /// Settings › Issues: the Jira server and the Gitea server.
 struct IssuesSettingsView: View {
+  @Bindable var settings: SettingsModel
   let issues: IssueServersModel
   /// SwiftUI keeps the views of a closed window, so the pane has to be told whether it shows.
   let onScreen: Bool
@@ -37,9 +38,18 @@ struct IssuesSettingsView: View {
         }
       }
       Section {
+        Toggle(isOn: $settings.suggestsIssues) {
+          Text("Suggest a link from the branch name")
+          Text("Looks up keys such as AUTH-123 on the server")
+        }
+        .id(SettingsRowID.suggestIssues)
+      } header: {
+        SettingsHeading("Tasks")
+      }
+      Section {
       } footer: {
         Text(
-          "Kanban only reads issues. It never changes anything in Jira or Gitea. While the app is open it checks linked issues every 5 minutes, when you return to it, and on Refresh. Disconnecting deletes the token and keeps the links with their last known values."
+          "Kanban only reads issues. It never changes anything in Jira or Gitea. While the app is open it checks linked issues every 5 minutes, when you return to it, and on Refresh. For suggestions it also asks the server about the issue keys in branch names, each at most once an hour. Disconnecting deletes the token and keeps the links with their last known values."
         )
         .font(.footnote)
         .foregroundStyle(.secondary)

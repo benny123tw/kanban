@@ -84,9 +84,9 @@ enum Pointer {
 /// The issue on the board and in the detail, in windows. Part of the serialized `PaletteWindowTests`, because these
 /// tests host the board window.
 extension PaletteWindowTests {
-  private final class Settings { var opened = 0 }
+  final class Settings { var opened = 0 }
 
-  @MainActor private struct IssueWindow {
+  @MainActor struct IssueWindow {
     let board: IssueBoard
     let window: NSWindow
     let host: NSView
@@ -99,7 +99,7 @@ extension PaletteWindowTests {
     }
   }
 
-  private func hostIssues(
+  func hostIssues(
     _ tasks: [TaskView], servers: [IssueSystem] = [.jira, .gitea], open: String? = nil, onScreen: Bool = false
   ) async throws -> IssueWindow {
     let board = try IssueBoard(tasks, servers: servers)

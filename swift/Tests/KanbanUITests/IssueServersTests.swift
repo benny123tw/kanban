@@ -499,6 +499,10 @@ struct IssueServersFixture {
     }
     #expect(found("jira", issues: nil).isEmpty)
     #expect(found("jira", issues: f.servers).isEmpty, "the settings were not read yet")
+    for query in ["suggest a link", "suggestions", "branch"] {
+      #expect(found(query, issues: nil).isEmpty)
+      #expect(found(query, issues: f.servers) == ["Suggest a link from the branch name"], "\(query)")
+    }
 
     f.fake.add(.jira, Fixture.jira)
     await f.servers.read()

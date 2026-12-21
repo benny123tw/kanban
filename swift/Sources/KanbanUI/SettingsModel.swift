@@ -57,6 +57,14 @@ public final class SettingsModel {
     }
   }
 
+  /// Kept with the other settings of the app, because only the app asks the servers.
+  public var suggestsIssues: Bool {
+    didSet {
+      defaults.set(suggestsIssues, forKey: Self.suggestsIssuesKey)
+      board?.setSuggestsIssues(suggestsIssues)
+    }
+  }
+
   var history: PaneHistory {
     didSet { defaults.set(history.current.rawValue, forKey: Self.paneKey) }
   }
@@ -71,11 +79,13 @@ public final class SettingsModel {
 
   static let appearanceKey = "appearance"
   static let autoArchiveKey = "autoArchiveDays"
+  static let suggestsIssuesKey = "suggestsIssues"
   static let paneKey = "settingsPane"
   private let service: any SetupService
   private let defaults: UserDefaults
   private let applyAppearance: @MainActor (AppAppearance) -> Void
   private let applyAutoArchive: @MainActor (AutoArchive) -> Void
+  private weak var board: BoardModel?
   private var generation = 0
   private var notificationReading = LatestReading<NotificationAuthorization>()
   private var eventLogReading = LatestReading<UInt64?>()
@@ -83,19 +93,23 @@ public final class SettingsModel {
   public init(
     service: any SetupService, dataDirectory: String, defaults: UserDefaults = .standard,
     applyAppearance: @escaping @MainActor (AppAppearance) -> Void = { _ in },
-    applyAutoArchive: @escaping @MainActor (AutoArchive) -> Void = { _ in }
+    applyAutoArchive: @escaping @MainActor (AutoArchive) -> Void = { _ in },
+    board: BoardModel? = nil
   ) {
     self.service = service
     self.dataDirectory = dataDirectory
     self.defaults = defaults
     self.applyAppearance = applyAppearance
     self.applyAutoArchive = applyAutoArchive
+    self.board = board
     workflow = AgentWorkflowModel(service: service)
     appearance = defaults.string(forKey: Self.appearanceKey).flatMap(AppAppearance.init(rawValue:)) ?? .system
     autoArchive = (defaults.object(forKey: Self.autoArchiveKey) as? Int).flatMap(AutoArchive.init(rawValue:)) ?? .sevenDays
+    suggestsIssues = defaults.object(forKey: Self.suggestsIssuesKey) as? Bool ?? true
     history = PaneHistory(defaults.string(forKey: Self.paneKey).flatMap(SettingsPane.init(rawValue:)) ?? .general)
     applyAppearance(appearance)
     applyAutoArchive(autoArchive)
+    board?.setSuggestsIssues(suggestsIssues)
   }
 
   public var report: HealthReport? {

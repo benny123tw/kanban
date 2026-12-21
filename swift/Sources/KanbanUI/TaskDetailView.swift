@@ -68,8 +68,14 @@ private struct MainColumn: View {
         }
       }
 
+      if let suggestion = detail.suggestion {
+        SuggestionBand(suggestion: suggestion, taskID: detail.id, model: model)
+          .disabled(actionsDisabled)
+          .padding(.top, 22)
+      }
+
       NextStepPanel(detail: detail, model: model, interactive: interactive)
-        .padding(.top, 22)
+        .padding(.top, detail.suggestion == nil ? 22 : 16)
 
       HStack(alignment: .firstTextBaseline) {
         DetailHeading(detail.intentSource.map { "Intent · \($0)" } ?? "Intent")

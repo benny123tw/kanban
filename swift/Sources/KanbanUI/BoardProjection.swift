@@ -91,6 +91,8 @@ public struct TaskCard: Identifiable, Hashable, Sendable {
   public let pinned: Bool
   public let snoozedUntilMs: UInt64?
   public let issue: LinkedIssue?
+  /// The issue that the branch names, until the task has one
+  let suggestion: IssueSuggestion?
 
   init(task: TaskView) {
     id = task.id
@@ -118,6 +120,7 @@ public struct TaskCard: Identifiable, Hashable, Sendable {
     pinned = task.pinned
     snoozedUntilMs = task.snoozedUntilMs
     issue = task.issue.map(LinkedIssue.init)
+    suggestion = task.suggestion
   }
 
   /// A done task has no next step to take, so it shows only what it was for. Core already falls
@@ -154,7 +157,10 @@ public struct TaskCard: Identifiable, Hashable, Sendable {
     var parts = [id, title, label ?? column.title]
     parts += spokenMarks(pinned: pinned, snoozedUntilMs: snoozedUntilMs, now: now, times: times)
     if let blockedReason { parts.append(blockedReason) }
-    if speakingIssue, let issue { parts += issue.spoken(now: now) }
+    if speakingIssue {
+      parts += issue?.spoken(now: now) ?? []
+      if let suggestion { parts.append("suggested \(suggestion.system.name) issue \(suggestion.key)") }
+    }
     if !agents.isEmpty {
       parts.append(ListFormatter.localizedString(byJoining: agents.map(\.name)))
     }

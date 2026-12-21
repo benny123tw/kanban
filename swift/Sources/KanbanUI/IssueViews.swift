@@ -93,6 +93,100 @@ struct CardIssueLine: View {
   }
 }
 
+/// The card's line for an issue that the branch names. The card opens its task, where the user decides.
+struct CardSuggestionLine: View {
+  let suggestion: IssueSuggestion
+
+  var body: some View {
+    HStack(spacing: 6) {
+      Image(systemName: suggestion.system.symbol).font(.system(size: 9.5))
+      Text("Link \(suggestion.key)?")
+        .font(Theme.Font.small)
+        .lineLimit(1)
+        .truncationMode(.middle)
+    }
+    .foregroundStyle(Theme.inkNav)
+    .padding(.horizontal, 8)
+    .frame(maxWidth: .infinity, minHeight: 24, alignment: .leading)
+    .suggestionOutline(cornerRadius: 5)
+    .help("\(suggestion.values.title)\nThe branch names this issue. Click to review.")
+    .accessibilityHidden(true)
+  }
+}
+
+/// Below the title of a task whose branch names an issue: what the issue is, and whether it is the task's.
+struct SuggestionBand: View {
+  let suggestion: IssueSuggestion
+  let taskID: String
+  let model: BoardModel
+
+  var body: some View {
+    ViewThatFits(in: .horizontal) {
+      HStack(spacing: 14) {
+        text
+        buttons
+      }
+      VStack(alignment: .trailing, spacing: 10) {
+        text
+        buttons
+      }
+    }
+    .padding(.horizontal, 14)
+    .padding(.vertical, 12)
+    .suggestionOutline(cornerRadius: Theme.Metric.cardRadius)
+  }
+
+  private var text: some View {
+    VStack(alignment: .leading, spacing: 4) {
+      HStack(alignment: .firstTextBaseline, spacing: 7) {
+        Image(systemName: suggestion.system.symbol)
+          .font(.system(size: 11))
+          .foregroundStyle(Theme.inkNav)
+          .accessibilityLabel(suggestion.system.name)
+        Text("\(Text(suggestion.key).fontWeight(.medium))  \(suggestion.values.title)")
+          .font(Theme.Font.emptyBody)
+          .foregroundStyle(Theme.ink)
+      }
+      Text(
+        "Named by the branch \(Text(suggestion.branch).font(Theme.Font.propertyMono)) · \(suggestion.values.status) · \(suggestion.values.assignee ?? "No assignee")"
+      )
+      .font(Theme.Font.meta)
+      .foregroundStyle(Theme.inkSecondary)
+    }
+    .fixedSize(horizontal: false, vertical: true)
+    .frame(idealWidth: Theme.Metric.suggestionMinWidth, maxWidth: .infinity, alignment: .leading)
+    .accessibilityElement(children: .combine)
+  }
+
+  private var buttons: some View {
+    HStack(spacing: 8) {
+      Button("Not This One") {
+        Task { await model.declineSuggestedIssue(suggestion.key, for: taskID) }
+      }
+      .buttonStyle(KanbanButtonStyle(kind: .ghost))
+      .help("Kanban won’t suggest \(suggestion.key) for \(taskID) again.")
+      Button("Link") {
+        Task { await model.linkSuggestedIssue(suggestion.key, to: taskID) }
+      }
+      .buttonStyle(KanbanButtonStyle(kind: .primary))
+      .accessibilityLabel(suggestion.linkTitle(for: taskID))
+    }
+    .fixedSize()
+  }
+}
+
+extension IssueSuggestion {
+  func linkTitle(for taskID: String) -> String { "Link \(taskID) to \(key)" }
+}
+
+extension View {
+  fileprivate func suggestionOutline(cornerRadius: CGFloat) -> some View {
+    overlay(
+      RoundedRectangle(cornerRadius: cornerRadius)
+        .strokeBorder(Theme.suggestionBorder, style: StrokeStyle(lineWidth: 1, dash: [3, 3])))
+  }
+}
+
 /// Puts the status after the key. When both don't fit, the status gets shorter first, until the key has `keyShare` of
 /// the width.
 private struct KeyAndStatus: Layout {

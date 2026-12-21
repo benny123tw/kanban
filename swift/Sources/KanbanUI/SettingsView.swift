@@ -133,7 +133,7 @@ public struct SettingsView: View {
         }
       case .issues:
         if let issues {
-          IssuesSettingsView(issues: issues, onScreen: onScreen)
+          IssuesSettingsView(settings: settings, issues: issues, onScreen: onScreen)
             .scrollsToSearchResult($scrollTarget)
         }
       }

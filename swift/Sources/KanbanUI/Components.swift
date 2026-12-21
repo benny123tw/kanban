@@ -597,6 +597,8 @@ struct TaskCardView: View {
         }
         if let issue = card.issue {
           CardIssueLine(issue: issue, now: now) { openIssue(issue) }
+        } else if let suggestion = card.suggestion {
+          CardSuggestionLine(suggestion: suggestion)
         }
         if let untilMs = card.snoozedUntilMs {
           SnoozedUntil(untilMs: untilMs, now: now)

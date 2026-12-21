@@ -1,18 +1,22 @@
 import Foundation
 import KanbanBindings
 
-/// The calls of `Board` that wait for a server or the keychain
+/// The calls of `Board` about issues
 protocol IssueService: Sendable {
   func readIssue(text: String) throws -> IssuePreview
   func linkIssue(taskId: String, issue: ReadIssue) throws -> String
   func unlinkIssue(taskId: String) throws -> String
+  func linkSuggestedIssue(taskId: String, key: String) throws -> String
+  func declineSuggestedIssue(taskId: String, key: String) throws -> String
+  func setSuggestsIssues(on: Bool)
   func refreshIssues(which: IssuesToRefresh) throws -> Bool
   func stopRefreshingIssues()
 }
 
 extension Board: IssueService {}
 
-/// Decides when the linked issues are read again. It sleeps only while a connected server has linked tasks.
+/// Decides when the issues of tasks are read again. It sleeps only while a connected server has any, linked or named by
+/// a branch.
 @MainActor
 final class IssueRefreshSchedule {
   static let interval: Duration = .seconds(5 * 60)
@@ -24,12 +28,12 @@ final class IssueRefreshSchedule {
   /// After a round that got no answer at all, such as right after the Mac wakes and before the network is up
   static let retryDelay: Duration = .seconds(15)
 
-  /// Reads each of the linked issues once. True when a server did not answer at all.
+  /// Reads the issues once. True when a server did not answer at all.
   var round: (@MainActor (IssuesToRefresh) async -> Bool)?
   private let sleep: @Sendable (Duration) async throws -> Void
   private let now: @MainActor () -> ContinuousClock.Instant
   private var servers: Set<String> = []
-  private var hasLinkedIssues = false
+  private var hasIssues = false
   private var running: (round: Task<Void, Never>, which: IssuesToRefresh)?
   private var timer: Task<Void, Never>?
   private var lastEnd: ContinuousClock.Instant?
@@ -51,12 +55,16 @@ final class IssueRefreshSchedule {
   deinit { timer?.cancel() }
 
   /// Reads at once when a server is new, which at launch each one is.
-  func boardChanged(servers: [IssueServer], linkedTasks: [IssueSystem: UInt64]) {
-    let connected = Set(servers.map(\.id))
-    let isNew = servers.contains { !self.servers.contains($0.id) && linkedTasks[$0.system, default: 0] > 0 }
-    self.servers = connected
-    hasLinkedIssues = servers.contains { linkedTasks[$0.system, default: 0] > 0 }
-    guard hasLinkedIssues else {
+  func boardChanged(
+    servers: [IssueServer], linkedTasks: [IssueSystem: UInt64], candidateTasks: [IssueSystem: UInt64] = [:]
+  ) {
+    let withIssues = servers.filter {
+      linkedTasks[$0.system, default: 0] + candidateTasks[$0.system, default: 0] > 0
+    }
+    let isNew = withIssues.contains { !self.servers.contains($0.id) }
+    self.servers = Set(servers.map(\.id))
+    hasIssues = !withIssues.isEmpty
+    guard hasIssues else {
       timer?.cancel()
       timer = nil
       return
@@ -77,7 +85,7 @@ final class IssueRefreshSchedule {
 
   /// Joins a round that is already running and reads those issues too, or else runs once it ends.
   func start(_ which: IssuesToRefresh = .all) {
-    guard hasLinkedIssues, !stopped else { return }
+    guard hasIssues, !stopped else { return }
     if let running {
       if running.which != .all, running.which != which { next = next.map { $0 == which ? which : .all } ?? which }
       return
@@ -105,7 +113,7 @@ final class IssueRefreshSchedule {
       start(next)
     } else if unanswered, which != .unanswered {
       startTimer(Self.retryDelay, then: .unanswered)
-    } else if hasLinkedIssues {
+    } else if hasIssues {
       startTimer()
     }
   }
