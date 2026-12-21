@@ -195,7 +195,8 @@ impl TaskIssue {
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct IssueCopies {
     linked: HashMap<IssueKey, IssueCopy>,
-    candidates: HashMap<IssueKey, CandidateCopy>,
+    /// None when they were not loaded. A branch then names no issue, so that no round asks for them all again.
+    candidates: Option<HashMap<IssueKey, CandidateCopy>>,
 }
 
 impl IssueCopies {
@@ -205,10 +206,15 @@ impl IssueCopies {
         linked == key || moved_to() == Some(key)
     }
 
+    /// Whether these came from `load_with_candidates`
+    pub fn have_candidates(&self) -> bool {
+        self.candidates.is_some()
+    }
+
     /// The issue as the connected server knows it. None without a server of its system.
     pub(super) fn candidate(&self, key: IssueKey, servers: &IssueServers) -> Option<TaskIssue> {
         let server = servers.get(key.system())?;
-        let saved = self.candidates.get(&key);
+        let saved = self.candidates.as_ref()?.get(&key);
         let mut issue = TaskIssue::unread(key);
         if let Some(saved) = saved.filter(|saved| saved.server == server.id) {
             issue.values.clone_from(&saved.copy.values);
@@ -226,6 +232,12 @@ struct CopiesFile {
     /// Those that branches name, by the key in the branch
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     candidates: BTreeMap<String, Value>,
+}
+
+/// `CopiesFile` without the candidates, which serde then skips without building them
+#[derive(Default, Deserialize)]
+struct LinkedCopiesFile {
+    issues: BTreeMap<String, Value>,
 }
 
 fn entries<T: DeserializeOwned>(section: BTreeMap<String, Value>) -> HashMap<IssueKey, T> {
@@ -267,13 +279,23 @@ impl IssueCopyStore {
         FileFingerprint::read(&self.path(), &[])
     }
 
-    /// No copies when the file is missing or cannot be read.
+    /// The copies of the linked issues. No copies when the file is missing or cannot be read.
     pub fn load(&self) -> IssueCopies {
+        let file: Option<LinkedCopiesFile> =
+            read_versioned(&self.path(), VERSION).unwrap_or_default();
+        IssueCopies {
+            linked: entries(file.unwrap_or_default().issues),
+            candidates: None,
+        }
+    }
+
+    /// `load` with the answers about what branches name, which only a board that suggests issues needs
+    pub fn load_with_candidates(&self) -> IssueCopies {
         let file: Option<CopiesFile> = read_versioned(&self.path(), VERSION).unwrap_or_default();
         let file = file.unwrap_or_default();
         IssueCopies {
             linked: entries(file.issues),
-            candidates: entries(file.candidates),
+            candidates: Some(entries(file.candidates)),
         }
     }
 
@@ -309,36 +331,35 @@ impl IssueCopyStore {
         {
             return Err(error);
         }
-        let mut copies = self.load();
+        let copies = self.load_with_candidates();
+        let (mut linked, mut named) = (copies.linked, copies.candidates.unwrap_or_default());
         if let Some(candidates) = candidates {
-            let named = &mut copies.candidates;
             named.retain(|key, saved| candidates.get(key) == Some(&saved.server));
         }
         for (key, result) in results {
-            let saved = copies.linked.remove(key);
-            let copy = IssueCopy::updated(saved, result, now_ms());
-            copies.linked.insert(key.clone(), copy);
+            let saved = linked.remove(key);
+            linked.insert(key.clone(), IssueCopy::updated(saved, result, now_ms()));
             if let Some(server) = candidates.and_then(|candidates| candidates.get(key)) {
-                let saved = copies.candidates.remove(key).map(|saved| saved.copy);
+                let saved = named.remove(key).map(|saved| saved.copy);
                 let candidate = CandidateCopy {
                     server: server.clone(),
                     copy: IssueCopy::updated(saved, result, now_ms()),
                 };
-                copies.candidates.insert(key.clone(), candidate);
+                named.insert(key.clone(), candidate);
             }
         }
         // Read under the lock: a writer links first and records after, so its link is in the ledger by now.
         let ledger = TaskStore::new(&self.dir).load()?;
-        let linked: HashSet<&IssueKey> = ledger
+        let linked_keys: HashSet<&IssueKey> = ledger
             .tasks
             .iter()
             .filter_map(|t| t.issue.as_ref())
             .collect();
-        let issues = linked.iter().map(|key| (*key, copies.linked.get(key)));
+        let issues = linked_keys.iter().map(|key| (*key, linked.get(key)));
         let file = CopiesFile {
             version: VERSION,
             issues: section(issues.filter_map(|(key, copy)| Some((key, copy?))))?,
-            candidates: section(copies.candidates.iter())?,
+            candidates: section(named.iter())?,
         };
         replace_json(&self.path(), &file)
     }

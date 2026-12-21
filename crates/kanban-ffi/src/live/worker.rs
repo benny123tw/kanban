@@ -225,13 +225,21 @@ impl<'a> Worker<'a> {
         let projects = self.kanban.project_store();
         let servers = self.kanban.issue_servers();
         let copies = self.kanban.issue_copies();
+        let with_candidates = self.suggestions.are_on();
+        if with_candidates && !self.issue_copies.value.have_candidates() {
+            self.issue_copies.fingerprint = None;
+        }
         let changed = [
             self.projects
                 .reload(projects.fingerprint(), || projects.load()),
             self.issue_servers
                 .reload(servers.fingerprint(), || servers.load()),
-            self.issue_copies
-                .reload(copies.fingerprint(), || Ok(copies.load())),
+            self.issue_copies.reload(copies.fingerprint(), || {
+                Ok(match with_candidates {
+                    true => copies.load_with_candidates(),
+                    false => copies.load(),
+                })
+            }),
         ];
         changed.contains(&true)
     }

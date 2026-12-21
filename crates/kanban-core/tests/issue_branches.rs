@@ -5,8 +5,8 @@ use std::process::Command;
 use std::time::{Duration, Instant};
 
 use kanban_core::issues::{
-    read_branches, remotes_to_read, CandidateServers, GitRemote, GitRemotes, IssueServer,
-    ServerAddress,
+    read_branches, remotes_to_read, CandidateServers, GitRemote, GitRemotes, IssueCopies,
+    IssueServer, ServerAddress,
 };
 use kanban_core::{
     BoardError, ClaimTarget, FailedRead, GitInfo, IssueKey, IssueProblem, IssueServers,
@@ -293,12 +293,15 @@ impl Fixture {
     }
 
     fn tasks(&self) -> Vec<TaskView> {
+        self.tasks_with(&self.board.issue_copies().load_with_candidates())
+    }
+
+    fn tasks_with(&self, copies: &IssueCopies) -> Vec<TaskView> {
         let logs = self.board.read_board_logs().unwrap();
         let mut snapshot = self
             .board
             .project_board(&logs, 100, &self.folders, &|_| false);
-        let copies = self.board.issue_copies().load();
-        read_branches(&mut snapshot, &logs, &self.servers, &copies, |repo_id| {
+        read_branches(&mut snapshot, &logs, &self.servers, copies, |repo_id| {
             assert_eq!(repo_id, REPO);
             web()
         });
@@ -397,6 +400,20 @@ fn an_issue_is_suggested_once_the_server_confirmed_it() {
         f.answered(&key("AUTH-1"), problem(trouble));
         assert_eq!(f.suggested(&id).as_deref(), suggested, "{trouble:?}");
     }
+}
+
+#[test]
+fn copies_without_the_answers_about_branches_name_no_issue() {
+    let f = Fixture::new();
+    f.task_on("AUTH-1");
+    f.answered(&key("AUTH-1"), values("AUTH-1"));
+    let copies = f.board.issue_copies().load();
+    assert!(!copies.have_candidates());
+    let named = f
+        .tasks_with(&copies)
+        .into_iter()
+        .filter_map(|task| task.branch_issues);
+    assert_eq!(named.count(), 0, "a round would ask for each again");
 }
 
 #[test]

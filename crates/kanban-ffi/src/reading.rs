@@ -1,7 +1,9 @@
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 
-use kanban_core::issues::{read_branches, remotes_to_read, Candidate, GitRemotes, IssueCopies};
+use kanban_core::issues::{
+    read_branches, remotes_to_read, Candidate, GitRemotes, IssueCopies, IssueCopyStore,
+};
 use kanban_core::{
     self as core, BoardLogs, CatchUpEntry, IssueServers, IssueValues, Kanban, RecapPolicy, Seen,
     SeenMark, SeenStore, SeenSubject, TaskIssue, TaskView,
@@ -24,6 +26,14 @@ impl Suggestions {
 
     pub(crate) fn are_on(&self) -> bool {
         self.on.load(Ordering::SeqCst)
+    }
+
+    /// The answers about candidates only while they count. There can be thousands, and reading them takes time.
+    pub(crate) fn copies(&self, store: &IssueCopyStore) -> IssueCopies {
+        match self.are_on() {
+            true => store.load_with_candidates(),
+            false => store.load(),
+        }
     }
 
     pub(crate) fn add_to(
@@ -78,7 +88,7 @@ impl Reading {
         suggestions: &Suggestions,
     ) -> Result<Self, BoardError> {
         let logs = kanban.read_board_logs()?;
-        let copies = kanban.issue_copies().load();
+        let copies = suggestions.copies(&kanban.issue_copies());
         let mut snapshot = kanban.project_board_with(
             &logs,
             // Health says why the file cannot be read.

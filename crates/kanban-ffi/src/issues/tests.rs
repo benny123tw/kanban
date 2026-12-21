@@ -637,6 +637,30 @@ fn the_repository_of_a_gitea_issue_comes_from_the_git_remote() {
 }
 
 #[test]
+fn a_live_board_reads_the_saved_answers_once_suggestions_are_turned_on() {
+    let dir = tempfile::tempdir().unwrap();
+    let jira = Jira::new();
+    connect(dir.path(), core::IssueSystem::Jira, &jira.address);
+    let id = task_on(dir.path(), REPO, "AUTH-123");
+    let earlier = board(dir.path());
+    earlier.set_suggests_issues(true);
+    earlier.refresh_issues(IssuesToRefresh::All).unwrap();
+    assert!(suggestion(&earlier, &id).is_some());
+
+    let board = board(dir.path());
+    let (send, changes) = mpsc::channel();
+    board.start(Arc::new(Changes(Mutex::new(send)))).unwrap();
+    next(&changes).unwrap();
+    assert_eq!(suggestion(&board, &id), None);
+    board.set_suggests_issues(true);
+    board.refresh().unwrap();
+    next(&changes).unwrap();
+    assert!(suggestion(&board, &id).is_some());
+    assert_eq!(jira.reads(), 1, "without a request");
+    board.stop();
+}
+
+#[test]
 fn a_live_board_publishes_a_suggestion_when_it_changes() {
     let dir = tempfile::tempdir().unwrap();
     let (board, jira) = (board(dir.path()), Jira::new());

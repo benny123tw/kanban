@@ -118,7 +118,7 @@ impl Fixture {
             .board
             .project_board(&logs, now_ms(), &NoGit, &|_| false);
         let servers = self.board.issue_servers().load().unwrap();
-        let copies = self.board.issue_copies().load();
+        let copies = self.board.issue_copies().load_with_candidates();
         read_branches(&mut board, &logs, &servers, &copies, |_| {
             let address = servers.gitea.as_ref()?.address.to_string();
             GitRemote::parse(&format!("{address}/acme/web.git"))
