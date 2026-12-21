@@ -384,6 +384,13 @@ fn an_issue_that_moved_still_leads_to_its_task() {
     assert_eq!(f.issue(&id).key, old);
     assert_eq!(f.claim(&new, None), claimed(&id, "AUTH-123", false));
     assert_eq!(f.claim(&old, None), claimed(&id, "AUTH-123", false));
+
+    // Without a task, the new link has the key of the answer.
+    let empty = Fixture::new();
+    let found = values("WEB-7", "Login", 40);
+    let claim = empty.claim(&old, Some(&found));
+    assert_eq!(claim, claimed("KAN-1", "WEB-7", true));
+    assert_eq!(empty.issue("KAN-1").key, new);
 }
 
 #[test]

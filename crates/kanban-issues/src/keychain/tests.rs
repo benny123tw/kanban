@@ -112,6 +112,28 @@ fn the_token_is_never_an_argument() {
     assert!(!arguments.contains("fake-token") && !arguments.contains(&hex));
 }
 
+/// Only another process can see everything that this one prints, so the test runs itself again.
+#[test]
+fn what_security_prints_goes_nowhere() {
+    const INNER: &str = "KANBAN_TEST_INNER";
+    if std::env::var_os(INNER).is_some() {
+        let f = Fixture::new();
+        let tool = f.with_program("tee /dev/stderr\nexit 1");
+        let error = tool.write(ID, "jira.acme.test", &token("fake-token"));
+        println!("inner {error:?}");
+        return;
+    }
+    let output = Command::new(std::env::current_exe().unwrap())
+        .args(["what_security_prints_goes_nowhere", "--nocapture"])
+        .env(INNER, "1")
+        .output()
+        .unwrap();
+    let printed = String::from_utf8_lossy(&[output.stdout, output.stderr].concat()).into_owned();
+    assert!(printed.contains("inner Err("), "{printed}");
+    let hex: String = "fake-token".bytes().map(|b| format!("{b:02x}")).collect();
+    assert!(!printed.contains("fake-token") && !printed.contains(&hex));
+}
+
 /// A dialog would wait for the password until the test times out.
 #[test]
 fn a_locked_keychain_is_an_error_at_once() {
