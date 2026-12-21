@@ -36,6 +36,18 @@ cargo test --workspace --locked
 
 Tests always set `KANBAN_HOME` to a temp directory. They never touch real data dirs, `~/.claude`, `~/.codex`, or your keychains. The issue tests use servers on the local machine and a keychain file in a temp directory. The tests read the synthetic logs in [`crates/kanban-core/tests/fixtures`](crates/kanban-core/tests/fixtures/README.md).
 
+### Update the license notices
+
+The app ships the license notices of the Rust crates and standard library it contains, in [`ThirdPartyNotices.txt`](swift/Resources/ThirdPartyNotices.txt). After you change a dependency or the Rust toolchain, run this on an Apple silicon Mac and commit the result:
+
+```sh
+python3 swift/scripts/rust-notices.py
+```
+
+The **Mac build and test** job in CI fails when the file is out of date. The file names crates without their versions, so most Dependabot updates pass as they are. An update fails only when it adds or removes a crate, or changes a license text or a copyright line. Read the difference in the job's log first, because a crate may have changed its license. Then check out the pull request with `gh pr checkout`, run the command, and push the commit to the same branch. Dependabot stops rebasing a branch that someone else has pushed to, so merge the pull request soon after.
+
+The script uses each crate under MIT where the crate offers a choice. It stops when a crate has no license text it can use.
+
 ## Build the macOS app
 
 Build on Apple silicon with macOS 26, full Xcode, and Swift 6.3 or later. Use the Makefile to generate bindings and select the Rust archive for the Swift build configuration. Direct SwiftPM builds require generated bindings and a matching `KANBAN_RUST_PROFILE` (`debug` or `release`). The manifest defaults to the debug Rust archive.

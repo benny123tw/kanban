@@ -726,7 +726,7 @@ The first time Kanban opens, about ten seconds of animation with music greet Ben
 
 **Music.** “Dawn” ships as a rendered file, `swift/Resources/Intro.m4a`. The app never runs Walzer. The score is `swift/Resources/Intro.music.js`, and a change to its cue times must also change the animation's.
 - The animation follows the player's position, so it stays on the beat when the audio starts late. If the file is missing, fails, or stops advancing, a clock takes over and the intro runs silently. It never blocks setup.
-- The recording contains MIT-licensed sounds, so the bundle carries `ThirdPartyNotices.txt`. It holds the notices that apply to the recording and Sparkle's license, not Walzer's full notices file, which mostly covers packages Kanban does not ship.
+- The recording contains MIT-licensed sounds, so the bundle carries `ThirdPartyNotices.txt`. It holds the notices that apply to the recording, Sparkle's license, and the licenses of the Rust crates and standard library in the app, `kan`, and `kanban-hook`. It leaves out Walzer's full notices file, which mostly covers packages Kanban does not ship. [`rust-notices.py`](../swift/scripts/rust-notices.py) writes the Rust section ([Contributing](../CONTRIBUTING.md#update-the-license-notices)).
 
 **Replay, for testing.** There is no menu item. macOS lets launch arguments override saved defaults for one run. Quit Kanban first, because it stays in the menu bar:
 

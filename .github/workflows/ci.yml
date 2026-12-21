@@ -167,6 +167,11 @@ jobs:
       - name: Build and test Swift bindings
         run: make -C swift test
 
+      # The standard library's notices come from the installed Mac toolchain.
+      - name: Check the license notices of the Rust crates
+        if: ${{ !cancelled() }}
+        run: python3 swift/scripts/rust-notices.py --check
+
   mac_app:
     name: Mac app and cask
     needs: mac_changes
