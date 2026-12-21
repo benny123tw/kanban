@@ -521,12 +521,12 @@ enum Acme {
   @Test func newTaskWaitsForTheProjectSheet() async throws {
     let (model, directory) = try await Acme.model()
     defer { try? FileManager.default.removeItem(at: directory) }
-    model.projectNameRequest = ProjectNameRequest(purpose: .create(holding: nil))
+    model.projectSheet = ProjectSheetRequest(purpose: .create(fromSidebar: true))
     #expect(model.sheetOpen)
     model.requestNewTask()
     await model.perform(.newTask)
     #expect(!model.newTaskRequested)
-    model.projectNameRequest = nil
+    model.projectSheet = nil
     #expect(!model.pagesCovered)
     model.requestNewTask()
     #expect(model.newTaskRequested)
@@ -558,7 +558,7 @@ enum Acme {
 
     #expect(await model.setFavorite(true, project: id) == nil)
     #expect(model.projection?.index.favorites.map(\.id) == [id])
-    #expect(await model.renameProject(id, to: "Acme") == nil)
+    #expect(await model.changeProject(id, [.rename("Acme")]).failure == nil)
     #expect(model.projection?.index.project(id)?.name == "Acme")
 
     #expect(await model.addRepository(Acme.web, to: id) == nil)
@@ -573,28 +573,18 @@ enum Acme {
     #expect(model.projection?.index.projects.isEmpty == true)
     #expect(model.projection?.taskCount == 2)
     #expect(model.chosenScope == nil)
-    #expect(await model.renameProject(id, to: "Gone") == ProjectsError("That project no longer exists."))
-  }
-
-  @Test func theSidebarsNewProjectHoldsTheRepositoryHasAStarAndShowsOnTheBoard() async throws {
-    let (model, directory) = try await makeModel()
-    defer { try? FileManager.default.removeItem(at: directory) }
-    let request = ProjectNameRequest(purpose: .create(holding: Acme.dotfiles), name: "dotfiles")
-    #expect(await model.submitProjectName("Dotfiles", for: request) == nil)
-    let project = try #require(model.projection?.index.projects.first)
-    #expect(project.favorite)
-    #expect(model.projection?.index.repositories(in: project.id).map(\.name) == ["dotfiles"])
-    #expect(model.scope == .project(id: project.id))
-    #expect(model.scoped?.taskCount == 1)
+    #expect(
+      await model.changeProject(id, [.rename("Gone")]).failure == ProjectsError("That project no longer exists."))
   }
 
   /// Each change is a write of its own, so a later one that fails takes the project out again.
   @Test func aProjectWhoseRepositoryCannotBeAddedIsNotLeftBehind() async throws {
     let (model, directory) = try await makeModel()
     defer { try? FileManager.default.removeItem(at: directory) }
-    #expect(await model.createProject(named: "Acme web", holding: "", favorite: true).failure != nil)
+    #expect(await model.createProject(named: "Acme web", holding: [Acme.dotfiles, ""], favorite: true).failure != nil)
     #expect(model.projection?.index.projects.isEmpty == true)
-    let id = try await model.createProject(named: "Acme web", holding: Acme.web, favorite: true).get()
+    #expect(model.projection?.index.repository(Acme.dotfiles)?.projectId == nil)
+    let id = try await model.createProject(named: "Acme web", holding: [Acme.web], favorite: true).get()
     #expect(model.projection?.index.favorites.map(\.id) == [id])
   }
 

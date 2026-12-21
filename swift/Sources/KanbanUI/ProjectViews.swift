@@ -12,21 +12,12 @@ extension View {
   }
 }
 
-struct ProjectNameRequest: Identifiable {
-  enum Purpose: Equatable {
-    case create(holding: String?)
-    case rename(String)
-  }
-
-  let id = UUID()
-  let purpose: Purpose
-  var name = ""
-}
-
 /// The sidebar's Projects section: All projects, the favorites, and More with everything else.
 struct ProjectsSection: View {
   let model: BoardModel
   @Environment(\.editProjects) private var editProjects
+  @State private var deleting: Project?
+  @State private var window = WindowReference()
 
   var body: some View {
     let index = model.projection?.index
@@ -43,12 +34,17 @@ struct ProjectsSection: View {
       ForEach(Array((index?.sidebarFavorites ?? []).enumerated()), id: \.element.id) { slot, project in
         ProjectRow(
           title: project.name, star: true, count: index?.openCount(in: .project(id: project.id)),
-          selected: onBoard && index?.shows(project, for: scope) == true, keyAction: KeyAction.favoriteSlots[slot]
+          selected: onBoard && index?.shows(project, for: scope) == true, keyAction: KeyAction.favoriteSlots[slot],
+          menu: ProjectRowMenu(project: project, model: model, window: window) { deleting = project }
         ) {
           model.choose(.project(id: project.id))
         }
       }
       more(index, selected: onBoard && index?.moreShows(scope) == true)
+    }
+    .background(WindowReference.Reader(reference: window))
+    .confirmsDeletingProject($deleting) { project in
+      Task { model.noteFailure(await model.deleteProject(project.id), changing: project.name) }
     }
   }
 
@@ -57,7 +53,7 @@ struct ProjectsSection: View {
       Text("Projects").font(.system(size: 12, weight: .medium))
       Spacer()
       Button {
-        model.projectNameRequest = ProjectNameRequest(purpose: .create(holding: nil))
+        model.projectSheet = ProjectSheetRequest(purpose: .create(fromSidebar: true))
       } label: {
         Image(systemName: "plus")
           .font(.system(size: 10, weight: .bold))
@@ -98,8 +94,8 @@ struct ProjectsSection: View {
           Menu("New Project From") {
             ForEach(index.looseRepositories, id: \.id) { repository in
               Button("\(repository.name)…") {
-                model.projectNameRequest = ProjectNameRequest(
-                  purpose: .create(holding: repository.id), name: repository.name)
+                model.projectSheet = ProjectSheetRequest(
+                  purpose: .create(fromSidebar: true), name: repository.name, repositories: [repository])
               }
             }
           }
@@ -119,19 +115,51 @@ struct ProjectsSection: View {
 }
 
 /// The Go menu holds the keys of these rows, so the favorite keys also reach the favorites that only More lists.
-private struct ProjectRow: View {
+struct ProjectRow: View {
   let title: String
   let star: Bool
   let count: Int?
   let selected: Bool
   let keyAction: KeyAction
+  let menu: ProjectRowMenu?
   let action: () -> Void
   @Environment(Keymap.self) private var keymap
-  @State private var hovering = false
+  @State private var hovering: Bool
+  @FocusState private var menuFocused: Bool
+
+  /// Tests draw a row with `hovering`, because the CI runner's windows take no pointer.
+  init(
+    title: String, star: Bool, count: Int?, selected: Bool, keyAction: KeyAction, menu: ProjectRowMenu? = nil,
+    hovering: Bool = false, action: @escaping () -> Void
+  ) {
+    self.title = title
+    self.star = star
+    self.count = count
+    self.selected = selected
+    self.keyAction = keyAction
+    self.menu = menu
+    self.action = action
+    _hovering = State(initialValue: hovering)
+  }
 
   var body: some View {
+    if let menu {
+      row(showsMenu: hovering || menuFocused)
+        .overlay(alignment: .trailing) { menuButton(menu, shown: hovering || menuFocused) }
+        .contextMenu { menu }
+        .onHover { hovering = $0 }
+    } else {
+      row(showsMenu: false)
+        .onHover { hovering = $0 }
+    }
+  }
+
+  private func row(showsMenu: Bool) -> some View {
     Button(action: action) {
-      SidebarRowLabel(title: title, count: count, selected: selected, hovering: hovering, keyAction: keyAction) {
+      SidebarRowLabel(
+        title: title, count: showsMenu ? nil : count, selected: selected, hovering: hovering,
+        keyAction: showsMenu ? nil : keyAction
+      ) {
         Text(star ? "★" : "")
           .font(.system(size: 11))
           .foregroundStyle(Theme.inkBody)
@@ -140,11 +168,90 @@ private struct ProjectRow: View {
       }
     }
     .buttonStyle(.plain)
-    .onHover { hovering = $0 }
     .accessibilityLabel(star ? "\(title), favorite" : title)
     .accessibilityValue(count.map { "\($0) open \($0 == 1 ? "task" : "tasks")" } ?? "")
     .accessibilityAddTraits(selected ? .isSelected : [])
     .help(keymap.help(title, for: keyAction))
+  }
+
+  private func menuButton(_ menu: ProjectRowMenu, shown: Bool) -> some View {
+    Menu {
+      menu
+    } label: {
+      Image(systemName: "ellipsis")
+        .font(.system(size: 10, weight: .bold))
+        .foregroundStyle(Theme.inkTertiary)
+        .frame(width: Theme.Metric.historyIconWidth)
+    }
+    .menuStyle(.button)
+    .menuIndicator(.hidden)
+    .buttonStyle(KanbanButtonStyle(kind: .ghost, height: 20))
+    .fixedSize()
+    .focused($menuFocused)
+    .opacity(shown ? 1 : 0)
+    .padding(.trailing, 4)
+    .help("\(title) actions")
+    .accessibilityLabel("\(title) menu")
+  }
+}
+
+struct ProjectRowMenu: View {
+  let project: Project
+  let model: BoardModel
+  let window: WindowReference
+  let delete: () -> Void
+
+  var body: some View {
+    let index = model.projection?.index ?? .empty
+    let repositories = index.repositories(in: project.id)
+    Button("Edit Project…") { model.projectSheet = .edit(project, in: index) }
+    Menu("Add Repository") {
+      AddRepositoryItems(loose: index.looseRepositories) { repository in
+        change { await model.addRepository(repository.id, to: project.id) }
+      } chooseFolder: {
+        change { await model.addRepository(ofFolderChosenOn: window.window, to: project.id) }
+      }
+    }
+    switch repositories.count {
+    case 0:
+      Button("Reveal in Finder") {}.disabled(true)
+    case 1:
+      Button("Reveal in Finder") { reveal(repositories[0]) }
+    default:
+      Menu("Reveal in Finder") {
+        ForEach(repositories, id: \.id) { repository in
+          Button(repository.name) { reveal(repository) }
+            .badge(Text(DetailProjection.abbreviatingHome(repository.folder)))
+        }
+      }
+    }
+    Divider()
+    Button("Remove from Sidebar") { change { await model.setFavorite(false, project: project.id) } }
+    Divider()
+    Button("Delete Project…", role: .destructive, action: delete)
+  }
+
+  private func reveal(_ repository: Repository) {
+    model.revealInFinder(URL(fileURLWithPath: repository.folder, isDirectory: true))
+  }
+
+  private func change(_ write: @escaping @MainActor () async -> ProjectsError?) {
+    Task { model.noteFailure(await write(), changing: project.name) }
+  }
+}
+
+extension View {
+  func confirmsDeletingProject(_ project: Binding<Project?>, delete: @escaping (Project) -> Void) -> some View {
+    alert(
+      project.wrappedValue.map { "Delete “\($0.name)”?" } ?? "",
+      isPresented: Binding(get: { project.wrappedValue != nil }, set: { if !$0 { project.wrappedValue = nil } }),
+      presenting: project.wrappedValue
+    ) { project in
+      Button("Cancel", role: .cancel) {}
+      Button("Delete", role: .destructive) { delete(project) }
+    } message: { _ in
+      Text("Its tasks and repositories stay.")
+    }
   }
 }
 
@@ -165,90 +272,6 @@ private struct MoreRowLabel: View {
         .accessibilityHidden(true)
     }
     .onHover { hovering = $0 }
-  }
-}
-
-struct ProjectNameSheet: View {
-  let request: ProjectNameRequest
-  /// Returns why the name was refused, or nil once the change is made.
-  let submit: (String) async -> String?
-  @Environment(\.dismiss) private var dismiss
-  @State private var name: String
-  @State private var error: String?
-  @State private var pending = false
-  @FocusState private var focused: Bool
-
-  init(request: ProjectNameRequest, submit: @escaping (String) async -> String?) {
-    self.request = request
-    self.submit = submit
-    _name = State(initialValue: request.name)
-  }
-
-  private var renaming: Bool {
-    if case .rename = request.purpose { true } else { false }
-  }
-
-  var body: some View {
-    VStack(alignment: .leading, spacing: 14) {
-      Text(renaming ? "Rename project" : "New project").font(Theme.Font.heading)
-      TextField("Project name", text: $name)
-        .textFieldStyle(.plain)
-        .font(Theme.Font.title)
-        .padding(.horizontal, 10)
-        .frame(height: 32)
-        .background(RoundedRectangle(cornerRadius: Theme.Metric.rowRadius).fill(Theme.field))
-        .overlay(RoundedRectangle(cornerRadius: Theme.Metric.rowRadius).strokeBorder(Theme.cardBorderStrong))
-        .focused($focused)
-        .reportsUndo(while: focused)
-        .disabled(pending)
-        .onSubmit(save)
-        .accessibilityLabel("Project name")
-      if let error {
-        Text(error).font(Theme.Font.meta).foregroundStyle(Theme.blockedText)
-      }
-      HStack(spacing: 8) {
-        Spacer()
-        Button("Cancel") { dismiss() }
-          .buttonStyle(KanbanButtonStyle(kind: .secondary))
-          .keyboardShortcut(.cancelAction)
-        Button(renaming ? "Rename" : "Create", action: save)
-          .buttonStyle(KanbanButtonStyle(kind: .primary))
-          .keyboardShortcut(.defaultAction)
-          .disabled(name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || pending)
-      }
-    }
-    .padding(20)
-    .frame(width: 420)
-    .background(Theme.card)
-    .onAppear { focused = true }
-  }
-
-  private func save() {
-    guard !name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, !pending else { return }
-    pending = true
-    Task {
-      error = await submit(name)
-      pending = false
-      if error == nil { dismiss() }
-    }
-  }
-}
-
-extension BoardModel {
-  /// Creates the sidebar's new project with a star, so it has a row there, and shows it on the board.
-  func submitProjectName(_ name: String, for request: ProjectNameRequest) async -> String? {
-    switch request.purpose {
-    case .create(let repoID):
-      switch await createProject(named: name, holding: repoID, favorite: true) {
-      case .success(let id):
-        choose(.project(id: id))
-        return nil
-      case .failure(let error):
-        return error.message
-      }
-    case .rename(let id):
-      return await renameProject(id, to: name)?.message
-    }
   }
 }
 

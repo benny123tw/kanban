@@ -747,3 +747,58 @@ fn projects_group_repositories_and_each_scope_lists_what_it_shows() {
         Err(BoardError::NotFound { .. })
     ));
 }
+
+#[test]
+fn a_folder_gives_its_repository_with_the_project_that_has_it() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = fs::canonicalize(tmp.path()).unwrap();
+    let web = root.join("web");
+    fs::create_dir_all(web.join("src")).unwrap();
+    let status = std::process::Command::new("git")
+        .args(["init", "-q"])
+        .arg(&web)
+        .status()
+        .unwrap();
+    assert!(status.success());
+    let notes = root.join("notes");
+    fs::create_dir_all(&notes).unwrap();
+    let board = Board::new(
+        Some(root.join("data").to_string_lossy().into()),
+        Default::default(),
+    )
+    .unwrap();
+    let in_src = || {
+        board
+            .repository_for_folder(web.join("src").to_string_lossy().into())
+            .unwrap()
+    };
+
+    let repository = in_src();
+    assert_eq!(
+        (
+            repository.id.as_str(),
+            repository.name.as_str(),
+            repository.folder.as_str(),
+            repository.project_id.as_deref()
+        ),
+        (
+            web.join(".git").to_str().unwrap(),
+            "web",
+            web.to_str().unwrap(),
+            None
+        )
+    );
+    let acme = board.create_project("Acme".into()).unwrap();
+    board.add_repository(acme.clone(), repository.id).unwrap();
+    assert_eq!(in_src().project_id, Some(acme));
+
+    let Err(BoardError::Invalid { message }) =
+        board.repository_for_folder(notes.to_string_lossy().into())
+    else {
+        panic!("a folder outside Git has no repository");
+    };
+    assert!(
+        message.ends_with("/notes is not in a Git repository."),
+        "{message}"
+    );
+}

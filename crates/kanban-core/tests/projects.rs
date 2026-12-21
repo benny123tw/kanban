@@ -697,3 +697,84 @@ fn a_submodule_works_in_the_folder_that_its_config_names() {
         "without its config, a submodule's repository is its own folder"
     );
 }
+
+fn git(dir: &Path, args: &[&str]) {
+    let status = std::process::Command::new("git")
+        .arg("-C")
+        .arg(dir)
+        .args(["-c", "user.name=t", "-c", "user.email=t@t"])
+        .args(args)
+        .env("LC_ALL", "C")
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .status()
+        .unwrap();
+    assert!(status.success(), "git {args:?}");
+}
+
+#[test]
+fn a_folder_anywhere_in_a_repository_finds_it_and_one_outside_git_says_so() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = fs::canonicalize(tmp.path()).unwrap();
+    let web = root.join("web");
+    fs::create_dir_all(web.join("src")).unwrap();
+    git(&web, &["init", "-q", "-b", "main"]);
+    fs::write(web.join("src/README"), "x").unwrap();
+    git(&web, &["add", "."]);
+    git(&web, &["commit", "-qm", "init"]);
+    git(
+        &web,
+        &["worktree", "add", "-q", "-b", "login", "../web-login"],
+    );
+    let notes = root.join("notes");
+    fs::create_dir_all(&notes).unwrap();
+    let find = |path: &Path| kanban_core::projects::find_repository(path, std::iter::empty());
+
+    let id = web.join(".git").to_string_lossy().into_owned();
+    for path in [
+        web.clone(),
+        web.join("src"),
+        web.join("src/README"),
+        web.join(".git"),
+        root.join("web-login"),
+        root.join("web-login/src"),
+    ] {
+        assert_eq!(find(&path).unwrap(), id, "{}", path.display());
+    }
+
+    let Err(BoardError::Invalid(message)) = find(&notes) else {
+        panic!("a folder outside Git has no repository");
+    };
+    assert!(
+        message.ends_with("/notes is not in a Git repository."),
+        "{message}"
+    );
+}
+
+/// Git gives a bare repository no folder to work in, so only one of its worktrees names it.
+#[test]
+fn a_bare_repository_is_found_from_a_worktree_and_named_for_what_it_is() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = fs::canonicalize(tmp.path()).unwrap();
+    let web = root.join("web");
+    fs::create_dir_all(&web).unwrap();
+    git(&web, &["init", "-q", "-b", "main"]);
+    git(&web, &["commit", "-q", "--allow-empty", "-m", "init"]);
+    git(&root, &["clone", "-q", "--bare", "web", "site.git"]);
+    let bare = root.join("site.git");
+    git(&bare, &["worktree", "add", "-q", "../site", "main"]);
+    let find = |path: &Path| kanban_core::projects::find_repository(path, std::iter::empty());
+
+    assert_eq!(find(&root.join("site")).unwrap(), bare.to_str().unwrap());
+    for path in [bare.clone(), bare.join("hooks")] {
+        let Err(BoardError::Invalid(message)) = find(&path) else {
+            panic!("{} has no worktree", path.display());
+        };
+        assert!(
+            message.ends_with(
+                "/site.git is a bare Git repository. Choose a folder in one of its worktrees."
+            ),
+            "{message}"
+        );
+    }
+}

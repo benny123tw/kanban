@@ -114,14 +114,17 @@ public final class BoardModel {
   public var newTaskRequested = false {
     didSet { if newTaskRequested { shortcutsOpen = false } }
   }
-  var projectNameRequest: ProjectNameRequest? {
-    didSet { if projectNameRequest != nil { shortcutsOpen = false } }
+  var projectSheet: ProjectSheetRequest? {
+    didSet { if projectSheet != nil { shortcutsOpen = false } }
   }
-  public var sheetOpen: Bool { newTaskRequested || projectNameRequest != nil }
+  /// While the folder panel that a sidebar row's menu opened is on the board window. The project sheet's own panel is on
+  /// the sheet.
+  var choosingFolder = false
+  public var sheetOpen: Bool { newTaskRequested || projectSheet != nil || choosingFolder }
 
-  /// The window shows one sheet at a time, so New Task does nothing while the project sheet is open.
+  /// The window shows one sheet at a time, so New Task does nothing while the project sheet or a folder panel is open.
   public func requestNewTask() {
-    guard projectNameRequest == nil else { return }
+    guard projectSheet == nil, !choosingFolder else { return }
     newTaskRequested = true
   }
   public var paletteOpen = false {
@@ -215,6 +218,9 @@ public final class BoardModel {
   @ObservationIgnored private let notificationSink: (any NotificationSink)?
   @ObservationIgnored private let attentionNotifier: AttentionNotifier?
   @ObservationIgnored let copyText: @MainActor (String) -> Void
+  /// Asks for a folder with a panel on the window it is given.
+  @ObservationIgnored let chooseFolder: @MainActor (NSWindow?) async -> URL?
+  @ObservationIgnored let revealInFinder: @MainActor (URL) -> Void
   /// Bumped per detail load, so a slower load for an earlier selection is discarded.
   @ObservationIgnored private var detailGeneration = 0
   /// Reads asked for, and the newest request the last applied snapshot started after.
@@ -298,12 +304,16 @@ public final class BoardModel {
     beforeWrite: @escaping @Sendable () -> Void = {},
     notificationSink: (any NotificationSink)? = nil,
     copyText: @escaping @MainActor (String) -> Void = { NSPasteboard.general.replaceContents(with: $0) },
+    chooseFolder: @escaping @MainActor (NSWindow?) async -> URL? = FolderPanel.choose,
+    revealInFinder: @escaping @MainActor (URL) -> Void = { NSWorkspace.shared.activateFileViewerSelecting([$0]) },
     snoozeTimes: SnoozeTimes = SnoozeTimes(), clock: @escaping @MainActor () -> Date = { Date() },
     quitWaitLimit: Duration = .milliseconds(lockStaleAfterMs()), defaults: UserDefaults = .standard
   ) {
     explicitDirectory = dataDirectory
     self.defaults = defaults
     self.copyText = copyText
+    self.chooseFolder = chooseFolder
+    self.revealInFinder = revealInFinder
     self.quitWaitLimit = quitWaitLimit
     self.readSnapshot = readSnapshot
     self.readDetail = readDetail
@@ -814,31 +824,16 @@ public final class BoardModel {
     scope.flatMap { projection?.index.project(of: $0) }
   }
 
-  /// Creates a project, with a repository when one is given. A project made from the sidebar gets a star, so it
-  /// appears there. The core writes each change on its own, so a later change that fails deletes the project again,
-  /// and the name stays free for the next try.
-  func createProject(named name: String, holding repoID: String? = nil, favorite: Bool = false) async -> Result<
+  /// Creates a project with its repositories, or nothing. A project made from the sidebar gets a star, so it appears
+  /// there.
+  func createProject(named name: String, holding repoIDs: [String] = [], favorite: Bool = false) async -> Result<
     String, ProjectsError
   > {
     let name = name.trimmingCharacters(in: .whitespacesAndNewlines)
     guard !name.isEmpty else { return .failure(ProjectsError("Enter a name.")) }
-    return await writeProjects { board in
-      let id = try board.createProject(name: name)
-      do {
-        if let repoID { try board.addRepository(projectId: id, repoId: repoID) }
-        if favorite { try board.setProjectFavorite(id: id, favorite: true) }
-      } catch {
-        try? board.deleteProject(id: id)
-        throw error
-      }
-      return id
-    }
-  }
-
-  func renameProject(_ id: String, to name: String) async -> ProjectsError? {
-    let name = name.trimmingCharacters(in: .whitespacesAndNewlines)
-    guard !name.isEmpty else { return ProjectsError("Enter a name.") }
-    return await writeProjects { try $0.renameProject(id: id, name: name) }.failure
+    let creation = ProjectCreation(
+      named: name, holding: repoIDs, favorite: favorite, in: projection?.index ?? .empty)
+    return await writeProjects { try creation.write(to: $0) }
   }
 
   /// Its tasks and repositories stay. A board that showed it shows all projects.
@@ -860,6 +855,47 @@ public final class BoardModel {
     await writeProjects { try $0.removeRepository(projectId: projectID, repoId: repoID) }.failure
   }
 
+  /// Writes the changes in order and stops at the first that fails. Core makes each on its own, so `written` stays
+  /// written.
+  func changeProject(
+    _ id: String, _ changes: [ProjectChange]
+  ) async -> (written: [ProjectChange], failure: ProjectsError?) {
+    let result = await writeProjects { board -> (written: [ProjectChange], error: (any Error)?) in
+      var written: [ProjectChange] = []
+      do {
+        for change in changes {
+          switch change {
+          case .rename(let name): try board.renameProject(id: id, name: name)
+          case .add(let repoID): try board.addRepository(projectId: id, repoId: repoID)
+          case .remove(let repoID): try board.removeRepository(projectId: id, repoId: repoID)
+          }
+          written.append(change)
+        }
+        return (written, nil)
+      } catch {
+        return (written, error)
+      }
+    }
+    switch result {
+    case .success(let (written, error)): return (written, error.map(Self.projectsError))
+    case .failure(let failure): return ([], failure)
+    }
+  }
+
+  /// The repository of a folder from Choose Folder…, also one that the board does not know yet.
+  func repository(forFolder folder: URL) async -> Result<Repository, ProjectsError> {
+    guard let board else { return .failure(ProjectsError("The board is not available.")) }
+    let path = folder.path
+    return await runBlocking { Result { try board.repositoryForFolder(path: path) } }
+      .mapError { ProjectsError(Self.message(for: $0)) }
+  }
+
+  /// A change to a project from the sidebar or the palette that fails says why in the sidebar's notice.
+  func noteFailure(_ failure: ProjectsError?, changing project: String) {
+    guard let failure else { return }
+    unassignedNotice = .failed("\(project) was not updated: \(failure.message)")
+  }
+
   /// Returns once the board shows the change, or what a failed write left.
   private func writeProjects<T: Sendable>(_ write: @escaping @Sendable (Board) throws -> T) async -> Result<
     T, ProjectsError
@@ -869,13 +905,17 @@ public final class BoardModel {
       return .failure(ProjectsError("Kanban is quitting."))
     }
     await refresh()
-    switch result {
-    case .success(let value):
-      return .success(value)
-    case .failure(let error):
-      if case .NotFound = error as? BoardError { return .failure(ProjectsError("That project no longer exists.")) }
-      return .failure(ProjectsError((error as? DirectoryUnavailable)?.message ?? Self.message(for: error)))
+    return result.mapError(Self.projectsError)
+  }
+
+  static func projectsError(for error: any Error) -> ProjectsError {
+    if let error = error as? ProjectCreation.NotPutBack {
+      let cause = projectsError(for: error.cause).message
+      let left = error.moves.map { "\($0.repositoryName) could not be put back in \($0.from.name)." }
+      return ProjectsError(([cause.hasSuffix(".") ? cause : "\(cause)."] + left).joined(separator: " "))
     }
+    if case .NotFound = error as? BoardError { return ProjectsError("That project no longer exists.") }
+    return ProjectsError((error as? DirectoryUnavailable)?.message ?? message(for: error))
   }
 
   // MARK: Actions

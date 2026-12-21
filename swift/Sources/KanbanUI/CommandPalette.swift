@@ -385,9 +385,7 @@ extension BoardModel {
     case .showScope(let scope): choose(scope)
     case .setFavorite(let projectID, let favorite):
       let name = projection?.index.project(projectID)?.name ?? "The project"
-      if let failure = await setFavorite(favorite, project: projectID) {
-        unassignedNotice = .failed("\(name) was not updated: \(failure.message)")
-      }
+      noteFailure(await setFavorite(favorite, project: projectID), changing: name)
     }
   }
 }

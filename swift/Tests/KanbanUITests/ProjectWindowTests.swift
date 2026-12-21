@@ -59,6 +59,74 @@ extension PaletteWindowTests {
 
 @MainActor
 @Suite(.endsHangs) struct ProjectsSettingsTests {
+  private func hostSettings(_ appearance: NSAppearance.Name, board: BoardModel) async throws -> NSWindow {
+    let settings = SettingsModel(service: FakeSetupService(), dataDirectory: "/fixture/data", defaults: MemoryDefaults())
+    settings.showProjects()
+    let window = PaletteWindowTests.SwitchingWindow(
+      contentRect: NSRect(origin: .zero, size: Theme.Metric.settingsDefault), styleMask: [.titled, .resizable],
+      backing: .buffered, defer: false)
+    window.isReleasedWhenClosed = false
+    window.appearance = NSAppearance(named: appearance)
+    window.contentViewController = NSHostingController(
+      rootView: SettingsView(settings: settings, board: board, setUpBusy: false) {}.environment(TemporaryKeymap().keymap))
+    window.setContentSize(Theme.Metric.settingsDefault)
+    await window.update()
+    return window
+  }
+
+  @Test func editProjectInAProjectsMenuOpensTheSheetAndSavesTheName() async throws {
+    let directory = try TemporaryDirectory().url
+    defer { try? FileManager.default.removeItem(at: directory) }
+    try #"{"ts_ms":1,"op":"create","task":"KAN-1","text":"Web task","repo_id":"\#(Acme.web)","branch":"main"}"#
+      .write(to: directory.appendingPathComponent("tasks.jsonl"), atomically: true, encoding: .utf8)
+    let board = BoardModel(
+      dataDirectory: directory.path, launchError: nil, loadNow: false, readSnapshot: { try $0.snapshot() },
+      defaults: MemoryDefaults())
+    let id = try await board.createProject(named: "Acme", holding: [Acme.web]).get()
+    let window = try await hostSettings(.darkAqua, board: board)
+    defer { window.close() }
+    for _ in 0..<5 { await window.update() }
+
+    let content = try #require(window.contentView)
+    let actions = try #require(Self.popUps(in: content).first { $0.title.isEmpty }, "no ··· menu")
+    let menu = try Self.filledMenu(of: actions)
+    #expect(menu.items.map(\.title).filter { !$0.isEmpty } == ["Edit Project…", "Delete…"])
+    menu.delegate?.menuWillOpen?(menu)
+    try menu.run("Edit Project…")
+    menu.delegate?.menuDidClose?(menu)
+    #expect(await eventually(in: window) { window.attachedSheet != nil })
+    let sheet = try #require(window.attachedSheet)
+    #expect(await eventually(in: sheet) { Self.textFields(in: sheet.contentView).contains { $0.stringValue == "Acme" } })
+    let editor = try #require(sheet.firstResponder as? NSTextView, "the name field has the keyboard")
+    editor.selectAll(nil)
+    editor.insertText("Acme web", replacementRange: editor.selectedRange())
+    editor.insertNewline(nil)
+    #expect(await eventually(in: window) { board.projection?.index.project(id)?.name == "Acme web" })
+    #expect(await eventually(in: window) { window.attachedSheet == nil })
+    #expect(board.projection?.index.repositories(in: id).map(\.name) == ["web"])
+  }
+
+  /// SwiftUI fills a pop-up button's menu when AppKit tells it that the menu is about to show. The test says so
+  /// itself, because a menu that really opens stops the main run loop once it closes, and that ends the test run
+  /// early with a success.
+  private static func filledMenu(of popUp: NSPopUpButton) throws -> NSMenu {
+    let menu = try #require(popUp.menu)
+    let delegate = try #require(menu.delegate as? NSObject)
+    let willShow = NSSelectorFromString("popUpButtonCell:willShowMenu:")
+    try #require(delegate.responds(to: willShow), "SwiftUI fills the menu another way")
+    delegate.perform(willShow, with: popUp.cell, with: menu)
+    return menu
+  }
+
+  private static func textFields(in view: NSView?) -> [NSTextField] {
+    guard let view else { return [] }
+    return [view as? NSTextField].compactMap(\.self) + view.subviews.flatMap { textFields(in: $0) }
+  }
+
+  private static func popUps(in view: NSView) -> [NSPopUpButton] {
+    [view as? NSPopUpButton].compactMap(\.self) + view.subviews.flatMap { popUps(in: $0) }
+  }
+
   @Test func searchFindsProjectsByTheirRepositoriesAndLooseRepositoriesByFolder() async throws {
     let (board, directory) = try await Acme.model()
     defer { try? FileManager.default.removeItem(at: directory) }
@@ -88,7 +156,7 @@ extension PaletteWindowTests {
     try await hosted.waitForTheEditField()
 
     if projectSheet {
-      hosted.model.projectNameRequest = ProjectNameRequest(purpose: .create(holding: nil))
+      hosted.model.projectSheet = ProjectSheetRequest(purpose: .create(fromSidebar: true))
     } else {
       hosted.model.requestNewTask()
     }
@@ -96,7 +164,7 @@ extension PaletteWindowTests {
     // In the app the sheet takes the keyboard, and the window keeps it once the sheet closes. An offscreen sheet never
     // becomes key, so the test takes the keyboard from the edit itself.
     hosted.window.makeFirstResponder(nil)
-    if projectSheet { hosted.model.projectNameRequest = nil } else { hosted.model.newTaskRequested = false }
+    if projectSheet { hosted.model.projectSheet = nil } else { hosted.model.newTaskRequested = false }
     try #require(await eventually(in: hosted.window) { hosted.window.attachedSheet == nil }, "the sheet stayed")
     try await hosted.waitForTheEditField()
     #expect(hosted.model.draft != nil)
