@@ -823,7 +823,7 @@ Settings is one window laid out like macOS System Settings ([#128](https://githu
 
 Back and forward buttons sit in the toolbar. They move through the panes visited in this window while Kanban runs, and they are disabled at either end. Picking a pane after going back drops the panes ahead. They have no keyboard shortcuts.
 
-**Sidebar.** **Agents & Tools** comes first, as a status item: the app icon, the title, and a line from the last health check. A gap follows, then **General** and **Shortcuts**, each with an SF Symbol (`gearshape` and `command`) on a gray tile, and **Projects** with `square.grid.2x2` on an indigo tile (§4.13). VoiceOver reads the status item as one element, such as “Agents & Tools, Tools need an update”.
+**Sidebar.** **Agents & Tools** comes first, as a status item: the app icon, the title, and a line from the last health check. A gap follows, then **General** and **Shortcuts**, each with an SF Symbol (`gearshape` and `command`) on a gray tile, **Projects** with `square.grid.2x2` on an indigo tile (§4.13), and **Issues** with `ticket` on a green tile (§4.14). VoiceOver reads the status item as one element, such as “Agents & Tools, Tools need an update”.
 
 | Last check | Sidebar line | Title of the status card |
 | --- | --- | --- |
@@ -893,7 +893,7 @@ The last card, “Reset all shortcuts”, has **Reset All…**. It asks before i
   The instructions are optional, so no state changes the status card or the sidebar item.
 - **Command-line tools** lists `kan`, `kanban-hook`, PATH, Logs, and Version as a label and a value. A tool that is missing, not executable, or not this app's copy, bad log lines, and a Version that waits for Replace Tools show in `needsYou`.
 
-**Search.** The **Search Settings** field in the sidebar finds setting rows by label and shortcuts by name or key, ignoring case and accents. A query replaces the pane with results grouped by pane in sidebar order, and no sidebar item stays selected. A shortcut result shows its keys. Choosing a result clears the search, opens the pane, and scrolls the row to the middle. With no match, the pane says “No settings match “query”.” Search lists only the rows that a pane shows at that moment. **Replace Tools** appears only while it is offered, and agent and tool rows appear only after a report. “Agent workflow for Codex” is also found by “instructions” and by its state. The update row is found by its button's words, so it is **Install** while an update waits and **Check for Updates** otherwise. Each ⌘Z in the field takes back one step of typing and ⇧⌘Z puts it back, and the results follow the text the field shows ([DESIGN §9.1](DESIGN.md#91-interface)). Esc clears the query and leaves the keyboard in the field. ↓ moves the keyboard to the sidebar and opens its first pane. Each time Settings opens, the sidebar holds the keyboard.
+**Search.** The **Search Settings** field in the sidebar finds setting rows by label and shortcuts by name or key, ignoring case and accents. A query replaces the pane with results grouped by pane in sidebar order, and no sidebar item stays selected. A shortcut result shows its keys. Choosing a result clears the search, opens the pane, and scrolls the row to the middle. With no match, the pane says “No settings match “query”.” Search lists only the rows that a pane shows at that moment. **Replace Tools** appears only while it is offered, agent and tool rows appear only after a report, and **Linked tasks** of a server only while it is connected. Settings reads which servers are connected when it opens, so the search finds their rows before the Issues pane was open. “Agent workflow for Codex” is also found by “instructions” and by its state. The update row is found by its button's words, so it is **Install** while an update waits and **Check for Updates** otherwise. Each ⌘Z in the field takes back one step of typing and ⇧⌘Z puts it back, and the results follow the text the field shows ([DESIGN §9.1](DESIGN.md#91-interface)). Esc clears the query and leaves the keyboard in the field. ↓ moves the keyboard to the sidebar and opens its first pane. Each time Settings opens, the sidebar holds the keyboard.
 
 ### 4.9 Keyboard cursor on the board
 
@@ -1356,6 +1356,41 @@ An empty board under a choice reads “No tasks in Acme web yet” with a line o
 **Keys.** ⌘1 to ⌘9 choose the favorites in the sidebar's order, and ⌘0 chooses **All projects**. The six page keys moved to ⌥⌘1 to ⌥⌘6 to make room. Each number is its own keymap action, `app.showFavorite1` to `app.showFavorite9` and `app.showAllProjects`, so each can be rebound like the other `app` keys (§4.11). macOS and the menu bar use no ⌘ or ⌥⌘ digit (§4.11, refusals). The keys live in the Go menu after Back and Forward. A favorite's item takes the project's name, and a slot with no favorite is a disabled “Favorite Project N”. Because the menu holds them, ⌘4 to ⌘9 reach favorites that only **More** lists, and a key in Settings or the popover brings the board forward first. A key chooses as a click on the row does: from **Needs you** it shows the board, and the choice is remembered. It also closes the palette and Keyboard Shortcuts, as a page key does, also when the board was already on screen. The menu items are off while a sheet is open or the setup guide shows.
 
 ⌃Tab and ⌃⇧Tab step the board's choice through **All projects** and then the favorites in the sidebar's order, and wrap. A repository of a favorite counts as its project. From any other choice, a project that isn't a favorite or a repository outside the favorites, ⌃Tab goes to the first favorite and ⌃⇧Tab to the last. They work on the board, the lists, and in a task or session, and choose as a click on the row does, so in a detail they close it. They do nothing while a sheet, the palette, or Keyboard Shortcuts covers the page, and a text view that holds the keyboard keeps its own ⌃Tab. Holding the key doesn't repeat. SwiftUI's focus handling takes ⌃Tab before the board root's key handlers see it, so the board window's key monitor (`PageNavigationReader`) handles both. They are the page actions `board.nextProject` and `board.previousProject`, and since only the monitor sees a Tab chord, only these two can be bound to ⌃Tab or ⌃⇧Tab. Keyboard Shortcuts lists them under Anywhere in the window, next to the other project keys, because a row in Board and lists or Task or session would make the sheet taller than the smallest window.
+
+### 4.14 Settings › Issues (M5)
+
+The pane connects at most one Jira and one Gitea server ([#246](https://github.com/benny123tw/kanban/issues/246)). The layout follows the M5 mockups. [DESIGN §5.8](DESIGN.md#58-issue-links--m5-issuesrs-and-crateskanban-issues) has the servers, the tokens, and the FFI.
+
+**Pane.** A grouped `Form` with a **Jira** section and a **Gitea** section. Without a board the pane is left out, because there is no data folder to keep a server in.
+
+| Row | Text | Line below | Buttons |
+| --- | --- | --- | --- |
+| Not connected | Not connected | “Show issues from your Gitea server on their tasks” | **Connect…** |
+| No result yet | The host, with the port when it isn't the default one | “Checking…” | **Change Token…**, **Disconnect…** |
+| Connected | The host | “Connected · checked 2m ago”, or “Connected without encryption · checked 2m ago” for an `http` address | The same |
+| The check failed | The host | The reason in `needsYou`, then “Checked 2m ago” | The same |
+
+- The whole address is the tooltip of the host. The lines take the full width below the host and the buttons, because a reason can be a long sentence. When the host doesn't fit beside the buttons, such as at the smallest window, the buttons go below the lines.
+- **Linked tasks**, only for a connected server, counts the tasks with an issue of that system that are not archived.
+- The footer reads “Kanban only reads issues. It never changes anything in Jira or Gitea. Disconnecting deletes the token and keeps the links with their last known values.”
+- When `issue-servers.json` can't be read, the pane shows only the error and the footer. **Connect…** could not save anything then.
+
+**When it checks.** Each time the pane comes on screen, and each time the app becomes active while it is there. A check asks each connected server whether it still takes the token. One server is asked once at a time, and the old result stays until the new one comes. A result belongs to the ID of its connection, which is new each time, so an answer that comes after **Disconnect** or a new connection never shows. **Connect** has just asked the server, so it counts as a check.
+
+**Disconnect…** asks first, “Disconnect Gitea?”, and says “Kanban deletes the token for git.acme.test from your macOS keychain. The links and their last known values stay.” When the keychain refuses, the server stays and the reason shows below its row in `blockedText`, until the pane opens again.
+
+**Connect sheet.** One view for both systems, 520 pt wide in the style of the project sheet, titled “Connect to Jira” or “Connect to Gitea”. **Change Token…** opens the same sheet with the address filled in, the token empty, and the keyboard in the token field. The saved token never comes back to the app.
+
+- **Server address**, then **Personal access token** (Jira) or **Access token** (Gitea) in a secure field.
+- Below an `http` address: “This address isn’t encrypted. Anyone on the network could read the token.” in `needsYou`. It still connects.
+- The help says where to create a token. **Open that page** opens it in the browser, once the address is one. For Gitea that is `/user/settings/applications`. For Jira it is `/secure/ViewProfile.jspa` with the tab of the personal access tokens. ⚠️ Atlassian documents the way there through the profile menu but not this address, and no real server has shown it yet.
+- The last text says what the token can do and who can read it: “A Jira token has all of your own permissions. Kanban only sends requests that read.”, and for both “The token is kept in your macOS keychain, where other programs you run, agents included, could also read it.”
+- **Connect** needs a text in both fields. It shows “Connecting to git.acme.test…” with a spinner. A failure stays in the sheet, below the token field in `blockedText`, and the field to change gets the keyboard: the address when the server did not answer or is not the right one, and the token otherwise. The token stays for another try.
+- Return in a field goes to the field that is still empty, or connects. Esc cancels.
+
+💡 **Cancel during a check saves nothing.** The request can't be stopped, so checking and saving are two calls. The check returns a server that is not saved. The sheet saves it only while it is open, and both the cancel and that decision happen on the main actor. A closed sheet drops the checked server, and its token with it. While the token is being saved, a moment later, **Cancel** is off, as it is while the project sheet writes. That write counts as one that quitting waits for (§6).
+
+💡 **The token stays in the sheet.** Only the sheet's model holds it. The sheet clears it on **Cancel**, after connecting, and when it goes away. AppKit records typing in a secure field for Undo like any other typing, so the sheet turns that off for the field's editor.
 
 ## 12. Deferred to M3
 

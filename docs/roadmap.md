@@ -32,7 +32,8 @@ Link a local task such as `KAN-42` to an issue on a self-hosted Jira or Gitea in
 
 1. **Core, servers, and `kan`.**
    - Done: the [keys, the links, the copy of issue values, the requests, and the token store](DESIGN.md#58-issue-links--m5-issuesrs-and-crateskanban-issues). `kan claim AUTH-123` claims the open task with the issue, or creates one after it read the issue. When the issue is not found, or the server does not answer, it fails and creates nothing. `kan link` and `kan unlink` change the link by hand, and `kan show`, `kan list`, and the handoff include the issue.
-2. **Settings › Issues.** Connect and disconnect one Jira and one Gitea server. Until this is there, `kan` has no server to ask.
+2. **Settings › Issues.** Connect and disconnect one Jira and one Gitea server.
+   - Done: [the pane and the connect sheet](m2-app-ui.md#414-settings--issues-m5). The pane asks each server whether it still takes its token, and shows how many tasks are linked to it. Kanban Dev and a board with `--data-dir` have their own servers.
 3. **The app.** Show the issue's key and status on the card, next to the task's own status, and open the issue from there. Show its title and assignee in the detail. Refresh the values periodically, and extend ⌘K to find a task by its issue's key or title.
 4. **Suggestions.** Suggest a link when a branch name contains the key of an issue that exists. Let the user confirm it.
 
