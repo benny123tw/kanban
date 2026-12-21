@@ -28,7 +28,7 @@ struct IssueServerSheet: View {
         .disabled(sheet.pending)
         .onSubmit(connect)
         .accessibilityLabel("Server address")
-      if address?.isEncrypted == false {
+      if address?.isExposed == true {
         note("This address isn’t encrypted. Anyone on the network could read the token.", Theme.needsYou)
       }
       SheetFieldLabel(system.tokenName).padding(.top, 6)

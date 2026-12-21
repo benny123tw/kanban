@@ -178,7 +178,7 @@ impl Connection {
     fn error(&self, key: Option<&IssueKey>, problem: IssueProblem) -> ServerError {
         ServerError {
             system: self.system,
-            host: self.client.address().host().to_owned(),
+            address: self.client.address().clone(),
             key: key.cloned(),
             problem,
             ts_ms: now_ms(),

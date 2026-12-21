@@ -169,7 +169,7 @@ private struct IssueServerState: View {
 
   private func line(_ check: IssueServersModel.Check, _ age: String) -> String {
     guard check.problem == nil else { return "Checked \(age)" }
-    return "\(server.address.isEncrypted ? "Connected" : "Connected without encryption") · checked \(age)"
+    return "\(server.address.isExposed ? "Connected without encryption" : "Connected") · checked \(age)"
   }
 }
 

@@ -1,5 +1,6 @@
 use std::fmt;
 use std::hash::{Hash, Hasher};
+use std::net::{Ipv4Addr, Ipv6Addr};
 
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
@@ -240,10 +241,7 @@ impl ServerAddress {
                 path: path.trim_end_matches('/').to_owned(),
             })
             .ok_or_else(|| {
-                BoardError::Invalid(format!(
-                    "{} isn’t the address of a server. Use one such as https://jira.example.com, without a user name or a query",
-                    quoted(text)
-                ))
+                BoardError::Invalid(format!("{} isn’t the address of a server", quoted(text)))
             })
     }
 
@@ -259,6 +257,25 @@ impl ServerAddress {
 
     pub fn is_encrypted(&self) -> bool {
         self.origin.starts_with("https://")
+    }
+
+    /// Whether the address names this computer. An address on a private network does not.
+    pub fn is_loopback(&self) -> bool {
+        let host = self.host();
+        if let Some(ipv6) = host.strip_prefix('[') {
+            let ipv6 = ipv6.split(']').next().unwrap_or_default();
+            return ipv6.parse::<Ipv6Addr>().is_ok_and(|ip| ip.is_loopback());
+        }
+        let host = host.split(':').next().unwrap_or_default();
+        let name = host.strip_suffix('.').unwrap_or(host);
+        name == "localhost"
+            || name.ends_with(".localhost")
+            || host.parse::<Ipv4Addr>().is_ok_and(|ip| ip.is_loopback())
+    }
+
+    /// Whether others on the network could read a token on its way to the server
+    pub fn is_exposed(&self) -> bool {
+        !self.is_encrypted() && !self.is_loopback()
     }
 
     pub fn issue_url(&self, key: &IssueKey) -> String {
@@ -390,6 +407,47 @@ mod tests {
         match TypedKey::parse(text) {
             Ok(TypedKey::Issue(key)) => Some(key.stored()),
             _ => None,
+        }
+    }
+
+    #[test]
+    fn a_token_is_exposed_without_encryption_unless_the_server_is_this_computer() {
+        for host in [
+            "localhost:3000",
+            "LOCALHOST",
+            "localhost.",
+            "gitea.localhost",
+            "127.0.0.1:8080",
+            "127.9.8.7",
+            "[::1]:3000",
+            "[0:0:0:0:0:0:0:1]",
+        ] {
+            let server = ServerAddress::parse(&format!("http://{host}/base")).unwrap();
+            assert!(server.is_loopback() && !server.is_exposed(), "{host}");
+            assert!(!server.is_encrypted());
+        }
+        for host in [
+            "jira.acme.test",
+            "gitea.local:3000",
+            "192.168.1.5",
+            "10.0.0.2",
+            "172.16.0.1",
+            "169.254.1.1",
+            "0.0.0.0",
+            "128.0.0.1",
+            "127.1",
+            "127.0.0.1.",
+            "127.0.0.1.acme.test",
+            "localhost.acme.test",
+            "notlocalhost",
+            "[::2]",
+            "[fe80::1]",
+            "[::ffff:127.0.0.1]",
+        ] {
+            let server = ServerAddress::parse(&format!("http://{host}")).unwrap();
+            assert!(!server.is_loopback() && server.is_exposed(), "{host}");
+            let server = ServerAddress::parse(&format!("https://{host}")).unwrap();
+            assert!(!server.is_exposed(), "{host}");
         }
     }
 

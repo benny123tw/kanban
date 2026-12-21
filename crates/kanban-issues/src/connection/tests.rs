@@ -573,6 +573,29 @@ fn a_connection_that_does_not_work_changes_nothing() {
 }
 
 #[test]
+fn only_the_app_names_the_permission_for_the_local_network() {
+    let error = |address: &str, problem| {
+        IssueError::from(ServerError {
+            system: IssueSystem::Gitea,
+            address: ServerAddress::parse(address).unwrap(),
+            key: None,
+            problem,
+            ts_ms: 1,
+        })
+    };
+    let silent = error("http://gitea.local:3000", IssueProblem::NoAnswer);
+    assert_eq!(silent.to_string(), "gitea.local:3000 didn’t answer.");
+    assert_eq!(
+        silent.reason(),
+        "gitea.local:3000 didn’t answer. If it’s on your local network, turn on Kanban in System Settings › Privacy & Security › Local Network, then try again."
+    );
+    let here = error("http://localhost:3000", IssueProblem::NoAnswer);
+    assert_eq!(here.reason(), "localhost:3000 didn’t answer.");
+    let busy = error("http://gitea.local:3000", IssueProblem::Unavailable);
+    assert_eq!(busy.reason(), busy.to_string());
+}
+
+#[test]
 fn a_token_and_its_server_are_saved_together_or_not_at_all() {
     let mut f = Fixture::new();
     f.tokens.broken = Some(TokenError::Locked);

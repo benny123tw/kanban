@@ -83,7 +83,7 @@ fn the_connections_are_those_of_the_data_directory() {
         IssueServerAddress {
             url: "https://jira.acme.test/tracker".into(),
             host: "jira.acme.test".into(),
-            is_encrypted: true,
+            is_exposed: false,
             token_page: page.into(),
         }
     );
@@ -93,7 +93,7 @@ fn the_connections_are_those_of_the_data_directory() {
     let servers = one.connections().servers().unwrap();
     assert_eq!(servers[1].id, again);
     assert_eq!(servers[1].address.host, "git.acme.test:3000");
-    assert!(!servers[1].address.is_encrypted);
+    assert!(servers[1].address.is_exposed);
 }
 
 #[test]
@@ -102,6 +102,8 @@ fn an_address_is_read_while_it_is_typed() {
     for text in ["", "http://", "two words", "https://dana@git.acme.test"] {
         assert_eq!(read(text), None, "{text}");
     }
+    let here = read("http://localhost:3000").unwrap();
+    assert!(!here.is_exposed);
     let address = read(" git.acme.test/ ").unwrap();
     assert_eq!(address.url, "https://git.acme.test");
     assert_eq!(
@@ -114,6 +116,7 @@ fn an_address_is_read_while_it_is_typed() {
 fn connect_saves_nothing_and_says_what_to_change() {
     use IssueConnectionError::{Address, Other, Token};
 
+    // Nothing in the address or the token is wrong when the server does not answer.
     let f = Fixture::new();
     let nobody = TcpListener::bind("127.0.0.1:0").unwrap();
     let nowhere = format!("http://{}", nobody.local_addr().unwrap());
@@ -122,7 +125,7 @@ fn connect_saves_nothing_and_says_what_to_change() {
     let error = f.connect(&nowhere, TOKEN).unwrap();
     assert_eq!(
         error,
-        Address {
+        Other {
             message: format!("{host} didn’t answer.")
         }
     );
@@ -154,13 +157,18 @@ fn connect_saves_nothing_and_says_what_to_change() {
 #[test]
 fn what_was_typed_is_checked_before_any_request() {
     let f = Fixture::new();
-    let error = f.connect("two words", TOKEN).unwrap();
-    assert_eq!(
-        error,
-        IssueConnectionError::Address {
-            message: "“two words” isn’t the address of a server. Use one such as https://jira.example.com, without a user name or a query.".into()
-        }
-    );
+    for (system, name) in [(IssueSystem::Jira, "jira"), (IssueSystem::Gitea, "gitea")] {
+        let result = f
+            .connections()
+            .connect(system, "two words".into(), TOKEN.into());
+        let message = format!(
+            "“two words” isn’t the address of a server. Use one such as https://{name}.example.com, without a user name or a query."
+        );
+        assert_eq!(
+            result.err(),
+            Some(IssueConnectionError::Address { message })
+        );
+    }
     let error = f.connect("https://git.acme.test", "fake token").unwrap();
     assert_eq!(
         error,

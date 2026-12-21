@@ -36,7 +36,8 @@ pub struct IssueServerAddress {
     pub url: String,
     /// With the port when it is not the default one
     pub host: String,
-    pub is_encrypted: bool,
+    /// Whether others on the network could read the token: neither encrypted nor on this Mac
+    pub is_exposed: bool,
     /// Where the user creates a token
     pub token_page: String,
 }
@@ -46,7 +47,7 @@ impl IssueServerAddress {
         Self {
             url: address.to_string(),
             host: address.host().to_owned(),
-            is_encrypted: address.is_encrypted(),
+            is_exposed: address.is_exposed(),
             token_page: token_page(system, address),
         }
     }
@@ -79,12 +80,19 @@ impl IssueServer {
     }
 }
 
-/// The text is ready to show, and it never holds a token. The case says what the user can change.
+/// The text is ready to show, and it never holds a token. The case says which of the two is wrong.
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Error)]
 pub enum IssueConnectionError {
-    Address { message: String },
-    Token { message: String },
-    Other { message: String },
+    Address {
+        message: String,
+    },
+    Token {
+        message: String,
+    },
+    /// Both can be right, such as when the server didn't answer or the keychain is locked.
+    Other {
+        message: String,
+    },
 }
 
 impl std::fmt::Display for IssueConnectionError {
@@ -106,10 +114,10 @@ impl From<IssueError> for IssueConnectionError {
             IssueError::NoToken(..) => Self::Token { message },
             IssueError::Server(ServerError { problem, .. }) => match problem {
                 IssueProblem::TokenRefused | IssueProblem::NoPermission => Self::Token { message },
-                IssueProblem::Unavailable => Self::Other { message },
                 IssueProblem::NoAnswer
-                | IssueProblem::UntrustedCertificate
-                | IssueProblem::NotFound
+                | IssueProblem::Unavailable
+                | IssueProblem::UntrustedCertificate => Self::Other { message },
+                IssueProblem::NotFound
                 | IssueProblem::PullRequest
                 | IssueProblem::UnexpectedAnswer => Self::Address { message },
             },
@@ -177,7 +185,11 @@ impl IssueConnections {
     ) -> Result<Arc<CheckedIssueServer>, IssueConnectionError> {
         let address = core::ServerAddress::parse(&address).map_err(|error| {
             IssueConnectionError::Address {
-                message: sentence(&error),
+                message: format!(
+                    "{} Use one such as https://{}.example.com, without a user name or a query.",
+                    sentence(&error),
+                    core::IssueSystem::from(system).name().to_lowercase()
+                ),
             }
         })?;
         let token = Token::parse(&token).map_err(|error| IssueConnectionError::Token {

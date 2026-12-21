@@ -22,7 +22,7 @@ pub enum IssueError {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ServerError {
     pub system: IssueSystem,
-    pub host: String,
+    pub address: ServerAddress,
     /// None when Kanban checked the connection
     pub key: Option<IssueKey>,
     pub problem: IssueProblem,
@@ -40,8 +40,15 @@ impl ServerError {
 }
 
 impl IssueError {
-    /// The text without the sentence that names Settings › Issues, for that pane itself
+    /// The text for the app, whose own Settings › Issues shows it
     pub fn reason(&self) -> String {
+        match self {
+            Self::Server(error) => format!("{}{}", error.statement(), error.app_remedy()),
+            _ => self.statement(),
+        }
+    }
+
+    fn statement(&self) -> String {
         match self {
             Self::NotConnected(system) => {
                 format!("Kanban isn’t connected to {}.", system.name())
@@ -54,7 +61,7 @@ impl IssueError {
                 system.name()
             ),
             Self::Token(error) => error.to_string(),
-            Self::Server(error) => error.reason(),
+            Self::Server(error) => error.statement(),
             Self::Settings(error) => format!("{error}."),
         }
     }
@@ -62,7 +69,7 @@ impl IssueError {
 
 impl fmt::Display for IssueError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(&self.reason())?;
+        f.write_str(&self.statement())?;
         f.write_str(match self {
             Self::NotConnected(_) => " Connect it in Settings › Issues.",
             Self::UnknownAddress(_) => " Connect the server in Settings › Issues.",
@@ -74,8 +81,8 @@ impl fmt::Display for IssueError {
 }
 
 impl ServerError {
-    fn reason(&self) -> String {
-        let (system, host) = (self.system.name(), &self.host);
+    fn statement(&self) -> String {
+        let (system, host) = (self.system.name(), self.address.host());
         match (self.problem, &self.key) {
             (IssueProblem::NoAnswer, _) => format!("{host} didn’t answer."),
             (IssueProblem::Unavailable, _) => format!(
@@ -112,11 +119,22 @@ impl ServerError {
             _ => "",
         }
     }
+
+    /// macOS keeps an app from the local network until the user allows it, and gives no reason to the app. A command in a
+    /// terminal needs no permission, and neither does a server on this Mac.
+    fn app_remedy(&self) -> &'static str {
+        match self.problem {
+            IssueProblem::NoAnswer if !self.address.is_loopback() => {
+                " If it’s on your local network, turn on Kanban in System Settings › Privacy & Security › Local Network, then try again."
+            }
+            _ => "",
+        }
+    }
 }
 
 impl fmt::Display for ServerError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(&self.reason())?;
+        f.write_str(&self.statement())?;
         f.write_str(self.remedy())
     }
 }
