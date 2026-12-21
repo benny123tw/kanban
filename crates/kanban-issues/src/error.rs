@@ -1,7 +1,7 @@
 use std::fmt;
 
-use kanban_core::issues::IssueAddress;
-use kanban_core::{BoardError, IssueKey, IssueProblem, IssueSystem};
+use kanban_core::issues::{IssueAddress, ServerAddress};
+use kanban_core::{BoardError, FailedRead, IssueKey, IssueProblem, IssueSystem};
 
 use crate::token::TokenError;
 
@@ -11,8 +11,8 @@ pub enum IssueError {
     NotConnected(IssueSystem),
     /// It is on no connected server.
     UnknownAddress(IssueAddress),
-    /// The server is connected, but the keychain has no token for it.
-    NoToken(IssueSystem),
+    /// The server is in the settings, but the keychain has no token for it at this address.
+    NoToken(IssueSystem, ServerAddress),
     Token(TokenError),
     Server(ServerError),
     Settings(BoardError),
@@ -26,6 +26,17 @@ pub struct ServerError {
     /// None when Kanban checked the connection
     pub key: Option<IssueKey>,
     pub problem: IssueProblem,
+    pub ts_ms: u64,
+}
+
+impl ServerError {
+    /// For [`kanban_core::issues::IssueCopyStore::record`]
+    pub fn failed_read(&self) -> FailedRead {
+        FailedRead {
+            ts_ms: self.ts_ms,
+            problem: self.problem,
+        }
+    }
 }
 
 impl fmt::Display for IssueError {
@@ -40,12 +51,11 @@ impl fmt::Display for IssueError {
             }
             Self::UnknownAddress(address) => write!(
                 f,
-                "{} isn’t an issue on a connected server. Connect the server in Settings › Issues.",
-                address.as_str()
+                "{address} isn’t an issue on a connected server. Connect the server in Settings › Issues."
             ),
-            Self::NoToken(system) => write!(
+            Self::NoToken(system, address) => write!(
                 f,
-                "Kanban has no {} token in the macOS keychain. Set it in Settings › Issues.",
+                "Kanban has no {} token for {address} in the macOS keychain. Connect it again in Settings › Issues.",
                 system.name()
             ),
             Self::Token(error) => error.fmt(f),
@@ -60,6 +70,10 @@ impl fmt::Display for ServerError {
         let (system, host) = (self.system.name(), &self.host);
         match (self.problem, &self.key) {
             (IssueProblem::NoAnswer, _) => write!(f, "{host} didn’t answer."),
+            (IssueProblem::Unavailable, _) => write!(
+                f,
+                "{host} can’t answer right now. It may be restarting or busy, so try again in a few minutes."
+            ),
             (IssueProblem::UntrustedCertificate, _) => {
                 write!(f, "Your Mac doesn’t trust the certificate of {host}, so Kanban sent it nothing.")
             }

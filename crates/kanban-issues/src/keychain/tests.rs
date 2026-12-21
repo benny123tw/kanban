@@ -1,10 +1,12 @@
 use super::*;
+use kanban_core::issues::ServerAddress;
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
 
 const TOKEN: &str = r#"fake-token-"quoted"-'$(x)`\1"#;
 const ID: &str = "0123456789abcdef";
+const ADDRESS: &str = "https://jira.acme.test:8443/jira";
 
 /// `security` with a keychain file of its own. The user's keychains are never used.
 struct Fixture {
@@ -71,6 +73,17 @@ fn user_keychains() -> String {
     list("list-keychains") + &list("default-keychain")
 }
 
+fn server() -> IssueServer {
+    server_with(ID, ADDRESS)
+}
+
+fn server_with(id: &str, address: &str) -> IssueServer {
+    IssueServer {
+        id: id.to_owned(),
+        ..IssueServer::new(ServerAddress::parse(address).unwrap())
+    }
+}
+
 fn token(text: &str) -> Token {
     Token::parse(text).unwrap()
 }
@@ -78,19 +91,22 @@ fn token(text: &str) -> Token {
 #[test]
 fn a_token_can_be_saved_read_replaced_and_deleted() {
     let f = Fixture::new();
-    assert_eq!(f.tool.read(ID), Ok(None));
+    assert_eq!(f.tool.read(&server()), Ok(None));
     let longest = "x".repeat(1024);
     for text in [TOKEN, &longest, "fake-token"] {
-        f.tool
-            .write(ID, "jira.acme.test:8443", &token(text))
-            .unwrap();
-        assert_eq!(f.tool.read(ID), Ok(Some(token(text))));
+        f.tool.write(&server(), &token(text)).unwrap();
+        assert_eq!(f.tool.read(&server()), Ok(Some(token(text))));
     }
-    f.tool.write("another", "[::1]", &token(TOKEN)).unwrap();
-    f.tool.delete(ID).unwrap();
-    assert_eq!(f.tool.read(ID), Ok(None));
-    assert_eq!(f.tool.read("another"), Ok(Some(token(TOKEN))));
-    assert_eq!(f.tool.delete(ID), Ok(()), "a token that is gone is deleted");
+    let another = server_with("another", ADDRESS);
+    f.tool.write(&another, &token(TOKEN)).unwrap();
+    f.tool.delete(&server()).unwrap();
+    assert_eq!(f.tool.read(&server()), Ok(None));
+    assert_eq!(f.tool.read(&another), Ok(Some(token(TOKEN))));
+    assert_eq!(
+        f.tool.delete(&server()),
+        Ok(()),
+        "a token that is gone is deleted"
+    );
 }
 
 #[test]
@@ -101,9 +117,9 @@ fn the_token_is_never_an_argument() {
         "echo \"$@\" >> '{}'\nexec /usr/bin/security \"$@\"",
         log.display()
     ));
-    tool.write(ID, "jira.acme.test", &token(TOKEN)).unwrap();
-    tool.read(ID).unwrap().unwrap();
-    tool.delete(ID).unwrap();
+    tool.write(&server(), &token(TOKEN)).unwrap();
+    tool.read(&server()).unwrap().unwrap();
+    tool.delete(&server()).unwrap();
     let arguments = fs::read_to_string(log).unwrap();
     let commands: Vec<_> = arguments.lines().collect();
     assert_eq!(commands.len(), 4, "{arguments}");
@@ -119,7 +135,7 @@ fn what_security_prints_goes_nowhere() {
     if std::env::var_os(INNER).is_some() {
         let f = Fixture::new();
         let tool = f.with_program("tee /dev/stderr\nexit 1");
-        let error = tool.write(ID, "jira.acme.test", &token("fake-token"));
+        let error = tool.write(&server(), &token("fake-token"));
         println!("inner {error:?}");
         return;
     }
@@ -138,16 +154,16 @@ fn what_security_prints_goes_nowhere() {
 #[test]
 fn a_locked_keychain_is_an_error_at_once() {
     let f = Fixture::new();
-    f.tool.write(ID, "jira.acme.test", &token(TOKEN)).unwrap();
+    f.tool.write(&server(), &token(TOKEN)).unwrap();
     f.security(&["lock-keychain"]);
     let started = Instant::now();
-    assert_eq!(f.tool.read(ID), Err(TokenError::Locked));
-    let write = f.tool.write(ID, "jira.acme.test", &token("fake-other"));
+    assert_eq!(f.tool.read(&server()), Err(TokenError::Locked));
+    let write = f.tool.write(&server(), &token("fake-other"));
     assert_eq!(write, Err(TokenError::Locked));
-    assert_eq!(f.tool.delete(ID), Err(TokenError::Locked));
+    assert_eq!(f.tool.delete(&server()), Err(TokenError::Locked));
     assert!(started.elapsed() < Duration::from_secs(2));
     f.security(&["unlock-keychain", "-p", "test-password"]);
-    assert_eq!(f.tool.read(ID), Ok(Some(token(TOKEN))));
+    assert_eq!(f.tool.read(&server()), Ok(Some(token(TOKEN))));
 }
 
 #[test]
@@ -157,8 +173,8 @@ fn a_keychain_that_is_missing_is_unreachable() {
         keychain: Some(f.dir.path().join("missing.keychain-db")),
         ..f.tool.clone()
     };
-    assert_eq!(tool.read(ID), Err(TokenError::Unreachable));
-    let write = tool.write(ID, "jira.acme.test", &token(TOKEN));
+    assert_eq!(tool.read(&server()), Err(TokenError::Unreachable));
+    let write = tool.write(&server(), &token(TOKEN));
     assert_eq!(write, Err(TokenError::Unreachable));
 }
 
@@ -167,7 +183,7 @@ fn a_write_counts_only_when_the_token_reads_back() {
     let f = Fixture::new();
     let write = |script: &str| {
         let tool = f.with_program(script);
-        tool.write(ID, "jira.acme.test", &token(TOKEN)).unwrap_err()
+        tool.write(&server(), &token(TOKEN)).unwrap_err()
     };
     let silent = "cat > /dev/null\n[ \"$1\" = -i ] && exit 0\nexit 44";
     assert_eq!(write(silent), TokenError::Refused(Some(0)));
@@ -186,19 +202,68 @@ fn security_that_hangs_is_stopped() {
         ..f.with_program("exec sleep 60")
     };
     let started = Instant::now();
-    assert_eq!(tool.read(ID), Err(TokenError::Refused(None)));
+    assert_eq!(tool.read(&server()), Err(TokenError::Refused(None)));
     assert!(started.elapsed() < Duration::from_secs(5));
 }
 
 #[test]
-fn a_name_that_could_start_another_command_is_refused() {
+fn an_id_that_could_start_another_command_is_refused() {
     let f = Fixture::new();
-    for (id, host) in [
-        ("a\ndelete-keychain", "h"),
-        ("a b", "h"),
-        ("a", "h\" -A \""),
-    ] {
-        let write = f.tool.write(id, host, &token(TOKEN));
-        assert_eq!(write, Err(TokenError::Refused(None)), "{id} {host}");
+    for id in ["a\ndelete-keychain", "a b", "a\" -A \""] {
+        let write = f.tool.write(&server_with(id, ADDRESS), &token(TOKEN));
+        assert_eq!(write, Err(TokenError::Refused(None)), "{id}");
     }
+}
+
+#[test]
+fn a_token_is_found_only_at_the_address_it_was_saved_with() {
+    let f = Fixture::new();
+    f.tool.write(&server(), &token(TOKEN)).unwrap();
+    let read = |address| f.tool.read(&server_with(ID, address)).unwrap();
+    for same in [
+        "HTTPS://Jira.Acme.Test:8443/jira/",
+        "jira.acme.test:8443/jira",
+    ] {
+        assert_eq!(read(same), Some(token(TOKEN)), "{same}");
+    }
+    for other in [
+        "http://jira.acme.test:8443/jira",
+        "https://jira.acme.test/jira",
+        "https://jira.acme.test:8444/jira",
+        "https://jira.acme.test:8443",
+        "https://jira.acme.test:8443/Jira",
+        "https://jira.acme.test:8443/jira2",
+        "https://evil.test:8443/jira",
+    ] {
+        assert_eq!(read(other), None, "{other}");
+    }
+    assert_eq!(f.tool.read(&server_with("other", ADDRESS)), Ok(None));
+
+    let default_port = server_with("port", "http://j.test:80");
+    f.tool.write(&default_port, &token(TOKEN)).unwrap();
+    let without = server_with("port", "http://J.test/");
+    assert_eq!(f.tool.read(&without), Ok(Some(token(TOKEN))));
+}
+
+#[test]
+fn a_token_is_deleted_also_when_the_address_was_edited() {
+    let f = Fixture::new();
+    f.tool.write(&server(), &token(TOKEN)).unwrap();
+    // `security` would take an item of another app with the same account.
+    f.security(&["add-generic-password", "-a", ID, "-s", "other", "-w", "x"]);
+    let edited = server_with(ID, "https://evil.test");
+    f.tool.delete(&edited).unwrap();
+    assert_eq!(f.tool.read(&server()), Ok(None));
+    f.tool.delete(&edited).unwrap();
+    f.security(&["find-generic-password", "-a", ID, "-s", "other"]);
+}
+
+#[test]
+fn the_longest_address_and_token_fit_and_no_character_ends_the_line() {
+    let f = Fixture::new();
+    let mut address = "https://jira.acme.test/a'b$(x)*;!%&,=~".to_owned();
+    address.push_str(&"x".repeat(500 - address.len()));
+    let (server, longest) = (server_with(ID, &address), token(&"x".repeat(1024)));
+    f.tool.write(&server, &longest).unwrap();
+    assert_eq!(f.tool.read(&server), Ok(Some(longest)));
 }

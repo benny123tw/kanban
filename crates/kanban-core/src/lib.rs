@@ -36,7 +36,7 @@ pub use detail::{
 pub use error::BoardError;
 pub use git::{CommandGitResolver, GitInfo, GitResolver, NoGit, StaticGitResolver};
 pub use issues::{
-    IssueKey, IssueProblem, IssueServers, IssueSystem, IssueValues, TaskIssue, TypedKey,
+    FailedRead, IssueKey, IssueProblem, IssueServers, IssueSystem, IssueValues, TaskIssue, TypedKey,
 };
 pub use lock::LOCK_STALE_AFTER;
 pub use projects::{Project, ProjectCommand, ProjectStore, Repository, Scope};

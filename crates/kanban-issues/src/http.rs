@@ -93,6 +93,8 @@ impl Client {
                         .and_then(|location| self.address.same_origin(location.to_str().ok()?))
                         .ok_or(IssueProblem::UnexpectedAnswer)?;
                 }
+                StatusCode::TOO_MANY_REQUESTS => return Err(IssueProblem::Unavailable),
+                status if status.is_server_error() => return Err(IssueProblem::Unavailable),
                 _ => return Err(IssueProblem::UnexpectedAnswer),
             }
         }

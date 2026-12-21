@@ -169,7 +169,7 @@ fn sandbox_hint(error: &IssueError) -> &'static str {
 /// The app reads the issue again anyway, so a copy that cannot be saved does not undo the link.
 fn save_copy(ctx: &Ctx, key: &IssueKey, values: &IssueValues) {
     let result = [(key.clone(), Ok(values.clone()))];
-    if let Err(error) = ctx.board.issue_copies().record(&result, now_ms()) {
+    if let Err(error) = ctx.board.issue_copies().record(&result) {
         eprintln!("kan: the title and status of the issue were not saved: {error}");
     }
 }
@@ -220,6 +220,7 @@ pub(crate) fn print_in_detail(issue: &TaskIssue, now: u64) {
     if let Some((last, problem)) = failed {
         let what = match problem {
             IssueProblem::NoAnswer => "the server didn’t answer",
+            IssueProblem::Unavailable => "the server reported an error or was busy",
             IssueProblem::UntrustedCertificate => "your Mac doesn’t trust the server’s certificate",
             IssueProblem::TokenRefused => "the server refused the token",
             IssueProblem::NoPermission => "the token can’t read issues",

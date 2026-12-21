@@ -5,6 +5,8 @@ mod copies;
 mod key;
 mod servers;
 
-pub use copies::{IssueCopies, IssueCopyStore, IssueProblem, IssueTry, IssueValues, TaskIssue};
+pub use copies::{
+    FailedRead, IssueCopies, IssueCopyStore, IssueProblem, IssueTry, IssueValues, TaskIssue,
+};
 pub use key::{IssueAddress, IssueKey, IssueSystem, ServerAddress, TypedKey};
 pub use servers::{IssueServer, IssueServerStore, IssueServers};

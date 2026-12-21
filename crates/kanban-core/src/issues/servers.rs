@@ -16,8 +16,8 @@ const VERSION: u64 = 1;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct IssueServer {
-    /// Random, and new for every connection. It names the token in the keychain, so that two data directories, such
-    /// as those of Kanban and Kanban Dev, never share or delete each other's.
+    /// Random, and new for every connection. With the address, it names the token in the keychain. Two data
+    /// directories, such as those of Kanban and Kanban Dev, then never share or delete each other's.
     pub id: String,
     pub address: ServerAddress,
     /// Fields from a later version, kept so that this version's writes do not drop them

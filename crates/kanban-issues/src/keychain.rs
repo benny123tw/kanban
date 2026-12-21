@@ -5,9 +5,12 @@ use std::process::{ChildStdout, Command, Stdio};
 use std::thread;
 use std::time::{Duration, Instant};
 
+use kanban_core::issues::IssueServer;
+
 use crate::token::{Token, TokenError, TokenStore};
 
-const SERVICE: &str = "io.github.benny123tw.kanban.issues";
+/// `security` ignores this when it is given an account and a service.
+const KIND: &str = "Kanban issue token";
 const ITEM_NOT_FOUND: i32 = 44;
 const INTERACTION_NOT_ALLOWED: i32 = 36;
 
@@ -47,9 +50,10 @@ impl SecurityTool {
         }
     }
 
-    fn item(&self, command: &str, server_id: &str) -> Command {
+    /// `attribute` tells the items of one server ID apart from any others.
+    fn item(&self, command: &str, server: &IssueServer, attribute: [&str; 2]) -> Command {
         let mut security = Command::new(&self.program);
-        security.args([command, "-a", server_id, "-s", SERVICE]);
+        security.args([command, "-a", &server.id]).args(attribute);
         security
     }
 
@@ -87,6 +91,11 @@ impl SecurityTool {
     }
 }
 
+/// The address is in here, so a token is found only for the address that it was saved with.
+fn service(server: &IssueServer) -> String {
+    format!("io.github.benny123tw.kanban.issues {}", server.address)
+}
+
 fn refused(status: i32) -> TokenError {
     match status {
         INTERACTION_NOT_ALLOWED => TokenError::Locked,
@@ -95,9 +104,10 @@ fn refused(status: i32) -> TokenError {
 }
 
 impl TokenStore for SecurityTool {
-    fn read(&self, server_id: &str) -> Result<Option<Token>, TokenError> {
+    fn read(&self, server: &IssueServer) -> Result<Option<Token>, TokenError> {
         self.ensure_unlocked()?;
-        let mut find = self.item("find-generic-password", server_id);
+        let service = service(server);
+        let mut find = self.item("find-generic-password", server, ["-s", &service]);
         find.arg("-w").args(&self.keychain);
         match self.run(find, "")? {
             (0, output) => {
@@ -115,10 +125,10 @@ impl TokenStore for SecurityTool {
         }
     }
 
-    fn write(&self, server_id: &str, host: &str, token: &Token) -> Result<(), TokenError> {
-        // Both go into the line below, where a quote or a line break could start another command.
-        let plain = |c: char| c.is_ascii_alphanumeric() || "-._:[]".contains(c);
-        if !server_id.chars().chain(host.chars()).all(plain) {
+    fn write(&self, server: &IssueServer, token: &Token) -> Result<(), TokenError> {
+        // It goes into the line below, where a quote or a line break could start another command. `ServerAddress` allows
+        // neither.
+        if !server.id.bytes().all(|b| b.is_ascii_alphanumeric()) {
             return Err(TokenError::Refused(None));
         }
         self.ensure_unlocked()?;
@@ -126,8 +136,9 @@ impl TokenStore for SecurityTool {
             let _ = write!(hex, "{b:02x}");
             hex
         });
+        let (id, service, host) = (&server.id, service(server), server.address.host());
         let mut line = format!(
-            "add-generic-password -a {server_id} -s {SERVICE} -l \"Kanban: {host}\" -U -X {hex}"
+            "add-generic-password -a {id} -s \"{service}\" -D \"{KIND}\" -l \"Kanban: {host}\" -U -X {hex}"
         );
         if let Some(keychain) = &self.keychain {
             let _ = write!(line, " \"{}\"", keychain.display());
@@ -138,15 +149,15 @@ impl TokenStore for SecurityTool {
         security.arg("-i");
         // `security -i` can exit with 0 when the command in it failed.
         let written = self.run(security, &line);
-        match self.read(server_id)? {
+        match self.read(server)? {
             Some(saved) if saved == *token => Ok(()),
             _ => Err(written.map_or_else(|error| error, |(status, _)| refused(status))),
         }
     }
 
-    fn delete(&self, server_id: &str) -> Result<(), TokenError> {
+    fn delete(&self, server: &IssueServer) -> Result<(), TokenError> {
         self.ensure_unlocked()?;
-        let mut delete = self.item("delete-generic-password", server_id);
+        let mut delete = self.item("delete-generic-password", server, ["-D", KIND]);
         delete.args(&self.keychain);
         match self.run(delete, "")? {
             (0 | ITEM_NOT_FOUND, _) => Ok(()),

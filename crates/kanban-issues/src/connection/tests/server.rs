@@ -34,6 +34,18 @@ impl Server {
         Self::new(move |_, stream| respond(stream, "200 OK", &body))
     }
 
+    /// A proxy that opens every tunnel to `server`
+    pub fn proxy_to(server: &Self) -> Self {
+        let target = server.address.trim_start_matches("http://").to_owned();
+        Self::new(move |_, client| {
+            let mut server = TcpStream::connect(&target).unwrap();
+            let _ = client.write_all(b"HTTP/1.1 200 OK\r\n\r\n");
+            let (mut from, mut to) = (client.try_clone().unwrap(), server.try_clone().unwrap());
+            thread::spawn(move || std::io::copy(&mut from, &mut to));
+            let _ = std::io::copy(&mut server, client);
+        })
+    }
+
     pub fn requests(&self) -> Vec<String> {
         self.requests.lock().unwrap().clone()
     }

@@ -1,5 +1,6 @@
 use std::fmt;
 
+use kanban_core::issues::IssueServer;
 use kanban_core::BoardError;
 
 /// A line for `security -i` holds the token as hex, and `security` cuts a line at 4,096 characters.
@@ -34,16 +35,17 @@ impl fmt::Debug for Token {
     }
 }
 
-/// Where tokens are kept, by the ID of their server
+/// Where tokens are kept. A token belongs to the ID and the address of its server.
 pub trait TokenStore: Send + Sync {
-    /// None when the store has no token for the server.
-    fn read(&self, server_id: &str) -> Result<Option<Token>, TokenError>;
+    /// None when the store has no token for this ID and this address. The address is in a file that others can edit, and
+    /// the token must not follow it to another server.
+    fn read(&self, server: &IssueServer) -> Result<Option<Token>, TokenError>;
 
-    /// `host` names the entry for people. Ok means that the token can be read back.
-    fn write(&self, server_id: &str, host: &str, token: &Token) -> Result<(), TokenError>;
+    /// Ok means that the token can be read back.
+    fn write(&self, server: &IssueServer, token: &Token) -> Result<(), TokenError>;
 
-    /// Ok when there was none.
-    fn delete(&self, server_id: &str) -> Result<(), TokenError>;
+    /// Deletes by the ID alone, so that no token stays behind when the address was edited. Ok when there was none.
+    fn delete(&self, server: &IssueServer) -> Result<(), TokenError>;
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

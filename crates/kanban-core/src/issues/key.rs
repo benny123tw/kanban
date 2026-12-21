@@ -181,7 +181,8 @@ impl TypedKey {
             .map(Self::Issue)
             .ok_or_else(|| {
                 BoardError::Invalid(format!(
-                    "“{text}” names neither a task nor an issue. Use KAN-35 for a task, AUTH-123 for a Jira issue, acme/web#45 for a Gitea issue, or the address of an issue."
+                    "{} names neither a task nor an issue. Use KAN-35 for a task, AUTH-123 for a Jira issue, acme/web#45 for a Gitea issue, or the address of an issue.",
+                    quoted(text)
                 ))
             })
     }
@@ -190,7 +191,6 @@ impl TypedKey {
 /// `https://host/browse/AUTH-123` without its query and fragment
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct IssueAddress {
-    text: String,
     origin: String,
     path: String,
 }
@@ -199,17 +199,22 @@ impl IssueAddress {
     fn parse(text: &str) -> Option<Self> {
         let (origin, rest) = split_origin(text)?;
         let path = rest.split(['?', '#']).next().unwrap_or_default();
-        Some(Self {
-            text: text.to_owned(),
+        // A password can have a `/`, `?`, or `#`, and the host of `https://dana:12/x@host` then reads as `dana`.
+        (!text.contains('@')).then(|| Self {
             origin,
             path: path.to_owned(),
         })
     }
+}
 
-    pub fn as_str(&self) -> &str {
-        &self.text
+impl fmt::Display for IssueAddress {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{}{}", self.origin, self.path)
     }
 }
+
+/// The keychain takes one line of up to 4,096 characters with this address and the token.
+const MAX_ADDRESS_CHARS: usize = 500;
 
 /// The base address of a server, such as `https://host/jira`, without a slash at the end
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -227,16 +232,17 @@ impl ServerAddress {
         } else {
             format!("https://{text}")
         };
-        let valid = |c: char| c.is_ascii_alphanumeric() || "/-._~%!$&'()*+,;=:@".contains(c);
+        let valid = |c: char| c.is_ascii_alphanumeric() || "/-._~%!$&'()*+,;=:".contains(c);
         split_origin(&with_scheme)
-            .filter(|(_, path)| path.chars().all(valid))
+            .filter(|(_, path)| path.chars().all(valid) && text.len() <= MAX_ADDRESS_CHARS)
             .map(|(origin, path)| Self {
                 origin,
                 path: path.trim_end_matches('/').to_owned(),
             })
             .ok_or_else(|| {
                 BoardError::Invalid(format!(
-                    "“{text}” isn’t the address of a server. Use one such as https://jira.example.com"
+                    "{} isn’t the address of a server. Use one such as https://jira.example.com, without a user name or a query",
+                    quoted(text)
                 ))
             })
     }
@@ -306,6 +312,15 @@ impl Serialize for ServerAddress {
 impl<'de> Deserialize<'de> for ServerAddress {
     fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
         Self::parse(&String::deserialize(deserializer)?).map_err(serde::de::Error::custom)
+    }
+}
+
+/// `“text”` for an error, unless it can hold a password: an address can have one before an `@` or in its query.
+fn quoted(text: &str) -> String {
+    if text.contains(['@', '?']) {
+        "this".to_owned()
+    } else {
+        format!("“{text}”")
     }
 }
 
@@ -445,6 +460,36 @@ mod tests {
                 assert!(message.contains(form), "{typed}: {message}");
             }
         }
+    }
+
+    #[test]
+    fn an_error_never_repeats_a_password() {
+        for typed in [
+            "https://dana:secret@jira.acme.test/browse/AUTH-1",
+            "https://dana:se/secret@jira.acme.test/browse/AUTH-1",
+            "https://dana:12/secret@jira.acme.test/browse/AUTH-1",
+            "https://dana:12?secret@jira.acme.test/browse/AUTH-1",
+            "https://dana:12#secret@jira.acme.test/browse/AUTH-1",
+            "ftp://dana:secret@jira.acme.test",
+            "dana:secret@jira.acme.test",
+            "dana:p://secret@jira.acme.test",
+            "ftp://jira.acme.test/?os_password=secret",
+        ] {
+            let issue = TypedKey::parse(typed).unwrap_err().to_string();
+            let server = ServerAddress::parse(typed).unwrap_err().to_string();
+            for error in [issue, server] {
+                assert!(
+                    !error.contains("secret") && !error.contains("dana"),
+                    "{error}"
+                );
+            }
+        }
+        // It is refused later, when no connected server has it.
+        let typed = "https://jira.acme.test/browse/AUTH-1?os_password=secret#secret";
+        let Ok(TypedKey::Address(address)) = TypedKey::parse(typed) else {
+            panic!("{typed} was refused");
+        };
+        assert_eq!(address.to_string(), "https://jira.acme.test/browse/AUTH-1");
     }
 
     #[test]
@@ -637,6 +682,7 @@ mod tests {
             "https://jira.acme.test/#top",
             "https://jira.acme.test/\u{1b}[2J",
             "https://jira.acme.test/\"x",
+            &format!("https://jira.acme.test/{}", "x".repeat(500)),
         ] {
             assert!(ServerAddress::parse(typed).is_err(), "{typed}");
         }

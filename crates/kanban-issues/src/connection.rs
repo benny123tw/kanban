@@ -35,8 +35,7 @@ impl<S: TokenStore> Issues<S> {
     ) -> Result<IssueServer, IssueError> {
         Connection::new(system, address.clone(), token).check()?;
         let server = IssueServer::new(address);
-        let host = server.address.host();
-        let written = self.tokens.write(&server.id, host, token);
+        let written = self.tokens.write(&server, token);
         let saved = written.map_err(IssueError::from).and_then(|()| {
             let replaced = self.servers.connect(system, server.clone())?;
             Ok(replaced)
@@ -48,7 +47,7 @@ impl<S: TokenStore> Issues<S> {
             Err(_) => Some(&server),
         };
         if let Some(unused) = unused {
-            let _ = self.tokens.delete(&unused.id);
+            let _ = self.tokens.delete(unused);
         }
         saved.map(|_| server)
     }
@@ -56,7 +55,7 @@ impl<S: TokenStore> Issues<S> {
     /// Deletes the token, then the address. The links and the copies of their issues stay.
     pub fn disconnect(&self, system: IssueSystem) -> Result<(), IssueError> {
         if let Some(server) = self.servers.load()?.get(system) {
-            self.tokens.delete(&server.id)?;
+            self.tokens.delete(server)?;
             self.servers.disconnect(system, &server.id)?;
         }
         Ok(())
@@ -70,8 +69,8 @@ impl<S: TokenStore> Issues<S> {
             .ok_or(IssueError::NotConnected(system))?;
         let token = self
             .tokens
-            .read(&server.id)?
-            .ok_or(IssueError::NoToken(system))?;
+            .read(server)?
+            .ok_or_else(|| IssueError::NoToken(system, server.address.clone()))?;
         Ok(Connection::new(system, server.address.clone(), &token))
     }
 }
@@ -141,6 +140,7 @@ impl Connection {
             host: self.client.address().host().to_owned(),
             key: key.cloned(),
             problem,
+            ts_ms: now_ms(),
         }
     }
 
@@ -252,16 +252,33 @@ impl Connection {
     }
 }
 
-/// These texts are printed in a terminal and put in a handoff. A control character could drive the terminal, and one that
-/// turns the direction of text could make a line read as something else.
+/// These texts are printed in a terminal and put in a handoff. A control character could drive the terminal, and an
+/// invisible one could give an agent text that nobody sees, or make a line read as something else.
 fn one_line(text: &str) -> String {
-    let turns_direction = |c: char| matches!(c, '\u{61c}' | '\u{200e}' | '\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}');
     let text: String = text
         .chars()
-        .filter(|&c| c.is_whitespace() || !(c.is_control() || turns_direction(c)))
+        .filter(|&c| c.is_whitespace() || is_joiner(c) || !(c.is_control() || is_invisible(c)))
         .collect();
+    if text.chars().all(|c| c.is_whitespace() || is_joiner(c)) {
+        return String::new();
+    }
     let line = text.split_whitespace().collect::<Vec<_>>().join(" ");
     line.chars().take(MAX_TEXT_CHARS).collect()
+}
+
+/// Emoji need U+200D and U+FE0F. Persian and some scripts of India need U+200C.
+fn is_joiner(c: char) -> bool {
+    matches!(c, '\u{200c}' | '\u{200d}' | '\u{fe0f}')
+}
+
+/// `Default_Ignorable_Code_Point` of Unicode, with the marks for annotations (U+FFF9 to U+FFFB)
+fn is_invisible(c: char) -> bool {
+    matches!(c,
+        '\u{ad}' | '\u{34f}' | '\u{61c}' | '\u{115f}'..='\u{1160}' | '\u{17b4}'..='\u{17b5}'
+        | '\u{180b}'..='\u{180f}' | '\u{200b}'..='\u{200f}' | '\u{202a}'..='\u{202e}'
+        | '\u{2060}'..='\u{206f}' | '\u{3164}' | '\u{fe00}'..='\u{fe0f}' | '\u{feff}' | '\u{ffa0}'
+        | '\u{fff0}'..='\u{fffb}' | '\u{1bca0}'..='\u{1bca3}' | '\u{1d173}'..='\u{1d17a}'
+        | '\u{e0000}'..='\u{e0fff}')
 }
 
 #[cfg(test)]

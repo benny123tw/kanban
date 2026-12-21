@@ -599,12 +599,14 @@ A task can be linked to one issue on a self-hosted Jira or Gitea server ([#246](
 - **The stored form always has the system**: `jira:AUTH-123` or `gitea:acme/web#45`. Kanban shows a key without it, except `jira:KAN-12`, which would read as a task.
 - 💡 **Jira keys become uppercase. Gitea names keep their case but compare without it**, because Gitea takes `Acme/Web` and `acme/web` for one repository.
 - 💡 **An address matches by scheme, host, port, and the path of the base address.** With `https://host/jira` connected, `https://host/browse/AUTH-1` is no issue. A pull request's address is none either.
+- **An address with an `@` is refused**, because it can have a password. An error never repeats such an address, or the query of one.
 
 **Links are history.** `link` and `unlink` are ops in `tasks.jsonl` (§5.4), with the issue in `issue`. A second `link` replaces the first, and an `unlink` records the issue that it took away. A link counts as work on the task, so it has a timeline row and moves `updated_ms`. It is not in Catch Up, like a claim. An agent and you can both link. The issue's status never moves a card, and a card never changes the issue.
 
 **The values are a copy.** The title, status, and assignee can be read again, so they stay out of the logs. `issues.json` holds them for each linked issue, with the address, the time of the read, and the outcome of the last try.
 
-- A failed try keeps the old values and their time. The outcomes are no answer, a certificate that the Mac does not trust, a refused token (401), no permission (403), not found (404), a pull request, and an answer that is no issue, such as a sign-in page with status 200.
+- A failed try keeps the old values and their time. The outcomes are no answer, a server that is restarting or busy (5xx and 429), a certificate that the Mac does not trust, a refused token (401), no permission (403), not found (404), a pull request, and an answer that is no issue, such as a sign-in page with status 200.
+- 💡 **An older result never replaces a newer one**, neither the values nor the last try. The app and `kan` can read an issue at the same time and save in the other order. A saved time that is still to come is from a clock that was wrong, and does not count.
 - 💡 **Losing the file costs only the copy.** A damaged file counts as missing and is replaced. One from a newer version stays as it is. The board shows the links either way.
 - 💡 **Each write drops the issues that no task links to.** It reads `tasks.jsonl` under `issues.lock` for that. A command links first and saves the values after, so a new link is there by then. If saving fails, the link stays and `kan` prints a warning.
 - `TaskView.issue` has the link and the copy. `kan list`, `kan show`, `kan handoff`, and the board read only this file and ask no server.
@@ -618,7 +620,7 @@ A task can be linked to one issue on a self-hosted Jira or Gitea server ([#246](
 
 `tasks.lock` is never held during the request. `Kanban::claim_issue` runs once before it and once after, and looks for a task under the lock both times, so two agents that claim a new issue at once share one task.
 
-💡 **An issue that moved keeps its link.** Jira answers an old key with the issue under its new key, and Gitea redirects a renamed repository. A new link stores the key that the server answered with. An existing link stays as it is, because the log is history, and the copy records the new key. `kan claim` finds the task by either one.
+💡 **An issue that moved keeps its link.** Jira answers an old key with the issue under its new key, and Gitea redirects a renamed repository. A new link stores the key that the server answered with. An existing link stays as it is, because the log is history. When Kanban next reads the issue under the old key, the copy records the new one, and from then on `kan claim` finds the task by either key. Before that read, a claim by the new key finds no task and creates another one.
 
 **Servers.** `issue-servers.json` holds at most one Jira and one Gitea, each with its base address and a random ID. The rules for its writes and versions are those of `projects.json` (§5.7), under `issue-servers.lock`. It never holds a token.
 
@@ -628,7 +630,18 @@ A task can be linked to one issue on a self-hosted Jira or Gitea server ([#246](
 **Tokens are in the login keychain, through `/usr/bin/security`.** The app is signed ad hoc, so each release has a new code identity. In a test on 2026-12-21 with two builds of a probe app, the second build could not read an item that the first had saved without a password dialog. The data protection keychain refuses an ad-hoc signed app (`-34018`). The identity of `security` does not change with an update, and `kan` reads the token the same way.
 
 - **The cost** is that any program running as you can read the token while the keychain is unlocked. The Gitea token needs only issue: Read. A Jira token has all of its owner's permissions.
-- **The ID of the server names the item.** Kanban and Kanban Dev have different data directories and so different IDs, and neither can overwrite or delete the other's token.
+- **An item belongs to one connection and one address.** The settings file is not protected. With the ID alone, an edit of the address there would send the token to another server.
+
+  | Attribute | Value |
+  |---|---|
+  | Account | The ID of the server, which is random and new for each connection. Kanban and Kanban Dev have different IDs, and neither can overwrite or delete the other's token |
+  | Service | `io.github.benny123tw.kanban.issues`, a space, and the base address, such as `https://jira.example.com/jira`. The address is normalized: the scheme and the host in lowercase, no default port, and no slash at the end |
+  | Kind | `Kanban issue token` |
+  | Name | `Kanban: ` and the host, for people |
+
+  - Reading matches the account and the service. An edited address finds nothing, and the error says to connect again in **Settings › Issues**. The same address in another spelling still works.
+  - Deleting matches the account and the kind, so a token does not stay behind when its address was edited.
+  - ✅ `security` ignores every other attribute, such as the comment or the generic one, when it gets both an account and a service. That is why the address is in the service. Checked on macOS 26.5.1 with a temporary keychain.
 - **The token goes in through standard input**, as hex in a line for `security -i`, because the arguments of a process are public. `security -i` can exit with 0 when the command in it failed, so a write counts only when the token reads back.
 - **A locked keychain is an error, not a dialog.** `security` would open a password dialog and wait for it, so Kanban first asks `SecKeychainGetStatus`, which never does. `security` also has 10 seconds.
 - `Token` prints as `Token(hidden)`, and nothing that `security` prints reaches an error.
@@ -637,7 +650,7 @@ A task can be linked to one issue on a self-hosted Jira or Gitea server ([#246](
 
 - **The token goes to the configured origin only.** Kanban follows up to 3 redirects itself, and none to another scheme, host, or port.
 - **One deadline of 10 seconds** covers the lookup of the host, the redirects, and the body. A body can have 2 MiB.
-- **Everything in an answer is untrusted.** The values are printed in a terminal and put in a handoff, so control characters and characters that turn the direction of text are removed, line breaks become spaces, and a text ends after 300 characters. The address of an issue comes from the base address and not from the answer.
+- **Everything in an answer is untrusted.** The values are printed in a terminal and put in a handoff, so control characters and invisible ones are removed, line breaks become spaces, and a text ends after 300 characters. The invisible ones are `Default_Ignorable_Code_Point` of Unicode. They can turn the direction of a line, or carry text that an agent reads and nobody sees. U+200D and U+FE0F stay for emoji, and U+200C for Persian and some scripts of India. The address of an issue comes from the base address and not from the answer.
 - **macOS decides which certificates to trust**, so a private certificate authority works once the Mac trusts it. There is no way to skip the check. An `http` address works, and `ServerAddress::is_encrypted` lets the app warn about it.
 - **Proxies** come from the usual variables, such as `HTTPS_PROXY`. The sandbox of Claude Code sets them, and lets a command reach the network only that way.
 

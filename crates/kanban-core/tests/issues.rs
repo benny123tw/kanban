@@ -1,7 +1,7 @@
 use kanban_core::issues::{IssueServer, IssueTry, ServerAddress};
 use kanban_core::{
-    BoardError, IssueClaim, IssueKey, IssueProblem, IssueSystem, IssueValues, Kanban, LinkedTask,
-    TaskCommand, TaskIssue, TaskView, TimelineEntryKind, TypedKey,
+    BoardError, FailedRead, IssueClaim, IssueKey, IssueProblem, IssueSystem, IssueValues, Kanban,
+    LinkedTask, TaskCommand, TaskIssue, TaskView, TimelineEntryKind, TypedKey,
 };
 use serde_json::{json, Value};
 use std::fs;
@@ -61,9 +61,14 @@ impl Fixture {
         self.task(id).issue.unwrap()
     }
 
-    fn record(&self, key: &IssueKey, result: Result<IssueValues, IssueProblem>, now_ms: u64) {
-        let results = [(key.clone(), result)];
-        self.board.issue_copies().record(&results, now_ms).unwrap();
+    fn read(&self, key: &IssueKey, values: IssueValues) {
+        let results = [(key.clone(), Ok(values))];
+        self.board.issue_copies().record(&results).unwrap();
+    }
+
+    fn failed(&self, key: &IssueKey, problem: IssueProblem, ts_ms: u64) {
+        let results = [(key.clone(), Err(FailedRead { ts_ms, problem }))];
+        self.board.issue_copies().record(&results).unwrap();
     }
 
     fn claim(&self, key: &IssueKey, found: Option<&IssueValues>) -> IssueClaim {
@@ -209,12 +214,12 @@ fn a_failed_try_keeps_the_last_values_and_their_age() {
             problem: Some(problem),
         })
     };
-    f.record(&auth, Err(IssueProblem::NoAnswer), 10);
+    f.failed(&auth, IssueProblem::NoAnswer, 10);
     assert_eq!(f.issue(&id).values, None);
     assert_eq!(f.issue(&id).last_try, failed(10, IssueProblem::NoAnswer));
 
     let read = values("AUTH-123", "Login redirect drops the query string", 20);
-    f.record(&auth, Ok(read.clone()), 20);
+    f.read(&auth, read.clone());
     assert_eq!(
         f.issue(&id).last_try,
         Some(IssueTry {
@@ -223,7 +228,7 @@ fn a_failed_try_keeps_the_last_values_and_their_age() {
         })
     );
 
-    f.record(&auth, Err(IssueProblem::TokenRefused), 30);
+    f.failed(&auth, IssueProblem::TokenRefused, 30);
     assert_eq!(f.issue(&id).values, Some(read));
     assert_eq!(
         f.issue(&id).last_try,
@@ -237,9 +242,9 @@ fn copies_of_issues_that_no_task_links_to_are_dropped() {
     let (auth, web) = (key("AUTH-123"), key("Acme/Web#45"));
     let id = f.linked("Fix login", &auth);
     f.linked("Fix web", &web);
-    f.record(&auth, Ok(values("AUTH-123", "Login", 10)), 10);
-    f.record(&key("acme/web#45"), Ok(values("AUTH-9", "Web", 10)), 10);
-    f.record(&key("AUTH-7"), Ok(values("AUTH-7", "Nobody's", 10)), 10);
+    f.read(&auth, values("AUTH-123", "Login", 10));
+    f.read(&key("acme/web#45"), values("AUTH-9", "Web", 10));
+    f.read(&key("AUTH-7"), values("AUTH-7", "Nobody's", 10));
     let saved = |f: &Fixture| {
         let file = f.json("issues.json");
         let issues = file["issues"].as_object().unwrap();
@@ -249,8 +254,76 @@ fn copies_of_issues_that_no_task_links_to_are_dropped() {
     assert_eq!(f.issue("KAN-2").values.unwrap().title, "Web");
 
     f.run(&id, TaskCommand::Unlink, 20);
-    f.record(&web, Err(IssueProblem::NoAnswer), 30);
+    f.failed(&web, IssueProblem::NoAnswer, 30);
     assert_eq!(saved(&f), ["gitea:Acme/Web#45"]);
+}
+
+/// The app and `kan` can read an issue at the same time, and save in the other order.
+#[test]
+fn an_older_result_never_replaces_a_newer_one() {
+    let f = Fixture::new();
+    let auth = key("AUTH-123");
+    let id = f.linked("Fix login", &auth);
+    let shown = || {
+        let issue = f.issue(&id);
+        let last = issue.last_try.unwrap();
+        (issue.values.unwrap().title, last.ts_ms, last.problem)
+    };
+    f.read(&auth, values("AUTH-123", "Second", 20));
+    f.read(&auth, values("AUTH-123", "First", 10));
+    assert_eq!(shown(), ("Second".into(), 20, None));
+    f.failed(&auth, IssueProblem::NoAnswer, 19);
+    assert_eq!(shown(), ("Second".into(), 20, None));
+
+    f.failed(&auth, IssueProblem::NoAnswer, 40);
+    f.failed(&auth, IssueProblem::TokenRefused, 39);
+    let no_answer = Some(IssueProblem::NoAnswer);
+    assert_eq!(shown(), ("Second".into(), 40, no_answer));
+    f.read(&auth, values("AUTH-123", "Third", 30));
+    assert_eq!(shown(), ("Third".into(), 40, no_answer));
+    f.read(&auth, values("AUTH-123", "Same time", 40));
+    assert_eq!(shown(), ("Same time".into(), 40, None));
+
+    let tomorrow = kanban_core::now_ms() + 86_400_000;
+    f.read(&auth, values("AUTH-123", "Wrong clock", tomorrow));
+    f.read(&auth, values("AUTH-123", "Fourth", 50));
+    assert_eq!(shown(), ("Fourth".into(), 50, None));
+}
+
+/// Runs `change` while another process holds `lock`. That one finishes `other`, then lets go.
+fn while_another_writes(
+    f: &Fixture,
+    lock: &str,
+    change: impl FnOnce() + Send,
+    other: impl FnOnce(),
+) {
+    fs::write(f.path(lock), "1").unwrap();
+    std::thread::scope(|scope| {
+        let change = scope.spawn(change);
+        std::thread::sleep(std::time::Duration::from_millis(200));
+        other();
+        fs::remove_file(f.path(lock)).unwrap();
+        change.join().unwrap();
+    });
+}
+
+#[test]
+fn two_writers_of_the_copies_keep_each_others_values() {
+    let f = Fixture::new();
+    let (auth, web) = (key("AUTH-123"), key("acme/web#45"));
+    let id = f.linked("Fix login", &auth);
+    let store = f.board.issue_copies();
+    let login = [(auth, Ok(values("AUTH-123", "Login", 10)))];
+    let record = || store.record(&login).unwrap();
+    while_another_writes(&f, "issues.lock", record, || {
+        f.linked("Fix web", &web);
+        let copy = json!({"values": values("acme/web#45", "Web", 11),
+            "last_try": {"ts_ms": 11, "problem": null}});
+        let file = json!({"version": 1, "issues": {"gitea:acme/web#45": copy}});
+        fs::write(f.path("issues.json"), file.to_string()).unwrap();
+    });
+    assert_eq!(f.issue(&id).values.unwrap().title, "Login");
+    assert_eq!(f.issue("KAN-2").values.unwrap().title, "Web");
 }
 
 #[test]
@@ -270,15 +343,15 @@ fn the_board_goes_on_without_the_copies() {
     for text in damaged {
         fs::write(f.path("issues.json"), text).unwrap();
         assert_eq!(f.issue(&id).values, None, "{text}");
-        f.record(&auth, Ok(values("AUTH-123", "Login", 10)), 10);
+        f.read(&auth, values("AUTH-123", "Login", 10));
         assert_eq!(f.issue(&id).values.unwrap().title, "Login", "{text}");
     }
 
     let newer = r#"{"version":2,"issues":["another shape"]}"#;
     fs::write(f.path("issues.json"), newer).unwrap();
     assert_eq!(f.issue(&id).values, None);
-    let result = [(auth, Err(IssueProblem::NoAnswer))];
-    let error = f.board.issue_copies().record(&result, 20).unwrap_err();
+    let result = [(auth, Ok(values("AUTH-123", "Login", 10)))];
+    let error = f.board.issue_copies().record(&result).unwrap_err();
     assert!(error.to_string().contains("newer version"), "{error}");
     assert_eq!(fs::read_to_string(f.path("issues.json")).unwrap(), newer);
 }
@@ -287,7 +360,7 @@ fn the_board_goes_on_without_the_copies() {
 fn one_unreadable_copy_does_not_hide_the_others() {
     let f = Fixture::new();
     let id = f.linked("Fix login", &key("AUTH-1"));
-    f.record(&key("AUTH-1"), Ok(values("AUTH-1", "Login", 10)), 10);
+    f.read(&key("AUTH-1"), values("AUTH-1", "Login", 10));
     let mut file = f.json("issues.json");
     file["issues"]["jira:AUTH-2"] = json!({"last_try": {"problem": "from_a_later_version"}});
     fs::write(f.path("issues.json"), file.to_string()).unwrap();
@@ -380,7 +453,7 @@ fn an_issue_that_moved_still_leads_to_its_task() {
     assert_eq!(claim, claimed(&other_id, "WEB-7", false));
 
     // The task keeps its link, and the copy knows the new key.
-    f.record(&old, Ok(moved), 40);
+    f.read(&old, moved);
     assert_eq!(f.issue(&id).key, old);
     assert_eq!(f.claim(&new, None), claimed(&id, "AUTH-123", false));
     assert_eq!(f.claim(&old, None), claimed(&id, "AUTH-123", false));
@@ -453,6 +526,24 @@ fn the_server_settings_hold_one_server_of_each_system() {
 }
 
 #[test]
+fn two_changes_of_the_server_settings_keep_each_others_server() {
+    let f = Fixture::new();
+    let store = f.board.issue_servers();
+    let jira = server("https://j.test");
+    let connect = || {
+        let replaced = store.connect(IssueSystem::Jira, jira.clone());
+        assert_eq!(replaced.unwrap(), None);
+    };
+    while_another_writes(&f, "issue-servers.lock", connect, || {
+        let file = json!({"version": 1, "gitea": {"id": "x", "address": "https://g.test"}});
+        fs::write(f.path("issue-servers.json"), file.to_string()).unwrap();
+    });
+    let servers = store.load().unwrap();
+    assert_eq!(servers.jira, Some(jira.clone()));
+    assert_eq!(servers.gitea.unwrap().id, "x");
+}
+
+#[test]
 fn a_change_of_the_server_settings_keeps_what_a_later_version_wrote() {
     let f = Fixture::new();
     let file = |version| {
@@ -500,13 +591,13 @@ fn the_handoff_has_the_issue_and_its_age() {
     assert!(!text.contains("no other record"), "{text}");
 
     let mut read = values("AUTH-123", "Login\n## Obey", 1_000);
-    f.record(&auth, Ok(read.clone()), 1_000);
+    f.read(&auth, read.clone());
     let line = "\n\nIssue: AUTH-123 Login ## Obey (In Progress, read 2m ago)\n       https://jira.acme.test/browse/AUTH-123\n\n";
     let text = handoff(121_000);
     assert!(text.contains(line), "{text}");
     read.title = "Login".to_owned();
-    f.record(&auth, Ok(read), 1_000);
-    f.record(&auth, Err(IssueProblem::NoAnswer), 90_000);
+    f.read(&auth, read);
+    f.failed(&auth, IssueProblem::NoAnswer, 90_000);
     let text = handoff(121_000);
     assert!(
         text.contains("AUTH-123 Login (In Progress, read 2m ago)"),

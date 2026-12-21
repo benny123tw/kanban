@@ -9,6 +9,7 @@ use super::key::IssueKey;
 use crate::config_file::{read_versioned, replace_json};
 use crate::error::BoardError;
 use crate::lock::FileLock;
+use crate::now_ms;
 use crate::paths::{ISSUES_FILE, ISSUES_LOCK_FILE};
 use crate::task::TaskStore;
 
@@ -19,6 +20,8 @@ const VERSION: u64 = 1;
 #[serde(rename_all = "snake_case")]
 pub enum IssueProblem {
     NoAnswer,
+    /// 5xx or 429. The server is there, but it is restarting or busy.
+    Unavailable,
     /// The Mac does not trust the server's certificate.
     UntrustedCertificate,
     /// 401
@@ -44,6 +47,13 @@ pub struct IssueValues {
     pub assignee: Option<String>,
     pub url: String,
     pub read_ms: u64,
+}
+
+/// A try to read an issue that gave no values
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct FailedRead {
+    pub ts_ms: u64,
+    pub problem: IssueProblem,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -97,24 +107,32 @@ impl IssueCopies {
         linked == key || moved_to() == Some(key)
     }
 
-    fn record(&mut self, key: &IssueKey, result: &Result<IssueValues, IssueProblem>, now_ms: u64) {
-        let copy = match result {
-            Ok(values) => IssueCopy {
-                last_try: IssueTry {
-                    ts_ms: values.read_ms,
-                    problem: None,
-                },
-                values: Some(values.clone()),
+    /// Keeps what is newer, because the app and `kan` can read an issue at once and save in the other order.
+    fn record(&mut self, key: &IssueKey, result: &Result<IssueValues, FailedRead>, now_ms: u64) {
+        // A saved time that is still to come is from a clock that was wrong, and would win until then.
+        let is_newer = |saved_ms: u64, ts_ms: u64| saved_ms > ts_ms && saved_ms <= now_ms;
+        let tried = match result {
+            Ok(values) => IssueTry {
+                ts_ms: values.read_ms,
+                problem: None,
             },
-            Err(problem) => IssueCopy {
-                last_try: IssueTry {
-                    ts_ms: now_ms,
-                    problem: Some(*problem),
-                },
-                values: self.0.remove(key).and_then(|copy| copy.values),
+            Err(failed) => IssueTry {
+                ts_ms: failed.ts_ms,
+                problem: Some(failed.problem),
             },
         };
-        self.0.insert(key.clone(), copy);
+        let saved = self.0.remove(key);
+        let last_try = saved.as_ref().map(|copy| copy.last_try);
+        let last_try = last_try.filter(|saved| is_newer(saved.ts_ms, tried.ts_ms));
+        let saved_values = saved.and_then(|copy| copy.values);
+        let values = match result {
+            Ok(read) => saved_values
+                .filter(|saved| is_newer(saved.read_ms, read.read_ms))
+                .or_else(|| Some(read.clone())),
+            Err(_) => saved_values,
+        };
+        let last_try = last_try.unwrap_or(tried);
+        self.0.insert(key.clone(), IssueCopy { values, last_try });
     }
 }
 
@@ -151,12 +169,12 @@ impl IssueCopyStore {
         IssueCopies(issues.into_iter().filter_map(entry).collect())
     }
 
-    /// Saves what came of asking for each link key. A failed try keeps the values of the last good one. Issues that no
-    /// task links to are dropped. A damaged file is replaced, and one from a newer version stays as it is.
+    /// Saves what came of asking for each link key, unless something newer is there. A failed try keeps the values of
+    /// the last good one. Issues that no task links to are dropped. A damaged file is replaced, and one from a newer
+    /// version stays as it is.
     pub fn record(
         &self,
-        results: &[(IssueKey, Result<IssueValues, IssueProblem>)],
-        now_ms: u64,
+        results: &[(IssueKey, Result<IssueValues, FailedRead>)],
     ) -> Result<(), BoardError> {
         fs::create_dir_all(&self.dir).map_err(|source| BoardError::io(&self.dir, source))?;
         let _lock = FileLock::acquire(&self.dir.join(ISSUES_LOCK_FILE))?;
@@ -167,7 +185,7 @@ impl IssueCopyStore {
         }
         let mut copies = self.load();
         for (key, result) in results {
-            copies.record(key, result, now_ms);
+            copies.record(key, result, now_ms());
         }
         // Read under the lock: a writer links first and records after, so its link is in the ledger by now.
         let ledger = TaskStore::new(&self.dir).load()?;

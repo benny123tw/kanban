@@ -7,7 +7,7 @@ use kanban_core::{BoardError, Kanban, TaskCommand, TypedKey};
 use server::{redirect, respond, Server};
 use std::collections::BTreeMap;
 use std::io::{ErrorKind, Read, Write};
-use std::net::{TcpListener, TcpStream};
+use std::net::TcpListener;
 use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::Instant;
@@ -177,7 +177,15 @@ fn text_from_a_server_is_one_plain_line() {
         (" two\\r\\n\\tlines\\u2028here ", "two lines here"),
         ("\\u202egnp.exe\\u2066\\u200f", "gnp.exe"),
         ("\\u0000\\n", "AUTH-123"),
-        ("Zażółć 日本 👩‍💻", "Zażółć 日本 👩‍💻"),
+        ("Zażółć 日本", "Zażółć 日本"),
+        // Tag characters spell out text that nobody sees.
+        ("Fix\u{e0001}\u{e0053}\u{e0065}\u{e007f} it", "Fix it"),
+        ("a\u{200b}b\u{2060}c\u{2064}d\u{feff}e", "abcde"),
+        ("a\u{ad}b\u{34f}c\u{180e}d\u{3164}e\u{ffa0}f", "abcdef"),
+        ("a\u{fe00}b\u{fe0e}c\u{e0100}d\u{e01ef}e\u{206f}f", "abcdef"),
+        ("👩\u{200d}💻 ❤\u{fe0f}", "👩\u{200d}💻 ❤\u{fe0f}"),
+        ("می\u{200c}خواهم", "می\u{200c}خواهم"),
+        ("\u{200d}\u{fe0f}\u{200c}", "AUTH-123"),
     ] {
         let body = JIRA_ISSUE.replace("Login redirect drops the query string", title);
         let server = Server::json(body);
@@ -199,8 +207,10 @@ fn each_answer_that_is_no_issue_has_its_own_problem() {
         ("401 Unauthorized", "{}", TokenRefused),
         ("403 Forbidden", "{}", NoPermission),
         ("404 Not Found", "{}", NotFound),
-        ("429 Too Many Requests", "{}", UnexpectedAnswer),
-        ("500 Internal Server Error", JIRA_ISSUE, UnexpectedAnswer),
+        ("429 Too Many Requests", "{}", Unavailable),
+        ("500 Internal Server Error", JIRA_ISSUE, Unavailable),
+        ("502 Bad Gateway", "<html>", Unavailable),
+        ("503 Service Unavailable", "", Unavailable),
         ("204 No Content", "", UnexpectedAnswer),
         ("200 OK", "<html>Sign in</html>", UnexpectedAnswer),
         ("200 OK", "", UnexpectedAnswer),
@@ -221,6 +231,13 @@ fn each_answer_that_is_no_issue_has_its_own_problem() {
             assert_eq!(found, expected, "{system:?} {status} {body}");
         }
     }
+    let before = now_ms();
+    let busy = Server::new(|_, stream| respond(stream, "503 Service Unavailable", ""));
+    let error = busy.connection(IssueSystem::Jira).read(&key("AUTH-1"));
+    let failed = error.unwrap_err().failed_read();
+    assert_eq!(failed.problem, Unavailable);
+    assert!((before..=now_ms()).contains(&failed.ts_ms));
+
     let not_http = Server::new(|_, stream| {
         let _ = stream.write_all(b"SSH-2.0-OpenSSH_9.9\r\n\r\n");
     });
@@ -379,15 +396,7 @@ fn an_untrusted_certificate_ends_the_connection_before_the_token() {
 #[test]
 fn a_proxy_gets_a_tunnel_and_not_the_token() {
     let server = Server::json(JIRA_ISSUE);
-    let target = server.address.trim_start_matches("http://").to_owned();
-    let proxy = Server::new(move |path, client| {
-        assert_eq!(path, "jira.acme.test:80");
-        let mut server = TcpStream::connect(&target).unwrap();
-        let _ = client.write_all(b"HTTP/1.1 200 OK\r\n\r\n");
-        let (mut from, mut to) = (client.try_clone().unwrap(), server.try_clone().unwrap());
-        thread::spawn(move || std::io::copy(&mut from, &mut to));
-        let _ = std::io::copy(&mut server, client);
-    });
+    let proxy = Server::proxy_to(&server);
     let jira = connection_with(
         IssueSystem::Jira,
         "http://jira.acme.test",
@@ -403,10 +412,10 @@ fn a_proxy_gets_a_tunnel_and_not_the_token() {
     assert!(!asked[0].contains(TOKEN), "{asked:?}");
 }
 
-/// Tokens by server ID
+/// Tokens by server ID, each with the address it was saved with
 #[derive(Clone, Default)]
 struct FakeTokens {
-    saved: Arc<Mutex<BTreeMap<String, Token>>>,
+    saved: Arc<Mutex<BTreeMap<String, (ServerAddress, Token)>>>,
     broken: Option<TokenError>,
 }
 
@@ -417,21 +426,23 @@ impl FakeTokens {
 }
 
 impl TokenStore for FakeTokens {
-    fn read(&self, server_id: &str) -> Result<Option<Token>, TokenError> {
-        let saved = self.saved.lock().unwrap().get(server_id).cloned();
-        self.broken.map_or(Ok(saved), Err)
+    fn read(&self, server: &IssueServer) -> Result<Option<Token>, TokenError> {
+        self.broken.map_or(Ok(()), Err)?;
+        let saved = self.saved.lock().unwrap().get(&server.id).cloned();
+        let saved = saved.filter(|(address, _)| *address == server.address);
+        Ok(saved.map(|(_, token)| token))
     }
 
-    fn write(&self, server_id: &str, _host: &str, token: &Token) -> Result<(), TokenError> {
+    fn write(&self, server: &IssueServer, token: &Token) -> Result<(), TokenError> {
         self.broken.map_or(Ok(()), Err)?;
         let mut saved = self.saved.lock().unwrap();
-        saved.insert(server_id.to_owned(), token.clone());
+        saved.insert(server.id.clone(), (server.address.clone(), token.clone()));
         Ok(())
     }
 
-    fn delete(&self, server_id: &str) -> Result<(), TokenError> {
+    fn delete(&self, server: &IssueServer) -> Result<(), TokenError> {
         self.broken.map_or(Ok(()), Err)?;
-        self.saved.lock().unwrap().remove(server_id);
+        self.saved.lock().unwrap().remove(&server.id);
         Ok(())
     }
 }
@@ -512,6 +523,11 @@ fn a_connection_that_does_not_work_changes_nothing() {
             "Gitea accepted the token, but it can’t read issues. Give it the issue permission set to Read.",
         ),
         ("404 Not Found", "{}", "didn’t answer like a Gitea server."),
+        (
+            "503 Service Unavailable",
+            "",
+            "can’t answer right now. It may be restarting or busy, so try again in a few minutes.",
+        ),
         ("200 OK", "<html>", "didn’t answer like a Gitea server."),
         ("200 OK", "{}", "didn’t answer like a Gitea server."),
     ] {
@@ -566,7 +582,7 @@ fn disconnecting_deletes_the_token_and_keeps_the_links() {
         .unwrap();
     f.board
         .issue_copies()
-        .record(&[(auth, Ok(values.clone()))], 3)
+        .record(&[(auth, Ok(values.clone()))])
         .unwrap();
 
     f.tokens.broken = Some(TokenError::Locked);
@@ -588,6 +604,26 @@ fn disconnecting_deletes_the_token_and_keeps_the_links() {
 }
 
 #[test]
+fn an_address_that_was_edited_gets_no_token() {
+    let f = Fixture::new();
+    let saved = f.connect(IssueSystem::Jira, &accepting_server()).unwrap();
+    let other = accepting_server();
+    let settings = f.dir.path().join("issue-servers.json");
+    let text = std::fs::read_to_string(&settings).unwrap();
+    let edited = text.replace(&saved.address.to_string(), &other.address);
+    assert_ne!(edited, text);
+    std::fs::write(&settings, edited).unwrap();
+    let error = f.issues().open(IssueSystem::Jira).err().unwrap();
+    assert!(
+        matches!(&error, IssueError::NoToken(IssueSystem::Jira, at) if at.to_string() == other.address)
+    );
+    assert!(other.requests().is_empty());
+
+    let again = f.connect(IssueSystem::Jira, &other).unwrap();
+    assert_eq!(f.tokens.ids(), [again.id], "the old token is deleted too");
+}
+
+#[test]
 fn a_server_without_a_connection_or_a_token_is_not_asked() {
     let f = Fixture::new();
     let error = |f: &Fixture| f.issues().open(IssueSystem::Jira).err().unwrap();
@@ -599,7 +635,12 @@ fn a_server_without_a_connection_or_a_token_is_not_asked() {
     let server = accepting_server();
     f.connect(IssueSystem::Jira, &server).unwrap();
     f.tokens.saved.lock().unwrap().clear();
-    assert!(matches!(error(&f), IssueError::NoToken(IssueSystem::Jira)));
+    let text = error(&f).to_string();
+    let expected = format!(
+        "Kanban has no Jira token for {} in the macOS keychain. Connect it again in Settings › Issues.",
+        server.address
+    );
+    assert_eq!(text, expected);
     assert_eq!(
         server.requests().len(),
         1,

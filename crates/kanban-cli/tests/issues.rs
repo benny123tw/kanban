@@ -1,6 +1,7 @@
 use kanban_core::issues::{IssueServer, ServerAddress};
 use kanban_core::{
-    now_ms, IssueKey, IssueProblem, IssueSystem, IssueValues, Kanban, TaskCommand, TypedKey,
+    now_ms, FailedRead, IssueKey, IssueProblem, IssueSystem, IssueValues, Kanban, TaskCommand,
+    TypedKey,
 };
 use serde_json::{json, Value};
 use std::process::{Command, Output, Stdio};
@@ -45,6 +46,8 @@ impl Fixture {
             "https_proxy",
             "HTTP_PROXY",
             "http_proxy",
+            "NO_PROXY",
+            "no_proxy",
         ] {
             command.env_remove(name);
         }
@@ -228,6 +231,15 @@ fn the_form_of_a_key_decides_before_anything_is_asked() {
             assert!(ran.err.contains(form), "{ran:?}");
         }
     }
+    for typed in [
+        "https://dana:secret@jira.acme.test/browse/AUTH-1",
+        "https://dana:12/secret@jira.acme.test/browse/AUTH-1",
+        "https://jira.acme.test/browse/AUTH-1?os_password=secret",
+    ] {
+        let ran = f.kan(&["claim", typed]);
+        assert_eq!(ran.code, 1);
+        assert!(!format!("{ran:?}").contains("secret"), "{ran:?}");
+    }
     let ran = f.kan(&["link", "KAN-12"]);
     assert!(
         ran.err.starts_with("kan: KAN-12 is a task, not an issue."),
@@ -281,7 +293,7 @@ fn list_show_and_handoff_have_the_issue_and_ask_no_server() {
     let auth = key("AUTH-123");
     let mut read = values("AUTH-123", read_ms);
     read.title.push_str("\u{1b}[2J");
-    copies.record(&[(auth.clone(), Ok(read))], read_ms).unwrap();
+    copies.record(&[(auth.clone(), Ok(read))]).unwrap();
     let list = f.kan(&["list"]).out;
     assert!(
         list.contains("\n        issue: AUTH-123 (In Progress)"),
@@ -291,9 +303,11 @@ fn list_show_and_handoff_have_the_issue_and_ask_no_server() {
     let issue = "\n  issue: AUTH-123  Login redirect drops the query string\\u{1b}[2J  (In Progress, Dana Reyes, read 2m ago)\n         https://jira.acme.test/browse/AUTH-123\n";
     assert!(show.contains(issue), "{show}");
 
-    copies
-        .record(&[(auth, Err(IssueProblem::TokenRefused))], now_ms())
-        .unwrap();
+    let refused = FailedRead {
+        ts_ms: now_ms(),
+        problem: IssueProblem::TokenRefused,
+    };
+    copies.record(&[(auth, Err(refused))]).unwrap();
     let show = f.kan(&["show", "KAN-1"]).out;
     assert!(show.contains("read 2m ago)"), "{show}");
     assert!(
@@ -367,13 +381,13 @@ mod with_a_server {
 
         fn connect(&self, f: &Fixture, system: IssueSystem, address: &str) {
             let server = f.connect(system, address);
-            let service = "io.github.benny123tw.kanban.issues";
+            let service = format!("io.github.benny123tw.kanban.issues {}", server.address);
             self.security(&[
                 "add-generic-password",
                 "-a",
                 &server.id,
                 "-s",
-                service,
+                &service,
                 "-w",
                 TOKEN,
             ]);
@@ -490,6 +504,40 @@ mod with_a_server {
             "{message} A sandbox can block the network and the keychain. If this command ran in one, ask the user to allow it."
         ));
         assert_eq!(f.ops().len(), 1);
+    }
+
+    #[test]
+    fn an_address_that_was_edited_gets_no_token() {
+        let f = Fixture::new();
+        let keychain = Keychain::new(&f);
+        let (server, other) = (Server::new(jira), Server::new(jira));
+        keychain.connect(&f, IssueSystem::Jira, &server.address);
+        let settings = f.board.dir().join("issue-servers.json");
+        let text = std::fs::read_to_string(&settings).unwrap();
+        std::fs::write(&settings, text.replace(&server.address, &other.address)).unwrap();
+        let message = format!(
+            "kan: Kanban has no Jira token for {} in the macOS keychain. Connect it again in Settings › Issues. Nothing was created.",
+            other.address
+        );
+        f.kan(&["claim", "AUTH-123"]).failed(&message);
+        assert!(other.requests().is_empty());
+    }
+
+    /// Claude Code's sandbox names its proxy in the environment, and blocks every other way out.
+    #[test]
+    fn a_proxy_from_the_environment_is_used() {
+        let f = Fixture::new();
+        let keychain = Keychain::new(&f);
+        let proxy = Server::proxy_to(&Server::new(jira));
+        keychain.connect(&f, IssueSystem::Jira, "http://jira.acme.test");
+        let mut kan = f.command(&["claim", "AUTH-123"]);
+        let ran = Ran::of(kan.env("HTTPS_PROXY", &proxy.address).output().unwrap());
+        assert!(ran.out.starts_with("created KAN-1: "), "{ran:?}");
+        let asked = proxy.requests();
+        assert!(
+            asked[0].starts_with("CONNECT jira.acme.test:80 "),
+            "{asked:?}"
+        );
     }
 
     #[test]
