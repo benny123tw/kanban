@@ -1,6 +1,6 @@
 use std::time::Duration;
 
-use kanban_core::issues::{IssueServer, IssueServerStore, ServerAddress};
+use kanban_core::issues::{IssueServer, IssueServerStore, IssueServers, ServerAddress};
 use kanban_core::{now_ms, IssueKey, IssueProblem, IssueSystem, IssueValues};
 use serde::de::IgnoredAny;
 use serde::Deserialize;
@@ -25,16 +25,18 @@ impl<S: TokenStore> Issues<S> {
         Self { servers, tokens }
     }
 
-    /// Checks that the server answers, takes the token, and lets it read issues. Only then it saves both, in place of
-    /// the connection that the system had.
-    pub fn connect(
-        &self,
-        system: IssueSystem,
-        address: ServerAddress,
-        token: &Token,
-    ) -> Result<IssueServer, IssueError> {
-        Connection::new(system, address.clone(), token).check()?;
-        let server = IssueServer::new(address);
+    pub fn servers(&self) -> Result<IssueServers, IssueError> {
+        Ok(self.servers.load()?)
+    }
+
+    /// Saves the address and the token, in place of the connection that the system had.
+    pub fn save(&self, checked: &CheckedServer) -> Result<IssueServer, IssueError> {
+        let CheckedServer {
+            system,
+            address,
+            token,
+        } = checked;
+        let (system, server) = (*system, IssueServer::new(address.clone()));
         let written = self.tokens.write(&server, token);
         let saved = written.map_err(IssueError::from).and_then(|()| {
             let replaced = self.servers.connect(system, server.clone())?;
@@ -54,7 +56,7 @@ impl<S: TokenStore> Issues<S> {
 
     /// Deletes the token, then the address. The links and the copies of their issues stay.
     pub fn disconnect(&self, system: IssueSystem) -> Result<(), IssueError> {
-        if let Some(server) = self.servers.load()?.get(system) {
+        if let Some(server) = self.servers()?.get(system) {
             self.tokens.delete(server)?;
             self.servers.disconnect(system, &server.id)?;
         }
@@ -63,7 +65,7 @@ impl<S: TokenStore> Issues<S> {
 
     /// The connection to the server that has the issue. It reads the token, and sends nothing.
     pub fn open(&self, system: IssueSystem) -> Result<Connection, IssueError> {
-        let servers = self.servers.load()?;
+        let servers = self.servers()?;
         let server = servers
             .get(system)
             .ok_or(IssueError::NotConnected(system))?;
@@ -73,6 +75,45 @@ impl<S: TokenStore> Issues<S> {
             .ok_or_else(|| IssueError::NoToken(system, server.address.clone()))?;
         Ok(Connection::new(system, server.address.clone(), &token))
     }
+}
+
+/// A server that took the token and lets it read issues. Only [`Issues::save`] keeps the two, so a caller that no longer
+/// wants the connection drops this.
+pub struct CheckedServer {
+    system: IssueSystem,
+    address: ServerAddress,
+    token: Token,
+}
+
+impl CheckedServer {
+    /// Waits for the server.
+    pub fn check(
+        system: IssueSystem,
+        address: ServerAddress,
+        token: Token,
+    ) -> Result<Self, IssueError> {
+        Connection::new(system, address.clone(), &token).check()?;
+        Ok(Self {
+            system,
+            address,
+            token,
+        })
+    }
+
+    pub fn system(&self) -> IssueSystem {
+        self.system
+    }
+}
+
+/// The page of the server where its user creates a token
+pub fn token_page(system: IssueSystem, address: &ServerAddress) -> String {
+    let path = match system {
+        IssueSystem::Jira => {
+            "/secure/ViewProfile.jspa?selectedTab=com.atlassian.pats.pats-plugin:jira-user-personal-access-tokens"
+        }
+        IssueSystem::Gitea => "/user/settings/applications",
+    };
+    format!("{address}{path}")
 }
 
 /// One server and its token, for any number of reads

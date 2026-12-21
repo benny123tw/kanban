@@ -39,68 +39,85 @@ impl ServerError {
     }
 }
 
-impl fmt::Display for IssueError {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+impl IssueError {
+    /// The text without the sentence that names Settings › Issues, for that pane itself
+    pub fn reason(&self) -> String {
         match self {
             Self::NotConnected(system) => {
-                let system = system.name();
-                write!(
-                    f,
-                    "Kanban isn’t connected to {system}. Connect it in Settings › Issues."
-                )
+                format!("Kanban isn’t connected to {}.", system.name())
             }
-            Self::UnknownAddress(address) => write!(
-                f,
-                "{address} isn’t an issue on a connected server. Connect the server in Settings › Issues."
-            ),
-            Self::NoToken(system, address) => write!(
-                f,
-                "Kanban has no {} token for {address} in the macOS keychain. Connect it again in Settings › Issues.",
+            Self::UnknownAddress(address) => {
+                format!("{address} isn’t an issue on a connected server.")
+            }
+            Self::NoToken(system, address) => format!(
+                "Kanban has no {} token for {address} in the macOS keychain.",
                 system.name()
             ),
-            Self::Token(error) => error.fmt(f),
-            Self::Server(error) => error.fmt(f),
-            Self::Settings(error) => write!(f, "{error}."),
+            Self::Token(error) => error.to_string(),
+            Self::Server(error) => error.reason(),
+            Self::Settings(error) => format!("{error}."),
+        }
+    }
+}
+
+impl fmt::Display for IssueError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&self.reason())?;
+        f.write_str(match self {
+            Self::NotConnected(_) => " Connect it in Settings › Issues.",
+            Self::UnknownAddress(_) => " Connect the server in Settings › Issues.",
+            Self::NoToken(..) => " Connect it again in Settings › Issues.",
+            Self::Server(error) => error.remedy(),
+            Self::Token(_) | Self::Settings(_) => "",
+        })
+    }
+}
+
+impl ServerError {
+    fn reason(&self) -> String {
+        let (system, host) = (self.system.name(), &self.host);
+        match (self.problem, &self.key) {
+            (IssueProblem::NoAnswer, _) => format!("{host} didn’t answer."),
+            (IssueProblem::Unavailable, _) => format!(
+                "{host} can’t answer right now. It may be restarting or busy, so try again in a few minutes."
+            ),
+            (IssueProblem::UntrustedCertificate, _) => format!(
+                "Your Mac doesn’t trust the certificate of {host}, so Kanban sent it nothing."
+            ),
+            (IssueProblem::TokenRefused, _) => format!("{system} refused the token."),
+            (IssueProblem::NoPermission, _) => {
+                let hint = match self.system {
+                    IssueSystem::Jira => "",
+                    IssueSystem::Gitea => " Give it the issue permission set to Read.",
+                };
+                format!("{system} accepted the token, but it can’t read issues.{hint}")
+            }
+            (IssueProblem::NotFound, Some(key)) => format!(
+                "{system} has no issue {}, or your token can’t see it.",
+                key.shown()
+            ),
+            (IssueProblem::PullRequest, Some(key)) => {
+                format!("{} is a pull request, not an issue.", key.shown())
+            }
+            (IssueProblem::NotFound | IssueProblem::PullRequest, None)
+            | (IssueProblem::UnexpectedAnswer, _) => format!(
+                "{host} didn’t answer like a {system} server. The address may be wrong, or it may ask for a sign-in first."
+            ),
+        }
+    }
+
+    fn remedy(&self) -> &'static str {
+        match self.problem {
+            IssueProblem::TokenRefused => " Change it in Settings › Issues.",
+            _ => "",
         }
     }
 }
 
 impl fmt::Display for ServerError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let (system, host) = (self.system.name(), &self.host);
-        match (self.problem, &self.key) {
-            (IssueProblem::NoAnswer, _) => write!(f, "{host} didn’t answer."),
-            (IssueProblem::Unavailable, _) => write!(
-                f,
-                "{host} can’t answer right now. It may be restarting or busy, so try again in a few minutes."
-            ),
-            (IssueProblem::UntrustedCertificate, _) => {
-                write!(f, "Your Mac doesn’t trust the certificate of {host}, so Kanban sent it nothing.")
-            }
-            (IssueProblem::TokenRefused, _) => {
-                write!(f, "{system} refused the token. Change it in Settings › Issues.")
-            }
-            (IssueProblem::NoPermission, _) => {
-                write!(f, "{system} accepted the token, but it can’t read issues.")?;
-                match self.system {
-                    IssueSystem::Jira => Ok(()),
-                    IssueSystem::Gitea => f.write_str(" Give it the issue permission set to Read."),
-                }
-            }
-            (IssueProblem::NotFound, Some(key)) => write!(
-                f,
-                "{system} has no issue {}, or your token can’t see it.",
-                key.shown()
-            ),
-            (IssueProblem::PullRequest, Some(key)) => {
-                write!(f, "{} is a pull request, not an issue.", key.shown())
-            }
-            (IssueProblem::NotFound | IssueProblem::PullRequest, None)
-            | (IssueProblem::UnexpectedAnswer, _) => write!(
-                f,
-                "{host} didn’t answer like a {system} server. The address may be wrong, or it may ask for a sign-in first."
-            ),
-        }
+        f.write_str(&self.reason())?;
+        f.write_str(self.remedy())
     }
 }
 
