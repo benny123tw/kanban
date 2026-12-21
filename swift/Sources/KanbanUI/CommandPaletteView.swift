@@ -217,7 +217,7 @@ private struct PaletteRow: View {
     Button(action: run) {
       HStack(spacing: 12) {
         switch entry.kind {
-        case .task(let taskID, let status, _):
+        case .task(let taskID, let status, _, let issue):
           StatusGlyph(status)
           ZStack(alignment: .leading) {
             Text(idTemplate).hidden()
@@ -228,10 +228,14 @@ private struct PaletteRow: View {
           .frame(minWidth: Theme.Metric.paletteIDWidth, alignment: .leading)
           .fixedSize()
           title
-          Text(status.name)
-            .font(Theme.Font.meta)
-            .foregroundStyle(Theme.inkTertiary)
-            .fixedSize()
+          if let issue {
+            issueTag(issue)
+          } else {
+            Text(status.name)
+              .font(Theme.Font.meta)
+              .foregroundStyle(Theme.inkTertiary)
+              .fixedSize()
+          }
         case .action(let shortcut):
           title
           if let keys = shortcut.flatMap(keymap.display) {
@@ -272,6 +276,19 @@ private struct PaletteRow: View {
         Button("Copy resume command", action: runAlternate)
       }
     }
+  }
+
+  /// The issue takes the place of the status, which the glyph also shows.
+  private func issueTag(_ issue: LinkedIssue) -> some View {
+    HStack(spacing: 7) {
+      Image(systemName: issue.system.symbol).font(.system(size: 10))
+      Text(issue.key).font(Theme.Font.meta).truncationMode(.middle)
+      if let status = issue.status { IssueStatusTag(status) }
+    }
+    .lineLimit(1)
+    .foregroundStyle(Theme.inkSecondary)
+    .frame(maxWidth: Theme.Metric.paletteIssueMaxWidth, alignment: .trailing)
+    .fixedSize()
   }
 
   private func icon(_ symbol: String) -> some View {

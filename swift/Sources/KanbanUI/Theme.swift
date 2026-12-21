@@ -165,6 +165,7 @@ public enum Theme {
     public static let paletteTaskRowHeight: CGFloat = 38
     public static let paletteActionRowHeight: CGFloat = 36
     public static let paletteIDWidth: CGFloat = 48
+    static let paletteIssueMaxWidth: CGFloat = 260
     public static let paletteFooterHeight: CGFloat = 38
     public static let paletteListMaxHeight =
       2 * palettePadding + 2 * paletteHeaderHeight + paletteSectionGap + 8.5 * paletteTaskRowHeight

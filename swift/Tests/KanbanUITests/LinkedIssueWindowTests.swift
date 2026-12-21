@@ -317,6 +317,21 @@ extension PaletteWindowTests {
     #expect(f.model.linkSheet == nil)
     #expect(f.board.service.calls.isEmpty)
   }
+
+  @Test func thePaletteOpensOnTheTasksIssue() async throws {
+    let f = try await hostIssues([Self.working("KAN-35", Self.read("AUTH-123")), Self.working("KAN-36", nil)])
+    defer { f.close() }
+    f.model.paletteOpen = true
+    #expect(await eventually(in: f.window) { f.window.firstResponder is NSTextView })
+    try Self.type("auth", in: f.window)
+    try await withVoiceOver {
+      #expect(
+        await eventually(in: f.window) {
+          f.window.speaks("Task KAN-35, KAN-35, Working, Jira issue AUTH-123, In Progress")
+        })
+      #expect(!f.window.spoken.contains { $0.text.hasPrefix("Task KAN-36, KAN-36") })
+    }
+  }
 }
 
 extension NSWindow {
