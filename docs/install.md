@@ -261,7 +261,7 @@ Afterwards, undo your PATH change and your permission rules, as in [step 5 below
 5. Remove `~/.kanban/bin` from your PATH. Also remove any [permission rules](#let-agents-write-to-the-board-without-asking-optional) that you added for `kan`, and any text about `kan` that you wrote or pasted in `CLAUDE.md` or `AGENTS.md` yourself. In zsh or bash, delete the line from `~/.zshrc` or `~/.bash_profile`. In fish, delete the `fish_add_path` line from `config.fish`. `fish_add_path` also stores the entry in `fish_user_paths`, usually as a universal variable. `set --show fish_user_paths` says which. For a universal one, run `set -U fish_user_paths (string match -v ~/.kanban/bin $fish_user_paths)`.
 6. Kanban's preferences stay, so a reinstall skips the guide. To start fresh, run `defaults delete io.github.benny123tw.kanban`.
 
-**Delete your tasks and logs (optional).** As a separate step, after backing it up, delete the data directory. If you pointed Kanban at a folder that holds other files, delete only `tasks.jsonl`, `events.jsonl`, `events.1.jsonl`, the `events.archive-*.jsonl` segments, and `seen.json`.
+**Delete your tasks and logs (optional).** As a separate step, after backing it up, delete the data directory. If you pointed Kanban at a folder that holds other files, delete only `tasks.jsonl`, `events.jsonl`, `events.1.jsonl`, the `events.archive-*.jsonl` segments, `seen.json`, `projects.json`, and `projects.lock`.
 
 ```sh
 rm -rf ~/Library/"Application Support"/kanban
@@ -297,7 +297,7 @@ CODEX_HOME=/path/to/codex ~/.kanban/bin/kan hooks uninstall --agent codex
 
 ## Data directory
 
-Kanban keeps two logs. The hook writes `events.jsonl`, and `kan` and the app write `tasks.jsonl`. Both are append-only, so you can `tail -f` them. The app also keeps `seen.json`, which records what you have seen for **Catch Up**. Without that file, Catch Up starts over from the current time.
+Kanban keeps two logs. The hook writes `events.jsonl`, and `kan` and the app write `tasks.jsonl`. Both are append-only, so you can `tail -f` them. The app also keeps `seen.json`, which records what you have seen for **Catch Up**. Without that file, Catch Up starts over from the current time. Projects live in `projects.json`, written under `projects.lock`. Without that file, the board has no projects.
 
 | Where | Directory |
 |---|---|
