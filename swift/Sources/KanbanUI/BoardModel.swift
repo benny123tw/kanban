@@ -114,14 +114,14 @@ public final class BoardModel {
   public var newTaskRequested = false {
     didSet { if newTaskRequested { shortcutsOpen = false } }
   }
-  var projectNameRequest: ProjectNameRequest? {
-    didSet { if projectNameRequest != nil { shortcutsOpen = false } }
+  var projectSheet: ProjectSheetRequest? {
+    didSet { if projectSheet != nil { shortcutsOpen = false } }
   }
-  public var sheetOpen: Bool { newTaskRequested || projectNameRequest != nil }
+  public var sheetOpen: Bool { newTaskRequested || projectSheet != nil }
 
   /// The window shows one sheet at a time, so New Task does nothing while the project sheet is open.
   public func requestNewTask() {
-    guard projectNameRequest == nil else { return }
+    guard projectSheet == nil else { return }
     newTaskRequested = true
   }
   public var paletteOpen = false {
@@ -215,6 +215,8 @@ public final class BoardModel {
   @ObservationIgnored private let notificationSink: (any NotificationSink)?
   @ObservationIgnored private let attentionNotifier: AttentionNotifier?
   @ObservationIgnored let copyText: @MainActor (String) -> Void
+  @ObservationIgnored let chooseFolder: @MainActor () async -> URL?
+  @ObservationIgnored let revealInFinder: @MainActor (URL) -> Void
   /// Bumped per detail load, so a slower load for an earlier selection is discarded.
   @ObservationIgnored private var detailGeneration = 0
   /// Reads asked for, and the newest request the last applied snapshot started after.
@@ -298,12 +300,16 @@ public final class BoardModel {
     beforeWrite: @escaping @Sendable () -> Void = {},
     notificationSink: (any NotificationSink)? = nil,
     copyText: @escaping @MainActor (String) -> Void = { NSPasteboard.general.replaceContents(with: $0) },
+    chooseFolder: @escaping @MainActor () async -> URL? = FolderPanel.choose,
+    revealInFinder: @escaping @MainActor (URL) -> Void = { NSWorkspace.shared.activateFileViewerSelecting([$0]) },
     snoozeTimes: SnoozeTimes = SnoozeTimes(), clock: @escaping @MainActor () -> Date = { Date() },
     quitWaitLimit: Duration = .milliseconds(lockStaleAfterMs()), defaults: UserDefaults = .standard
   ) {
     explicitDirectory = dataDirectory
     self.defaults = defaults
     self.copyText = copyText
+    self.chooseFolder = chooseFolder
+    self.revealInFinder = revealInFinder
     self.quitWaitLimit = quitWaitLimit
     self.readSnapshot = readSnapshot
     self.readDetail = readDetail
@@ -814,10 +820,10 @@ public final class BoardModel {
     scope.flatMap { projection?.index.project(of: $0) }
   }
 
-  /// Creates a project, with a repository when one is given. A project made from the sidebar gets a star, so it
-  /// appears there. The core writes each change on its own, so a later change that fails deletes the project again,
-  /// and the name stays free for the next try.
-  func createProject(named name: String, holding repoID: String? = nil, favorite: Bool = false) async -> Result<
+  /// Creates a project with its repositories. A project made from the sidebar gets a star, so it appears there. The
+  /// core writes each change on its own, so a later change that fails deletes the project again, and the name stays
+  /// free for the next try.
+  func createProject(named name: String, holding repoIDs: [String] = [], favorite: Bool = false) async -> Result<
     String, ProjectsError
   > {
     let name = name.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -825,7 +831,7 @@ public final class BoardModel {
     return await writeProjects { board in
       let id = try board.createProject(name: name)
       do {
-        if let repoID { try board.addRepository(projectId: id, repoId: repoID) }
+        for repoID in repoIDs { try board.addRepository(projectId: id, repoId: repoID) }
         if favorite { try board.setProjectFavorite(id: id, favorite: true) }
       } catch {
         try? board.deleteProject(id: id)
@@ -833,12 +839,6 @@ public final class BoardModel {
       }
       return id
     }
-  }
-
-  func renameProject(_ id: String, to name: String) async -> ProjectsError? {
-    let name = name.trimmingCharacters(in: .whitespacesAndNewlines)
-    guard !name.isEmpty else { return ProjectsError("Enter a name.") }
-    return await writeProjects { try $0.renameProject(id: id, name: name) }.failure
   }
 
   /// Its tasks and repositories stay. A board that showed it shows all projects.
@@ -858,6 +858,31 @@ public final class BoardModel {
 
   func removeRepository(_ repoID: String, from projectID: String) async -> ProjectsError? {
     await writeProjects { try $0.removeRepository(projectId: projectID, repoId: repoID) }.failure
+  }
+
+  /// Renames, adds, and removes in that order, and stops at the first change that fails. Each is a change of its own
+  /// that does nothing when it is already made, so saving the same changes again writes only what the failure left.
+  func changeProject(_ id: String, _ changes: ProjectChanges) async -> ProjectsError? {
+    guard changes.name?.isEmpty != true else { return ProjectsError("Enter a name.") }
+    return await writeProjects { board in
+      if let name = changes.name { try board.renameProject(id: id, name: name) }
+      for repoID in changes.added { try board.addRepository(projectId: id, repoId: repoID) }
+      for repoID in changes.removed { try board.removeRepository(projectId: id, repoId: repoID) }
+    }.failure
+  }
+
+  /// The repository of a folder from Choose Folder…, also one that the board does not know yet.
+  func repository(forFolder folder: URL) async -> Result<Repository, ProjectsError> {
+    guard let board else { return .failure(ProjectsError("The board is not available.")) }
+    let path = folder.path
+    return await runBlocking { Result { try board.repositoryForFolder(path: path) } }
+      .mapError { ProjectsError(Self.message(for: $0)) }
+  }
+
+  /// A change to a project from the sidebar or the palette that fails says why in the sidebar's notice.
+  func noteFailure(_ failure: ProjectsError?, changing project: String) {
+    guard let failure else { return }
+    unassignedNotice = .failed("\(project) was not updated: \(failure.message)")
   }
 
   /// Returns once the board shows the change, or what a failed write left.

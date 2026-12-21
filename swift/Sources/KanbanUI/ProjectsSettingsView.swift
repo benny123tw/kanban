@@ -4,7 +4,7 @@ import SwiftUI
 /// Settings › Projects: each project with its repositories, then the repositories in no project.
 struct ProjectsSettingsView: View {
   let board: BoardModel
-  @State private var naming: ProjectNameRequest?
+  @State private var sheet: ProjectSheetRequest?
   @State private var deleting: Project?
   @State private var error: String?
 
@@ -53,7 +53,7 @@ struct ProjectsSettingsView: View {
         }
       } footer: {
         Text(
-          "Repositories appear here once a session has run in them. A repository belongs to one project at most. The star puts a project in the sidebar; ··· renames or deletes it. Deleting a project keeps its tasks and repositories."
+          "Repositories appear here once a session has run in them. Edit Project… also adds one from any folder in Git. A repository belongs to one project at most. The star puts a project in the sidebar; ··· edits or deletes it. Deleting a project keeps its tasks and repositories."
         )
         .font(.footnote)
         .foregroundStyle(.secondary)
@@ -63,23 +63,14 @@ struct ProjectsSettingsView: View {
     .formStyle(.grouped)
     .toolbar {
       ToolbarItem(placement: .primaryAction) {
-        Button("New Project") { naming = ProjectNameRequest(purpose: .create(holding: nil)) }
+        Button("New Project") { sheet = ProjectSheetRequest(purpose: .create(fromSidebar: false)) }
           .id(SettingsRowID.newProject)
       }
     }
-    .sheet(item: $naming) { request in
-      ProjectNameSheet(request: request) { name in await submit(name, for: request) }
+    .sheet(item: $sheet) { request in
+      ProjectSheet(request: request, model: board)
     }
-    .alert(
-      deleting.map { "Delete “\($0.name)”?" } ?? "",
-      isPresented: Binding(get: { deleting != nil }, set: { if !$0 { deleting = nil } }),
-      presenting: deleting
-    ) { project in
-      Button("Cancel", role: .cancel) {}
-      Button("Delete", role: .destructive) { run { await board.deleteProject(project.id) } }
-    } message: { _ in
-      Text("Its tasks and repositories stay.")
-    }
+    .confirmsDeletingProject($deleting) { project in run { await board.deleteProject(project.id) } }
   }
 
   private func header(_ project: Project, repositories: Int) -> some View {
@@ -99,7 +90,7 @@ struct ProjectsSettingsView: View {
         .font(.callout)
         .foregroundStyle(.secondary)
       Menu {
-        Button("Rename…") { naming = ProjectNameRequest(purpose: .rename(project.id), name: project.name) }
+        Button("Edit Project…") { sheet = .edit(project, in: board.projection?.index ?? .empty) }
         Button("Delete…") { deleting = project }
       } label: {
         Image(systemName: "ellipsis")
@@ -109,15 +100,6 @@ struct ProjectsSettingsView: View {
       .menuIndicator(.hidden)
       .fixedSize()
       .accessibilityLabel("\(project.name) actions")
-    }
-  }
-
-  private func submit(_ name: String, for request: ProjectNameRequest) async -> String? {
-    switch request.purpose {
-    case .create:
-      await board.createProject(named: name).failure?.message
-    case .rename(let id):
-      await board.renameProject(id, to: name)?.message
     }
   }
 

@@ -118,8 +118,8 @@ public struct BoardWindowView: View {
     .sheet(isPresented: $model.newTaskRequested) {
       NewTaskSheet(model: model)
     }
-    .sheet(item: $model.projectNameRequest) { request in
-      ProjectNameSheet(request: request) { name in await model.submitProjectName(name, for: request) }
+    .sheet(item: $model.projectSheet) { request in
+      ProjectSheet(request: request, model: model)
     }
     .modifier(BranchQuestionAlert(model: model))
   }

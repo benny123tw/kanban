@@ -244,7 +244,7 @@ extension PaletteWindowTests {
     #expect(!closed)
   }
 
-  private static func buttons(in view: NSView) -> [NSButton] {
+  static func buttons(in view: NSView) -> [NSButton] {
     [view as? NSButton].compactMap(\.self) + view.subviews.flatMap { buttons(in: $0) }
   }
 }

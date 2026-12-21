@@ -106,6 +106,7 @@ import Testing
     let model: BoardModel
     let board: Snapshots
     let copied: CopiedText
+    let folders: FolderStandIn
     let keymap: TemporaryKeymap
     let directory: URL
 
@@ -192,13 +193,14 @@ import Testing
     if fromLogs { try LiveFixture.write(to: directory) }
     let board = Snapshots(snapshot(tasks: tasks))
     let copied = CopiedText()
+    let folders = FolderStandIn()
     let model = BoardModel(
       dataDirectory: directory.path, launchError: nil, loadNow: false,
       readSnapshot: { fromLogs ? try $0.snapshot() : board.snapshot },
       readDetail: taskReads { logs, taskID in
         guard fromLogs else { throw BoardError.NotFound(message: taskID) }
         return try logs.taskDetail(taskId: taskID)
-      }, copyText: copied.copy)
+      }, copyText: copied.copy, chooseFolder: folders.choose, revealInFinder: folders.reveal)
     await model.refresh()
     let keymap = TemporaryKeymap()
     let window = SwitchingWindow(
@@ -232,7 +234,8 @@ import Testing
     host.sizingOptions = []
     window.contentView = host
     let hosted = Hosted(
-      window: window, host: host, model: model, board: board, copied: copied, keymap: keymap, directory: directory)
+      window: window, host: host, model: model, board: board, copied: copied, folders: folders, keymap: keymap,
+      directory: directory)
     if model.paletteOpen { try await hosted.waitForTheSearchField() }
     if case .board = layer { try await hosted.waitForTheBoardToTakeKeys() }
     await window.update()
