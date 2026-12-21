@@ -262,6 +262,18 @@ impl ServerAddress {
         }
     }
 
+    /// The address that a redirect from this server leads to, or None when it is not on the same origin.
+    pub fn same_origin(&self, location: &str) -> Option<String> {
+        let scheme = self.origin.split_once("//")?.0;
+        let absolute = match (location.starts_with("//"), location.starts_with('/')) {
+            (true, _) => format!("{scheme}{location}"),
+            (_, true) => format!("{}{location}", self.origin),
+            _ => location.to_owned(),
+        };
+        let (origin, rest) = split_origin(&absolute)?;
+        (origin == self.origin).then(|| format!("{origin}{rest}"))
+    }
+
     /// The inverse of `issue_url`. A slash at the end is fine.
     pub(super) fn key_at(&self, system: IssueSystem, address: &IssueAddress) -> Option<IssueKey> {
         if address.origin != self.origin {
@@ -551,6 +563,35 @@ mod tests {
             ),
         ] {
             assert_eq!(key(server, system, address), None, "{address}");
+        }
+    }
+
+    #[test]
+    fn a_redirect_stays_on_the_origin_or_leads_nowhere() {
+        let server = ServerAddress::parse("https://j.test:8443/jira").unwrap();
+        for (location, expected) in [
+            ("/jira/x?a=b", "https://j.test:8443/jira/x?a=b"),
+            ("/elsewhere", "https://j.test:8443/elsewhere"),
+            ("//J.test:8443/x", "https://j.test:8443/x"),
+            ("https://j.test:8443/x", "https://j.test:8443/x"),
+        ] {
+            assert_eq!(server.same_origin(location).as_deref(), Some(expected));
+        }
+        for location in [
+            "http://j.test:8443/x",
+            "https://j.test/x",
+            "https://j.test:8444/x",
+            "https://j.test:8443.evil.test/x",
+            "https://j.test:8443@evil.test/x",
+            "https://dana@j.test:8443/x",
+            "https://evil.test/https://j.test:8443/x",
+            "//evil.test/x",
+            "///evil.test/x",
+            "evil.test/x",
+            "x",
+            "",
+        ] {
+            assert_eq!(server.same_origin(location), None, "{location}");
         }
     }
 
