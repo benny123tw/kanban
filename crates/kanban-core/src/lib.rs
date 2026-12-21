@@ -9,6 +9,7 @@ mod handoff;
 pub mod health;
 pub mod hooks;
 pub mod instructions;
+pub mod issues;
 mod lock;
 pub mod login_shell;
 pub mod paths;
@@ -34,6 +35,9 @@ pub use detail::{
 };
 pub use error::BoardError;
 pub use git::{CommandGitResolver, GitInfo, GitResolver, NoGit, StaticGitResolver};
+pub use issues::{
+    FailedRead, IssueKey, IssueProblem, IssueServers, IssueSystem, IssueValues, TaskIssue, TypedKey,
+};
 pub use lock::LOCK_STALE_AFTER;
 pub use projects::{Project, ProjectCommand, ProjectStore, Repository, Scope};
 pub use recap::{Recap, RecapPolicy, RecapSource};
@@ -47,11 +51,23 @@ use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use board::{clear_handoffs, AssignmentLookup};
+use issues::{IssueCopyStore, IssueServerStore};
 use reader::EventLogFingerprint;
 use session::Session;
 use task::TaskLedger;
 
 pub const DAY_MS: u64 = 86_400_000;
+
+/// "2m ago", for text output
+pub fn ago(now_ms: u64, then_ms: u64) -> String {
+    let s = now_ms.saturating_sub(then_ms) / 1000;
+    match s {
+        0..=59 => "just now".into(),
+        60..=3599 => format!("{}m ago", s / 60),
+        3600..=86_399 => format!("{}h ago", s / 3600),
+        _ => format!("{}d ago", s / 86_400),
+    }
+}
 
 pub fn now_ms() -> u64 {
     SystemTime::now()
@@ -105,7 +121,7 @@ impl BoardLogs {
         let recap = recap::session_recap(&task.sessions, &self.sessions, recaps);
         Ok(TaskDetail {
             now_ms: snapshot.now_ms,
-            handoff: handoff::handoff_text(&task, recap.as_ref(), &self.sessions),
+            handoff: handoff::handoff_text(&task, recap.as_ref(), &self.sessions, snapshot.now_ms),
             resume: ResumeContext {
                 recap,
                 ..detail::resume_context(&task)
@@ -140,6 +156,30 @@ impl BoardLogs {
 pub enum ClaimTarget {
     Existing(String),
     New(String),
+}
+
+/// What became of claiming a task by its issue. Only `Claimed` wrote anything.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum IssueClaim {
+    Claimed {
+        task_id: String,
+        /// The key of the task's link, which is the older one when the issue has moved since
+        issue: IssueKey,
+        /// No task had the issue, so the claim created this one.
+        created: bool,
+    },
+    /// Several open tasks have it, so the caller must name one.
+    Shared(Vec<LinkedTask>),
+    /// Only done tasks have it.
+    Finished(Vec<LinkedTask>),
+    /// No task has it, and the caller did not say what it is.
+    Unlinked,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LinkedTask {
+    pub id: String,
+    pub title: String,
 }
 
 /// Whether filing a session under a task binds the session's feature branch. The other sessions on a bound branch that
@@ -187,6 +227,9 @@ pub enum TaskCommand<'a> {
     /// Until this time in milliseconds
     Snooze(u64),
     Unsnooze,
+    /// Replaces the issue that the task had
+    Link(&'a IssueKey),
+    Unlink,
 }
 
 impl TaskCommand<'_> {
@@ -205,6 +248,8 @@ impl TaskCommand<'_> {
             Self::Unpin => TaskOpKind::Unpin,
             Self::Snooze(_) => TaskOpKind::Snooze,
             Self::Unsnooze => TaskOpKind::Unsnooze,
+            Self::Link(_) => TaskOpKind::Link,
+            Self::Unlink => TaskOpKind::Unlink,
         }
     }
 }
@@ -261,6 +306,14 @@ impl Kanban {
 
     pub fn project_store(&self) -> ProjectStore {
         ProjectStore::new(&self.dir)
+    }
+
+    pub fn issue_servers(&self) -> IssueServerStore {
+        IssueServerStore::new(&self.dir)
+    }
+
+    pub fn issue_copies(&self) -> IssueCopyStore {
+        IssueCopyStore::new(&self.dir)
     }
 
     /// Returns the project as the command left it, or as it was before `Delete`.
@@ -340,6 +393,14 @@ impl Kanban {
             interrupt_probe,
         );
         snapshot.bad_event_lines = logs.bad_event_lines;
+        let copies = self.issue_copies().load();
+        let tasks = snapshot
+            .tasks
+            .iter_mut()
+            .chain(&mut snapshot.archived_tasks);
+        for issue in tasks.filter_map(|task| task.issue.as_mut()) {
+            issue.fill(&copies);
+        }
         snapshot
     }
 
@@ -425,6 +486,66 @@ impl Kanban {
     ) -> Result<String, BoardError> {
         self.store()
             .transact(|ledger| claim_ops(ledger, session_key, &target, git, "agent", now_ms))
+    }
+
+    /// Claims the one open task that is linked to `issue`. When no task is, `found` is what the server says about it, and
+    /// the task to claim is created with its title and linked to it, all in one write. The caller asks the server first,
+    /// without the lock, so this looks for a task again.
+    pub fn claim_issue(
+        &self,
+        session_key: &str,
+        issue: &IssueKey,
+        found: Option<&IssueValues>,
+        git: Option<&GitInfo>,
+        now_ms: u64,
+    ) -> Result<IssueClaim, BoardError> {
+        let copies = self.issue_copies().load();
+        let names_issue = |linked: &IssueKey| {
+            let mut keys = std::iter::once(issue).chain(found.map(|found| &found.key));
+            keys.any(|key| copies.same_issue(linked, key))
+        };
+        self.store().transact(|ledger| {
+            let linked = ledger.tasks.iter().filter_map(|task| {
+                let linked = task.issue.as_ref().filter(|linked| names_issue(linked))?;
+                Some((task, linked))
+            });
+            let (done, open): (Vec<_>, Vec<_>) =
+                linked.partition(|(task, _)| task.status == TaskStatus::Done);
+            let listed = |tasks: Vec<(&Task, &IssueKey)>| {
+                let tasks = tasks.into_iter().map(|(task, _)| LinkedTask {
+                    id: task.id.clone(),
+                    title: task.title.clone(),
+                });
+                tasks.collect()
+            };
+            let (target, issue) = match (open.as_slice(), found) {
+                ([(task, linked)], _) => {
+                    (ClaimTarget::Existing(task.id.clone()), (*linked).clone())
+                }
+                ([_, ..], _) => return Ok((Vec::new(), IssueClaim::Shared(listed(open)))),
+                ([], _) if !done.is_empty() => {
+                    return Ok((Vec::new(), IssueClaim::Finished(listed(done))))
+                }
+                ([], None) => return Ok((Vec::new(), IssueClaim::Unlinked)),
+                ([], Some(found)) => (ClaimTarget::New(found.title.clone()), found.key.clone()),
+            };
+            let created = matches!(target, ClaimTarget::New(_));
+            let (mut ops, task_id) = claim_ops(ledger, session_key, &target, git, "agent", now_ms)?;
+            if created {
+                let mut link = TaskOp::new(TaskOpKind::Link, now_ms);
+                link.task = Some(task_id.clone());
+                link.session = Some(session_key.to_owned());
+                link.by = Some("agent".to_owned());
+                link.issue = Some(issue.clone());
+                ops.insert(1, link);
+            }
+            let claimed = IssueClaim::Claimed {
+                task_id,
+                issue,
+                created,
+            };
+            Ok((ops, claimed))
+        })
     }
 
     pub fn create_task_from_session(
@@ -870,6 +991,12 @@ impl Kanban {
                 TaskCommand::Unsnooze if t.snoozed_until(now_ms).is_none() => {
                     return Ok((Vec::new(), t.id.clone()));
                 }
+                TaskCommand::Link(key) if t.issue.as_ref() == Some(key) => {
+                    return Ok((Vec::new(), t.id.clone()));
+                }
+                TaskCommand::Unlink if t.issue.is_none() => {
+                    return Ok((Vec::new(), t.id.clone()));
+                }
                 _ => {}
             }
             // Replay keeps the last edit in file order, but resolution compares edit times with NEXT: lines, so
@@ -889,8 +1016,11 @@ impl Kanban {
             );
             op.task = Some(t.id.clone());
             op.text = text.map(str::to_owned);
-            if let TaskCommand::Snooze(until_ms) = command {
-                op.until_ms = Some(until_ms);
+            match command {
+                TaskCommand::Snooze(until_ms) => op.until_ms = Some(until_ms),
+                TaskCommand::Link(key) => op.issue = Some(key.clone()),
+                TaskCommand::Unlink => op.issue.clone_from(&t.issue),
+                _ => {}
             }
             op.session = session_key.map(str::to_string);
             op.by = Some(by.to_string());

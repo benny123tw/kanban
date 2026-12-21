@@ -84,11 +84,16 @@ pub(crate) enum Command {
         project: Option<String>,
     },
     /// Claim an existing task or create and claim a new one
+    ///
+    /// <TASK> is an ID such as KAN-35. <ISSUE> is a Jira key such as AUTH-123, a Gitea issue such as
+    /// acme/web#45, or the address of either. kan claims the open task that is linked to the issue. When
+    /// no task is, kan reads the issue and creates a task with its title. Write jira:KAN-12 for an issue
+    /// of a Jira project named KAN.
     #[command(
-        override_usage = "kan claim [OPTIONS] <TASK>\n       kan claim [OPTIONS] --new <TITLE>"
+        override_usage = "kan claim [OPTIONS] <TASK|ISSUE>\n       kan claim [OPTIONS] --new <TITLE>"
     )]
     Claim {
-        #[arg(value_name = "TASK", conflicts_with = "new")]
+        #[arg(value_name = "TASK|ISSUE", conflicts_with = "new")]
         task_id: Option<String>,
         /// Create and claim a task with this title
         #[arg(long, value_name = "TITLE")]
@@ -96,6 +101,16 @@ pub(crate) enum Command {
     },
     /// Release the current session's claim
     Release,
+    /// Link a task to a Jira or Gitea issue, in place of the issue it had
+    ///
+    /// <ISSUE> is a Jira key such as AUTH-123, a Gitea issue such as acme/web#45, or the address of
+    /// either. kan reads the issue first, and links nothing when it can't.
+    Link {
+        #[arg(value_name = "ISSUE")]
+        issue: Option<String>,
+    },
+    /// Take away the link between a task and its issue
+    Unlink,
     /// Add a note to a task
     #[command(override_usage = "kan note [OPTIONS] <TEXT>...")]
     Note {

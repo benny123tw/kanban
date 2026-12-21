@@ -100,7 +100,7 @@ flowchart LR
         ASSIGN["Assignment<br/>claim → branch → unassigned"]
     end
     FFI["UniFFI (M2)<br/>typed records + observer"]
-    EXT["Jira / Gitea<br/>(read-only mapping, M5)"]
+    EXT["Jira / Gitea<br/>(read-only, M5)"]
     subgraph UI["Desktop app (SwiftUI, M2)"]
         MB["Menu bar"]
         WIN["Window: board, timeline, resume"]
@@ -118,7 +118,7 @@ flowchart LR
     ASSIGN --> FFI --> MB
     FFI --> WIN
     FFI -- "on_notification" --> UN
-    EXT -. "read-only" .-> ASSIGN
+    EXT -. "one issue, when asked (§5.8)" .-> CLI
     UI -. "open task / mark done" .-> TASKS
 ```
 
@@ -134,7 +134,7 @@ flowchart LR
 - `KANBAN_HOME` wins if set (tests always use a temp dir and never touch real dirs).
 - macOS: `~/Library/Application Support/kanban/` (⚠️ this branch cannot be executed on Linux; it is compile-time only).
 - Linux: `$XDG_DATA_HOME/kanban/`, or `~/.local/share/kanban/` if unset.
-- In the directory: `events.jsonl` (hook), `events.1.jsonl` (the previous raw generation), `events.archive-*.jsonl` (compacted generations, §7.1), `.events.archive.tmp` (rotation scratch file), `tasks.jsonl` (CLI), `tasks.lock` and `events.lock` (ephemeral lock files), `seen.json` (what you have seen, §7.1), `projects.json` (projects and their repositories, §7.1), `projects.lock` (ephemeral lock file), `raw-events.jsonl` (M0 shell shim only).
+- In the directory: `events.jsonl` (hook), `events.1.jsonl` (the previous raw generation), `events.archive-*.jsonl` (compacted generations, §7.1), `.events.archive.tmp` (rotation scratch file), `tasks.jsonl` (CLI), `tasks.lock` and `events.lock` (ephemeral lock files), `seen.json` (what you have seen, §7.1), `projects.json` (projects and their repositories, §7.1), `issue-servers.json` (the Jira and Gitea servers) and `issues.json` (the last known values of linked issues, §7.1), `projects.lock`, `issue-servers.lock`, and `issues.lock` (ephemeral lock files), `raw-events.jsonl` (M0 shell shim only).
 
 ---
 ## 3. Hook events as documented (verified)
@@ -420,12 +420,13 @@ A **task** is the unit of the board. A task may have many sessions (Claude and C
 
 | Field | Meaning |
 |---|---|
-| `id` | `KAN-1`, `KAN-2`, … (allocated under the lock; 🧪 8 parallel creates do not collide). 💡 When we map to Jira / Gitea later, store an external key separately; do not change this id |
+| `id` | `KAN-1`, `KAN-2`, … (allocated under the lock; 🧪 8 parallel creates do not collide). 💡 A Jira or Gitea issue has its own key in `issue`, and this ID never changes |
 | `title` | Task title |
 | `status` | `open` → `blocked` ⇄ `open` → `done` (`reopen` returns to `open`) |
 | `archived_ms` | Time a done task was archived, cleared by `unarchive` or `reopen` |
 | `bindings[]` | Bound `(repo, branch)` pairs; see §5.5 |
-| `activity[]` | Timeline of claim / note / block / unblock / done / reopen / archive / unarchive / intent / next_step, including which session wrote each entry |
+| `issue` | The Jira or Gitea issue it is linked to (§5.8) |
+| `activity[]` | Timeline of claim / note / block / unblock / done / reopen / archive / unarchive / intent / next_step / link / unlink, including which session wrote each entry |
 | `intent`, `next_step` | What the task set out to do and what comes next, resolved from your edits and the sessions (§6) |
 | `pinned`, `snooze_until_ms` | Your pin, and the time of the last snooze, which stays after it passed (§5.6) |
 
@@ -451,14 +452,16 @@ Replaying these `v: 1` operations yields tasks, the claim map, and the dismissed
 | `dismiss` / `undismiss` | Hide a `session` from the unassigned list, or return it (§5.6). These name no `task`, so they add no task activity. A `claim` for the session also clears its dismissal. |
 | `pin` / `unpin` | Pin an unfinished task, or take the pin off (§5.6) |
 | `snooze` / `unsnooze` | Snooze an unfinished task until `until_ms`, or end the snooze (§5.6). A new `snooze` replaces the last one |
+| `link` / `unlink` | Link the task to the issue in `issue`, in place of the one it had, or take the link away (§5.8) |
 
-`pin`, `unpin`, `snooze`, and `unsnooze` say something about the task, as `dismiss` does about a session. They are not work on it, so they leave `updated_ms` and `activity` alone and make no timeline row. `done` clears both, and `reopen` does not bring them back. What is already so is not written again: a second `pin`, an `unpin` or `unsnooze` with nothing to clear, or a `snooze` until the time that is already set.
+`pin`, `unpin`, `snooze`, and `unsnooze` say something about the task, as `dismiss` does about a session. They are not work on it, so they leave `updated_ms` and `activity` alone and make no timeline row. `done` clears both, and `reopen` does not bring them back. What is already so is not written again: a second `pin`, an `unpin` or `unsnooze` with nothing to clear, or a `snooze` until the time that is already set. The same goes for a `link` to the issue that the task has, and an `unlink` without one.
 
 - 💡 **Why not a JSON file or SQLite:** append-only never overwrites old data; several agents writing at once only need a short file lock; easy to debug (`tail -f`); tests can construct logs directly. Add a SQLite snapshot later if volume requires it (§7.1).
 - Every write is taken under `tasks.lock` (`O_EXCL` create as a lock, standard library only; a lock older than 10 seconds is treated as leftover and removed).
 - A duplicate create of the same id keeps the first; ops that refer to a missing task are ignored; bad lines are skipped and counted (🧪).
 - 🧪 **Version skew (M3).** A `kan` older than the `intent` and `next_step` ops counts those lines as bad lines and skips them, so it shows the derived intent and next step. It still writes its own ops, and a newer `kan` reads the mixed log. Checked on 2026-12-09 by running the `kan` from before the ops against a ledger with them. The health report (M3 PR 6) surfaces the skew. A `kan` or app older than `dismiss` and `undismiss` treats them the same way: it counts each line as a bad line and lists the dismissed sessions as unassigned. Nothing is lost, and a newer version reading the same log hides them again. 🧪 (M4) The same goes for `pin`, `unpin`, `snooze`, and `unsnooze`: a version older than them counts each as a bad line, lists the tasks without the pins, and still notifies about a snoozed task.
 - 🧪 **The `project` field of `create` (M4).** Ops are parsed without rejecting unknown fields, so a `kan` or app older than projects reads such a `create` as before and ignores the field. Checked on 2026-12-20 by running the `kan` of 0.9.0 against a ledger with it. A `create` without the field, from any older version, has no project.
+- 🧪 **`link` and `unlink` (M5).** A `kan` or app older than them counts each as a bad line and shows the task without its issue. A task that `kan claim <issue>` created is there, with the issue's title and the claim. Checked on 2026-12-22 by running the `kan` of 0.11.0 against a ledger with a link. It also wrote a note, and the newer `kan` then read the mixed log.
 
 ### 5.5 Session → task assignment (🧪 `board.rs`)
 
@@ -577,6 +580,90 @@ A **project** is a named group of repositories, such as the web app, the API, an
 - 💡 **A task with neither shows everywhere** so that a task that was created before any session cannot get lost.
 - 💡 **The app remembers the choice per data folder** and shows all projects while a snapshot lacks it. Only a snapshot that lists a project proves that `projects.json` was read, so only such a snapshot that lacks the choice makes the app forget it. A file that can't be read for a moment, which shows no projects, keeps the choice. Deleting the chosen project in the app forgets it at once ([m2-app-ui §4.13](m2-app-ui.md#413-projects-m4)).
 - 💡 **Archive All Done… under a choice archives only the listed tasks.** `archive_all_done` takes the IDs of the done tasks that the Done page lists, under the same lock and count check as before. Archiving every project's done tasks from a page that shows one project would archive tasks the user never saw.
+
+### 5.8 Issue links (🧪 M5, `issues.rs` and `crates/kanban-issues`)
+
+A task can be linked to one issue on a self-hosted Jira or Gitea server ([#246](https://github.com/benny123tw/kanban/issues/246)). Kanban only reads issues. Several tasks can share an issue, so a large one can be split.
+
+**Keys.** The form alone decides what a typed key names, before any request, so a key means the same thing offline.
+
+| Typed | It names |
+|---|---|
+| `KAN-35`, in any case | Kanban's own task, always. An unknown one fails without asking Jira |
+| `AUTH-123` | A Jira issue. A project key starts with a letter and can then have digits and underscores |
+| `acme/web#45` | A Gitea issue |
+| `jira:KAN-12`, `gitea:acme/web#45` | The same, with the system. Only a Jira project named KAN needs it |
+| An address | An issue on the connected server that it matches, with or without a query, a fragment, or a slash at the end |
+| Anything else, such as `45` | An error that shows these forms |
+
+- **The stored form always has the system**: `jira:AUTH-123` or `gitea:acme/web#45`. Kanban shows a key without it, except `jira:KAN-12`, which would read as a task.
+- 💡 **Jira keys become uppercase. Gitea names keep their case but compare without it**, because Gitea takes `Acme/Web` and `acme/web` for one repository.
+- 💡 **An address matches by scheme, host, port, and the path of the base address.** With `https://host/jira` connected, `https://host/browse/AUTH-1` is no issue. A pull request's address is none either.
+- **An address with an `@` is refused**, because it can have a password. An error never repeats such an address, or the query of one.
+
+**Links are history.** `link` and `unlink` are ops in `tasks.jsonl` (§5.4), with the issue in `issue`. A second `link` replaces the first, and an `unlink` records the issue that it took away. A link counts as work on the task, so it has a timeline row and moves `updated_ms`. It is not in Catch Up, like a claim. An agent and you can both link. The issue's status never moves a card, and a card never changes the issue.
+
+**The values are a copy.** The title, status, and assignee can be read again, so they stay out of the logs. `issues.json` holds them for each linked issue, with the address, the time of the read, and the outcome of the last try.
+
+- A failed try keeps the old values and their time. The outcomes are no answer, a server that is restarting or busy (5xx and 429), a certificate that the Mac does not trust, a refused token (401), no permission (403), not found (404), a pull request, and an answer that is no issue, such as a sign-in page with status 200.
+- 💡 **An older result never replaces a newer one**, neither the values nor the last try. The app and `kan` can read an issue at the same time and save in the other order. A saved time that is still to come is from a clock that was wrong, and does not count.
+- 💡 **Losing the file costs only the copy.** A damaged file counts as missing and is replaced. One from a newer version stays as it is. The board shows the links either way.
+- 💡 **Each write drops the issues that no task links to.** It reads `tasks.jsonl` under `issues.lock` for that. A command links first and saves the values after, so a new link is there by then. If saving fails, the link stays and `kan` prints a warning.
+- `TaskView.issue` has the link and the copy. `kan list`, `kan show`, `kan handoff`, and the board read only this file and ask no server.
+
+**`kan claim <issue>`** looks for a task first and asks the server only when there is none.
+
+1. One open task has the issue: the session claims it, without a request.
+2. Several open tasks have it: the command lists them and fails.
+3. 💡 Only done tasks have it: the command lists them, mentions `kan reopen`, and creates nothing. A second task for a finished issue is seldom what the agent wants, and `kan claim --new` with `kan link` still makes one.
+4. No task has it: `kan` reads the issue, then creates, links, and claims a task in one append, with the issue's title. When the issue cannot be read, it creates nothing.
+
+`tasks.lock` is never held during the request. `Kanban::claim_issue` runs once before it and once after, and looks for a task under the lock both times, so two agents that claim a new issue at once share one task.
+
+💡 **An issue that moved keeps its link.** Jira answers an old key with the issue under its new key, and Gitea redirects a renamed repository. A new link stores the key that the server answered with. An existing link stays as it is, because the log is history. When Kanban next reads the issue under the old key, the copy records the new one, and from then on `kan claim` finds the task by either key. Before that read, a claim by the new key finds no task and creates another one.
+
+**Servers.** `issue-servers.json` holds at most one Jira and one Gitea, each with its base address and a random ID. The rules for its writes and versions are those of `projects.json` (§5.7), under `issue-servers.lock`. It never holds a token.
+
+- `Issues::connect` asks the server before it saves anything. For Gitea it uses `/api/v1/repos/issues/search?limit=1`, which needs only issue: Read, and for Jira `/rest/api/2/myself`. A connection replaces the one that its system had and deletes that token.
+- `Issues::disconnect` deletes the token first and then the address. The links and the copies stay.
+
+**Tokens are in the login keychain, through `/usr/bin/security`.** The app is signed ad hoc, so each release has a new code identity. In a test on 2026-12-21 with two builds of a probe app, the second build could not read an item that the first had saved without a password dialog. The data protection keychain refuses an ad-hoc signed app (`-34018`). The identity of `security` does not change with an update, and `kan` reads the token the same way.
+
+- **The cost** is that any program running as you can read the token while the keychain is unlocked. The Gitea token needs only issue: Read. A Jira token has all of its owner's permissions.
+- **An item belongs to one connection and one address.** The settings file is not protected. With the ID alone, an edit of the address there would send the token to another server.
+
+  | Attribute | Value |
+  |---|---|
+  | Account | The ID of the server, which is random and new for each connection. Kanban and Kanban Dev have different IDs, and neither can overwrite or delete the other's token |
+  | Service | `io.github.benny123tw.kanban.issues`, a space, and the base address, such as `https://jira.example.com/jira`. The address is normalized: the scheme and the host in lowercase, no default port, and no slash at the end |
+  | Kind | `Kanban issue token` |
+  | Name | `Kanban: ` and the host, for people |
+
+  - Reading matches the account and the service. An edited address finds nothing, and the error says to connect again in **Settings › Issues**. The same address in another spelling still works.
+  - Deleting matches the account and the kind, so a token does not stay behind when its address was edited.
+  - ✅ `security` ignores every other attribute, such as the comment or the generic one, when it gets both an account and a service. That is why the address is in the service. Checked on macOS 26.5.1 with a temporary keychain.
+- **The token goes in through standard input**, as hex in a line for `security -i`, because the arguments of a process are public. `security -i` can exit with 0 when the command in it failed, so a write counts only when the token reads back.
+- **A locked keychain is an error, not a dialog.** `security` would open a password dialog and wait for it, so Kanban first asks `SecKeychainGetStatus`, which never does. `security` also has 10 seconds.
+- `Token` prints as `Token(hidden)`, and nothing that `security` prints reaches an error.
+
+**Requests** are GET only, one for each issue. ⚠️ No real server has answered yet. The paths and the answers follow the documentation of Jira Data Center and Gitea, and the tests use a server on the local machine.
+
+- **The token goes to the configured origin only.** Kanban follows up to 3 redirects itself, and none to another scheme, host, or port.
+- **One deadline of 10 seconds** covers the lookup of the host, the redirects, and the body. A body can have 2 MiB.
+- **Everything in an answer is untrusted.** The values are printed in a terminal and put in a handoff, so control characters and invisible ones are removed, line breaks become spaces, and a text ends after 300 characters. The invisible ones are `Default_Ignorable_Code_Point` of Unicode. They can turn the direction of a line, or carry text that an agent reads and nobody sees. U+200D and U+FE0F stay for emoji, and U+200C for Persian and some scripts of India. The address of an issue comes from the base address and not from the answer.
+- **macOS decides which certificates to trust**, so a private certificate authority works once the Mac trusts it. There is no way to skip the check. An `http` address works, and `ServerAddress::is_encrypted` lets the app warn about it.
+- **Proxies** come from the usual variables, such as `HTTPS_PROXY`. The sandbox of Claude Code sets them, and lets a command reach the network only that way.
+
+💡 **The HTTP client is ureq with rustls.** The certificate check of macOS came first, then the size of `kan`, then Rust 1.85.
+
+| Client | An empty program grows by | Result |
+|---|---|---|
+| ureq with native-tls | 0.37 MB | Rejected. It uses Secure Transport, which has no TLS 1.3, so it cannot connect to a server that allows only that |
+| ureq with rustls, ring, and `rustls-platform-verifier` | 1.15 MB | Chosen |
+| The same with aws-lc-rs instead of ring | 1.63 MB | Rejected for its size. rustls prefers it for its post-quantum algorithms |
+| The `curl` of macOS | 0 | Rejected. It trusts its own list of certificates first |
+
+`kan` grows from 1.55 MB to 2.83 MB. `kanban-hook` does not change, because the network code is in `kanban-issues` and the hook links only `kanban-core`.
 
 ---
 
@@ -725,10 +812,12 @@ One file under two paths is one entry. If both agents' paths lead to one file, t
   - 💡 **The end of a snooze has a time of its own**, in a third map, `snoozes`, by task ID. The end is the time you chose and not the time of an op. Under the task's own time, seeing the end could hide a note that reaches the log late with an earlier time. The map is left out while it is empty, and the format version stays 1. A version without the map drops it on its next write, and an end that you have seen can then show once more.
 
 - 🧪 **Projects (M4).** `projects.json` sits next to the logs and holds the projects and their repositories (§5.7). It is replaced whole on each change, like `seen.json`, but under `projects.lock`, so two copies of the app and `kan` do not lose each other's changes.
+- 🧪 **Issues (M5).** `issue-servers.json` has the addresses of the connected servers, and `issues.json` has a copy of what they said about each linked issue (§5.8). Both sit next to the logs and are replaced whole, each under a lock of its own. The first is a setting. The second can be read again, so a damaged one is replaced. Tokens are in the login keychain and never in the data directory.
 
 ### 7.2 Workspace layout
 
-- Crates: `kanban-core`, `kanban-hook`, `kanban-cli`, `kanban-ffi`, `uniffi-bindgen`.
+- Crates: `kanban-core`, `kanban-issues`, `kanban-hook`, `kanban-cli`, `kanban-ffi`, `uniffi-bindgen`.
+- 💡 **All network code is in `kanban-issues`** (§5.8). `kanban-core` has no network dependency, so the hook links none. The core still reads and writes the files about issues, because the board needs them without a server.
 - `kanban-ffi` builds an `rlib` for Rust tests, a `staticlib` for the app, and a `cdylib` for binding generation. The binding generator and [Swift build](../swift/Makefile) use the same locked UniFFI version.
 - 💡 Git resolution lives in the core. The CLI, the app, and the shim all use it. The shim runs it only on the events in §4.2 and with a deadline, because it must stay fast.
 
@@ -737,7 +826,7 @@ One file under two paths is one entry. If both agents' paths lead to one file, t
 - Snapshots use owned data for the UniFFI adapter. The Rust `TaskCommand` borrows note text and block reasons. The persisted `TaskOp` owns its data.
 - Main records: `SessionView` (key, agent, cwd, repo, worktree, branch, state, half_done, title, intent, next_step, blocked_reason, resume_command, task_id, assignment, notifiable, …), `TaskView` (id, title, status, rollup, pinned, snoozed until, bindings, activity, sessions), `BoardSnapshot` (tasks, unassigned, dismissed, bad-line counts), `TaskDetail` (task, resume context, timeline, handoff text), `SessionDetail` (session, dismissed, next step, recap, timeline), `BoardNotification` (deliberately not named `Notification`, to avoid clashing with Swift Foundation), `BoardReminder` (§5.6).
 - 🧪 `SessionDetail` covers any session on the board, not only those without a task, because a session can be claimed while its page is open. `session.task_id` then names the task. Its timeline holds only the session's own rows, built by the same code as the session rows of `task_timeline`. Claims, dismissals, and notes stay with the task. Its next step is the session's own `NEXT:` line, and `NEXT: done` or a blank line gives none. Its recap follows the rules in §6.
-- main entry point `Kanban`: `open(dir)`, `snapshot(now)`, `task_detail`, `session_detail_with`, `create_task`, `claim`, `release`, `task_op`, `dismiss_sessions`, `dismiss_ended_sessions`, `undismiss_sessions`, `change_project`. All `&self`.
+- main entry point `Kanban`: `open(dir)`, `snapshot(now)`, `task_detail`, `session_detail_with`, `create_task`, `claim`, `release`, `task_op`, `dismiss_sessions`, `dismiss_ended_sessions`, `undismiss_sessions`, `change_project`, `claim_issue`, `issue_servers`, `issue_copies`. All `&self`. `kanban_issues::Issues` connects a server and reads issues.
 - 🧪 (M4) `create_task(title, by, binding, project, now)` returns `Invalid` when `binding` is in a repository of a project other than `project`, naming that project (§5.7). `kan new --here --project` therefore fails in a worktree of another project's repository, and works when the repository is in that project or in none.
 - `BoardError::Io` carries the failed path and the original `std::io::Error`. The UniFFI adapter maps core errors to its own error type.
 - `Kanban::snapshot` creates a `CommandGitResolver` per read. The resolver's `RefCell` cache stays local to the call, so the UniFFI `Board` can be shared across threads.
@@ -755,7 +844,7 @@ One file under two paths is one entry. If both agents' paths lead to one file, t
 
 ### 7.6 CLI contract (🧪 `kanban-cli`, binary `kan`)
 
-`kan` is the **write interface** for agents (and a terminal convenience for you). Commands should be **short, predictable, and `--json`-able**. The full list is `kan whoami / claim / note / block / unblock / done / reopen / archive / unarchive / pin / unpin / snooze / unsnooze / dismiss / undismiss / intent / next / new / list / show / handoff / release`, plus `kan hooks`, `kan instructions`, and `kan doctor` for setup.
+`kan` is the **write interface** for agents (and a terminal convenience for you). Commands should be **short, predictable, and `--json`-able**. The full list is `kan whoami / claim / link / unlink / note / block / unblock / done / reopen / archive / unarchive / pin / unpin / snooze / unsnooze / dismiss / undismiss / intent / next / new / list / show / handoff / release`, plus `kan hooks`, `kan instructions`, and `kan doctor` for setup.
 
 | Command | Who | What it does |
 |---|---|---|
@@ -771,6 +860,9 @@ One file under two paths is one entry. If both agents' paths lead to one file, t
 | `kan new <title> [--here] [--project <name>]` | human | Open a task; `--here` binds the current git branch (default branches are not bound). `--project` creates it in a project, which it keeps until a session claims it in a repository of another project. With `--here`, the branch's repository must be in that project or in none (§7.3) |
 | `kan claim <task>` | agent | Current session claims a task; missing ids error (**never created silently**) |
 | `kan claim --new <title>` | agent | Open a new task and claim it |
+| `kan claim <issue>` | agent | Claim the open task that is linked to a Jira or Gitea issue, by its key or address. When no task is, read the issue, then create, link, and claim one. It fails and creates nothing when the issue cannot be read, or when several open tasks or only done tasks have it (§5.8) |
+| `kan link <issue> [--task <task>]` | agent / human | Read the issue and link the task to it, in place of the one it had. Links nothing when the issue cannot be read |
+| `kan unlink [--task <task>]` | agent / human | Take the link away, without a request |
 | `kan release` | agent | Drop the claim |
 | `kan note <text>` | agent | Add a note on the current task |
 | `kan block <reason>` | agent | Mark the task blocked (notifies) |
@@ -825,6 +917,8 @@ For task and session commands, `--json` writes a result to stdout. Success inclu
 | `kan project create / rename / delete / star / unstar --json` | `{ok, project: Project}`, as the command left it, or as it was before `delete` |
 | `kan project add-repo / remove-repo --json` | `{ok, project: Project, repository}`, with the repository ID |
 | `kan claim <task> --json` or `kan claim --new <title> --json` | `{ok, task, session, branch}`. The `branch` can be `null`. |
+| `kan claim <issue> --json` | `{ok, task, session, branch, issue, created}`, with the stored key of the task's issue, and whether the command created the task |
+| `kan link <issue> / unlink --json` | `{ok, op, task, session, issue}`. After an `unlink`, `issue` is the one that was taken away, or `null` when there was none. |
 | `kan release --json` | `{ok, session}` |
 | `kan note / block / unblock / done --json` | `{ok, op, task, session}`. The `session` can be `null` when targeting a task directly with `--task`. |
 | `kan reopen / archive / unarchive / pin / unpin / snooze / unsnooze <task> --json` | `{ok, task}` |
@@ -836,7 +930,7 @@ For task and session commands, `--json` writes a result to stdout. Success inclu
 | `kan instructions status / install / uninstall --json` | `{ok, agents[{agent, file_path, resolved_path, state, reason, adoptable, warnings[{kind, path, message}], change{kind, text, diff}, backup_path, changed, error}]}`. `ok` is false when any entry has an `error`, and the exit code is then 1. `change` is what an install changed or, with `--dry-run`, would change. Its `kind` is `add`, `update`, or `adopt`. A warning's `kind` is `not_loaded`, `other_instructions`, or `not_checked`. If `uninstall --all` cannot read the record, the result is `{ok: false, error}`. |
 | `kan doctor --json` | `{ok, data_dir, data_dir_exists, log_files[{name, bytes}], archive_count, archive_bytes, bad_event_lines, bad_task_lines, agents[{agent, config_path, hook_state, events_to_add, events_to_fix, error, last_event_ms}], tools[{name, path, present, executable, matches_app}], reference_tools, path{source, bin_on_path, kan}, findings[{level, code, message}]}`. `ok` is false when any finding is a `warning`, and the exit code is then 1. |
 
-`TaskView` fields: `id`, `title`, `status`, `rollup`, `pinned`, `snoozed_until_ms` (`null` once the time has passed), `blocked_reason`, `created_ms`, `updated_ms`, `done_ms`, `archived_ms`, `bindings[{repo_id, branch, bound_ms}]`, `activity[{op, session, text, ts_ms}]`, `sessions[SessionView]`, `intent{text, source, session_key, ts_ms}`, `next_step{text, source, session_key, agent, ts_ms}`, `repo_ids` (where it was created or claimed), `project_ids` (§5.7). The intent `source` is `first_prompt` or `edited`. The next-step `source` is `session_turn`, `latest_note`, or `edited`.
+`TaskView` fields: `id`, `title`, `status`, `rollup`, `pinned`, `snoozed_until_ms` (`null` once the time has passed), `blocked_reason`, `created_ms`, `updated_ms`, `done_ms`, `archived_ms`, `bindings[{repo_id, branch, bound_ms}]`, `activity[{op, session, text, ts_ms}]`, `sessions[SessionView]`, `intent{text, source, session_key, ts_ms}`, `next_step{text, source, session_key, agent, ts_ms}`, `repo_ids` (where it was created or claimed), `project_ids` (§5.7), `issue{key, shown_key, values{key, title, status, assignee, url, read_ms}, last_try{ts_ms, problem}}` (§5.8). The `issue` is `null` without a link, its `values` and `last_try` before the first read, and `problem` when the last try worked. The intent `source` is `first_prompt` or `edited`. The next-step `source` is `session_turn`, `latest_note`, or `edited`.
 `ResumeContext` fields: `task_id`, `intent`, `latest_note{ts_ms, text, session_key}`, `next_step`, `branch`, `worktree`, `sessions[SessionView]`, `recap{text, source, ts_ms, session_key}`. The recap `source` is `claude_recap` or `codex_thread_title`, and its `ts_ms` can be `null` (§6).
 `SessionView` fields: `key`, `agent`, `session_id`, `cwd`, `repo`, `repo_id`, `worktree`, `branch`, `state`, `ended`, `half_done`, `title`, `intent`, `next_step`, `blocked_reason`, `started_ms`, `last_event_ms`, `resume_command`, `task_id`, `assignment`, `notifiable`.
 
@@ -916,7 +1010,8 @@ The desktop app is the human-readable half of the product. These nine views are 
 
    🧪 (M4) **Copy handoff**, beside the title and in the command palette, copies a Markdown text to paste as the first prompt of a fresh Claude Code or Codex session. `kan handoff <task>` prints the same text. Its sections are the goal, blockers, progress (the recap), decisions and findings (the notes), the next step, where to work, and the first steps to take. A section without a record is left out. The rules:
    - **Core writes the text**, as `TaskDetail.handoff`, so the app and `kan` cannot drift apart.
-   - **It uses only what the detail has already read.** It opens no other file and asks Git nothing more. A check made when you copy can be wrong when you paste, so the text tells the new session to run `git status` and what to do when the worktree is gone. It has no relative times for the same reason.
+   - **It uses only what the detail has already read.** It opens no other file and asks Git nothing more. A check made when you copy can be wrong when you paste, so the text tells the new session to run `git status` and what to do when the worktree is gone. It has no relative times for the same reason, except on the issue.
+   - 🧪 (M5) **The issue comes before the sections**, on a line with its key, title, status, and how long ago Kanban read them, and a line with its address. The values are a copy, and their age says how far to trust them (§5.8). Its texts are single lines without control characters.
    - **Recorded text is quoted.** Prompts, notes, reasons, and recaps become quotes or list items without control characters, and the text opens by calling them records, not instructions. An old prompt then cannot read as an order, and no record can add a heading or a step.
    - **The branch, worktree, and repository come from one session**, the newest one with Git info. Taking each from the newest session that has it could pair one session's branch with another's worktree. Without such a session, the newest branch binding is used, then a session's folder.
    - **The task's other branches are listed too**, from its other sessions and its bindings: the newest 3, with the worktree when a session recorded one. `main` is left out, because it is never bound. A session that only looked around on `main` can be the newest, and its branch alone would hide the one with the work. When there are other branches, the first step does not name one to work on. It tells the agent to compare them with `git log` first, each in its own repository. A folder is listed only for the branch of the newest session that used it.
@@ -1028,7 +1123,7 @@ The [roadmap](roadmap.md) explains the proposed M4–M8 sequence and the decisio
 | **M3 polish** | Session state transitions in the timeline, manual intent / next-step edits (as ops in `tasks.jsonl`), Done and Reopen in the app, drag-to-assign, a health report behind `kan doctor` and a settings page, sidebar views for Working, Waiting for next, and Done, and rotation of `events.jsonl`. See the [M3 plan](m3-plan.md). The ⌘K palette and light theme moved out (#36, #37). | All PRs merged, and the [closeout](m3-plan.md#closeout-results-pr-12) passed on 2026-12-10. |
 | **Release 0.1.0** | Ad-hoc-signed DMG for Benny, one version number, tool replacement after upgrades, idle CPU fix, separate development builds, install and upgrade docs. See the [release plan](release-plan.md). | Released as [v0.1.0](https://github.com/benny123tw/kanban/releases/tag/v0.1.0) on 2026-12-12, after the [release check](release-plan.md#pr-9-results) on `v0.1.0-rc.4`. |
 | **[M4 handoffs, Catch Up and projects](roadmap.md#m4--copy-handoff-catch-up-and-projects)** | Record each session's branch as it was, copy context to another agent, catch up on local activity, pin tasks, snooze reminders, and filter by project or repository | Steps 1 to 5 are done |
-| **[M5 read-only Jira / Gitea mapping](roadmap.md#m5--read-only-jira-and-gitea-issues)** | Link self-hosted issues by external key, suggest links from branches, and refresh title, status and assignee (§13, decisions 2 and 7) | Not started. API research pending |
+| **[M5 read-only Jira / Gitea mapping](roadmap.md#m5--read-only-jira-and-gitea-issues)** | Link self-hosted issues by external key, suggest links from branches, and refresh title, status and assignee (§13, decisions 2 and 7) | 🧪 The core, the servers, and `kan` are done (§5.8). Settings, the card, the detail, and suggestions are left |
 | **[M6 delivery tracking](roadmap.md#m6--pull-requests-ci-and-review)** | Show pull requests, CI, review and merge status alongside local task progress | Proposed |
 | **[M7 parallel work and dependencies](roadmap.md#m7--parallel-work-and-task-dependencies)** | Flag worktree conflicts, and track task dependencies | Proposed |
 | **[M8 optional AI summaries](roadmap.md#m8--optional-ai-summaries-and-prioritization)** | Opt-in summaries and suggested priorities | Only if tasks still lack context after M4 |
@@ -1074,16 +1169,17 @@ The [roadmap](roadmap.md) explains the proposed M4–M8 sequence and the decisio
 These replace the earlier "questions that need a decision." Each says what it means for the design.
 
 1. **Stale is accepted for now.** `needs_input` still turns into "no activity" after 10 minutes without events. A session that really is waiting on you also drops if you walk away; we live with that and revisit if it bites (§5.2).
-2. **`claim` of an unknown key stays an error** until the Jira / Gitea mapping exists. You need `kan claim --new "<title>"`. In M5, `claim <external key>` creates the task only after Kanban finds the issue ([roadmap](roadmap.md#m5--read-only-jira-and-gitea-issues)).
+2. **`claim` of an unknown key stays an error** for a `KAN-` ID. You need `kan claim --new "<title>"`. For an issue, decision 12 replaces this one.
 3. **`--session` is fine for several Codex sessions in one worktree.** No "one agent per worktree" rule. M0 then found `CODEX_SESSION_ID` in the Codex shell, so an agent calling `kan` is identified without `--session`; the CLI errors and lists candidates only when it falls back to cwd and the cwd is ambiguous (§7.6).
 4. **Only `main` is the default branch.** `master`, `develop`, `dev` and `trunk` are treated like any other branch and can bind a task (§5.5). 🧪 This is what the code does today (`is_default_branch`).
 5. **macOS 26.5.1.** The deployment target may be macOS 26 (§9.3).
 6. **Uses Claude Code + Codex, plus both desktop apps.** Hooks must work there too. [M3 PR 0](m3-plan.md#pr-0-results) ([#41](https://github.com/benny123tw/kanban/issues/41)).
-7. **Jira and Gitea are self-hosted, and you can create API tokens without restriction.** The read-only mapping stays a later milestone (M5), not a blocker.
+7. **Jira and Gitea are self-hosted, and you can create API tokens without restriction.** Decision 12 has the mapping.
 8. **Idle sessions age out after 12 hours by default.** (Benny, 2026-12-12) A closed terminal, killed process, or desktop app can leave a session that never sends `SessionEnd`. In the M3 closeout, closing an interactive Codex 0.175.0 terminal at an approval logged `Interrupt` without `SessionEnd`. Use the last activity time for every agent so the same rule works across CLIs and desktop apps (§5.3). [Issue #61](https://github.com/benny123tw/kanban/issues/61)
 9. **Archive finished tasks with an append-only op.** (Benny, 2026-12-12) Archiving clears finished tasks off the board while preserving their detail and history. Archived tasks keep Done status, including its session assignment and notification rules. They are accessible through `kan show`, `kan list --archived`, and the Done section's archived list. Single and bulk archiving append `v: 1` operations. Older CLI and app versions skip `archive` and `unarchive` as bad lines, which Health reports. A rollback to those versions after writing archive operations requires restoring the pre-upgrade data backup. [Issue #38](https://github.com/benny123tw/kanban/issues/38), [Log compatibility and rollback](release-plan.md#facts-that-shape-the-plan)
 10. **Show an agent's recap on the task, best effort.** (Benny, 2026-12-12) The detail and `kan show` show the latest Claude `away_summary`, or the Codex thread title when Codex has no recap, with its source and age. The recap sits beside the intent and the next step, never in their place. The formats are undocumented, so each read is bounded (the last 1 MiB of a transcript, the last 4 MiB of the Codex index) and anything unexpected shows nothing (§6). Codex's SQLite state is not read, so `kanban-core` stays std only. [Issue #46](https://github.com/benny123tw/kanban/issues/46)
 11. **Archive old Done tasks automatically.** (Benny, 2026-12-14) Done tasks pile up, and few people archive them by hand. **Settings › General** offers **Off**, 1, 7, or 30 days, on at 7 days by default. The app runs the pass at launch and then once a day, and `kan archive --done-before <duration>` does the same from cron or a terminal. The clock is `done_ms`, so later notes do not delay the archive. A task unarchived since its latest `done` stays until it is finished again. The verb stays **archived**. The app writes `by: "auto"` and shows the actor as **Kanban**. `kan` writes `by: "user"` because a person ran it. Older app versions show `by: "auto"` as “You”, and nothing fails ([m2-app-ui §4.8](m2-app-ui.md#48-settings)). [Issue #135](https://github.com/benny123tw/kanban/issues/135)
+12. **Link tasks to Jira and Gitea issues, read-only.** (Benny, 2026-12-21) A task has at most one issue, and the form of a key alone says which system it is for. `claim <issue>` creates a task only after Kanban read the issue. The two statuses stay side by side, and neither changes the other. Tokens are in the login keychain through `/usr/bin/security` (§5.8). [Issue #246](https://github.com/benny123tw/kanban/issues/246)
 
 **Choices I made that you may overrule:** the `KAN-` id prefix (§1.2), the lower-case data dir `kanban`, the entry-point type name `Kanban`, and the install dir `~/.kanban/bin`.
 

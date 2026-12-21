@@ -210,6 +210,19 @@ private func detail(
   #expect(projection.activity.map(\.text) == [nil, "Review the copy", "Ship the resume panel"])
 }
 
+@Test func issueRowsNameTheIssueInTheAction() {
+  let timeline = [
+    entry(.issueLinked, friday - 240_000, text: "AUTH-123", session: "claude:7f3a90", agent: "claude", by: "agent"),
+    entry(.issueUnlinked, friday - 120_000, text: "AUTH-123", by: "user"),
+  ]
+  let rows = DetailProjection(detail: detail(task("KAN-21", .idle), timeline: timeline), timeZone: utc).activity
+
+  #expect(rows.map(\.action) == ["unlinked AUTH-123", "linked AUTH-123"])
+  #expect(rows.map(\.who) == ["You", "Claude"])
+  #expect(rows.map(\.marker) == [.op, .op])
+  #expect(rows.map(\.text) == [nil, nil])
+}
+
 @Test func absoluteTimeUsesClockWeekdayThenDate() {
   #expect(AbsoluteTime.short(friday - 60_000, now: friday, timeZone: utc) == "09:59")
   #expect(AbsoluteTime.short(friday - 86_400_000, now: friday, timeZone: utc) == "Thu")

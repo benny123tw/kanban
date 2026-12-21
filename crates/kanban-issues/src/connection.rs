@@ -1,0 +1,285 @@
+use std::time::Duration;
+
+use kanban_core::issues::{IssueServer, IssueServerStore, ServerAddress};
+use kanban_core::{now_ms, IssueKey, IssueProblem, IssueSystem, IssueValues};
+use serde::de::IgnoredAny;
+use serde::Deserialize;
+use ureq::http::HeaderValue;
+use ureq::Proxy;
+
+use crate::error::{IssueError, ServerError};
+use crate::http::Client;
+use crate::token::{Token, TokenStore};
+
+const TIMEOUT: Duration = Duration::from_secs(10);
+const MAX_TEXT_CHARS: usize = 300;
+
+/// The connected servers and their tokens. A call can wait for a server or the keychain, so a caller holds no lock.
+pub struct Issues<S> {
+    servers: IssueServerStore,
+    tokens: S,
+}
+
+impl<S: TokenStore> Issues<S> {
+    pub fn new(servers: IssueServerStore, tokens: S) -> Self {
+        Self { servers, tokens }
+    }
+
+    /// Checks that the server answers, takes the token, and lets it read issues. Only then it saves both, in place of
+    /// the connection that the system had.
+    pub fn connect(
+        &self,
+        system: IssueSystem,
+        address: ServerAddress,
+        token: &Token,
+    ) -> Result<IssueServer, IssueError> {
+        Connection::new(system, address.clone(), token).check()?;
+        let server = IssueServer::new(address);
+        let written = self.tokens.write(&server, token);
+        let saved = written.map_err(IssueError::from).and_then(|()| {
+            let replaced = self.servers.connect(system, server.clone())?;
+            Ok(replaced)
+        });
+        // Nothing can find a token without the ID of its server, so the one that is no longer in the settings goes. The
+        // outcome stands even when the keychain refuses that.
+        let unused = match &saved {
+            Ok(replaced) => replaced.as_ref(),
+            Err(_) => Some(&server),
+        };
+        if let Some(unused) = unused {
+            let _ = self.tokens.delete(unused);
+        }
+        saved.map(|_| server)
+    }
+
+    /// Deletes the token, then the address. The links and the copies of their issues stay.
+    pub fn disconnect(&self, system: IssueSystem) -> Result<(), IssueError> {
+        if let Some(server) = self.servers.load()?.get(system) {
+            self.tokens.delete(server)?;
+            self.servers.disconnect(system, &server.id)?;
+        }
+        Ok(())
+    }
+
+    /// The connection to the server that has the issue. It reads the token, and sends nothing.
+    pub fn open(&self, system: IssueSystem) -> Result<Connection, IssueError> {
+        let servers = self.servers.load()?;
+        let server = servers
+            .get(system)
+            .ok_or(IssueError::NotConnected(system))?;
+        let token = self
+            .tokens
+            .read(server)?
+            .ok_or_else(|| IssueError::NoToken(system, server.address.clone()))?;
+        Ok(Connection::new(system, server.address.clone(), &token))
+    }
+}
+
+/// One server and its token, for any number of reads
+pub struct Connection {
+    system: IssueSystem,
+    client: Client,
+}
+
+impl Connection {
+    fn new(system: IssueSystem, address: ServerAddress, token: &Token) -> Self {
+        Self::with(system, address, token, Proxy::try_from_env(), TIMEOUT)
+    }
+
+    fn with(
+        system: IssueSystem,
+        address: ServerAddress,
+        token: &Token,
+        proxy: Option<Proxy>,
+        timeout: Duration,
+    ) -> Self {
+        let scheme = match system {
+            IssueSystem::Jira => "Bearer",
+            IssueSystem::Gitea => "token",
+        };
+        let authorization = HeaderValue::from_str(&format!("{scheme} {}", token.secret()))
+            .expect("a token is visible ASCII");
+        Self {
+            system,
+            client: Client::new(address, authorization, proxy, timeout),
+        }
+    }
+
+    /// Whether the token can read issues
+    pub fn check(&self) -> Result<(), IssueError> {
+        let answer = match self.system {
+            IssueSystem::Jira => {
+                #[derive(Deserialize)]
+                struct Myself {
+                    #[serde(rename = "displayName")]
+                    _display_name: String,
+                }
+                self.client.get("/rest/api/2/myself").map(|_: Myself| ())
+            }
+            // It needs the issue permission alone. The other endpoints that take a token need more.
+            IssueSystem::Gitea => self
+                .client
+                .get("/api/v1/repos/issues/search?limit=1")
+                .map(|_: Vec<IgnoredAny>| ()),
+        };
+        answer.map_err(|problem| self.error(None, problem).into())
+    }
+
+    /// `key` is of this connection's system.
+    pub fn read(&self, key: &IssueKey) -> Result<IssueValues, ServerError> {
+        let answer = match key.system() {
+            IssueSystem::Jira => self.jira(key),
+            IssueSystem::Gitea => self.gitea(key),
+        };
+        answer.map_err(|problem| self.error(Some(key), problem))
+    }
+
+    fn error(&self, key: Option<&IssueKey>, problem: IssueProblem) -> ServerError {
+        ServerError {
+            system: self.system,
+            host: self.client.address().host().to_owned(),
+            key: key.cloned(),
+            problem,
+            ts_ms: now_ms(),
+        }
+    }
+
+    fn jira(&self, key: &IssueKey) -> Result<IssueValues, IssueProblem> {
+        #[derive(Deserialize)]
+        struct Issue {
+            key: String,
+            fields: Fields,
+        }
+        #[derive(Deserialize)]
+        struct Fields {
+            summary: String,
+            status: Status,
+            assignee: Option<User>,
+        }
+        #[derive(Deserialize)]
+        struct Status {
+            name: String,
+        }
+        #[derive(Deserialize)]
+        #[serde(rename_all = "camelCase")]
+        struct User {
+            display_name: String,
+        }
+        let key = key.bare();
+        let issue: Issue = self.client.get(&format!(
+            "/rest/api/2/issue/{key}?fields=summary,status,assignee"
+        ))?;
+        let key = IssueKey::jira(&issue.key).ok_or(IssueProblem::UnexpectedAnswer)?;
+        let assignee = issue.fields.assignee.map(|user| user.display_name);
+        self.values(
+            key,
+            &issue.fields.summary,
+            &issue.fields.status.name,
+            assignee,
+        )
+    }
+
+    fn gitea(&self, key: &IssueKey) -> Result<IssueValues, IssueProblem> {
+        #[derive(Deserialize)]
+        struct Issue {
+            number: u64,
+            title: String,
+            state: State,
+            assignees: Option<Vec<User>>,
+            pull_request: Option<IgnoredAny>,
+            repository: Repository,
+        }
+        #[derive(Deserialize)]
+        #[serde(rename_all = "lowercase")]
+        enum State {
+            Open,
+            Closed,
+        }
+        #[derive(Deserialize)]
+        struct User {
+            login: String,
+            #[serde(default)]
+            full_name: String,
+        }
+        #[derive(Deserialize)]
+        struct Repository {
+            full_name: String,
+        }
+        let (repository, number) = (key.name(), key.number());
+        let issue: Issue = self
+            .client
+            .get(&format!("/api/v1/repos/{repository}/issues/{number}"))?;
+        if issue.pull_request.is_some() {
+            return Err(IssueProblem::PullRequest);
+        }
+        let key = IssueKey::gitea_issue(&issue.repository.full_name, issue.number)
+            .ok_or(IssueProblem::UnexpectedAnswer)?;
+        let status = match issue.state {
+            State::Open => "Open",
+            State::Closed => "Closed",
+        };
+        let names = issue.assignees.unwrap_or_default().into_iter();
+        let names = names.map(|user| match user.full_name.trim() {
+            "" => user.login,
+            name => name.to_owned(),
+        });
+        let assignee = names.collect::<Vec<_>>().join(", ");
+        self.values(key, &issue.title, status, Some(assignee))
+    }
+
+    fn values(
+        &self,
+        key: IssueKey,
+        title: &str,
+        status: &str,
+        assignee: Option<String>,
+    ) -> Result<IssueValues, IssueProblem> {
+        let title = match one_line(title) {
+            title if title.is_empty() => key.shown(),
+            title => title,
+        };
+        Ok(IssueValues {
+            title,
+            status: one_line(status),
+            assignee: assignee
+                .map(|name| one_line(&name))
+                .filter(|name| !name.is_empty()),
+            // Built from the configured address, because the answer could name any other one.
+            url: self.client.address().issue_url(&key),
+            key,
+            read_ms: now_ms(),
+        })
+    }
+}
+
+/// These texts are printed in a terminal and put in a handoff. A control character could drive the terminal, and an
+/// invisible one could give an agent text that nobody sees, or make a line read as something else.
+fn one_line(text: &str) -> String {
+    let text: String = text
+        .chars()
+        .filter(|&c| c.is_whitespace() || is_joiner(c) || !(c.is_control() || is_invisible(c)))
+        .collect();
+    if text.chars().all(|c| c.is_whitespace() || is_joiner(c)) {
+        return String::new();
+    }
+    let line = text.split_whitespace().collect::<Vec<_>>().join(" ");
+    line.chars().take(MAX_TEXT_CHARS).collect()
+}
+
+/// Emoji need U+200D and U+FE0F. Persian and some scripts of India need U+200C.
+fn is_joiner(c: char) -> bool {
+    matches!(c, '\u{200c}' | '\u{200d}' | '\u{fe0f}')
+}
+
+/// `Default_Ignorable_Code_Point` of Unicode, with the marks for annotations (U+FFF9 to U+FFFB)
+fn is_invisible(c: char) -> bool {
+    matches!(c,
+        '\u{ad}' | '\u{34f}' | '\u{61c}' | '\u{115f}'..='\u{1160}' | '\u{17b4}'..='\u{17b5}'
+        | '\u{180b}'..='\u{180f}' | '\u{200b}'..='\u{200f}' | '\u{202a}'..='\u{202e}'
+        | '\u{2060}'..='\u{206f}' | '\u{3164}' | '\u{fe00}'..='\u{fe0f}' | '\u{feff}' | '\u{ffa0}'
+        | '\u{fff0}'..='\u{fffb}' | '\u{1bca0}'..='\u{1bca3}' | '\u{1d173}'..='\u{1d17a}'
+        | '\u{e0000}'..='\u{e0fff}')
+}
+
+#[cfg(test)]
+mod tests;

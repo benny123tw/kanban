@@ -2,10 +2,12 @@
 
 use std::collections::HashSet;
 
+use crate::ago;
 use crate::board::{SessionView, TaskView};
 use crate::detail::{Intent, IntentSource, NextStepSource};
 use crate::git::is_default_branch;
 use crate::hooks::Agent;
+use crate::issues::TaskIssue;
 use crate::recap::{Recap, RecapSource};
 use crate::schema::PROMPT_CHARS;
 use crate::session::{Session, SessionState};
@@ -259,7 +261,12 @@ fn present(text: &str) -> Option<&str> {
 }
 
 /// `sessions` supplies each session's transcript path and turns, which `SessionView` does not carry.
-pub(crate) fn handoff_text(task: &TaskView, recap: Option<&Recap>, sessions: &[Session]) -> String {
+pub(crate) fn handoff_text(
+    task: &TaskView,
+    recap: Option<&Recap>,
+    sessions: &[Session],
+    now_ms: u64,
+) -> String {
     let opening = opening(task);
     let place = Place::of(task);
     let notes = notes(&task.activity);
@@ -288,12 +295,11 @@ pub(crate) fn handoff_text(task: &TaskView, recap: Option<&Recap>, sessions: &[S
         ),
     ];
 
+    let issue = task.issue.as_ref().map(|issue| issue_lines(issue, now_ms));
     let mut blocks = vec![opening];
-    blocks.push(if sections.iter().all(|(_, body)| body.is_empty()) {
-        NO_RECORDS.to_owned()
-    } else {
-        RECORDS.to_owned()
-    });
+    let has_records = issue.is_some() || sections.iter().any(|(_, body)| !body.is_empty());
+    blocks.push(if has_records { RECORDS } else { NO_RECORDS }.to_owned());
+    blocks.extend(issue);
     blocks.extend(finished(task));
     blocks.extend(still_running(task));
     for (heading, body) in sections {
@@ -318,6 +324,21 @@ fn opening(task: &TaskView) -> String {
         title if title.is_empty() => lead,
         title => format!("{lead}: {title}"),
     }
+}
+
+/// The values are a copy, so the text says how old they are. Nothing here asks the server.
+fn issue_lines(issue: &TaskIssue, now_ms: u64) -> String {
+    let key = single_line(&issue.shown_key);
+    let Some(values) = &issue.values else {
+        return format!("Issue: {key}");
+    };
+    format!(
+        "Issue: {key} {} ({}, read {})\n       {}",
+        single_line(&values.title),
+        single_line(&values.status),
+        ago(now_ms, values.read_ms),
+        single_line(&values.url)
+    )
 }
 
 /// A session that started from a handoff has the handoff as its first prompt, which states no goal.

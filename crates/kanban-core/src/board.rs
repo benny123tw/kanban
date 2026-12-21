@@ -4,6 +4,7 @@ use std::path::Path;
 
 use crate::detail::{task_intent, task_next_step, Intent, NextStep};
 use crate::git::{GitInfo, GitResolver};
+use crate::issues::TaskIssue;
 use crate::projects::{task_project_ids, Project};
 use crate::schema::trunc_chars;
 use crate::session::{
@@ -96,6 +97,9 @@ pub struct TaskView {
     /// The projects of `repo_ids`, or, while it has none, the project it was created in
     #[serde(default)]
     pub project_ids: Vec<String>,
+    /// The Jira or Gitea issue it is linked to
+    #[serde(default)]
+    pub issue: Option<TaskIssue>,
     pub activity: Vec<TaskNote>,
     pub sessions: Vec<SessionView>,
     /// What the task set out to do: a hand edit, else the first prompt
@@ -591,6 +595,7 @@ pub fn build_board(
                 bindings: t.bindings.clone(),
                 repo_ids: t.repo_ids.clone(),
                 project_ids: task_project_ids(projects, &t.repo_ids, t.project.as_deref()),
+                issue: t.issue.clone().map(TaskIssue::unread),
                 activity: t.activity.clone(),
                 intent: task_intent(t, &sessions),
                 next_step: task_next_step(t, &sessions),

@@ -2,6 +2,7 @@ use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
 
 use crate::board::{BoardSnapshot, SessionView, TaskView};
+use crate::issues::IssueKey;
 use crate::recap::Recap;
 use crate::session::{Session, SessionState};
 use crate::task::{Task, TaskNote, TaskOp, TaskOpKind};
@@ -26,6 +27,10 @@ pub enum TimelineEntryKind {
     IntentEdited,
     /// `next_step` op; `text` is None when the edit was cleared
     NextStepEdited,
+    /// `link` op; `text` is the issue's key as people see it
+    IssueLinked,
+    /// `unlink` op; `text` is the key of the issue it took away
+    IssueUnlinked,
     /// A session's `started_ms`
     SessionStarted,
     /// The session started a turn or resumed work
@@ -44,7 +49,7 @@ pub enum TimelineEntryKind {
 pub struct TimelineEntry {
     pub ts_ms: u64,
     pub kind: TimelineEntryKind,
-    /// Op text (title, note, block reason, edit), or the session title for session rows
+    /// Op text (title, note, block reason, edit), an issue's key, or the session title for session rows
     pub text: Option<String>,
     /// The session that wrote the op, or the session a session row describes
     pub session_key: Option<String>,
@@ -337,6 +342,9 @@ pub(crate) fn task_timeline(
             TaskOpKind::Unarchive => TimelineEntryKind::Unarchived,
             TaskOpKind::Intent => TimelineEntryKind::IntentEdited,
             TaskOpKind::NextStep => TimelineEntryKind::NextStepEdited,
+            TaskOpKind::Link if op.issue.is_none() => continue,
+            TaskOpKind::Link => TimelineEntryKind::IssueLinked,
+            TaskOpKind::Unlink => TimelineEntryKind::IssueUnlinked,
             TaskOpKind::Dismiss
             | TaskOpKind::Undismiss
             | TaskOpKind::Pin
@@ -357,6 +365,9 @@ pub(crate) fn task_timeline(
                 .map(str::trim)
                 .filter(|text| !text.is_empty())
                 .map(str::to_owned),
+            TimelineEntryKind::IssueLinked | TimelineEntryKind::IssueUnlinked => {
+                op.issue.as_ref().map(IssueKey::shown)
+            }
             _ => op.text.clone(),
         };
         timeline.push(TimelineEntry {

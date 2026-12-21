@@ -9,7 +9,7 @@ use crate::hooks::Agent;
 /// The workflow text that both agents get.
 pub const TEMPLATE: &str = include_str!("template.md");
 /// Raise this with every change to the template, so that an older `kan` leaves a newer text alone.
-pub const TEMPLATE_REVISION: u32 = 2;
+pub const TEMPLATE_REVISION: u32 = 3;
 
 const BEGIN: &str = "<!-- kanban:begin -->";
 const END: &str = "<!-- kanban:end -->";

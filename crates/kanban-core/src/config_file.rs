@@ -6,6 +6,9 @@ use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 
+use serde::de::DeserializeOwned;
+use serde::{Deserialize, Serialize};
+
 #[cfg(unix)]
 use std::os::unix::fs::OpenOptionsExt;
 
@@ -74,6 +77,42 @@ pub(crate) fn read_file(path: &Path) -> Result<Option<FileContents>, BoardError>
         bytes,
         permissions: metadata.permissions(),
     }))
+}
+
+/// Reads one of Kanban's own settings files. A missing one is None, and one from a newer version is an error.
+pub(crate) fn read_versioned<T: DeserializeOwned>(
+    path: &Path,
+    version: u64,
+) -> Result<Option<T>, BoardError> {
+    #[derive(Deserialize)]
+    struct Header {
+        version: u64,
+    }
+    let Some(file) = read_file(path)? else {
+        return Ok(None);
+    };
+    let header: Header =
+        serde_json::from_slice(&file.bytes).map_err(|e| invalid_config(path, e))?;
+    if header.version > version {
+        return Err(BoardError::Unavailable(format!(
+            "{} comes from a newer version of Kanban",
+            path.display()
+        )));
+    }
+    serde_json::from_slice(&file.bytes)
+        .map(Some)
+        .map_err(|e| invalid_config(path, e))
+}
+
+/// Replaces one of Kanban's own files. The caller holds the lock that its writers share, so only a writer that was
+/// killed leaves a staged file.
+pub(crate) fn replace_json(path: &Path, value: &impl Serialize) -> Result<(), BoardError> {
+    let staged = sidecar(path, STAGED_SUFFIX);
+    remove_if_present(&staged)?;
+    let mut bytes =
+        serde_json::to_vec_pretty(value).map_err(|e| BoardError::Invalid(e.to_string()))?;
+    bytes.push(b'\n');
+    StagedFile::write(staged, &bytes, None)?.rename(path)
 }
 
 /// One change to a config file that can also hold the user's own text. `path` is where the agent looks for the

@@ -11,7 +11,10 @@ kan show <task>             details, agent recap, resume command, activity
 kan handoff <task>          text that a new agent session can continue the task from
 kan new <title> [--here]    open a task (--here binds the current git branch; --project <name> puts it in a project)
 kan claim <task>            current session claims a task
+kan claim <issue>           claim the task of a Jira or Gitea issue, or create one from it
 kan claim --new <title>     open a new task and claim it
+kan link <issue>            link a task to an issue, in place of the one it had
+kan unlink                  take the link away
 kan release                 drop the claim
 kan note <text>             add a note on the current task
 kan block <reason>          mark the task blocked (notifies)
@@ -39,13 +42,39 @@ Common flags: --json, --session <agent:id>, --task <task>
 
 ## Continue a task in a new session
 
-`kan handoff <task>` prints what the board recorded about a task: the goal, blockers, the last recap, notes, the next step, and the branch and worktree. Paste it as the first prompt of a new Claude Code or Codex session:
+`kan handoff <task>` prints what the board recorded about a task: its issue, the goal, blockers, the last recap, notes, the next step, and the branch and worktree. Paste it as the first prompt of a new Claude Code or Codex session:
 
 ```
 kan handoff KAN-42 | pbcopy
 ```
 
 The command changes nothing and needs no current session. **Copy handoff** in the app copies the same text. Read it before you paste it into an agent that runs somewhere else, because it contains your prompts, notes, and local paths. [DESIGN §9.0](DESIGN.md#90-what-the-desktop-app-must-show-required) has the rules for the text.
+
+## Link a task to a Jira or Gitea issue
+
+A task can have one issue, and several tasks can share one. Kanban only reads issues, so the task and the issue keep their own statuses.
+
+```
+kan claim AUTH-123                  a Jira issue
+kan claim acme/web#45               a Gitea issue
+kan claim https://jira.example.com/browse/AUTH-123
+kan link AUTH-123 --task KAN-42     link by hand, in place of the issue it had
+kan unlink --task KAN-42
+```
+
+`KAN-42` always names a task of Kanban. For an issue of a Jira project named KAN, write `jira:KAN-42`.
+
+`kan claim <issue>` claims the open task that has the issue. It asks no server for that, so it works offline. When no task has the issue, `kan` reads it, then creates a task with its title, links it, and claims it. The command fails and creates nothing when:
+
+- the issue is not found, or the server does not answer
+- several open tasks have the issue. `kan` lists them, and you claim one by its ID
+- only done tasks have it. Run `kan reopen` on one, or open a new task with `kan claim --new "<title>"`
+
+`kan show`, `kan list`, and `kan handoff` print the values that Kanban last read, with their age in `show` and `handoff`. They never ask the server.
+
+The servers are in **Settings › Issues** of the app, at most one Jira and one Gitea. Their tokens are in your macOS keychain, where any program that runs as you can read them. [DESIGN §5.8](DESIGN.md#58-issue-links--m5-issuesrs-and-crateskanban-issues) has the rules.
+
+An agent in a sandbox without network access gets “didn’t answer” for every new issue. `kan` uses the proxy that `HTTPS_PROXY` and the other usual variables name.
 
 ## Clear finished tasks
 

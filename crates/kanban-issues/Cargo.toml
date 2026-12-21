@@ -1,0 +1,17 @@
+[package]
+name = "kanban-issues"
+description = "reads issues from the Jira and Gitea servers that tasks link to, and keeps their tokens in the keychain"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[dependencies]
+kanban-core = { path = "../kanban-core" }
+rustls = { version = "0.23.42", default-features = false, features = ["ring", "std", "tls12"] }
+serde.workspace = true
+serde_json.workspace = true
+ureq = { version = "3.6", default-features = false, features = ["platform-verifier", "rustls-no-provider", "socks-proxy"] }
+
+[dev-dependencies]
+tempfile.workspace = true

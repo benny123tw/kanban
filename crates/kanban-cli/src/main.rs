@@ -1,5 +1,6 @@
 mod cli;
 mod instructions;
+mod issues;
 mod picker;
 
 use clap::{error::ErrorKind, CommandFactory, Parser};
@@ -13,10 +14,12 @@ use kanban_core::projects::{
 };
 use kanban_core::resolve::{find_session, resolve_session, ResolvedSession, SessionEnv};
 use kanban_core::{
-    now_ms, BoardError, BoardSnapshot, ClaimTarget, CommandGitResolver, GitInfo, IntentSource,
+    ago, now_ms, BoardError, BoardSnapshot, ClaimTarget, CommandGitResolver, GitInfo, IntentSource,
     Kanban, NextStepSource, Project, RecapPolicy, RecapSource, Repository, Scope, SessionState,
-    SessionView, TaskCommand, TaskRollup, TaskStatus, TaskView, TimelineEntryKind, DAY_MS,
+    SessionView, TaskCommand, TaskRollup, TaskStatus, TaskView, TimelineEntryKind, TypedKey,
+    DAY_MS,
 };
+use kanban_issues::IssueError;
 use serde_json::{json, Value};
 use std::io::{self, IsTerminal};
 use std::path::{Path, PathBuf};
@@ -60,16 +63,30 @@ fn main() -> ExitCode {
     let json = cli.json;
     match run(cli) {
         Ok(code) => code,
-        Err(e) => {
+        Err(Failure(message)) => {
             if json {
-                println!("{}", json!({"ok": false, "error": e.to_string()}));
+                println!("{}", json!({"ok": false, "error": message}));
             } else {
-                let message = e.to_string();
                 let lines: Vec<_> = message.lines().map(terminal_line).collect();
                 eprintln!("kan: {}", lines.join("\n"));
             }
             ExitCode::from(1)
         }
+    }
+}
+
+/// Why `kan` exits with 1, in the words that it prints
+struct Failure(String);
+
+impl From<BoardError> for Failure {
+    fn from(error: BoardError) -> Self {
+        Self(error.to_string())
+    }
+}
+
+impl From<IssueError> for Failure {
+    fn from(error: IssueError) -> Self {
+        Self(error.to_string())
     }
 }
 
@@ -126,7 +143,7 @@ impl Ctx {
     }
 }
 
-fn run(cli: Cli) -> Result<ExitCode, BoardError> {
+fn run(cli: Cli) -> Result<ExitCode, Failure> {
     let command = cli.command.unwrap_or(Command::List {
         all: false,
         archived: false,
@@ -134,11 +151,12 @@ fn run(cli: Cli) -> Result<ExitCode, BoardError> {
         repo: None,
     });
     match command {
-        Command::Hooks { command } => return cmd_hooks(command, cli.json),
+        Command::Hooks { command } => return Ok(cmd_hooks(command, cli.json)?),
         Command::Instructions { command } => {
-            return instructions::run(&hook_home("instructions")?, command, cli.json)
+            let home = hook_home("instructions")?;
+            return Ok(instructions::run(&home, command, cli.json)?);
         }
-        Command::Doctor { app } => return cmd_doctor(app, cli.json),
+        Command::Doctor { app } => return Ok(cmd_doctor(app, cli.json)?),
         _ => {}
     }
     let ctx = Ctx {
@@ -190,12 +208,24 @@ fn run(cli: Cli) -> Result<ExitCode, BoardError> {
         ),
         Command::Project { command } => cmd_project(&ctx, command.unwrap_or(ProjectCommand::List)),
         Command::Claim { task_id, new } => {
-            let target = new
-                .map(ClaimTarget::New)
-                .or_else(|| task_id.map(ClaimTarget::Existing))
-                .ok_or_else(|| BoardError::Invalid("missing task id, or --new \"title\"".into()))?;
+            let typed = task_id.map(|typed| TypedKey::parse(&typed)).transpose()?;
+            let target = match (new, typed) {
+                (Some(title), _) => ClaimTarget::New(title),
+                (None, Some(TypedKey::Task(id))) => ClaimTarget::Existing(id),
+                (None, Some(issue)) => {
+                    return issues::claim(&ctx, issue).map(|()| ExitCode::SUCCESS)
+                }
+                (None, None) => {
+                    let message = "missing task id, or --new \"title\"";
+                    return Err(BoardError::Invalid(message.into()).into());
+                }
+            };
             cmd_claim(&ctx, target)
         }
+        Command::Link { issue } => {
+            return issues::link(&ctx, issue.as_deref()).map(|()| ExitCode::SUCCESS)
+        }
+        Command::Unlink => return issues::unlink(&ctx).map(|()| ExitCode::SUCCESS),
         Command::Release => cmd_release(&ctx),
         Command::Note { text } => {
             cmd_task_op(&ctx, TaskCommand::Note(&required_text(&text, "note text")?))
@@ -259,6 +289,7 @@ fn run(cli: Cli) -> Result<ExitCode, BoardError> {
         }
     }
     .map(|()| ExitCode::SUCCESS)
+    .map_err(Failure::from)
 }
 
 fn hook_home(command: &str) -> Result<HookHome, BoardError> {
@@ -634,16 +665,6 @@ fn edit_text(words: &[String], clear: bool, what: &str) -> Result<String, BoardE
     }
 }
 
-fn ago(now: u64, then: u64) -> String {
-    let s = now.saturating_sub(then) / 1000;
-    match s {
-        0..=59 => "just now".into(),
-        60..=3599 => format!("{}m ago", s / 60),
-        3600..=86_399 => format!("{}h ago", s / 3600),
-        _ => format!("{}d ago", s / 86_400),
-    }
-}
-
 fn time_left(now: u64, until: u64) -> String {
     let minutes = until.saturating_sub(now).div_ceil(60_000);
     match minutes {
@@ -743,6 +764,9 @@ fn cmd_list(ctx: &Ctx, snap: &BoardSnapshot, all: bool, archived: bool) -> Resul
             ago(snap.now_ms, t.updated_ms),
             attention_marks(snap.now_ms, t)
         );
+        if let Some(issue) = &t.issue {
+            issues::print_in_list(issue);
+        }
         if let Some(r) = &t.blocked_reason {
             println!("        ⛔ {r}");
         }
@@ -829,6 +853,9 @@ fn cmd_show(ctx: &Ctx, id: &str) -> Result<(), BoardError> {
         task_status_label(t),
         attention_marks(now, t)
     );
+    if let Some(issue) = &t.issue {
+        issues::print_in_detail(issue, now);
+    }
     let resume = &detail.resume;
     if let Some(next) = &resume.next_step {
         let source = match next.source {
@@ -901,6 +928,8 @@ fn cmd_show(ctx: &Ctx, id: &str) -> Result<(), BoardError> {
             TimelineEntryKind::IntentEdited => "intent cleared",
             TimelineEntryKind::NextStepEdited if entry.text.is_some() => "next step set",
             TimelineEntryKind::NextStepEdited => "next step cleared",
+            TimelineEntryKind::IssueLinked => "linked",
+            TimelineEntryKind::IssueUnlinked => "unlinked",
             TimelineEntryKind::SessionStarted => "session started",
             TimelineEntryKind::SessionWorking => "working",
             TimelineEntryKind::SessionNeedsInput => "needs input",
@@ -1133,15 +1162,19 @@ fn cmd_claim(ctx: &Ctx, target: ClaimTarget) -> Result<(), BoardError> {
         );
     } else {
         println!("{} claimed {id}", who.key);
-        match branch {
-            Some(b) if !kanban_core::git::is_default_branch(b) => {
-                println!("(future sessions on branch {b} will be assigned to {id} automatically)")
-            }
-            Some(b) => println!("({b} is a default branch and is not bound automatically; other sessions must claim on their own)"),
-            None => {}
-        }
+        print_branch_rule(&id, branch);
     }
     Ok(())
+}
+
+fn print_branch_rule(id: &str, branch: Option<&str>) {
+    match branch {
+        Some(b) if !kanban_core::git::is_default_branch(b) => {
+            println!("(future sessions on branch {b} will be assigned to {id} automatically)")
+        }
+        Some(b) => println!("({b} is a default branch and is not bound automatically; other sessions must claim on their own)"),
+        None => {}
+    }
 }
 
 fn cmd_release(ctx: &Ctx) -> Result<(), BoardError> {
@@ -1156,29 +1189,52 @@ fn cmd_release(ctx: &Ctx) -> Result<(), BoardError> {
     Ok(())
 }
 
-fn cmd_task_op(ctx: &Ctx, command: TaskCommand<'_>) -> Result<(), BoardError> {
-    let snap = ctx.snapshot()?;
-    let (task_id, session_key, by) = match &ctx.task {
+/// The task that a command changes, and who changes it
+struct OpTarget {
+    task_id: String,
+    session_key: Option<String>,
+    by: &'static str,
+}
+
+/// The task of `--task`, or else the one of the current session
+fn op_target(ctx: &Ctx, snap: &BoardSnapshot) -> Result<OpTarget, BoardError> {
+    Ok(match &ctx.task {
         Some(task_id) => {
-            let session_key = ctx.resolve(&snap).ok().map(|who| who.key);
+            let session_key = ctx.resolve(snap).ok().map(|who| who.key);
             let by = if session_key.is_some() {
                 "agent"
             } else {
                 "user"
             };
-            (task_id.clone(), session_key, by)
+            OpTarget {
+                task_id: task_id.clone(),
+                session_key,
+                by,
+            }
         }
         None => {
-            let who = ctx.resolve(&snap)?;
+            let who = ctx.resolve(snap)?;
             let task_id = who.view.and_then(|v| v.task_id).ok_or_else(|| {
                 BoardError::NotFound(format!(
                     "{} has no task yet; run kan claim <task> or claim --new \"title\" first",
                     who.key
                 ))
             })?;
-            (task_id, Some(who.key), "agent")
+            OpTarget {
+                task_id,
+                session_key: Some(who.key),
+                by: "agent",
+            }
         }
-    };
+    })
+}
+
+fn cmd_task_op(ctx: &Ctx, command: TaskCommand<'_>) -> Result<(), BoardError> {
+    let OpTarget {
+        task_id,
+        session_key,
+        by,
+    } = op_target(ctx, &ctx.snapshot()?)?;
     let id = ctx
         .board
         .task_op(command, &task_id, session_key.as_deref(), by, ctx.now)?;
@@ -1208,6 +1264,8 @@ fn task_op_verb(command: TaskCommand<'_>) -> &'static str {
         TaskCommand::Unpin => "unpinned",
         TaskCommand::Snooze(_) => "snoozed",
         TaskCommand::Unsnooze => "no longer snoozed",
+        TaskCommand::Link(_) => "linked",
+        TaskCommand::Unlink => "unlinked",
     }
 }
 
