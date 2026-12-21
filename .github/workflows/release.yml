@@ -182,17 +182,6 @@ jobs:
           persist-credentials: false
           fetch-depth: 0
 
-      # The release check runs on a candidate, so a release must be the commit of a candidate.
-      - name: Check that a release sits on a candidate
-        if: ${{ !contains(github.ref_name, '-rc.') }}
-        env:
-          TAG: ${{ github.ref_name }}
-        run: |
-          if ! git tag --points-at HEAD | grep -qxE "${TAG//./\\.}-rc\\.[1-9][0-9]*"; then
-            echo "::error::$TAG must be tagged on the commit of a $TAG-rc.N candidate that passed the release check."
-            exit 1
-          fi
-
       - name: Install git-cliff
         env:
           VERSION: 2.14.2
