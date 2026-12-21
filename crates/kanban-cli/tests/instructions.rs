@@ -6,6 +6,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
 use kanban_core::instructions::TEMPLATE;
+use kanban_core::{IssueKey, Kanban, TaskCommand};
 use serde_json::Value;
 
 struct Setup {
@@ -303,10 +304,20 @@ fn every_command_in_the_template_works() {
         .unwrap();
     let created: Value = serde_json::from_slice(&created.stdout).unwrap();
     let id = created["task"].as_str().unwrap();
+    // An issue that a task has is claimed without a server.
+    let board = Kanban::open(setup.home.join("board"));
+    let linked = board.create_task("an issue", "user", None, None, 1);
+    let issue = IssueKey::jira("AUTH-123").unwrap();
+    board
+        .task_op(TaskCommand::Link(&issue), &linked.unwrap(), None, "user", 2)
+        .unwrap();
 
     let commands = template_commands();
     for args in &commands {
-        let args: Vec<_> = args.iter().map(|arg| arg.replace("<ID>", id)).collect();
+        let args: Vec<_> = args
+            .iter()
+            .map(|arg| arg.replace("<ID>", id).replace("<KEY>", "AUTH-123"))
+            .collect();
         let output = setup
             .command()
             .env("CLAUDE_CODE_SESSION_ID", "template-test")
@@ -318,6 +329,6 @@ fn every_command_in_the_template_works() {
     let names: Vec<_> = commands.iter().map(|args| args[0].as_str()).collect();
     assert_eq!(
         names,
-        ["whoami", "show", "claim", "claim", "new", "note", "block", "unblock", "done"]
+        ["whoami", "show", "claim", "claim", "claim", "new", "note", "block", "unblock", "done"]
     );
 }
