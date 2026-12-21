@@ -8,7 +8,7 @@ use crate::error::BoardError;
 use crate::lock::FileLock;
 use crate::paths::{TASKS_FILE, TASKS_LOCK_FILE};
 
-pub const TASK_SCHEMA_VERSION: u32 = 1;
+const TASK_SCHEMA_VERSION: u32 = 1;
 pub const TASK_ID_PREFIX: &str = "KAN-";
 /// `TaskOp::by` for the app's automatic archive
 pub const BY_AUTO: &str = "auto";
@@ -190,7 +190,6 @@ impl TaskLedger {
         self.tasks.iter().find(|t| t.id.eq_ignore_ascii_case(id))
     }
 
-    /// Next `KAN-n`.
     pub fn next_id(&self) -> String {
         let max = self
             .tasks

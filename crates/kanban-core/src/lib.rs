@@ -190,7 +190,6 @@ pub enum TaskCommand<'a> {
 }
 
 impl TaskCommand<'_> {
-    /// The operation written to the task log.
     pub fn kind(self) -> TaskOpKind {
         match self {
             Self::Note(_) => TaskOpKind::Note,
@@ -417,7 +416,6 @@ impl Kanban {
         })
     }
 
-    /// Session claims a task. Git metadata can bind a known feature branch.
     pub fn claim(
         &self,
         session_key: &str,
@@ -429,7 +427,6 @@ impl Kanban {
             .transact(|ledger| claim_ops(ledger, session_key, &target, git, "agent", now_ms))
     }
 
-    /// Create and claim a task if the session is still unassigned.
     pub fn create_task_from_session(
         &self,
         session_key: &str,

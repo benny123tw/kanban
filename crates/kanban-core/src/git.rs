@@ -21,7 +21,6 @@ pub struct GitInfo {
 }
 
 impl GitInfo {
-    /// Human-readable repo name (last component of the worktree root, or the parent of the common dir).
     pub fn repo_name(&self) -> String {
         let p = Path::new(&self.repo_id);
         let base = if p.file_name().map(|n| n == ".git").unwrap_or(false) {

@@ -1,5 +1,3 @@
-//! The CLI and app use the same projections, each from a single read of the logs.
-
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
 
@@ -151,7 +149,7 @@ pub struct SessionDetail {
 }
 
 /// A hand edit wins over the first prompt.
-pub fn task_intent(task: &Task, sessions: &[SessionView]) -> Option<Intent> {
+pub(crate) fn task_intent(task: &Task, sessions: &[SessionView]) -> Option<Intent> {
     if let Some(edit) = &task.intent_edit {
         return Some(Intent {
             text: edit.text.clone(),
@@ -179,7 +177,7 @@ pub fn task_intent(task: &Task, sessions: &[SessionView]) -> Option<Intent> {
 /// The latest wins between a hand edit and the `NEXT:` lines, `NEXT: done` included, of `sessions`. Once you
 /// edit, lines older than the edit never return. Without an edit, the newest session's usable line, then the
 /// latest note.
-pub fn task_next_step(task: &Task, sessions: &[SessionView]) -> Option<NextStep> {
+pub(crate) fn task_next_step(task: &Task, sessions: &[SessionView]) -> Option<NextStep> {
     let Some(edit) = &task.next_step_edit else {
         return sessions
             .iter()
@@ -261,7 +259,7 @@ fn latest_note(activity: &[TaskNote]) -> Option<LatestNote> {
         })
 }
 
-pub fn resume_context(task: &TaskView) -> ResumeContext {
+pub(crate) fn resume_context(task: &TaskView) -> ResumeContext {
     let latest_note = latest_note(&task.activity);
     let branch = task
         .sessions
@@ -296,7 +294,7 @@ pub fn resume_context(task: &TaskView) -> ResumeContext {
 
 /// The timeline for `task_id`: task ops replayed in log order, merged with its sessions' start and end.
 /// `ops` is the full `tasks.jsonl` in log order; `sessions` is every folded session.
-pub fn task_timeline(
+pub(crate) fn task_timeline(
     task_id: &str,
     ops: &[TaskOp],
     sessions: &[Session],
@@ -386,7 +384,7 @@ pub fn task_timeline(
 }
 
 /// One session's own rows, without the task ops it wrote.
-pub fn session_timeline(view: &SessionView, sessions: &[Session]) -> Vec<TimelineEntry> {
+pub(crate) fn session_timeline(view: &SessionView, sessions: &[Session]) -> Vec<TimelineEntry> {
     let own: Vec<_> = sessions.iter().filter(|s| s.key == view.key).collect();
     let mut timeline = session_rows(&own, &HashMap::from([(view.key.as_str(), view)]));
     timeline.sort_by_key(|row| row.ts_ms);

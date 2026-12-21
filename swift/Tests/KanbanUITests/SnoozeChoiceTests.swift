@@ -3,12 +3,6 @@ import Testing
 
 @testable import KanbanUI
 
-private func times(_ locale: String, zone: String) throws -> SnoozeTimes {
-  var calendar = Calendar(identifier: .gregorian)
-  calendar.timeZone = try #require(TimeZone(identifier: zone))
-  return SnoozeTimes(calendar: calendar, locale: Locale(identifier: locale))
-}
-
 private func date(_ text: String, zone: String = "America/New_York") throws -> Date {
   try Date(
     text,
@@ -20,13 +14,7 @@ private func date(_ text: String, zone: String = "America/New_York") throws -> D
 private func picker(
   _ locale: String = "en_US", now: String = "2026-12-18T16:12:31", zone: String = "America/New_York"
 ) throws -> SnoozeChoice {
-  SnoozeChoice(times: try times(locale, zone: zone), now: try date(now, zone: zone))
-}
-
-/// The space before AM and the word between a date and its time depend on the version of macOS.
-private func plain(_ text: String) -> String {
-  text.replacingOccurrences(of: "\u{202F}", with: " ").replacingOccurrences(of: "\u{A0}", with: " ")
-    .replacingOccurrences(of: " at ", with: ", ")
+  SnoozeChoice(times: try times(zone, locale: locale), now: try date(now, zone: zone))
 }
 
 extension SnoozeChoice {

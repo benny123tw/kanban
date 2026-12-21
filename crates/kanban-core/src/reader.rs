@@ -74,7 +74,6 @@ pub enum Line {
     Bad,
 }
 
-/// Parse one line: empty, an event, or a bad line (bad JSON, not an object, missing session_id / event name).
 pub fn parse_line(line: &str) -> Line {
     let t = line.trim();
     if t.is_empty() {

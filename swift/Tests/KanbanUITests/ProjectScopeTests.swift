@@ -113,20 +113,14 @@ enum Acme {
     board: PaletteWindowTests.Snapshots = PaletteWindowTests.Snapshots(snapshot())
   ) async throws -> (BoardModel, URL) {
     let directory = try directory ?? TemporaryDirectory().url
-    let model = BoardModel(
-      dataDirectory: directory.path, launchError: nil, loadNow: false, readSnapshot: { _ in board.snapshot },
+    return try await makeModel(
+      in: directory, defaults: defaults, readSnapshot: { _ in board.snapshot },
       readDetail: taskReads { _, taskID in
         guard let task = (tasks + archived).first(where: { $0.id == taskID }) else {
           throw BoardError.NotFound(message: "task \(taskID)")
         }
-        return TaskDetail(
-          nowMs: 1, task: task,
-          resume: ResumeContext(
-            intent: nil, latestNote: nil, nextStep: nil, branch: nil, worktree: nil, sessions: []),
-          timeline: [], handoff: "Continue \(task.id)")
-      }, defaults: defaults)
-    await model.refresh()
-    return (model, directory)
+        return detail(task, now: 1, sessions: [], handoff: "Continue \(task.id)")
+      })
   }
 }
 
@@ -548,9 +542,7 @@ enum Acme {
       {"ts_ms":1,"op":"create","task":"KAN-1","text":"Dotfiles task","repo_id":"\(Acme.dotfiles)","branch":"main"}
       {"ts_ms":1,"op":"create","task":"KAN-2","text":"Web task","repo_id":"\(Acme.web)","branch":"main"}
       """.write(to: directory.appendingPathComponent("tasks.jsonl"), atomically: true, encoding: .utf8)
-    let model = BoardModel(dataDirectory: directory.path, loadNow: false, defaults: defaults)
-    await model.refresh()
-    return (model, directory)
+    return try await KanbanUITests.makeModel(in: directory, defaults: defaults)
   }
 
   @Test func settingsCreatesStarsRenamesFillsAndDeletesAProject() async throws {

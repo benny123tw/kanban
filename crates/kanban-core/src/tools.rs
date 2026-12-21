@@ -25,7 +25,7 @@ use crate::error::BoardError;
 use crate::lock::lock_exclusive;
 
 pub const TOOL_NAMES: [&str; 2] = ["kan", "kanban-hook"];
-pub const BIN_DIR: &str = ".kanban/bin";
+const BIN_DIR: &str = ".kanban/bin";
 pub const RECORD_FILE: &str = ".kanban-tools.json";
 pub const RECOVERY_FILE: &str = ".kanban-tools.recovery.json";
 const LOCK_FILE: &str = ".kanban-tools.lock";

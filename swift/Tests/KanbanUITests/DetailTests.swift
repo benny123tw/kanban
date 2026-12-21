@@ -20,13 +20,9 @@ private func detail(
   note: LatestNote? = nil, next: NextStep? = nil, branch: String? = nil, worktree: String? = nil,
   recap: Recap? = nil
 ) -> TaskDetail {
-  TaskDetail(
-    nowMs: now, task: task,
-    resume: ResumeContext(
-      intent: intent.map { Intent(text: $0, source: .firstPrompt, tsMs: 0) },
-      latestNote: note, nextStep: next, branch: branch, worktree: worktree,
-      sessions: task.sessions, recap: recap),
-    timeline: timeline, handoff: "Continue \(task.id)")
+  KanbanUITests.detail(
+    task, now: now, timeline: timeline, intent: intent, note: note, next: next, branch: branch,
+    worktree: worktree, recap: recap, sessions: task.sessions, handoff: "Continue \(task.id)")
 }
 
 @Test func detailShowsNextStepSourceIntentAndSessions() {
@@ -271,12 +267,7 @@ private final class DetailReader: @unchecked Sendable {
 
 @MainActor
 private func makeModel(_ reader: DetailReader) async throws -> (BoardModel, URL) {
-  let directory = try LiveFixture.makeDirectory()
-  let model = BoardModel(
-    dataDirectory: directory.path, launchError: nil, loadNow: false, readSnapshot: { try $0.snapshot() },
-    readDetail: taskReads(reader.read))
-  await model.refresh()
-  return (model, directory)
+  try await makeModel(in: try LiveFixture.makeDirectory(), readDetail: taskReads(reader.read))
 }
 
 @MainActor

@@ -63,11 +63,6 @@ private struct DoneTasks {
 }
 
 @MainActor
-private final class Flag {
-  var isSet = false
-}
-
-@MainActor
 @Suite(.endsHangs, .opensHolds)
 struct AutoArchiveTests {
   @Test func theScheduleSetsTheDaysThenRunsThePassWhenAppliedAndAgainEachDay() async {

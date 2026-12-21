@@ -55,7 +55,7 @@ pub struct Seen {
 }
 
 impl Seen {
-    pub fn since(baseline_ms: u64) -> Self {
+    fn since(baseline_ms: u64) -> Self {
         Self {
             version: VERSION,
             baseline_ms,

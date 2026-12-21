@@ -865,6 +865,7 @@ The rows with a problem (check failed, tools waiting, warnings) show the sidebar
 | Commands | While Kanban is active |
 | Board and lists | Single keys on the board and the list pages |
 | Board | Single keys while the board has focus |
+| Lists | Single keys on the list pages |
 | Every page | On the board, the lists, and in a task or session |
 | Task or session | While a task or session is open |
 | Command palette | While the palette is open |
@@ -1174,7 +1175,7 @@ keyBindings = {
 | Board and lists | `board.cursorDown`, `board.cursorUp`, `board.first`, `board.last`, and `board.open` |
 | Board | Actions only on the board: `board.cursorLeft` and `board.cursorRight` |
 | Lists | Actions only on the list pages: `list.extendDown` and `list.extendUp` |
-| Every page | `board.palette`, `board.shortcuts`, `board.halfPageDown`, and `board.halfPageUp` |
+| Every page | `board.palette`, `board.shortcuts`, `board.halfPageDown`, `board.halfPageUp`, `board.nextProject`, and `board.previousProject` |
 | Task or session | Actions only in a task's detail and a session's page: `detail.next` and `detail.previous` |
 | Command palette | The `palette` actions |
 
@@ -1257,7 +1258,7 @@ Nothing polls. If the other app releases the chord while Kanban stays in the bac
 
 **Catch Up** (⌥⌘6) names every task and unassigned session that changed since you last looked at it. [DESIGN §9.0](DESIGN.md#90-what-the-desktop-app-must-show-required), item 7, has the rules for what counts, how rows are grouped, and when something becomes seen. This section has the page.
 
-It sits below Done in the sidebar, so ⌥⌘1 to ⌥⌘5 keep their pages, with the number of its rows in `inkTertiary` when it is not zero. Its glyph is `clock.arrow.circlepath` in `inkNav`, because color stands for status only. The page has the layout of the status lists (§4.6) with the toolbar subtitle “Since you last looked”. The subtitle is short because **Mark All as Seen** also has to fit in the toolbar at the minimum window width.
+It sits below Done in the sidebar as ⌥⌘6. The six page keys are ⌥⌘1 to ⌥⌘6. The number of its rows is in `inkTertiary` when it is not zero. Its glyph is `clock.arrow.circlepath` in `inkNav`, because color stands for status only. The page has the layout of the status lists (§4.6) with the toolbar subtitle “Since you last looked”. The subtitle is short because **Mark All as Seen** also has to fit in the toolbar at the minimum window width.
 
 | Group | Glyph | Rows |
 | --- | --- | --- |

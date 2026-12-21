@@ -331,7 +331,7 @@ fn session_title(s: &Session) -> String {
 }
 
 /// Claude's `/clear` starts a new session ID. Pair it only with a nearby end.
-pub const CLEAR_CONTINUITY_MS: u64 = 60_000;
+const CLEAR_CONTINUITY_MS: u64 = 60_000;
 
 struct Boundary<'a> {
     key: &'a str,
