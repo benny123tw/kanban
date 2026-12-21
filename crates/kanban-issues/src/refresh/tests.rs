@@ -466,7 +466,49 @@ fn issues_that_a_busy_server_turned_away_are_asked_for_first_next_time() {
 
 #[test]
 fn the_issue_with_the_oldest_try_is_first() {
-    let linked = |number, last_try: Option<u64>, read_ms: Option<u64>| TaskIssue {
+    let issues = [
+        tried(1, Some(30), Some(30)),
+        tried(2, Some(20), Some(9)),
+        tried(3, None, None),
+        tried(4, Some(20), None),
+        tried(5, Some(20), Some(4)),
+        tried(6, Some(10), Some(10)),
+        tried(7, Some(5), None),
+    ];
+    let asks = asks_of(IssueSystem::Jira, &issues, None);
+    let order: Vec<_> = asks.into_iter().map(|ask| ask.key).collect();
+    assert_eq!(order, [3, 7, 6, 4, 5, 2, 1].map(auth));
+}
+
+#[test]
+fn what_branches_name_comes_after_every_linked_issue() {
+    let linked = [tried(1, Some(30), Some(30)), tried(2, None, None)];
+    let named = [
+        tried(3, Some(1), Some(1)),
+        tried(4, None, None),
+        tried(2, None, None),
+    ];
+    let candidates = Candidates {
+        named: named
+            .map(|issue| Candidate {
+                issue,
+                declined: false,
+            })
+            .into(),
+        wanted: &|| true,
+    };
+    let asks = asks_of(IssueSystem::Jira, &linked, Some(&candidates));
+    let order = asks.into_iter().map(|ask| (ask.key, ask.is_candidate));
+    let expected = [(2, false), (1, false), (4, true), (3, true)];
+    assert_eq!(
+        order.collect::<Vec<_>>(),
+        expected.map(|(n, c)| (auth(n), c))
+    );
+}
+
+/// An issue of AUTH that was last tried at `last_try`, and read at `read_ms`
+fn tried(number: u64, last_try: Option<u64>, read_ms: Option<u64>) -> TaskIssue {
+    TaskIssue {
         key: auth(number),
         shown_key: auth(number).shown(),
         values: read_ms.map(|read_ms| IssueValues {
@@ -481,19 +523,7 @@ fn the_issue_with_the_oldest_try_is_first() {
             ts_ms,
             problem: (Some(ts_ms) != read_ms).then_some(IssueProblem::Unavailable),
         }),
-    };
-    let issues = [
-        linked(1, Some(30), Some(30)),
-        linked(2, Some(20), Some(9)),
-        linked(3, None, None),
-        linked(4, Some(20), None),
-        linked(5, Some(20), Some(4)),
-        linked(6, Some(10), Some(10)),
-        linked(7, Some(5), None),
-    ];
-    let asks = asks_of(IssueSystem::Jira, &issues, None);
-    let order: Vec<_> = asks.into_iter().map(|ask| ask.key).collect();
-    assert_eq!(order, [3, 7, 6, 4, 5, 2, 1].map(auth));
+    }
 }
 
 #[test]
