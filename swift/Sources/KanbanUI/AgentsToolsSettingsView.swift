@@ -29,7 +29,7 @@ struct AgentsToolsSettingsView: View {
         }
       }
       Section {
-        let now = UInt64(Date().timeIntervalSince1970 * 1_000)
+        let now = Date().ms
         ForEach(report?.agents ?? [], id: \.agent) { agent in
           AgentRow(agent: agent, now: now).id(SettingsRowID.agent(agent.agent))
         }
@@ -85,7 +85,7 @@ struct AgentsToolsSettingsView: View {
           .textSelection(.enabled)
         if let checkedAt = settings.checkedAt {
           TimelineView(.everyMinute) { context in
-            let (checked, now) = (Self.ms(checkedAt), Self.ms(context.date))
+            let (checked, now) = (checkedAt.ms, context.date.ms)
             Text("Checked \(RelativeTime.ago(checked, now: now))")
               .font(.subheadline)
               .foregroundStyle(.secondary)
@@ -154,10 +154,6 @@ struct AgentsToolsSettingsView: View {
       }
     }
     .id(SettingsRowID.logs)
-  }
-
-  private static func ms(_ date: Date) -> UInt64 {
-    UInt64(max(date.timeIntervalSince1970, 0) * 1_000)
   }
 
   // MARK: Text

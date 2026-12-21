@@ -145,6 +145,27 @@ extension PaletteWindowTests {
     #expect(model.projection?.task("KAN-2")?.snoozedUntilMs == UInt64(eight.timeIntervalSince1970 * 1_000))
   }
 
+  /// Undo would bring a cleared token back.
+  @Test func theTokenOfAServerIsNeverAnUndoStep() async throws {
+    let fixture = try IssueServersFixture()
+    defer { fixture.directory.remove() }
+    let model = IssueServerSheetModel(.jira, address: IssueServersFixture.jira, servers: fixture.servers)
+    let window = Self.window(showing: IssueServerSheet(model))
+    defer { window.close() }
+    try #require(await eventually(in: window) { window.firstResponder is NSTextView }, "the field never took focus")
+    let editor = try #require(window.firstResponder as? NSTextView)
+
+    await Self.type([IssueServersFixture.typed, "2"], into: editor, in: window)
+    try #require(model.token == IssueServersFixture.typed + "2")
+    #expect(editor.undoManager?.canUndo != true)
+
+    let address = try await Self.giveTheKeyboard(to: Self.editableFields(in: window).first, in: window)
+    await Self.type(["ab", "c"], into: address, in: window)
+    try await Self.send(["undo:"], to: address, in: window)
+    #expect(model.address == "ab")
+    #expect(model.token == IssueServersFixture.typed + "2")
+  }
+
   /// Each ⌘Z takes back one typed step and each ⇧⌘Z puts it back, and the pane follows the query the field shows: the
   /// results while it has one, and the pane again once it is empty.
   @Test func eachUndoAndRedoInTheSettingsSearchStepsThroughTheQuery() async throws {

@@ -1,6 +1,6 @@
 /// The Settings window's sidebar items, in sidebar order.
 enum SettingsPane: String, CaseIterable, Sendable {
-  case agentsAndTools, general, shortcuts, projects
+  case agentsAndTools, general, shortcuts, projects, issues
 
   var title: String {
     switch self {
@@ -8,6 +8,7 @@ enum SettingsPane: String, CaseIterable, Sendable {
     case .general: "General"
     case .shortcuts: "Shortcuts"
     case .projects: "Projects"
+    case .issues: "Issues"
     }
   }
 }

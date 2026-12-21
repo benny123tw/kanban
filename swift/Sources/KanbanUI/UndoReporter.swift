@@ -10,6 +10,10 @@ extension View {
   func reportsUndo(while focused: Bool) -> some View {
     background(UndoReporter(fieldFocused: focused))
   }
+
+  /// AppKit records what the user types in a secure field for Undo as it does for any other field. This stops that for
+  /// the secure fields of the view's own window.
+  func keepsSecretsOutOfUndo() -> some View { background(SecretUndoBlocker()) }
 }
 
 private struct UndoReporter: NSViewRepresentable {
@@ -54,6 +58,29 @@ private struct UndoReporter: NSViewRepresentable {
         editor.undoManager.map(ObjectIdentifier.init) == undoManager
       else { return }
       editor.didChangeText()
+    }
+  }
+}
+
+private struct SecretUndoBlocker: NSViewRepresentable {
+  func makeNSView(context: Context) -> BlockingView { BlockingView() }
+  func updateNSView(_ view: BlockingView, context: Context) {}
+
+  final class BlockingView: NSView {
+    private var observation: NSKeyValueObservation?
+
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
+
+    /// The observation runs as the field takes the keyboard, so it comes before the first key.
+    override func viewDidMoveToWindow() {
+      super.viewDidMoveToWindow()
+      observation = window?.observe(\.firstResponder, options: .old) { window, change in
+        MainActor.assumeIsolated {
+          // The field hands the keyboard to its editor, which has no delegate yet.
+          guard change.oldValue is NSSecureTextField, let editor = window.firstResponder as? NSTextView else { return }
+          editor.allowsUndo = false
+        }
+      }
     }
   }
 }

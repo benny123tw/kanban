@@ -216,9 +216,9 @@ struct ProjectSheet: View {
       Text(sheet.isEditing ? "Edit project" : "New project")
         .font(Theme.Font.heading)
         .padding(.bottom, 6)
-      fieldLabel("Name")
+      SheetFieldLabel("Name")
       nameField
-      fieldLabel("Repositories").padding(.top, 6)
+      SheetFieldLabel("Repositories").padding(.top, 6)
       if sheet.draft.repositories.isEmpty {
         VStack(spacing: 10) {
           Text("Add the repositories this project groups.")
@@ -267,22 +267,10 @@ struct ProjectSheet: View {
     .onChange(of: sheet.pending) { if !sheet.pending { nameFocused = true } }
   }
 
-  private func fieldLabel(_ text: String) -> some View {
-    Text(text)
-      .font(.system(size: 12, weight: .medium))
-      .foregroundStyle(Theme.inkSecondary)
-      .accessibilityHidden(true)
-  }
-
   private var nameField: some View {
     @Bindable var sheet = sheet
     return TextField("Project name", text: $sheet.draft.name)
-      .textFieldStyle(.plain)
-      .font(Theme.Font.title)
-      .padding(.horizontal, 10)
-      .frame(height: 32)
-      .background(RoundedRectangle(cornerRadius: Theme.Metric.rowRadius).fill(Theme.field))
-      .overlay(RoundedRectangle(cornerRadius: Theme.Metric.rowRadius).strokeBorder(Theme.cardBorderStrong))
+      .sheetFieldStyle()
       .focused($nameFocused)
       .reportsUndo(while: nameFocused)
       .disabled(sheet.saving)

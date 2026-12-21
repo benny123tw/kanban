@@ -279,6 +279,7 @@ public struct BoardProjection: Sendable {
   /// Kanban could not read what the user has seen, so nothing can be called new.
   public let catchUpUnavailable: Bool
   public let index: ProjectIndex
+  let linkedTasks: [IssueSystem: UInt64]
   /// Every done task, newest first. Cards for all of them are built only when asked for, so a
   /// long Done list slows neither a live publish nor a palette keystroke. The Done column keeps
   /// only `doneLimit`.
@@ -301,6 +302,7 @@ public struct BoardProjection: Sendable {
     self.tasksByID = tasksByID
     catchUp = Self.catchUp(snapshot, tasksByID: tasksByID)
     catchUpUnavailable = snapshot.catchUpUnavailable
+    linkedTasks = snapshot.linkedTasks
     let index = ProjectIndex(snapshot)
     self.index = index
 
@@ -570,6 +572,11 @@ extension [SessionView] {
     enumerated().sorted { ($0.element.lastEventMs, $1.offset) > ($1.element.lastEventMs, $0.offset) }
       .map(\.element)
   }
+}
+
+extension Date {
+  /// The form that `RelativeTime` and the core use
+  var ms: UInt64 { UInt64(max(timeIntervalSince1970, 0) * 1_000) }
 }
 
 public enum RelativeTime {

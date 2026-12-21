@@ -1607,12 +1607,7 @@ private struct NewTaskSheet: View {
     VStack(alignment: .leading, spacing: 14) {
       Text(model.newTaskProject.map { "New task in \($0.name)" } ?? "New task").font(Theme.Font.heading)
       TextField("Task title", text: $title)
-        .textFieldStyle(.plain)
-        .font(Theme.Font.title)
-        .padding(.horizontal, 10)
-        .frame(height: 32)
-        .background(RoundedRectangle(cornerRadius: Theme.Metric.rowRadius).fill(Theme.field))
-        .overlay(RoundedRectangle(cornerRadius: Theme.Metric.rowRadius).strokeBorder(Theme.cardBorderStrong))
+        .sheetFieldStyle()
         .focused($focused)
         .reportsUndo(while: focused)
         .disabled(pending)

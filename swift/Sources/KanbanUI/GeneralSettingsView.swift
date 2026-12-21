@@ -97,11 +97,11 @@ private struct UpdateRow: View {
         Text(title).font(.headline)
         if let checked = status?.lastCheck?.date {
           TimelineView(.everyMinute) { context in
-            Text("Last checked \(RelativeTime.ago(Self.ms(checked), now: Self.ms(context.date)))")
+            Text("Last checked \(RelativeTime.ago(checked.ms, now: context.date.ms))")
               .font(.subheadline)
               .foregroundStyle(.secondary)
               .accessibilityLabel(
-                "Last checked \(RelativeTime.spoken(Self.ms(checked), now: Self.ms(context.date)))")
+                "Last checked \(RelativeTime.spoken(checked.ms, now: context.date.ms))")
           }
         }
       }
@@ -121,10 +121,6 @@ private struct UpdateRow: View {
     guard let status else { return version }
     if let available = status.availableVersion { return "Kanban \(available) is available" }
     return status.lastCheck?.upToDate == true ? "\(version) is up to date" : version
-  }
-
-  private static func ms(_ date: Date) -> UInt64 {
-    UInt64(max(date.timeIntervalSince1970, 0) * 1_000)
   }
 }
 

@@ -350,6 +350,9 @@ public final class BoardModel {
     lifetime.end()
   }
 
+  /// The Jira and Gitea servers of the board's data folder. Nil without a board.
+  var issueConnections: IssueConnections? { board?.issueConnections() }
+
   var isLive: Bool {
     if case .live = mode { return true }
     return false
@@ -507,7 +510,7 @@ public final class BoardModel {
   /// Every write to the data directory goes through here. Shutdown waits for each one this starts,
   /// because `tasks.lock` and the new `seen.json` before its rename are files only their writer
   /// removes. Nil once shutdown has begun, when nothing is written.
-  private func writeLedger<T: Sendable>(
+  func writeLedger<T: Sendable>(
     _ write: @escaping @Sendable () throws -> T
   ) async -> Result<T, any Error>? {
     guard !shuttingDown else { return nil }

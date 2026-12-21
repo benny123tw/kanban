@@ -6,6 +6,8 @@ public struct SettingsView: View {
   @Bindable var settings: SettingsModel
   /// Projects lists the board's projects and repositories. Without a board it is left out.
   let board: BoardModel?
+  /// Without it, Issues is left out.
+  let issues: IssueServersModel?
   let setUpAgents: @MainActor () -> Void
   let setUpBusy: Bool
   let updateStatus: UpdateStatus?
@@ -19,12 +21,14 @@ public struct SettingsView: View {
   public init(
     settings: SettingsModel,
     board: BoardModel? = nil,
+    issues: IssueServersModel? = nil,
     setUpBusy: Bool,
     updateStatus: UpdateStatus? = nil,
     setUpAgents: @escaping @MainActor () -> Void
   ) {
     self.settings = settings
     self.board = board
+    self.issues = issues
     self.setUpBusy = setUpBusy
     self.updateStatus = updateStatus
     self.setUpAgents = setUpAgents
@@ -53,6 +57,8 @@ public struct SettingsView: View {
     }
     .frame(minWidth: Theme.Metric.settingsMinimum.width, minHeight: Theme.Metric.settingsMinimum.height)
     .task { await settings.refresh() }
+    // For the search, which can run before the Issues pane was ever open.
+    .task { await issues?.read() }
     .background(WindowVisibilityReader { onScreen = $0 })
     // SwiftUI keeps a closed window's views alive, so `.task` above runs once and this reads again
     // each time the window comes back on screen.
@@ -71,7 +77,15 @@ public struct SettingsView: View {
 
   private var searching: Bool { !query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
 
-  private var panes: [SettingsPane] { board == nil ? SettingsPane.allCases.filter { $0 != .projects } : SettingsPane.allCases }
+  private var panes: [SettingsPane] {
+    SettingsPane.allCases.filter { pane in
+      switch pane {
+      case .projects: board != nil
+      case .issues: issues != nil
+      case .agentsAndTools, .general, .shortcuts: true
+      }
+    }
+  }
 
   private var shownPane: SettingsPane {
     let current = settings.history.current
@@ -93,7 +107,9 @@ public struct SettingsView: View {
       SettingsSearchResults(
         query: query,
         groups: SettingsSearch.results(
-          query, in: SettingsSearch.entries(settings: settings, keymap: keymap, updateStatus: updateStatus, board: board))
+          query,
+          in: SettingsSearch.entries(
+            settings: settings, keymap: keymap, updateStatus: updateStatus, board: board, issues: issues))
       ) { entry in
         query = ""
         settings.history.visit(entry.pane)
@@ -113,6 +129,11 @@ public struct SettingsView: View {
       case .projects:
         if let board {
           ProjectsSettingsView(board: board)
+            .scrollsToSearchResult($scrollTarget)
+        }
+      case .issues:
+        if let issues {
+          IssuesSettingsView(issues: issues, onScreen: onScreen)
             .scrollsToSearchResult($scrollTarget)
         }
       }
@@ -168,6 +189,9 @@ private struct SettingsSidebar: View {
         paneRow(.shortcuts, symbol: "command")
         if panes.contains(.projects) {
           paneRow(.projects, symbol: "square.grid.2x2", tile: .indigo)
+        }
+        if panes.contains(.issues) {
+          paneRow(.issues, symbol: "ticket", tile: .green)
         }
       }
     }
