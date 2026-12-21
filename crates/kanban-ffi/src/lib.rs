@@ -4,6 +4,7 @@ mod error;
 mod filing;
 mod health;
 mod instructions;
+mod issues;
 mod live;
 mod observer;
 mod projects;
@@ -43,6 +44,10 @@ pub use instructions::{
     install_instructions, instructions_status, uninstall_instructions, AgentInstructions,
     InstalledInstructions, InstructionsChange, InstructionsChangeKind, InstructionsResult,
     InstructionsState, InstructionsWarning,
+};
+pub use issues::{
+    issue_server_address, CheckedIssueServer, IssueConnectionError, IssueConnections, IssueServer,
+    IssueServerAddress, IssueSystem,
 };
 pub use observer::{BoardIssue, BoardNotification, BoardObserver, ObserverError};
 pub use projects::{BoardScope, Project, Repository, ScopeMembers};
@@ -107,6 +112,11 @@ impl Board {
     /// The configured data directory, for display. Non-UTF-8 bytes use replacement characters.
     pub fn data_dir(&self) -> String {
         self.kanban.dir().to_string_lossy().into_owned()
+    }
+
+    /// The Jira and Gitea servers of the same data directory
+    pub fn issue_connections(&self) -> Arc<IssueConnections> {
+        Arc::new(IssueConnections::new(self.kanban.issue_servers()))
     }
 
     /// Read on demand or return the current live publication. Call off the UI thread.

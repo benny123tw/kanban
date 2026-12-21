@@ -11,6 +11,7 @@ crate-type = ["rlib", "staticlib", "cdylib"]
 
 [dependencies]
 kanban-core = { path = "../kanban-core" }
+kanban-issues = { path = "../kanban-issues" }
 notify = "9"
 uniffi = { workspace = true, features = ["macro-scaffolding"] }
 

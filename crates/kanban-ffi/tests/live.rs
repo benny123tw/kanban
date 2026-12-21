@@ -21,7 +21,7 @@ const TASK: &str = r#"{"ts_ms":1,"op":"create","task":"KAN-1","text":"First"}"#;
 
 #[derive(Debug)]
 enum Message {
-    Change(u64, BoardSnapshot),
+    Change(u64, Box<BoardSnapshot>),
     Issue(BoardIssue),
     Notification(BoardNotification),
 }
@@ -33,7 +33,9 @@ struct Observer {
 
 impl BoardObserver for Observer {
     fn on_change(&self, revision: u64, snapshot: BoardSnapshot) -> Result<(), ObserverError> {
-        let _ = self.send.send(Message::Change(revision, snapshot));
+        let _ = self
+            .send
+            .send(Message::Change(revision, Box::new(snapshot)));
         if self
             .fail_first_change
             .swap(false, std::sync::atomic::Ordering::Relaxed)
@@ -87,7 +89,7 @@ fn updated(
             .unwrap()
         {
             Message::Change(revision, snapshot) if accept(&snapshot) => {
-                return (revision, snapshot)
+                return (revision, *snapshot)
             }
             Message::Issue(issue) => panic!("unexpected issue: {issue:?}"),
             _ => {}
