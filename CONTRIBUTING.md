@@ -7,6 +7,7 @@ Report a bug or propose a change in [GitHub Issues](https://github.com/benny123t
 | Path | What it is |
 |---|---|
 | `crates/kanban-core` | Core library: event schema v1, log reader, session state machine, task layer (`tasks.jsonl`), assignment, notification rules |
+| `crates/kanban-issues` | Reads issues from Jira and Gitea servers and keeps their tokens in the keychain. The only crate with network code |
 | `crates/kanban-hook` | Hook shim (`kanban-hook --agent claude\|codex`): prints `{}` first, 800ms watchdog, always exits 0, truncates, `KANBAN_INTERNAL` guard against recursion |
 | `crates/kanban-cli` | `kan` CLI |
 | `crates/kanban-ffi` | UniFFI adapter between the core and the app |
@@ -17,7 +18,7 @@ Report a bug or propose a change in [GitHub Issues](https://github.com/benny123t
 
 ## Build and test the Rust crates
 
-The core, CLI, and hook crates support Rust 1.85. The FFI crate requires Rust 1.91. The Swift binding generator requires Rust 1.88. Use the toolchain pinned in `rust-toolchain.toml` for workspace builds. Tests require `git`.
+The core, issues, CLI, and hook crates support Rust 1.85. The FFI crate requires Rust 1.91. The Swift binding generator requires Rust 1.88. Use the toolchain pinned in `rust-toolchain.toml` for workspace builds. Tests require `git`.
 
 ```sh
 cargo build --locked --release -p kanban-cli -p kanban-hook
@@ -33,7 +34,7 @@ cargo clippy --workspace --all-targets --locked -- -D warnings
 cargo test --workspace --locked
 ```
 
-Tests always set `KANBAN_HOME` to a temp directory. They never touch real data dirs, `~/.claude`, or `~/.codex`. The tests read the synthetic logs in [`crates/kanban-core/tests/fixtures`](crates/kanban-core/tests/fixtures/README.md).
+Tests always set `KANBAN_HOME` to a temp directory. They never touch real data dirs, `~/.claude`, `~/.codex`, or your keychains. The issue tests use servers on the local machine and a keychain file in a temp directory. The tests read the synthetic logs in [`crates/kanban-core/tests/fixtures`](crates/kanban-core/tests/fixtures/README.md).
 
 ## Build the macOS app
 

@@ -13,7 +13,7 @@ Each step can ship on its own, in this order.
    - Done: the [agent instructions](DESIGN.md#61-agent-instructions-kan-instructions) tell agents to run `kan note` for decisions and their reasons, so a handoff has them to copy.
 2. **Copy Handoff.** Give a fresh Claude Code or Codex session enough context to continue.
    - Done: **Copy handoff** in the task detail and the command palette, and `kan handoff`, give [one text](DESIGN.md#90-what-the-desktop-app-must-show-required) with the goal, blockers, progress, decisions and reasons, next step, branch and worktree. It ends with the first steps for the new session, such as `kan claim`.
-   - Include issue and pull request links as M5 and M6 make them available.
+   - The handoff includes the [linked issue](DESIGN.md#58-issue-links--m5-issuesrs-and-crateskanban-issues) (M5). Pull request links follow with M6.
 3. **Catch Up.** Show what changed since you last looked.
    - Done: the [Catch Up page](DESIGN.md#90-what-the-desktop-app-must-show-required) leads with what needs a response, then shows what finished, what is still running, and other changes. Each row opens the task that explains it, or the session's page when no task has the session. Kanban [remembers what you have seen](DESIGN.md#71-storage) for each task. Opening a task marks it as seen, and **Mark All as Seen** clears the rest. A glance at the menu bar popover changes nothing.
    - Old session activity can [expire after 30 days](DESIGN.md#71-storage). Task notes stay.
@@ -28,16 +28,19 @@ Each step can ship on its own, in this order.
 
 ## M5 — Read-only Jira and Gitea issues
 
-Link a local task such as `KAN-42` to an issue on a self-hosted Jira or Gitea instance. Keep the local ID stable and store the external key separately, for example `AUTH-123` or `gitea:org/repo#45`.
+Link a local task such as `KAN-42` to an issue on a self-hosted Jira or Gitea instance. The local ID stays, and the issue's key is stored separately, as `jira:AUTH-123` or `gitea:org/repo#45`. All access is read-only. [Issue #246](https://github.com/benny123tw/kanban/issues/246) has the approved design and the four steps.
 
-- Suggest a link when a branch name contains an issue key. Let the user confirm it and open the original issue from the card.
-- Periodically refresh the external title, status and assignee. Show the issue status alongside the local task status. All Jira and Gitea access is read-only.
-- Let `kan claim AUTH-123` create a local task when the issue exists but has no local match. When the issue is not found, or the server does not answer, the command fails and creates nothing. Until then the [current CLI rule](DESIGN.md#13-decisions-resolved-by-benny-2026-12-03) requires an explicit new task.
-- Extend ⌘K to find a task by its external key.
+1. **Core, servers, and `kan`.**
+   - Done: the [keys, the links, the copy of issue values, the requests, and the token store](DESIGN.md#58-issue-links--m5-issuesrs-and-crateskanban-issues). `kan claim AUTH-123` claims the open task with the issue, or creates one after it read the issue. When the issue is not found, or the server does not answer, it fails and creates nothing. `kan link` and `kan unlink` change the link by hand, and `kan show`, `kan list`, and the handoff include the issue.
+2. **Settings › Issues.** Connect and disconnect one Jira and one Gitea server. Until this is there, `kan` has no server to ask.
+3. **The app.** Show the issue's key and status on the card, next to the task's own status, and open the issue from there. Show its title and assignee in the detail. Refresh the values periodically, and extend ⌘K to find a task by its issue's key or title.
+4. **Suggestions.** Suggest a link when a branch name contains the key of an issue that exists. Let the user confirm it.
 
-**Done when** a linked card shows the issue's current title, status and assignee, and a lost connection leaves the last known values with their age.
+**Done when** a linked card shows the issue's key and current status, the detail shows its title and assignee as well, and a lost connection leaves the last known values with their age.
 
-**Open questions.** Verify the APIs and token permissions on both installations. Test whether a token in the Keychain survives an app update without a new prompt. The app is ad-hoc signed, and macOS has already [asked for Documents access again](release-plan.md#pr-9-results) after an upgrade.
+**Answered: does a token in the keychain survive an app update?** Not when the app saves it. In a test on 2026-12-21 with two builds of a probe app, the second build could not read an item that the first had saved without a password dialog, because each ad-hoc signed build has a new code identity. The data protection keychain refuses such an app (`-34018`). Kanban therefore saves tokens through `/usr/bin/security`, whose identity does not change with an update.
+
+**Open question.** Verify the APIs and token permissions on both installations. The tests use a local server with the documented answers.
 
 ## M6 — Pull requests, CI and review
 
