@@ -1,0 +1,142 @@
+import KanbanBindings
+import SwiftUI
+
+/// Connects a Jira or Gitea server, or changes its token.
+struct IssueServerSheet: View {
+  @State private var sheet: IssueServerSheetModel
+  @Environment(\.dismiss) private var dismiss
+  @Environment(\.openURL) private var openURL
+  @FocusState private var focus: IssueServerSheetModel.Field?
+
+  init(_ sheet: IssueServerSheetModel) {
+    _sheet = State(initialValue: sheet)
+  }
+
+  var body: some View {
+    @Bindable var sheet = sheet
+    let system = sheet.system
+    let address = sheet.parsedAddress
+    VStack(alignment: .leading, spacing: 8) {
+      Text("Connect to \(system.name)")
+        .font(Theme.Font.heading)
+        .padding(.bottom, 6)
+      SheetFieldLabel("Server address")
+      TextField("https://\(system.name.lowercased()).example.com", text: $sheet.address)
+        .sheetFieldStyle()
+        .focused($focus, equals: .address)
+        .reportsUndo(while: focus == .address)
+        .disabled(sheet.pending)
+        .onSubmit(connect)
+        .accessibilityLabel("Server address")
+      if address?.isExposed == true {
+        note("This address isn’t encrypted. Anyone on the network could read the token.", Theme.needsYou)
+      }
+      SheetFieldLabel(system.tokenName).padding(.top, 6)
+      SecureField("", text: $sheet.token)
+        .sheetFieldStyle()
+        .focused($focus, equals: .token)
+        .keepsSecretsOutOfUndo()
+        .disabled(sheet.pending)
+        .onSubmit(connect)
+        .accessibilityLabel(system.tokenName)
+      if let error = sheet.error {
+        note(error, Theme.blockedText)
+      }
+      tokenHelp(address)
+      note(system.tokenRisk)
+      HStack(spacing: 8) {
+        if sheet.pending {
+          ProgressView().controlSize(.small)
+          Text("Connecting to \(address?.host ?? system.name)…")
+            .font(Theme.Font.meta)
+            .foregroundStyle(Theme.inkSecondary)
+            .lineLimit(1)
+            .truncationMode(.middle)
+        }
+        Spacer()
+        Button("Cancel") {
+          sheet.close()
+          dismiss()
+        }
+        .buttonStyle(KanbanButtonStyle(kind: .secondary))
+        .keyboardShortcut(.cancelAction)
+        .disabled(sheet.saving)
+        Button("Connect", action: connect)
+          .buttonStyle(KanbanButtonStyle(kind: .primary))
+          .keyboardShortcut(.defaultAction)
+          .disabled(!sheet.canConnect)
+      }
+      .padding(.top, 12)
+    }
+    .padding(20)
+    .frame(width: ProjectSheet.width)
+    .background(Theme.card)
+    .interactiveDismissDisabled(sheet.saving)
+    .onAppear { focus = sheet.neededField }
+    // A field gives the keyboard up while Connect disables it.
+    .onChange(of: sheet.pending) { if !sheet.pending { focus = sheet.neededField } }
+    .onDisappear { sheet.close() }
+  }
+
+  private func note(_ text: String, _ color: Color = Theme.inkTertiary) -> some View {
+    Text(text)
+      .font(Theme.Font.meta)
+      .foregroundStyle(color)
+      .fixedSize(horizontal: false, vertical: true)
+  }
+
+  /// The link follows the text on its line when it fits there.
+  private func tokenHelp(_ address: IssueServerAddress?) -> some View {
+    let link = Button("Open that page") {
+      if let page = address.flatMap({ URL(string: $0.tokenPage) }) { openURL(page) }
+    }
+    .buttonStyle(.link)
+    .font(Theme.Font.meta)
+    .disabled(address == nil)
+    let help = note(sheet.system.tokenHelp)
+    return ViewThatFits(in: .horizontal) {
+      HStack(alignment: .firstTextBaseline, spacing: 4) {
+        help.fixedSize()
+        link
+      }
+      VStack(alignment: .leading, spacing: 2) {
+        help
+        link
+      }
+    }
+  }
+
+  private func connect() {
+    if let empty = sheet.emptyField {
+      focus = empty
+      return
+    }
+    let field = focus
+    Task { if await sheet.connect(from: field) { dismiss() } }
+  }
+}
+
+extension IssueSystem {
+  fileprivate var tokenName: String {
+    switch self {
+    case .jira: "Personal access token"
+    case .gitea: "Access token"
+    }
+  }
+
+  fileprivate var tokenHelp: String {
+    switch self {
+    case .jira: "In Jira, open your profile, then Personal Access Tokens."
+    case .gitea: "In Gitea, open Settings, then Applications. The token needs only issue: Read."
+    }
+  }
+
+  fileprivate var tokenRisk: String {
+    let kept =
+      "The token is kept in your macOS keychain, where other programs you run, agents included, could also read it."
+    return switch self {
+    case .jira: "A Jira token has all of your own permissions. Kanban only sends requests that read. \(kept)"
+    case .gitea: kept
+    }
+  }
+}

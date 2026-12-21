@@ -1,0 +1,419 @@
+import AppKit
+import KanbanBindings
+import SwiftUI
+import Testing
+
+@testable import KanbanUI
+
+@MainActor @Observable private final class ScrollTarget {
+  var row: SettingsRowID?
+}
+
+private struct ScrolledPane: View {
+  let issues: IssueServersModel
+  @Bindable var target: ScrollTarget
+
+  var body: some View {
+    IssuesSettingsView(issues: issues, onScreen: false).scrollsToSearchResult($target.row)
+  }
+}
+
+/// Settings › Issues and its sheet in offscreen windows. Part of the serialized `PaletteWindowTests`, because the
+/// sheet's fields take the keyboard.
+extension PaletteWindowTests {
+  private typealias Fixture = IssueServersFixture
+
+  private static func settingsWindow(
+    _ fixture: IssueServersFixture, keymap: Keymap
+  ) -> (SwitchingWindow, SettingsModel) {
+    let settings = SettingsModel(service: FakeSetupService(), dataDirectory: "/fixture/data", defaults: MemoryDefaults())
+    settings.history.visit(.issues)
+    let window = SwitchingWindow(
+      contentRect: NSRect(origin: .zero, size: Theme.Metric.settingsDefault), styleMask: [.titled, .closable],
+      backing: .buffered, defer: false)
+    window.isReleasedWhenClosed = false
+    window.contentViewController = NSHostingController(
+      rootView: SettingsView(settings: settings, issues: fixture.servers, setUpBusy: false) {}.environment(keymap))
+    window.setContentSize(Theme.Metric.settingsDefault)
+    return (window, settings)
+  }
+
+  private static func sheetWindow(_ sheet: IssueServerSheetModel, open: @escaping (URL) -> Void = { _ in }) -> NSWindow {
+    let window = NSWindow(
+      contentRect: NSRect(x: 0, y: 0, width: ProjectSheet.width, height: 420), styleMask: [.titled], backing: .buffered,
+      defer: false)
+    window.isReleasedWhenClosed = false
+    window.contentView = NSHostingView(
+      rootView: IssueServerSheet(sheet).environment(
+        \.openURL,
+        OpenURLAction {
+          open($0)
+          return .handled
+        }))
+    return window
+  }
+
+  private static func press(_ keyCode: Int, _ characters: String, in window: NSWindow) async throws {
+    try #require(window.performKeyEquivalent(with: try keyEvent(keyCode, characters, [])), "nothing took the key")
+    await window.update()
+  }
+
+  /// Types each text and Return, which goes to the next field and connects from the last one.
+  private static func enter(_ texts: [String], in sheet: NSWindow) async throws {
+    for text in texts {
+      let editor = try #require(sheet.firstResponder as? NSTextView)
+      editor.insertText(text, replacementRange: editor.selectedRange())
+      await sheet.update()
+      editor.insertNewline(nil)
+      await sheet.update()
+    }
+  }
+
+  /// The secure field shares no editor with the other field, so the class tells which one has the keyboard.
+  private static func tokenHasTheKeyboard(in window: NSWindow) -> Bool {
+    (window.firstResponder as? NSTextView)?.delegate is NSSecureTextField
+  }
+
+  private static func addressHasTheKeyboard(in window: NSWindow) -> Bool {
+    window.firstResponder is NSTextView && !tokenHasTheKeyboard(in: window)
+  }
+
+  @Test func thePaneSaysHowEachServerIs() async throws {
+    let f = try Fixture(linked: [.jira: 4])
+    defer { f.directory.remove() }
+    let keymap = TemporaryKeymap()
+    let (window, _) = Self.settingsWindow(f, keymap: keymap.keymap)
+    defer { window.close() }
+
+    try await withVoiceOver {
+      #expect(await eventually(in: window) { window.isEnabled("Connect Jira…") == true })
+      #expect(window.spoken.filter { $0.text == "Not connected" }.count == 2)
+      #expect(window.speaks("Show issues from your Gitea server on their tasks"))
+      #expect(!window.speaks("Linked tasks"))
+
+      f.fake.add(.jira, Fixture.jira)
+      f.fake.add(.gitea, Fixture.gitea)
+      await f.servers.read()
+      #expect(await eventually(in: window) { window.speaks("jira.acme.test") && window.speaks("git.acme.test:3000") })
+      #expect(window.spoken.filter { $0.text == "Checking…" }.count == 2)
+      #expect(!window.speaks("Linked tasks"), "the board was not read yet")
+      await f.board.refresh()
+      #expect(await eventually(in: window) { window.speaks("4") })
+      #expect(window.spoken.filter { $0.text == "Linked tasks" }.count == 2)
+
+      await f.servers.check()
+      #expect(await eventually(in: window) { window.speaks("Connected · checked just now") })
+      #expect(window.speaks("Connected without encryption · checked just now"))
+
+      f.fake.checkErrors[.jira] = .Token(message: "Jira refused the token.")
+      await f.servers.check()
+      #expect(await eventually(in: window) { window.speaks("Jira refused the token.") })
+      #expect(window.speaks("Checked just now"))
+      #expect(!window.speaks("Connected · checked just now"))
+
+      f.fake.readError = .Other(message: "The file comes from a newer version of Kanban.")
+      await f.servers.read()
+      #expect(await eventually(in: window) { window.speaks("The file comes from a newer version of Kanban.") })
+      #expect(!window.speaks("Jira"))
+    }
+  }
+
+  @Test func thePaneChecksWheneverItShowsAndTheAppBecomesActive() async throws {
+    let f = try Fixture()
+    defer { f.directory.remove() }
+    let jira = f.fake.add(.jira, Fixture.jira)
+    let keymap = TemporaryKeymap()
+    let (window, settings) = Self.settingsWindow(f, keymap: keymap.keymap)
+    defer { window.close() }
+    func becomeActive() {
+      NotificationCenter.default.post(name: NSApplication.didBecomeActiveNotification, object: NSApp)
+    }
+    func checks(_ count: Int) async -> Bool {
+      await eventually(in: window) { f.fake.checkedSystems.count == count && f.servers.lastCheck(of: jira) != nil }
+    }
+
+    #expect(await eventually(in: window) { f.servers.servers != nil }, "the search needs the servers")
+    becomeActive()
+    // Each read takes as long as the one before a check that should not come.
+    for _ in 0..<5 {
+      await window.update()
+      await f.servers.read()
+    }
+    #expect(f.fake.checkedSystems.isEmpty, "the window is not on screen")
+
+    window.reportShown()
+    #expect(await checks(1))
+    becomeActive()
+    #expect(await checks(2))
+    settings.history.visit(.general)
+    await window.update()
+    becomeActive()
+    await window.update()
+    settings.history.visit(.issues)
+    #expect(await checks(3))
+  }
+
+  @Test func connectShowsTheServerAndChangeTokenKeepsItsAddress() async throws {
+    let f = try Fixture()
+    defer { f.directory.remove() }
+    let keymap = TemporaryKeymap()
+    let (window, _) = Self.settingsWindow(f, keymap: keymap.keymap)
+    defer { window.close() }
+
+    try await withVoiceOver {
+      #expect(await eventually(in: window) { window.speaks("Connect Jira…") })
+      try window.press("Connect Jira…")
+      #expect(await eventually(in: window) { window.attachedSheet.map(Self.addressHasTheKeyboard) == true })
+      let sheet = try #require(window.attachedSheet)
+      let address = try #require(sheet.firstResponder as? NSTextView)
+      address.insertText("jira.acme.test", replacementRange: address.selectedRange())
+      address.insertNewline(nil)
+      #expect(await eventually(in: sheet) { Self.tokenHasTheKeyboard(in: sheet) }, "Return goes to the empty field")
+      let token = try #require(sheet.firstResponder as? NSTextView)
+      token.insertText(Fixture.typed, replacementRange: token.selectedRange())
+      await sheet.update()
+      token.insertNewline(nil)
+      #expect(await eventually(in: window) { window.attachedSheet == nil })
+      #expect(await eventually(in: window) { window.speaks("Connected · checked just now") })
+      let first = try #require(f.fake.server(.jira))
+
+      try window.press("Change Jira Token…")
+      #expect(await eventually(in: window) { window.attachedSheet.map(Self.tokenHasTheKeyboard) == true })
+      let change = try #require(window.attachedSheet)
+      let fields = Self.fields(in: try #require(change.contentView)).map(\.stringValue)
+      #expect(fields == [Fixture.jira, ""])
+      try await Self.press(53, "\u{1b}", in: change)
+      #expect(await eventually(in: window) { window.attachedSheet == nil })
+      #expect(f.fake.server(.jira) == first)
+    }
+  }
+
+  private static func fields(in view: NSView) -> [NSTextField] {
+    [view as? NSTextField].compactMap(\.self).filter(\.isEditable) + view.subviews.flatMap { fields(in: $0) }
+  }
+
+  @Test(.opensHolds) func escapeDuringACheckClosesTheSheetAndSavesNothing() async throws {
+    let f = try Fixture()
+    defer { f.directory.remove() }
+    let answers = Hold()
+    f.fake.connects = answers
+    let keymap = TemporaryKeymap()
+    let (window, _) = Self.settingsWindow(f, keymap: keymap.keymap)
+    defer { window.close() }
+
+    try await withVoiceOver {
+      #expect(await eventually(in: window) { window.speaks("Connect Gitea…") })
+      try window.press("Connect Gitea…")
+      #expect(await eventually(in: window) { window.attachedSheet.map(Self.addressHasTheKeyboard) == true })
+      let sheet = try #require(window.attachedSheet)
+      try await Self.enter([Fixture.gitea, Fixture.typed], in: sheet)
+      #expect(await eventually(in: sheet) { answers.arrivals == 1 })
+      #expect(await eventually(in: sheet) { sheet.speaks("Connecting to git.acme.test:3000…") })
+      #expect(sheet.isEnabled("Connect") == false)
+      #expect(sheet.isEnabled("Cancel") == true)
+
+      try await Self.press(53, "\u{1b}", in: sheet)
+      #expect(await eventually(in: window) { window.attachedSheet == nil })
+      answers.open()
+      #expect(await eventually(in: window) { f.fake.connectAnswers == 1 })
+      await f.servers.check()
+      await window.update()
+      #expect(f.fake.server(.gitea) == nil)
+      #expect(window.speaks("Connect Gitea…"))
+    }
+  }
+
+  /// Cancel forgets it at once. The sheet is gone only after its animation, in which a check could still end.
+  @Test(arguments: [true, false])
+  func theTokenGoesWithTheSheet(cancelled: Bool) async throws {
+    let f = try Fixture()
+    defer { f.directory.remove() }
+    let sheet = f.filledSheet(.jira, Fixture.jira)
+    let window = Self.sheetWindow(sheet)
+    defer { window.close() }
+    await window.update()
+    #expect(sheet.token == Fixture.typed)
+    if cancelled {
+      try await Self.press(53, "\u{1b}", in: window)
+    } else {
+      window.contentView = NSView()
+    }
+    #expect(await eventually(in: window) { sheet.token.isEmpty })
+  }
+
+  @Test func theSheetWarnsAboutAnUnencryptedAddressAndOpensThePageForATokenOfAServer() async throws {
+    let f = try Fixture()
+    defer { f.directory.remove() }
+    let sheet = IssueServerSheetModel(.gitea, servers: f.servers)
+    var opened: [URL] = []
+    let window = Self.sheetWindow(sheet) { opened.append($0) }
+    defer { window.close() }
+    let warning = "This address isn’t encrypted. Anyone on the network could read the token."
+
+    try await withVoiceOver {
+      #expect(await eventually(in: window) { window.isEnabled("Open that page") == false })
+      #expect(window.isEnabled("Connect") == false)
+      #expect(!window.speaks(warning))
+
+      sheet.address = Fixture.gitea
+      #expect(await eventually(in: window) { window.speaks(warning) })
+      #expect(window.isEnabled("Open that page") == true)
+      #expect(window.isEnabled("Connect") == false)
+      try window.press("Open that page")
+      #expect(opened.map(\.absoluteString) == ["\(Fixture.gitea)/user/settings/applications"])
+
+      sheet.token = Fixture.typed
+      #expect(await eventually(in: window) { window.isEnabled("Connect") == true }, "the warning stops nothing")
+      sheet.address = "https://git.acme.test"
+      #expect(await eventually(in: window) { !window.speaks(warning) })
+      sheet.address = "http://git.acme.test"
+      #expect(await eventually(in: window) { window.speaks(warning) })
+      sheet.address = "http://localhost:3000"
+      #expect(await eventually(in: window) { !window.speaks(warning) }, "nothing leaves this Mac")
+    }
+  }
+
+  @Test(.opensHolds) func aFailureStaysInTheSheetAndGivesItsFieldTheKeyboard() async throws {
+    let f = try Fixture()
+    defer { f.directory.remove() }
+    let keychain = Hold()
+    f.fake.saves = keychain
+    let sheet = f.filledSheet(.jira, Fixture.jira)
+    let window = Self.sheetWindow(sheet)
+    defer { window.close() }
+
+    try await withVoiceOver {
+      #expect(await eventually(in: window) { Self.addressHasTheKeyboard(in: window) })
+      f.fake.connectError = .Token(message: "Jira refused the token.")
+      try await Self.press(36, "\r", in: window)
+      #expect(await eventually(in: window) { window.speaks("Jira refused the token.") })
+      #expect(await eventually(in: window) { Self.tokenHasTheKeyboard(in: window) })
+
+      f.fake.connectError = .Address(message: "jira.acme.test didn’t answer like a Jira server.")
+      try await Self.press(36, "\r", in: window)
+      #expect(await eventually(in: window) { window.speaks("jira.acme.test didn’t answer like a Jira server.") })
+      #expect(!window.speaks("Jira refused the token."))
+      #expect(await eventually(in: window) { Self.addressHasTheKeyboard(in: window) })
+
+      f.fake.connectError = .Other(message: "jira.acme.test didn’t answer.")
+      try #require(window.firstResponder as? NSTextView).insertTab(nil)
+      #expect(await eventually(in: window) { Self.tokenHasTheKeyboard(in: window) })
+      try await Self.press(36, "\r", in: window)
+      #expect(await eventually(in: window) { window.speaks("jira.acme.test didn’t answer.") })
+      #expect(await eventually(in: window) { Self.tokenHasTheKeyboard(in: window) }, "the keyboard stays where it was")
+
+      f.fake.connectError = nil
+      try await Self.press(36, "\r", in: window)
+      #expect(await eventually(in: window) { keychain.arrivals == 1 })
+      #expect(await eventually(in: window) { window.isEnabled("Cancel") == false }, "the write can’t be taken back")
+      keychain.open()
+      #expect(await eventually(in: window) { f.servers.servers?[.jira] != nil })
+    }
+  }
+
+  @Test(.opensHolds) func escapeLeavesTheSheetOpenDuringTheSave() async throws {
+    let f = try Fixture()
+    defer { f.directory.remove() }
+    let keychain = Hold()
+    f.fake.saves = keychain
+    let keymap = TemporaryKeymap()
+    let (window, _) = Self.settingsWindow(f, keymap: keymap.keymap)
+    defer { window.close() }
+
+    try await withVoiceOver {
+      #expect(await eventually(in: window) { window.speaks("Connect Jira…") })
+      try window.press("Connect Jira…")
+      #expect(await eventually(in: window) { window.attachedSheet.map(Self.addressHasTheKeyboard) == true })
+      let sheet = try #require(window.attachedSheet)
+      try await Self.enter([Fixture.jira, Fixture.typed], in: sheet)
+      #expect(await eventually(in: sheet) { keychain.arrivals == 1 })
+      #expect(await eventually(in: sheet) { sheet.isEnabled("Cancel") == false })
+      let escape = try keyEvent(53, "\u{1b}", [])
+      if !sheet.performKeyEquivalent(with: escape) { sheet.sendEvent(escape) }
+      for _ in 0..<5 { await window.update() }
+      #expect(window.attachedSheet === sheet)
+
+      keychain.open()
+      #expect(await eventually(in: window) { window.attachedSheet == nil })
+      #expect(f.fake.server(.jira) != nil)
+    }
+  }
+
+  @Test(.opensHolds) func aDisconnectBlocksTheButtonsAndShowsItsFailure() async throws {
+    let f = try Fixture()
+    defer { f.directory.remove() }
+    f.fake.add(.jira, Fixture.jira)
+    f.fake.add(.gitea, Fixture.gitea)
+    let keychain = Hold()
+    f.fake.disconnections = keychain
+    f.fake.disconnectError = .Other(message: "The keychain is locked.")
+    let keymap = TemporaryKeymap()
+    let (window, _) = Self.settingsWindow(f, keymap: keymap.keymap)
+    defer { window.close() }
+    let buttons = ["Change Jira Token…", "Disconnect Jira…"]
+
+    try await withVoiceOver {
+      #expect(await eventually(in: window) { buttons.allSatisfy { window.isEnabled($0) == true } })
+      let disconnect = Task { await f.servers.disconnect(.jira) }
+      #expect(await eventually(in: window) { keychain.arrivals == 1 })
+      #expect(await eventually(in: window) { buttons.allSatisfy { window.isEnabled($0) == false } })
+      #expect(window.isEnabled("Disconnect Gitea…") == true)
+      keychain.open()
+      await disconnect.value
+      #expect(await eventually(in: window) { window.speaks("Not disconnected. The keychain is locked.") })
+      #expect(await eventually(in: window) { buttons.allSatisfy { window.isEnabled($0) == true } })
+    }
+  }
+
+  @Test(arguments: [SettingsRowID.issueServer(.gitea), .linkedTasks(.jira), .linkedTasks(.gitea)])
+  func aSearchResultScrollsToItsRow(row: SettingsRowID) async throws {
+    let f = try Fixture()
+    defer { f.directory.remove() }
+    f.fake.add(.jira, Fixture.jira)
+    f.fake.add(.gitea, Fixture.gitea)
+    await f.board.refresh()
+    await f.servers.read()
+    let target = ScrollTarget()
+    let window = NSWindow(
+      contentRect: NSRect(x: 0, y: 0, width: 560, height: 120), styleMask: [.titled], backing: .buffered, defer: false)
+    window.isReleasedWhenClosed = false
+    window.contentView = NSHostingView(rootView: ScrolledPane(issues: f.servers, target: target))
+    defer { window.close() }
+    func offset() -> CGFloat? {
+      window.contentView.flatMap { Self.first(NSScrollView.self, in: $0) }?.contentView.bounds.minY
+    }
+
+    #expect(await eventually(in: window) { offset() != nil })
+    let top = try #require(offset())
+    target.row = row
+    #expect(await eventually(in: window) { target.row == nil })
+    #expect(await eventually(in: window) { offset().map { $0 > top } == true })
+  }
+
+  @Test func disconnectAsksFirst() async throws {
+    let f = try Fixture()
+    defer { f.directory.remove() }
+    f.fake.add(.gitea, Fixture.gitea)
+    let keymap = TemporaryKeymap()
+    let (window, _) = Self.settingsWindow(f, keymap: keymap.keymap)
+    defer { window.close() }
+
+    try await withVoiceOver {
+      #expect(await eventually(in: window) { window.speaks("Disconnect Gitea…") })
+      for answer in ["Cancel", "Disconnect"] {
+        try window.press("Disconnect Gitea…")
+        #expect(await eventually(in: window) { window.attachedSheet != nil })
+        let alert = try #require(window.attachedSheet?.contentView)
+        #expect(Self.texts(in: alert).contains("Disconnect Gitea?"))
+        let message =
+          "Kanban deletes the token for git.acme.test:3000 from your macOS keychain. The links and their last known values stay."
+        #expect(Self.texts(in: alert).contains(message))
+        try #require(Self.buttons(in: alert).first { $0.title == answer }, "no \(answer)").performClick(nil)
+        #expect(await eventually(in: window) { window.attachedSheet == nil })
+        if answer == "Cancel" { #expect(f.fake.server(.gitea) != nil) }
+      }
+      #expect(await eventually(in: window) { window.speaks("Connect Gitea…") })
+      #expect(f.fake.server(.gitea) == nil)
+    }
+  }
+}

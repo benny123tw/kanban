@@ -1,7 +1,10 @@
+use std::collections::HashMap;
+
 use kanban_core::{board as core, session, task};
 
 use crate::catch_up::CatchUpEntry;
 use crate::detail::{Intent, NextStep};
+use crate::issues::IssueSystem;
 use crate::projects::{scope_members, Project, Repository, ScopeMembers};
 
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
@@ -37,6 +40,9 @@ pub struct BoardSnapshot {
     /// What each project and each repository shows. Needs you, notifications, and reminders stay with every task.
     #[uniffi(default)]
     pub scopes: Vec<ScopeMembers>,
+    /// How many of `tasks` have an issue of each system. A system without one is left out.
+    #[uniffi(default)]
+    pub linked_tasks: HashMap<IssueSystem, u64>,
 }
 
 impl From<core::BoardSnapshot> for BoardSnapshot {
@@ -46,6 +52,10 @@ impl From<core::BoardSnapshot> for BoardSnapshot {
         let reminders = reminders.map(BoardReminder::from).collect();
         let repositories = snapshot.repositories();
         let scopes = scope_members(&snapshot, &repositories);
+        let mut linked_tasks = HashMap::new();
+        for issue in snapshot.tasks.iter().filter_map(|task| task.issue.as_ref()) {
+            *linked_tasks.entry(issue.key.system().into()).or_default() += 1;
+        }
         let core::BoardSnapshot {
             now_ms,
             tasks,
@@ -71,6 +81,7 @@ impl From<core::BoardSnapshot> for BoardSnapshot {
             projects: projects.into_iter().map(Project::from).collect(),
             repositories: repositories.into_iter().map(Repository::from).collect(),
             scopes,
+            linked_tasks,
         }
     }
 }

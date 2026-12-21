@@ -66,6 +66,8 @@ expect_value "$info" CFBundleName "$bundle_name"
 expect_value "$info" LSMinimumSystemVersion 26.0
 expect_value "$info" LSUIElement true
 expect_value "$info" CFBundleIconFile AppIcon
+local_network_reason=$(plutil -extract NSLocalNetworkUsageDescription raw -expect string -o - Info.plist)
+expect_value "$info" NSLocalNetworkUsageDescription "$local_network_reason"
 for name in Intro.m4a ThirdPartyNotices.txt; do
     if ! cmp -s "Resources/$name" "$app/Contents/Resources/$name"; then
         printf 'The bundle has no current %s.\n' "$name" >&2

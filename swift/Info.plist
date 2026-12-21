@@ -18,6 +18,8 @@
     <true/>
     <key>NSDocumentsFolderUsageDescription</key>
     <string>Kanban reads Git branch information for agent sessions in your Documents folder.</string>
+    <key>NSLocalNetworkUsageDescription</key>
+    <string>Kanban reads issues from the Jira and Gitea servers that you connect in Settings.</string>
     <key>SUAllowsAutomaticUpdates</key>
     <false/>
     <key>SUEnableAutomaticChecks</key>

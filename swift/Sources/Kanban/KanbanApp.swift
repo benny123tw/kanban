@@ -34,6 +34,7 @@ private struct KanbanApp: App {
   @State private var model: BoardModel
   @State private var gate: SetupGate
   @State private var settings: SettingsModel
+  @State private var issues: IssueServersModel?
   private var keymap: Keymap { appDelegate.keymap }
 
   init() {
@@ -46,6 +47,7 @@ private struct KanbanApp: App {
     }
     _model = State(initialValue: model)
     _gate = State(initialValue: gate)
+    _issues = State(initialValue: IssueServersModel(board: model))
     let autoArchive = AutoArchiveSchedule(model: model)
     _settings = State(
       initialValue: SettingsModel(
@@ -79,6 +81,7 @@ private struct KanbanApp: App {
       SettingsView(
         settings: settings,
         board: model,
+        issues: issues,
         setUpBusy: gate.guide?.isBusy == true,
         updateStatus: updateStatus
       ) {

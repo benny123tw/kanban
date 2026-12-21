@@ -7,6 +7,7 @@ enum SettingsRowID: Hashable {
   case shortcut(KeyAction), resetShortcuts
   case healthCheck, replaceTools, agent(HookAgent), setUpAgents, instructions(HookAgent), tool(String), path, logs, toolsVersion
   case newProject, project(String), repository(String), looseRepositories
+  case issueServer(IssueSystem), linkedTasks(IssueSystem)
 }
 
 struct SettingsSearchEntry: Equatable, Identifiable {
@@ -28,7 +29,8 @@ struct SettingsSearchGroup: Equatable, Identifiable {
 enum SettingsSearch {
   /// The rows each pane shows now, so a result never opens a pane without its row.
   @MainActor static func entries(
-    settings: SettingsModel, keymap: Keymap, updateStatus: UpdateStatus?, board: BoardModel? = nil
+    settings: SettingsModel, keymap: Keymap, updateStatus: UpdateStatus?, board: BoardModel? = nil,
+    issues: IssueServersModel? = nil
   ) -> [SettingsSearchEntry] {
     let general = [
       SettingsSearchEntry(
@@ -82,6 +84,7 @@ enum SettingsSearch {
       agentsAndTools.append(SettingsSearchEntry(id: .toolsVersion, pane: .agentsAndTools, label: "Version"))
     }
     return agentsAndTools + general + shortcuts + (board.map(projectEntries) ?? [])
+      + (issues.map(issueEntries) ?? [])
   }
 
   @MainActor private static func projectEntries(_ board: BoardModel) -> [SettingsSearchEntry] {
@@ -98,6 +101,20 @@ enum SettingsSearch {
     }
     return [SettingsSearchEntry(id: .newProject, pane: .projects, label: "New Project", terms: ["Projects", "Repositories"])]
       + projects + loose
+  }
+
+  @MainActor private static func issueEntries(_ issues: IssueServersModel) -> [SettingsSearchEntry] {
+    guard let servers = issues.servers else { return [] }
+    return IssueSystem.all.flatMap { system -> [SettingsSearchEntry] in
+      let server = SettingsSearchEntry(
+        id: .issueServer(system), pane: .issues, label: system.name,
+        terms: ["Issues", "Server", "Tickets"]
+          + (servers[system].map { ["Change Token", "Disconnect", $0.address.url] } ?? ["Connect", "Token"]))
+      guard servers[system] != nil, issues.linkedTasks(system) != nil else { return [server] }
+      let linked = SettingsSearchEntry(
+        id: .linkedTasks(system), pane: .issues, label: "Tasks linked to \(system.name)", terms: ["Linked tasks", "Issues"])
+      return [server, linked]
+    }
   }
 
   /// Entries whose label, keys, or terms contain `query`, ignoring case and accents, grouped by

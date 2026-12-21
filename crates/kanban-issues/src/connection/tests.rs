@@ -2,7 +2,7 @@ mod server;
 
 use super::*;
 use crate::token::TokenError;
-use kanban_core::issues::{IssueServers, TaskIssue};
+use kanban_core::issues::TaskIssue;
 use kanban_core::{BoardError, Kanban, TaskCommand, TypedKey};
 use server::{redirect, respond, Server};
 use std::collections::BTreeMap;
@@ -468,13 +468,17 @@ impl Fixture {
     }
 
     fn connect(&self, system: IssueSystem, server: &Server) -> Result<IssueServer, IssueError> {
-        let address = ServerAddress::parse(&server.address).unwrap();
-        self.issues().connect(system, address, &token())
+        self.issues().save(&checked(system, server)?)
     }
 
     fn servers(&self) -> IssueServers {
         self.board.issue_servers().load().unwrap()
     }
+}
+
+fn checked(system: IssueSystem, server: &Server) -> Result<CheckedServer, IssueError> {
+    let address = ServerAddress::parse(&server.address).unwrap();
+    CheckedServer::check(system, address, token())
 }
 
 fn accepting_server() -> Server {
@@ -512,6 +516,29 @@ fn a_connection_is_saved_after_the_server_took_the_token() {
 }
 
 #[test]
+fn a_check_saves_nothing() {
+    let f = Fixture::new();
+    let server = accepting_server();
+    drop(checked(IssueSystem::Jira, &server).unwrap());
+    assert_eq!(server.requests().len(), 1);
+    assert_eq!(f.servers(), IssueServers::default());
+    assert!(f.tokens.ids().is_empty());
+}
+
+#[test]
+fn the_page_for_a_token_is_under_the_address_of_the_server() {
+    let address = ServerAddress::parse("https://acme.test/tracker/").unwrap();
+    assert_eq!(
+        token_page(IssueSystem::Jira, &address),
+        "https://acme.test/tracker/secure/ViewProfile.jspa?selectedTab=com.atlassian.pats.pats-plugin:jira-user-personal-access-tokens"
+    );
+    assert_eq!(
+        token_page(IssueSystem::Gitea, &address),
+        "https://acme.test/tracker/user/settings/applications"
+    );
+}
+
+#[test]
 fn a_connection_that_does_not_work_changes_nothing() {
     let f = Fixture::new();
     let saved = f.connect(IssueSystem::Gitea, &accepting_server()).unwrap();
@@ -534,6 +561,8 @@ fn a_connection_that_does_not_work_changes_nothing() {
         let server = Server::new(move |_, stream| respond(stream, status, body));
         let error = f.connect(IssueSystem::Gitea, &server).unwrap_err();
         assert!(error.to_string().contains(message), "{error}");
+        assert!(error.reason().contains(message));
+        assert!(!error.reason().contains("Settings"), "{}", error.reason());
         assert_hides_the_token(&error);
         assert_eq!(f.servers().gitea.as_ref(), Some(&saved));
         assert_eq!(f.tokens.ids(), std::slice::from_ref(&saved.id));
@@ -541,6 +570,29 @@ fn a_connection_that_does_not_work_changes_nothing() {
     let not_jira = Server::json("{}");
     assert!(f.connect(IssueSystem::Jira, &not_jira).is_err());
     assert_eq!(f.servers().jira, None);
+}
+
+#[test]
+fn only_the_app_names_the_permission_for_the_local_network() {
+    let error = |address: &str, problem| {
+        IssueError::from(ServerError {
+            system: IssueSystem::Gitea,
+            address: ServerAddress::parse(address).unwrap(),
+            key: None,
+            problem,
+            ts_ms: 1,
+        })
+    };
+    let silent = error("http://gitea.local:3000", IssueProblem::NoAnswer);
+    assert_eq!(silent.to_string(), "gitea.local:3000 didn’t answer.");
+    assert_eq!(
+        silent.reason(),
+        "gitea.local:3000 didn’t answer. If it’s on your local network, turn on Kanban in System Settings › Privacy & Security › Local Network, then try again."
+    );
+    let here = error("http://localhost:3000", IssueProblem::NoAnswer);
+    assert_eq!(here.reason(), "localhost:3000 didn’t answer.");
+    let busy = error("http://gitea.local:3000", IssueProblem::Unavailable);
+    assert_eq!(busy.reason(), busy.to_string());
 }
 
 #[test]
@@ -627,20 +679,23 @@ fn an_address_that_was_edited_gets_no_token() {
 fn a_server_without_a_connection_or_a_token_is_not_asked() {
     let f = Fixture::new();
     let error = |f: &Fixture| f.issues().open(IssueSystem::Jira).err().unwrap();
-    let text = error(&f).to_string();
     assert_eq!(
-        text,
+        error(&f).to_string(),
         "Kanban isn’t connected to Jira. Connect it in Settings › Issues."
     );
+    assert_eq!(error(&f).reason(), "Kanban isn’t connected to Jira.");
     let server = accepting_server();
     f.connect(IssueSystem::Jira, &server).unwrap();
     f.tokens.saved.lock().unwrap().clear();
-    let text = error(&f).to_string();
-    let expected = format!(
-        "Kanban has no Jira token for {} in the macOS keychain. Connect it again in Settings › Issues.",
+    let reason = format!(
+        "Kanban has no Jira token for {} in the macOS keychain.",
         server.address
     );
-    assert_eq!(text, expected);
+    assert_eq!(error(&f).reason(), reason);
+    assert_eq!(
+        error(&f).to_string(),
+        format!("{reason} Connect it again in Settings › Issues.")
+    );
     assert_eq!(
         server.requests().len(),
         1,

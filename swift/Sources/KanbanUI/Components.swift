@@ -331,6 +331,33 @@ struct ShortcutBadge: View {
   }
 }
 
+/// Names a sheet's field for the eye. The field has the same name for VoiceOver.
+struct SheetFieldLabel: View {
+  let text: String
+
+  init(_ text: String) { self.text = text }
+
+  var body: some View {
+    Text(text)
+      .font(.system(size: 12, weight: .medium))
+      .foregroundStyle(Theme.inkSecondary)
+      .accessibilityHidden(true)
+  }
+}
+
+extension View {
+  /// The box around a sheet's text field
+  func sheetFieldStyle() -> some View {
+    let shape = RoundedRectangle(cornerRadius: Theme.Metric.rowRadius)
+    return textFieldStyle(.plain)
+      .font(Theme.Font.title)
+      .padding(.horizontal, 10)
+      .frame(height: 32)
+      .background(shape.fill(Theme.field))
+      .overlay(shape.strokeBorder(Theme.cardBorderStrong))
+  }
+}
+
 struct KanbanButtonStyle: ButtonStyle {
   enum Kind { case primary, secondary, ghost }
 
