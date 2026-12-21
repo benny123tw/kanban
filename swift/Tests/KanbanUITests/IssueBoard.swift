@@ -154,7 +154,7 @@ final class RoundTimer: @unchecked Sendable {
   }
 }
 
-/// A pull-mode board whose tasks a test sets, with the issues and the clock replaced.
+/// A pull-mode board whose tasks a test sets, with the issues, the browser, and the clock replaced.
 @MainActor
 final class IssueBoard {
   private final class Time { var now = ContinuousClock.now }
@@ -165,19 +165,23 @@ final class IssueBoard {
   let copied = CopiedText()
   let directory: TemporaryDirectory
   let model: BoardModel
+  /// The pages the browser was asked to show
+  var opened: [String] { browser.pages }
   /// What VoiceOver was told
   var announced: [String] { voice.texts }
+  private let browser: Browser
   private let voice: Voice
   private let time: Time
 
+  private final class Browser { var pages: [String] = [] }
   private final class Voice { var texts: [String] = [] }
 
   init(_ tasks: [TaskView], servers: [IssueSystem] = [.jira, .gitea], now: UInt64 = 1_000_000_000) throws {
     directory = try TemporaryDirectory()
     let board = PaletteWindowTests.Snapshots(
       snapshot(now: now, tasks: tasks, issueServers: servers.map { issueServer($0) }))
-    let (voice, time) = (Voice(), Time())
-    (self.board, self.voice, self.time) = (board, voice, time)
+    let (browser, voice, time) = (Browser(), Voice(), Time())
+    (self.board, self.browser, self.voice, self.time) = (board, browser, voice, time)
     model = BoardModel(
       dataDirectory: directory.url.path, launchError: nil, loadNow: false, readSnapshot: { _ in board.snapshot },
       readDetail: taskReads { _, taskID in
@@ -186,7 +190,7 @@ final class IssueBoard {
           throw BoardError.NotFound(message: taskID)
         }
         return detail(task, now: read.nowMs)
-      }, copyText: copied.copy,
+      }, copyText: copied.copy, openInBrowser: { browser.pages.append($0.absoluteString) },
       announce: { voice.texts.append($0) }, issueService: service,
       issueRefresh: IssueRefreshSchedule(sleep: timer.sleep, now: { time.now }),
       clock: { Date(timeIntervalSince1970: TimeInterval(now) / 1_000) }, defaults: MemoryDefaults())

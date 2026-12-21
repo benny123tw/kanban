@@ -1320,7 +1320,8 @@ private struct BoardContentView: View {
             showEmpty: !loading && projection.taskCount > 0,
             dimmed: isEmpty,
             selectedTaskID: selectedTaskID,
-            repositories: repositories
+            repositories: repositories,
+            openIssue: model.openIssue
           ) { id in Task { await model.open(id) } }
           .frame(width: columnWidth, alignment: .topLeading)
         }
@@ -1410,6 +1411,7 @@ private struct ColumnView: View {
   let selectedTaskID: String?
   /// Repository names by ID, empty where the board shows one repository.
   var repositories: [String: String] = [:]
+  let openIssue: (LinkedIssue) -> Void
   let select: (String) -> Void
 
   var body: some View {
@@ -1438,7 +1440,8 @@ private struct ColumnView: View {
         TaskCardView(
           card: card, now: now, selected: card.id == selectedTaskID,
           repository: card.repositoryID.flatMap { repositories[$0] },
-          dropSession: dropSession.map { drop in { key in drop(key, card.id) } }
+          dropSession: dropSession.map { drop in { key in drop(key, card.id) } },
+          openIssue: openIssue
         ) { select(card.id) }
         .id(CardScrollID(taskID: card.id))
         .anchorPreference(key: CursorCardBounds.self, value: .bounds) { card.id == selectedTaskID ? $0 : nil }

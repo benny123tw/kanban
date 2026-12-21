@@ -185,6 +185,8 @@ public enum Theme {
     public static let historyIcon = SwiftUI.Font.system(size: 12, weight: .semibold)
     public static let mono = SwiftUI.Font.system(size: 11, design: .monospaced)
     public static let command = SwiftUI.Font.system(size: 12, design: .monospaced)
+    static let issueKey = SwiftUI.Font.system(size: 11.5, weight: .medium)
+    static let issueStatus = SwiftUI.Font.system(size: 11, weight: .medium)
     public static let monoSmall = SwiftUI.Font.system(size: 10.5, design: .monospaced)
     public static let setupTitle = SwiftUI.Font.system(size: 24, weight: .semibold)
     public static let setupLead = SwiftUI.Font.system(size: 14)

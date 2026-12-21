@@ -90,6 +90,7 @@ public struct TaskCard: Identifiable, Hashable, Sendable {
   public let finishedMs: UInt64?
   public let pinned: Bool
   public let snoozedUntilMs: UInt64?
+  public let issue: LinkedIssue?
 
   init(task: TaskView) {
     id = task.id
@@ -116,6 +117,7 @@ public struct TaskCard: Identifiable, Hashable, Sendable {
     finishedMs = task.rollup == .done ? task.doneMs ?? task.updatedMs : nil
     pinned = task.pinned
     snoozedUntilMs = task.snoozedUntilMs
+    issue = task.issue.map(LinkedIssue.init)
   }
 
   /// A done task has no next step to take, so it shows only what it was for. Core already falls
@@ -145,13 +147,14 @@ public struct TaskCard: Identifiable, Hashable, Sendable {
     }
   }
 
-  /// Board cards show the last update; the Done list shows when the task finished.
+  /// Board cards show the issue and the last update; the Done list shows when the task finished.
   public func accessibilityLabel(
-    now: UInt64, speakingFinish: Bool = false, times: SnoozeTimes = SnoozeTimes()
+    now: UInt64, speakingFinish: Bool = false, speakingIssue: Bool = false, times: SnoozeTimes = SnoozeTimes()
   ) -> String {
     var parts = [id, title, label ?? column.title]
     parts += spokenMarks(pinned: pinned, snoozedUntilMs: snoozedUntilMs, now: now, times: times)
     if let blockedReason { parts.append(blockedReason) }
+    if speakingIssue, let issue { parts += issue.spoken(now: now) }
     if !agents.isEmpty {
       parts.append(ListFormatter.localizedString(byJoining: agents.map(\.name)))
     }

@@ -175,15 +175,6 @@ private struct IssueServerState: View {
   }
 }
 
-extension IssueSystem {
-  fileprivate var symbol: String {
-    switch self {
-    case .jira: "ticket"
-    case .gitea: "smallcircle.filled.circle"
-    }
-  }
-}
-
 extension Text {
   fileprivate func issueServerLine(_ color: some ShapeStyle) -> some View {
     font(.subheadline).foregroundStyle(color).fixedSize(horizontal: false, vertical: true)

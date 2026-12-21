@@ -223,6 +223,7 @@ public final class BoardModel {
   /// Asks for a folder with a panel on the window it is given.
   @ObservationIgnored let chooseFolder: @MainActor (NSWindow?) async -> URL?
   @ObservationIgnored let revealInFinder: @MainActor (URL) -> Void
+  @ObservationIgnored private let openInBrowser: @MainActor (URL) -> Void
   /// Tells VoiceOver about a result that appears without the focus moving to it.
   @ObservationIgnored let announce: @MainActor (String) -> Void
   /// Nil without a board.
@@ -313,6 +314,7 @@ public final class BoardModel {
     copyText: @escaping @MainActor (String) -> Void = { NSPasteboard.general.replaceContents(with: $0) },
     chooseFolder: @escaping @MainActor (NSWindow?) async -> URL? = FolderPanel.choose,
     revealInFinder: @escaping @MainActor (URL) -> Void = { NSWorkspace.shared.activateFileViewerSelecting([$0]) },
+    openInBrowser: @escaping @MainActor (URL) -> Void = { NSWorkspace.shared.open($0) },
     announce: @escaping @MainActor (String) -> Void = IssueServersModel.announceError,
     issueService: (any IssueService)? = nil, issueRefresh: IssueRefreshSchedule = IssueRefreshSchedule(),
     snoozeTimes: SnoozeTimes = SnoozeTimes(), clock: @escaping @MainActor () -> Date = { Date() },
@@ -323,6 +325,7 @@ public final class BoardModel {
     self.copyText = copyText
     self.chooseFolder = chooseFolder
     self.revealInFinder = revealInFinder
+    self.openInBrowser = openInBrowser
     self.announce = announce
     self.issueRefresh = issueRefresh
     self.quitWaitLimit = quitWaitLimit
@@ -1433,6 +1436,10 @@ public final class BoardModel {
       await runBlocking { issueService.stopRefreshingIssues() }
       releaseQuit()
     }
+  }
+
+  func openIssue(_ issue: LinkedIssue) {
+    if let page = issue.page { openInBrowser(page) }
   }
 
   var archivedTasksLabel: String? {

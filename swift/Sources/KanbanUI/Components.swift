@@ -566,6 +566,7 @@ struct TaskCardView: View {
   var repository: String?
   /// Takes a dropped session key and says whether it was accepted. Nil where a session cannot go.
   var dropSession: ((String) -> Bool)? = nil
+  let openIssue: (LinkedIssue) -> Void
   let select: () -> Void
   @Environment(\.snoozeTimes) private var times
   @State private var hovering = false
@@ -593,6 +594,9 @@ struct TaskCardView: View {
             .foregroundStyle(Theme.blockedText)
             .lineLimit(2)
             .multilineTextAlignment(.leading)
+        }
+        if let issue = card.issue {
+          CardIssueLine(issue: issue, now: now) { openIssue(issue) }
         }
         if let untilMs = card.snoozedUntilMs {
           SnoozedUntil(untilMs: untilMs, now: now)
@@ -626,8 +630,13 @@ struct TaskCardView: View {
     .animation(Theme.Motion.hover, value: dropTargeted)
     .sessionDrop(dropSession, targeted: $dropTargeted)
     .opacity(card.column == .done ? 0.55 : 1)
-    .accessibilityLabel(card.accessibilityLabel(now: now, times: times))
+    .accessibilityLabel(card.accessibilityLabel(now: now, speakingIssue: true, times: times))
     .accessibilityAddTraits(selected ? .isSelected : [])
+    .accessibilityActions {
+      if let issue = card.issue, issue.page != nil {
+        Button(issue.openTitle) { openIssue(issue) }
+      }
+    }
     // After the opacity, so a Done card's ring stays at full strength.
     .selectionRing(selected && !dropTargeted, cornerRadius: Theme.Metric.cardRadius)
   }
