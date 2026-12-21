@@ -318,6 +318,23 @@ extension PaletteWindowTests {
     #expect(f.board.service.calls.isEmpty)
   }
 
+  @Test func theBoardsRefreshAndCommandRReadTheIssues() async throws {
+    let f = try await hostIssues([Self.working("KAN-35", Self.read("AUTH-123"))])
+    defer { f.close() }
+    let (service, timer) = (f.board.service, f.board.timer)
+    #expect(await eventually(in: f.window) { service.rounds == 1 && timer.sleeping == 1 })
+    try await withVoiceOver { try f.window.press("Refresh") }
+    #expect(await eventually(in: f.window) { service.rounds == 2 && timer.sleeping == 1 })
+    let commandR = try #require(
+      NSEvent.keyEvent(
+        with: .keyDown, location: .zero, modifierFlags: .command, timestamp: ProcessInfo.processInfo.systemUptime,
+        windowNumber: f.window.windowNumber, context: nil, characters: "r", charactersIgnoringModifiers: "r",
+        isARepeat: false, keyCode: 15))
+    #expect(f.window.performKeyEquivalent(with: commandR))
+    #expect(await eventually(in: f.window) { service.rounds == 3 && timer.sleeping == 1 })
+    #expect(service.calls == [.refresh(.all), .refresh(.all), .refresh(.all)])
+  }
+
   @Test func theSheetDropsTheIssueOfAServerThatWentAndSaysWhatIsLinked() async throws {
     let f = try await hostIssues([Self.working("KAN-35", Self.read("AUTH-123"))])
     defer { f.close() }
