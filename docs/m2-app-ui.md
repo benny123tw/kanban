@@ -1367,25 +1367,28 @@ The pane connects at most one Jira and one Gitea server ([#246](https://github.c
 | --- | --- | --- | --- |
 | Not connected | Not connected | “Show issues from your Gitea server on their tasks” | **Connect…** |
 | No result yet | The host, with the port when it isn't the default one | “Checking…” | **Change Token…**, **Disconnect…** |
-| Connected | The host | “Connected · checked 2m ago”, or “Connected without encryption · checked 2m ago” for an `http` address | The same |
+| Connected | The host | “Connected · checked 2m ago”, or “Connected without encryption · checked 2m ago” when others on the network could read the token | The same |
 | The check failed | The host | The reason in `needsYou`, then “Checked 2m ago” | The same |
 
 - The whole address is the tooltip of the host. The lines take the full width below the host and the buttons, because a reason can be a long sentence. When the host doesn't fit beside the buttons, such as at the smallest window, the buttons go below the lines.
-- **Linked tasks**, only for a connected server, counts the tasks with an issue of that system that are not archived.
+- **Linked tasks**, only for a connected server, counts the tasks with an issue of that system that are not archived. Until the board was read, and while it can't be read, the row is not there, and the search has no result for it.
 - The footer reads “Kanban only reads issues. It never changes anything in Jira or Gitea. Disconnecting deletes the token and keeps the links with their last known values.”
-- When `issue-servers.json` can't be read, the pane shows only the error and the footer. **Connect…** could not save anything then.
+- When `issue-servers.json` can't be read, the pane shows only the error and the footer. **Connect…** could not save anything then. The same goes for a data folder that is gone.
 
 **When it checks.** Each time the pane comes on screen, and each time the app becomes active while it is there. A check asks each connected server whether it still takes the token. One server is asked once at a time, and the old result stays until the new one comes. A result belongs to the ID of its connection, which is new each time, so an answer that comes after **Disconnect** or a new connection never shows. **Connect** has just asked the server, so it counts as a check.
 
-**Disconnect…** asks first, “Disconnect Gitea?”, and says “Kanban deletes the token for git.acme.test from your macOS keychain. The links and their last known values stay.” When the keychain refuses, the server stays and the reason shows below its row in `blockedText`, until the pane opens again.
+**Disconnect…** asks first, “Disconnect Gitea?”, and says “Kanban deletes the token for git.acme.test from your macOS keychain. The links and their last known values stay.” Both buttons are off until it is done. When it fails, the server stays and “Not disconnected.” with the reason shows below its row in `blockedText`, until the pane opens again. The token can be deleted already, because it goes first, so the app drops the last result and checks the server again. A check on the way at that moment runs once more, because it may have read the token before.
 
 **Connect sheet.** One view for both systems, 520 pt wide in the style of the project sheet, titled “Connect to Jira” or “Connect to Gitea”. **Change Token…** opens the same sheet with the address filled in, the token empty, and the keyboard in the token field. The saved token never comes back to the app.
 
 - **Server address**, then **Personal access token** (Jira) or **Access token** (Gitea) in a secure field.
-- Below an `http` address: “This address isn’t encrypted. Anyone on the network could read the token.” in `needsYou`. It still connects.
+- Below an `http` address: “This address isn’t encrypted. Anyone on the network could read the token.” in `needsYou`. It still connects. An address of this Mac, such as `http://localhost:3000`, has no warning ([DESIGN §5.8](DESIGN.md#58-issue-links--m5-issuesrs-and-crateskanban-issues) lists them).
 - The help says where to create a token. **Open that page** opens it in the browser, once the address is one. For Gitea that is `/user/settings/applications`. For Jira it is `/secure/ViewProfile.jspa` with the tab of the personal access tokens. ⚠️ Atlassian documents the way there through the profile menu but not this address, and no real server has shown it yet.
 - The last text says what the token can do and who can read it: “A Jira token has all of your own permissions. Kanban only sends requests that read.”, and for both “The token is kept in your macOS keychain, where other programs you run, agents included, could also read it.”
-- **Connect** needs a text in both fields. It shows “Connecting to git.acme.test…” with a spinner. A failure stays in the sheet, below the token field in `blockedText`, and the field to change gets the keyboard: the address when the server did not answer or is not the right one, and the token otherwise. The token stays for another try.
+- **Connect** needs a text in both fields. It shows “Connecting to git.acme.test…” with a spinner. A failure stays in the sheet, below the token field in `blockedText`, and the field to change gets the keyboard: the address when it leads to no Jira or Gitea server, and the token when the server refuses it. When neither is wrong, such as when the server didn't answer, the keyboard goes back to where it was, so Return tries again. The token stays for another try.
+- VoiceOver reads each failure aloud, also that of **Disconnect**, with a high priority because the keyboard moves to a field at the same time.
+- A server that didn't answer: “git.acme.test didn’t answer. If it’s on your local network, turn on Kanban in System Settings › Privacy & Security › Local Network, then try again.” macOS asks for that permission at the first connection and can refuse this one before the user has answered. An address of this Mac needs no permission, so its text is only the first sentence. ⚠️ **Not run:** no one has seen the dialog or a refusal in the app yet.
+- A text that is no address: “… isn’t the address of a server. Use one such as https://gitea.example.com, without a user name or a query.”, with `jira` in the Jira sheet.
 - Return in a field goes to the field that is still empty, or connects. Esc cancels.
 
 💡 **Cancel during a check saves nothing.** The request can't be stopped, so checking and saving are two calls. The check returns a server that is not saved. The sheet saves it only while it is open, and both the cancel and that decision happen on the main actor. A closed sheet drops the checked server, and its token with it. While the token is being saved, a moment later, **Cancel** is off, as it is while the project sheet writes. That write counts as one that quitting waits for (§6).

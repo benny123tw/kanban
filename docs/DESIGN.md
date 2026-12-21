@@ -651,14 +651,15 @@ A task can be linked to one issue on a self-hosted Jira or Gitea server ([#246](
 
 | Call | What it does |
 |---|---|
-| `servers()` | Reads `issue-servers.json`: for each server its connection's ID, the system, and the address with its host, whether it is encrypted, and the page where a user creates a token |
+| `servers()` | Reads `issue-servers.json`: for each server its connection's ID, the system, and the address with its host, whether others on the network could read a token sent to it, and the page where a user creates a token |
 | `check(system)` | Asks a connected server whether it still takes the token |
 | `connect(system, address, token)` | Checks a new server and returns a `CheckedIssueServer`, which has no fields for the app to read. It is the only call that takes a token |
 | `save(checked)` | Saves that server and its token |
 | `disconnect(system)` | Deletes the token, then the address |
 
 - No record, error, or description has a token. `issue_server_address` reads an address while the user types it, without a request.
-- An error is `Address`, `Token`, or `Other`, for what the user can change, with a text to show. The texts are those of `kan` without the sentence that points to Settings › Issues.
+- An error is `Address`, `Token`, or `Other`, for which of the two is wrong, with a text to show. A server that didn't answer and a certificate that the Mac doesn't trust are `Other`, because the address can be right. The texts are those of `kan` without the sentence that points to Settings › Issues, and with the permission below when a server didn't answer.
+- The app checks that its data folder exists before each call, as the board does before each read. A folder that is gone is therefore an error, not a folder without servers, and no token is sent then.
 - `BoardSnapshot.linked_tasks` counts, for each system, the tasks with an issue that are not archived.
 
 **Requests** are GET only, one for each issue. ⚠️ No real server has answered yet. The paths and the answers follow the documentation of Jira Data Center and Gitea, and the tests use a server on the local machine.
@@ -666,7 +667,13 @@ A task can be linked to one issue on a self-hosted Jira or Gitea server ([#246](
 - **The token goes to the configured origin only.** Kanban follows up to 3 redirects itself, and none to another scheme, host, or port.
 - **One deadline of 10 seconds** covers the lookup of the host, the redirects, and the body. A body can have 2 MiB.
 - **Everything in an answer is untrusted.** The values are printed in a terminal and put in a handoff, so control characters and invisible ones are removed, line breaks become spaces, and a text ends after 300 characters. The invisible ones are `Default_Ignorable_Code_Point` of Unicode. They can turn the direction of a line, or carry text that an agent reads and nobody sees. U+200D and U+FE0F stay for emoji, and U+200C for Persian and some scripts of India. The address of an issue comes from the base address and not from the answer.
-- **macOS decides which certificates to trust**, so a private certificate authority works once the Mac trusts it. There is no way to skip the check. An `http` address works, and `ServerAddress::is_encrypted` lets the app warn about it.
+- **macOS decides which certificates to trust**, so a private certificate authority works once the Mac trusts it. There is no way to skip the check. An `http` address works, and the app warns when `ServerAddress::is_exposed` says that others could read the token. That is every `http` address except this Mac's own: `localhost`, a name that ends in `.localhost`, `127.0.0.0/8`, and `::1`. A private network address such as `192.168.1.5` is exposed, because other devices share that network.
+- **macOS asks before the app may reach the local network**, since macOS 15, and a self-hosted server is often there. `NSLocalNetworkUsageDescription` gives the reason in that dialog. From Apple's [TN3179](https://developer.apple.com/documentation/technotes/tn3179-understanding-local-network-privacy):
+  - A plain connection needs only that key. `NSBonjourServices` is for Bonjour, and macOS has no multicast entitlement.
+  - macOS can refuse the first connection before the user has answered, and nothing tells the app whether it has the permission. Kanban therefore doesn't guess. The app's text for a server that didn't answer names the permission, unless the address is this Mac's own.
+  - `kan` in a terminal or over SSH needs no permission, so its text stays “{host} didn’t answer.” A `kan` that an agent runs inside a desktop app counts as that app, which then needs the permission itself.
+  - ⚠️ macOS recognizes an app by its code signature, and Apple says that this is reliable only with a signature that Apple issued. Kanban is signed ad hoc, so after an update macOS may ask again, or keep an entry that no longer applies.
+  - **Not run:** the dialog, a refusal, and what an update does to the answer. They need the app and a server on the local network.
 - **Proxies** come from the usual variables, such as `HTTPS_PROXY`. The sandbox of Claude Code sets them, and lets a command reach the network only that way.
 
 💡 **The HTTP client is ureq with rustls.** The certificate check of macOS came first, then the size of `kan`, then Rust 1.85.
