@@ -1,6 +1,17 @@
 import KanbanBindings
 import SwiftUI
 
+extension EnvironmentValues {
+  /// Opens Settings at its Issues pane. The app sets it, because the board window cannot open another window.
+  @Entry var openIssueSettings: (@MainActor () -> Void)?
+}
+
+extension View {
+  public func opensIssueSettings(_ action: @escaping @MainActor () -> Void) -> some View {
+    environment(\.openIssueSettings, action)
+  }
+}
+
 extension IssueSystem {
   var symbol: String {
     switch self {
@@ -113,5 +124,132 @@ private struct KeyAndStatus: Layout {
     let offered = min(key, max(room - ideal[1], room * Self.keyShare))
     let shown = min(offered, subviews[0].sizeThatFits(.init(width: offered, height: nil)).width)
     return [shown, min(ideal[1], room - shown)]
+  }
+}
+
+/// The Issue section at the top of a task's properties
+struct IssueSection: View {
+  private static let menuHeight: CGFloat = 20
+  let issue: LinkedIssue?
+  let taskID: String
+  let model: BoardModel
+  let now: UInt64
+  /// False for history layers.
+  let interactive: Bool
+  @Environment(\.openIssueSettings) private var openIssueSettings
+
+  var body: some View {
+    VStack(alignment: .leading, spacing: 0) {
+      HStack(alignment: .firstTextBaseline) {
+        DetailHeading("Issue")
+        Spacer(minLength: 8)
+        if let issue { menu(issue) }
+      }
+      .frame(minHeight: Self.menuHeight)
+      if let issue {
+        linked(issue)
+      } else {
+        Text("Not linked to an issue.")
+          .font(Theme.Font.meta)
+          .foregroundStyle(Theme.inkTertiary)
+        Button("Link Issue…") { model.requestLink(of: taskID) }
+          .buttonStyle(KanbanButtonStyle(kind: .secondary, height: Theme.Metric.rowButtonHeight))
+          .disabled(changesDisabled)
+          .padding(.top, 10)
+      }
+    }
+    .frame(maxWidth: .infinity, alignment: .leading)
+  }
+
+  @ViewBuilder private func linked(_ issue: LinkedIssue) -> some View {
+    Button {
+      model.openIssue(issue)
+    } label: {
+      HStack(alignment: .firstTextBaseline, spacing: 6) {
+        Image(systemName: issue.system.symbol).font(.system(size: 11))
+        Text(issue.key).font(Theme.Font.title).multilineTextAlignment(.leading)
+        if issue.page != nil {
+          Image(systemName: "arrow.up.right").font(.system(size: 8.5, weight: .semibold))
+        }
+      }
+      .contentShape(Rectangle())
+    }
+    .buttonStyle(.plain)
+    .foregroundStyle(issue.page == nil ? Theme.ink : Theme.link)
+    .pointerStyle(issue.page == nil ? nil : .link)
+    .allowsHitTesting(issue.page != nil)
+    .accessibilityLabel(issue.page == nil ? issue.key : issue.openTitle)
+    if let title = issue.values?.title {
+      Text(title)
+        .font(Theme.Font.emptyBody)
+        .foregroundStyle(Theme.ink)
+        .fixedSize(horizontal: false, vertical: true)
+        .textSelection(.enabled)
+        .padding(.top, 5)
+    }
+    PropertyGrid {
+      if let status = issue.status {
+        PropertyRow("In \(issue.system.name)") { IssueStatusTag(status) }
+      }
+      if let values = issue.values {
+        PropertyRow("Assignee") {
+          Text(values.assignee ?? "No assignee")
+            .foregroundStyle(values.assignee == nil ? Theme.inkTertiary : Theme.inkBody)
+        }
+      }
+      PropertyRow("Checked") { Text(checked(issue)) }
+    }
+    .padding(.top, 12)
+    if let note = issue.note {
+      HStack(alignment: .firstTextBaseline, spacing: 7) {
+        if issue.notConnected == nil { StaleGlyph().accessibilityHidden(true) }
+        Text(note)
+          .font(Theme.Font.meta)
+          .foregroundStyle(issue.notConnected == nil ? Theme.inkBody : Theme.inkTertiary)
+          .fixedSize(horizontal: false, vertical: true)
+      }
+      .padding(.top, 12)
+      if issue.needsSettings, let openIssueSettings {
+        Button("Open Settings…", action: openIssueSettings)
+          .buttonStyle(KanbanButtonStyle(kind: .secondary, height: Theme.Metric.rowButtonHeight))
+          .padding(.top, 9)
+      }
+    }
+  }
+
+  private func menu(_ issue: LinkedIssue) -> some View {
+    Menu {
+      if issue.page != nil {
+        Button("Open in \(issue.system.name)") { model.openIssue(issue) }
+        Button("Copy Link") { model.copyLink(to: issue) }
+      }
+      Button("Refresh Issue") { Task { await model.refreshIssue(of: taskID) } }
+        .disabled(issue.host == nil || refreshing)
+      Divider()
+      Group {
+        Button("Link Another Issue…") { model.requestLink(of: taskID) }
+        Button("Unlink") { Task { await model.unlinkIssue(of: taskID) } }
+      }
+      .disabled(changesDisabled)
+    } label: {
+      Image(systemName: "ellipsis")
+        .font(.system(size: 11, weight: .medium))
+        .foregroundStyle(Theme.inkSecondary)
+        .frame(width: 12)
+    }
+    .menuStyle(.button)
+    .menuIndicator(.hidden)
+    .buttonStyle(KanbanButtonStyle(kind: .ghost, height: Self.menuHeight))
+    .fixedSize()
+    .disabled(!interactive)
+    .accessibilityLabel("Actions for \(issue.key)")
+  }
+
+  private var changesDisabled: Bool { !interactive || !model.canActOnDetail || model.draft != nil }
+  private var refreshing: Bool { model.refreshingIssues.contains(taskID) }
+
+  private func checked(_ issue: LinkedIssue) -> String {
+    guard !refreshing else { return "Checking…" }
+    return issue.checkedMs.map { RelativeTime.spoken($0, now: now) } ?? "Not yet"
   }
 }

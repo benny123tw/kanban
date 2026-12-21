@@ -81,13 +81,16 @@ enum Pointer {
   }
 }
 
-/// The issue on the board, in windows. Part of the serialized `PaletteWindowTests`, because these
+/// The issue on the board and in the detail, in windows. Part of the serialized `PaletteWindowTests`, because these
 /// tests host the board window.
 extension PaletteWindowTests {
+  private final class Settings { var opened = 0 }
+
   @MainActor private struct IssueWindow {
     let board: IssueBoard
     let window: NSWindow
     let host: NSView
+    let settings: Settings
     var model: BoardModel { board.model }
 
     func close() {
@@ -97,12 +100,15 @@ extension PaletteWindowTests {
   }
 
   private func hostIssues(
-    _ tasks: [TaskView], servers: [IssueSystem] = [.jira, .gitea], onScreen: Bool = false
+    _ tasks: [TaskView], servers: [IssueSystem] = [.jira, .gitea], open: String? = nil, onScreen: Bool = false
   ) async throws -> IssueWindow {
     let board = try IssueBoard(tasks, servers: servers)
     await board.model.refresh()
+    if let open { await board.model.open(open) }
+    let settings = Settings()
     let host = NSHostingView(
-      rootView: BoardWindowView(model: board.model).environment(TemporaryKeymap().keymap))
+      rootView: BoardWindowView(model: board.model).environment(TemporaryKeymap().keymap)
+        .opensIssueSettings { settings.opened += 1 })
     host.sizingOptions = []
     let window: NSWindow
     if onScreen {
@@ -115,7 +121,7 @@ extension PaletteWindowTests {
       window.contentView = host
     }
     await window.update()
-    return IssueWindow(board: board, window: window, host: host)
+    return IssueWindow(board: board, window: window, host: host, settings: settings)
   }
 
   private static let hour: UInt64 = 3_600_000
@@ -193,6 +199,123 @@ extension PaletteWindowTests {
       #expect(f.board.opened == ["https://jira.acme.test/browse/AUTH-123"])
       #expect(f.model.openDetail == nil)
     }
+  }
+
+  @Test func theDetailShowsEachStateOfTheIssue() async throws {
+    let f = try await hostIssues([Self.working("KAN-35", nil)], open: "KAN-35")
+    defer { f.close() }
+    func show(_ issue: TaskIssue?) async {
+      f.board.board.link("KAN-35", issue)
+      await f.model.refresh()
+    }
+    try await withVoiceOver {
+      #expect(await eventually(in: f.window) { f.window.speaks("Not linked to an issue.") })
+      #expect(!f.window.speaks("Checked"))
+      try f.window.press("Link Issue…")
+      #expect(f.model.linkSheet?.taskID == "KAN-35")
+      f.model.linkSheet = nil
+
+      await show(taskIssue("AUTH-123", readMs: Self.now - 2 * 60_000))
+      #expect(await eventually(in: f.window) { f.window.speaks("Open AUTH-123 in Jira") })
+      for text in [
+        "Issue", "Login redirect drops the query string", "In Jira", "In Progress", "Assignee", "Dana Reyes", "Checked",
+        "2 minutes ago", "Actions for AUTH-123",
+      ] { #expect(f.window.speaks(text), "\(text)") }
+      #expect(!f.window.speaks("Not linked to an issue.") && !f.window.speaks("Open Settings…"))
+      try f.window.press("Open AUTH-123 in Jira")
+      #expect(f.board.opened == ["https://jira.acme.test/browse/AUTH-123"])
+
+      await show(Self.read("AUTH-123", problem: .noAnswer))
+      #expect(
+        await eventually(in: f.window) {
+          f.window.speaks("jira.acme.test didn’t answer. These are the last known values.")
+        })
+      #expect(f.window.speaks("3 hours ago") && !f.window.speaks("Open Settings…"))
+
+      await show(Self.read("AUTH-123", problem: .tokenRefused))
+      #expect(await eventually(in: f.window) { f.window.speaks("Jira refused the token.") })
+      try f.window.press("Open Settings…")
+      #expect(f.settings.opened == 1)
+
+      await show(Self.read("AUTH-123", problem: .notFound))
+      #expect(await eventually(in: f.window) { f.window.speaks("Deleted, or your token can’t see it.") })
+      #expect(f.window.speaks("Not found") && !f.window.speaks("In Progress"))
+
+      await show(taskIssue("AUTH-123", readMs: Self.now, connected: false))
+      #expect(
+        await eventually(in: f.window) {
+          f.window.speaks("Kanban isn’t connected to Jira. These are the last known values.")
+        })
+      #expect(f.window.speaks("Open Settings…"))
+
+      await show(taskIssue("AUTH-123", status: nil))
+      #expect(await eventually(in: f.window) { f.window.speaks("Not yet") })
+      #expect(!f.window.speaks("In Jira") && !f.window.speaks("Assignee"))
+    }
+  }
+
+  private func sheetWindow(of f: IssueWindow) async throws -> NSWindow {
+    f.model.requestLink(of: "KAN-35")
+    #expect(await eventually(in: f.window) { f.window.attachedSheet != nil })
+    return try #require(f.window.attachedSheet)
+  }
+
+  private static func type(_ text: String, in window: NSWindow) throws {
+    let field = try #require(window.firstResponder as? NSTextView, "no field has the keyboard")
+    field.insertText(text, replacementRange: NSRange(location: 0, length: field.string.utf16.count))
+  }
+
+  @Test func theSheetReadsTheTextShowsTheIssueAndLinksIt() async throws {
+    let f = try await hostIssues([Self.working("KAN-35", Self.read("AUTH-7"))])
+    defer { f.close() }
+    f.board.service.issues = [
+      "KAN-7": .failure(.Typed(message: "KAN-7 is a task, not an issue.")),
+      "acme/web#45": .success(
+        taskIssue("acme/web#45", title: String(repeating: "Print view cuts off the last page. ", count: 9))),
+    ]
+    let sheet = try await sheetWindow(of: f)
+    try await withVoiceOver {
+      #expect(
+        await eventually(in: sheet) { sheet.firstResponder is NSTextView && sheet.speaks("Link KAN-35 to an issue") })
+      #expect(sheet.speaks("The link replaces AUTH-7."))
+      #expect(sheet.isEnabled("Link") == false)
+
+      try Self.type("KAN-7", in: sheet)
+      #expect(await eventually(in: sheet) { sheet.speaks("KAN-7 is a task, not an issue.") })
+      #expect(sheet.isEnabled("Link") == false)
+      let height = sheet.frame.height
+
+      try Self.type("acme/web#45", in: sheet)
+      #expect(await eventually(in: sheet) { sheet.isEnabled("Link") == true })
+      #expect(sheet.spoken.contains { $0.text.contains("Dana Reyes") }, "\(sheet.spoken)")
+      #expect(await eventually(in: sheet) { sheet.frame.height > height }, "the sheet grows with a long title")
+      #expect(sheet.contentView.map { $0.fittingSize.height <= sheet.frame.height + 1 } == true)
+
+      try sheet.press("Link")
+      #expect(await eventually(in: f.window) { f.window.attachedSheet == nil })
+    }
+    #expect(f.model.linkSheet == nil)
+    #expect(f.model.projection?.task("KAN-35")?.issue?.key == "acme/web#45")
+  }
+
+  @Test func theSheetClosesOnCancelAndAsksForAServer() async throws {
+    let f = try await hostIssues([Self.working("KAN-35", nil)], servers: [])
+    defer { f.close() }
+    let sheet = try await sheetWindow(of: f)
+    try await withVoiceOver {
+      #expect(await eventually(in: sheet) { sheet.speaks("Kanban isn’t connected to a Jira or Gitea server.") })
+      try sheet.press("Open Settings…")
+      #expect(f.settings.opened == 1)
+
+      f.board.board.snapshot.issueServers = [issueServer(.jira)]
+      await f.model.refresh()
+      #expect(await eventually(in: sheet) { sheet.speaks("The issue shows here before you link it.") })
+      #expect(await eventually(in: sheet) { sheet.firstResponder is NSTextView })
+      try sheet.press("Cancel")
+      #expect(await eventually(in: f.window) { f.window.attachedSheet == nil })
+    }
+    #expect(f.model.linkSheet == nil)
+    #expect(f.board.service.calls.isEmpty)
   }
 }
 

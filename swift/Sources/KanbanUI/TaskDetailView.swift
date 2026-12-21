@@ -17,7 +17,7 @@ struct TaskDetailView: View {
       DetailScaffold(scroll: scroll) { activityFrames in
         MainColumn(detail: projection, model: model, interactive: interactive, activityFrames: activityFrames)
       } properties: {
-        PropertiesColumn(detail: projection, now: now, notifications: model.notificationAuthorization)
+        PropertiesColumn(detail: projection, model: model, now: now, interactive: interactive)
       }
     } else {
       DetailPlaceholder(name: taskID, failure: page.failure, retry: retry)
@@ -292,11 +292,20 @@ extension NotificationAuthorization {
 
 private struct PropertiesColumn: View {
   let detail: DetailProjection
+  let model: BoardModel
   let now: UInt64
-  let notifications: NotificationAuthorization?
+  let interactive: Bool
   @Environment(\.snoozeTimes) private var times
 
   var body: some View {
+    VStack(alignment: .leading, spacing: 0) {
+      IssueSection(issue: detail.issue, taskID: detail.id, model: model, now: now, interactive: interactive)
+      Hairline().padding(.vertical, 18)
+      properties
+    }
+  }
+
+  private var properties: some View {
     PropertyGrid {
       PropertyRow("Status") {
         HStack(spacing: 8) {
@@ -308,7 +317,7 @@ private struct PropertiesColumn: View {
         PropertyRow("Snoozed") {
           VStack(alignment: .leading, spacing: 3) {
             Text("Until \(times.until(untilMs, now: now))").monospacedDigit()
-            if let notice = notifications?.snoozeNotice {
+            if let notice = model.notificationAuthorization?.snoozeNotice {
               Text(notice)
                 .font(Theme.Font.small)
                 .foregroundStyle(Theme.inkTertiary)

@@ -117,14 +117,20 @@ public final class BoardModel {
   var projectSheet: ProjectSheetRequest? {
     didSet { if projectSheet != nil { shortcutsOpen = false } }
   }
+  var linkSheet: LinkSheetModel? {
+    didSet {
+      if linkSheet != nil { shortcutsOpen = false }
+      if oldValue !== linkSheet { oldValue?.close() }
+    }
+  }
   /// While the folder panel that a sidebar row's menu opened is on the board window. The project sheet's own panel is on
   /// the sheet.
   var choosingFolder = false
-  public var sheetOpen: Bool { newTaskRequested || projectSheet != nil || choosingFolder }
+  public var sheetOpen: Bool { newTaskRequested || projectSheet != nil || linkSheet != nil || choosingFolder }
 
-  /// The window shows one sheet at a time, so New Task does nothing while the project sheet or a folder panel is open.
+  /// The window shows one sheet at a time, so New Task does nothing while another sheet or a folder panel is open.
   public func requestNewTask() {
-    guard projectSheet == nil, !choosingFolder else { return }
+    guard projectSheet == nil, linkSheet == nil, !choosingFolder else { return }
     newTaskRequested = true
   }
   public var paletteOpen = false {
@@ -1347,7 +1353,7 @@ public final class BoardModel {
   }
 
   public func setPinned(_ pinned: Bool, on taskID: String) async {
-    await changeAttention(of: taskID) { board in
+    await change(taskID) { board in
       pinned ? try board.pin(taskId: taskID) : try board.unpin(taskId: taskID)
     }
   }
@@ -1358,16 +1364,16 @@ public final class BoardModel {
 
   func snooze(_ taskID: String, until end: Date) async {
     let untilMs = UInt64(max(0, end.timeIntervalSince1970) * 1_000)
-    await changeAttention(of: taskID) { board in try board.snooze(taskId: taskID, untilMs: untilMs) }
+    await change(taskID) { board in try board.snooze(taskId: taskID, untilMs: untilMs) }
   }
 
   public func endSnooze(of taskID: String) async {
-    await changeAttention(of: taskID) { board in try board.unsnooze(taskId: taskID) }
+    await change(taskID) { board in try board.unsnooze(taskId: taskID) }
   }
 
-  /// A row or the popover can change a task whose detail is not open, and shows no error of its own.
-  private func changeAttention(
-    of taskID: String, _ write: @escaping @Sendable (Board) throws -> String
+  /// Rows, the popover, and the palette can change a task whose detail is not open, and show no error of their own.
+  private func change(
+    _ taskID: String, _ write: @escaping @Sendable (Board) throws -> String
   ) async {
     guard openTaskID != taskID else {
       await updateTask(taskID) { board, _ in try write(board) }
@@ -1379,6 +1385,7 @@ public final class BoardModel {
     if case .failure(let error) = result {
       let message = (error as? DirectoryUnavailable)?.message ?? Self.message(for: error)
       unassignedNotice = .failed("\(taskID) was not updated: \(message)")
+      announce("\(taskID) was not updated: \(message)")
     }
     await refresh()
   }
@@ -1411,6 +1418,8 @@ public final class BoardModel {
       let message = (error as? DirectoryUnavailable)?.message ?? Self.message(for: error)
       detailActionError = message
       announce(message)
+    } else if let note = detail?.task.issue.flatMap({ LinkedIssue($0).note }) {
+      announce(note)
     }
   }
 
@@ -1440,6 +1449,34 @@ public final class BoardModel {
 
   func openIssue(_ issue: LinkedIssue) {
     if let page = issue.page { openInBrowser(page) }
+  }
+
+  func copyLink(to issue: LinkedIssue) {
+    if let page = issue.page { copyText(page.absoluteString) }
+  }
+
+  /// The window shows one sheet at a time.
+  func requestLink(of taskID: String) {
+    guard !sheetOpen else { return }
+    linkSheet = LinkSheetModel(taskID: taskID, board: self)
+  }
+
+  /// Nil once the board shows the link, or else why it failed.
+  func link(_ taskID: String, to issue: ReadIssue) async -> String? {
+    guard let issueService else { return "The board is not available." }
+    guard let result = await writeLedger({ try issueService.linkIssue(taskId: taskID, issue: issue) }) else {
+      return "Kanban is quitting."
+    }
+    if let error = result.failure {
+      return (error as? DirectoryUnavailable)?.message ?? Self.message(for: error)
+    }
+    await refresh()
+    return nil
+  }
+
+  func unlinkIssue(of taskID: String) async {
+    guard let issueService else { return }
+    await change(taskID) { _ in try issueService.unlinkIssue(taskId: taskID) }
   }
 
   var archivedTasksLabel: String? {
@@ -1521,8 +1558,9 @@ public final class BoardModel {
     case .failure(let error):
       let message = (error as? DirectoryUnavailable)?.message ?? Self.message(for: error)
       // Navigation does not wait for a write, so a failure after leaving still has to be seen.
-      detailActionError = openTaskID == taskID ? message : "\(taskID) was not updated: \(message)"
-
+      let shown = openTaskID == taskID ? message : "\(taskID) was not updated: \(message)"
+      detailActionError = shown
+      announce(shown)
       if case .NotFound = error as? BoardError { await refresh() }
       return false
     }

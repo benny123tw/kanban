@@ -104,6 +104,10 @@ private struct KanbanApp: App {
           settings.showProjects()
           presenter.present(.settings)
         }
+        .opensIssueSettings {
+          settings.showIssues()
+          presenter.present(.settings)
+        }
     }
     // Never opens itself: AppDelegate presents it on launch and reopen.
     .defaultLaunchBehavior(.suppressed)

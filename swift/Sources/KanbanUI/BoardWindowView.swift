@@ -121,6 +121,7 @@ public struct BoardWindowView: View {
     .sheet(item: $model.projectSheet) { request in
       ProjectSheet(request: request, model: model)
     }
+    .sheet(item: $model.linkSheet) { LinkSheet(sheet: $0) }
     .modifier(BranchQuestionAlert(model: model))
   }
 

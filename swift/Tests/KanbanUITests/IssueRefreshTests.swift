@@ -214,6 +214,20 @@ import Testing
     #expect(f.announced == ["The copy could not be saved."])
   }
 
+  @Test func refreshIssueTellsVoiceOverWhyThereIsNothingNew() async throws {
+    let f = try await refreshed([linked])
+    defer { f.directory.remove() }
+    #expect(await eventually { f.timer.sleeping == 1 })
+    await f.model.open("KAN-1")
+    let board = f.board
+    f.service.onRefresh = { _ in board.link("KAN-1", taskIssue("AUTH-123", tried: 5, problem: .noAnswer)) }
+    await f.model.refreshIssue(of: "KAN-1")
+    #expect(f.announced == ["jira.acme.test didn’t answer. These are the last known values."])
+    f.service.onRefresh = { _ in board.link("KAN-1", taskIssue("AUTH-123", readMs: 6)) }
+    await f.model.refreshIssue(of: "KAN-1")
+    #expect(f.announced.count == 1, "the detail has no problem to speak of")
+  }
+
   /// The core reads a missing folder as one without linked issues.
   @Test func aDataFolderThatIsGoneIsNamed() async throws {
     let f = try await refreshed([linked])
@@ -225,6 +239,16 @@ import Testing
     #expect(f.model.detailActionError == message)
     #expect(f.announced == [message])
     #expect(f.service.calls == [.refresh(nil)])
+  }
+
+  @Test func anUnlinkThatFailsIsSpoken() async throws {
+    let f = try await refreshed([linked, task("KAN-2", .open, issue: taskIssue("AUTH-9"))])
+    defer { f.directory.remove() }
+    await f.model.open("KAN-1")
+    f.service.writeError = .Invalid(message: "tasks.jsonl is locked")
+    await f.model.unlinkIssue(of: "KAN-1")
+    await f.model.unlinkIssue(of: "KAN-2")
+    #expect(f.announced == ["tasks.jsonl is locked", "KAN-2 was not updated: tasks.jsonl is locked"])
   }
 
   /// Every reader of the projection draws again when it is set, so a round without news must not set it.
