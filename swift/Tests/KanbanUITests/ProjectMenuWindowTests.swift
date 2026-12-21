@@ -129,6 +129,89 @@ extension PaletteWindowTests {
     #expect(docsRepositories() == ["dotfiles"])
   }
 
+  /// The window can show one sheet, and the panel is one.
+  @Test func newTaskWaitsWhileTheRowMenusFolderPanelIsOpen() async throws {
+    let hosted = try await hostFavorites()
+    defer { hosted.close() }
+    let model = hosted.model
+    hosted.folders.staysOpen = true
+    try Self.submenu("Add Repository", of: try rowMenu(0, in: hosted)).run("Choose Folder…")
+    #expect(await eventually(in: hosted.window) { hosted.folders.window != nil })
+    #expect(hosted.folders.window === hosted.window)
+    #expect(model.sheetOpen)
+    model.requestNewTask()
+    #expect(!model.newTaskRequested)
+
+    hosted.folders.staysOpen = false
+    #expect(await eventually(in: hosted.window) { !model.sheetOpen })
+    model.requestNewTask()
+    #expect(model.newTaskRequested)
+    model.newTaskRequested = false
+    await hosted.window.update()
+  }
+
+  @Test func eachFavoriteHasAMenuButtonAndAllProjectsHasNone() async throws {
+    let hosted = try await hostFavorites()
+    defer { hosted.close() }
+    try await withVoiceOver {
+      #expect(await eventually(in: hosted.window) { hosted.window.speaks("Docs, favorite") })
+      let menus = hosted.window.spoken.map(\.text).filter { $0.hasSuffix(" menu") }
+      #expect(menus == ["Docs menu", "Acme web menu", "Tools menu"])
+    }
+  }
+
+  /// The pixels at the trailing end of a row, where the count, the ⌘ badge, and the `···` button each go.
+  private static func rowEnd(at row: NSPoint, in hosted: Hosted) throws -> NSBitmapImageRep {
+    let host = hosted.host
+    let size = NSSize(width: 40, height: 16)
+    let y = host.isFlipped ? host.bounds.height - row.y : row.y
+    let end = NSRect(
+      origin: NSPoint(x: Theme.Metric.sidebarWidth - 14 - size.width, y: y - size.height / 2), size: size)
+    host.layoutSubtreeIfNeeded()
+    let pixels = try #require(host.bitmapImageRepForCachingDisplay(in: end))
+    host.cacheDisplay(in: end, to: pixels)
+    return pixels
+  }
+
+  private static func isBlank(_ pixels: NSBitmapImageRep) -> Bool {
+    let first = pixels.colorAt(x: 0, y: 0)
+    return (0..<pixels.pixelsHigh).allSatisfy { y in
+      (0..<pixels.pixelsWide).allSatisfy { x in pixels.colorAt(x: x, y: y) == first }
+    }
+  }
+
+  @Test func aRowUnderThePointerShowsItsMenuButtonAndNoShortcutBadge() async throws {
+    let hosted = try await hostFavorites()
+    defer { hosted.close() }
+    let window = hosted.window
+    await window.switchAppsAndBack()
+    let rows = try Self.favoriteRows(in: hosted)
+    try #require(rows.count == 3, "rows at \(rows)")
+    func pixels(_ position: Int) throws -> Data? { try Self.rowEnd(at: rows[position], in: hosted).tiffRepresentation }
+    let atRest = try [pixels(0), pixels(1)]
+
+    let move = try #require(
+      NSEvent.mouseEvent(
+        with: .mouseMoved, location: rows[0], modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+        windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 0, pressure: 0))
+    hosted.host.mouseMoved(with: move)
+    #expect(try await eventually(in: window) { try pixels(0) != atRest[0] })
+    #expect(try !Self.isBlank(Self.rowEnd(at: rows[0], in: hosted)))
+    #expect(try pixels(1) == atRest[1])
+    let hovered = try pixels(0)
+
+    // The board takes a ⌘ that comes with a change of Caps Lock for another key.
+    let holdCommand = try #require(
+      NSEvent.keyEvent(
+        with: .flagsChanged, location: .zero,
+        modifierFlags: NSEvent.modifierFlags.intersection(.capsLock).union(.command),
+        timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber, context: nil,
+        characters: "", charactersIgnoringModifiers: "", isARepeat: false, keyCode: 55))
+    NSApp.sendEvent(holdCommand)
+    #expect(try await eventually(in: window) { try pixels(1) != atRest[1] }, "the other rows show their badge")
+    #expect(try pixels(0) == hovered)
+  }
+
   @Test func removeFromSidebarTakesTheStarAndEditProjectOpensTheSheet() async throws {
     let hosted = try await hostFavorites()
     defer { hosted.close() }
@@ -172,63 +255,5 @@ extension PaletteWindowTests {
 
   static func texts(in view: NSView) -> [String] {
     [(view as? NSTextField)?.stringValue].compactMap(\.self) + view.subviews.flatMap { texts(in: $0) }
-  }
-}
-
-extension PaletteWindowTests {
-  /// The sheet empty, filled with a repository that moves, and editing with a folder outside Git. An open menu and
-  /// the ··· button that hover shows can't be drawn offscreen, so the row menus' items go to a text file.
-  @Test(arguments: [NSAppearance.Name.darkAqua, .aqua])
-  func picturesOfTheProjectSheetAndTheRowMenu(_ appearance: NSAppearance.Name) async throws {
-    guard let pictures = ProcessInfo.processInfo.environment["KANBAN_TEST_PICTURES"] else { return }
-    let suffix = appearance == .darkAqua ? "dark" : "light"
-    let hosted = try await hostFavorites()
-    defer { hosted.close() }
-    let model = hosted.model
-    let index = try #require(model.projection?.index)
-
-    func picture(_ sheet: ProjectSheetModel, named name: String) throws {
-      let view = NSHostingView(rootView: ProjectSheet(sheet).environment(hosted.keymap.keymap))
-      view.appearance = NSAppearance(named: appearance)
-      view.frame = NSRect(origin: .zero, size: view.fittingSize)
-      try savePicture(of: view, named: "\(name)-\(suffix)")
-    }
-
-    let fromSidebar = ProjectSheetRequest(purpose: .create(fromSidebar: true))
-    try picture(ProjectSheetModel(fromSidebar, board: model), named: "project-new-empty")
-
-    let filled = ProjectSheetModel(fromSidebar, board: model)
-    filled.draft.name = "Acme"
-    for id in [Acme.dotfiles, Acme.api] { filled.add(try #require(index.repository(id))) }
-    try picture(filled, named: "project-new-filled")
-
-    let root = try canonicalTemporaryDirectory()
-    defer { try? FileManager.default.removeItem(at: root) }
-    let downloads = root.appendingPathComponent("Downloads")
-    try FileManager.default.createDirectory(at: downloads, withIntermediateDirectories: true)
-    hosted.folders.chosen = downloads
-    let tools = try project("Tools", in: hosted)
-    let edit = ProjectSheetModel(.edit(tools, in: index), board: model)
-    await edit.addFolder()
-    try picture(edit, named: "project-edit-error")
-
-    func lines(_ menu: NSMenu, depth: Int = 0) -> [String] {
-      menu.items.filter { !$0.isHidden }.flatMap { item -> [String] in
-        let indent = String(repeating: "    ", count: depth)
-        let title =
-          item.isSeparatorItem
-          ? "———" : item.isSectionHeader ? "[\(item.title)]" : item.title + (item.isEnabled ? "" : " (disabled)")
-        let badge = item.badge?.stringValue.map { "    \($0)" } ?? ""
-        return ["\(indent)\(title)\(badge)\(item.submenu == nil ? "" : " ▸")"]
-          + (item.submenu.map { lines($0, depth: depth + 1) } ?? [])
-      }
-    }
-    let menus = try ["Docs", "Acme web", "Tools"].enumerated().map { position, name in
-      "\(name), with \(["no repository", "one repository", "two repositories"][position]):\n"
-        + lines(try rowMenu(position, in: hosted)).joined(separator: "\n")
-    }
-    try menus.joined(separator: "\n\n").write(
-      to: URL(fileURLWithPath: pictures).appendingPathComponent("project-row-menus.txt"), atomically: true,
-      encoding: .utf8)
   }
 }

@@ -44,31 +44,54 @@ struct ProjectDraft: Equatable {
   }
 }
 
-/// What Save writes to an existing project: the sheet's changes since it opened, so a change that someone else made
-/// meanwhile stays.
-struct ProjectChanges: Equatable {
-  /// Nil keeps the name.
-  let name: String?
-  let added: [String]
-  let removed: [String]
+/// One write to an existing project. It does nothing when the project already has it.
+enum ProjectChange: Equatable, Sendable {
+  case rename(String)
+  case add(String)
+  case remove(String)
 }
 
-extension ProjectChanges {
-  init(from request: ProjectSheetRequest, to draft: ProjectDraft) {
-    let before = request.repositories.map(\.id)
-    let after = draft.repositories.map(\.id)
-    name = draft.trimmedName == request.name ? nil : draft.trimmedName
-    added = after.filter { !before.contains($0) }
-    removed = before.filter { !after.contains($0) }
+/// The project that the sheet edits, as it opened and then with each change that Save wrote. Save compares with this and
+/// not with the board, so a name or a repository that only someone else changed meanwhile stays.
+struct SavedProject: Equatable {
+  let id: String
+  private(set) var name: String
+  private(set) var repositoryIDs: [String]
+
+  init?(_ request: ProjectSheetRequest) {
+    guard let id = request.projectID else { return nil }
+    self.id = id
+    name = request.name
+    repositoryIDs = request.repositories.map(\.id)
+  }
+
+  /// A row that someone else took out of the project meanwhile is an add, because the sheet still shows it.
+  func changes(to draft: ProjectDraft, in index: ProjectIndex) -> [ProjectChange] {
+    let listed = draft.repositories.map(\.id)
+    let added = draft.repositories.filter { !repositoryIDs.contains($0.id) || index.owner(of: $0) != id }
+    return (draft.trimmedName == name ? [] : [.rename(draft.trimmedName)])
+      + added.map { .add($0.id) }
+      + repositoryIDs.filter { !listed.contains($0) }.map { .remove($0) }
+  }
+
+  mutating func apply(_ change: ProjectChange) {
+    switch change {
+    case .rename(let name): self.name = name
+    case .add(let id): if !repositoryIDs.contains(id) { repositoryIDs.append(id) }
+    case .remove(let id): repositoryIDs.removeAll { $0 == id }
+    }
   }
 }
 
 extension ProjectIndex {
-  /// The project that a repository in the sheet leaves when the project `projectID` takes it. A repository the board
-  /// does not know yet carries the project it had when the sheet found it.
+  /// A repository the board does not know yet carries the project it had when the sheet found it.
+  func owner(of repository: Repository) -> String? {
+    self.repository(repository.id).map(\.projectId) ?? repository.projectId
+  }
+
+  /// The project that a repository in the sheet leaves when the project `projectID` takes it.
   func movesFrom(_ repository: Repository, into projectID: String?) -> Project? {
-    let owner = self.repository(repository.id).map(\.projectId) ?? repository.projectId
-    guard let owner, owner != projectID else { return nil }
+    guard let owner = owner(of: repository), owner != projectID else { return nil }
     return project(owner)
   }
 }
@@ -76,28 +99,45 @@ extension ProjectIndex {
 @MainActor
 @Observable
 final class ProjectSheetModel {
+  private enum Work { case findingRepository, saving }
+
   let request: ProjectSheetRequest
   @ObservationIgnored private let board: BoardModel
   var draft: ProjectDraft
+  /// Nil for a new project.
+  private var saved: SavedProject?
   private(set) var error: String?
-  /// While Git looks for a folder's repository or Save writes.
-  private(set) var pending = false
+  private var work: Work?
 
   init(_ request: ProjectSheetRequest, board: BoardModel) {
     self.request = request
     self.board = board
     draft = ProjectDraft(request)
+    saved = SavedProject(request)
   }
 
   private var index: ProjectIndex { board.projection?.index ?? .empty }
 
-  var isEditing: Bool { request.projectID != nil }
+  var isEditing: Bool { saved != nil }
+
+  var pending: Bool { work != nil }
+
+  /// The write finishes even without the sheet, so the sheet stays until it knows how the write went.
+  var saving: Bool { work == .saving }
 
   var canSave: Bool { !draft.trimmedName.isEmpty && !pending }
 
-  var addable: [Repository] {
+  var addable: [Repository] { unlisted(index.looseRepositories) }
+
+  /// The project's own repositories that × took off the list, until Save takes them out of the project.
+  var takenOff: [Repository] {
+    guard let saved else { return [] }
+    return unlisted(index.repositories(in: saved.id).filter { saved.repositoryIDs.contains($0.id) })
+  }
+
+  private func unlisted(_ repositories: [Repository]) -> [Repository] {
     let listed = Set(draft.repositories.map(\.id))
-    return index.looseRepositories.filter { !listed.contains($0.id) }
+    return repositories.filter { !listed.contains($0.id) }
   }
 
   func movesFrom(_ repository: Repository) -> Project? {
@@ -114,10 +154,10 @@ final class ProjectSheetModel {
     error = nil
   }
 
-  func addFolder() async {
-    guard let folder = await board.chooseFolder() else { return }
-    pending = true
-    defer { pending = false }
+  func addFolder(chosenOn window: NSWindow?) async {
+    guard let folder = await board.chooseFolder(window) else { return }
+    work = .findingRepository
+    defer { work = nil }
     switch await board.repository(forFolder: folder) {
     case .success(let repository): add(repository)
     case .failure(let failure): error = failure.message
@@ -127,19 +167,41 @@ final class ProjectSheetModel {
   /// Whether everything was written. What was written before a failure stays written.
   func save() async -> Bool {
     guard canSave else { return false }
-    pending = true
-    defer { pending = false }
-    error = await board.saveProject(draft, for: request)?.message
+    work = .saving
+    defer { work = nil }
+    if let changes = saved?.changes(to: draft, in: index), let id = saved?.id {
+      let (written, failure) = await board.changeProject(id, changes)
+      for change in written { saved?.apply(change) }
+      error = failure?.message
+    } else {
+      error = await create()?.message
+    }
     return error == nil
+  }
+
+  private func create() async -> ProjectsError? {
+    let fromSidebar = request.purpose == .create(fromSidebar: true)
+    let repositories = draft.repositories.map(\.id)
+    switch await board.createProject(named: draft.name, holding: repositories, favorite: fromSidebar) {
+    case .success(let id):
+      if fromSidebar { board.choose(.project(id: id)) }
+      return nil
+    case .failure(let failure):
+      return failure
+    }
   }
 }
 
 struct ProjectSheet: View {
   @State private var sheet: ProjectSheetModel
+  @State private var window = WindowReference()
   @Environment(\.dismiss) private var dismiss
   @FocusState private var nameFocused: Bool
 
   static let width: CGFloat = 520
+  private static let rowHeight: CGFloat = 42
+  /// Leaves room for an error of several lines in the smallest window. The half row shows that the list goes on.
+  private static let listMaxHeight = 5.5 * rowHeight
 
   init(_ sheet: ProjectSheetModel) {
     _sheet = State(initialValue: sheet)
@@ -168,13 +230,7 @@ struct ProjectSheet: View {
         .frame(height: 132)
         .background(listBox)
       } else {
-        VStack(spacing: 0) {
-          ForEach(Array(sheet.draft.repositories.enumerated()), id: \.element.id) { position, repository in
-            if position > 0 { Theme.rowDivider.frame(height: 1) }
-            row(repository)
-          }
-        }
-        .background(listBox)
+        list
         addMenu
       }
       if sheet.request.purpose == .create(fromSidebar: true), sheet.draft.repositories.isEmpty {
@@ -193,6 +249,7 @@ struct ProjectSheet: View {
         Button("Cancel") { dismiss() }
           .buttonStyle(KanbanButtonStyle(kind: .secondary))
           .keyboardShortcut(.cancelAction)
+          .disabled(sheet.saving)
         Button(sheet.isEditing ? "Save" : "Create", action: save)
           .buttonStyle(KanbanButtonStyle(kind: .primary))
           .keyboardShortcut(.defaultAction)
@@ -203,7 +260,11 @@ struct ProjectSheet: View {
     .padding(20)
     .frame(width: Self.width)
     .background(Theme.card)
+    .background(WindowReference.Reader(reference: window))
+    .interactiveDismissDisabled(sheet.saving)
     .onAppear { nameFocused = true }
+    // The field gives the keyboard up while Save disables it, and the menu can take it for Choose Folder….
+    .onChange(of: sheet.pending) { if !sheet.pending { nameFocused = true } }
   }
 
   private func fieldLabel(_ text: String) -> some View {
@@ -224,7 +285,7 @@ struct ProjectSheet: View {
       .overlay(RoundedRectangle(cornerRadius: Theme.Metric.rowRadius).strokeBorder(Theme.cardBorderStrong))
       .focused($nameFocused)
       .reportsUndo(while: nameFocused)
-      .disabled(sheet.pending)
+      .disabled(sheet.saving)
       .onSubmit(save)
       .accessibilityLabel("Project name")
   }
@@ -232,6 +293,29 @@ struct ProjectSheet: View {
   private var listBox: some View {
     let shape = RoundedRectangle(cornerRadius: Theme.Metric.cardRadius)
     return shape.fill(Theme.field).overlay(shape.strokeBorder(Theme.cardBorder))
+  }
+
+  private var list: some View {
+    let repositories = sheet.draft.repositories
+    return ScrollViewReader { proxy in
+      ScrollView {
+        VStack(spacing: 0) {
+          ForEach(repositories, id: \.id) { repository in
+            row(repository)
+              .overlay(alignment: .top) {
+                if repository.id != repositories.first?.id { Theme.rowDivider.frame(height: 1) }
+              }
+          }
+        }
+      }
+      .scrollBounceBehavior(.basedOnSize)
+      .onChange(of: repositories.last?.id) { _, last in
+        if let last { proxy.scrollTo(last) }
+      }
+    }
+    .frame(height: min(CGFloat(repositories.count) * Self.rowHeight, Self.listMaxHeight))
+    .clipShape(RoundedRectangle(cornerRadius: Theme.Metric.cardRadius))
+    .background(listBox)
   }
 
   private func row(_ repository: Repository) -> some View {
@@ -276,13 +360,13 @@ struct ProjectSheet: View {
     }
     .padding(.leading, 12)
     .padding(.trailing, 8)
-    .frame(height: 42)
+    .frame(height: Self.rowHeight)
   }
 
   private var addMenu: some View {
     Menu {
-      AddRepositoryItems(repositories: sheet.addable, add: sheet.add) {
-        Task { await sheet.addFolder() }
+      AddRepositoryItems(takenOff: sheet.takenOff, loose: sheet.addable, add: sheet.add) {
+        Task { await sheet.addFolder(chosenOn: window.window) }
       }
     } label: {
       HStack(spacing: 6) {
@@ -290,6 +374,7 @@ struct ProjectSheet: View {
         Image(systemName: "chevron.down")
           .font(.system(size: 8, weight: .bold))
           .foregroundStyle(Theme.inkTertiary)
+          .accessibilityHidden(true)
       }
     }
     .menuStyle(.button)
@@ -305,64 +390,110 @@ struct ProjectSheet: View {
 }
 
 struct AddRepositoryItems: View {
-  let repositories: [Repository]
+  var takenOff: [Repository] = []
+  let loose: [Repository]
   let add: (Repository) -> Void
   let chooseFolder: () -> Void
 
   var body: some View {
+    section("In this project", takenOff)
+    section("Not in a project", loose)
+    Button("Choose Folder…", action: chooseFolder)
+  }
+
+  @ViewBuilder private func section(_ title: String, _ repositories: [Repository]) -> some View {
     if !repositories.isEmpty {
-      Section("Not in a project") {
+      Section(title) {
         ForEach(repositories, id: \.id) { repository in
           Button(repository.name) { add(repository) }
             .badge(Text(DetailProjection.abbreviatingHome(repository.folder)))
         }
       }
     }
-    Button("Choose Folder…", action: chooseFolder)
   }
 }
 
 /// A folder that Choose Folder… offers, in any Git repository.
 @MainActor
 enum FolderPanel {
-  static func choose() async -> URL? {
+  /// On `window`, or in a window of its own without one.
+  static func choose(on window: NSWindow?) async -> URL? {
     let panel = NSOpenPanel()
     panel.canChooseFiles = false
     panel.canChooseDirectories = true
     panel.allowsMultipleSelection = false
     panel.prompt = "Add"
     panel.message = "Choose a folder in a Git repository."
-    let response =
-      if let window = NSApp.keyWindow { await panel.beginSheetModal(for: window) } else { await panel.begin() }
+    let response = if let window { await panel.beginSheetModal(for: window) } else { await panel.begin() }
     return response == .OK ? panel.url : nil
   }
 }
 
-extension BoardModel {
-  /// Creates a project with the sheet's repositories, or writes what the Edit sheet changed. A project created from
-  /// the sidebar shows on the board.
-  func saveProject(_ draft: ProjectDraft, for request: ProjectSheetRequest) async -> ProjectsError? {
-    switch request.purpose {
-    case .create(let fromSidebar):
-      switch await createProject(
-        named: draft.name, holding: draft.repositories.map(\.id), favorite: fromSidebar)
-      {
-      case .success(let id):
-        if fromSidebar { choose(.project(id: id)) }
-        return nil
-      case .failure(let error):
-        return error
-      }
-    case .edit(let id):
-      return await changeProject(id, ProjectChanges(from: request, to: draft))
-    }
+/// The writes that create a project. Core makes each on its own.
+struct ProjectCreation: Sendable {
+  struct Move: Sendable {
+    let repositoryID: String
+    let repositoryName: String
+    let from: Project
   }
 
-  /// Adds the repository of a folder from Choose Folder…, moving it out of any other project.
-  func addRepository(inFolder folder: URL, to projectID: String) async -> ProjectsError? {
+  /// A write failed, and so did putting `moves` back.
+  struct NotPutBack: Error {
+    let cause: any Error
+    let moves: [Move]
+  }
+
+  let name: String
+  let favorite: Bool
+  let loose: [String]
+  let moves: [Move]
+
+  init(named name: String, holding repoIDs: [String], favorite: Bool, in index: ProjectIndex) {
+    self.name = name
+    self.favorite = favorite
+    let found = repoIDs.map { id -> (id: String, move: Move?) in
+      guard let repository = index.repository(id), let from = repository.projectId.flatMap(index.project) else {
+        return (id, nil)
+      }
+      return (id, Move(repositoryID: id, repositoryName: repository.name, from: from))
+    }
+    loose = found.filter { $0.move == nil }.map(\.id)
+    moves = found.compactMap(\.move)
+  }
+
+  /// A write that fails takes the project out again, so its name stays free for the next try. The moves are last, so
+  /// that only a failed move has anything to put back in another project.
+  func write(to board: Board) throws -> String {
+    let id = try board.createProject(name: name)
+    var moved: [Move] = []
+    do {
+      if favorite { try board.setProjectFavorite(id: id, favorite: true) }
+      for repoID in loose { try board.addRepository(projectId: id, repoId: repoID) }
+      for move in moves {
+        try board.addRepository(projectId: id, repoId: move.repositoryID)
+        moved.append(move)
+      }
+    } catch {
+      let left = moved.filter { move in
+        (try? board.addRepository(projectId: move.from.id, repoId: move.repositoryID)) == nil
+      }
+      try? board.deleteProject(id: id)
+      throw left.isEmpty ? error : NotPutBack(cause: error, moves: left)
+    }
+    return id
+  }
+}
+
+extension BoardModel {
+  /// Adds the repository of the folder that a panel on `window` asks for, moving it out of any other project.
+  func addRepository(ofFolderChosenOn window: NSWindow?, to projectID: String) async -> ProjectsError? {
+    choosingFolder = true
+    let folder = await chooseFolder(window)
+    choosingFolder = false
+    guard let folder else { return nil }
     switch await repository(forFolder: folder) {
-    case .success(let repository): await addRepository(repository.id, to: projectID)
-    case .failure(let error): error
+    case .success(let repository): return await addRepository(repository.id, to: projectID)
+    case .failure(let error): return error
     }
   }
 }

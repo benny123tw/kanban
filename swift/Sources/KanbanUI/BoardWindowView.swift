@@ -390,7 +390,7 @@ private struct SwipeStart {
 }
 
 /// The window hosting a view, which SwiftUI does not expose.
-private final class WindowReference {
+final class WindowReference {
   weak var window: NSWindow?
 
   struct Reader: NSViewRepresentable {

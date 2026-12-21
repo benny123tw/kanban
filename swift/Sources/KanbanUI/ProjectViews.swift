@@ -17,6 +17,7 @@ struct ProjectsSection: View {
   let model: BoardModel
   @Environment(\.editProjects) private var editProjects
   @State private var deleting: Project?
+  @State private var window = WindowReference()
 
   var body: some View {
     let index = model.projection?.index
@@ -34,13 +35,14 @@ struct ProjectsSection: View {
         ProjectRow(
           title: project.name, star: true, count: index?.openCount(in: .project(id: project.id)),
           selected: onBoard && index?.shows(project, for: scope) == true, keyAction: KeyAction.favoriteSlots[slot],
-          menu: ProjectRowMenu(project: project, model: model) { deleting = project }
+          menu: ProjectRowMenu(project: project, model: model, window: window) { deleting = project }
         ) {
           model.choose(.project(id: project.id))
         }
       }
       more(index, selected: onBoard && index?.moreShows(scope) == true)
     }
+    .background(WindowReference.Reader(reference: window))
     .confirmsDeletingProject($deleting) { project in
       Task { model.noteFailure(await model.deleteProject(project.id), changing: project.name) }
     }
@@ -140,7 +142,8 @@ private struct ProjectRow: View {
   private func row(showsMenu: Bool) -> some View {
     Button(action: action) {
       SidebarRowLabel(
-        title: title, count: showsMenu ? nil : count, selected: selected, hovering: hovering, keyAction: keyAction
+        title: title, count: showsMenu ? nil : count, selected: selected, hovering: hovering,
+        keyAction: showsMenu ? nil : keyAction
       ) {
         Text(star ? "★" : "")
           .font(.system(size: 11))
@@ -180,6 +183,7 @@ private struct ProjectRow: View {
 struct ProjectRowMenu: View {
   let project: Project
   let model: BoardModel
+  let window: WindowReference
   let delete: () -> Void
 
   var body: some View {
@@ -187,13 +191,10 @@ struct ProjectRowMenu: View {
     let repositories = index.repositories(in: project.id)
     Button("Edit Project…") { model.projectSheet = .edit(project, in: index) }
     Menu("Add Repository") {
-      AddRepositoryItems(repositories: index.looseRepositories) { repository in
+      AddRepositoryItems(loose: index.looseRepositories) { repository in
         change { await model.addRepository(repository.id, to: project.id) }
       } chooseFolder: {
-        change {
-          guard let folder = await model.chooseFolder() else { return nil }
-          return await model.addRepository(inFolder: folder, to: project.id)
-        }
+        change { await model.addRepository(ofFolderChosenOn: window.window, to: project.id) }
       }
     }
     switch repositories.count {

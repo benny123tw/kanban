@@ -566,7 +566,7 @@ enum Acme {
 
     #expect(await model.setFavorite(true, project: id) == nil)
     #expect(model.projection?.index.favorites.map(\.id) == [id])
-    #expect(await model.changeProject(id, ProjectChanges(name: "Acme", added: [], removed: [])) == nil)
+    #expect(await model.changeProject(id, [.rename("Acme")]).failure == nil)
     #expect(model.projection?.index.project(id)?.name == "Acme")
 
     #expect(await model.addRepository(Acme.web, to: id) == nil)
@@ -582,8 +582,7 @@ enum Acme {
     #expect(model.projection?.taskCount == 2)
     #expect(model.chosenScope == nil)
     #expect(
-      await model.changeProject(id, ProjectChanges(name: "Gone", added: [], removed: []))
-        == ProjectsError("That project no longer exists."))
+      await model.changeProject(id, [.rename("Gone")]).failure == ProjectsError("That project no longer exists."))
   }
 
   /// Each change is a write of its own, so a later one that fails takes the project out again.
