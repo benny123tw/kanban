@@ -43,7 +43,6 @@ struct ProjectsFile {
     extra: Map<String, Value>,
 }
 
-/// A repository that the board knows of.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct Repository {
     /// `GitInfo::repo_id`
@@ -54,7 +53,6 @@ pub struct Repository {
     pub project_id: Option<String>,
 }
 
-/// What the board shows: everything, one project, or one repository.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub enum Scope {
     All,
@@ -259,7 +257,6 @@ pub fn find_by_name<'a>(projects: &'a [Project], name: &str) -> Result<&'a Proje
         .ok_or_else(|| BoardError::NotFound(format!("project {}", name.trim())))
 }
 
-/// The project that has the repository.
 pub fn project_of<'a>(projects: &'a [Project], repo_id: &str) -> Option<&'a Project> {
     projects
         .iter()
@@ -285,10 +282,6 @@ pub(crate) fn task_project_ids(
 }
 
 impl BoardSnapshot {
-    pub fn project(&self, id: &str) -> Option<&Project> {
-        self.projects.iter().find(|p| p.id == id)
-    }
-
     /// Whether Board, Working, Waiting for next, Done, and Catch Up show the task in `scope`. A task that has neither
     /// a repository nor a project shows everywhere, and one that has only a project shows under each of its
     /// repositories.
@@ -317,7 +310,9 @@ impl BoardSnapshot {
     }
 
     fn project_has(&self, id: &str, repo: &str) -> bool {
-        self.project(id)
+        self.projects
+            .iter()
+            .find(|p| p.id == id)
             .is_some_and(|project| project.repo_ids.iter().any(|r| r == repo))
     }
 

@@ -3,7 +3,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 /// Schema version we write. Higher versions are still parsed for known fields.
-pub const SCHEMA_VERSION: u32 = 1;
+const SCHEMA_VERSION: u32 = 1;
 
 /// Target size for a JSONL record that can fit in one write to the shared log.
 pub const MAX_LINE_BYTES: usize = 8 * 1024;
@@ -87,7 +87,6 @@ pub struct Event {
     pub v: u32,
     pub ts_ms: u64,
     pub agent: String,
-    /// Raw hook event name (PascalCase, e.g. "PermissionRequest")
     pub event: String,
     pub session_id: String,
     pub cwd: String,
@@ -138,7 +137,6 @@ impl Event {
         Agent::parse(&self.agent)
     }
 
-    /// Stable session key: "claude:<session_id>".
     pub fn session_key(&self) -> String {
         session_key(&self.agent, &self.session_id)
     }
