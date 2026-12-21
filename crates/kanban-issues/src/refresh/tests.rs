@@ -369,9 +369,25 @@ fn a_server_that_fails_after_it_gave_an_issue_leaves_the_rest_as_they_were() {
     f.refresh().unwrap();
     let busy = Some(IssueProblem::Unavailable);
     let tried = f.problems().into_iter().filter(|problem| *problem == busy);
-    assert_eq!(tried.count(), 1, "{:?}", f.problems());
+    assert_eq!(tried.count(), 0, "{:?}", f.problems());
     let asked = server.requests().len();
     assert!(asked <= 10 + REQUESTS_AT_ONCE + 1, "{asked} requests");
+}
+
+#[test]
+fn issues_that_a_busy_server_turned_away_are_asked_for_first_next_time() {
+    let f = Fixture::new();
+    let (server, budget) = limited_jira();
+    f.connect(IssueSystem::Jira, &server.address);
+    (1..=3).for_each(|number| f.link(&auth(number)));
+    budget.store(1, Ordering::SeqCst);
+    f.refresh().unwrap();
+    let read: Vec<_> = (1..=3).filter(|n| f.status(&auth(*n)).is_some()).collect();
+    assert_eq!(read.len(), 1, "{read:?}");
+    let unread = (1..=3).filter(|n| !read.contains(n));
+    for number in unread {
+        assert_eq!(f.issue(&auth(number)).last_try, None, "{number}");
+    }
 }
 
 #[test]

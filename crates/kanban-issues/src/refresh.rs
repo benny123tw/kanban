@@ -247,7 +247,9 @@ impl<'a> Round<'a> {
     }
 
     /// What went wrong for the issue, after a look at whether it is the issue or the whole server. None when the issue
-    /// keeps what it had, because the round gave up on the server before this answer came. Keeps the lock while it asks
+    /// keeps what it had, because the server itself failed the check that this answer led to, or the round gave up
+    /// before the answer came. A busy server turns away whichever request comes after its limit, so a try marked there
+    /// would send an issue that was never read behind the ones that were. Keeps the lock while it asks
     /// the server, so that no other request starts before the answer.
     fn judge(&self, failed: FailedRead, ended: &impl Fn() -> bool) -> Option<FailedRead> {
         use IssueProblem as P;
@@ -287,7 +289,7 @@ impl<'a> Round<'a> {
             // Busy, or down since a moment ago. The issues left keep what they had, as after a second failure.
             (Server::Answered, problem) if problem != P::TokenRefused => {
                 *server = Server::GaveUp;
-                Some(failed)
+                None
             }
             _ => {
                 *server = Server::Failed(of_the_server);
