@@ -92,7 +92,7 @@ impl Fixture {
         tasks.into_iter().filter_map(|task| task.issue).collect()
     }
 
-    fn refresh(&self) -> Result<(), IssueError> {
+    fn refresh(&self) -> Result<bool, IssueError> {
         let issues = Issues::new(self.board.issue_servers(), self.tokens.clone());
         issues.refresh(&self.linked(), &self.board.issue_copies(), &self.gate)
     }
@@ -174,7 +174,7 @@ fn a_round_reads_each_issue_once_and_the_keychain_once() {
     for issue in [auth(1), auth(2), auth(1), web(45), auth(3), auth(1)] {
         f.link(&issue);
     }
-    f.refresh().unwrap();
+    assert!(!f.refresh().unwrap());
     let mut asked = issues_asked(&server);
     asked.sort_unstable();
     assert_eq!(asked, [1, 2, 3]);
@@ -235,7 +235,7 @@ fn a_server_that_is_down_costs_two_requests() {
         let server = Server::new(move |_, stream| respond(stream, status, body));
         f.connect(IssueSystem::Jira, &server.address);
         (1..=20).for_each(|number| f.link(&auth(number)));
-        f.refresh().unwrap();
+        assert!(!f.refresh().unwrap(), "it answered");
         assert_eq!(server.requests().len(), 2, "{status}");
         assert_eq!(f.problems(), [Some(problem); 20]);
     }
@@ -245,24 +245,43 @@ fn a_server_that_is_down_costs_two_requests() {
     drop(nobody);
     f.connect(IssueSystem::Jira, &address);
     (1..=20).for_each(|number| f.link(&auth(number)));
-    f.refresh().unwrap();
+    assert!(f.refresh().unwrap(), "it didn’t answer");
     assert_eq!(f.problems(), [Some(IssueProblem::NoAnswer); 20]);
 }
 
 #[test]
 fn an_address_without_jira_says_nothing_about_an_issue() {
+    for status in ["502 Bad Gateway", "404 Not Found"] {
+        let f = Fixture::new();
+        let server = Server::new(move |path, stream| match asked(path) {
+            Some(_) => respond(stream, status, ""),
+            None => respond(stream, "404 Not Found", ""),
+        });
+        f.connect(IssueSystem::Jira, &server.address);
+        (1..=5).for_each(|number| f.link(&auth(number)));
+        f.refresh().unwrap();
+        assert_eq!(server.requests().len(), 2, "{status}");
+        let problem = Some(IssueProblem::UnexpectedAnswer);
+        assert_eq!(f.problems(), [problem; 5], "{status}");
+    }
+}
+
+#[test]
+fn a_first_issue_that_is_gone_costs_one_check_and_the_others_none() {
     let f = Fixture::new();
     let server = Server::new(|path, stream| match asked(path) {
-        Some(_) => respond(stream, "502 Bad Gateway", ""),
-        None => respond(stream, "404 Not Found", ""),
+        Some(1..=5) => respond(stream, "404 Not Found", "{}"),
+        _ => answer(stream, path, "Open"),
     });
     f.connect(IssueSystem::Jira, &server.address);
-    (1..=5).for_each(|number| f.link(&auth(number)));
+    (1..=10).for_each(|number| f.link(&auth(number)));
     f.refresh().unwrap();
-    assert_eq!(server.requests().len(), 2);
-    let not_jira = f.problems().into_iter().flatten();
-    let not_jira = not_jira.filter(|problem| *problem == IssueProblem::UnexpectedAnswer);
-    assert_eq!(not_jira.count(), 4, "{:?}", f.problems());
+    assert_eq!(paths(&server)[1], CHECK);
+    assert_eq!(server.requests().len(), 11);
+    for number in 1..=10 {
+        let gone = (number <= 5).then_some(IssueProblem::NotFound);
+        assert_eq!(f.problem(&auth(number)), gone, "{number}");
+    }
 }
 
 #[test]
@@ -306,6 +325,84 @@ fn a_second_failure_ends_the_round_and_the_next_one_starts_with_the_other_issues
     for number in 4..=30 {
         assert_eq!(f.status(&auth(number)).as_deref(), Some("Open"), "{number}");
     }
+}
+
+/// A Jira that answers as many requests as the test allows, and then says that it is busy
+fn limited_jira() -> (Server, Arc<AtomicUsize>) {
+    let budget = Arc::new(AtomicUsize::new(0));
+    let left = budget.clone();
+    let server = Server::new(move |path, stream| {
+        let taken = left.fetch_update(Ordering::SeqCst, Ordering::SeqCst, |n| n.checked_sub(1));
+        match taken {
+            Ok(_) => answer(stream, path, "Open"),
+            Err(_) => respond(stream, "429 Too Many Requests", ""),
+        }
+    });
+    (server, budget)
+}
+
+#[test]
+fn a_server_that_limits_requests_gets_to_every_issue() {
+    // In the second case, some rounds get no answer at all and mark every issue.
+    for budgets in [vec![10; 6], [10, 0].repeat(6)] {
+        let f = Fixture::new();
+        let (server, budget) = limited_jira();
+        f.connect(IssueSystem::Jira, &server.address);
+        (1..=30).for_each(|number| f.link(&auth(number)));
+        for allowed in &budgets {
+            budget.store(*allowed, Ordering::SeqCst);
+            f.refresh().unwrap();
+            thread::sleep(Duration::from_millis(2));
+        }
+        let unread = (1..=30).filter(|number| f.status(&auth(*number)).is_none());
+        assert_eq!(unread.collect::<Vec<_>>(), [0; 0], "{budgets:?}");
+    }
+}
+
+#[test]
+fn a_server_that_fails_after_it_gave_an_issue_leaves_the_rest_as_they_were() {
+    let f = Fixture::new();
+    let (server, budget) = limited_jira();
+    f.connect(IssueSystem::Jira, &server.address);
+    (1..=30).for_each(|number| f.link(&auth(number)));
+    budget.store(10, Ordering::SeqCst);
+    f.refresh().unwrap();
+    let busy = Some(IssueProblem::Unavailable);
+    let tried = f.problems().into_iter().filter(|problem| *problem == busy);
+    assert_eq!(tried.count(), 1, "{:?}", f.problems());
+    let asked = server.requests().len();
+    assert!(asked <= 10 + REQUESTS_AT_ONCE + 1, "{asked} requests");
+}
+
+#[test]
+fn the_issue_with_the_oldest_try_is_first() {
+    let linked = |number, last_try: Option<u64>, read_ms: Option<u64>| TaskIssue {
+        key: auth(number),
+        shown_key: auth(number).shown(),
+        values: read_ms.map(|read_ms| IssueValues {
+            key: auth(number),
+            title: "Fix login".into(),
+            status: "Open".into(),
+            assignee: None,
+            url: "https://jira.acme.test".into(),
+            read_ms,
+        }),
+        last_try: last_try.map(|ts_ms| kanban_core::issues::IssueTry {
+            ts_ms,
+            problem: (Some(ts_ms) != read_ms).then_some(IssueProblem::Unavailable),
+        }),
+    };
+    let issues = [
+        linked(1, Some(30), Some(30)),
+        linked(2, Some(20), Some(9)),
+        linked(3, None, None),
+        linked(4, Some(20), None),
+        linked(5, Some(20), Some(4)),
+        linked(6, Some(10), Some(10)),
+        linked(7, Some(5), None),
+    ];
+    let order: Vec<_> = keys_of(IssueSystem::Jira, &issues).into();
+    assert_eq!(order, [3, 7, 6, 4, 5, 2, 1].map(auth));
 }
 
 #[test]
@@ -392,6 +489,108 @@ fn nothing_is_sent_or_saved_after_the_gate_closed() {
     assert!(!f.board.dir().join("issues.json").exists());
     f.refresh().unwrap();
     assert_eq!(server.requests().len(), 1);
+}
+
+#[test]
+fn a_failure_after_the_gate_closed_costs_no_check() {
+    let f = Fixture::new();
+    let (arrived, latch) = (Latch::default(), Latch::default());
+    let server = {
+        let (arrived, latch) = (arrived.clone(), latch.clone());
+        Server::new(move |_, stream| {
+            arrived.open();
+            latch.wait();
+            respond(stream, "500 Oops", "");
+        })
+    };
+    f.connect(IssueSystem::Jira, &server.address);
+    (1..=10).for_each(|number| f.link(&auth(number)));
+    thread::scope(|scope| {
+        let round = scope.spawn(|| f.refresh());
+        arrived.wait();
+        f.gate.close();
+        latch.open();
+        round.join().unwrap().unwrap();
+    });
+    assert_eq!(issues_asked(&server), [1]);
+    assert_eq!(server.requests().len(), 1);
+}
+
+/// Runs a round that waits for its first answer while `meanwhile` runs. That answer is a failure when `fails`.
+fn round_during(f: &Fixture, fails: bool, meanwhile: impl FnOnce()) -> Server {
+    let (arrived, latch) = (Latch::default(), Latch::default());
+    let server = {
+        let (arrived, latch) = (arrived.clone(), latch.clone());
+        Server::new(move |path, stream| {
+            arrived.open();
+            latch.wait();
+            match fails {
+                true => respond(stream, "500 Oops", ""),
+                false => answer(stream, path, "From the old server"),
+            }
+        })
+    };
+    f.connect(IssueSystem::Jira, &server.address);
+    thread::scope(|scope| {
+        let round = scope.spawn(|| f.refresh());
+        arrived.wait();
+        meanwhile();
+        latch.open();
+        round.join().unwrap().unwrap();
+    });
+    server
+}
+
+#[test]
+fn a_server_that_was_disconnected_gets_no_more_requests_and_changes_nothing() {
+    for fails in [false, true] {
+        let f = Fixture::new();
+        (1..=20).for_each(|number| f.link(&auth(number)));
+        let server = round_during(&f, fails, || {
+            let servers = f.board.issue_servers();
+            let id = servers.load().unwrap().jira.unwrap().id;
+            servers.disconnect(IssueSystem::Jira, &id).unwrap();
+        });
+        assert_eq!(server.requests().len(), 1);
+        assert!(!f.board.dir().join("issues.json").exists());
+    }
+}
+
+#[test]
+fn a_replaced_server_saves_nothing_over_the_values_of_the_new_one() {
+    for fails in [false, true] {
+        let f = Fixture::new();
+        (1..=20).for_each(|number| f.link(&auth(number)));
+        let new = jira("From the new server");
+        let old = round_during(&f, fails, || {
+            f.connect(IssueSystem::Jira, &new.address);
+            f.refresh().unwrap();
+        });
+        assert_eq!(old.requests().len(), 1);
+        assert_eq!(new.requests().len(), 20);
+        assert_eq!(f.problems(), [None; 20]);
+        for number in 1..=20 {
+            let status = f.status(&auth(number));
+            assert_eq!(status.as_deref(), Some("From the new server"), "{number}");
+        }
+    }
+}
+
+#[test]
+fn the_other_server_goes_on_after_one_was_disconnected() {
+    let f = Fixture::new();
+    let gitea = Server::new(|_, stream| respond(stream, "404 Not Found", ""));
+    f.connect(IssueSystem::Gitea, &gitea.address);
+    (1..=5).for_each(|number| f.link(&auth(number)));
+    f.link(&web(45));
+    let jira = round_during(&f, false, || {
+        let servers = f.board.issue_servers();
+        let id = servers.load().unwrap().jira.unwrap().id;
+        servers.disconnect(IssueSystem::Jira, &id).unwrap();
+    });
+    assert_eq!(jira.requests().len(), 1);
+    assert_eq!(f.problem(&web(45)), Some(IssueProblem::UnexpectedAnswer));
+    assert_eq!(f.issue(&auth(1)).last_try, None);
 }
 
 #[test]

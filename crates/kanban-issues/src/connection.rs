@@ -16,7 +16,7 @@ const MAX_TEXT_CHARS: usize = 300;
 
 /// The connected servers and their tokens. A call can wait for a server or the keychain, so a caller holds no lock.
 pub struct Issues<S> {
-    servers: IssueServerStore,
+    pub(crate) servers: IssueServerStore,
     tokens: S,
 }
 
@@ -81,6 +81,14 @@ impl<S: TokenStore> Issues<S> {
         let server = servers
             .get(system)
             .ok_or(IssueError::NotConnected(system))?;
+        self.open_server(system, server)
+    }
+
+    pub(crate) fn open_server(
+        &self,
+        system: IssueSystem,
+        server: &IssueServer,
+    ) -> Result<Connection, IssueError> {
         let token = self
             .tokens
             .read(server)?
