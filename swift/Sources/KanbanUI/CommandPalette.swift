@@ -196,11 +196,11 @@ enum PaletteSearch {
   private static func match(_ entry: PaletteEntry, _ query: String) -> Match? {
     let taskID = entry.taskID.map(folded)
     if let taskID, taskID == query || taskID.split(separator: "-").last == Substring(query) { return .id }
+    let issueKey = entry.issue.map { folded($0.key) }
+    if issueKey == query { return .id }
     let title = folded(entry.title)
     let starts = title.ranges(of: query).map(\.lowerBound)
     if starts.first == title.startIndex { return .prefix }
-    let issueKey = entry.issue.map { folded($0.key) }
-    if issueKey == query { return .id }
     if starts.contains(where: { !title[title.index(before: $0)].isLetterOrNumber })
       || issueKey.map({ startsWord(query, in: $0) }) == true
     {

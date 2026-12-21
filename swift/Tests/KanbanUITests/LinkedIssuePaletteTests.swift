@@ -41,6 +41,16 @@ struct LinkedIssuePaletteTests {
     #expect(results.rows.compactMap(\.taskID) == ["KAN-35", "KAN-1"])
   }
 
+  @Test func theWholeKeyComesBeforeATitleThatStartsWithIt() async throws {
+    var followUp = task("KAN-1", .open, updated: 9)
+    followUp.title = "AUTH-123 follow-up"
+    let f = try await board([followUp, Self.login])
+    defer { f.directory.remove() }
+    let results = PaletteResults(query: "auth-123", entries: f.model.paletteEntries)
+    #expect(results.rows.compactMap(\.taskID) == ["KAN-35", "KAN-1"])
+    #expect(results.selection(nil)?.taskID == "KAN-35")
+  }
+
   @Test func theRowSpeaksTheKeyAndTheStatus() async throws {
     let f = try await board()
     defer { f.directory.remove() }
