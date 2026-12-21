@@ -160,14 +160,19 @@ extension PaletteWindowTests {
     }
   }
 
-  /// The pixels at the trailing end of a row, where the count, the ⌘ badge, and the `···` button each go.
-  private static func rowEnd(at row: NSPoint, in hosted: Hosted) throws -> NSBitmapImageRep {
-    let host = hosted.host
-    let size = NSSize(width: 40, height: 16)
-    let y = host.isFlipped ? host.bounds.height - row.y : row.y
-    let end = NSRect(
-      origin: NSPoint(x: Theme.Metric.sidebarWidth - 14 - size.width, y: y - size.height / 2), size: size)
+  /// The trailing end of Docs' row, where the count, the ⌘ badge, and the `···` button each go.
+  private func rowEnd(count: Int, hovering: Bool, badges: Bool, in hosted: Hosted) throws -> NSBitmapImageRep {
+    let model = hosted.model
+    let project = try project("Docs", in: hosted)
+    let row = ProjectRow(
+      title: project.name, star: true, count: count, selected: false, keyAction: .showFavorite1,
+      menu: ProjectRowMenu(project: project, model: model, window: WindowReference()) {}, hovering: hovering
+    ) {}
+    let host = NSHostingView(
+      rootView: row.environment(\.showsShortcutBadges, badges).environment(TemporaryKeymap().keymap))
+    host.frame = NSRect(x: 0, y: 0, width: 212, height: Theme.Metric.navRowHeight)
     host.layoutSubtreeIfNeeded()
+    let end = NSRect(x: 160, y: 6, width: 46, height: 16)
     let pixels = try #require(host.bitmapImageRepForCachingDisplay(in: end))
     host.cacheDisplay(in: end, to: pixels)
     return pixels
@@ -180,36 +185,19 @@ extension PaletteWindowTests {
     }
   }
 
-  @Test func aRowUnderThePointerShowsItsMenuButtonAndNoShortcutBadge() async throws {
+  @Test func aRowUnderThePointerShowsItsMenuButtonInPlaceOfItsCountAndBadge() async throws {
     let hosted = try await hostFavorites()
     defer { hosted.close() }
-    let window = hosted.window
-    await window.switchAppsAndBack()
-    let rows = try Self.favoriteRows(in: hosted)
-    try #require(rows.count == 3, "rows at \(rows)")
-    func pixels(_ position: Int) throws -> Data? { try Self.rowEnd(at: rows[position], in: hosted).tiffRepresentation }
-    let atRest = try [pixels(0), pixels(1)]
+    func end(count: Int = 0, hovering: Bool, badges: Bool = false) throws -> NSBitmapImageRep {
+      try rowEnd(count: count, hovering: hovering, badges: badges, in: hosted)
+    }
+    #expect(try Self.isBlank(end(hovering: false)), "the ··· button is hidden until the pointer comes")
+    #expect(try !Self.isBlank(end(count: 7, hovering: false)))
+    #expect(try !Self.isBlank(end(hovering: false, badges: true)))
 
-    let move = try #require(
-      NSEvent.mouseEvent(
-        with: .mouseMoved, location: rows[0], modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
-        windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 0, pressure: 0))
-    hosted.host.mouseMoved(with: move)
-    #expect(try await eventually(in: window) { try pixels(0) != atRest[0] })
-    #expect(try !Self.isBlank(Self.rowEnd(at: rows[0], in: hosted)))
-    #expect(try pixels(1) == atRest[1])
-    let hovered = try pixels(0)
-
-    // The board takes a ⌘ that comes with a change of Caps Lock for another key.
-    let holdCommand = try #require(
-      NSEvent.keyEvent(
-        with: .flagsChanged, location: .zero,
-        modifierFlags: NSEvent.modifierFlags.intersection(.capsLock).union(.command),
-        timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber, context: nil,
-        characters: "", charactersIgnoringModifiers: "", isARepeat: false, keyCode: 55))
-    NSApp.sendEvent(holdCommand)
-    #expect(try await eventually(in: window) { try pixels(1) != atRest[1] }, "the other rows show their badge")
-    #expect(try pixels(0) == hovered)
+    let menuButton = try end(hovering: true)
+    #expect(!Self.isBlank(menuButton), "the ··· button")
+    #expect(try end(count: 7, hovering: true, badges: true).tiffRepresentation == menuButton.tiffRepresentation)
   }
 
   @Test func removeFromSidebarTakesTheStarAndEditProjectOpensTheSheet() async throws {

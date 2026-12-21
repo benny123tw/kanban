@@ -115,17 +115,32 @@ struct ProjectsSection: View {
 }
 
 /// The Go menu holds the keys of these rows, so the favorite keys also reach the favorites that only More lists.
-private struct ProjectRow: View {
+struct ProjectRow: View {
   let title: String
   let star: Bool
   let count: Int?
   let selected: Bool
   let keyAction: KeyAction
-  var menu: ProjectRowMenu?
+  let menu: ProjectRowMenu?
   let action: () -> Void
   @Environment(Keymap.self) private var keymap
-  @State private var hovering = false
+  @State private var hovering: Bool
   @FocusState private var menuFocused: Bool
+
+  /// Tests draw a row with `hovering`, because the CI runner's windows take no pointer.
+  init(
+    title: String, star: Bool, count: Int?, selected: Bool, keyAction: KeyAction, menu: ProjectRowMenu? = nil,
+    hovering: Bool = false, action: @escaping () -> Void
+  ) {
+    self.title = title
+    self.star = star
+    self.count = count
+    self.selected = selected
+    self.keyAction = keyAction
+    self.menu = menu
+    self.action = action
+    _hovering = State(initialValue: hovering)
+  }
 
   var body: some View {
     if let menu {
