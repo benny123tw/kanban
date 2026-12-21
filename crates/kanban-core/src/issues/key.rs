@@ -255,6 +255,11 @@ impl ServerAddress {
         self.origin.split_once("://").map_or("", |(_, host)| host)
     }
 
+    /// Such as `/jira`, or empty
+    pub(super) fn base_path(&self) -> &str {
+        &self.path
+    }
+
     pub fn is_encrypted(&self) -> bool {
         self.origin.starts_with("https://")
     }
@@ -346,17 +351,17 @@ fn quoted(text: &str) -> String {
 }
 
 /// `KAN-` in any case makes it a task, unless the rest is a Gitea issue of an owner such as `kan-do`.
-fn is_task_id(text: &str) -> bool {
+pub(super) fn is_task_id(text: &str) -> bool {
     strip_prefix_ignoring_case(text, TASK_ID_PREFIX).is_some_and(|rest| !rest.contains('#'))
 }
 
-fn strip_prefix_ignoring_case<'a>(text: &'a str, prefix: &str) -> Option<&'a str> {
+pub(super) fn strip_prefix_ignoring_case<'a>(text: &'a str, prefix: &str) -> Option<&'a str> {
     text.get(..prefix.len())
         .filter(|start| start.eq_ignore_ascii_case(prefix))?;
     Some(&text[prefix.len()..])
 }
 
-fn issue_number(text: &str) -> Option<u64> {
+pub(super) fn issue_number(text: &str) -> Option<u64> {
     let digits = text.bytes().all(|b| b.is_ascii_digit()) && !text.starts_with('0');
     digits.then(|| text.parse().ok())?
 }
@@ -369,7 +374,7 @@ fn is_gitea_name(text: &str) -> bool {
 
 /// Splits an http or https address after its host and port. The scheme and the host come back in lowercase, without
 /// the scheme's default port, so that equal origins are equal text. An address with a user name is refused.
-fn split_origin(text: &str) -> Option<(String, &str)> {
+pub(super) fn split_origin(text: &str) -> Option<(String, &str)> {
     let (scheme, rest) = text.split_once("://")?;
     let scheme = scheme.to_ascii_lowercase();
     let default_port = match scheme.as_str() {

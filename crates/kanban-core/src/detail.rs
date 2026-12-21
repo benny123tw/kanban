@@ -350,7 +350,8 @@ pub(crate) fn task_timeline(
             | TaskOpKind::Pin
             | TaskOpKind::Unpin
             | TaskOpKind::Snooze
-            | TaskOpKind::Unsnooze => continue,
+            | TaskOpKind::Unsnooze
+            | TaskOpKind::Decline => continue,
         };
         if !task.is_some_and(|id| id.eq_ignore_ascii_case(task_id)) {
             continue;

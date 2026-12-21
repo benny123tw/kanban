@@ -229,7 +229,11 @@ pub enum TaskCommand<'a> {
     Unsnooze,
     /// Replaces the issue that the task had
     Link(&'a IssueKey),
+    /// Links an issue that Kanban suggested. Fails when the task got another one meanwhile.
+    LinkSuggested(&'a IssueKey),
     Unlink,
+    /// Never suggests the issue for the task again
+    Decline(&'a IssueKey),
 }
 
 impl TaskCommand<'_> {
@@ -248,8 +252,9 @@ impl TaskCommand<'_> {
             Self::Unpin => TaskOpKind::Unpin,
             Self::Snooze(_) => TaskOpKind::Snooze,
             Self::Unsnooze => TaskOpKind::Unsnooze,
-            Self::Link(_) => TaskOpKind::Link,
+            Self::Link(_) | Self::LinkSuggested(_) => TaskOpKind::Link,
             Self::Unlink => TaskOpKind::Unlink,
+            Self::Decline(_) => TaskOpKind::Decline,
         }
     }
 }
@@ -918,8 +923,8 @@ impl Kanban {
         Ok(restored.unwrap_or_default())
     }
 
-    /// Update an existing task. Returns its canonical ID. Intent and next-step edits, pins and snoozes are
-    /// yours only, so they must come from the user without a session.
+    /// Update an existing task. Returns its canonical ID. Intent and next-step edits, pins, snoozes, and answers to a
+    /// suggested issue are yours only, so they must come from the user without a session.
     pub fn task_op(
         &self,
         command: TaskCommand<'_>,
@@ -934,6 +939,9 @@ impl Kanban {
             | TaskCommand::Unpin
             | TaskCommand::Snooze(_)
             | TaskCommand::Unsnooze => Some("pins and snoozes"),
+            TaskCommand::LinkSuggested(_) | TaskCommand::Decline(_) => {
+                Some("answers to a suggested issue")
+            }
             _ => None,
         };
         if let Some(what) = yours.filter(|_| by != "user" || session_key.is_some()) {
@@ -993,7 +1001,18 @@ impl Kanban {
                 TaskCommand::Unsnooze if t.snoozed_until(now_ms).is_none() => {
                     return Ok((Vec::new(), t.id.clone()));
                 }
-                TaskCommand::Link(key) if t.issue.as_ref() == Some(key) => {
+                TaskCommand::Link(key) | TaskCommand::LinkSuggested(key)
+                    if t.issue.as_ref() == Some(key) =>
+                {
+                    return Ok((Vec::new(), t.id.clone()));
+                }
+                TaskCommand::LinkSuggested(_) if t.issue.is_some() => {
+                    return Err(BoardError::Invalid(format!(
+                        "{} is already linked to an issue",
+                        t.id
+                    )));
+                }
+                TaskCommand::Decline(key) if t.declined_issues.contains(key) => {
                     return Ok((Vec::new(), t.id.clone()));
                 }
                 TaskCommand::Unlink if t.issue.is_none() => {
@@ -1020,7 +1039,9 @@ impl Kanban {
             op.text = text.map(str::to_owned);
             match command {
                 TaskCommand::Snooze(until_ms) => op.until_ms = Some(until_ms),
-                TaskCommand::Link(key) => op.issue = Some(key.clone()),
+                TaskCommand::Link(key)
+                | TaskCommand::LinkSuggested(key)
+                | TaskCommand::Decline(key) => op.issue = Some(key.clone()),
                 TaskCommand::Unlink => op.issue.clone_from(&t.issue),
                 _ => {}
             }
