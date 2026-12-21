@@ -426,15 +426,19 @@ fn is_submodule(path: &Path) -> bool {
 }
 
 fn configured_worktree(git_dir: &Path) -> Option<PathBuf> {
+    core_setting(git_dir, "worktree").map(|value| lexically_normal(&git_dir.join(value)))
+}
+
+/// A setting in the `[core]` section of a repository's own `config`.
+fn core_setting(git_dir: &Path, name: &str) -> Option<String> {
     let config = fs::read_to_string(git_dir.join("config")).ok()?;
     let mut in_core = false;
     for line in config.lines().map(str::trim) {
         if line.starts_with('[') {
             in_core = line.eq_ignore_ascii_case("[core]");
         } else if let (true, Some((key, value))) = (in_core, line.split_once('=')) {
-            if key.trim().eq_ignore_ascii_case("worktree") {
-                let value = value.trim().trim_matches('"');
-                return Some(lexically_normal(&git_dir.join(value)));
+            if key.trim().eq_ignore_ascii_case(name) {
+                return Some(value.trim().trim_matches('"').to_owned());
             }
         }
     }
@@ -458,11 +462,20 @@ pub fn find_repository<'a>(
         .ok_or_else(|| {
             let home = std::env::var_os("HOME")
                 .map(|home| fs::canonicalize(&home).unwrap_or_else(|_| home.into()));
-            BoardError::Invalid(format!(
-                "{} is not in a Git repository.",
-                with_home_as_tilde(&folder, home.as_deref())
-            ))
+            let shown = |folder: &Path| with_home_as_tilde(folder, home.as_deref());
+            BoardError::Invalid(match folder.ancestors().find(|dir| is_bare(dir)) {
+                Some(bare) => format!(
+                    "{} is a bare Git repository. Choose a folder in one of its worktrees.",
+                    shown(bare)
+                ),
+                None => format!("{} is not in a Git repository.", shown(&folder)),
+            })
         })
+}
+
+fn is_bare(dir: &Path) -> bool {
+    dir.join("HEAD").is_file()
+        && core_setting(dir, "bare").is_some_and(|value| value.eq_ignore_ascii_case("true"))
 }
 
 /// The folder to ask Git about for `path`: the folder that holds a `.git` that `path` is in, or the folder of a file.
