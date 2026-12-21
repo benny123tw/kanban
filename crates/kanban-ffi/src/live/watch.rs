@@ -4,7 +4,8 @@ use std::{
 };
 
 use kanban_core::paths::{
-    is_archive_name, EVENTS_FILE, EVENTS_ROTATED_FILE, PROJECTS_FILE, TASKS_FILE,
+    is_archive_name, EVENTS_FILE, EVENTS_ROTATED_FILE, ISSUES_FILE, ISSUE_SERVERS_FILE,
+    PROJECTS_FILE, TASKS_FILE,
 };
 use notify::{event::ModifyKind, Event, EventKind, RecommendedWatcher, RecursiveMode, Watcher};
 
@@ -118,6 +119,8 @@ fn classify(root: &Path, event: &Event) -> Option<Change> {
                     || name == EVENTS_ROTATED_FILE
                     || name == TASKS_FILE
                     || name == PROJECTS_FILE
+                    || name == ISSUES_FILE
+                    || name == ISSUE_SERVERS_FILE
                     || is_archive_name(name)
             })
     });
@@ -144,15 +147,13 @@ fn classify_rescans_root_changes_and_log_writes() {
         Some(Change::Files)
     ));
     assert!(classify(root, &event(EventKind::Any, &root.join("tasks.lock"))).is_none());
-    assert!(matches!(
-        classify(root, &event(EventKind::Any, &root.join(PROJECTS_FILE))),
-        Some(Change::Files)
-    ));
-    assert!(classify(
-        root,
-        &event(EventKind::Any, &root.join("projects.json.kanban-tmp"))
-    )
-    .is_none());
+    for name in [PROJECTS_FILE, ISSUES_FILE, ISSUE_SERVERS_FILE] {
+        let change = classify(root, &event(EventKind::Any, &root.join(name)));
+        assert!(matches!(change, Some(Change::Files)), "{name}");
+        let staged = root.join(format!("{name}.kanban-tmp"));
+        assert!(classify(root, &event(EventKind::Any, &staged)).is_none());
+    }
+    assert!(classify(root, &event(EventKind::Any, &root.join("issues.lock"))).is_none());
     let archive =
         root.join("events.archive-00000000000000000001-00000001766000000000-1-2-ff-00000000000000000000000000000004.jsonl");
     assert!(matches!(

@@ -1,10 +1,10 @@
 use std::collections::HashMap;
 
-use kanban_core::{board as core, session, task};
+use kanban_core::{board as core, session, task, IssueServers};
 
 use crate::catch_up::CatchUpEntry;
 use crate::detail::{Intent, NextStep};
-use crate::issues::IssueSystem;
+use crate::issues::{IssueServer, IssueSystem, TaskIssue};
 use crate::projects::{scope_members, Project, Repository, ScopeMembers};
 
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
@@ -43,10 +43,13 @@ pub struct BoardSnapshot {
     /// How many of `tasks` have an issue of each system. A system without one is left out.
     #[uniffi(default)]
     pub linked_tasks: HashMap<IssueSystem, u64>,
+    /// The connected servers, at most one of each system
+    #[uniffi(default)]
+    pub issue_servers: Vec<IssueServer>,
 }
 
-impl From<core::BoardSnapshot> for BoardSnapshot {
-    fn from(snapshot: core::BoardSnapshot) -> Self {
+impl BoardSnapshot {
+    pub fn new(snapshot: core::BoardSnapshot, servers: &IssueServers) -> Self {
         let notification_ids = snapshot.notifications().into_iter().map(|n| n.id).collect();
         let reminders = snapshot.reminders().into_iter();
         let reminders = reminders.map(BoardReminder::from).collect();
@@ -66,10 +69,14 @@ impl From<core::BoardSnapshot> for BoardSnapshot {
             bad_event_lines,
             bad_task_lines,
         } = snapshot;
+        let views = |tasks: Vec<core::TaskView>| {
+            let views = tasks.into_iter().map(|task| TaskView::new(task, servers));
+            views.collect()
+        };
         Self {
             now_ms,
-            tasks: tasks.into_iter().map(TaskView::from).collect(),
-            archived_tasks: archived_tasks.into_iter().map(TaskView::from).collect(),
+            tasks: views(tasks),
+            archived_tasks: views(archived_tasks),
             unassigned: unassigned.into_iter().map(SessionView::from).collect(),
             dismissed: dismissed.into_iter().map(SessionView::from).collect(),
             bad_event_lines,
@@ -82,6 +89,7 @@ impl From<core::BoardSnapshot> for BoardSnapshot {
             repositories: repositories.into_iter().map(Repository::from).collect(),
             scopes,
             linked_tasks,
+            issue_servers: IssueServer::all(servers),
         }
     }
 }
@@ -142,10 +150,12 @@ pub struct TaskView {
     /// none, the project it was created in
     #[uniffi(default)]
     pub project_ids: Vec<String>,
+    #[uniffi(default)]
+    pub issue: Option<TaskIssue>,
 }
 
-impl From<core::TaskView> for TaskView {
-    fn from(view: core::TaskView) -> Self {
+impl TaskView {
+    pub(crate) fn new(view: core::TaskView, servers: &IssueServers) -> Self {
         let core::TaskView {
             id,
             title,
@@ -166,7 +176,7 @@ impl From<core::TaskView> for TaskView {
             pinned,
             snoozed_until_ms,
             snooze_ended_ms: _,
-            issue: _,
+            issue,
         } = view;
         Self {
             id,
@@ -186,6 +196,7 @@ impl From<core::TaskView> for TaskView {
             pinned,
             snoozed_until_ms,
             project_ids,
+            issue: issue.map(|issue| TaskIssue::new(issue, servers)),
         }
     }
 }

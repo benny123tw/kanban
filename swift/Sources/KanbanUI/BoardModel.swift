@@ -117,14 +117,20 @@ public final class BoardModel {
   var projectSheet: ProjectSheetRequest? {
     didSet { if projectSheet != nil { shortcutsOpen = false } }
   }
+  var linkSheet: LinkSheetModel? {
+    didSet {
+      if linkSheet != nil { shortcutsOpen = false }
+      if oldValue !== linkSheet { oldValue?.close() }
+    }
+  }
   /// While the folder panel that a sidebar row's menu opened is on the board window. The project sheet's own panel is on
   /// the sheet.
   var choosingFolder = false
-  public var sheetOpen: Bool { newTaskRequested || projectSheet != nil || choosingFolder }
+  public var sheetOpen: Bool { newTaskRequested || projectSheet != nil || linkSheet != nil || choosingFolder }
 
-  /// The window shows one sheet at a time, so New Task does nothing while the project sheet or a folder panel is open.
+  /// The window shows one sheet at a time, so New Task does nothing while another sheet or a folder panel is open.
   public func requestNewTask() {
-    guard projectSheet == nil, !choosingFolder else { return }
+    guard projectSheet == nil, linkSheet == nil, !choosingFolder else { return }
     newTaskRequested = true
   }
   public var paletteOpen = false {
@@ -179,6 +185,8 @@ public final class BoardModel {
   /// Why the last edit, Done, Reopen, Archive, Unarchive, pin, or snooze of the open task failed.
   public private(set) var detailActionError: String?
   public private(set) var isSavingDetail = false
+  /// The tasks whose issue Refresh Issue is reading
+  private(set) var refreshingIssues: Set<String> = []
 
   public private(set) var backHistory: [HistoryEntry] = []
   public private(set) var forwardHistory: [HistoryEntry] = []
@@ -221,6 +229,12 @@ public final class BoardModel {
   /// Asks for a folder with a panel on the window it is given.
   @ObservationIgnored let chooseFolder: @MainActor (NSWindow?) async -> URL?
   @ObservationIgnored let revealInFinder: @MainActor (URL) -> Void
+  @ObservationIgnored private let openInBrowser: @MainActor (URL) -> Void
+  /// Tells VoiceOver about a result that appears without the focus moving to it.
+  @ObservationIgnored let announce: @MainActor (String) -> Void
+  /// Nil without a board.
+  @ObservationIgnored let issueService: (any IssueService)?
+  @ObservationIgnored private let issueRefresh: IssueRefreshSchedule
   /// Bumped per detail load, so a slower load for an earlier selection is discarded.
   @ObservationIgnored private var detailGeneration = 0
   /// Reads asked for, and the newest request the last applied snapshot started after.
@@ -306,6 +320,9 @@ public final class BoardModel {
     copyText: @escaping @MainActor (String) -> Void = { NSPasteboard.general.replaceContents(with: $0) },
     chooseFolder: @escaping @MainActor (NSWindow?) async -> URL? = FolderPanel.choose,
     revealInFinder: @escaping @MainActor (URL) -> Void = { NSWorkspace.shared.activateFileViewerSelecting([$0]) },
+    openInBrowser: @escaping @MainActor (URL) -> Void = { NSWorkspace.shared.open($0) },
+    announce: @escaping @MainActor (String) -> Void = IssueServersModel.announceError,
+    issueService: (any IssueService)? = nil, issueRefresh: IssueRefreshSchedule = IssueRefreshSchedule(),
     snoozeTimes: SnoozeTimes = SnoozeTimes(), clock: @escaping @MainActor () -> Date = { Date() },
     quitWaitLimit: Duration = .milliseconds(lockStaleAfterMs()), defaults: UserDefaults = .standard
   ) {
@@ -314,6 +331,9 @@ public final class BoardModel {
     self.copyText = copyText
     self.chooseFolder = chooseFolder
     self.revealInFinder = revealInFinder
+    self.openInBrowser = openInBrowser
+    self.announce = announce
+    self.issueRefresh = issueRefresh
     self.quitWaitLimit = quitWaitLimit
     self.readSnapshot = readSnapshot
     self.readDetail = readDetail
@@ -326,6 +346,7 @@ public final class BoardModel {
     attentionNotifier = notificationSink.map(AttentionNotifier.init)
     if let launchError {
       board = nil
+      self.issueService = nil
       self.dataDirectory = dataDirectory ?? ""
       phase = .failed(launchError)
       return
@@ -333,14 +354,17 @@ public final class BoardModel {
     do {
       let board = try Board(dataDir: dataDirectory, environment: environment)
       self.board = board
+      self.issueService = issueService ?? board
       self.dataDirectory = board.dataDir()
     } catch {
       board = nil
+      self.issueService = nil
       self.dataDirectory = dataDirectory ?? ""
       phase = .failed(Self.message(for: error))
       return
     }
     chosenScope = scopeMemory.read()
+    issueRefresh.round = { [weak self] in await self?.roundOfIssues($0) ?? false }
     if loadNow {
       Task { await self.refresh() }
     }
@@ -436,6 +460,7 @@ public final class BoardModel {
       resolveListSelection()
       resolveSessionSelection()
       attentionNotifier?.reconcile(eligibleIDs: snapshot.notificationIds)
+      issueRefresh.boardChanged(servers: snapshot.issueServers, linkedTasks: snapshot.linkedTasks)
       if reminders != snapshot.reminders {
         reminders = snapshot.reminders
         // Immediate, so that quitting right after this already waits for it.
@@ -495,6 +520,7 @@ public final class BoardModel {
   /// later ledger write, then stops the worker off the main actor.
   public func shutdown() async {
     shuttingDown = true
+    stopRefreshingIssues()
     if quitHolds > 0 {
       // A write can hang on a volume that does not answer.
       let deadline = Task { [weak self, quitWaitLimit] in
@@ -507,9 +533,10 @@ public final class BoardModel {
     await stopLive()
   }
 
-  /// Every write to the data directory goes through here. Shutdown waits for each one this starts,
-  /// because `tasks.lock` and the new `seen.json` before its rename are files only their writer
-  /// removes. Nil once shutdown has begun, when nothing is written.
+  /// Every write to the data directory goes through here, apart from what a refresh of the issues saves, which
+  /// `stopRefreshingIssues` waits for. Shutdown waits for each one this starts, because `tasks.lock` and the new
+  /// `seen.json` before its rename are files only their writer removes. Nil once shutdown has begun, when nothing is
+  /// written.
   func writeLedger<T: Sendable>(
     _ write: @escaping @Sendable () throws -> T
   ) async -> Result<T, any Error>? {
@@ -1326,7 +1353,7 @@ public final class BoardModel {
   }
 
   public func setPinned(_ pinned: Bool, on taskID: String) async {
-    await changeAttention(of: taskID) { board in
+    await change(taskID) { board in
       pinned ? try board.pin(taskId: taskID) : try board.unpin(taskId: taskID)
     }
   }
@@ -1337,16 +1364,16 @@ public final class BoardModel {
 
   func snooze(_ taskID: String, until end: Date) async {
     let untilMs = UInt64(max(0, end.timeIntervalSince1970) * 1_000)
-    await changeAttention(of: taskID) { board in try board.snooze(taskId: taskID, untilMs: untilMs) }
+    await change(taskID) { board in try board.snooze(taskId: taskID, untilMs: untilMs) }
   }
 
   public func endSnooze(of taskID: String) async {
-    await changeAttention(of: taskID) { board in try board.unsnooze(taskId: taskID) }
+    await change(taskID) { board in try board.unsnooze(taskId: taskID) }
   }
 
-  /// A row or the popover can change a task whose detail is not open, and shows no error of its own.
-  private func changeAttention(
-    of taskID: String, _ write: @escaping @Sendable (Board) throws -> String
+  /// Rows, the popover, and the palette can change a task whose detail is not open, and show no error of their own.
+  private func change(
+    _ taskID: String, _ write: @escaping @Sendable (Board) throws -> String
   ) async {
     guard openTaskID != taskID else {
       await updateTask(taskID) { board, _ in try write(board) }
@@ -1358,8 +1385,100 @@ public final class BoardModel {
     if case .failure(let error) = result {
       let message = (error as? DirectoryUnavailable)?.message ?? Self.message(for: error)
       unassignedNotice = .failed("\(taskID) was not updated: \(message)")
+      announce("\(taskID) was not updated: \(message)")
     }
     await refresh()
+  }
+
+  // MARK: Issues
+
+  /// The board's Refresh, which also reads the linked issues again. The board does not wait for their servers.
+  public func refreshWithIssues() async {
+    issueRefresh.start()
+    await refresh()
+  }
+
+  public func appBecameActive() {
+    issueRefresh.appBecameActive()
+  }
+
+  /// True when a server did not answer at all. A failure to save says nothing about a server, and the next round tries
+  /// again.
+  private func roundOfIssues(_ which: IssuesToRefresh) async -> Bool {
+    (try? await refreshIssues(which).get()) ?? false
+  }
+
+  /// Reads the issue of one task now, also while a round is running, which could still have to wait for a dead server.
+  func refreshIssue(of taskID: String) async {
+    guard refreshingIssues.insert(taskID).inserted else { return }
+    defer { refreshingIssues.remove(taskID) }
+    if openTaskID == taskID { detailActionError = nil }
+    let result = await refreshIssues(.task(id: taskID))
+    guard openTaskID == taskID, !shuttingDown else { return }
+    if case .failure(let error) = result {
+      let message = (error as? DirectoryUnavailable)?.message ?? Self.message(for: error)
+      detailActionError = message
+      announce(message)
+    } else if let note = detail?.task.issue.flatMap({ LinkedIssue($0).note }) {
+      announce(note)
+    }
+  }
+
+  private func refreshIssues(_ which: IssuesToRefresh) async -> Result<Bool, any Error> {
+    guard let issueService, !shuttingDown else { return .success(false) }
+    let result = await readLedger { try issueService.refreshIssues(which: which) }
+    guard !shuttingDown else { return .success(false) }
+    // A read that found nothing new publishes no revision, but the detail shows when it was.
+    let readsOpenTask = if case .task(let id) = which { id == openTaskID } else { true }
+    if openTaskID != nil, detail?.task.issue != nil, readsOpenTask {
+      if isLive { await ensureLiveDetail(reread: true) } else { await refresh() }
+    } else if !isLive {
+      await refresh()
+    }
+    return result
+  }
+
+  /// Only the save that a refresh has begun holds the quit. Its requests do not.
+  private func stopRefreshingIssues() {
+    issueRefresh.stop()
+    guard let issueService else { return }
+    quitHolds += 1
+    Task {
+      await runBlocking { issueService.stopRefreshingIssues() }
+      releaseQuit()
+    }
+  }
+
+  func openIssue(_ issue: LinkedIssue) {
+    if let page = issue.page { openInBrowser(page) }
+  }
+
+  func copyLink(to issue: LinkedIssue) {
+    if let page = issue.page { copyText(page.absoluteString) }
+  }
+
+  /// The window shows one sheet at a time.
+  func requestLink(of taskID: String) {
+    guard !sheetOpen else { return }
+    linkSheet = LinkSheetModel(taskID: taskID, board: self)
+  }
+
+  /// Nil once the board shows the link, or else why it failed.
+  func link(_ taskID: String, to issue: ReadIssue) async -> String? {
+    guard let issueService else { return "The board is not available." }
+    guard let result = await writeLedger({ try issueService.linkIssue(taskId: taskID, issue: issue) }) else {
+      return "Kanban is quitting."
+    }
+    if let error = result.failure {
+      return (error as? DirectoryUnavailable)?.message ?? Self.message(for: error)
+    }
+    await refresh()
+    return nil
+  }
+
+  func unlinkIssue(of taskID: String) async {
+    guard let issueService else { return }
+    await change(taskID) { _ in try issueService.unlinkIssue(taskId: taskID) }
   }
 
   var archivedTasksLabel: String? {
@@ -1441,8 +1560,9 @@ public final class BoardModel {
     case .failure(let error):
       let message = (error as? DirectoryUnavailable)?.message ?? Self.message(for: error)
       // Navigation does not wait for a write, so a failure after leaving still has to be seen.
-      detailActionError = openTaskID == taskID ? message : "\(taskID) was not updated: \(message)"
-
+      let shown = openTaskID == taskID ? message : "\(taskID) was not updated: \(message)"
+      detailActionError = shown
+      announce(shown)
       if case .NotFound = error as? BoardError { await refresh() }
       return false
     }

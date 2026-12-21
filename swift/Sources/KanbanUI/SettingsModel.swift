@@ -65,6 +65,10 @@ public final class SettingsModel {
     history.visit(.projects)
   }
 
+  public func showIssues() {
+    history.visit(.issues)
+  }
+
   static let appearanceKey = "appearance"
   static let autoArchiveKey = "autoArchiveDays"
   static let paneKey = "settingsPane"

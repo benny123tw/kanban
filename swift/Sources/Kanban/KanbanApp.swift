@@ -104,6 +104,10 @@ private struct KanbanApp: App {
           settings.showProjects()
           presenter.present(.settings)
         }
+        .opensIssueSettings {
+          settings.showIssues()
+          presenter.present(.settings)
+        }
     }
     // Never opens itself: AppDelegate presents it on launch and reopen.
     .defaultLaunchBehavior(.suppressed)
@@ -260,6 +264,7 @@ private final class AppDelegate: NSObject, NSApplicationDelegate {
   /// Another app may have released a chord that macOS refused, so activation tries again.
   func applicationDidBecomeActive(_ notification: Notification) {
     hotKeys.update(from: keymap)
+    model?.appBecameActive()
   }
 
   private func hotKeyPressed(_ action: KeyAction) {

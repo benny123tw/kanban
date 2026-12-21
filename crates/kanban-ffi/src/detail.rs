@@ -1,5 +1,5 @@
 use kanban_core::detail as core;
-use kanban_core::recap;
+use kanban_core::{recap, IssueServers};
 
 use crate::catch_up::{seen_marks, SeenMark};
 use crate::snapshot::{SessionView, TaskView};
@@ -279,7 +279,11 @@ pub struct TaskDetail {
 }
 
 impl TaskDetail {
-    pub(crate) fn new(detail: core::TaskDetail, unseen: Vec<kanban_core::SeenMark>) -> Self {
+    pub(crate) fn new(
+        detail: core::TaskDetail,
+        unseen: Vec<kanban_core::SeenMark>,
+        servers: &IssueServers,
+    ) -> Self {
         let core::TaskDetail {
             now_ms,
             task,
@@ -289,7 +293,7 @@ impl TaskDetail {
         } = detail;
         Self {
             now_ms,
-            task: task.into(),
+            task: TaskView::new(task, servers),
             resume: resume.into(),
             timeline: timeline.into_iter().map(TimelineEntry::from).collect(),
             handoff,

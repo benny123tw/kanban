@@ -17,7 +17,7 @@ The mockups live in a private Claude canvas (page “v3 Linear + Glass”, appro
 ## 1. Principles
 
 1. **Dense and quiet.** Both appearances use neutral surfaces, gray text, and hairline separators. The app follows the dense, keyboard-first style of tools like Linear without copying any product's branding, colors, or layout.
-2. **Color only means status.** Color appears in 8 pt status glyphs, the blocked reason text, and the needs-you count. Nothing else is tinted. There are no colored chips, tinted cards, or colored section headers. The selected card's ring is the one exception. It uses the system accent, as the macOS focus ring does (§4.9).
+2. **Color only means status.** Color appears in 8 pt status glyphs, the blocked reason text, and the needs-you count. Nothing else is tinted. There are no colored chips, tinted cards, or colored section headers. The selected card's ring is the one exception. It uses the system accent, as the macOS focus ring does (§4.9). An issue's own status is always gray (§4.15). The detail's link to it has the system's link color, and values that could not be refreshed have a warning triangle in `needsYou`.
 3. **Shape and word, never color alone.** Each status has its own glyph shape, and its name always appears next to it or in its column header.
 4. **Keyboard first.** Frequent actions have shortcuts, and buttons show them.
 5. **Glass only on floating layers.** The menu bar popover uses system Liquid Glass (§5) and the ⌘K palette uses regular glass (§4.7). The Settings sidebar is the floating Liquid Glass sidebar that macOS 26 draws for `NavigationSplitView`, and Kanban paints no glass of its own there (§4.8). The board, cards, and detail use solid surfaces.
@@ -98,6 +98,7 @@ The app resolves colors from the application-wide appearance (§4.8). Light uses
 | `waiting` | `#808189` | `#676972` | Waiting-for-next glyph |
 | `done` | `#63646A` | `#767781` | Done glyph |
 | `success` | `#2FA866` | `#1D944F` | Setup checks and Copied, with a white check. Not a task status: Done stays gray |
+| `link` | `linkColor` | `linkColor` | The key of the detail's issue, which opens it in the browser. Not a task status |
 
 ### 2.2 Status glyphs
 
@@ -122,6 +123,7 @@ Use the system font (SF Pro) and SF Mono. Do not bundle Inter, which the mockups
 | Supporting text, permission text | 12.5 / regular |
 | Metadata, counts, times | 12 / regular |
 | Small metadata | 11.5 / regular |
+| Issue key on a card, issue status | 11.5 / medium, 11 / medium |
 | Branch, paths, resume commands | SF Mono 11 |
 | Shortcut keycap | 11 / regular |
 
@@ -210,6 +212,7 @@ Sort each column by `updated_ms`, newest first, with pinned tasks before the oth
 | Agents | Distinct `session.agent` values, in order of first session. Show a 18 pt avatar with one letter: `claude` → C (“Claude”), `codex` → X (“Codex”), anything else → its first letter, capitalized. Avatars overlap by 4 pt |
 | Title | `task.title` |
 | Blocked reason | `task.blocked_reason`, Blocked column only, `blockedText`, at most two lines |
+| Issue | Only for a linked task: the key and the issue's status, below the blocked reason (§4.15) |
 | Label | Waiting-for-next only, from §3.1 |
 | Branch | `branch` of the session with the latest `last_event_ms` that has one; otherwise the latest binding’s branch; otherwise hidden |
 | Sessions | “1 session”, “N sessions”, or “No sessions” |
@@ -448,7 +451,8 @@ All Rust calls run off the main actor. Errors surface as text near the control t
 
 | Action | Behavior |
 | --- | --- |
-| Refresh (⌘R) | Forces a new read alongside automatic updates. The button is disabled while the read runs. |
+| Refresh (⌘R) | Forces a new read alongside automatic updates. The button is disabled while the read runs. It also reads the linked issues again, and does not wait for their servers (§4.15) |
+| Link Issue…, Unlink, Refresh Issue, Open in Jira or Gitea, Copy Link | §4.15 |
 | Open a session | Clicking a row in the sidebar's Unassigned or Dismissed list, or in the popover's Unassigned list, shows the session's page (§9.2) over the page on screen. In the sidebar, ⌘-click and ⇧-click select rows instead (§3.6) |
 | Copy resume | Puts the exact `resume_command` string on the pasteboard. The icon turns into a green check and the label into “Copied” for 1.5 s, with the button width locked |
 | Copy handoff | Puts the open task's handoff text on the pasteboard, with the same check and “Copied” as Copy resume. [DESIGN §9.0](DESIGN.md#90-what-the-desktop-app-must-show-required), item 5, has the text's rules |
@@ -461,7 +465,7 @@ All Rust calls run off the main actor. Errors surface as text near the control t
 | Mark All as Seen, Mark as Seen | Marks the rows of **Catch Up** that are on screen, or the rows a row menu acts on (§4.12). An error shows above the rows |
 | Quit | Terminates the app once the task writes in flight finish, after at most 10 seconds (below) |
 
-**Quitting waits for task writes** ([#142](https://github.com/benny123tw/kanban/issues/142)). Every write the app makes to `tasks.jsonl` goes through one path in `BoardModel`: both create actions, assign, dismiss and its undo, pin and snooze, the detail's edits, **Done**, **Reopen**, **Archive**, **Unarchive**, **Archive all**, and the automatic archive (§4.8). What you have seen (§4.12) takes the same path to `seen.json`. Quitting waits until every write on that path has finished, or for at most 10 seconds, then stops the live worker. Within the same limit it also waits for the reminders of snoozed tasks (below).
+**Quitting waits for task writes** ([#142](https://github.com/benny123tw/kanban/issues/142)). Every write the app makes to `tasks.jsonl` goes through one path in `BoardModel`: both create actions, assign, dismiss and its undo, pin and snooze, the detail's edits, **Done**, **Reopen**, **Archive**, **Unarchive**, **Archive all**, linking and unlinking an issue, and the automatic archive (§4.8). What you have seen (§4.12) takes the same path to `seen.json`. Quitting waits until every write on that path has finished, or for at most 10 seconds, then stops the live worker. Within the same limit it also waits for the reminders of snoozed tasks (below).
 
 - `tasks.lock` is a file that only its writer removes. A process that exits mid-write leaves the file behind. Every other writer, `kan` and the hooks included, then waits for the file. A writer gives up after 3 seconds, and the file counts as leftover only once it is 10 seconds old ([DESIGN §5.4](DESIGN.md#54-task-layer-new--taskrs)).
 - Quitting waits at most 10 seconds, the age at which other writers treat `tasks.lock` as leftover. The app reads that age from kanban-core's `LOCK_STALE_AFTER` through `lock_stale_after_ms`, so the two cannot drift apart.
@@ -469,6 +473,7 @@ All Rust calls run off the main actor. Errors surface as text near the control t
 - A write to `seen.json` takes no lock, but a write that is cut off can leave `seen.json.kanban-tmp` behind. The next one removes it.
 - Once quitting begins, no new write starts. An action that would write returns without writing and without an error, because the window closes a moment later. Create and assign return the outcome `quitting`, and the New Task sheet stays as it is.
 - macOS shows a reminder while Kanban is not running only if it has the request (§10). After a pin, a snooze, or a write from the detail, quitting therefore waits until the board was read again, and until macOS has confirmed the requests that follow from it. **Done** and **End Snooze** take the request back before Kanban quits too, but macOS has no confirmation for that.
+- A refresh of the linked issues saves to `issues.json` under `issues.lock`. Quitting ends the refresh and waits for a save in progress, but not for a server.
 - Other reads take no lock, so quitting does not wait for them. The live worker rotates the event log under `events.lock`. Quitting stops the worker, and the stop waits for a rotation in progress.
 - A crash or a forced quit can still cut a write off and leave the last line of `tasks.jsonl` incomplete. Readers skip that line and count it as a bad line. The next write starts on a new line, so the cut line never joins a new op.
 
@@ -484,7 +489,7 @@ All Rust calls run off the main actor. Errors surface as text near the control t
 
 ## 8. Accessibility
 
-- Cards and rows are buttons. Their label reads ID, title, status, agents, session count, and age, for example “KAN-19, Task timeline projection in core, Working, Claude and Codex, 3 sessions, updated 12 seconds ago”. After the status come “pinned” and “snoozed until Mon 9:00 AM” when they apply.
+- Cards and rows are buttons. Their label reads ID, title, status, agents, session count, and age, for example “KAN-19, Task timeline projection in core, Working, Claude and Codex, 3 sessions, updated 12 seconds ago”. After the status come “pinned” and “snoozed until Mon 9:00 AM” when they apply. A board card also reads its issue, for example “Jira issue AUTH-123, In Progress”, and has an **Open AUTH-123 in Jira** action (§4.15).
 - A Catch Up row reads its ID or agent, title, status, each of its lines, and the age of the change, for example “KAN-19, Task timeline projection in core, Needs you, Claude is waiting: Install browsers, 2 more changes, changed 3 hours ago”.
 - Icon-only and repeated buttons carry a specific label, for example “Copy resume command for KAN-18” or “Dismiss Review PR 154”.
 - A session's row is a group. Its first element is the button that opens the page, whose label reads title, agent, state, and age, for example “Review PR 154, Codex, idle, active 5 minutes ago”. The row's own buttons follow. The open session's button reads as selected, and so does the button of each row in a selection (§3.6).
@@ -492,7 +497,7 @@ All Rust calls run off the main actor. Errors surface as text near the control t
 - Everything is reachable with the keyboard. Focus rings use the system style. The board's cards and the list pages' rows also have a keyboard cursor, which VoiceOver reads as selected (§4.9).
 - The held-⌘ badges are hidden from accessibility because VoiceOver already announces shortcuts. Under Reduce Motion the badges appear and disappear instantly (§4.10).
 - Each shortcut recorder in Settings (§4.11) is a button labeled with its action, such as “New Task shortcut”. Its value spells out the binding, such as “Shift Command T”. Board, list, task, and session keys read “J”, “Slash”, “Question mark”, or “G G” for the double tap. A cleared binding reads “None”, and a recorder that is recording reads “Recording”. VoiceOver announces the start of a recording, each refusal with its reason and whether Replace is available, and each result, such as “New Task set to Shift Command T.” **Clear** and **Reset** are actions on the recorder, because the row hides those buttons until the pointer or keyboard focus reaches it. They and **Replace** carry labels that name the action. Under Full Keyboard Access, Tab and Shift-Tab reach the field and its buttons, and Tab also ends a recording. A recording field has a 2 pt ring in the system accent.
-- The five ink tiers, `blockedText`, and `needsYou` meet 4.5:1 on `window` and `card` in both appearances. Status glyphs meet 3:1 on `card`. The dark `done` glyph is `#63646A` at 3.10:1, up from the original `#5C5D63` at 2.78:1. It keeps a small margin over 3:1 and stays the quietest glyph. The selection ring or its backing meets 3:1 on `card` for every system accent in both appearances. A test process cannot set the system accent, so the test runs the backing rule on each accent's `controlAccentColor` as measured on macOS 26.5.
+- The five ink tiers, `blockedText`, `needsYou`, and `link` meet 4.5:1 on `window` and `card` in both appearances. Status glyphs meet 3:1 on `card`. The dark `done` glyph is `#63646A` at 3.10:1, up from the original `#5C5D63` at 2.78:1. It keeps a small margin over 3:1 and stays the quietest glyph. The selection ring or its backing meets 3:1 on `card` for every system accent in both appearances. A test process cannot set the system accent, so the test runs the backing rule on each accent's `controlAccentColor` as measured on macOS 26.5.
 - Respect Reduce Motion (§2.4), Reduce Transparency (see §5, §4.7, and §4.8), and Increase Contrast (use `hairlineHighContrast`).
 
 ## 9. Task detail (PR 5)
@@ -516,7 +521,7 @@ The board window keeps keyboard focus at its root so replacing or closing the de
   - **Recap**, omitted when there is none: “Recap · from Claude, 2h ago” or “Recap · Codex thread title, 3d ago”, then the text in the Intent style (13.5, `inkBody`, at most 560 pt wide, selectable). Without a time, the heading has no age. The recap is read-only, and only the detail read has it ([DESIGN §6](DESIGN.md#6-intent--next-step-fields-what-pitwall-does-not-have)).
   - **Sessions · N**: rows of status glyph, agent, state, last active, the resume command in SF Mono (truncated in the middle), and **Copy**, which copies exactly the Rust `resume_command`. A session without a command shows “No resume command” and no button. “No sessions yet.” when empty.
   - **Activity**: the timeline newest first, with a 1 pt rule, a marker per entry (session: hollow circle; note: filled light dot; block: red square; done: gray dot; other ops: small gray square), “Who did what”, optional text, and the time on the trailing edge (today `14:02`, this week `Fri`, older `Dec 3`). Who: “You” for `by = "user"` or an op without a session, “Kanban” for `by = "auto"` (the automatic archive, §4.8), the agent for agent ops, and “Claude 7f3a” (agent and the first four characters of the session ID) for session rows. Text: notes, block reasons, and the session title on a session’s start row. An ended session always has an end row at its `SessionEnd` time (a late hook does not move it), after its start row even when both share a timestamp. Rows with the same timestamp read newest first like the rest of the list, so “ended” sits above “started”.
-- **Properties column** (300 pt, `properties`): Status, Snoozed (until when, §3.8), Blocked (when blocked), Branch, Worktree (home as `~`), Agents, Latest note with “Agent · 6m”, Updated, and Created (“Thu 14:20 by you”). Rows without a value are omitted. When notifications are off or were never allowed, Snoozed adds “Notifications are off, so look for it in Catch Up.” in small `inkTertiary`. Catch Up lists every snooze that ended, and Needs you only a task that waits for you. There is no dialog, and snoozing never asks macOS for the permission: Settings does (§10).
+- **Properties column** (300 pt, `properties`): the **Issue** section (§4.15) and a hairline, then Status, Snoozed (until when, §3.8), Blocked (when blocked), Branch, Worktree (home as `~`), Agents, Latest note with “Agent · 6m”, Updated, and Created (“Thu 14:20 by you”). Rows without a value are omitted. When notifications are off or were never allowed, Snoozed adds “Notifications are off, so look for it in Catch Up.” in small `inkTertiary`. Catch Up lists every snooze that ended, and Needs you only a task that waits for you. There is no dialog, and snoozing never asks macOS for the permission: Settings does (§10).
 
 ### 9.1 Back and forward
 
@@ -768,7 +773,7 @@ The board dims because it is out of reach while the palette is open. The board i
 
 **List.** Below a hairline, the results appear in two sections, **Tasks** and then **Actions**. Each section starts with a 26 pt header in 11.5 pt medium `inkSecondary`, and the Actions header has 2 pt more above it. A section with no match is hidden, header included. Rows have 10 pt corners inside the list's 6 pt padding. The selected row uses `paletteRowSelected` on glass and `rowSelected` under Reduce Transparency. A hovered row uses `rowHover`.
 
-- A task row is 38 pt. It shows the status glyph, the ID in 12 pt `inkTertiary` with monospaced digits, the title in 13.5 pt `ink`, and the status name on the right in `inkTertiary`. The status name is the board's column name (§2.2): Needs you, Blocked, Working, Waiting for next, or Done. The ID column is 48 pt wide, or as wide as the longest ID in the list, so the titles line up and no ID is cut off. VoiceOver reads the row as the title, the ID, and the status. A row with a resume command also has a **Copy resume command** action for VoiceOver.
+- A task row is 38 pt. It shows the status glyph, the ID in 12 pt `inkTertiary` with monospaced digits, the title in 13.5 pt `ink`, and the status name on the right in `inkTertiary`. The status name is the board's column name (§2.2): Needs you, Blocked, Working, Waiting for next, or Done. A linked task shows its issue's key and status there instead, because the glyph already shows the task's own status (§4.15). The ID column is 48 pt wide, or as wide as the longest ID in the list, so the titles line up and no ID is cut off. VoiceOver reads the row as the title, the ID, the status, and the issue. A row with a resume command also has a **Copy resume command** action for VoiceOver.
 - An action row is 36 pt. It shows the title in 13.5 pt `ink` and, on the right, a keycap with the action's binding from the keymap (§4.11). **Copy resume command** shows no ⌘Return keycap, because ⌘Return acts on the selected task row and not on this action.
 
 The list is at most 389 pt tall: the padding, both headers, and eight and a half task rows. The cut-off row shows that the list scrolls. With the inset, the search row, the 38 pt footer, and two hairlines, the tallest palette ends 13 pt above the bottom of the 960 × 600 minimum window. The mockup's 420 pt list would run 18 pt past it. With no results, one line reads “No tasks or actions match “query”.” in 13 pt `inkSecondary`. A query too long for the line is cut off with an ellipsis before the closing quote, so a long pasted query can't wrap the message and push the palette past the window.
@@ -782,6 +787,7 @@ The list is at most 389 pt tall: the padding, both headers, and eight and a half
 | Actions | **Copy handoff** | Only while the open detail can act (§9). An open edit does not remove it |
 | Actions | **Copy resume command** | When the palette opens over a task with a resume command: the open detail's task, or the card selected on the board |
 | Actions | **Pin** or **Unpin**, **End snooze** while the task is snoozed, **Snooze for 1 hour**, **Snooze until tomorrow**, **Snooze until next week** | For the same task as **Copy resume command**, when it is unfinished and no edit is open |
+| Actions | **Open AUTH-123 in Jira** and **Unlink AUTH-123 from KAN-35** for a linked task, then **Link Issue…** | For the same task as **Copy resume command**. While an edit is open, only the first |
 | Actions | **Mark All as Seen** | While Catch Up is on screen and has rows (§4.12) |
 | Actions | **Dismiss Ended Sessions** | While Unassigned has an ended session that no other write holds, the rule of the header menu's item (§3.6) |
 | Actions | **New Task** (⌘N), **Refresh** (⌘R), **Keyboard Shortcuts** | Always |
@@ -799,7 +805,7 @@ The task the palette opens over gets no exception to the cap. When its row falls
 
 Two more sections come before Tasks, **Show on the board** and **Branches**, and list only matches of a query (§4.13). The selection starts on the row with the best tier below, whatever its section, and on a task when a task ties for it. So `api` starts on the repository api rather than a task whose title only has the letters in order, `12` starts on KAN-12 rather than the branch issue-12, and an empty query starts on the first task.
 
-Matching ignores case and surrounding whitespace, and looks at the title and the task ID. The tiers, best first, are an exact ID (`kan-12` or `12` finds KAN-12), a title prefix, a word in the title that starts with the query, a substring of the title or the ID, and the query's characters in order. Each section ranks its own matches. Within a tier, entries keep the order above. Tasks stay above actions whatever their tiers. Entries that match nothing are dropped. An empty query, or one of only whitespace, shows every entry except the tasks past the first 5.
+Matching ignores case and surrounding whitespace, and looks at the title, the task ID, and the saved key and title of the task's issue. The tiers, best first, are an exact ID (`kan-12` or `12` finds KAN-12) or issue key, a title prefix, a word in the title or the issue key that starts with the query, a substring of the title, the ID, or the issue's key or title, and the query's characters in order. Each section ranks its own matches. Within a tier, entries keep the order above. Tasks stay above actions whatever their tiers. Entries that match nothing are dropped. An empty query, or one of only whitespace, shows every entry except the tasks past the first 5.
 
 The search field keeps the keyboard, so bare J and K type into the query. Up and Down move the selection and stop at the ends. Tab and Shift-Tab move down and up and keep focus in the palette. While the search field has focus, ⌃J and ⌃N move down, and ⌃K and ⌃P move up. Holding these chords repeats the move. Control must be the only modifier, apart from Caps Lock. Section headers are not rows, so every move skips them, and Down on the last task selects the first action. When the palette opens and after each change to the query, the first task is selected when any task matches, or else the first row. A new query scrolls the list to its top and then brings that task into view, so Return opens a task even when projects or branches match too. A row that the user selects stays selected wherever a live update moves it. When a live update takes that row out of the list, for example by pushing its task past the first 5 or by archiving it, nothing is selected. Return and ⌘Return then do nothing, the copy hint dims, and the next move selects the first row. Moving the selection to another row would let Return open, or ⌘Return copy, a task the user never chose. Keeping the row past the cap would not cover a task that left the board, so one rule covers both. A move scrolls the selected row into view, and a section's first row scrolls with its header as one view, so the header and the row show together.
 
@@ -1372,7 +1378,7 @@ The pane connects at most one Jira and one Gitea server ([#246](https://github.c
 
 - The whole address is the tooltip of the host. The lines take the full width below the host and the buttons, because a reason can be a long sentence. When the host doesn't fit beside the buttons, such as at the smallest window, the buttons go below the lines.
 - **Linked tasks**, only for a connected server, counts the tasks with an issue of that system that are not archived. Until the board was read, and while it can't be read, the row is not there, and the search has no result for it.
-- The footer reads “Kanban only reads issues. It never changes anything in Jira or Gitea. Disconnecting deletes the token and keeps the links with their last known values.”
+- The footer reads “Kanban only reads issues. It never changes anything in Jira or Gitea. While the app is open it checks linked issues every 5 minutes, when you return to it, and on Refresh. Disconnecting deletes the token and keeps the links with their last known values.”
 - When `issue-servers.json` can't be read, the pane shows only the error and the footer. **Connect…** could not save anything then. The same goes for a data folder that is gone.
 
 **When it checks.** Each time the pane comes on screen, and each time the app becomes active while it is there. A check asks each connected server whether it still takes the token. One server is asked once at a time, and the old result stays until the new one comes. A result belongs to the ID of its connection, which is new each time, so an answer that comes after **Disconnect** or a new connection never shows. **Connect** has just asked the server, so it counts as a check.
@@ -1394,6 +1400,52 @@ The pane connects at most one Jira and one Gitea server ([#246](https://github.c
 💡 **Cancel during a check saves nothing.** The request can't be stopped, so checking and saving are two calls. The check returns a server that is not saved. The sheet saves it only while it is open, and both the cancel and that decision happen on the main actor. A closed sheet drops the checked server, and its token with it. While the token is being saved, a moment later, **Cancel** is off, as it is while the project sheet writes. That write counts as one that quitting waits for (§6).
 
 💡 **The token stays in the sheet.** Only the sheet's model holds it. The sheet clears it on **Cancel**, after connecting, and when it goes away. AppKit records typing in a secure field for Undo like any other typing, so the sheet turns that off for the field's editor.
+
+### 4.15 Linked issues (M5)
+
+A task can be linked to one Jira or Gitea issue ([#246](https://github.com/benny123tw/kanban/issues/246)). The app shows the last values that Kanban read, and never changes the issue. The layout follows the M5 mockups. [DESIGN §5.8](DESIGN.md#58-issue-links--m5-issuesrs-and-crateskanban-issues) has the rules for the requests and when they run.
+
+**On a card**, one more line shows the issue, below the blocked reason and above the branch. A task without an issue has no such line.
+
+- The system's icon (`ticket` for Jira, `smallcircle.filled.circle` for Gitea) and the key, in `inkNav`. A click opens the issue in the browser and does not open the task. The rest of the line belongs to the card. The key gets an underline and `ink` under the pointer.
+- The issue's status in the server's own words, as a tag that is always gray. The colors belong to the status of tasks, and Jira lets each team name its own.
+- When both don't fit, the status gets shorter first, until the key has 60% of the width. The key loses its middle, because its end has the number.
+- The key's tooltip has the title and the assignee, or “No assignee”. The tag's tooltip has the whole status.
+- A triangle at the right end marks values that could not be refreshed. Its tooltip says how old they are and why, for example “Last read 3h ago. jira.acme.test didn’t answer.”
+- An issue that the server can't find reads “Not found”, without a triangle, because that is a fresh answer.
+- 💡 **Without a connected server the line has no triangle.** Nothing tried to read the issue, so nothing failed, and a triangle on every card would not go away for a user who disconnected on purpose. The key's tooltip has the age and “Kanban isn’t connected to Jira.”
+- Rows in the lists, Catch Up, and the popover don't show the issue.
+
+**In the detail**, the properties column starts with an **Issue** section and a hairline.
+
+| State | What it shows |
+| --- | --- |
+| Not linked | “Not linked to an issue.” and **Link Issue…** |
+| Linked | The key in `link` with an arrow, which opens the issue. Then the title, **In Jira** or **In Gitea** with the status, **Assignee**, and **Checked** with the age |
+| Could not be refreshed | The same values with their own age, then the triangle and the reason: “jira.acme.test didn’t answer. These are the last known values.” |
+| A problem that Settings can solve, such as a refused token | The reason, and **Open Settings…**, which opens Settings › Issues |
+| Not found | The status “Not found”, and “Deleted, or your token can’t see it.” |
+| No connected server | “Kanban isn’t connected to Jira. These are the last known values.” in `inkTertiary`, and **Open Settings…** |
+| Never read | The key, and **Checked** “Not yet” |
+
+- The section's `···` menu has **Open in Jira** or **Open in Gitea**, **Copy Link**, **Refresh Issue**, **Link Another Issue…**, and **Unlink**. **Refresh Issue** is off without a connected server and while it runs, when **Checked** reads “Checking…”. The link actions wait for the current detail and a closed editor, as **Mark done** does.
+- 💡 **The card and the detail say only “jira.acme.test didn’t answer.”** The link sheet and Settings › Issues also name the permission for the local network (§4.14). Kanban connected the server itself, so it had the permission then, and the longer text would be on every card of a server that is down.
+- VoiceOver hears why **Refresh Issue** brought nothing new, and why a link could not be removed.
+- When the data folder is gone, **Refresh Issue** says so, because the core reads such a folder as one without links.
+- The activity timeline has “linked AUTH-123” and “unlinked AUTH-123”.
+- 💡 **Unlink has no undo of its own.** No other action on a task has one: Reopen is the way back from Done, and **Link Issue…** is the way back from Unlink. The timeline keeps the key.
+
+**The link sheet**, “Link KAN-36 to an issue”, is 520 pt wide in the style of the project sheet. It has one field, a box for the issue, **Cancel**, and **Link**. **Link** is on only while the box shows an issue, so you always see what you link.
+
+- The text is read once it has stayed the same for 400 ms, and at once on Return. A key's form is checked first, so a text that names no issue, such as `45` or `KAN-7`, gets the core's error without a request.
+- The box shows “The issue shows here before you link it.”, then “Reading the issue…”, and then the issue's key, status, title, and assignee, or the reason in `blockedText`. A reason that Settings can solve, such as a refused token or one that can't read the issue, has **Open Settings…**. A server that didn't answer gets the whole text of §4.14, with the permission for the local network.
+- The keyboard stays in the field, so VoiceOver reads out the issue that was found, or the reason.
+- 💡 **A late answer never replaces a newer one.** A request can't be stopped, so each change of the text drops the answer to the one before, and closing the sheet drops them all. Return links only the issue on show, and reads again after a failure.
+- 💡 **An answer goes when the connected servers change**: a disconnect, another server, or a new token. The sheet reads the text again, so it never links an issue that it no longer shows, and a new token clears “Jira refused the token.”
+- For a task that has an issue, the sheet adds “The link replaces AUTH-7.” When the box shows that same issue, the line says “KAN-36 is already linked to AUTH-7.” instead, VoiceOver hears it with the issue, and **Link** stays off, because the link would write nothing.
+- Without a connected server the box says “Kanban isn’t connected to a Jira or Gitea server.” and has **Open Settings…**. The field gets the keyboard once a server is connected.
+
+**In ⌘K** (§4.7), a query finds a task by its issue's key or title, from the saved copy. Typing sends no request.
 
 ## 12. Deferred to M3
 

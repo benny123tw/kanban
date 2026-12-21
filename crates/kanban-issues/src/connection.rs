@@ -1,7 +1,7 @@
 use std::time::Duration;
 
 use kanban_core::issues::{IssueServer, IssueServerStore, IssueServers, ServerAddress};
-use kanban_core::{now_ms, IssueKey, IssueProblem, IssueSystem, IssueValues};
+use kanban_core::{now_ms, IssueKey, IssueProblem, IssueSystem, IssueValues, TypedKey};
 use serde::de::IgnoredAny;
 use serde::Deserialize;
 use ureq::http::HeaderValue;
@@ -16,7 +16,7 @@ const MAX_TEXT_CHARS: usize = 300;
 
 /// The connected servers and their tokens. A call can wait for a server or the keychain, so a caller holds no lock.
 pub struct Issues<S> {
-    servers: IssueServerStore,
+    pub(crate) servers: IssueServerStore,
     tokens: S,
 }
 
@@ -63,12 +63,32 @@ impl<S: TokenStore> Issues<S> {
         Ok(())
     }
 
+    /// The issue that someone typed, without a request
+    pub fn key(&self, typed: TypedKey) -> Result<IssueKey, IssueError> {
+        match typed {
+            TypedKey::Issue(key) => Ok(key),
+            TypedKey::Address(address) => {
+                let key = self.servers()?.key_at(&address);
+                key.ok_or(IssueError::UnknownAddress(address))
+            }
+            TypedKey::Task(id) => Err(IssueError::Task(id)),
+        }
+    }
+
     /// The connection to the server that has the issue. It reads the token, and sends nothing.
     pub fn open(&self, system: IssueSystem) -> Result<Connection, IssueError> {
         let servers = self.servers()?;
         let server = servers
             .get(system)
             .ok_or(IssueError::NotConnected(system))?;
+        self.open_server(system, server)
+    }
+
+    pub(crate) fn open_server(
+        &self,
+        system: IssueSystem,
+        server: &IssueServer,
+    ) -> Result<Connection, IssueError> {
         let token = self
             .tokens
             .read(server)?
@@ -323,4 +343,4 @@ fn is_invisible(c: char) -> bool {
 }
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;

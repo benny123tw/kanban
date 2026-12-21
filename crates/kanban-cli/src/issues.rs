@@ -13,7 +13,7 @@ use crate::{
 };
 
 pub(crate) fn claim(ctx: &Ctx, typed: TypedKey) -> Result<(), Failure> {
-    let key = issue_key(ctx, typed)?;
+    let key = issues(ctx).key(typed)?;
     let snap = ctx.snapshot()?;
     let who = ctx.resolve(&snap)?;
     let git = git_for_claim(ctx, who.view.as_ref())?;
@@ -76,7 +76,7 @@ pub(crate) fn claim(ctx: &Ctx, typed: TypedKey) -> Result<(), Failure> {
 
 pub(crate) fn link(ctx: &Ctx, issue: Option<&str>) -> Result<(), Failure> {
     let typed = issue.ok_or_else(|| BoardError::Invalid("missing issue key or address".into()))?;
-    let key = issue_key(ctx, TypedKey::parse(typed)?)?;
+    let key = issues(ctx).key(TypedKey::parse(typed)?)?;
     let OpTarget {
         task_id,
         session_key,
@@ -127,24 +127,13 @@ pub(crate) fn unlink(ctx: &Ctx) -> Result<(), Failure> {
     Ok(())
 }
 
-fn issue_key(ctx: &Ctx, typed: TypedKey) -> Result<IssueKey, Failure> {
-    match typed {
-        TypedKey::Issue(key) => Ok(key),
-        TypedKey::Address(address) => {
-            let servers = ctx.board.issue_servers().load()?;
-            let key = servers.key_at(&address);
-            Ok(key.ok_or(IssueError::UnknownAddress(address))?)
-        }
-        TypedKey::Task(id) => Err(Failure(format!(
-            "{id} is a task, not an issue. Name an issue such as AUTH-123 or acme/web#45, and write jira:{id} for an issue of a Jira project named KAN."
-        ))),
-    }
+fn issues(ctx: &Ctx) -> Issues<SecurityTool> {
+    Issues::new(ctx.board.issue_servers(), SecurityTool::new())
 }
 
 /// `nothing` says what the command did not do.
 fn read(ctx: &Ctx, key: &IssueKey, nothing: &str) -> Result<IssueValues, Failure> {
-    let issues = Issues::new(ctx.board.issue_servers(), SecurityTool::new());
-    let connection = issues.open(key.system());
+    let connection = issues(ctx).open(key.system());
     let values = connection.and_then(|connection| Ok(connection.read(key)?));
     values.map_err(|error| Failure(format!("{error} {nothing}{}", sandbox_hint(&error))))
 }
@@ -223,10 +212,11 @@ pub(crate) fn print_in_detail(issue: &TaskIssue, now: u64) {
             IssueProblem::Unavailable => "the server reported an error or was busy",
             IssueProblem::UntrustedCertificate => "your Mac doesn’t trust the server’s certificate",
             IssueProblem::TokenRefused => "the server refused the token",
-            IssueProblem::NoPermission => "the token can’t read issues",
+            IssueProblem::NoPermission => "the token can’t read it",
             IssueProblem::NotFound => "deleted, or your token can’t see it",
             IssueProblem::PullRequest => "it is a pull request now",
             IssueProblem::UnexpectedAnswer => "the answer wasn’t an issue",
+            IssueProblem::NoToken => "the keychain gave no token",
         };
         println!("         last try {}: {what}", ago(now, last.ts_ms));
     }

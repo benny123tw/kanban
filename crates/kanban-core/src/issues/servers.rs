@@ -11,6 +11,7 @@ use crate::config_file::{read_versioned, replace_json};
 use crate::error::BoardError;
 use crate::lock::FileLock;
 use crate::paths::{ISSUE_SERVERS_FILE, ISSUE_SERVERS_LOCK_FILE};
+use crate::reader::FileFingerprint;
 
 const VERSION: u64 = 1;
 
@@ -90,6 +91,11 @@ impl IssueServerStore {
 
     fn path(&self) -> PathBuf {
         self.dir.join(ISSUE_SERVERS_FILE)
+    }
+
+    /// Changes whenever the file is replaced or written, so that a reader can tell when to load it again.
+    pub fn fingerprint(&self) -> Result<Option<FileFingerprint>, BoardError> {
+        FileFingerprint::read(&self.path(), &[])
     }
 
     fn read(&self) -> Result<ServersFile, BoardError> {

@@ -51,7 +51,7 @@ use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use board::{clear_handoffs, AssignmentLookup};
-use issues::{IssueCopyStore, IssueServerStore};
+use issues::{IssueCopies, IssueCopyStore, IssueServerStore};
 use reader::EventLogFingerprint;
 use session::Session;
 use task::TaskLedger;
@@ -372,13 +372,16 @@ impl Kanban {
         // The board does not depend on reading projects.json: Health warns about a file it cannot read, and every
         // change to the file fails until it can.
         let projects = self.project_store().load().unwrap_or_default();
-        self.project_board_with_projects(logs, &projects, now_ms, git, interrupt_probe)
+        let copies = self.issue_copies().load();
+        self.project_board_with(logs, &projects, &copies, now_ms, git, interrupt_probe)
     }
 
-    pub fn project_board_with_projects(
+    /// `project_board` for a caller that keeps `projects.json` and `issues.json` in memory
+    pub fn project_board_with(
         &self,
         logs: &BoardLogs,
         projects: &[Project],
+        copies: &IssueCopies,
         now_ms: u64,
         git: &dyn GitResolver,
         interrupt_probe: &dyn Fn(&str) -> bool,
@@ -393,13 +396,12 @@ impl Kanban {
             interrupt_probe,
         );
         snapshot.bad_event_lines = logs.bad_event_lines;
-        let copies = self.issue_copies().load();
         let tasks = snapshot
             .tasks
             .iter_mut()
             .chain(&mut snapshot.archived_tasks);
         for issue in tasks.filter_map(|task| task.issue.as_mut()) {
-            issue.fill(&copies);
+            issue.fill(copies);
         }
         snapshot
     }

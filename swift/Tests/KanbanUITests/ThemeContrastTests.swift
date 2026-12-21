@@ -16,6 +16,7 @@ func themeMeetsContrastTargets(scheme: ColorScheme) {
     ("ink", Theme.ink), ("inkBody", Theme.inkBody), ("inkNav", Theme.inkNav),
     ("inkSecondary", Theme.inkSecondary), ("inkTertiary", Theme.inkTertiary),
     ("blockedText", Theme.blockedText), ("needsYou", Theme.needsYou),
+    ("link", Theme.link),
   ]
   for (name, token) in text {
     let foreground = token.resolve(in: environment)

@@ -42,9 +42,11 @@ extension NSWindow {
   /// Nil without the element.
   @MainActor func isEnabled(_ text: String) -> Bool? { spoken.first { $0.text == text }?.isEnabled }
 
+  @MainActor func element(_ text: String) -> AnyObject? { spokenElements.first { $0.spoken.text == text }?.element }
+
   /// Presses the button as VoiceOver does. SwiftUI draws most of its buttons without a view to click.
   @MainActor func press(_ text: String) throws {
-    let element = try #require(spokenElements.first { $0.spoken.text == text }?.element, "no \(text) in \(spoken)")
+    let element = try #require(self.element(text), "no \(text) in \(spoken)")
     try #require(element.accessibilityPerformPress?() == true, "\(text) took no press")
   }
 }

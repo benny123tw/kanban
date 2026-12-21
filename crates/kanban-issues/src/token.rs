@@ -1,4 +1,5 @@
 use std::fmt;
+use std::sync::Arc;
 
 use kanban_core::issues::IssueServer;
 use kanban_core::BoardError;
@@ -46,6 +47,20 @@ pub trait TokenStore: Send + Sync {
 
     /// Deletes by the ID alone, so that no token stays behind when the address was edited. Ok when there was none.
     fn delete(&self, server: &IssueServer) -> Result<(), TokenError>;
+}
+
+impl<T: TokenStore + ?Sized> TokenStore for Arc<T> {
+    fn read(&self, server: &IssueServer) -> Result<Option<Token>, TokenError> {
+        (**self).read(server)
+    }
+
+    fn write(&self, server: &IssueServer, token: &Token) -> Result<(), TokenError> {
+        (**self).write(server, token)
+    }
+
+    fn delete(&self, server: &IssueServer) -> Result<(), TokenError> {
+        (**self).delete(server)
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

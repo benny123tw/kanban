@@ -10,6 +10,8 @@ public enum PaletteAction: Hashable, Sendable {
   case archive(String), unarchive(String)
   case pin(String), unpin(String)
   case snooze(String, SnoozePreset), endSnooze(String)
+  case openIssue(LinkedIssue)
+  case linkIssue(String), unlinkIssue(String)
   case markAllSeen([SeenMark])
   case dismissEndedSessions([String])
   /// Nil shows all projects.
@@ -33,7 +35,7 @@ public enum PaletteSection: CaseIterable, Hashable, Sendable {
 
 public struct PaletteEntry: Identifiable, Hashable, Sendable {
   public enum Kind: Hashable, Sendable {
-    case task(id: String, status: StatusKind, resumeCommand: String?)
+    case task(id: String, status: StatusKind, resumeCommand: String?, issue: LinkedIssue? = nil)
     case action(shortcut: KeyAction?)
     /// A project or repository. `detail` says which.
     case scope(detail: String)
@@ -87,27 +89,37 @@ public struct PaletteEntry: Identifiable, Hashable, Sendable {
   }
 
   public var taskID: String? {
-    if case .task(let id, _, _) = kind { id } else { nil }
+    if case .task(let id, _, _, _) = kind { id } else { nil }
+  }
+
+  /// Nil for other entries than a task with an issue.
+  var issue: LinkedIssue? {
+    if case .task(_, _, _, let issue) = kind { issue } else { nil }
   }
 
   /// What ⌘Return runs on this row.
   public var alternateAction: PaletteAction? {
-    guard case .task(_, _, let command?) = kind else { return nil }
+    guard case .task(_, _, let command?, _) = kind else { return nil }
     return .copyResumeCommand(command)
   }
 
   /// The status glyph is hidden from VoiceOver, so the label names the status.
   public var accessibilityLabel: String {
     switch kind {
-    case .task(let id, let status, _): [title, id, status.name].joined(separator: ", ")
+    case .task(let id, let status, _, let issue):
+      ([title, id, status.name]
+        + (issue.map { ["\($0.system.name) issue \($0.key)", $0.status].compactMap(\.self) } ?? []))
+        .joined(separator: ", ")
     case .action: title
     case .scope(let detail), .branch(let detail): [title, detail].joined(separator: ", ")
     }
   }
 
-  static func task(_ id: String, title: String, status: StatusKind, resumeCommand: String?) -> Self {
+  static func task(
+    _ id: String, title: String, status: StatusKind, resumeCommand: String?, issue: LinkedIssue? = nil
+  ) -> Self {
     Self(
-      id: "task:\(id)", title: title, kind: .task(id: id, status: status, resumeCommand: resumeCommand),
+      id: "task:\(id)", title: title, kind: .task(id: id, status: status, resumeCommand: resumeCommand, issue: issue),
       action: .openTask(id))
   }
 
@@ -184,11 +196,18 @@ enum PaletteSearch {
   private static func match(_ entry: PaletteEntry, _ query: String) -> Match? {
     let taskID = entry.taskID.map(folded)
     if let taskID, taskID == query || taskID.split(separator: "-").last == Substring(query) { return .id }
+    let issueKey = entry.issue.map { folded($0.key) }
+    if issueKey == query { return .id }
     let title = folded(entry.title)
     let starts = title.ranges(of: query).map(\.lowerBound)
     if starts.first == title.startIndex { return .prefix }
-    if starts.contains(where: { !title[title.index(before: $0)].isLetterOrNumber }) { return .wordStart }
-    if !starts.isEmpty || taskID?.contains(query) == true
+    if starts.contains(where: { !title[title.index(before: $0)].isLetterOrNumber })
+      || issueKey.map({ startsWord(query, in: $0) }) == true
+    {
+      return .wordStart
+    }
+    if !starts.isEmpty || taskID?.contains(query) == true || issueKey?.contains(query) == true
+      || entry.issue?.values.map({ folded($0.title).contains(query) }) == true
       || entry.keywords.contains(where: { $0.matches(query) })
     {
       return .substring
@@ -197,6 +216,12 @@ enum PaletteSearch {
       return .subsequence
     }
     return nil
+  }
+
+  private static func startsWord(_ query: String, in text: String) -> Bool {
+    text.ranges(of: query).contains {
+      $0.lowerBound == text.startIndex || !text[text.index(before: $0.lowerBound)].isLetterOrNumber
+    }
   }
 
   static func contains(_ text: String, _ query: String) -> Bool {
@@ -239,11 +264,12 @@ extension BoardModel {
     var entries = (projection?.assignableTasks ?? []).pinnedFirst(\.pinned).map { card in
       PaletteEntry.task(
         card.id, title: card.title, status: card.column.status,
-        resumeCommand: resumeCommand(card.id, card.resumeCommand))
+        resumeCommand: resumeCommand(card.id, card.resumeCommand), issue: card.issue)
     }
     entries += (projection?.doneTasks ?? []).map { task in
       PaletteEntry.task(
-        task.id, title: task.title, status: .done, resumeCommand: resumeCommand(task.id, task.resumeCommand))
+        task.id, title: task.title, status: .done, resumeCommand: resumeCommand(task.id, task.resumeCommand),
+        issue: task.issue.map(LinkedIssue.init))
     }
     for index in entries.indices.dropFirst(Self.paletteTaskLimit) {
       entries[index].searchOnly = true
@@ -273,6 +299,18 @@ extension BoardModel {
       }
       for (id, title, preset) in Self.paletteSnoozes {
         entries.append(.command(id, title, .snooze(task.id, preset)))
+      }
+    }
+    if let task = underPalette {
+      let issue = task.issue.map(LinkedIssue.init)
+      if let issue, issue.page != nil {
+        entries.append(.command("openIssue", issue.openTitle, .openIssue(issue)))
+      }
+      if draft == nil {
+        if let issue {
+          entries.append(.command("unlinkIssue", "Unlink \(issue.key) from \(task.id)", .unlinkIssue(task.id)))
+        }
+        entries.append(.command("linkIssue", "Link Issue…", .linkIssue(task.id)))
       }
     }
     if page == .catchUp, let marks = scoped?.catchUpMarks, !marks.isEmpty {
@@ -368,7 +406,7 @@ extension BoardModel {
     case .copyResumeCommand(let text), .copyHandoff(let text): copyText(text)
     case .showSection(let section): self.section = section
     case .newTask: requestNewTask()
-    case .refresh: await refresh()
+    case .refresh: await refreshWithIssues()
     case .keyboardShortcuts: shortcutsOpen = true
     case .goBack: await goBack()?.value
     case .goForward: await goForward()?.value
@@ -380,6 +418,9 @@ extension BoardModel {
     case .unpin(let taskID): await setPinned(false, on: taskID)
     case .snooze(let taskID, let preset): await snooze(taskID, preset)
     case .endSnooze(let taskID): await endSnooze(of: taskID)
+    case .openIssue(let issue): openIssue(issue)
+    case .linkIssue(let taskID): requestLink(of: taskID)
+    case .unlinkIssue(let taskID): await unlinkIssue(of: taskID)
     case .markAllSeen(let marks): await markSeen(marks)
     case .dismissEndedSessions(let sessionKeys): await dismissEnded(sessions: sessionKeys).value
     case .showScope(let scope): choose(scope)

@@ -61,6 +61,9 @@ public enum Theme {
   /// Something the user asked for worked: setup checks and Copied. It is not a task status.
   public static let success = Color(light: 0x1D944F, dark: 0x2FA866)
 
+  /// Opens a page in the browser. It is not a task status.
+  static let link = Color(nsColor: .linkColor)
+
   /// Setup guide: an agent card that is picked or hovered, and its picked outline.
   public static let pickSelected = Color(light: 0xEBEBF0, dark: 0x17181C)
   public static let pickBorderSelected = Color.neutralOverlay(0.34)
@@ -162,6 +165,7 @@ public enum Theme {
     public static let paletteTaskRowHeight: CGFloat = 38
     public static let paletteActionRowHeight: CGFloat = 36
     public static let paletteIDWidth: CGFloat = 48
+    static let paletteIssueMaxWidth: CGFloat = 260
     public static let paletteFooterHeight: CGFloat = 38
     public static let paletteListMaxHeight =
       2 * palettePadding + 2 * paletteHeaderHeight + paletteSectionGap + 8.5 * paletteTaskRowHeight
@@ -185,6 +189,8 @@ public enum Theme {
     public static let historyIcon = SwiftUI.Font.system(size: 12, weight: .semibold)
     public static let mono = SwiftUI.Font.system(size: 11, design: .monospaced)
     public static let command = SwiftUI.Font.system(size: 12, design: .monospaced)
+    static let issueKey = SwiftUI.Font.system(size: 11.5, weight: .medium)
+    static let issueStatus = SwiftUI.Font.system(size: 11, weight: .medium)
     public static let monoSmall = SwiftUI.Font.system(size: 10.5, design: .monospaced)
     public static let setupTitle = SwiftUI.Font.system(size: 24, weight: .semibold)
     public static let setupLead = SwiftUI.Font.system(size: 14)
