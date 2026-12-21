@@ -189,6 +189,8 @@ fn each_op_that_is_news_has_a_line_and_the_bookkeeping_has_none() {
         ("release", "", None),
         ("intent", "Ship it", None),
         ("next_step", "Ship it", None),
+        ("link", "", None),
+        ("unlink", "", None),
     ] {
         let board = Board::new();
         board.task("KAN-1", &[]);

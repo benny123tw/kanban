@@ -5,6 +5,7 @@ use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 
 use crate::error::BoardError;
+use crate::issues::IssueKey;
 use crate::lock::FileLock;
 use crate::paths::{TASKS_FILE, TASKS_LOCK_FILE};
 
@@ -40,6 +41,9 @@ pub enum TaskOpKind {
     /// Keeps an unfinished task from asking for your attention until `until_ms`
     Snooze,
     Unsnooze,
+    /// Links the task to `issue`, in place of the one it had
+    Link,
+    Unlink,
 }
 
 /// One line of `tasks.jsonl`. Fields are optional depending on the op.
@@ -73,6 +77,9 @@ pub struct TaskOp {
     /// Only in a `create`: the ID of the project the task was created in
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub project: Option<String>,
+    /// The issue that a `link` adds or an `unlink` takes away
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub issue: Option<IssueKey>,
 }
 
 impl TaskOp {
@@ -90,6 +97,7 @@ impl TaskOp {
             branch: None,
             until_ms: None,
             project: None,
+            issue: None,
         }
     }
 }
@@ -116,6 +124,9 @@ pub struct TaskNote {
     pub op: TaskOpKind,
     pub text: Option<String>,
     pub session: Option<String>,
+    /// The issue of a `link` or an `unlink`
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub issue: Option<IssueKey>,
     /// The op's `by`. Not part of the JSON that `kan` prints.
     #[serde(skip)]
     pub by: Option<String>,
@@ -128,6 +139,7 @@ impl TaskNote {
             op: op.op,
             text: op.text.clone(),
             session: op.session.clone(),
+            issue: op.issue.clone(),
             by: op.by.clone(),
         }
     }
@@ -158,6 +170,7 @@ pub struct Task {
     pub repo_ids: Vec<String>,
     /// The `create` op's project
     pub project: Option<String>,
+    pub issue: Option<IssueKey>,
     /// The `create` op, which `activity` leaves out
     pub creation: TaskNote,
     pub activity: Vec<TaskNote>,
@@ -271,6 +284,7 @@ pub fn fold_tasks(ops: &[TaskOp]) -> TaskLedger {
                 bindings: Vec::new(),
                 repo_ids: Vec::new(),
                 project: op.project.clone(),
+                issue: None,
                 creation: TaskNote::of(op),
                 activity: Vec::new(),
                 intent_edit: None,
@@ -309,7 +323,9 @@ pub fn fold_tasks(ops: &[TaskOp]) -> TaskLedger {
             continue;
         };
         let task = &mut ledger.tasks[i];
-        if op.op == TaskOpKind::Archive && !task.can_archive() {
+        if op.op == TaskOpKind::Archive && !task.can_archive()
+            || op.op == TaskOpKind::Link && op.issue.is_none()
+        {
             continue;
         }
         let unfinished = task.status != TaskStatus::Done;
@@ -379,6 +395,8 @@ pub fn fold_tasks(ops: &[TaskOp]) -> TaskLedger {
             }
             TaskOpKind::Intent => task.intent_edit = task_edit(op),
             TaskOpKind::NextStep => task.next_step_edit = task_edit(op),
+            TaskOpKind::Link => task.issue.clone_from(&op.issue),
+            TaskOpKind::Unlink => task.issue = None,
             TaskOpKind::Create
             | TaskOpKind::Release
             | TaskOpKind::Dismiss

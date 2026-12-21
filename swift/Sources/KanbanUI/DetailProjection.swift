@@ -197,7 +197,7 @@ public struct DetailProjection: Sendable {
     case .blocked: .blocked
     case .done: .done
     case .created, .claimed, .released, .unblocked, .reopened, .archived, .unarchived, .intentEdited,
-      .nextStepEdited: .op
+      .nextStepEdited, .issueLinked, .issueUnlinked: .op
     }
   }
 
@@ -216,6 +216,8 @@ public struct DetailProjection: Sendable {
     case .unarchived: "unarchived"
     case .intentEdited: cleared ? "cleared the intent" : "set the intent"
     case .nextStepEdited: cleared ? "cleared the next step" : "set the next step"
+    case .issueLinked: "linked \(entry.text ?? "an issue")"
+    case .issueUnlinked: "unlinked \(entry.text ?? "the issue")"
     case .sessionStarted: "started"
     case .sessionWorking: "started working"
     case .sessionNeedsInput: "needed your input"
@@ -246,7 +248,7 @@ public struct DetailProjection: Sendable {
   static func text(_ entry: TimelineEntry) -> String? {
     switch entry.kind {
     case .sessionEnded, .lastActivity, .sessionWorking, .sessionIdle, .created, .claimed, .released, .unblocked,
-      .done, .reopened, .archived, .unarchived:
+      .done, .reopened, .archived, .unarchived, .issueLinked, .issueUnlinked:
       return nil
     case .sessionStarted, .sessionNeedsInput, .note, .blocked, .intentEdited, .nextStepEdited:
       return entry.text.flatMap { $0.trimmingCharacters(in: .whitespacesAndNewlines).nilIfEmpty }

@@ -10,9 +10,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
 use crate::board::{BoardSnapshot, SessionView, TaskView};
-use crate::config_file::{
-    invalid_config, read_file, remove_if_present, sidecar, StagedFile, STAGED_SUFFIX,
-};
+use crate::config_file::{read_versioned, replace_json};
 use crate::error::BoardError;
 use crate::git::resolve_for_claim;
 use crate::lock::FileLock;
@@ -122,23 +120,7 @@ impl ProjectStore {
     }
 
     fn read(&self) -> Result<ProjectsFile, BoardError> {
-        #[derive(Deserialize)]
-        struct Header {
-            version: u64,
-        }
-        let path = self.path();
-        let Some(file) = read_file(&path)? else {
-            return Ok(ProjectsFile::default());
-        };
-        let header: Header =
-            serde_json::from_slice(&file.bytes).map_err(|e| invalid_config(&path, e))?;
-        if header.version > VERSION {
-            return Err(BoardError::Unavailable(format!(
-                "{} comes from a newer version of Kanban",
-                path.display()
-            )));
-        }
-        serde_json::from_slice(&file.bytes).map_err(|e| invalid_config(&path, e))
+        Ok(read_versioned(&self.path(), VERSION)?.unwrap_or_default())
     }
 
     /// Changes whenever the file is replaced or written, so that a reader can tell when to load it again.
@@ -156,20 +138,9 @@ impl ProjectStore {
         let project = apply(&mut file.projects, command, now_ms)?;
         if file.projects != before {
             file.version = VERSION;
-            self.write(&file)?;
+            replace_json(&self.path(), &file)?;
         }
         Ok(project)
-    }
-
-    fn write(&self, file: &ProjectsFile) -> Result<(), BoardError> {
-        let path = self.path();
-        let staged = sidecar(&path, STAGED_SUFFIX);
-        // Only a writer that was killed under the lock leaves a staged file, and staging never replaces one.
-        remove_if_present(&staged)?;
-        let mut bytes = serde_json::to_vec_pretty(file)
-            .map_err(|error| BoardError::Invalid(error.to_string()))?;
-        bytes.push(b'\n');
-        StagedFile::write(staged, &bytes, None)?.rename(&path)
     }
 }
 

@@ -13,7 +13,7 @@ use kanban_core::projects::{
 };
 use kanban_core::resolve::{find_session, resolve_session, ResolvedSession, SessionEnv};
 use kanban_core::{
-    now_ms, BoardError, BoardSnapshot, ClaimTarget, CommandGitResolver, GitInfo, IntentSource,
+    ago, now_ms, BoardError, BoardSnapshot, ClaimTarget, CommandGitResolver, GitInfo, IntentSource,
     Kanban, NextStepSource, Project, RecapPolicy, RecapSource, Repository, Scope, SessionState,
     SessionView, TaskCommand, TaskRollup, TaskStatus, TaskView, TimelineEntryKind, DAY_MS,
 };
@@ -634,16 +634,6 @@ fn edit_text(words: &[String], clear: bool, what: &str) -> Result<String, BoardE
     }
 }
 
-fn ago(now: u64, then: u64) -> String {
-    let s = now.saturating_sub(then) / 1000;
-    match s {
-        0..=59 => "just now".into(),
-        60..=3599 => format!("{}m ago", s / 60),
-        3600..=86_399 => format!("{}h ago", s / 3600),
-        _ => format!("{}d ago", s / 86_400),
-    }
-}
-
 fn time_left(now: u64, until: u64) -> String {
     let minutes = until.saturating_sub(now).div_ceil(60_000);
     match minutes {
@@ -901,6 +891,8 @@ fn cmd_show(ctx: &Ctx, id: &str) -> Result<(), BoardError> {
             TimelineEntryKind::IntentEdited => "intent cleared",
             TimelineEntryKind::NextStepEdited if entry.text.is_some() => "next step set",
             TimelineEntryKind::NextStepEdited => "next step cleared",
+            TimelineEntryKind::IssueLinked => "linked",
+            TimelineEntryKind::IssueUnlinked => "unlinked",
             TimelineEntryKind::SessionStarted => "session started",
             TimelineEntryKind::SessionWorking => "working",
             TimelineEntryKind::SessionNeedsInput => "needs input",
@@ -1208,6 +1200,8 @@ fn task_op_verb(command: TaskCommand<'_>) -> &'static str {
         TaskCommand::Unpin => "unpinned",
         TaskCommand::Snooze(_) => "snoozed",
         TaskCommand::Unsnooze => "no longer snoozed",
+        TaskCommand::Link(_) => "linked",
+        TaskCommand::Unlink => "unlinked",
     }
 }
 

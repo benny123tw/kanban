@@ -315,7 +315,9 @@ fn task_change(op: &TaskNote) -> Option<CatchUpChange> {
         | TaskOpKind::Pin
         | TaskOpKind::Unpin
         | TaskOpKind::Snooze
-        | TaskOpKind::Unsnooze => return None,
+        | TaskOpKind::Unsnooze
+        | TaskOpKind::Link
+        | TaskOpKind::Unlink => return None,
     };
     Some(CatchUpChange {
         ts_ms: op.ts_ms,

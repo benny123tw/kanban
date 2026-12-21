@@ -155,6 +155,7 @@ impl From<core::TaskView> for TaskView {
             pinned,
             snoozed_until_ms,
             snooze_ended_ms: _,
+            issue: _,
         } = view;
         Self {
             id,
@@ -288,6 +289,7 @@ impl From<task::TaskNote> for TaskNote {
             op,
             text,
             session,
+            issue: _,
             by: _,
         } = note;
         Self {
@@ -400,6 +402,8 @@ pub enum TaskOpKind {
     Unpin,
     Snooze,
     Unsnooze,
+    Link,
+    Unlink,
 }
 
 impl From<task::TaskOpKind> for TaskOpKind {
@@ -423,6 +427,8 @@ impl From<task::TaskOpKind> for TaskOpKind {
             task::TaskOpKind::Unpin => Self::Unpin,
             task::TaskOpKind::Snooze => Self::Snooze,
             task::TaskOpKind::Unsnooze => Self::Unsnooze,
+            task::TaskOpKind::Link => Self::Link,
+            task::TaskOpKind::Unlink => Self::Unlink,
         }
     }
 }
