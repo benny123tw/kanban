@@ -5,12 +5,14 @@ use std::path::PathBuf;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use super::key::IssueKey;
+use super::key::{is_web_address, IssueKey};
+use super::servers::IssueServers;
 use crate::config_file::{read_versioned, replace_json};
 use crate::error::BoardError;
 use crate::lock::FileLock;
 use crate::now_ms;
 use crate::paths::{ISSUES_FILE, ISSUES_LOCK_FILE};
+use crate::reader::FileFingerprint;
 use crate::task::TaskStore;
 
 const VERSION: u64 = 1;
@@ -34,6 +36,8 @@ pub enum IssueProblem {
     PullRequest,
     /// Not the answer of a Jira or Gitea server, such as a sign-in page
     UnexpectedAnswer,
+    /// The keychain is locked or has no token for the server, so nothing was sent.
+    NoToken,
 }
 
 /// What a server said about an issue, as single lines without control characters
@@ -94,6 +98,34 @@ impl TaskIssue {
             self.values.clone_from(&copy.values);
             self.last_try = Some(copy.last_try);
         }
+    }
+
+    /// Where a browser shows the issue: on the connected server, or else where it was last read. `issues.json` is not
+    /// protected, so an address from there counts only when it is http or https.
+    pub fn address(&self, servers: &IssueServers) -> Option<String> {
+        match servers.get(self.key.system()) {
+            Some(server) => Some(server.address.issue_url(&self.key)),
+            None => {
+                let url = &self.values.as_ref()?.url;
+                is_web_address(url).then(|| url.clone())
+            }
+        }
+    }
+
+    /// Whether both say the same about the issue, whenever they were read. A refresh that finds nothing new changes
+    /// only the times.
+    pub fn says_the_same(&self, other: &Self) -> bool {
+        let without_times = |issue: &Self| {
+            let mut issue = issue.clone();
+            if let Some(values) = &mut issue.values {
+                values.read_ms = 0;
+            }
+            if let Some(last_try) = &mut issue.last_try {
+                last_try.ts_ms = 0;
+            }
+            issue
+        };
+        without_times(self) == without_times(other)
     }
 }
 
@@ -156,6 +188,11 @@ impl IssueCopyStore {
 
     fn path(&self) -> PathBuf {
         self.dir.join(ISSUES_FILE)
+    }
+
+    /// Changes whenever the file is replaced, so that a reader can tell when to load it again.
+    pub fn fingerprint(&self) -> Result<Option<FileFingerprint>, BoardError> {
+        FileFingerprint::read(&self.path(), &[])
     }
 
     /// No copies when the file is missing or cannot be read.

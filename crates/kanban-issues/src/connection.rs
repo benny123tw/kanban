@@ -1,7 +1,7 @@
 use std::time::Duration;
 
 use kanban_core::issues::{IssueServer, IssueServerStore, IssueServers, ServerAddress};
-use kanban_core::{now_ms, IssueKey, IssueProblem, IssueSystem, IssueValues};
+use kanban_core::{now_ms, IssueKey, IssueProblem, IssueSystem, IssueValues, TypedKey};
 use serde::de::IgnoredAny;
 use serde::Deserialize;
 use ureq::http::HeaderValue;
@@ -61,6 +61,18 @@ impl<S: TokenStore> Issues<S> {
             self.servers.disconnect(system, &server.id)?;
         }
         Ok(())
+    }
+
+    /// The issue that someone typed, without a request
+    pub fn key(&self, typed: TypedKey) -> Result<IssueKey, IssueError> {
+        match typed {
+            TypedKey::Issue(key) => Ok(key),
+            TypedKey::Address(address) => {
+                let key = self.servers()?.key_at(&address);
+                key.ok_or(IssueError::UnknownAddress(address))
+            }
+            TypedKey::Task(id) => Err(IssueError::Task(id)),
+        }
     }
 
     /// The connection to the server that has the issue. It reads the token, and sends nothing.
@@ -323,4 +335,4 @@ fn is_invisible(c: char) -> bool {
 }
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;

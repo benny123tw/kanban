@@ -293,9 +293,10 @@ impl<'a> Worker<'a> {
             self.reset_git(Instant::now());
         }
         let projects = self.projects.as_ref().map_or(&[][..], |known| &known.list);
-        let snapshot = self.kanban.project_board_with_projects(
+        let snapshot = self.kanban.project_board_with(
             &logs,
             projects,
+            &self.kanban.issue_copies().load(),
             now_ms(),
             &self.git,
             &claude_transcript_shows_interrupt,

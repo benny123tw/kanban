@@ -1,4 +1,4 @@
-mod server;
+pub(crate) mod server;
 
 use super::*;
 use crate::token::TokenError;

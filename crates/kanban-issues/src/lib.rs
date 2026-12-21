@@ -5,9 +5,11 @@ mod connection;
 mod error;
 mod http;
 mod keychain;
+mod refresh;
 mod token;
 
 pub use connection::{token_page, CheckedServer, Connection, Issues};
 pub use error::{IssueError, ServerError};
 pub use keychain::SecurityTool;
+pub use refresh::RefreshGate;
 pub use token::{Token, TokenError, TokenStore};

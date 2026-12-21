@@ -332,6 +332,10 @@ impl<'de> Deserialize<'de> for ServerAddress {
     }
 }
 
+pub(super) fn is_web_address(text: &str) -> bool {
+    split_origin(text).is_some()
+}
+
 /// `“text”` for an error, unless it can hold a password: an address can have one before an `@` or in its query.
 fn quoted(text: &str) -> String {
     if text.contains(['@', '?']) {

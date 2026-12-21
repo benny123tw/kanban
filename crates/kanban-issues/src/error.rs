@@ -8,6 +8,8 @@ use crate::token::TokenError;
 /// Why an issue could not be read. The text is for people, and it never holds a token.
 #[derive(Debug)]
 pub enum IssueError {
+    /// Someone typed the ID of a task. Nothing was asked.
+    Task(String),
     NotConnected(IssueSystem),
     /// It is on no connected server.
     UnknownAddress(IssueAddress),
@@ -50,6 +52,9 @@ impl IssueError {
 
     fn statement(&self) -> String {
         match self {
+            Self::Task(id) => format!(
+                "{id} is a task, not an issue. Name an issue such as AUTH-123 or acme/web#45, and write jira:{id} for an issue of a Jira project named KAN."
+            ),
             Self::NotConnected(system) => {
                 format!("Kanban isn’t connected to {}.", system.name())
             }
@@ -75,7 +80,7 @@ impl fmt::Display for IssueError {
             Self::UnknownAddress(_) => " Connect the server in Settings › Issues.",
             Self::NoToken(..) => " Connect it again in Settings › Issues.",
             Self::Server(error) => error.remedy(),
-            Self::Token(_) | Self::Settings(_) => "",
+            Self::Task(_) | Self::Token(_) | Self::Settings(_) => "",
         })
     }
 }
@@ -105,6 +110,9 @@ impl ServerError {
             ),
             (IssueProblem::PullRequest, Some(key)) => {
                 format!("{} is a pull request, not an issue.", key.shown())
+            }
+            (IssueProblem::NoToken, _) => {
+                format!("Kanban couldn’t read the token for {host} from the macOS keychain.")
             }
             (IssueProblem::NotFound | IssueProblem::PullRequest, None)
             | (IssueProblem::UnexpectedAnswer, _) => format!(

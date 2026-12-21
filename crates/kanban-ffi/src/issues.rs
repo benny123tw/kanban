@@ -113,7 +113,9 @@ impl From<IssueError> for IssueConnectionError {
         match error {
             IssueError::NoToken(..) => Self::Token { message },
             IssueError::Server(ServerError { problem, .. }) => match problem {
-                IssueProblem::TokenRefused | IssueProblem::NoPermission => Self::Token { message },
+                IssueProblem::TokenRefused | IssueProblem::NoPermission | IssueProblem::NoToken => {
+                    Self::Token { message }
+                }
                 IssueProblem::NoAnswer
                 | IssueProblem::Unavailable
                 | IssueProblem::UntrustedCertificate => Self::Other { message },
@@ -121,7 +123,8 @@ impl From<IssueError> for IssueConnectionError {
                 | IssueProblem::PullRequest
                 | IssueProblem::UnexpectedAnswer => Self::Address { message },
             },
-            IssueError::NotConnected(_)
+            IssueError::Task(_)
+            | IssueError::NotConnected(_)
             | IssueError::UnknownAddress(_)
             | IssueError::Token(_)
             | IssueError::Settings(_) => Self::Other { message },
