@@ -620,13 +620,19 @@ A task can be linked to one issue on a self-hosted Jira or Gitea server ([#246](
 
 **While the app is open, it reads the linked issues again.** `Issues::refresh` reads each issue of the unarchived tasks once, however many tasks share it. The app starts a round at launch, every 5 minutes, when a server is connected or gets a new token, on **Refresh** (⌘R), and when you return to the app. `kan` never refreshes.
 
-- 💡 **A round after a return needs 30 seconds since the last round ended.** Changing an issue in the browser takes longer than that, and switching between two apps does not.
+- 💡 **A return reads only the issues of open tasks**, those that are not done. The issue of a done task seldom changes, so it waits for the 5 minutes, a launch, or **Refresh**.
+
+- 💡 **A round after a return needs 30 seconds since the last round that got an answer ended.** Changing an issue in the browser takes longer than that, and switching between two apps does not.
+- 💡 **A round in which a server did not answer at all is tried once more after 15 seconds**, for the issues that got no answer. Right after the Mac wakes, or after a login, the network may not be up yet, and every card would keep its triangle for up to 5 minutes. The second try is the last one, and neither counts for the 30 seconds of a return.
 - 💡 **The 5 minutes leave out the time the Mac sleeps**, because right after it wakes no server can be reached yet. Your return to the app reads the issues then. macOS may add up to 30 seconds, to wake the app together with other timers.
 - **Without a connected server that has linked tasks, nothing runs**: no request, no read of the keychain, and no timer.
 - **One round runs at a time.** A second start joins it. **Refresh Issue** reads one issue at once beside a round, because the round may have to wait for a server that does not answer. It works for an archived task too.
 - **Each server has its own thread and its token is read once per round**, so a server that is down does not delay the other one. The first request goes alone. After it, up to 4 run at once.
 - 💡 **A failure of the server costs one request and not one per issue.** A refused token or an untrusted certificate ends the round for that server, and every issue left gets the same outcome without a request. No answer, a busy server, no permission, and an answer that is no issue can also belong to one issue. So the round asks the server itself once, as Settings does. If that fails too, every issue left gets that outcome. If it works, the failure stays with its issue. When a second issue then gets no answer or a busy one, the round ends for that server, and the issues left keep what they had.
-- **Issues whose last try failed come last**, so one that never answers does not keep the others from being read.
+- 💡 **A server that fails after it gave an issue ends the round in the same way**, unless it refuses the token. A server that limits requests would otherwise mark every issue that it did not get to, and those would count as tried.
+- 💡 **“Not found” for the first issue also asks the server.** A proxy or a wrong base path answers 404 for everything, and every card would read “Not found”. Once the server has answered, a 404 belongs to its issue.
+- **A server that is disconnected or replaced during a round** gets no more requests, its check included. Before each request, the round makes sure that the settings still hold the server it started with, and the save drops what that server answered. A new token is a new connection with a new ID, so an old token is never sent after it.
+- **The issue with the oldest try comes first**, so each gets its turn, also when every round ends early. A request that was on its way when the round gave up on its server leaves the issue as it was. When a server failed as a whole, all its issues have the same try, and the one with the oldest values comes first.
 - **The copy is saved as the round goes**, after the first outcome and then at most once a second. A round that is cut off keeps what it has read. When a save fails, the round ends.
 - **Quitting** starts no more requests and saves nothing more. It waits only for a save in progress, because `issues.lock` is a file that only its writer removes.
 

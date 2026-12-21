@@ -1438,10 +1438,11 @@ A task can be linked to one Jira or Gitea issue ([#246](https://github.com/benny
 **The link sheet**, “Link KAN-36 to an issue”, is 520 pt wide in the style of the project sheet. It has one field, a box for the issue, **Cancel**, and **Link**. **Link** is on only while the box shows an issue, so you always see what you link.
 
 - The text is read once it has stayed the same for 400 ms, and at once on Return. A key's form is checked first, so a text that names no issue, such as `45` or `KAN-7`, gets the core's error without a request.
-- The box shows “The issue shows here before you link it.”, then “Reading the issue…”, and then the issue's key, status, title, and assignee, or the reason in `blockedText`. A reason that Settings can solve has **Open Settings…**. A server that didn't answer gets the whole text of §4.14, with the permission for the local network.
+- The box shows “The issue shows here before you link it.”, then “Reading the issue…”, and then the issue's key, status, title, and assignee, or the reason in `blockedText`. A reason that Settings can solve, such as a refused token or one that can't read the issue, has **Open Settings…**. A server that didn't answer gets the whole text of §4.14, with the permission for the local network.
 - The keyboard stays in the field, so VoiceOver reads out the issue that was found, or the reason.
 - 💡 **A late answer never replaces a newer one.** A request can't be stopped, so each change of the text drops the answer to the one before, and closing the sheet drops them all. Return links only the issue on show, and reads again after a failure.
-- For a task that has an issue, the sheet adds “The link replaces AUTH-7.”
+- 💡 **An answer goes when the connected servers change**: a disconnect, another server, or a new token. The sheet reads the text again, so it never links an issue that it no longer shows, and a new token clears “Jira refused the token.”
+- For a task that has an issue, the sheet adds “The link replaces AUTH-7.” When the box shows that same issue, the line says “KAN-36 is already linked to AUTH-7.” instead, VoiceOver hears it with the issue, and **Link** stays off, because the link would write nothing.
 - Without a connected server the box says “Kanban isn’t connected to a Jira or Gitea server.” and has **Open Settings…**. The field gets the keyboard once a server is connected.
 
 **In ⌘K** (§4.7), a query finds a task by its issue's key or title, from the saved copy. Typing sends no request.
