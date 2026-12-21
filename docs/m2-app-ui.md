@@ -787,7 +787,7 @@ The list is at most 389 pt tall: the padding, both headers, and eight and a half
 | Actions | **Copy handoff** | Only while the open detail can act (§9). An open edit does not remove it |
 | Actions | **Copy resume command** | When the palette opens over a task with a resume command: the open detail's task, or the card selected on the board |
 | Actions | **Pin** or **Unpin**, **End snooze** while the task is snoozed, **Snooze for 1 hour**, **Snooze until tomorrow**, **Snooze until next week** | For the same task as **Copy resume command**, when it is unfinished and no edit is open |
-| Actions | **Open AUTH-123 in Jira** and **Unlink AUTH-123 from KAN-35** for a linked task, then **Link Issue…** | For the same task as **Copy resume command**. While an edit is open, only the first |
+| Actions | **Open AUTH-123 in Jira** and **Unlink AUTH-123 from KAN-35** for a linked task, or **Link KAN-33 to acme/web#52** and **Don’t suggest acme/web#52 for KAN-33** for one whose branch names an issue, then **Link Issue…** | For the same task as **Copy resume command**. While an edit is open, only the first |
 | Actions | **Mark All as Seen** | While Catch Up is on screen and has rows (§4.12) |
 | Actions | **Dismiss Ended Sessions** | While Unassigned has an ended session that no other write holds, the rule of the header menu's item (§3.6) |
 | Actions | **New Task** (⌘N), **Refresh** (⌘R), **Keyboard Shortcuts** | Always |
@@ -1378,8 +1378,9 @@ The pane connects at most one Jira and one Gitea server ([#246](https://github.c
 
 - The whole address is the tooltip of the host. The lines take the full width below the host and the buttons, because a reason can be a long sentence. When the host doesn't fit beside the buttons, such as at the smallest window, the buttons go below the lines.
 - **Linked tasks**, only for a connected server, counts the tasks with an issue of that system that are not archived. Until the board was read, and while it can't be read, the row is not there, and the search has no result for it.
-- The footer reads “Kanban only reads issues. It never changes anything in Jira or Gitea. While the app is open it checks linked issues every 5 minutes, when you return to it, and on Refresh. Disconnecting deletes the token and keeps the links with their last known values.”
-- When `issue-servers.json` can't be read, the pane shows only the error and the footer. **Connect…** could not save anything then. The same goes for a data folder that is gone.
+- **Tasks** has the switch **Suggest a link from the branch name**, with “Looks up keys such as AUTH-123 on the server” below. It is on until you turn it off, and the app stores it under `suggestsIssues` in its own defaults domain. It is there without a server too. The Settings search finds it by “branch” and “suggestions”.
+- The footer reads “Kanban only reads issues. It never changes anything in Jira or Gitea. While the app is open it checks linked issues every 5 minutes, when you return to it, and on Refresh. For suggestions it also asks the server about the issue keys in branch names, each at most once an hour. Disconnecting deletes the token and keeps the links with their last known values.”
+- When `issue-servers.json` can't be read, the pane shows only the error, **Tasks**, and the footer. **Connect…** could not save anything then. The same goes for a data folder that is gone.
 
 **When it checks.** Each time the pane comes on screen, and each time the app becomes active while it is there. A check asks each connected server whether it still takes the token. One server is asked once at a time, and the old result stays until the new one comes. A result belongs to the ID of its connection, which is new each time, so an answer that comes after **Disconnect** or a new connection never shows. **Connect** has just asked the server, so it counts as a check.
 
@@ -1416,6 +1417,15 @@ A task can be linked to one Jira or Gitea issue ([#246](https://github.com/benny
 - 💡 **Without a connected server the line has no triangle.** Nothing tried to read the issue, so nothing failed, and a triangle on every card would not go away for a user who disconnected on purpose. The key's tooltip has the age and “Kanban isn’t connected to Jira.”
 - Rows in the lists, Catch Up, and the popover don't show the issue.
 
+**When the branch names an issue**, an open task without a link has a suggestion, once the server has confirmed that the issue exists ([DESIGN §5.8](DESIGN.md#58-issue-links--m5-issuesrs-and-crateskanban-issues) has the rules). A task has a link or a suggestion, never both.
+
+- **The card** has “Link acme/web#52?” with the system's icon in a dashed outline, where the issue's line would be. It is part of the card, so a click opens the task and links nothing. The tooltip has the issue's title and “The branch names this issue. Click to review.” VoiceOver reads “suggested Gitea issue acme/web#52” with the card.
+- **The detail** has a band with the same outline between the title and the next step. It shows the key and the title, then “Named by the branch `52-new-tokens` · Open · Dana Reyes” with the issue's status and assignee. The texts wrap, so you can read all of what you link. **Not This One** and **Link** stand beside them, or below them when the text would get less than 260 pt.
+- **Link** links the task with the values on show. **Not This One** is remembered for this task and this issue, and its tooltip says so. The band goes away with either. The branch can name a second issue, which the band shows next.
+- Both buttons wait for the current detail and a closed editor, as **Mark done** does. When the change can't be saved, the band stays, and the reason shows below the title and VoiceOver reads it.
+- ⌘K has both as actions (§4.7), so they need no pointer.
+- 💡 **The card offers no Link button of its own.** The band has the title, the status, and the assignee, which tell you whether it is the right issue.
+
 **In the detail**, the properties column starts with an **Issue** section and a hairline.
 
 | State | What it shows |
@@ -1428,6 +1438,7 @@ A task can be linked to one Jira or Gitea issue ([#246](https://github.com/benny
 | No connected server | “Kanban isn’t connected to Jira. These are the last known values.” in `inkTertiary`, and **Open Settings…** |
 | Never read | The key, and **Checked** “Not yet” |
 
+- A task with a suggestion is not linked, so the section says so and keeps **Link Issue…** for another issue.
 - The section's `···` menu has **Open in Jira** or **Open in Gitea**, **Copy Link**, **Refresh Issue**, **Link Another Issue…**, and **Unlink**. **Refresh Issue** is off without a connected server and while it runs, when **Checked** reads “Checking…”. The link actions wait for the current detail and a closed editor, as **Mark done** does.
 - 💡 **The card and the detail say only “jira.acme.test didn’t answer.”** The link sheet and Settings › Issues also name the permission for the local network (§4.14). Kanban connected the server itself, so it had the permission then, and the longer text would be on every card of a server that is down.
 - VoiceOver hears why **Refresh Issue** brought nothing new, and why a link could not be removed.

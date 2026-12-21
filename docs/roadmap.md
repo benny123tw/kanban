@@ -37,12 +37,13 @@ Link a local task such as `KAN-42` to an issue on a self-hosted Jira or Gitea in
 3. **The app.** Show the issue's key and status on the card, next to the task's own status, and open the issue from there. Show its title and assignee in the detail. Refresh the values periodically, and extend ⌘K to find a task by its issue's key or title.
    - Done: [the card's line, the detail's section, the link sheet, and ⌘K](m2-app-ui.md#415-linked-issues-m5). While the app is open, it [reads the linked issues again](DESIGN.md#58-issue-links--m5-issuesrs-and-crateskanban-issues) every 5 minutes, when you return to it, and on **Refresh**.
 4. **Suggestions.** Suggest a link when a branch name contains the key of an issue that exists. Let the user confirm it.
+   - Done: [the card's line, the band in the detail, and the switch in Settings › Issues](m2-app-ui.md#415-linked-issues-m5). Kanban suggests an issue [only when the server confirms it](DESIGN.md#58-issue-links--m5-issuesrs-and-crateskanban-issues), takes the repository of a Gitea issue from the Git remote, and remembers **Not This One** for the task.
 
 **Done when** a linked card shows the issue's key and current status, the detail shows its title and assignee as well, and a lost connection leaves the last known values with their age.
 
 **Answered: does a token in the keychain survive an app update?** Not when the app saves it. In a test on 2026-12-21 with two builds of a probe app, the second build could not read an item that the first had saved without a password dialog, because each ad-hoc signed build has a new code identity. The data protection keychain refuses such an app (`-34018`). Kanban therefore saves tokens through `/usr/bin/security`, whose identity does not change with an update.
 
-**Open question.** Verify the APIs and token permissions on both installations. The tests use a local server with the documented answers.
+**Open question.** All four steps are built. Verify the APIs and token permissions on both installations. The tests use a local server with the documented answers.
 
 ## M6 — Pull requests, CI and review
 
