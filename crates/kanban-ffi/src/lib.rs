@@ -22,7 +22,8 @@ use std::{
 };
 
 use kanban_core::{
-    now_ms, task::BY_AUTO, Kanban, ProjectCommand, RecapPolicy, SeenStore, TaskCommand, DAY_MS,
+    now_ms, projects::find_repository, task::BY_AUTO, Kanban, ProjectCommand, RecapPolicy,
+    SeenStore, TaskCommand, DAY_MS,
 };
 
 pub use catch_up::{
@@ -236,6 +237,15 @@ impl Board {
             repo_id: &repo_id,
         })
         .map(drop)
+    }
+
+    /// The repository that a folder is in, by the rule of `kan project add-repo`, also one that no session has run in.
+    /// A folder outside Git is `Invalid`, and the message names it with the home folder as `~`. Call off the UI
+    /// thread, because Git can take seconds to answer.
+    pub fn repository_for_folder(&self, path: String) -> Result<Repository, BoardError> {
+        let id = find_repository(Path::new(&path), std::iter::empty())?;
+        let projects = self.kanban.project_store().load()?;
+        Ok(kanban_core::Repository::of(&id, &projects).into())
     }
 
     pub fn remove_repository(&self, project_id: String, repo_id: String) -> Result<(), BoardError> {

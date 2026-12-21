@@ -14,6 +14,7 @@ use crate::config_file::{
     invalid_config, read_file, remove_if_present, sidecar, StagedFile, STAGED_SUFFIX,
 };
 use crate::error::BoardError;
+use crate::git::resolve_for_claim;
 use crate::lock::FileLock;
 use crate::paths::{PROJECTS_FILE, PROJECTS_LOCK_FILE};
 use crate::reader::FileFingerprint;
@@ -52,6 +53,19 @@ pub struct Repository {
     pub name: String,
     pub folder: String,
     pub project_id: Option<String>,
+}
+
+impl Repository {
+    /// Named by its folder alone, as the board names it while no other repository it knows has a folder of that name.
+    pub fn of(id: &str, projects: &[Project]) -> Self {
+        let folder = repo_folder(id);
+        Self {
+            id: id.to_owned(),
+            name: folder_name(&folder),
+            folder: folder.to_string_lossy().into_owned(),
+            project_id: project_of(projects, id).map(|project| project.id.clone()),
+        }
+    }
 }
 
 /// What the board shows: everything, one project, or one repository.
@@ -427,6 +441,77 @@ fn configured_worktree(git_dir: &Path) -> Option<PathBuf> {
     None
 }
 
+/// The repository that `path` is in, by the ID that every worktree of it shares (§5.5). `path` can be any folder or
+/// file in a worktree or in its `.git`, also of a repository that no session has run in. Without one there, it is the
+/// repository of `known` whose folder `path` is, such as one that was deleted.
+pub fn find_repository<'a>(
+    path: &Path,
+    mut known: impl Iterator<Item = &'a str>,
+) -> Result<String, BoardError> {
+    let folder = repository_folder(path);
+    if let Some(git) = resolve_for_claim(&folder.to_string_lossy())? {
+        return Ok(git.repo_id);
+    }
+    known
+        .find(|id| repo_folder(id) == folder || Path::new(id) == folder)
+        .map(str::to_owned)
+        .ok_or_else(|| {
+            let home = std::env::var_os("HOME")
+                .map(|home| fs::canonicalize(&home).unwrap_or_else(|_| home.into()));
+            BoardError::Invalid(format!(
+                "{} is not in a Git repository.",
+                with_home_as_tilde(&folder, home.as_deref())
+            ))
+        })
+}
+
+/// The folder to ask Git about for `path`: the folder that holds a `.git` that `path` is in, or the folder of a file.
+/// Git answers neither inside `.git` nor for a file.
+fn repository_folder(path: &Path) -> PathBuf {
+    let path = canonical_as_far_as_it_exists(&lexically_normal(path));
+    let names: Vec<_> = path.components().collect();
+    if let Some(git) = names.iter().position(|name| name.as_os_str() == ".git") {
+        return names[..git].iter().collect();
+    }
+    match path.parent() {
+        Some(parent) if path.is_file() => parent.to_path_buf(),
+        _ => path,
+    }
+}
+
+/// Repository IDs are canonical, so a folder that is gone must still resolve links such as `/tmp` above it.
+fn canonical_as_far_as_it_exists(path: &Path) -> PathBuf {
+    let mut missing = Vec::new();
+    let mut existing = path;
+    loop {
+        if let Ok(found) = fs::canonicalize(existing) {
+            return missing
+                .iter()
+                .rev()
+                .fold(found, |path, name| path.join(name));
+        }
+        match (existing.parent(), existing.file_name()) {
+            (Some(parent), Some(name)) => {
+                missing.push(name);
+                existing = parent;
+            }
+            _ => return path.to_path_buf(),
+        }
+    }
+}
+
+/// The folder as the app shows it, with the home folder as `~`.
+fn with_home_as_tilde(folder: &Path, home: Option<&Path>) -> String {
+    let below_home = home
+        .filter(|home| home.parent().is_some())
+        .and_then(|home| folder.strip_prefix(home).ok());
+    match below_home {
+        Some(rest) if rest.as_os_str().is_empty() => "~".to_owned(),
+        Some(rest) => format!("~/{}", rest.display()),
+        None => folder.display().to_string(),
+    }
+}
+
 /// `path` without `.` and with each `..` taking away the name before it, without asking the file system.
 pub fn lexically_normal(path: &Path) -> PathBuf {
     let mut normal = PathBuf::new();
@@ -451,4 +536,21 @@ fn folder_name(folder: &Path) -> String {
             name.strip_suffix(".git").unwrap_or(&name).to_owned()
         },
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_folder_in_the_home_folder_starts_with_a_tilde() {
+        let home = Some(Path::new("/Users/me"));
+        let shown = |folder: &str, home: Option<&Path>| with_home_as_tilde(Path::new(folder), home);
+        assert_eq!(shown("/Users/me/Downloads", home), "~/Downloads");
+        assert_eq!(shown("/Users/me", home), "~");
+        assert_eq!(shown("/Users/meadow/src", home), "/Users/meadow/src");
+        assert_eq!(shown("/tmp/x", home), "/tmp/x");
+        assert_eq!(shown("/tmp/x", Some(Path::new("/"))), "/tmp/x");
+        assert_eq!(shown("/tmp/x", None), "/tmp/x");
+    }
 }
