@@ -131,13 +131,16 @@ import Testing
     let hosted = try await host(width: 640, keymap: keymap.keymap, defaults: MemoryDefaults(), appearance: from)
     defer { hosted.window.close() }
     let window = hosted.window
-    func items() -> [ObjectIdentifier] { (window.toolbar?.items ?? []).map(ObjectIdentifier.init) }
+    func items() -> [NSToolbarItem] { window.toolbar?.items ?? [] }
     try #require(await eventually(in: window) { !items().isEmpty })
+    // Keeps the old items alive: a new item can take the address of a freed one and pass for it.
     let before = items()
 
     window.appearance = NSAppearance(named: to)
     #expect(
-      await eventually(in: window) { items().count == before.count && Set(items()) != Set(before) },
+      await eventually(in: window) {
+        items().count == before.count && items().contains { item in !before.contains { $0 === item } }
+      },
       "the toolbar items made in the old appearance are replaced")
   }
 
