@@ -41,10 +41,13 @@ struct LinkedIssuePaletteTests {
     #expect(results.rows.compactMap(\.taskID) == ["KAN-35", "KAN-1"])
   }
 
+  /// Its title may start with the key too, as often as another task's.
   @Test func theWholeKeyComesBeforeATitleThatStartsWithIt() async throws {
-    var followUp = task("KAN-1", .open, updated: 9)
-    followUp.title = "AUTH-123 follow-up"
-    let f = try await board([followUp, Self.login])
+    var notes = task("KAN-1", .working, updated: 9)
+    notes.title = "AUTH-123 notes"
+    var login = Self.login
+    login.title = "AUTH-123 login redirect"
+    let f = try await board([notes, login])
     defer { f.directory.remove() }
     let results = PaletteResults(query: "auth-123", entries: f.model.paletteEntries)
     #expect(results.rows.compactMap(\.taskID) == ["KAN-35", "KAN-1"])

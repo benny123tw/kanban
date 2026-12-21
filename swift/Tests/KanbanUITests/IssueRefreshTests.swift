@@ -106,6 +106,24 @@ import Testing
     #expect(f.service.calls == [.refresh(.all), .refresh(.openTasks), .refresh(.all)])
   }
 
+  @Test func aRefreshDuringARetryIsNotLostToAReturn() async throws {
+    let f = try IssueBoard([linked])
+    defer { f.directory.remove() }
+    f.service.unanswered = true
+    await f.model.refresh()
+    #expect(await eventually { f.timer.sleeping == 1 })
+    let answers = Hold()
+    f.service.refreshes = answers
+    f.timer.pass()
+    #expect(await eventually { answers.arrivals == 1 })
+    await f.model.refreshWithIssues()
+    f.model.appBecameActive()
+    f.service.unanswered = false
+    answers.open()
+    #expect(await eventually { f.service.rounds == 3 && f.timer.sleeping == 1 })
+    #expect(f.service.calls == [.refresh(.all), .refresh(.unanswered), .refresh(.all)])
+  }
+
   /// Right after the Mac wakes, or after a login, the network may not be up yet.
   @Test func aRoundWithoutAnAnswerIsTriedOnceMoreSoon() async throws {
     let f = try IssueBoard([linked])

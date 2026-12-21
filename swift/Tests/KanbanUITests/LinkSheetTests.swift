@@ -186,6 +186,21 @@ import Testing
     #expect(!f.service.calls.contains { if case .link = $0 { true } else { false } })
   }
 
+  @Test func anAnswerFromServersThatChangedMeanwhileIsNotShown() async throws {
+    let f = try await fixture()
+    defer { f.board.directory.remove() }
+    let servers = Hold()
+    f.service.reads = servers
+    f.sheet.text = "AUTH-123"
+    let reading = Task { await f.sheet.submit() }
+    #expect(await eventually { servers.arrivals == 1 })
+    f.board.board.snapshot.issueServers = [issueServer(.jira, id: "new token"), issueServer(.gitea)]
+    await f.board.model.refresh()
+    servers.open()
+    _ = await reading.value
+    #expect(f.isEmpty && !f.sheet.canLink)
+  }
+
   /// Settings gives each connection a new ID, also a new token for the same address.
   @Test func aNewTokenReadsTheTextAgain() async throws {
     let f = try await fixture()
@@ -216,7 +231,7 @@ import Testing
     #expect(f.sheet.linkNote == "KAN-36 is already linked to AUTH-123.")
     #expect(!f.sheet.canLink)
     #expect(await f.sheet.submit() == false)
-    #expect(f.service.calls.last == .read("AUTH-123"), "no link")
+    #expect(!f.service.calls.contains { if case .link = $0 { true } else { false } })
     #expect(
       f.board.announced == ["AUTH-123, Login redirect drops the query string, In Progress. KAN-36 is already linked to it."])
 
