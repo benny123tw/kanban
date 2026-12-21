@@ -655,3 +655,35 @@ fn a_keychain_without_the_token_marks_every_issue_and_sends_nothing() {
     assert_eq!(f.tokens.reads.load(Ordering::SeqCst), 1);
     assert!(server.requests().is_empty());
 }
+
+#[test]
+fn a_token_refused_during_a_round_marks_every_issue_left() {
+    let f = Fixture::new();
+    let checked = Latch::default();
+    let check = checked.clone();
+    let server = Server::new(move |path, stream| match asked(path) {
+        Some(1) => answer(stream, path, "Open"),
+        Some(2) => respond(stream, "500 Oops", ""),
+        Some(_) => {
+            checked.wait();
+            respond(stream, "401 Unauthorized", "{}");
+        }
+        None => {
+            check.open();
+            respond(stream, "401 Unauthorized", "{}");
+        }
+    });
+    f.connect(IssueSystem::Jira, &server.address);
+    (1..=20).for_each(|number| f.link(&auth(number)));
+    f.refresh().unwrap();
+    assert_eq!(f.problem(&auth(1)), None);
+    for number in 2..=20 {
+        let problem = f.problem(&auth(number));
+        assert_eq!(problem, Some(IssueProblem::TokenRefused), "{number}");
+    }
+    assert!(
+        server.requests().len() <= 2 + REQUESTS_AT_ONCE,
+        "{:?}",
+        paths(&server)
+    );
+}
