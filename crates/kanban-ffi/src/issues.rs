@@ -1,7 +1,7 @@
 use std::sync::Arc;
 
-use kanban_core::issues as core;
-use kanban_core::IssueProblem;
+use kanban_core::issues::{self as core, IssueProblem as Problem};
+use kanban_core::TypedKey;
 use kanban_issues::{
     token_page, CheckedServer, IssueError, Issues, SecurityTool, ServerError, Token,
 };
@@ -78,6 +78,197 @@ impl IssueServer {
             address: IssueServerAddress::new(system, &server.address),
         }
     }
+
+    pub(crate) fn all(servers: &core::IssueServers) -> Vec<Self> {
+        core::IssueSystem::ALL
+            .into_iter()
+            .filter_map(|system| Some(Self::new(system, servers.get(system)?)))
+            .collect()
+    }
+}
+
+/// Why the last try to read an issue gave no values
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+pub enum IssueProblem {
+    NoAnswer,
+    /// The server is restarting or busy.
+    Unavailable,
+    UntrustedCertificate,
+    TokenRefused,
+    NoPermission,
+    /// The issue is gone, or the token cannot see it.
+    NotFound,
+    PullRequest,
+    /// Not the answer of a Jira or Gitea server, such as a sign-in page
+    UnexpectedAnswer,
+    /// The keychain is locked or has no token for the server.
+    NoToken,
+}
+
+impl From<Problem> for IssueProblem {
+    fn from(problem: Problem) -> Self {
+        match problem {
+            Problem::NoAnswer => Self::NoAnswer,
+            Problem::Unavailable => Self::Unavailable,
+            Problem::UntrustedCertificate => Self::UntrustedCertificate,
+            Problem::TokenRefused => Self::TokenRefused,
+            Problem::NoPermission => Self::NoPermission,
+            Problem::NotFound => Self::NotFound,
+            Problem::PullRequest => Self::PullRequest,
+            Problem::UnexpectedAnswer => Self::UnexpectedAnswer,
+            Problem::NoToken => Self::NoToken,
+        }
+    }
+}
+
+/// What the server last said about an issue
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct IssueValues {
+    pub title: String,
+    /// In the server's own words
+    pub status: String,
+    pub assignee: Option<String>,
+    pub read_ms: u64,
+}
+
+impl IssueValues {
+    fn new(values: core::IssueValues) -> Self {
+        let core::IssueValues {
+            key: _,
+            title,
+            status,
+            assignee,
+            url: _,
+            read_ms,
+        } = values;
+        Self {
+            title,
+            status,
+            assignee,
+            read_ms,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Record)]
+pub struct IssueTry {
+    pub ts_ms: u64,
+    /// None when the values could be read
+    pub problem: Option<IssueProblem>,
+}
+
+/// The issue that a task is linked to, from the saved copy
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct TaskIssue {
+    pub system: IssueSystem,
+    /// The key for people, such as `AUTH-123` or `acme/web#45`
+    pub key: String,
+    /// None before the first read
+    pub values: Option<IssueValues>,
+    pub last_try: Option<IssueTry>,
+    /// The page of the issue, always http or https. None when no server is connected and the issue was never read.
+    pub url: Option<String>,
+    /// The connected server that the values are read from, as [`IssueServerAddress::host`]. None without one.
+    pub host: Option<String>,
+}
+
+impl TaskIssue {
+    pub(crate) fn new(issue: core::TaskIssue, servers: &core::IssueServers) -> Self {
+        let url = issue.address(servers);
+        let host = servers
+            .get(issue.key.system())
+            .map(|server| server.address.host().to_owned());
+        let core::TaskIssue {
+            key,
+            shown_key,
+            values,
+            last_try,
+        } = issue;
+        let last_try = last_try.map(|last| IssueTry {
+            ts_ms: last.ts_ms,
+            problem: last.problem.map(IssueProblem::from),
+        });
+        Self {
+            system: key.system().into(),
+            key: shown_key,
+            values: values.map(IssueValues::new),
+            last_try,
+            url,
+            host,
+        }
+    }
+}
+
+/// An issue that a server answered with. Linking it saves what it said, without another request.
+#[derive(uniffi::Object)]
+pub struct ReadIssue(pub(crate) core::IssueValues);
+
+/// What the link sheet shows before the user links
+#[derive(uniffi::Record)]
+pub struct IssuePreview {
+    pub system: IssueSystem,
+    /// The key that the server uses, which can differ from the typed one when the issue has moved
+    pub key: String,
+    pub values: IssueValues,
+    pub read: Arc<ReadIssue>,
+}
+
+/// Why a typed issue could not be read. The text is ready to show.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Error)]
+pub enum IssueReadError {
+    /// The text names no issue. Nothing was sent.
+    Typed { message: String },
+    /// Settings › Issues has to change first: a server to connect, or a token.
+    Settings { message: String },
+    /// The server or the issue
+    Server { message: String },
+}
+
+impl std::fmt::Display for IssueReadError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let (Self::Typed { message } | Self::Settings { message } | Self::Server { message }) =
+            self;
+        f.write_str(message)
+    }
+}
+
+impl std::error::Error for IssueReadError {}
+
+impl From<IssueError> for IssueReadError {
+    fn from(error: IssueError) -> Self {
+        let message = message(&error);
+        match error {
+            IssueError::Task(_) => Self::Typed { message },
+            IssueError::Server(ServerError { problem, .. }) if problem != Problem::TokenRefused => {
+                Self::Server { message }
+            }
+            IssueError::NotConnected(_)
+            | IssueError::UnknownAddress(_)
+            | IssueError::NoToken(..)
+            | IssueError::Token(_)
+            | IssueError::Server(_)
+            | IssueError::Settings(_) => Self::Settings { message },
+        }
+    }
+}
+
+/// Reads the issue that someone typed, and saves nothing.
+pub(crate) fn preview<S: kanban_issues::TokenStore>(
+    issues: &Issues<S>,
+    typed: &str,
+) -> Result<IssuePreview, IssueReadError> {
+    let typed = TypedKey::parse(typed).map_err(|error| IssueReadError::Typed {
+        message: core_text(&error),
+    })?;
+    let key = issues.key(typed)?;
+    let connection = issues.open(key.system())?;
+    let read = connection.read(&key).map_err(IssueError::from)?;
+    Ok(IssuePreview {
+        system: read.key.system().into(),
+        key: read.key.shown(),
+        values: IssueValues::new(read.clone()),
+        read: Arc::new(ReadIssue(read)),
+    })
 }
 
 /// The text is ready to show, and it never holds a token. The case says which of the two is wrong.
@@ -106,22 +297,19 @@ impl std::error::Error for IssueConnectionError {}
 
 impl From<IssueError> for IssueConnectionError {
     fn from(error: IssueError) -> Self {
-        let message = match &error {
-            IssueError::Settings(error) => sentence(error),
-            error => error.reason(),
-        };
+        let message = message(&error);
         match error {
             IssueError::NoToken(..) => Self::Token { message },
             IssueError::Server(ServerError { problem, .. }) => match problem {
-                IssueProblem::TokenRefused | IssueProblem::NoPermission | IssueProblem::NoToken => {
+                Problem::TokenRefused | Problem::NoPermission | Problem::NoToken => {
                     Self::Token { message }
                 }
-                IssueProblem::NoAnswer
-                | IssueProblem::Unavailable
-                | IssueProblem::UntrustedCertificate => Self::Other { message },
-                IssueProblem::NotFound
-                | IssueProblem::PullRequest
-                | IssueProblem::UnexpectedAnswer => Self::Address { message },
+                Problem::NoAnswer | Problem::Unavailable | Problem::UntrustedCertificate => {
+                    Self::Other { message }
+                }
+                Problem::NotFound | Problem::PullRequest | Problem::UnexpectedAnswer => {
+                    Self::Address { message }
+                }
             },
             IssueError::Task(_)
             | IssueError::NotConnected(_)
@@ -132,20 +320,31 @@ impl From<IssueError> for IssueConnectionError {
     }
 }
 
+fn message(error: &IssueError) -> String {
+    match error {
+        IssueError::Settings(error) => sentence(error),
+        error => error.reason(),
+    }
+}
+
 /// The core writes its texts to follow a prefix such as `invalid input: `.
 fn sentence(error: &kanban_core::BoardError) -> String {
+    let text = core_text(error);
+    let mut chars = text.chars();
+    let first = chars.next().map(|c| c.to_uppercase().to_string());
+    format!("{}{}.", first.unwrap_or_default(), chars.as_str())
+}
+
+fn core_text(error: &kanban_core::BoardError) -> String {
     use kanban_core::BoardError as CoreError;
 
-    let text = match error {
+    match error {
         CoreError::Io { path, source } => format!("{source} ({})", path.display()),
         CoreError::NotFound(text) | CoreError::Invalid(text) | CoreError::Unavailable(text) => {
             text.clone()
         }
         CoreError::Ambiguous { .. } | CoreError::Conflict { .. } => error.to_string(),
-    };
-    let mut chars = text.chars();
-    let first = chars.next().map(|c| c.to_uppercase().to_string());
-    format!("{}{}.", first.unwrap_or_default(), chars.as_str())
+    }
 }
 
 /// The Jira and Gitea servers of one data folder, from [`crate::Board::issue_connections`]. Every call that waits for a
@@ -167,11 +366,7 @@ impl IssueConnections {
 impl IssueConnections {
     /// Reads the settings file only.
     pub fn servers(&self) -> Result<Vec<IssueServer>, IssueConnectionError> {
-        let servers = self.issues.servers()?;
-        let connected = core::IssueSystem::ALL
-            .into_iter()
-            .filter_map(|system| Some(IssueServer::new(system, servers.get(system)?)));
-        Ok(connected.collect())
+        Ok(IssueServer::all(&self.issues.servers()?))
     }
 
     /// Whether the connected server still takes the token
@@ -220,3 +415,6 @@ impl IssueConnections {
 /// A server that took the token. Dropping it forgets the token, so an app that stops connecting saves nothing.
 #[derive(uniffi::Object)]
 pub struct CheckedIssueServer(CheckedServer);
+
+#[cfg(test)]
+mod tests;

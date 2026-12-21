@@ -170,7 +170,7 @@ fn snapshot_preserves_the_core_board_projection() {
         catch_up: Vec::new(),
         ..snapshot.clone()
     };
-    assert_eq!(projection, core.into());
+    assert_eq!(projection, BoardSnapshot::new(core, &Default::default()));
 
     let mut bytes = Vec::new();
     <BoardSnapshot as Lower<UniFfiTag>>::write(snapshot.clone(), &mut bytes);

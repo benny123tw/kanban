@@ -9,11 +9,13 @@ use std::{
 };
 
 use kanban_core::{
+    issues::IssueCopies,
     new_notifications, now_ms,
     reader::{log_fingerprint, FileFingerprint, LogFingerprint},
     rotate::{rotate_events, ROTATE_BYTES},
     session::{claude_transcript_shows_interrupt, SessionState},
-    BoardLogs, BoardSnapshot, CommandGitResolver, Kanban, Project, SeenStore,
+    BoardError as CoreError, BoardLogs, BoardSnapshot, CommandGitResolver, IssueServers, Kanban,
+    Project, SeenStore, TaskView,
 };
 
 use super::{watch::DirectoryWatch, Publication, Shared};
@@ -33,10 +35,38 @@ struct Replay {
     logs: Arc<BoardLogs>,
 }
 
-/// The last projects that could be read, and the file they were read from.
-struct KnownProjects {
-    fingerprint: Option<FileFingerprint>,
-    list: Vec<Project>,
+/// What a file next to the logs held the last time that it could be read
+#[derive(Default)]
+struct Known<T> {
+    /// None before the first read
+    fingerprint: Option<Option<FileFingerprint>>,
+    value: T,
+}
+
+impl<T: PartialEq> Known<T> {
+    /// Whether the value changed. A file that cannot be read leaves the last value, so that an editor's save in
+    /// progress does not empty the sidebar. It is read again on the next pass, and Health warns.
+    fn reload(
+        &mut self,
+        fingerprint: Result<Option<FileFingerprint>, CoreError>,
+        load: impl FnOnce() -> Result<T, CoreError>,
+    ) -> bool {
+        let Ok(fingerprint) = fingerprint else {
+            return false;
+        };
+        if self.fingerprint.as_ref() == Some(&fingerprint) {
+            return false;
+        }
+        let Ok(value) = load() else {
+            return false;
+        };
+        let changed = value != self.value;
+        *self = Self {
+            fingerprint: Some(fingerprint),
+            value,
+        };
+        changed
+    }
 }
 
 struct Worker<'a> {
@@ -48,7 +78,9 @@ struct Worker<'a> {
     explicit_directory: bool,
     watch: DirectoryWatch,
     replay: Option<Replay>,
-    projects: Option<KnownProjects>,
+    projects: Known<Vec<Project>>,
+    issue_servers: Known<IssueServers>,
+    issue_copies: Known<IssueCopies>,
     issue: Option<BoardIssue>,
     git: CommandGitResolver,
     git_deadline: Instant,
@@ -85,7 +117,9 @@ impl<'a> Worker<'a> {
             explicit_directory,
             watch: DirectoryWatch::new(path),
             replay: None,
-            projects: None,
+            projects: Known::default(),
+            issue_servers: Known::default(),
+            issue_copies: Known::default(),
             issue: None,
             git: CommandGitResolver::new(),
             git_deadline: Instant::now() + GIT_TTL,
@@ -182,27 +216,20 @@ impl<'a> Worker<'a> {
         }
     }
 
-    /// Whether the projects changed. A file that cannot be read leaves the last projects that could, so that an
-    /// editor's save in progress does not empty the sidebar. It is read again on the next pass, and Health warns.
-    fn reload_projects(&mut self) -> bool {
-        let store = self.kanban.project_store();
-        let Ok(fingerprint) = store.fingerprint() else {
-            return false;
-        };
-        if let Some(known) = &self.projects {
-            if known.fingerprint == fingerprint {
-                return false;
-            }
-        }
-        let Ok(list) = store.load() else {
-            return false;
-        };
-        let changed = self
-            .projects
-            .as_ref()
-            .is_none_or(|known| known.list != list);
-        self.projects = Some(KnownProjects { fingerprint, list });
-        changed
+    /// Whether what the board shows from the files next to the logs changed
+    fn reload_files(&mut self) -> bool {
+        let projects = self.kanban.project_store();
+        let servers = self.kanban.issue_servers();
+        let copies = self.kanban.issue_copies();
+        let changed = [
+            self.projects
+                .reload(projects.fingerprint(), || projects.load()),
+            self.issue_servers
+                .reload(servers.fingerprint(), || servers.load()),
+            self.issue_copies
+                .reload(copies.fingerprint(), || Ok(copies.load())),
+        ];
+        changed.contains(&true)
     }
 
     fn reset_git(&mut self, now: Instant) {
@@ -245,7 +272,7 @@ impl<'a> Worker<'a> {
     }
 
     fn reconcile(&mut self, force: bool, reproject: bool) -> Result<Option<u64>, BoardError> {
-        let projects_changed = self.reload_projects();
+        let files_changed = self.reload_files();
         let dir = self.kanban.dir();
         if self.explicit_directory {
             require_directory(dir)?;
@@ -270,7 +297,7 @@ impl<'a> Worker<'a> {
                 || (reproject && replay.logs.awaits_codex_rollout(now_ms(), ROLLOUT_WAIT_MS))
         });
         let recovering = self.issue.is_some();
-        if !changed && !force && !recovering && !reproject && !projects_changed {
+        if !changed && !force && !recovering && !reproject && !files_changed {
             return Ok(previous.map(|current| current.revision));
         }
 
@@ -292,28 +319,39 @@ impl<'a> Worker<'a> {
         if force {
             self.reset_git(Instant::now());
         }
-        let projects = self.projects.as_ref().map_or(&[][..], |known| &known.list);
         let snapshot = self.kanban.project_board_with(
             &logs,
-            projects,
-            &self.kanban.issue_copies().load(),
+            &self.projects.value,
+            &self.issue_copies.value,
             now_ms(),
             &self.git,
             &claude_transcript_shows_interrupt,
         );
 
-        let reading = Reading::new(snapshot, logs.clone(), self.seen);
+        let servers = self.issue_servers.value.clone();
+        let mut reading = Reading::new(snapshot, logs.clone(), self.seen, servers);
 
         let unchanged = previous.as_ref().is_some_and(|current| {
             let current = &current.reading;
             same_board(&current.snapshot, &reading.snapshot)
                 && (Arc::ptr_eq(&current.logs, &logs) || current.logs.same_detail_inputs(&logs))
                 && current.same_seen(&reading)
+                && current.servers == reading.servers
         });
-        let revision = if unchanged && !recovering {
-            previous.as_ref().unwrap().revision
-        } else {
-            self.publish(previous.as_deref(), reading)
+        let revision = match &previous {
+            Some(current) if unchanged && !recovering => {
+                let revision = current.revision;
+                if current.reading.snapshot.tasks != reading.snapshot.tasks
+                    || current.reading.snapshot.archived_tasks != reading.snapshot.archived_tasks
+                {
+                    // Only the times of the issues are new. The board shows none of them, but a detail reads them.
+                    reading.snapshot.now_ms = current.reading.snapshot.now_ms;
+                    let publication = Publication { revision, reading };
+                    *self.shared.latest.lock().unwrap() = Some(Arc::new(publication));
+                }
+                revision
+            }
+            previous => self.publish(previous.as_deref(), reading),
         };
         self.dropped_history = false;
         self.replay = Some(Replay { fingerprint, logs });
@@ -379,13 +417,31 @@ fn has_new_evidence(
 }
 
 fn same_board(left: &BoardSnapshot, right: &BoardSnapshot) -> bool {
-    left.tasks == right.tasks
+    same_tasks(&left.tasks, &right.tasks)
         && left.projects == right.projects
-        && left.archived_tasks == right.archived_tasks
+        && same_tasks(&left.archived_tasks, &right.archived_tasks)
         && left.unassigned == right.unassigned
         && left.dismissed == right.dismissed
         && left.bad_event_lines == right.bad_event_lines
         && left.bad_task_lines == right.bad_task_lines
+}
+
+/// A refresh that finds nothing new changes only when each issue was read, and must not draw the board again.
+fn same_tasks(left: &[TaskView], right: &[TaskView]) -> bool {
+    let same_but_for_times = |left: &TaskView, right: &TaskView| {
+        let issues = left.issue.as_ref().zip(right.issue.as_ref());
+        issues.is_some_and(|(left, right)| left.says_the_same(right)) && {
+            let issue = left.issue.clone();
+            *left
+                == TaskView {
+                    issue,
+                    ..right.clone()
+                }
+        }
+    };
+    let mut pairs = left.iter().zip(right);
+    left.len() == right.len()
+        && pairs.all(|(left, right)| left == right || same_but_for_times(left, right))
 }
 
 fn require_directory(path: &Path) -> Result<(), BoardError> {

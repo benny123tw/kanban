@@ -46,8 +46,9 @@ pub use instructions::{
     InstructionsState, InstructionsWarning,
 };
 pub use issues::{
-    issue_server_address, CheckedIssueServer, IssueConnectionError, IssueConnections, IssueServer,
-    IssueServerAddress, IssueSystem,
+    issue_server_address, CheckedIssueServer, IssueConnectionError, IssueConnections, IssuePreview,
+    IssueProblem, IssueReadError, IssueServer, IssueServerAddress, IssueSystem, IssueTry,
+    IssueValues, ReadIssue, TaskIssue,
 };
 pub use observer::{BoardIssue, BoardNotification, BoardObserver, ObserverError};
 pub use projects::{BoardScope, Project, Repository, ScopeMembers};
@@ -62,6 +63,7 @@ pub use snapshot::{
     TaskOpKind, TaskRollup, TaskStatus, TaskView,
 };
 
+use kanban_issues::{IssueError, Issues, RefreshGate, SecurityTool, TokenStore};
 use reading::Reading;
 
 uniffi::setup_scaffolding!();
@@ -74,6 +76,8 @@ pub struct Board {
     explicit_directory: bool,
     live: live::LiveBoard,
     auto_archive_days: AtomicU32,
+    issues: Issues<Arc<dyn TokenStore>>,
+    issue_refreshes: RefreshGate,
 }
 
 #[uniffi::export]
@@ -100,18 +104,65 @@ impl Board {
         .with_recaps(RecapPolicy::from_env(|name| {
             environment.get(name).map(OsString::from)
         }));
-        Ok(Arc::new(Self {
-            seen: Arc::new(SeenStore::new(kanban.dir())),
-            kanban,
-            explicit_directory,
-            live: live::LiveBoard::default(),
-            auto_archive_days: AtomicU32::new(0),
-        }))
+        let tokens = Arc::new(SecurityTool::new());
+        Ok(Arc::new(Self::with(kanban, explicit_directory, tokens)))
     }
 
     /// The configured data directory, for display. Non-UTF-8 bytes use replacement characters.
     pub fn data_dir(&self) -> String {
         self.kanban.dir().to_string_lossy().into_owned()
+    }
+
+    /// Reads the issue that `text` names, a key or an address, and saves nothing. It waits for the keychain and the
+    /// server, up to 10 seconds for each, and holds no lock. Call off the UI thread.
+    pub fn read_issue(&self, text: String) -> Result<IssuePreview, IssueReadError> {
+        issues::preview(&self.issues, &text)
+    }
+
+    /// Links the task to an issue that was read, in place of the one it had, and saves what the server said. Returns
+    /// the canonical ID. Call off the UI thread.
+    pub fn link_issue(&self, task_id: String, issue: Arc<ReadIssue>) -> Result<String, BoardError> {
+        let ReadIssue(values) = &*issue;
+        let id = self.user_op(TaskCommand::Link(&values.key), &task_id)?;
+        // The link stands without the copy, which the next refresh reads again.
+        let copy = [(values.key.clone(), Ok(values.clone()))];
+        let _ = self.kanban.issue_copies().record(&copy);
+        Ok(id)
+    }
+
+    /// Returns the canonical ID. Call off the UI thread.
+    pub fn unlink_issue(&self, task_id: String) -> Result<String, BoardError> {
+        self.user_op(TaskCommand::Unlink, &task_id)
+    }
+
+    /// Reads the issue of every task that is not archived from the connected servers and saves what came of it, or only
+    /// the issue of one task. While the board is live, the result is published before the call returns. It can take
+    /// 20 seconds or more, and holds no lock while it waits. Two calls at once would read each issue twice. Call off the
+    /// UI thread.
+    #[uniffi::method(default(task_id))]
+    pub fn refresh_issues(&self, task_id: Option<String>) -> Result<(), BoardError> {
+        let task_id = task_id.as_deref();
+        let linked = match self.live.publication()? {
+            Some(current) => current.reading.linked_issues(task_id),
+            None => self.read()?.linked_issues(task_id),
+        };
+        let copies = self.kanban.issue_copies();
+        self.issues
+            .refresh(&linked, &copies, &self.issue_refreshes)
+            .map_err(|error| match error {
+                IssueError::Settings(error) => error.into(),
+                error => BoardError::Unavailable {
+                    message: error.to_string(),
+                },
+            })?;
+        let _ = self.live.reproject();
+        Ok(())
+    }
+
+    /// Ends `refresh_issues` for good, for an app that quits. Nothing is sent or saved after it returns. It waits for a
+    /// save in progress, and not for a server. Call off the UI thread.
+    pub fn stop_refreshing_issues(&self) {
+        self.issue_refreshes.close();
     }
 
     /// The Jira and Gitea servers of the same data directory
@@ -405,6 +456,18 @@ pub fn lock_stale_after_ms() -> u64 {
 }
 
 impl Board {
+    fn with(kanban: Kanban, explicit_directory: bool, tokens: Arc<dyn TokenStore>) -> Self {
+        Self {
+            seen: Arc::new(SeenStore::new(kanban.dir())),
+            issues: Issues::new(kanban.issue_servers(), tokens),
+            kanban,
+            explicit_directory,
+            live: live::LiveBoard::default(),
+            auto_archive_days: AtomicU32::new(0),
+            issue_refreshes: RefreshGate::default(),
+        }
+    }
+
     fn read(&self) -> Result<Reading, BoardError> {
         Reading::on_demand(&self.kanban, &self.seen)
     }

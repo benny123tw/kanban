@@ -39,7 +39,8 @@ func task(
   next: NextStep? = nil,
   intent: String? = nil,
   pinned: Bool = false,
-  snoozedUntil: UInt64? = nil
+  snoozedUntil: UInt64? = nil,
+  issue: TaskIssue? = nil
 ) -> TaskView {
   let status: TaskStatus =
     switch rollup {
@@ -51,17 +52,19 @@ func task(
     id: id, title: "Task \(id)", status: status, rollup: rollup, blockedReason: blocked, createdMs: created,
     updatedMs: updated, doneMs: done, bindings: bindings, activity: activity, sessions: sessions,
     intent: intent.map { Intent(text: $0, source: .firstPrompt, tsMs: created) }, nextStep: next,
-    pinned: pinned, snoozedUntilMs: snoozedUntil
+    pinned: pinned, snoozedUntilMs: snoozedUntil, issue: issue
   )
 }
 
 func snapshot(
   now: UInt64 = 1_000_000_000, tasks: [TaskView], archived: [TaskView] = [], unassigned: [SessionView] = [],
-  dismissed: [SessionView] = [], bad: UInt64 = 0, catchUp: [CatchUpEntry] = []
+  dismissed: [SessionView] = [], bad: UInt64 = 0, catchUp: [CatchUpEntry] = [], issueServers: [IssueServer] = []
 ) -> BoardSnapshot {
   BoardSnapshot(
     nowMs: now, tasks: tasks, unassigned: unassigned, badEventLines: bad, badTaskLines: 0, archivedTasks: archived,
-    dismissed: dismissed, catchUp: catchUp)
+    dismissed: dismissed, catchUp: catchUp,
+    linkedTasks: Dictionary(tasks.compactMap { $0.issue.map { ($0.system, 1) } }, uniquingKeysWith: +),
+    issueServers: issueServers)
 }
 
 func detail(
