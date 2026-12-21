@@ -1,7 +1,10 @@
+mod server;
+
 use super::*;
 use crate::token::TokenError;
 use kanban_core::issues::{IssueServers, TaskIssue};
 use kanban_core::{BoardError, Kanban, TaskCommand, TypedKey};
+use server::{redirect, respond, Server};
 use std::collections::BTreeMap;
 use std::io::{ErrorKind, Read, Write};
 use std::net::{TcpListener, TcpStream};
@@ -22,67 +25,10 @@ fn key(text: &str) -> IssueKey {
     }
 }
 
-/// A server on this machine. It keeps the head of every request.
-struct Server {
-    address: String,
-    requests: Arc<Mutex<Vec<String>>>,
-}
-
 impl Server {
-    /// `answer` gets the path of a request and writes the whole response.
-    fn new(answer: impl Fn(&str, &mut TcpStream) + Send + Sync + 'static) -> Self {
-        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-        let address = format!("http://{}", listener.local_addr().unwrap());
-        let requests = Arc::new(Mutex::new(Vec::new()));
-        let (seen, answer) = (requests.clone(), Arc::new(answer));
-        thread::spawn(move || {
-            for mut stream in listener.incoming().flatten() {
-                let (seen, answer) = (seen.clone(), answer.clone());
-                thread::spawn(move || {
-                    let head = read_head(&mut stream);
-                    seen.lock().unwrap().push(head.clone());
-                    answer(head.split(' ').nth(1).unwrap_or_default(), &mut stream);
-                });
-            }
-        });
-        Self { address, requests }
-    }
-
-    fn json(body: impl Into<String>) -> Self {
-        let body = body.into();
-        Self::new(move |_, stream| respond(stream, "200 OK", &body))
-    }
-
-    fn requests(&self) -> Vec<String> {
-        self.requests.lock().unwrap().clone()
-    }
-
     fn connection(&self, system: IssueSystem) -> Connection {
         connection(system, &self.address)
     }
-}
-
-fn read_head(stream: &mut impl Read) -> String {
-    let (mut head, mut byte) = (Vec::new(), [0]);
-    while !head.ends_with(b"\r\n\r\n") && matches!(stream.read(&mut byte), Ok(1)) {
-        head.push(byte[0]);
-    }
-    String::from_utf8_lossy(&head).into_owned()
-}
-
-fn respond(stream: &mut impl Write, status: &str, body: &str) {
-    let length = body.len();
-    let _ = write!(
-        stream,
-        "HTTP/1.1 {status}\r\nContent-Length: {length}\r\nConnection: close\r\n\r\n{body}"
-    );
-}
-
-fn redirect(stream: &mut TcpStream, location: &str) {
-    let _ = write!(
-        stream,
-        "HTTP/1.1 302 Found\r\nLocation: {location}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
-    );
 }
 
 fn connection(system: IssueSystem, address: &str) -> Connection {
@@ -402,8 +348,8 @@ fn a_large_answer_is_dropped() {
 #[test]
 fn an_untrusted_certificate_ends_the_connection_before_the_token() {
     use rustls::pki_types::{CertificateDer, PrivateKeyDer, PrivatePkcs8KeyDer};
-    let certificate = CertificateDer::from_slice(include_bytes!("fixtures/localhost.cert.der"));
-    let private_key = PrivatePkcs8KeyDer::from(&include_bytes!("fixtures/localhost.key.der")[..]);
+    let certificate = CertificateDer::from_slice(include_bytes!("tests/localhost.cert.der"));
+    let private_key = PrivatePkcs8KeyDer::from(&include_bytes!("tests/localhost.key.der")[..]);
     #[expect(deprecated, reason = "the client uses the same provider")]
     let provider = Arc::new(rustls::crypto::ring::default_provider());
     let config = rustls::ServerConfig::builder_with_provider(provider)

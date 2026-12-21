@@ -80,6 +80,14 @@ fn key(text: &str) -> IssueKey {
     }
 }
 
+fn claimed(task_id: &str, issue: &str, created: bool) -> IssueClaim {
+    IssueClaim::Claimed {
+        task_id: task_id.to_owned(),
+        issue: key(issue),
+        created,
+    }
+}
+
 fn values(key_text: &str, title: &str, read_ms: u64) -> IssueValues {
     IssueValues {
         key: key(key_text),
@@ -295,11 +303,7 @@ fn claiming_an_issue_takes_the_open_task_that_has_it() {
     f.run(&finished, TaskCommand::Done, 3);
     let id = f.linked("Second try", &auth);
     let before = f.ops().len();
-    let claimed = IssueClaim::Claimed {
-        task_id: id.clone(),
-        created: false,
-    };
-    assert_eq!(f.claim(&auth, None), claimed);
+    assert_eq!(f.claim(&auth, None), claimed(&id, "AUTH-123", false));
     assert_eq!(f.ops().len(), before + 1);
     assert_eq!(f.ops().last().unwrap()["op"], "claim");
     assert_eq!(f.ops().last().unwrap()["task"], json!(id));
@@ -309,11 +313,8 @@ fn claiming_an_issue_takes_the_open_task_that_has_it() {
 fn claiming_an_issue_without_a_task_creates_links_and_claims_one() {
     let f = Fixture::new();
     let found = values("AUTH-123", "Login redirect drops the query string", 40);
-    let claimed = IssueClaim::Claimed {
-        task_id: "KAN-1".into(),
-        created: true,
-    };
-    assert_eq!(f.claim(&key("AUTH-123"), Some(&found)), claimed);
+    let claim = f.claim(&key("AUTH-123"), Some(&found));
+    assert_eq!(claim, claimed("KAN-1", "AUTH-123", true));
     let ops = f.ops();
     let names: Vec<_> = ops.iter().map(|op| op["op"].as_str().unwrap()).collect();
     assert_eq!(names, ["create", "link", "claim"]);
@@ -333,11 +334,8 @@ fn a_task_that_got_the_issue_meanwhile_is_claimed_and_not_doubled() {
     assert_eq!(f.claim(&auth, None), IssueClaim::Unlinked);
     let id = f.linked("Another agent's", &auth);
     let found = values("AUTH-123", "Login", 40);
-    let claimed = IssueClaim::Claimed {
-        task_id: id,
-        created: false,
-    };
-    assert_eq!(f.claim(&auth, Some(&found)), claimed);
+    let claim = f.claim(&auth, Some(&found));
+    assert_eq!(claim, claimed(&id, "AUTH-123", false));
     assert_eq!(f.board.snapshot(100).unwrap().tasks.len(), 1);
 }
 
@@ -373,26 +371,19 @@ fn an_issue_that_moved_still_leads_to_its_task() {
     let f = Fixture::new();
     let (old, new) = (key("AUTH-123"), key("WEB-7"));
     let id = f.linked("Fix login", &old);
-    let claimed = IssueClaim::Claimed {
-        task_id: id.clone(),
-        created: false,
-    };
     let moved = values("WEB-7", "Login", 40);
 
     // The server answers the old key with the new one.
     let other = Fixture::new();
     let other_id = other.linked("Fix login", &new);
-    let other_claimed = IssueClaim::Claimed {
-        task_id: other_id,
-        created: false,
-    };
-    assert_eq!(other.claim(&old, Some(&moved)), other_claimed);
+    let claim = other.claim(&old, Some(&moved));
+    assert_eq!(claim, claimed(&other_id, "WEB-7", false));
 
     // The task keeps its link, and the copy knows the new key.
     f.record(&old, Ok(moved), 40);
     assert_eq!(f.issue(&id).key, old);
-    assert_eq!(f.claim(&new, None), claimed);
-    assert_eq!(f.claim(&old, None), claimed);
+    assert_eq!(f.claim(&new, None), claimed(&id, "AUTH-123", false));
+    assert_eq!(f.claim(&old, None), claimed(&id, "AUTH-123", false));
 }
 
 #[test]

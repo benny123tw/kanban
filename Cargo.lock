@@ -542,6 +542,7 @@ version = "0.11.0"
 dependencies = [
  "clap",
  "kanban-core",
+ "kanban-issues",
  "libc",
  "serde_json",
  "tempfile",

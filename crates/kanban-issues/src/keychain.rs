@@ -1,7 +1,7 @@
 use std::fmt::Write as _;
-use std::io::{Read, Write as _};
+use std::io::{BufRead, BufReader, Write as _};
 use std::path::PathBuf;
-use std::process::{Command, Stdio};
+use std::process::{ChildStdout, Command, Stdio};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -53,15 +53,20 @@ impl SecurityTool {
         security
     }
 
-    fn run(&self, mut security: Command, input: &str) -> Result<(i32, String), TokenError> {
+    /// Returns the exit status, and what `security` printed.
+    fn run(
+        &self,
+        mut security: Command,
+        input: &str,
+    ) -> Result<(i32, Option<ChildStdout>), TokenError> {
         let mut child = security
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::null())
             .spawn()
             .map_err(|_| TokenError::Unreachable)?;
-        // Both pipes hold more than `security` ever reads or prints here, so neither side waits for the other. A write
-        // that fails shows in the exit status.
+        // Both pipes hold more than `security` reads or prints here, so neither side waits for the other. A write that
+        // fails shows in the exit status.
         if let Some(mut stdin) = child.stdin.take() {
             let _ = stdin.write_all(input.as_bytes());
         }
@@ -77,12 +82,8 @@ impl SecurityTool {
                 }
             }
         };
-        let mut output = String::new();
-        if let Some(mut stdout) = child.stdout.take() {
-            let _ = stdout.read_to_string(&mut output);
-        }
         let code = status.code().ok_or(TokenError::Refused(None))?;
-        Ok((code, output))
+        Ok((code, child.stdout.take()))
     }
 }
 
@@ -99,9 +100,16 @@ impl TokenStore for SecurityTool {
         let mut find = self.item("find-generic-password", server_id);
         find.arg("-w").args(&self.keychain);
         match self.run(find, "")? {
-            (0, output) => Token::parse(&output)
-                .map(Some)
-                .map_err(|_| TokenError::Refused(Some(0))),
+            (0, output) => {
+                let mut line = String::new();
+                // Not to the end of the pipe: on macOS a process that another thread starts at the same time can hold
+                // it open.
+                if let Some(output) = output {
+                    let _ = BufReader::new(output).read_line(&mut line);
+                }
+                let token = Token::parse(&line);
+                token.map(Some).map_err(|_| TokenError::Refused(Some(0)))
+            }
             (ITEM_NOT_FOUND, _) => Ok(None),
             (status, _) => Err(refused(status)),
         }
@@ -128,10 +136,11 @@ impl TokenStore for SecurityTool {
         let mut security = Command::new(&self.program);
         // The arguments of a process are public, so the token goes through standard input.
         security.arg("-i");
-        let (status, _) = self.run(security, &line)?;
+        // `security -i` can exit with 0 when the command in it failed.
+        let written = self.run(security, &line);
         match self.read(server_id)? {
             Some(saved) if saved == *token => Ok(()),
-            _ => Err(refused(status)),
+            _ => Err(written.map_or_else(|error| error, |(status, _)| refused(status))),
         }
     }
 

@@ -163,6 +163,8 @@ pub enum ClaimTarget {
 pub enum IssueClaim {
     Claimed {
         task_id: String,
+        /// The key of the task's link, which is the older one when the issue has moved since
+        issue: IssueKey,
         /// No task had the issue, so the claim created this one.
         created: bool,
     },
@@ -503,37 +505,46 @@ impl Kanban {
             keys.any(|key| copies.same_issue(linked, key))
         };
         self.store().transact(|ledger| {
-            let linked = ledger.tasks.iter();
-            let linked = linked.filter(|t| t.issue.as_ref().is_some_and(names_issue));
-            let (done, open): (Vec<_>, Vec<_>) = linked.partition(|t| t.status == TaskStatus::Done);
-            let listed = |tasks: Vec<&Task>| {
-                let tasks = tasks.into_iter().map(|t| LinkedTask {
-                    id: t.id.clone(),
-                    title: t.title.clone(),
+            let linked = ledger.tasks.iter().filter_map(|task| {
+                let linked = task.issue.as_ref().filter(|linked| names_issue(linked))?;
+                Some((task, linked))
+            });
+            let (done, open): (Vec<_>, Vec<_>) =
+                linked.partition(|(task, _)| task.status == TaskStatus::Done);
+            let listed = |tasks: Vec<(&Task, &IssueKey)>| {
+                let tasks = tasks.into_iter().map(|(task, _)| LinkedTask {
+                    id: task.id.clone(),
+                    title: task.title.clone(),
                 });
                 tasks.collect()
             };
-            let target = match (open.as_slice(), found) {
-                ([task], _) => ClaimTarget::Existing(task.id.clone()),
+            let (target, issue) = match (open.as_slice(), found) {
+                ([(task, linked)], _) => {
+                    (ClaimTarget::Existing(task.id.clone()), (*linked).clone())
+                }
                 ([_, ..], _) => return Ok((Vec::new(), IssueClaim::Shared(listed(open)))),
                 ([], _) if !done.is_empty() => {
                     return Ok((Vec::new(), IssueClaim::Finished(listed(done))))
                 }
                 ([], None) => return Ok((Vec::new(), IssueClaim::Unlinked)),
-                ([], Some(found)) => ClaimTarget::New(found.title.clone()),
+                ([], Some(found)) => (ClaimTarget::New(found.title.clone()), found.key.clone()),
             };
+            let created = matches!(target, ClaimTarget::New(_));
             let (mut ops, task_id) = claim_ops(ledger, session_key, &target, git, "agent", now_ms)?;
-            let created = found.filter(|_| matches!(target, ClaimTarget::New(_)));
-            if let Some(found) = created {
+            if created {
                 let mut link = TaskOp::new(TaskOpKind::Link, now_ms);
                 link.task = Some(task_id.clone());
                 link.session = Some(session_key.to_owned());
                 link.by = Some("agent".to_owned());
-                link.issue = Some(found.key.clone());
+                link.issue = Some(issue.clone());
                 ops.insert(1, link);
             }
-            let created = created.is_some();
-            Ok((ops, IssueClaim::Claimed { task_id, created }))
+            let claimed = IssueClaim::Claimed {
+                task_id,
+                issue,
+                created,
+            };
+            Ok((ops, claimed))
         })
     }
 

@@ -50,7 +50,7 @@ impl fmt::Display for IssueError {
             ),
             Self::Token(error) => error.fmt(f),
             Self::Server(error) => error.fmt(f),
-            Self::Settings(error) => error.fmt(f),
+            Self::Settings(error) => write!(f, "{error}."),
         }
     }
 }

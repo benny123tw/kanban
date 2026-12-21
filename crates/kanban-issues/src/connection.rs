@@ -35,21 +35,22 @@ impl<S: TokenStore> Issues<S> {
     ) -> Result<IssueServer, IssueError> {
         Connection::new(system, address.clone(), token).check()?;
         let server = IssueServer::new(address);
-        self.tokens
-            .write(&server.id, server.address.host(), token)?;
-        match self.servers.connect(system, server.clone()) {
-            Ok(replaced) => {
-                if let Some(replaced) = replaced {
-                    // The new connection stands either way, and nothing can use the old token without its ID.
-                    let _ = self.tokens.delete(&replaced.id);
-                }
-                Ok(server)
-            }
-            Err(error) => {
-                let _ = self.tokens.delete(&server.id);
-                Err(error.into())
-            }
+        let host = server.address.host();
+        let written = self.tokens.write(&server.id, host, token);
+        let saved = written.map_err(IssueError::from).and_then(|()| {
+            let replaced = self.servers.connect(system, server.clone())?;
+            Ok(replaced)
+        });
+        // Nothing can find a token without the ID of its server, so the one that is no longer in the settings goes. The
+        // outcome stands even when the keychain refuses that.
+        let unused = match &saved {
+            Ok(replaced) => replaced.as_ref(),
+            Err(_) => Some(&server),
+        };
+        if let Some(unused) = unused {
+            let _ = self.tokens.delete(&unused.id);
         }
+        saved.map(|_| server)
     }
 
     /// Deletes the token, then the address. The links and the copies of their issues stay.
