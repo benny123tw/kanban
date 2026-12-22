@@ -98,7 +98,7 @@ impl IssueServers {
 fn jira_keys(branch: &str) -> impl Iterator<Item = IssueKey> + '_ {
     branch.split('/').flat_map(|segment| {
         segment.match_indices('-').filter_map(move |(at, _)| {
-            let project = segment[..at].rsplit(is_separator).next()?;
+            let project = project_at_end(&segment[..at]);
             let begins = project.len() == at;
             let in_capitals = !project.contains(|c: char| c.is_ascii_lowercase());
             let number = leading_number(&segment[at + 1..])?;
@@ -108,6 +108,23 @@ fn jira_keys(branch: &str) -> impl Iterator<Item = IssueKey> + '_ {
                 .filter(|key| !is_task_id(&key.bare()))
         })
     })
+}
+
+/// The project of a key that ends `text`. In capitals, `_` joins the words of one key, as in `MY_PROJ`, because Jira
+/// allows it there. Otherwise it ends a word, as in `feature_AUTH` and `my_proj`.
+fn project_at_end(text: &str) -> &str {
+    let run = text
+        .rsplit(|c: char| !c.is_ascii_alphanumeric() && c != '_')
+        .next()
+        .unwrap_or_default();
+    let in_capitals = |words: &&str| {
+        words.starts_with(|c: char| c.is_ascii_alphabetic())
+            && !words.ends_with('_')
+            && !words.contains(|c: char| c.is_ascii_lowercase())
+    };
+    let starts = std::iter::once(0).chain(run.match_indices('_').map(|(at, _)| at + 1));
+    let joined = starts.map(|start| &run[start..]).find(in_capitals);
+    joined.unwrap_or_else(|| run.rsplit('_').next().unwrap_or_default())
 }
 
 /// The number that begins a part of the path, alone or after `issue`: `52-new-tokens`, `fix/52`, `issue-52`. The `2` of

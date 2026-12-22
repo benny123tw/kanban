@@ -102,6 +102,23 @@ fn a_branch_names_jira_issues() {
         ["PAY-7", "AUTH-123", "WEB-3"],
         "in their order, and only a few"
     );
+
+    // In capitals, `_` joins the words of one key. Otherwise it ends a word, as `-` does.
+    for (branch, key) in [
+        ("MY_PROJ-12", "MY_PROJ-12"),
+        ("fix/MY_PROJ-12-login", "MY_PROJ-12"),
+        ("FIX_AUTH-12", "FIX_AUTH-12"),
+        ("A_B-12", "A_B-12"),
+        ("feature_AUTH-12", "AUTH-12"),
+        ("Fix_AUTH-12", "AUTH-12"),
+        ("feature_MY_PROJ-12", "MY_PROJ-12"),
+        ("9_AUTH-12", "AUTH-12"),
+        ("_AUTH-12", "AUTH-12"),
+        ("my_proj-12", ""),
+        ("AUTH_-12", ""),
+    ] {
+        assert_eq!(named(branch).join(" "), key, "{branch}");
+    }
 }
 
 #[test]

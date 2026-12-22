@@ -645,6 +645,7 @@ A branch only has candidates, the keys that it may name.
 |---|---|
 | `fix/AUTH-123-redirect`, `dana_AUTH-123` | `AUTH-123`. A key in capitals counts anywhere |
 | `feature/auth-123` | `AUTH-123` |
+| `MY_PROJ-12`, `feature_AUTH-12` | `MY_PROJ-12` and `AUTH-12`. 💡 In capitals, `_` joins the words of one key, because Jira allows it in a project key, so `FIX_AUTH-12` is one key too. After a word with a lowercase letter, `_` ends the word, as `-` does |
 | `update-api-2` | None. 💡 A key in another case has to begin a part of the path, because this is a second try and not issue 2 of a project API |
 | `52-new-tokens`, `fix/52`, `issue-52` | Issue 52 on Gitea. The number has to begin a part of the path, alone or after `issue` |
 | `KAN-33`, in any case | None. It is always Kanban's own task |
