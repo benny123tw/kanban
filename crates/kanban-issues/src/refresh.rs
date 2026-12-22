@@ -335,13 +335,14 @@ impl<'a> Round<'a> {
         match (failed.problem, *server) {
             // A try that failed would count as the issue's turn, and the next round would ask for it last.
             (_, Server::GaveUp) => return None,
-            (_, Server::Failed(_)) | (P::PullRequest, _) => return Some(failed),
+            (_, Server::Failed(_))
+            | (P::PullRequest, _)
+            | (P::NotFound, Server::Answered | Server::Works)
+            | (P::NoPermission | P::UnexpectedAnswer, Server::Works) => return Some(failed),
             (P::TokenRefused | P::UntrustedCertificate | P::CertificateChanged | P::NoToken, _) => {
                 *server = Server::Failed(failed);
                 return Some(failed);
             }
-            (P::NotFound, Server::Answered | Server::Works)
-            | (P::NoPermission | P::UnexpectedAnswer, Server::Works) => return Some(failed),
             // It works and still answers nothing for a second issue. The rest keep what they had until the next round,
             // which asks for them first.
             (P::NoAnswer | P::Unavailable, Server::Works) => {

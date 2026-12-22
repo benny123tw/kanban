@@ -7,6 +7,9 @@ rust-version = "1.88"
 license.workspace = true
 publish = false
 
+[lints]
+workspace = true
+
 [[bin]]
 name = "uniffi-bindgen-swift"
 path = "src/main.rs"
