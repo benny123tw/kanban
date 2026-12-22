@@ -64,10 +64,12 @@ pub fn issue_server_address(system: IssueSystem, text: String) -> Option<IssueSe
 /// A connected server. Its token is never part of it.
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
 pub struct IssueServer {
-    /// New for each connection, also to the same address
+    /// New for each connection, also to the same address, and for another trusted certificate
     pub id: String,
     pub system: IssueSystem,
     pub address: IssueServerAddress,
+    /// The certificate that the connection accepts beside those that macOS trusts
+    pub trusted_certificate: Option<TrustedCertificate>,
 }
 
 impl IssueServer {
@@ -76,6 +78,7 @@ impl IssueServer {
             id: server.id.clone(),
             system: system.into(),
             address: IssueServerAddress::new(system, &server.address),
+            trusted_certificate: server.trusted_certificate.as_ref().map(Into::into),
         }
     }
 
@@ -87,6 +90,63 @@ impl IssueServer {
     }
 }
 
+/// A server's certificate that macOS refuses and the user trusts for one connection
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct TrustedCertificate {
+    /// 64 lowercase hex digits
+    pub sha256: String,
+    pub not_before_ms: u64,
+    pub not_after_ms: u64,
+}
+
+impl From<&core::TrustedCertificate> for TrustedCertificate {
+    fn from(certificate: &core::TrustedCertificate) -> Self {
+        Self {
+            sha256: certificate.sha256.to_string(),
+            not_before_ms: certificate.not_before_ms,
+            not_after_ms: certificate.not_after_ms,
+        }
+    }
+}
+
+impl TryFrom<TrustedCertificate> for core::TrustedCertificate {
+    type Error = IssueConnectionError;
+
+    fn try_from(certificate: TrustedCertificate) -> Result<Self, Self::Error> {
+        let sha256 = core::Fingerprint::parse(&certificate.sha256).ok_or_else(|| {
+            IssueConnectionError::Other {
+                message: "That isn’t the SHA-256 of a certificate.".to_owned(),
+            }
+        })?;
+        Ok(Self {
+            sha256,
+            not_before_ms: certificate.not_before_ms,
+            not_after_ms: certificate.not_after_ms,
+        })
+    }
+}
+
+/// A server's certificate that macOS refused and that the user can trust for the connection: it names the server's
+/// host, and today is within its dates.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct RefusedCertificate {
+    /// Its alternative names, or its common name when it has none
+    pub issued_to: Vec<String>,
+    /// Empty when the certificate names no issuer
+    pub issued_by: String,
+    pub certificate: TrustedCertificate,
+}
+
+impl From<&kanban_issues::RefusedCertificate> for RefusedCertificate {
+    fn from(refused: &kanban_issues::RefusedCertificate) -> Self {
+        Self {
+            issued_to: refused.issued_to.clone(),
+            issued_by: refused.issued_by.clone(),
+            certificate: (&refused.certificate).into(),
+        }
+    }
+}
+
 /// Why the last try to read an issue gave no values
 #[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
 pub enum IssueProblem {
@@ -94,6 +154,8 @@ pub enum IssueProblem {
     /// The server is restarting or busy.
     Unavailable,
     UntrustedCertificate,
+    /// The server showed another certificate than the one that the connection trusts, and macOS refuses that one too.
+    CertificateChanged,
     TokenRefused,
     NoPermission,
     /// The issue is gone, or the token cannot see it.
@@ -111,6 +173,7 @@ impl From<Problem> for IssueProblem {
             Problem::NoAnswer => Self::NoAnswer,
             Problem::Unavailable => Self::Unavailable,
             Problem::UntrustedCertificate => Self::UntrustedCertificate,
+            Problem::CertificateChanged => Self::CertificateChanged,
             Problem::TokenRefused => Self::TokenRefused,
             Problem::NoPermission => Self::NoPermission,
             Problem::NotFound => Self::NotFound,
@@ -275,7 +338,10 @@ impl From<IssueError> for IssueReadError {
         match error {
             IssueError::Task(_) => Self::Typed { message },
             IssueError::Server(ServerError { problem, .. })
-                if !matches!(problem, Problem::TokenRefused | Problem::NoPermission) =>
+                if !matches!(
+                    problem,
+                    Problem::TokenRefused | Problem::NoPermission | Problem::CertificateChanged
+                ) =>
             {
                 Self::Server { message }
             }
@@ -321,11 +387,25 @@ pub enum IssueConnectionError {
     Other {
         message: String,
     },
+    /// macOS refuses the server's certificate, and the user can trust it for this connection.
+    UntrustedCertificate {
+        message: String,
+        certificate: RefusedCertificate,
+    },
+    /// The server showed another certificate than the one that the connection trusts, and the user can trust that one.
+    CertificateChanged {
+        message: String,
+        certificate: RefusedCertificate,
+    },
 }
 
 impl std::fmt::Display for IssueConnectionError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        let (Self::Address { message } | Self::Token { message } | Self::Other { message }) = self;
+        let (Self::Address { message }
+        | Self::Token { message }
+        | Self::Other { message }
+        | Self::UntrustedCertificate { message, .. }
+        | Self::CertificateChanged { message, .. }) = self;
         f.write_str(message)
     }
 }
@@ -337,14 +417,33 @@ impl From<IssueError> for IssueConnectionError {
         let message = message(&error);
         match error {
             IssueError::NoToken(..) => Self::Token { message },
-            IssueError::Server(ServerError { problem, .. }) => match problem {
-                Problem::TokenRefused | Problem::NoPermission | Problem::NoToken => {
+            IssueError::Server(ServerError {
+                problem,
+                ref refusal,
+                ..
+            }) => match (
+                problem,
+                refusal.as_ref().and_then(|refusal| refusal.offer.as_ref()),
+            ) {
+                (Problem::UntrustedCertificate, Some(offer)) => Self::UntrustedCertificate {
+                    message,
+                    certificate: offer.into(),
+                },
+                (Problem::CertificateChanged, Some(offer)) => Self::CertificateChanged {
+                    message,
+                    certificate: offer.into(),
+                },
+                (Problem::TokenRefused | Problem::NoPermission | Problem::NoToken, _) => {
                     Self::Token { message }
                 }
-                Problem::NoAnswer | Problem::Unavailable | Problem::UntrustedCertificate => {
-                    Self::Other { message }
-                }
-                Problem::NotFound | Problem::PullRequest | Problem::UnexpectedAnswer => {
+                (
+                    Problem::NoAnswer
+                    | Problem::Unavailable
+                    | Problem::UntrustedCertificate
+                    | Problem::CertificateChanged,
+                    _,
+                ) => Self::Other { message },
+                (Problem::NotFound | Problem::PullRequest | Problem::UnexpectedAnswer, _) => {
                     Self::Address { message }
                 }
             },
@@ -411,12 +510,14 @@ impl IssueConnections {
         Ok(self.issues.open(system.into())?.check()?)
     }
 
-    /// Asks the server whether it takes the token, and saves nothing. The only call that takes a token.
+    /// Asks the server whether it takes the token, and saves nothing. The only call that takes a token. `trusted` is the
+    /// certificate that the connection accepts beside those that macOS trusts.
     pub fn connect(
         &self,
         system: IssueSystem,
         address: String,
         token: String,
+        trusted: Option<TrustedCertificate>,
     ) -> Result<Arc<CheckedIssueServer>, IssueConnectionError> {
         let address = core::ServerAddress::parse(&address).map_err(|error| {
             IssueConnectionError::Address {
@@ -430,11 +531,31 @@ impl IssueConnections {
         let token = Token::parse(&token).map_err(|error| IssueConnectionError::Token {
             message: sentence(&error),
         })?;
-        let checked = CheckedServer::check(system.into(), address, token)?;
+        let trusted = trusted
+            .map(core::TrustedCertificate::try_from)
+            .transpose()?;
+        let checked = CheckedServer::check(system.into(), address, token, trusted)?;
         Ok(Arc::new(CheckedIssueServer(checked)))
     }
 
-    /// Saves the server and its token, in place of the connection that the system had.
+    /// Asks the connected server with its token, trusting `certificate` in place of the one that the connection
+    /// trusts, and saves nothing. `save` then makes it a new connection.
+    pub fn check_certificate(
+        &self,
+        system: IssueSystem,
+        certificate: TrustedCertificate,
+    ) -> Result<Arc<CheckedIssueServer>, IssueConnectionError> {
+        let certificate = certificate.try_into()?;
+        let checked = self.issues.check_certificate(system.into(), certificate)?;
+        Ok(Arc::new(CheckedIssueServer(checked)))
+    }
+
+    /// The connection then trusts only what macOS trusts. It keeps its ID and its token.
+    pub fn stop_trusting(&self, system: IssueSystem) -> Result<(), IssueConnectionError> {
+        Ok(self.issues.stop_trusting(system.into())?)
+    }
+
+    /// Saves the server, its token, and its trusted certificate, in place of the connection that the system had.
     pub fn save(
         &self,
         checked: Arc<CheckedIssueServer>,
@@ -443,7 +564,8 @@ impl IssueConnections {
         Ok(IssueServer::new(checked.0.system(), &server))
     }
 
-    /// Deletes the token and the address. The links and the last known values of their issues stay.
+    /// Deletes the token, the address, and the trusted certificate. The links and the last known values of their issues
+    /// stay.
     pub fn disconnect(&self, system: IssueSystem) -> Result<(), IssueConnectionError> {
         Ok(self.issues.disconnect(system.into())?)
     }

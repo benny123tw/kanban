@@ -1,10 +1,12 @@
 use std::collections::hash_map::RandomState;
+use std::fmt;
 use std::fs;
 use std::hash::BuildHasher;
 use std::path::PathBuf;
 
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use serde_json::{Map, Value};
+use sha2::{Digest, Sha256};
 
 use super::key::{IssueAddress, IssueKey, IssueSystem, ServerAddress};
 use crate::config_file::{read_versioned, replace_json};
@@ -21,6 +23,9 @@ pub struct IssueServer {
     /// directories, such as those of Kanban and Kanban Dev, then never share or delete each other's.
     pub id: String,
     pub address: ServerAddress,
+    /// The one certificate that this connection accepts beside those that macOS trusts
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub trusted_certificate: Option<TrustedCertificate>,
     /// Fields from a later version, kept so that this version's writes do not drop them
     #[serde(flatten)]
     pub extra: Map<String, Value>,
@@ -32,8 +37,65 @@ impl IssueServer {
         Self {
             id: format!("{:016x}{:016x}", random(), random()),
             address,
+            trusted_certificate: None,
             extra: Map::new(),
         }
+    }
+}
+
+/// A server's certificate that macOS refuses and the user trusts. It is no secret, so it is kept in the settings.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TrustedCertificate {
+    pub sha256: Fingerprint,
+    pub not_before_ms: u64,
+    pub not_after_ms: u64,
+}
+
+/// The SHA-256 of a certificate in DER, written as 64 lowercase hex digits
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+pub struct Fingerprint([u8; 32]);
+
+impl Fingerprint {
+    pub fn of(der: &[u8]) -> Self {
+        Self(Sha256::digest(der).into())
+    }
+
+    /// Takes the hex digits in either case.
+    pub fn parse(hex: &str) -> Option<Self> {
+        let digits = hex.as_bytes();
+        if digits.len() != 64 || !digits.iter().all(u8::is_ascii_hexdigit) {
+            return None;
+        }
+        let mut bytes = [0; 32];
+        for (byte, pair) in bytes.iter_mut().zip(digits.chunks(2)) {
+            *byte = u8::from_str_radix(std::str::from_utf8(pair).ok()?, 16).ok()?;
+        }
+        Some(Self(bytes))
+    }
+}
+
+impl fmt::Display for Fingerprint {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        self.0.iter().try_for_each(|byte| write!(f, "{byte:02x}"))
+    }
+}
+
+impl fmt::Debug for Fingerprint {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "Fingerprint({self})")
+    }
+}
+
+impl Serialize for Fingerprint {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.collect_str(self)
+    }
+}
+
+impl<'de> Deserialize<'de> for Fingerprint {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let hex = String::deserialize(deserializer)?;
+        Self::parse(&hex).ok_or_else(|| serde::de::Error::custom("a SHA-256 is 64 hex digits"))
     }
 }
 
@@ -120,6 +182,19 @@ impl IssueServerStore {
     pub fn disconnect(&self, system: IssueSystem, id: &str) -> Result<(), BoardError> {
         self.change(|servers| {
             servers.slot(system).take_if(|server| server.id == id);
+        })
+    }
+
+    /// Drops the certificate that the connection with `id` trusts, unless another connection has replaced it.
+    pub fn stop_trusting(&self, system: IssueSystem, id: &str) -> Result<(), BoardError> {
+        self.change(|servers| {
+            if let Some(server) = servers
+                .slot(system)
+                .as_mut()
+                .filter(|server| server.id == id)
+            {
+                server.trusted_certificate = None;
+            }
         })
     }
 

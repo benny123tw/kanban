@@ -332,6 +332,22 @@ fn list_show_and_handoff_have_the_issue_and_ask_no_server() {
     assert_eq!(issue["values"]["read_ms"], read_ms);
     assert_eq!(issue["last_try"]["problem"], "token_refused");
     assert_eq!(f.json(&["list"])["tasks"][0]["issue"], *issue);
+
+    let changed = FailedRead {
+        ts_ms: now_ms(),
+        problem: IssueProblem::CertificateChanged,
+    };
+    copies.record(&[(key("AUTH-123"), Err(changed))]).unwrap();
+    let show = f.kan(&["show", "KAN-1"]).out;
+    assert!(
+        show.contains("\n         last try just now: the server’s certificate changed\n"),
+        "{show}"
+    );
+    let shown = f.json(&["show", "KAN-1"]);
+    assert_eq!(
+        shown["task"]["issue"]["last_try"]["problem"],
+        "certificate_changed"
+    );
 }
 
 /// The token is in a keychain file of the test. macOS finds it because the home folder of `kan` is the test's, too, so
@@ -339,7 +355,8 @@ fn list_show_and_handoff_have_the_issue_and_ask_no_server() {
 #[cfg(target_os = "macos")]
 mod with_a_server {
     use super::*;
-    use crate::server::{respond, Server};
+    use crate::server::{respond, Server, TlsServer};
+    use kanban_core::issues::{Fingerprint, TrustedCertificate};
     use std::net::TcpStream;
     use std::path::PathBuf;
     use std::sync::{Arc, Barrier, Mutex};
@@ -463,6 +480,52 @@ mod with_a_server {
         );
         assert!(handoff.contains(&issue), "{handoff}");
         assert_eq!(server.requests().len(), 1, "the handoff asks nothing");
+    }
+
+    /// The certificate of `localhost` signs itself, so macOS refuses it.
+    fn tls_server(body: &str) -> TlsServer {
+        use rustls::pki_types::{CertificateDer, PrivateKeyDer, PrivatePkcs8KeyDer};
+        let certificate =
+            include_bytes!("../../kanban-issues/src/connection/tests/localhost.cert.der");
+        let key = include_bytes!("../../kanban-issues/src/connection/tests/localhost.key.der");
+        let certificate = CertificateDer::from_slice(certificate).into_owned();
+        let key = PrivateKeyDer::Pkcs8(PrivatePkcs8KeyDer::from(key.to_vec()));
+        TlsServer::new(certificate, key, body)
+    }
+
+    fn trust(f: &Fixture, sha256: &str) {
+        let store = f.board.issue_servers();
+        let mut jira = store.load().unwrap().jira.unwrap();
+        jira.trusted_certificate = Some(TrustedCertificate {
+            sha256: Fingerprint::parse(sha256).unwrap(),
+            not_before_ms: 0,
+            not_after_ms: u64::MAX,
+        });
+        store.connect(IssueSystem::Jira, jira).unwrap();
+    }
+
+    #[test]
+    fn kan_trusts_the_certificate_that_the_connection_trusts() {
+        let f = Fixture::new();
+        let keychain = Keychain::new(&f);
+        let server = tls_server(&jira_issue("AUTH-123"));
+        keychain.connect(&f, IssueSystem::Jira, &server.address);
+        let host = server.address.trim_start_matches("https://");
+        f.kan(&["claim", "AUTH-123"]).failed(&format!(
+            "kan: Your Mac doesn’t trust the certificate of {host}: it is valid for longer than macOS allows. Kanban sent it nothing. Nothing was created."
+        ));
+        let certificate =
+            include_bytes!("../../kanban-issues/src/connection/tests/localhost.cert.der");
+        trust(&f, &Fingerprint::of(certificate).to_string());
+        let ran = f.kan(&["claim", "AUTH-123"]);
+        assert!(ran.out.starts_with("created KAN-1: "), "{ran:?}");
+        assert_eq!(server.requests().len(), 1);
+
+        trust(&f, &"0".repeat(64));
+        f.kan(&["link", "AUTH-124", "--task", "KAN-1"]).failed(&format!(
+            "kan: The certificate of {host} changed, so Kanban sent it nothing. Review it in Settings › Issues. Nothing was linked."
+        ));
+        assert_eq!(server.requests().len(), 1);
     }
 
     #[test]

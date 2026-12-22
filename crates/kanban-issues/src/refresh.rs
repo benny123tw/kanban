@@ -336,7 +336,7 @@ impl<'a> Round<'a> {
             // A try that failed would count as the issue's turn, and the next round would ask for it last.
             (_, Server::GaveUp) => return None,
             (_, Server::Failed(_)) | (P::PullRequest, _) => return Some(failed),
-            (P::TokenRefused | P::UntrustedCertificate | P::NoToken, _) => {
+            (P::TokenRefused | P::UntrustedCertificate | P::CertificateChanged | P::NoToken, _) => {
                 *server = Server::Failed(failed);
                 return Some(failed);
             }

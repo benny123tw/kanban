@@ -138,13 +138,15 @@ fn read(ctx: &Ctx, key: &IssueKey, nothing: &str) -> Result<IssueValues, Failure
     values.map_err(|error| Failure(format!("{error} {nothing}{}", sandbox_hint(&error))))
 }
 
-/// In a sandbox a server looks as if it were down, and a certificate as if it were not trusted.
+/// In a sandbox a server looks as if it were down, and a certificate as if it were not trusted or had changed.
 fn sandbox_hint(error: &IssueError) -> &'static str {
     let can_be_blocked = matches!(
         error,
         IssueError::Token(TokenError::Unreachable)
             | IssueError::Server(ServerError {
-                problem: IssueProblem::NoAnswer | IssueProblem::UntrustedCertificate,
+                problem: IssueProblem::NoAnswer
+                    | IssueProblem::UntrustedCertificate
+                    | IssueProblem::CertificateChanged,
                 ..
             })
     );
@@ -211,6 +213,7 @@ pub(crate) fn print_in_detail(issue: &TaskIssue, now: u64) {
             IssueProblem::NoAnswer => "the server didn’t answer",
             IssueProblem::Unavailable => "the server reported an error or was busy",
             IssueProblem::UntrustedCertificate => "your Mac doesn’t trust the server’s certificate",
+            IssueProblem::CertificateChanged => "the server’s certificate changed",
             IssueProblem::TokenRefused => "the server refused the token",
             IssueProblem::NoPermission => "the token can’t read it",
             IssueProblem::NotFound => "deleted, or your token can’t see it",

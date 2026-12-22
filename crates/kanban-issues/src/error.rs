@@ -3,6 +3,7 @@ use std::fmt;
 use kanban_core::issues::{IssueAddress, ServerAddress};
 use kanban_core::{BoardError, FailedRead, IssueKey, IssueProblem, IssueSystem};
 
+use crate::tls::{CertificateRefusal, RefusalReason};
 use crate::token::TokenError;
 
 /// Why an issue could not be read. The text is for people, and it never holds a token.
@@ -29,6 +30,8 @@ pub struct ServerError {
     pub key: Option<IssueKey>,
     pub problem: IssueProblem,
     pub ts_ms: u64,
+    /// Why macOS refused the certificate, when it did and Kanban could read the certificate
+    pub refusal: Option<Box<CertificateRefusal>>,
 }
 
 impl ServerError {
@@ -93,9 +96,17 @@ impl ServerError {
             (IssueProblem::Unavailable, _) => format!(
                 "{host} can’t answer right now. It may be restarting or busy, so try again in a few minutes."
             ),
-            (IssueProblem::UntrustedCertificate, _) => format!(
-                "Your Mac doesn’t trust the certificate of {host}, so Kanban sent it nothing."
-            ),
+            (IssueProblem::UntrustedCertificate, _) => match self.refusal_clause() {
+                Some(why) => format!(
+                    "Your Mac doesn’t trust the certificate of {host}: {why}. Kanban sent it nothing."
+                ),
+                None => format!(
+                    "Your Mac doesn’t trust the certificate of {host}, so Kanban sent it nothing."
+                ),
+            },
+            (IssueProblem::CertificateChanged, _) => {
+                format!("The certificate of {host} changed, so Kanban sent it nothing.")
+            }
             (IssueProblem::TokenRefused, _) => format!("{system} refused the token."),
             (IssueProblem::NoPermission, None) => {
                 let hint = match self.system {
@@ -131,9 +142,22 @@ impl ServerError {
         }
     }
 
+    fn refusal_clause(&self) -> Option<&'static str> {
+        match self.refusal.as_ref()?.reason {
+            RefusalReason::TooLong => Some("it is valid for longer than macOS allows"),
+            RefusalReason::Expired => Some("it has expired"),
+            RefusalReason::NotValidYet => Some("it isn’t valid yet"),
+            RefusalReason::UnknownIssuer => {
+                Some("it was issued by an authority that your Mac doesn’t trust")
+            }
+            RefusalReason::Other => None,
+        }
+    }
+
     fn remedy(&self) -> &'static str {
         match self.problem {
             IssueProblem::TokenRefused => " Change it in Settings › Issues.",
+            IssueProblem::CertificateChanged => " Review it in Settings › Issues.",
             _ => "",
         }
     }

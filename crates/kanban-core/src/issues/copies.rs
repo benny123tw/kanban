@@ -27,6 +27,8 @@ pub enum IssueProblem {
     Unavailable,
     /// The Mac does not trust the server's certificate.
     UntrustedCertificate,
+    /// The connection trusts one certificate that macOS refuses, and the server showed another one that macOS refuses.
+    CertificateChanged,
     /// 401
     TokenRefused,
     /// 403: the token is good, but it may not read this

@@ -1,10 +1,11 @@
 pub(crate) mod server;
 
 use super::*;
+use crate::certificate::tests::{TestAuthority, TestCertificate, Validity};
 use crate::token::TokenError;
 use kanban_core::issues::TaskIssue;
 use kanban_core::{BoardError, Kanban, TaskCommand, TypedKey};
-use server::{redirect, respond, Server};
+use server::{redirect, respond, Server, TlsServer};
 use std::collections::BTreeMap;
 use std::io::{ErrorKind, Read, Write};
 use std::net::TcpListener;
@@ -42,7 +43,7 @@ fn connection_with(
     timeout: Duration,
 ) -> Connection {
     let address = ServerAddress::parse(address).unwrap();
-    Connection::with(system, address, &token(), proxy, timeout)
+    Connection::with(system, address, &token(), None, proxy, timeout)
 }
 
 const JIRA_ISSUE: &str = r#"{"id": "1", "key": "AUTH-123", "fields": {
@@ -478,7 +479,7 @@ impl Fixture {
 
 fn checked(system: IssueSystem, server: &Server) -> Result<CheckedServer, IssueError> {
     let address = ServerAddress::parse(&server.address).unwrap();
-    CheckedServer::check(system, address, token())
+    CheckedServer::check(system, address, token(), None)
 }
 
 fn accepting_server() -> Server {
@@ -581,6 +582,7 @@ fn only_the_app_names_the_permission_for_the_local_network() {
             key: None,
             problem,
             ts_ms: 1,
+            refusal: None,
         })
     };
     let silent = error("http://gitea.local:3000", IssueProblem::NoAnswer);
@@ -606,6 +608,7 @@ fn no_permission_for_one_issue_says_nothing_about_the_others() {
             key,
             problem,
             ts_ms: 1,
+            refusal: None,
         };
         IssueError::from(error).reason()
     };
@@ -730,4 +733,291 @@ fn a_server_without_a_connection_or_a_token_is_not_asked() {
         1,
         "only the check of the connection"
     );
+}
+
+/// The answer of a Jira server both to the check and to a read
+fn jira_answer() -> String {
+    JIRA_ISSUE.replacen('{', r#"{"displayName": "Dana Reyes", "#, 1)
+}
+
+fn tls_connection(server: &TlsServer, trusted: Option<&TestCertificate>) -> Connection {
+    let address = ServerAddress::parse(&server.address).unwrap();
+    let trusted = trusted.map(TestCertificate::fingerprint);
+    Connection::with(IssueSystem::Jira, address, &token(), trusted, None, TIMEOUT)
+}
+
+/// What the user can trust, after an error that offers it
+fn offer(error: &ServerError) -> TrustedCertificate {
+    let refusal = error.refusal.as_ref().expect("a refused certificate");
+    refusal
+        .offer
+        .as_ref()
+        .expect("an offer")
+        .certificate
+        .clone()
+}
+
+#[test]
+fn a_certificate_that_macos_refuses_can_be_trusted_for_one_connection() {
+    let authority = TestAuthority::new();
+    let long = authority.issue(&["localhost"], Validity::long());
+    let server = long.serve(&jira_answer());
+    let error = tls_connection(&server, None)
+        .read(&key("AUTH-123"))
+        .unwrap_err();
+    assert_eq!(error.problem, IssueProblem::UntrustedCertificate);
+    let refusal = error.refusal.as_deref().unwrap();
+    let offered = refusal.offer.as_ref().unwrap();
+    assert_eq!(offered.issued_to, ["localhost"]);
+    assert_eq!(offered.issued_by, TestAuthority::NAME);
+    assert_eq!(offered.certificate, long.trusted());
+    let host = server.address.trim_start_matches("https://");
+    if cfg!(target_vendor = "apple") {
+        let text = format!("Your Mac doesn’t trust the certificate of {host}: it is valid for longer than macOS allows. Kanban sent it nothing.");
+        assert_eq!(error.to_string(), text);
+        assert_eq!(IssueError::from(error.clone()).reason(), text);
+    }
+    assert_eq!((server.connections(), server.requests().len()), (1, 0));
+
+    let jira = tls_connection(&server, Some(&long));
+    jira.check().unwrap();
+    let issue = jira.read(&key("AUTH-123")).unwrap();
+    assert_eq!(issue.title, "Login redirect drops the query string");
+    let requests = server.requests();
+    assert_eq!(requests.len(), 2);
+    assert!(requests.iter().all(|request| request.contains(TOKEN)));
+}
+
+#[test]
+fn another_certificate_than_the_trusted_one_is_a_changed_one() {
+    let authority = TestAuthority::new();
+    let (trusted, shown) = (
+        authority.issue(&["localhost"], Validity::long()),
+        authority.issue(&["localhost"], Validity::long()),
+    );
+    let server = shown.serve(&jira_answer());
+    let jira = tls_connection(&server, Some(&trusted));
+    let error = jira.read(&key("AUTH-123")).unwrap_err();
+    assert_eq!(error.problem, IssueProblem::CertificateChanged);
+    assert_eq!(offer(&error), shown.trusted());
+    let host = server.address.trim_start_matches("https://");
+    let text = format!("The certificate of {host} changed, so Kanban sent it nothing.");
+    assert_eq!(
+        error.to_string(),
+        format!("{text} Review it in Settings › Issues.")
+    );
+    assert_eq!(IssueError::from(error).reason(), text);
+    assert!(server.requests().is_empty());
+}
+
+#[test]
+fn a_certificate_for_another_name_or_out_of_its_dates_is_not_offered() {
+    let authority = TestAuthority::new();
+    let expired = Validity {
+        from: crate::certificate::tests::days(-800),
+        to: crate::certificate::tests::days(-400),
+    };
+    for (certificate, reason) in [
+        (authority.issue(&["other.test"], Validity::long()), None),
+        (
+            authority.issue(&["localhost"], expired),
+            Some(": it has expired. Kanban sent it nothing."),
+        ),
+    ] {
+        let server = certificate.serve(&jira_answer());
+        for trusted in [None, Some(&certificate)] {
+            let error = tls_connection(&server, trusted)
+                .read(&key("AUTH-1"))
+                .unwrap_err();
+            assert_eq!(error.problem, IssueProblem::UntrustedCertificate);
+            assert_eq!(error.refusal.as_ref().unwrap().offer, None);
+            if let Some(reason) = reason {
+                assert!(error.to_string().ends_with(reason), "{error}");
+            }
+        }
+        assert!(server.requests().is_empty());
+    }
+}
+
+#[test]
+fn a_trusted_certificate_works_through_a_proxy() {
+    let long = TestAuthority::new().issue(&["localhost"], Validity::long());
+    let server = long.serve(&jira_answer());
+    let proxy = Server::tunnel_to(&server.address);
+    let address = ServerAddress::parse(&server.address).unwrap();
+    let proxied = Some(Proxy::new(&proxy.address).unwrap());
+    let trusted = Some(long.fingerprint());
+    let jira = Connection::with(
+        IssueSystem::Jira,
+        address,
+        &token(),
+        trusted,
+        proxied,
+        TIMEOUT,
+    );
+    assert!(jira.read(&key("AUTH-123")).is_ok());
+    let host = server.address.trim_start_matches("https://");
+    let asked = proxy.requests();
+    assert!(
+        asked[0].starts_with(&format!("CONNECT {host} ")),
+        "{asked:?}"
+    );
+    assert!(!asked[0].contains(TOKEN), "{asked:?}");
+    assert_eq!(server.requests().len(), 1);
+}
+
+#[test]
+fn http_and_a_server_that_does_not_answer_offer_nothing() {
+    let certificate = TestAuthority::new().issue(&["localhost"], Validity::long());
+    let server = Server::json(JIRA_ISSUE);
+    let address = ServerAddress::parse(&server.address).unwrap();
+    let trusted = Some(certificate.fingerprint());
+    let jira = Connection::with(IssueSystem::Jira, address, &token(), trusted, None, TIMEOUT);
+    assert!(jira.read(&key("AUTH-123")).is_ok());
+
+    let free = TcpListener::bind("127.0.0.1:0")
+        .unwrap()
+        .local_addr()
+        .unwrap();
+    let address = ServerAddress::parse(&format!("https://localhost:{}", free.port())).unwrap();
+    let jira = Connection::with(IssueSystem::Jira, address, &token(), trusted, None, TIMEOUT);
+    let error = jira.read(&key("AUTH-123")).unwrap_err();
+    assert_eq!(
+        (error.problem, error.refusal),
+        (IssueProblem::NoAnswer, None)
+    );
+}
+
+impl Fixture {
+    /// Saves a connection that trusts `trusted`, without asking the server.
+    fn connect_trusting(&self, server: &TlsServer, trusted: &TestCertificate) -> IssueServer {
+        let saved = IssueServer {
+            trusted_certificate: Some(trusted.trusted()),
+            ..IssueServer::new(ServerAddress::parse(&server.address).unwrap())
+        };
+        self.tokens.write(&saved, &token()).unwrap();
+        self.board
+            .issue_servers()
+            .connect(IssueSystem::Jira, saved.clone())
+            .unwrap();
+        saved
+    }
+}
+
+fn server_error(error: IssueError) -> ServerError {
+    match error {
+        IssueError::Server(error) => error,
+        other => panic!("{other:?}"),
+    }
+}
+
+#[test]
+fn trust_and_connect_keeps_the_certificate_with_that_connection_alone() {
+    let f = Fixture::new();
+    let long = TestAuthority::new().issue(&["localhost"], Validity::long());
+    let server = long.serve(&jira_answer());
+    let address = ServerAddress::parse(&server.address).unwrap();
+    let check =
+        |trusted| CheckedServer::check(IssueSystem::Jira, address.clone(), token(), trusted);
+    let refused = server_error(check(None).err().unwrap());
+    let checked = check(Some(offer(&refused))).unwrap();
+    let saved = f.issues().save(&checked).unwrap();
+    assert_eq!(saved.trusted_certificate, Some(long.trusted()));
+    assert_eq!(f.servers().jira, Some(saved.clone()));
+    let jira = f.issues().open(IssueSystem::Jira).unwrap();
+    assert!(jira.read(&key("AUTH-123")).is_ok());
+
+    let other = accepting_server();
+    f.connect(IssueSystem::Gitea, &other).unwrap();
+    assert_eq!(f.servers().gitea.unwrap().trusted_certificate, None);
+    let again = check(None).err().unwrap();
+    assert_eq!(
+        server_error(again).problem,
+        IssueProblem::UntrustedCertificate
+    );
+    assert_eq!(f.servers().jira, Some(saved));
+}
+
+#[test]
+fn stop_trusting_and_disconnect_delete_the_trusted_certificate() {
+    let f = Fixture::new();
+    let long = TestAuthority::new().issue(&["localhost"], Validity::long());
+    let server = long.serve(&jira_answer());
+    let saved = f.connect_trusting(&server, &long);
+    f.issues().stop_trusting(IssueSystem::Gitea).unwrap();
+    assert_eq!(f.servers().jira, Some(saved.clone()));
+    f.issues().stop_trusting(IssueSystem::Jira).unwrap();
+    let kept = f.servers().jira.unwrap();
+    assert_eq!(
+        (&kept.id, kept.trusted_certificate.as_ref()),
+        (&saved.id, None)
+    );
+    let error = f
+        .issues()
+        .open(IssueSystem::Jira)
+        .unwrap()
+        .check()
+        .err()
+        .unwrap();
+    assert_eq!(
+        server_error(error).problem,
+        IssueProblem::UntrustedCertificate
+    );
+
+    f.connect_trusting(&server, &long);
+    f.issues().disconnect(IssueSystem::Jira).unwrap();
+    assert_eq!(f.servers(), IssueServers::default());
+    assert!(
+        !std::fs::read_to_string(f.dir.path().join("issue-servers.json"))
+            .unwrap()
+            .contains(&long.fingerprint().to_string())
+    );
+}
+
+#[test]
+fn a_new_certificate_is_checked_before_the_connection_trusts_it() {
+    let f = Fixture::new();
+    let authority = TestAuthority::new();
+    let (old, new) = (
+        authority.issue(&["localhost"], Validity::long()),
+        authority.issue(&["localhost"], Validity::long()),
+    );
+    let server = new.serve(&jira_answer());
+    let saved = f.connect_trusting(&server, &old);
+    let changed = f
+        .issues()
+        .open(IssueSystem::Jira)
+        .unwrap()
+        .check()
+        .err()
+        .unwrap();
+    let changed = server_error(changed);
+    assert_eq!(changed.problem, IssueProblem::CertificateChanged);
+
+    let other = authority.issue(&["localhost"], Validity::long());
+    let wrong = f
+        .issues()
+        .check_certificate(IssueSystem::Jira, other.trusted());
+    let wrong = server_error(wrong.err().unwrap());
+    assert_eq!(wrong.problem, IssueProblem::CertificateChanged);
+    assert_eq!(f.servers().jira, Some(saved.clone()));
+
+    let checked = f
+        .issues()
+        .check_certificate(IssueSystem::Jira, offer(&changed));
+    let trusted = f.issues().save(&checked.unwrap()).unwrap();
+    assert_ne!(trusted.id, saved.id);
+    assert_eq!(trusted.trusted_certificate, Some(new.trusted()));
+    assert_eq!(f.tokens.ids(), std::slice::from_ref(&trusted.id));
+    let jira = f.issues().open(IssueSystem::Jira).unwrap();
+    assert!(jira.read(&key("AUTH-123")).is_ok());
+
+    f.issues().disconnect(IssueSystem::Jira).unwrap();
+    let error = f
+        .issues()
+        .check_certificate(IssueSystem::Jira, new.trusted());
+    assert!(matches!(
+        error,
+        Err(IssueError::NotConnected(IssueSystem::Jira))
+    ));
 }

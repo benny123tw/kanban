@@ -14,4 +14,4 @@ pub use copies::{
 };
 pub use key::{IssueAddress, IssueKey, IssueSystem, ServerAddress, TypedKey};
 pub use remote::{GitRemote, GitRemotes};
-pub use servers::{IssueServer, IssueServerStore, IssueServers};
+pub use servers::{Fingerprint, IssueServer, IssueServerStore, IssueServers, TrustedCertificate};
