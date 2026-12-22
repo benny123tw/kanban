@@ -62,7 +62,6 @@ impl Fixture {
     }
 }
 
-/// Answers every request with `status` and `body`.
 fn server(status: &'static str, body: &'static str) -> String {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let address = format!("http://{}", listener.local_addr().unwrap());
@@ -130,7 +129,6 @@ fn an_address_is_read_while_it_is_typed() {
 fn connect_saves_nothing_and_says_what_to_change() {
     use IssueConnectionError::{Address, Other, Token};
 
-    // Nothing in the address or the token is wrong when the server does not answer.
     let f = Fixture::new();
     let nobody = TcpListener::bind("127.0.0.1:0").unwrap();
     let nowhere = format!("http://{}", nobody.local_addr().unwrap());
@@ -247,12 +245,10 @@ fn the_snapshot_counts_the_linked_tasks_that_are_not_archived() {
     assert_eq!(linked.get(&IssueSystem::Gitea), None);
 }
 
-/// The certificate of `localhost` and `127.0.0.1` that signs itself, which nothing on the Mac trusts
 const CERTIFICATE: &[u8] =
     include_bytes!("../../kanban-issues/src/connection/tests/localhost.cert.der");
 const KEY: &[u8] = include_bytes!("../../kanban-issues/src/connection/tests/localhost.key.der");
 
-/// A server that shows the committed certificate of `localhost`
 fn tls_server(body: &str) -> server::TlsServer {
     use rustls::pki_types::{CertificateDer, PrivateKeyDer, PrivatePkcs8KeyDer};
     let certificate = CertificateDer::from_slice(CERTIFICATE).into_owned();

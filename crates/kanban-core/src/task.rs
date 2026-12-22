@@ -11,7 +11,6 @@ use crate::paths::{TASKS_FILE, TASKS_LOCK_FILE};
 
 const TASK_SCHEMA_VERSION: u32 = 1;
 pub const TASK_ID_PREFIX: &str = "KAN-";
-/// `TaskOp::by` for the app's automatic archive
 pub const BY_AUTO: &str = "auto";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -27,41 +26,29 @@ pub enum TaskOpKind {
     Reopen,
     Archive,
     Unarchive,
-    /// Replaces the derived intent; no text restores it
     Intent,
-    /// Replaces the derived next step until a later `NEXT:` line; no text restores it
     NextStep,
-    /// Hides `session` from the unassigned list. Names no task.
     Dismiss,
-    /// Returns a dismissed `session` to the unassigned list. Names no task.
     Undismiss,
-    /// Keeps an unfinished task at the top of wherever its state puts it
     Pin,
     Unpin,
-    /// Keeps an unfinished task from asking for your attention until `until_ms`
     Snooze,
     Unsnooze,
-    /// Links the task to `issue`, in place of the one it had
     Link,
     Unlink,
-    /// Keeps `issue` from being suggested for the task again
     Decline,
 }
 
-/// One line of `tasks.jsonl`. Fields are optional depending on the op.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct TaskOp {
     #[serde(default)]
     pub v: u32,
     pub ts_ms: u64,
     pub op: TaskOpKind,
-    /// Task id (optional for release, absent for dismiss and undismiss)
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub task: Option<String>,
-    /// Session key that performed the op, "claude:<id>"; None when a human ran it from a terminal
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub session: Option<String>,
-    /// create title, note body, block reason, or edited intent or next step
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub text: Option<String>,
     /// "agent" | "user" | [`BY_AUTO`]
@@ -73,13 +60,10 @@ pub struct TaskOp {
     pub worktree: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub branch: Option<String>,
-    /// When a snooze ends
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub until_ms: Option<u64>,
-    /// Only in a `create`: the ID of the project the task was created in
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub project: Option<String>,
-    /// The issue that a `link` adds, an `unlink` takes away, or a `decline` refuses
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub issue: Option<IssueKey>,
 }
@@ -112,7 +96,6 @@ pub enum TaskStatus {
     Done,
 }
 
-/// (repo, branch) binding. Sessions on the same repo and branch are auto-assigned to this task.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct Binding {
     pub repo_id: String,
@@ -126,10 +109,8 @@ pub struct TaskNote {
     pub op: TaskOpKind,
     pub text: Option<String>,
     pub session: Option<String>,
-    /// The issue of a `link` or an `unlink`
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub issue: Option<IssueKey>,
-    /// The op's `by`. Not part of the JSON that `kan` prints.
     #[serde(skip)]
     pub by: Option<String>,
 }
@@ -147,7 +128,6 @@ impl TaskNote {
     }
 }
 
-/// A hand edit of a task's intent or next step.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TaskEdit {
     pub text: String,
@@ -165,39 +145,30 @@ pub struct Task {
     pub blocked_reason: Option<String>,
     pub done_ms: Option<u64>,
     pub archived_ms: Option<u64>,
-    /// `by` of the `archive` op, while the task is archived
     pub archived_by: Option<String>,
     pub bindings: Vec<Binding>,
-    /// Where it was created or claimed, in order, from the ops that name a repository
     pub repo_ids: Vec<String>,
-    /// The `create` op's project
     pub project: Option<String>,
     pub issue: Option<IssueKey>,
-    /// Those that were declined, and those that were unlinked
     pub declined_issues: Vec<IssueKey>,
-    /// The `create` op, which `activity` leaves out
     pub creation: TaskNote,
     pub activity: Vec<TaskNote>,
     pub intent_edit: Option<TaskEdit>,
     pub next_step_edit: Option<TaskEdit>,
     pub pinned: bool,
-    /// When the last snooze ends. It stays after that time has passed, until a new snooze or `done`.
+    /// Stays set after that time has passed.
     pub snooze_until_ms: Option<u64>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct TaskLedger {
-    /// In creation order
     pub tasks: Vec<Task>,
-    /// session key → task id (last claim wins)
     pub claims: HashMap<String, String>,
-    /// Sessions that ran `release` after their last claim. An explicit release must stick: it also stops
-    /// a `/clear` successor from inheriting a claim (see `board::effective_claim` / `AssignmentLookup`).
+    /// An explicit release must stick: it also stops a `/clear` successor from inheriting a claim.
     pub released: HashSet<String>,
-    /// Per session, every explicit claim (`Some(task id)`) and release (`None`) with its time, in order. Lets a
-    /// `/clear` handoff read the old session's claim as it was at the handoff, unaffected by later ops.
+    /// Each claim (`Some(task id)`) and release (`None`) with its time, so that a `/clear` handoff can read the old
+    /// session's claim as it was at the handoff.
     pub history: HashMap<String, Vec<(u64, Option<String>)>>,
-    /// Sessions hidden from the unassigned list. A task's ownership, by claim or branch, comes first.
     pub dismissed: HashSet<String>,
     pub bad_lines: u64,
 }
@@ -262,7 +233,7 @@ pub fn parse_task_ops(text: &str) -> (Vec<TaskOp>, u64) {
     (ops, bad)
 }
 
-/// Replay ops (file order is time order: the CLI appends under the lock).
+/// File order is time order, because every writer appends under the lock.
 pub fn fold_tasks(ops: &[TaskOp]) -> TaskLedger {
     let mut ledger = TaskLedger::default();
     let mut index: HashMap<String, usize> = HashMap::new();
@@ -273,7 +244,7 @@ pub fn fold_tasks(ops: &[TaskOp]) -> TaskLedger {
                 continue;
             };
             if index.contains_key(&k) {
-                continue; // Duplicate create: the first one wins
+                continue;
             }
             let mut task = Task {
                 id,
@@ -433,7 +404,6 @@ fn task_edit(op: &TaskOp) -> Option<TaskEdit> {
     })
 }
 
-/// The repository of a `create` or `claim`, and the binding of its feature branch.
 fn record_git(task: &mut Task, op: &TaskOp) {
     if let Some(repo) = op.repo_id.as_ref().filter(|r| !task.repo_ids.contains(r)) {
         task.repo_ids.push(repo.clone());
@@ -457,7 +427,6 @@ fn record_git(task: &mut Task, op: &TaskOp) {
     }
 }
 
-/// Read/write `tasks.jsonl`. Every write takes `tasks.lock` (O_EXCL create as a lock; std only).
 #[derive(Debug, Clone)]
 pub struct TaskStore {
     dir: PathBuf,
@@ -481,7 +450,6 @@ impl TaskStore {
         Ok(replay_task_log(&read_task_log(&self.path())?))
     }
 
-    /// Under the lock, read current state, let `f` decide which ops to append, then append. Returns `f`'s result.
     pub fn transact<T>(
         &self,
         f: impl FnOnce(&TaskLedger) -> Result<(Vec<TaskOp>, T), BoardError>,
@@ -491,7 +459,6 @@ impl TaskStore {
         self.append_locked(f)
     }
 
-    /// `transact` without creating a missing data directory. Then `f` does not run and the result is None.
     pub fn transact_existing<T>(
         &self,
         f: impl FnOnce(&TaskLedger) -> Result<(Vec<TaskOp>, T), BoardError>,
@@ -552,7 +519,6 @@ fn replay_task_log(log: &[u8]) -> TaskLedger {
     ledger
 }
 
-/// Open for append; new files are mode 0600.
 pub fn open_append(path: &Path) -> io::Result<std::fs::File> {
     let mut o = OpenOptions::new();
     o.create(true).append(true);

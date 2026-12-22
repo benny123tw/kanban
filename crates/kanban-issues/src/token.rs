@@ -7,7 +7,6 @@ use kanban_core::BoardError;
 /// A line for `security -i` holds the token as hex, and `security` cuts a line at 4,096 characters.
 const MAX_CHARS: usize = 1024;
 
-/// A personal access token. Its `Debug` text leaves the token out.
 #[derive(Clone, PartialEq, Eq)]
 pub struct Token(String);
 
@@ -36,10 +35,8 @@ impl fmt::Debug for Token {
     }
 }
 
-/// Where tokens are kept. A token belongs to the ID and the address of its server.
 pub trait TokenStore: Send + Sync {
-    /// None when the store has no token for this ID and this address. The address is in a file that others can edit, and
-    /// the token must not follow it to another server.
+    /// The address is in a file that others can edit, and the token must not follow it to another server.
     fn read(&self, server: &IssueServer) -> Result<Option<Token>, TokenError>;
 
     /// Ok means that the token can be read back.
@@ -65,11 +62,9 @@ impl<T: TokenStore + ?Sized> TokenStore for Arc<T> {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TokenError {
-    /// macOS would ask for the password in a dialog, so Kanban did not try.
     Locked,
     /// A sandbox can block the keychain. So can a session without one, such as over SSH.
     Unreachable,
-    /// The exit status of `security`, or None when it was stopped
     Refused(Option<i32>),
 }
 

@@ -175,7 +175,7 @@ fn watchdog_exits_0_when_stdin_never_closes() {
         .args(["--agent", "claude"])
         .env("KANBAN_HOME", d.path())
         .env("KANBAN_HOOK_WATCHDOG_MS", "300")
-        .stdin(Stdio::piped()) // leave stdin open
+        .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .spawn()
         .unwrap();
@@ -216,7 +216,6 @@ fn unwritable_home_still_exit_0() {
 
 #[test]
 fn claude_session_start_does_not_touch_the_env_file() {
-    // A nested agent would inherit an exported override and target the parent session.
     let d = tempfile::tempdir().unwrap();
     let envf = d.path().join("claude-env.sh");
     let o = run(
@@ -259,8 +258,6 @@ fn clear_handoff_across_directories_needs_no_readable_branch() {
     assert!(lines(&home).iter().all(|line| line["event"] != GIT_LINE));
 }
 
-/// `/clear` in `from`, in a session that claimed a task, starts a new session in `to`. The result
-/// tells whether the new session has the task.
 fn clear_between(home: &Path, from: &Path, to: &Path) -> impl Fn() -> bool {
     use kanban_core::{now_ms, Assignment, ClaimTarget, Kanban};
 
@@ -362,7 +359,6 @@ fn git(dir: &Path, args: &[&str]) {
     );
 }
 
-/// `root/name` with one commit on `feature/login`.
 fn repository(root: &Path, name: &str) -> PathBuf {
     let dir = root.join(name);
     std::fs::create_dir_all(&dir).unwrap();
@@ -371,7 +367,6 @@ fn repository(root: &Path, name: &str) -> PathBuf {
     dir
 }
 
-/// Makes the branch unreadable for git, without a permission error.
 fn break_branch(repo: &Path) {
     let file = repo.join(".git/refs/heads/feature/login");
     std::fs::write(file, "not a commit\n").unwrap();
@@ -390,7 +385,6 @@ fn payload(cwd: &Path, event: &str, detail: Value) -> Vec<u8> {
     payload.to_string().into_bytes()
 }
 
-/// Runs the hook for one event in `cwd`. Returns the event line and the Git line after it, if any.
 fn record(
     home: &Path,
     cwd: &Path,
@@ -418,7 +412,6 @@ fn record(
     (line, git_line)
 }
 
-/// `(repo_id, worktree, branch)` of a Git line, each None when the line has no such field.
 fn git_fields(line: &Option<Value>) -> [Option<&str>; 3] {
     let line = line.as_ref().expect("a Git line");
     ["repo_id", "worktree", "branch"].map(|name| line.get(name).map(|v| v.as_str().unwrap()))
@@ -430,8 +423,6 @@ fn temp_root() -> (tempfile::TempDir, PathBuf) {
     (dir, root)
 }
 
-/// A `git` that runs `first` before the real one when its arguments match `pattern`. Returns a `PATH`
-/// that finds it.
 fn fake_git(root: &Path, pattern: &str, first: &str) -> String {
     use std::os::unix::fs::PermissionsExt;
     let path = std::env::var("PATH").unwrap();
@@ -680,7 +671,6 @@ fn a_git_that_hangs_costs_only_what_it_was_asked_for() {
     }
 }
 
-/// A hook that has written its event line and waits for git to read the branch.
 struct Waiting {
     hook: std::process::Child,
     release: PathBuf,
@@ -768,7 +758,6 @@ fn a_session_is_on_the_current_branch_while_its_prompt_waits_for_git() {
     let branch = || {
         let snapshot = kanban.snapshot(now_ms()).unwrap();
         let session = snapshot.session("claude:s").unwrap();
-        // `kan claim` binds this.
         session.git_info().unwrap().branch
     };
     assert_eq!(branch().as_deref(), Some("feature/login"));

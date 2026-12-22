@@ -5,8 +5,8 @@ use std::time::{Duration, Instant, SystemTime};
 
 use crate::error::BoardError;
 
-/// A lock file created with `O_EXCL`, removed on drop. Writers of `tasks.jsonl` and rotators of the
-/// event log each use their own, so a task write never waits for a rotation.
+/// Writers of `tasks.jsonl` and rotators of the event log each use a lock file of their own, so a task write never
+/// waits for a rotation.
 pub(crate) struct FileLock {
     path: PathBuf,
     _guard: Option<File>,
@@ -46,7 +46,6 @@ impl FileLock {
 }
 
 impl FileLock {
-    /// Takes the lock without waiting. An abandoned lock older than the stale age can be replaced.
     pub(crate) fn try_acquire(path: &Path) -> Result<Option<FileLock>, BoardError> {
         for _ in 0..2 {
             match OpenOptions::new().write(true).create_new(true).open(path) {
@@ -114,8 +113,8 @@ fn try_guard(_file: &File, _path: &Path) -> Result<bool, BoardError> {
     Ok(true)
 }
 
-/// Waits for an advisory lock on an open file or directory. The system releases it when the process exits, so a
-/// crash never leaves it behind, and it is never taken from a live holder.
+/// The system releases the lock when the process exits, so a crash never leaves it behind, and it is never taken from a
+/// live holder.
 pub(crate) fn lock_exclusive(file: &File, path: &Path) -> Result<(), BoardError> {
     #[cfg(unix)]
     {
@@ -142,7 +141,6 @@ fn is_stale(path: &Path) -> bool {
         .is_some_and(|age| age > LOCK_STALE_AFTER)
 }
 
-/// Past this age, the next writer removes a lock file as one that a writer left when it exited.
 pub const LOCK_STALE_AFTER: Duration = Duration::from_secs(10);
 
 impl Drop for FileLock {

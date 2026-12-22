@@ -1,5 +1,3 @@
-//! Shared CLI and UniFFI fixture with a claimed session, an unassigned session, and a done task.
-
 use std::{fs, path::Path};
 
 use kanban_core::{now_ms, paths};

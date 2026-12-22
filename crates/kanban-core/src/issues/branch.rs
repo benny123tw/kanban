@@ -1,5 +1,3 @@
-//! The issues that a branch may name. Only a server can say whether one exists.
-
 use std::collections::HashMap;
 
 use super::copies::{IssueCopies, IssueValues, TaskIssue};
@@ -10,39 +8,32 @@ use crate::board::{BoardSnapshot, TaskView};
 use crate::task::TaskStatus;
 use crate::BoardLogs;
 
-/// For one branch. Each one costs a request.
+/// Each one costs a request.
 const MAX_CANDIDATES: usize = 3;
 
-/// The issues that the branch of a task may name
 #[derive(Debug, Clone, PartialEq)]
 pub struct BranchIssues {
     pub branch: String,
-    /// At least one, in the order in which they are suggested
     pub candidates: Vec<Candidate>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Candidate {
-    /// What the connected server said about it
     pub issue: TaskIssue,
-    /// The user said that the task is not about it, or it was unlinked from the task.
     pub declined: bool,
 }
 
 impl BranchIssues {
-    /// The first issue that the server confirmed and nobody declined. Its key is the server's.
     pub fn suggested(&self) -> Option<&IssueValues> {
         let mut open = self.open();
         open.find_map(|issue| issue.values.as_ref().filter(|_| !issue.is_refuted()))
     }
 
-    /// The candidates that nobody declined
     pub fn open(&self) -> impl Iterator<Item = &TaskIssue> {
         let open = self.candidates.iter().filter(|c| !c.declined);
         open.map(|candidate| &candidate.issue)
     }
 
-    /// Whether both have the same candidates and suggest the same, whenever the server was asked
     pub fn says_the_same(&self, other: &Self) -> bool {
         let keys = |issues: &Self| -> Vec<IssueKey> {
             issues.open().map(|issue| issue.key.clone()).collect()
@@ -60,8 +51,6 @@ impl BranchIssues {
 }
 
 impl IssueServers {
-    /// The issues of the connected servers that `branch` may name. `origin` is the remote of the branch's repository,
-    /// and is asked for only when the branch has the number of a Gitea issue, which says nothing about its repository.
     pub fn named_by(
         &self,
         branch: &str,
@@ -160,8 +149,6 @@ fn is_separator(c: char) -> bool {
     !c.is_ascii_alphanumeric()
 }
 
-/// Finds what the branches of the open tasks without an issue may name, for a board that suggests issues. `origin` gives
-/// the remote of a repository by its ID.
 pub fn read_branches(
     snapshot: &mut BoardSnapshot,
     logs: &BoardLogs,
@@ -196,7 +183,6 @@ pub fn read_branches(
     }
 }
 
-/// The repositories whose remote `read_branches` asks for, so that Git can read them all at once before
 pub fn remotes_to_read<'a>(snapshot: &'a BoardSnapshot, servers: &IssueServers) -> Vec<&'a str> {
     if servers.gitea.is_none() {
         return Vec::new();
@@ -209,14 +195,12 @@ pub fn remotes_to_read<'a>(snapshot: &'a BoardSnapshot, servers: &IssueServers) 
     repo_ids
 }
 
-/// The branch of an open task without an issue
 fn branch_to_read(task: &TaskView) -> Option<(&str, Option<&str>)> {
     let wants_issue = task.status != TaskStatus::Done && task.issue.is_none();
     wants_issue.then(|| branch_of(task))?
 }
 
-/// The branch that the card shows, with the repository that it is in: the one of the newest session that has one, or
-/// else the last that was bound.
+/// The branch that the card shows.
 fn branch_of(task: &TaskView) -> Option<(&str, Option<&str>)> {
     // `max_by_key` takes the last of equals, and the card the first.
     let sessions = task.sessions.iter().rev().filter_map(|session| {

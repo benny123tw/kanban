@@ -6,14 +6,12 @@ use std::thread;
 
 use rustls::pki_types::{CertificateDer, PrivateKeyDer};
 
-/// A server on this machine. It keeps the head of every request.
 pub struct Server {
     pub address: String,
     requests: Arc<Mutex<Vec<String>>>,
 }
 
 impl Server {
-    /// `answer` gets the path of a request and writes the whole response.
     pub fn new(answer: impl Fn(&str, &mut TcpStream) + Send + Sync + 'static) -> Self {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let address = format!("http://{}", listener.local_addr().unwrap());
@@ -37,12 +35,10 @@ impl Server {
         Self::new(move |_, stream| respond(stream, "200 OK", &body))
     }
 
-    /// A proxy that opens every tunnel to `server`
     pub fn proxy_to(server: &Self) -> Self {
         Self::tunnel_to(&server.address)
     }
 
-    /// A proxy that connects every client to the host and port of `address`
     pub fn tunnel_to(address: &str) -> Self {
         let target = address
             .split_once("://")
@@ -85,14 +81,13 @@ pub fn redirect(stream: &mut TcpStream, location: &str) {
     );
 }
 
-/// A server with TLS on this machine, at `https://localhost:{port}`. It answers every request with `body`.
 pub struct TlsServer {
     pub address: String,
     connections: Arc<AtomicUsize>,
     requests: Arc<Mutex<Vec<String>>>,
 }
 
-/// Shows its certificate, and signs with its key, whether or not the two belong together.
+/// `with_single_cert` refuses a key that does not belong to the certificate.
 #[derive(Debug)]
 struct Shown(Arc<rustls::sign::CertifiedKey>);
 
@@ -162,7 +157,6 @@ impl TlsServer {
         }
     }
 
-    /// Those that got as far as TCP, whether or not TLS followed
     pub fn connections(&self) -> usize {
         self.connections.load(Ordering::SeqCst)
     }

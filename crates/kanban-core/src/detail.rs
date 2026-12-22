@@ -10,11 +10,8 @@ use crate::task::{Task, TaskNote, TaskOp, TaskOpKind};
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum TimelineEntryKind {
-    /// `create` op
     Created,
-    /// `claim` op naming this task
     Claimed,
-    /// `release` op, attributed to the task the session last explicitly claimed before it
     Released,
     Note,
     Blocked,
@@ -23,25 +20,15 @@ pub enum TimelineEntryKind {
     Reopened,
     Archived,
     Unarchived,
-    /// `intent` op; `text` is None when the edit was cleared
     IntentEdited,
-    /// `next_step` op; `text` is None when the edit was cleared
     NextStepEdited,
-    /// `link` op; `text` is the issue's key as people see it
     IssueLinked,
-    /// `unlink` op; `text` is the key of the issue it took away
     IssueUnlinked,
-    /// A session's `started_ms`
     SessionStarted,
-    /// The session started a turn or resumed work
     SessionWorking,
-    /// The session began waiting on the user; `text` is the blocked reason
     SessionNeedsInput,
-    /// The turn ended, failed, or was interrupted
     SessionIdle,
-    /// The recorded `SessionEnd` time (`ended_ms`), falling back to `last_event_ms`.
     SessionEnded,
-    /// A session that has not ended: its `last_event_ms`, unless a state change already shows that time
     LastActivity,
 }
 
@@ -49,24 +36,17 @@ pub enum TimelineEntryKind {
 pub struct TimelineEntry {
     pub ts_ms: u64,
     pub kind: TimelineEntryKind,
-    /// Op text (title, note, block reason, edit), an issue's key, or the session title for session rows
     pub text: Option<String>,
-    /// The session that wrote the op, or the session a session row describes
     pub session_key: Option<String>,
-    /// That session's agent ("claude", "codex"), when the session is known to the event log
     pub agent: Option<String>,
-    /// The op's `by` ("agent" or "user"), when recorded. Always None for session rows.
     pub by: Option<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum NextStepSource {
-    /// The session turn that supplied the `NEXT:` line.
     SessionTurn,
-    /// The latest task note, when no session has a usable next step
     LatestNote,
-    /// A hand edit that no later `NEXT:` line has replaced
     Edited,
 }
 
@@ -74,19 +54,15 @@ pub enum NextStepSource {
 pub struct NextStep {
     pub text: String,
     pub source: NextStepSource,
-    /// The session for `SessionTurn`; the note's or edit's session, if any, otherwise
     pub session_key: Option<String>,
     pub agent: Option<String>,
-    /// The note's or edit's timestamp, or `next_step_ms` for a session turn with `last_event_ms` as fallback.
     pub ts_ms: u64,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum IntentSource {
-    /// The first prompt of the earliest-started session under the task that has one
     FirstPrompt,
-    /// A hand edit
     Edited,
 }
 
@@ -94,9 +70,7 @@ pub enum IntentSource {
 pub struct Intent {
     pub text: String,
     pub source: IntentSource,
-    /// The session whose first prompt it is, or the edit's session, if any
     pub session_key: Option<String>,
-    /// The session's `started_ms`, or the edit's timestamp
     pub ts_ms: u64,
 }
 
@@ -110,50 +84,35 @@ pub struct LatestNote {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ResumeContext {
     pub task_id: String,
-    /// Same as `TaskView.intent`
     pub intent: Option<Intent>,
     pub latest_note: Option<LatestNote>,
-    /// Same as `TaskView.next_step`
     pub next_step: Option<NextStep>,
-    /// Newest session's non-empty branch, else the most recent binding's branch
     pub branch: Option<String>,
-    /// Newest session's worktree
     pub worktree: Option<String>,
-    /// The task's current sessions, newest activity first (same order as `TaskView.sessions`)
     pub sessions: Vec<SessionView>,
-    /// From the agents' own files, so only a detail read fills it
     #[serde(default)]
     pub recap: Option<Recap>,
 }
 
-/// Everything the detail view shows, from one read of the logs.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct TaskDetail {
     pub now_ms: u64,
     pub task: TaskView,
     pub resume: ResumeContext,
-    /// Oldest first, with a stable order for equal timestamps
     pub timeline: Vec<TimelineEntry>,
-    /// Markdown for the first prompt of a fresh agent session that continues the task
     pub handoff: String,
 }
 
-/// One session's page, whether or not a task owns the session, from one read of the logs.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct SessionDetail {
     pub now_ms: u64,
     pub session: SessionView,
-    /// Listed under Dismissed rather than Unassigned; false once a task has the session
     pub dismissed: bool,
-    /// The session's own `NEXT:` line; None for a blank line or `NEXT: done`
     pub next_step: Option<NextStep>,
-    /// From the agent's own files
     pub recap: Option<Recap>,
-    /// The session's start, state changes, and end, oldest first
     pub timeline: Vec<TimelineEntry>,
 }
 
-/// A hand edit wins over the first prompt.
 pub(crate) fn task_intent(task: &Task, sessions: &[SessionView]) -> Option<Intent> {
     if let Some(edit) = &task.intent_edit {
         return Some(Intent {
@@ -179,9 +138,7 @@ pub(crate) fn task_intent(task: &Task, sessions: &[SessionView]) -> Option<Inten
         })
 }
 
-/// The latest wins between a hand edit and the `NEXT:` lines, `NEXT: done` included, of `sessions`. Once you
-/// edit, lines older than the edit never return. Without an edit, the newest session's usable line, then the
-/// latest note.
+/// Once you edit, lines older than the edit never return.
 pub(crate) fn task_next_step(task: &Task, sessions: &[SessionView]) -> Option<NextStep> {
     let Some(edit) = &task.next_step_edit else {
         return sessions
@@ -215,7 +172,6 @@ pub(crate) fn task_next_step(task: &Task, sessions: &[SessionView]) -> Option<Ne
         .or_else(|| note_next_step(task, sessions))
 }
 
-/// None for a blank line or `NEXT: done`.
 pub(crate) fn session_next_step(s: &SessionView) -> Option<NextStep> {
     let text = s.next_step.as_deref()?.trim();
     if text.is_empty() || text.eq_ignore_ascii_case("done") {
@@ -297,8 +253,6 @@ pub(crate) fn resume_context(task: &TaskView) -> ResumeContext {
     }
 }
 
-/// The timeline for `task_id`: task ops replayed in log order, merged with its sessions' start and end.
-/// `ops` is the full `tasks.jsonl` in log order; `sessions` is every folded session.
 pub(crate) fn task_timeline(
     task_id: &str,
     ops: &[TaskOp],
@@ -395,7 +349,6 @@ pub(crate) fn task_timeline(
     timeline
 }
 
-/// One session's own rows, without the task ops it wrote.
 pub(crate) fn session_timeline(view: &SessionView, sessions: &[Session]) -> Vec<TimelineEntry> {
     let own: Vec<_> = sessions.iter().filter(|s| s.key == view.key).collect();
     let mut timeline = session_rows(&own, &HashMap::from([(view.key.as_str(), view)]));

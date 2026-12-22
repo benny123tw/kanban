@@ -24,7 +24,6 @@ impl Env {
         }
     }
 
-    /// A repository at `name` with one commit and a `src` folder.
     fn repo(&self, name: &str) -> PathBuf {
         let repo = self.root.join(name);
         std::fs::create_dir_all(repo.join("src")).unwrap();
@@ -46,7 +45,6 @@ impl Env {
         writeln!(log, "{line}").unwrap();
     }
 
-    /// A task that the session `id`, started in `cwd`, claimed there.
     fn claimed(&self, id: &str, cwd: &Path, title: &str) -> String {
         self.session(id, cwd);
         let session = format!("codex:{id}");

@@ -6,36 +6,28 @@ use kanban_core::{BoardError, FailedRead, IssueKey, IssueProblem, IssueSystem};
 use crate::tls::{CertificateRefusal, RefusalReason};
 use crate::token::TokenError;
 
-/// Why an issue could not be read. The text is for people, and it never holds a token.
 #[derive(Debug)]
 pub enum IssueError {
-    /// Someone typed the ID of a task. Nothing was asked.
     Task(String),
     NotConnected(IssueSystem),
-    /// It is on no connected server.
     UnknownAddress(IssueAddress),
-    /// The server is in the settings, but the keychain has no token for it at this address.
     NoToken(IssueSystem, ServerAddress),
     Token(TokenError),
     Server(ServerError),
     Settings(BoardError),
 }
 
-/// What a server did instead of answering
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ServerError {
     pub system: IssueSystem,
     pub address: ServerAddress,
-    /// None when Kanban checked the connection
     pub key: Option<IssueKey>,
     pub problem: IssueProblem,
     pub ts_ms: u64,
-    /// Why macOS refused the certificate, when it did and Kanban could read the certificate
     pub refusal: Option<Box<CertificateRefusal>>,
 }
 
 impl ServerError {
-    /// For [`kanban_core::issues::IssueCopyStore::record`]
     pub fn failed_read(&self) -> FailedRead {
         FailedRead {
             ts_ms: self.ts_ms,
@@ -88,7 +80,6 @@ impl fmt::Display for IssueError {
     }
 }
 
-/// Such as `a.test, b.test and c.test`, or `a.test, b.test, c.test and 2 more`
 fn listed(names: &[String]) -> String {
     const SHOWN: usize = 3;
     match names {

@@ -62,9 +62,7 @@ pub struct HealthReport {
     pub findings: Vec<HealthFinding>,
 }
 
-/// The bytes of the event log in `data_dir`: the current and rotated files and every archive that
-/// compaction wrote. `None` unless `data_dir` is an absolute path to a directory that can be listed,
-/// so a relative path never measures the app's working directory.
+/// A relative path would measure the app's working directory.
 #[uniffi::export]
 pub fn event_log_bytes(data_dir: String) -> Option<u64> {
     let entries = fs::read_dir(absolute_path(&data_dir, "data directory").ok()?).ok()?;
@@ -82,8 +80,6 @@ pub fn event_log_bytes(data_dir: String) -> Option<u64> {
     )
 }
 
-/// The report `kan doctor` prints. `path` is one `PATH` value and `path_source` names whose it is.
-/// `app_name` is the app macOS lists under Files & Folders.
 #[uniffi::export]
 #[allow(
     clippy::too_many_arguments,

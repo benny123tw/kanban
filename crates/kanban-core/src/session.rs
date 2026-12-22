@@ -9,13 +9,10 @@ use std::path::Path;
 #[serde(rename_all = "snake_case")]
 pub enum SessionState {
     Working,
-    /// Blocked on you: permission, question, or MCP form
     NeedsInput,
-    /// This turn ended; waiting for your next prompt
     Idle,
     /// The session ended with nothing left unfinished, through `SessionEnd` or by aging out.
     Completed,
-    /// working / needs_input with no events for too long (maybe Esc, or the process died)
     Stale,
 }
 
@@ -31,7 +28,6 @@ impl SessionState {
     }
 }
 
-/// Fold result (internal state; does not include derived stale / completed).
 #[derive(Debug, Clone, PartialEq)]
 pub struct Session {
     pub key: String,
@@ -39,7 +35,6 @@ pub struct Session {
     pub session_id: String,
     pub cwd: String,
     pub recorded_git: Option<RecordedGit>,
-    /// The last turn has no Git record from its own end.
     pub turn_end_unrecorded: bool,
     pub transcript_path: Option<String>,
     pub started_ms: u64,
@@ -48,19 +43,15 @@ pub struct Session {
     pub raw_state: SessionState,
     pub ended: bool,
     pub end_reason: Option<String>,
-    /// When the last `SessionEnd` arrived (`None` while the session is live)
     pub ended_ms: Option<u64>,
     pub state_before_end: Option<SessionState>,
-    /// Codex turns still live when the session ended mid-turn, sorted. A `codex exec` run can end
-    /// without its `Stop` hook, so its rollout is the only record that these turns finished.
+    /// A `codex exec` run can end without its `Stop` hook, so its rollout is the only record that these turns finished.
     pub open_turns_at_end: Vec<String>,
-    /// The rollout recorded an error-free `task_complete` for every turn in `open_turns_at_end`.
     /// Set by [`confirm_codex_completions`] when the logs are read, never by the fold.
     pub open_turns_completed: bool,
     pub first_prompt: Option<String>,
     pub session_title: Option<String>,
     pub next_step: Option<String>,
-    /// When the turn that set `next_step` ended; later events such as `SessionEnd` leave it.
     pub next_step_ms: Option<u64>,
     /// The latest turn with a `NEXT:` line, kept when a later turn without one clears `next_step`
     pub next_marker_ms: Option<u64>,
@@ -69,35 +60,26 @@ pub struct Session {
     /// The `blocked_reason` of the request itself, which a reminder of it replaces there.
     question: Option<String>,
     pub event_count: u64,
-    /// At least one turn ran. `transitions` cannot tell when the log starts with the end of a turn,
-    /// because the session was idle before and after it.
+    /// `transitions` cannot tell when the log starts with the end of a turn, because the session was idle before and
+    /// after it.
     pub had_turn: bool,
-    /// Codex `turn_id`s that ended. A delayed `PermissionRequest` for one of them cannot reopen the dialog.
+    /// A delayed `PermissionRequest` for one of them cannot reopen the dialog.
     pub ended_turns: HashSet<String>,
-    /// Turn IDs observed in the current lifecycle that have yet to end.
     live_turns: HashSet<String>,
-    /// Turn ID of the open approval, when known.
     pending_turn: Option<String>,
-    /// Unpaired `(tool_use_id, tool_name)` of `PreToolUse` calls without a completion (oldest first, capped).
     pub in_flight_tools: Vec<(String, Option<String>)>,
-    /// The tool call the open approval waits on, when known (only while needs_input)
     pub pending_tool: Option<String>,
-    /// The first `SessionStart` with source `clear`, as it was at event time
     pub clear_start: Option<ClearMark>,
-    /// Every `SessionEnd` with reason `clear`, as it was at event time. Never erased by a later resume, so a `/clear`
-    /// handoff cannot be rewritten by later activity of the old session.
+    /// Never erased by a later resume, so a `/clear` handoff cannot be rewritten by later activity of the old session.
     pub clear_ends: Vec<ClearMark>,
-    /// Each change of `raw_state` while the session was live, in fold order. Stale and transcript-inferred idle are
-    /// derived at read time and never appear here.
+    /// Stale and transcript-inferred idle are derived at read time and never appear here.
     pub transitions: Vec<StateTransition>,
-    /// The state the timeline last showed, kept current while the session is ended so a revival is compared with it.
     shown_state: SessionState,
-    /// A turn started and has not ended. `raw_state` cannot tell, because Claude's context compaction starts the
-    /// session again in the middle of a turn, which makes it idle.
+    /// `raw_state` cannot tell, because Claude's context compaction starts the session again in the middle of a turn,
+    /// which makes it idle.
     pub(crate) turn_open: bool,
-    /// The newest event that is news to someone who was away. A session start or end without an open turn and tool
-    /// activity within a turn leave it. `transitions` cannot stand in for it: a start can make a session idle, and a
-    /// turn that ends after Claude compacted its context was idle already.
+    /// `transitions` cannot stand in for it: a start can make a session idle, and a turn that ends after Claude
+    /// compacted its context was idle already.
     pub last_change: Option<SessionChange>,
 }
 
@@ -112,7 +94,6 @@ pub enum SessionChangeKind {
     Working,
     NeedsInput,
     TurnEnded,
-    /// The turn failed, was interrupted, or was open when the session ended.
     TurnStopped,
 }
 
@@ -125,23 +106,17 @@ pub struct RecordedGit {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct StateTransition {
     pub ts_ms: u64,
-    /// Position in the log when folded together with the other sessions.
     pub event_order: Option<usize>,
-    /// Working, NeedsInput, or Idle
     pub state: SessionState,
-    /// `blocked_reason` when the session started needing input
     pub reason: Option<String>,
 }
 
-/// Where and when a `/clear` boundary happened.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ClearMark {
     pub ts_ms: u64,
-    /// Position in the log when folded together with the other sessions.
     pub event_order: Option<usize>,
     pub cwd: String,
     pub worktree: Option<String>,
-    /// `TMUX_PANE` of the hook process, when known: the same terminal on both sides of a `/clear`
     pub tmux_pane: Option<String>,
 }
 
@@ -211,7 +186,6 @@ impl Session {
         self.recorded_git = Some(RecordedGit { ts_ms, info });
     }
 
-    /// The repository, worktree, and branch the session belongs to, by the rule in docs/DESIGN.md §5.5.
     /// `state` and `ended` are the effective ones. `resolve` has the contract of [`crate::GitResolver::resolve_over`].
     pub(crate) fn git_info(
         &self,
@@ -237,7 +211,6 @@ impl Session {
         Some(live.unwrap_or_else(|| recorded.info.clone()))
     }
 
-    /// Whether `git_info` has no branch whatever Git says.
     pub(crate) fn branch_unknown(&self, state: SessionState, ended: bool) -> bool {
         self.recorded_git.is_none() && (ended || state == SessionState::Stale)
     }
@@ -305,7 +278,6 @@ fn apply_event(s: &mut Session, ev: &Event, event_order: Option<usize>) {
             }
         }
         Kind::Prompt => {
-            // A Claude background task or subagent can report back with a synthetic prompt after Stop.
             reopen(s);
             if live_turn.is_none() || live_turn != s.pending_turn.as_deref() {
                 s.raw_state = SessionState::Working;
@@ -487,7 +459,6 @@ fn news(s: &Session, event: Kind, before: Before, asks_again: bool) -> Option<Se
     }
 }
 
-/// Whether `ev` asks for what the session already waits for. `tool` is the call it asks about, when known.
 fn repeats_question(s: &Session, ev: &Event, tool: Option<&str>) -> bool {
     if s.ended || s.raw_state != SessionState::NeedsInput {
         return false;
@@ -528,7 +499,6 @@ fn record_transition(s: &mut Session, ts_ms: u64, event_order: Option<usize>) {
 
 const MAX_IN_FLIGHT: usize = 32;
 
-/// An approval uses its own tool ID or the only unpaired in-flight call with the same tool name.
 fn pending_tool_of(s: &Session, ev: &Event) -> Option<String> {
     if let Some(id) = ev
         .detail
@@ -617,7 +587,6 @@ fn blocked_reason(ev: &Event) -> String {
     }
 }
 
-/// Extract the last `NEXT:` / `下一步：` line. `NEXT: done` is returned as-is.
 fn parse_next_step(msg: &str) -> Option<String> {
     msg.lines().rev().find_map(|line| {
         let t = line.trim().trim_start_matches(['*', '-', '>', ' ']);
@@ -798,7 +767,6 @@ fn trial_state(state: &mut Session, rows: &[(usize, &Event)]) -> Session {
 pub struct StateConfig {
     pub stale_after_ms: u64,
     pub idle_end_after_ms: u64,
-    /// If Claude stays working this long with no events, inspect the transcript tail for an interrupt marker
     pub transcript_check_after_ms: u64,
     /// Denying or dismissing a Claude permission dialog emits no hook event, so probe its transcript sooner.
     pub needs_input_check_after_ms: u64,
@@ -815,7 +783,6 @@ impl Default for StateConfig {
     }
 }
 
-/// "Half-done": has a next step, the last turn ended on a question, or it was ended mid-flight.
 pub fn half_done(s: &Session) -> bool {
     if s.next_step
         .as_deref()
@@ -832,9 +799,6 @@ pub fn half_done(s: &Session) -> bool {
         ) && !s.open_turns_completed)
 }
 
-/// Reads the rollout of each Codex session that ended mid-turn and marks its turns completed when
-/// Codex recorded an error-free `task_complete` for each one. `turn_aborted`, no marker, or a
-/// rollout that cannot be read or belongs to another session keep the session half-done.
 pub fn confirm_codex_completions(sessions: &mut [Session]) {
     for s in sessions
         .iter_mut()
@@ -907,7 +871,6 @@ const ROLLOUT_TAIL_BYTES: u64 = 1024 * 1024;
 /// The first line holds the session's metadata, including its base instructions.
 const ROLLOUT_HEADER_BYTES: u64 = 256 * 1024;
 
-/// Derived state. `interrupt_probe` is the Claude interrupt fallback (passed the transcript path).
 pub fn effective_state(
     s: &Session,
     now_ms: u64,

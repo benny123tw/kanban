@@ -1,6 +1,3 @@
-//! What changed since you last looked at each task and session, for the app's Catch Up page
-//! (docs/DESIGN.md §9.0).
-
 use std::cmp::Reverse;
 use std::collections::HashMap;
 use std::iter::once;
@@ -14,11 +11,9 @@ use crate::BoardLogs;
 /// One change more is shown too, because a count of one takes as much room as the change.
 const SHOWN_CHANGES: usize = 3;
 
-/// In the order the page shows them, by the state now rather than at the time of the change.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum CatchUpGroup {
     NeedsYou,
-    /// The task is done, or its last turn ended
     Finished,
     Working,
     Other,
@@ -27,20 +22,15 @@ pub enum CatchUpGroup {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum CatchUpChangeKind {
     Created,
-    /// `text` is the note
     Noted,
-    /// `text` is the reason
     Blocked,
     Unblocked,
     Done,
     Reopened,
     SessionWorking,
-    /// `text` is what the session waits for
     SessionWaiting,
     TurnEnded,
-    /// The turn failed, was interrupted, or was cut off by the end of its session
     TurnStopped,
-    /// At the time you chose, not one you cleared
     SnoozeEnded,
 }
 
@@ -49,7 +39,6 @@ pub struct CatchUpChange {
     pub ts_ms: u64,
     pub kind: CatchUpChangeKind,
     pub text: Option<String>,
-    /// The agent of the session that made the change ("claude", "codex"), when a session did
     pub agent: Option<String>,
 }
 
@@ -57,18 +46,13 @@ pub struct CatchUpChange {
 pub struct CatchUpEntry {
     pub subject: SeenSubject,
     pub group: CatchUpGroup,
-    /// The newest change you have not seen
     pub changed_ms: u64,
-    /// The newest few, newest first. A session has one, for its latest state.
     pub changes: Vec<CatchUpChange>,
     pub more_changes: u64,
-    /// What marks this entry as seen
     pub marks: Vec<SeenMark>,
 }
 
 impl BoardLogs {
-    /// Every task and unassigned session with a change you have not seen. Within a group, tasks come first, then
-    /// the newest change.
     pub fn catch_up(&self, snapshot: &BoardSnapshot, seen: &Seen) -> Vec<CatchUpEntry> {
         let news = News::new(self, seen);
         let mut entries: Vec<_> = snapshot
@@ -86,8 +70,6 @@ impl BoardLogs {
         entries
     }
 
-    /// What marks `subject` as seen once its page has shown `snapshot`. Empty when it has nothing new. Archived
-    /// tasks, dismissed sessions, and the sessions of a task count too, because their pages also open.
     pub fn unseen_marks(
         &self,
         snapshot: &BoardSnapshot,

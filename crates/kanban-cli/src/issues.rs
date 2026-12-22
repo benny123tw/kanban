@@ -1,5 +1,3 @@
-//! `kan claim <issue>`, `kan link`, and `kan unlink`. Only these commands ask a server.
-
 use kanban_core::{
     ago, now_ms, BoardError, IssueClaim, IssueKey, IssueProblem, IssueValues, LinkedTask,
     TaskCommand, TaskIssue, TypedKey,
@@ -131,7 +129,6 @@ fn issues(ctx: &Ctx) -> Issues<SecurityTool> {
     Issues::new(ctx.board.issue_servers(), SecurityTool::new())
 }
 
-/// `nothing` says what the command did not do.
 fn read(ctx: &Ctx, key: &IssueKey, nothing: &str) -> Result<IssueValues, Failure> {
     let connection = issues(ctx).open(key.system());
     let values = connection.and_then(|connection| Ok(connection.read(key)?));
@@ -175,7 +172,6 @@ fn listed(message: String, tasks: Vec<LinkedTask>) -> Failure {
     error.into()
 }
 
-/// `In Progress, Dana Reyes`
 fn words(values: &IssueValues) -> String {
     match &values.assignee {
         Some(assignee) => format!("{}, {assignee}", values.status),

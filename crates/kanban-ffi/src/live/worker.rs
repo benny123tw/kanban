@@ -28,7 +28,6 @@ const DEBOUNCE: Duration = Duration::from_millis(150);
 const SAFETY_POLL: Duration = Duration::from_secs(2);
 const REPROJECT: Duration = Duration::from_secs(20);
 const GIT_TTL: Duration = Duration::from_secs(30);
-/// How long after a Codex session ends mid-turn a periodic pass rereads its rollout.
 const ROLLOUT_WAIT_MS: u64 = 10 * 60 * 1000;
 
 struct Replay {
@@ -36,17 +35,15 @@ struct Replay {
     logs: Arc<BoardLogs>,
 }
 
-/// What a file next to the logs held the last time that it could be read
 #[derive(Default)]
 struct Known<T> {
-    /// None before the first read
     fingerprint: Option<Option<FileFingerprint>>,
     value: T,
 }
 
 impl<T: PartialEq> Known<T> {
-    /// Whether the value changed. A file that cannot be read leaves the last value, so that an editor's save in
-    /// progress does not empty the sidebar. It is read again on the next pass, and Health warns.
+    /// A file that cannot be read keeps its last value, so that an editor's save in progress does not empty the
+    /// sidebar.
     fn reload(
         &mut self,
         fingerprint: Result<Option<FileFingerprint>, CoreError>,
@@ -86,7 +83,6 @@ struct Worker<'a> {
     issue: Option<BoardIssue>,
     git: CommandGitResolver,
     git_deadline: Instant,
-    /// A rotation dropped a generation since the last publication, so the fold lost history.
     dropped_history: bool,
 }
 
@@ -220,7 +216,6 @@ impl<'a> Worker<'a> {
         }
     }
 
-    /// Whether what the board shows from the files next to the logs changed
     fn reload_files(&mut self) -> bool {
         let projects = self.kanban.project_store();
         let servers = self.kanban.issue_servers();
@@ -326,8 +321,6 @@ impl<'a> Worker<'a> {
                 logs
             }
         };
-        // Refresh explicitly rechecks branch metadata. Ordinary writes reuse the cache within its TTL,
-        // except for a folder where the hook has recorded Git info since the lookup.
         if force {
             self.reset_git(Instant::now());
         }
@@ -416,8 +409,8 @@ impl<'a> Worker<'a> {
     }
 }
 
-/// Dropping history can change how retained events fold, such as a Codex permission request whose
-/// turn ended in the dropped file. A session needs a new event to notify on that pass.
+/// Dropping history can change how retained events fold, such as a Codex permission request whose turn ended in the
+/// dropped file.
 fn has_new_evidence(
     notification: &kanban_core::BoardNotification,
     since_ms: u64,
@@ -561,7 +554,6 @@ mod tests {
         let kanban = Kanban::open(dir.path());
         let create = ProjectCommand::Create { name: "Acme" };
         kanban.change_project(create, now_ms()).unwrap();
-        // A pass without a reprojection is what a file event and the safety poll make.
         worker.reconcile(false, false).unwrap();
         assert_eq!(published_projects(&shared), ["Acme"]);
 

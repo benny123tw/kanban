@@ -10,7 +10,6 @@ use serde_json::{json, Value};
 use tempfile::TempDir;
 
 const MIN: u64 = 60_000;
-/// The minute at which the snoozes here end.
 const END: u64 = 100;
 
 struct Board {
@@ -35,7 +34,6 @@ impl Board {
         self.kanban.task_op(command, id, None, "user", minute * MIN)
     }
 
-    /// A Claude session that asks for something, on a task that claimed it.
     fn ask(&self, minute: u64, id: &str, session: &str) {
         let key = format!("claude:{session}");
         let claim = ClaimTarget::Existing(id.to_owned());
@@ -334,7 +332,6 @@ fn a_question_from_during_the_snooze_does_not_notify_when_the_snooze_ends() {
     );
 }
 
-/// One publication can span the end of the snooze and everything that came after it.
 #[test]
 fn a_snooze_that_no_board_showed_has_no_reminder_to_cover_a_question() {
     let board = Board::new();

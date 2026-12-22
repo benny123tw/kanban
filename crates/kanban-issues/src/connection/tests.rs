@@ -362,7 +362,6 @@ fn a_large_answer_is_dropped() {
     assert_eq!(problem(&jira, "AUTH-123"), IssueProblem::UnexpectedAnswer);
 }
 
-/// The Mac has no reason to trust this certificate, which signs itself.
 #[test]
 fn an_untrusted_certificate_ends_the_connection_before_the_token() {
     use rustls::pki_types::{CertificateDer, PrivateKeyDer, PrivatePkcs8KeyDer};
@@ -413,7 +412,6 @@ fn a_proxy_gets_a_tunnel_and_not_the_token() {
     assert!(!asked[0].contains(TOKEN), "{asked:?}");
 }
 
-/// Tokens by server ID, each with the address it was saved with
 #[derive(Clone, Default)]
 struct FakeTokens {
     saved: Arc<Mutex<BTreeMap<String, (ServerAddress, Token)>>>,
@@ -735,7 +733,6 @@ fn a_server_without_a_connection_or_a_token_is_not_asked() {
     );
 }
 
-/// The answer of a Jira server both to the check and to a read
 fn jira_answer() -> String {
     JIRA_ISSUE.replacen('{', r#"{"displayName": "Dana Reyes", "#, 1)
 }
@@ -746,7 +743,6 @@ fn tls_connection(server: &TlsServer, trusted: Option<&TestCertificate>) -> Conn
     Connection::with(IssueSystem::Jira, address, &token(), trusted, None, TIMEOUT)
 }
 
-/// What the user can trust, after an error that offers it
 fn offer(error: &ServerError) -> TrustedCertificate {
     let refusal = error.refusal.as_ref().expect("a refused certificate");
     refusal
@@ -852,7 +848,6 @@ fn a_certificate_for_another_name_or_out_of_its_dates_is_not_offered() {
     }
 }
 
-/// The handshake proves that the server holds the key of the trusted certificate, in either version of TLS.
 #[test]
 fn the_server_has_to_hold_the_key_of_the_trusted_certificate() {
     let authority = TestAuthority::new();
@@ -919,7 +914,6 @@ fn http_and_a_server_that_does_not_answer_offer_nothing() {
 }
 
 impl Fixture {
-    /// Saves a connection that trusts `trusted`, without asking the server.
     fn connect_trusting(&self, server: &TlsServer, trusted: &TestCertificate) -> IssueServer {
         let saved = IssueServer {
             trusted_certificate: Some(trusted.trusted()),

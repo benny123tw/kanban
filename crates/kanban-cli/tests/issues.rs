@@ -29,7 +29,7 @@ impl Fixture {
         Self { root, board }
     }
 
-    /// `kan` with a home folder of its own, so that it finds no keychain of the user.
+    /// macOS finds keychains through HOME, so with a home folder of its own `kan` finds none of the user's.
     fn command(&self, args: &[&str]) -> Command {
         let mut command = Command::new(env!("CARGO_BIN_EXE_kan"));
         command.args(args).current_dir(self.root.path());
@@ -95,7 +95,6 @@ impl Fixture {
     }
 }
 
-/// What `kan` did: its exit status and its output without the line break at the end
 #[derive(Debug)]
 struct Ran {
     code: i32,
@@ -350,8 +349,6 @@ fn list_show_and_handoff_have_the_issue_and_ask_no_server() {
     );
 }
 
-/// The token is in a keychain file of the test. macOS finds it because the home folder of `kan` is the test's, too, so
-/// nothing here touches the keychains of the user.
 #[cfg(target_os = "macos")]
 mod with_a_server {
     use super::*;
@@ -433,7 +430,6 @@ mod with_a_server {
         .to_string()
     }
 
-    /// A Jira that has one issue, AUTH-123
     fn jira(path: &str, stream: &mut TcpStream) {
         if path.starts_with("/rest/api/2/issue/AUTH-123?") {
             respond(stream, "200 OK", &jira_issue("AUTH-123"));
@@ -482,7 +478,6 @@ mod with_a_server {
         assert_eq!(server.requests().len(), 1, "the handoff asks nothing");
     }
 
-    /// The certificate of `localhost` signs itself, so macOS refuses it.
     fn tls_server(body: &str) -> TlsServer {
         use rustls::pki_types::{CertificateDer, PrivateKeyDer, PrivatePkcs8KeyDer};
         let certificate =
@@ -644,7 +639,6 @@ mod with_a_server {
         );
     }
 
-    /// Both have looked for a task before either gets the issue.
     #[test]
     fn two_claims_of_a_new_issue_at_once_make_one_task() {
         let f = Fixture::new();

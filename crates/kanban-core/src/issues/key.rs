@@ -32,18 +32,16 @@ impl IssueSystem {
     }
 }
 
-/// An issue of one system. Gitea takes `Acme/Web` and `acme/web` for one repository, so two keys that differ only in
-/// the case of the name are equal. Jira keys are always uppercase.
+/// Gitea takes `Acme/Web` and `acme/web` for one repository, so two keys that differ only in the case of the name are
+/// equal.
 #[derive(Clone)]
 pub struct IssueKey {
     system: IssueSystem,
-    /// `AUTH` for Jira, `acme/web` for Gitea
     name: String,
     number: u64,
 }
 
 impl IssueKey {
-    /// `AUTH-123` in any case
     pub fn jira(text: &str) -> Option<Self> {
         let (project, number) = text.rsplit_once('-')?;
         let mut chars = project.chars();
@@ -56,7 +54,6 @@ impl IssueKey {
         })
     }
 
-    /// `acme/web#45`
     pub fn gitea(text: &str) -> Option<Self> {
         let (name, number) = text.split_once('#')?;
         Self::gitea_issue(name, issue_number(number)?)
@@ -75,7 +72,6 @@ impl IssueKey {
         self.system
     }
 
-    /// The project key of a Jira issue, or `owner/repo` of a Gitea issue
     pub fn name(&self) -> &str {
         &self.name
     }
@@ -84,7 +80,6 @@ impl IssueKey {
         self.number
     }
 
-    /// The key as the server writes it, such as `AUTH-123` or `acme/web#45`
     pub fn bare(&self) -> String {
         let separator = match self.system {
             IssueSystem::Jira => '-',
@@ -93,12 +88,11 @@ impl IssueKey {
         format!("{}{separator}{}", self.name, self.number)
     }
 
-    /// `jira:AUTH-123`, the form in files and in JSON
     pub fn stored(&self) -> String {
         format!("{}{}", self.system.prefix(), self.bare())
     }
 
-    /// The form for people. A Jira project named KAN keeps the prefix, because `KAN-12` alone is a task.
+    /// A Jira project named KAN keeps the prefix, because `KAN-12` alone is a task.
     pub fn shown(&self) -> String {
         let bare = self.bare();
         if is_task_id(&bare) {
@@ -157,13 +151,11 @@ impl<'de> Deserialize<'de> for IssueKey {
     }
 }
 
-/// What someone typed to name a task or an issue. The form alone decides, so a key means the same thing offline.
+/// The form alone decides, so a key means the same thing offline.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum TypedKey {
-    /// As typed. The board may not have it.
     Task(String),
     Issue(IssueKey),
-    /// Only the connected servers can say which issue it is ([`super::IssueServers::key_at`]).
     Address(IssueAddress),
 }
 
@@ -189,7 +181,6 @@ impl TypedKey {
     }
 }
 
-/// `https://host/browse/AUTH-123` without its query and fragment
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct IssueAddress {
     origin: String,
@@ -217,7 +208,6 @@ impl fmt::Display for IssueAddress {
 /// The keychain takes one line of up to 4,096 characters with this address and the token.
 const MAX_ADDRESS_CHARS: usize = 500;
 
-/// The base address of a server, such as `https://host/jira`, without a slash at the end
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ServerAddress {
     origin: String,
@@ -225,7 +215,6 @@ pub struct ServerAddress {
 }
 
 impl ServerAddress {
-    /// Takes `https://` for an address without a scheme.
     pub fn parse(text: &str) -> Result<Self, BoardError> {
         let text = text.trim();
         let with_scheme = if text.contains("://") {
@@ -245,17 +234,16 @@ impl ServerAddress {
             })
     }
 
-    /// The scheme, the host, and a port that is not the default one of the scheme. A token goes nowhere else.
+    /// A token goes to no other origin.
     pub fn origin(&self) -> &str {
         &self.origin
     }
 
-    /// The host, with the port when it is not the default one
+    /// With the port when it is not the default one
     pub fn host(&self) -> &str {
         self.origin.split_once("://").map_or("", |(_, host)| host)
     }
 
-    /// Such as `/jira`, or empty
     pub(super) fn base_path(&self) -> &str {
         &self.path
     }
@@ -264,7 +252,6 @@ impl ServerAddress {
         self.origin.starts_with("https://")
     }
 
-    /// Whether the address names this computer. An address on a private network does not.
     pub fn is_loopback(&self) -> bool {
         let host = self.host();
         if let Some(ipv6) = host.strip_prefix('[') {
@@ -278,7 +265,6 @@ impl ServerAddress {
             || host.parse::<Ipv4Addr>().is_ok_and(|ip| ip.is_loopback())
     }
 
-    /// Whether others on the network could read a token on its way to the server
     pub fn is_exposed(&self) -> bool {
         !self.is_encrypted() && !self.is_loopback()
     }
@@ -290,7 +276,6 @@ impl ServerAddress {
         }
     }
 
-    /// The address that a redirect from this server leads to, or None when it is not on the same origin.
     pub fn same_origin(&self, location: &str) -> Option<String> {
         let scheme = self.origin.split_once("//")?.0;
         let absolute = match (location.starts_with("//"), location.starts_with('/')) {
@@ -302,7 +287,6 @@ impl ServerAddress {
         (origin == self.origin).then(|| format!("{origin}{rest}"))
     }
 
-    /// The inverse of `issue_url`. A slash at the end is fine.
     pub(super) fn key_at(&self, system: IssueSystem, address: &IssueAddress) -> Option<IssueKey> {
         if address.origin != self.origin {
             return None;
@@ -341,7 +325,7 @@ pub(super) fn is_web_address(text: &str) -> bool {
     split_origin(text).is_some()
 }
 
-/// `“text”` for an error, unless it can hold a password: an address can have one before an `@` or in its query.
+/// An address can have a password before an `@` or in its query.
 fn quoted(text: &str) -> String {
     if text.contains(['@', '?']) {
         "this".to_owned()
@@ -350,7 +334,7 @@ fn quoted(text: &str) -> String {
     }
 }
 
-/// `KAN-` in any case makes it a task, unless the rest is a Gitea issue of an owner such as `kan-do`.
+/// With a `#`, it is a Gitea issue of an owner such as `kan-do`.
 pub(super) fn is_task_id(text: &str) -> bool {
     strip_prefix_ignoring_case(text, TASK_ID_PREFIX).is_some_and(|rest| !rest.contains('#'))
 }
@@ -372,8 +356,7 @@ fn is_gitea_name(text: &str) -> bool {
     !matches!(text, "" | "." | "..") && text.chars().all(valid)
 }
 
-/// Splits an http or https address after its host and port. The scheme and the host come back in lowercase, without
-/// the scheme's default port, so that equal origins are equal text. An address with a user name is refused.
+/// Equal origins come back as equal text. An address with a user name is refused.
 pub(super) fn split_origin(text: &str) -> Option<(String, &str)> {
     let (scheme, rest) = text.split_once("://")?;
     let scheme = scheme.to_ascii_lowercase();
@@ -551,7 +534,6 @@ mod tests {
                 );
             }
         }
-        // It is refused later, when no connected server has it.
         let typed = "https://jira.acme.test/browse/AUTH-1?os_password=secret#secret";
         let Ok(TypedKey::Address(address)) = TypedKey::parse(typed) else {
             panic!("{typed} was refused");

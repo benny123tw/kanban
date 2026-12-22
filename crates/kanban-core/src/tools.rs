@@ -1,13 +1,8 @@
-//! Installs `kan` and `kanban-hook` into `~/.kanban/bin` and keeps them in step with the app.
-//!
-//! Every install records the pair it wrote in `.kanban-tools.json`. At launch the app replaces the pair on its own
-//! only when both files are still the recorded ones and the app is newer; anything else waits for the user to choose
-//! Replace Tools. `kanban-hook` is never run to learn its version: it would treat its input as a hook event.
-//!
-//! A replacement is a small transaction. It writes a journal, stages the new files, keeps a copy of each file it
-//! replaces, renames the staged files into place, writes the record, then removes the journal and the copies. The
-//! next install or launch reads a leftover journal and finishes the transaction, or rolls it back, but only when
-//! every tool is still in one of the two states the journal names.
+//! `kanban-hook` is never run to learn its version: it would treat its input as a hook event. A replacement is a small
+//! transaction. It writes a journal, stages the new files, keeps a copy of each file it replaces, renames the staged
+//! files into place, writes the record, then removes the journal and the copies. The next install or launch reads a
+//! leftover journal and finishes the transaction, or rolls it back, but only when every tool is still in one of the two
+//! states the journal names.
 
 use std::collections::BTreeMap;
 use std::fs::{self, File, OpenOptions, Permissions};
@@ -33,7 +28,6 @@ const PREVIOUS_SUFFIX: &str = ".kanban-previous";
 #[cfg(unix)]
 const TOOL_MODE: u32 = 0o755;
 
-/// The app's version and build number, from its `Info.plist`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct BundleVersion {
     pub version: String,
@@ -41,7 +35,6 @@ pub struct BundleVersion {
 }
 
 impl BundleVersion {
-    /// A higher version, or the same version with a higher build number. An unparsable version is never newer.
     pub fn is_newer_than(&self, other: &BundleVersion) -> bool {
         match (parse_version(&self.version), parse_version(&other.version)) {
             (Some(mine), Some(theirs)) => (mine, self.build) > (theirs, other.build),
@@ -56,14 +49,11 @@ fn parse_version(version: &str) -> Option<(u64, u64, u64)> {
     parts.next().is_none().then_some(parsed)
 }
 
-/// The pair Kanban last installed, in `~/.kanban/bin/.kanban-tools.json`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ToolRecord {
     pub version: String,
     pub build: u64,
-    /// SHA-256 of each tool, in lowercase hex.
     pub sha256: BTreeMap<String, String>,
-    /// The recorded pair this one replaced at launch, so Settings can say what changed.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub updated_from: Option<BundleVersion>,
 }
@@ -77,19 +67,15 @@ impl ToolRecord {
     }
 }
 
-/// The journal of a replacement, written before anything is renamed.
 #[derive(Debug, Serialize, Deserialize)]
 struct Journal {
-    /// The record to write once both tools are in place, when the app knows its version.
     target: Option<BundleVersion>,
     updated_from: Option<BundleVersion>,
-    /// What each tool becomes.
     sha256: BTreeMap<String, String>,
-    /// What each replaced tool was. Tools already in place are not listed.
     previous: BTreeMap<String, Prior>,
 }
 
-/// What a replaced tool's path held, so recovery can tell it apart from anything that appeared later.
+/// Recovery tells this apart from anything that appeared at the path later.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 enum Prior {
@@ -116,25 +102,15 @@ impl Prior {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ToolsState {
-    /// Both tools are regular files that match the app's copies byte for byte.
     Current,
-    /// `~/.kanban/bin` holds neither tool: the setup guide installs them.
     Missing,
-    /// Both tools are the recorded pair and the app is newer: replaced at launch.
     Upgradable,
-    /// No record, so Kanban did not install this pair.
     NotRecorded,
-    /// A tool differs from the record: edited, from another build, or missing.
     Changed,
-    /// A tool is a link or not a regular file.
     NotAFile,
-    /// The recorded pair, and the app is not newer.
     NotNewer,
-    /// The app has no copy of a tool to compare with.
     NoSource,
-    /// `~/.kanban` or `~/.kanban/bin` is a link. Kanban never installs through it.
     LinkedFolder,
-    /// A replacement was interrupted; Replace Tools finishes or undoes it.
     Interrupted,
 }
 
@@ -151,7 +127,6 @@ pub struct ToolsAssessment {
     pub state: ToolsState,
     pub files: Vec<ToolFile>,
     pub record: Option<ToolRecord>,
-    /// Both tools are the ones the record names, so the record describes them.
     pub record_matches: bool,
 }
 
@@ -161,7 +136,6 @@ pub enum ToolInstallState {
     Installed,
     Same,
     MissingSource,
-    /// An install that expected an empty folder found a tool there and changed nothing.
     Kept,
 }
 
@@ -172,30 +146,23 @@ pub struct ToolInstallResult {
     pub error: Option<String>,
 }
 
-/// What an install may do to tools that are already there.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum InstallMode {
-    /// The guide's Install: only into a folder that holds neither tool.
     IfMissing,
-    /// Replace Tools: overwrite whatever is there.
     Replace,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Recovered {
-    /// An interrupted replacement was finished from its staged files or this app's copies.
     Finished,
-    /// An interrupted replacement was undone from the copies it kept.
     RolledBack,
-    /// A tool changed since the interruption, so the files were left for Replace Tools.
     Abandoned,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct LaunchUpdate {
     pub recovered: Option<Recovered>,
-    /// The pair was replaced with the app's because it was the recorded pair and the app is newer.
     pub updated: bool,
     pub assessment: ToolsAssessment,
 }
@@ -204,7 +171,6 @@ pub fn bin_dir(home: &Path) -> PathBuf {
     home.join(BIN_DIR)
 }
 
-/// Compares the installed pair with the app's copies and the record, without changing anything.
 pub fn assess(
     source_dir: &Path,
     home: &Path,
@@ -277,7 +243,7 @@ fn matches_record(record: &ToolRecord, hashes: &BTreeMap<&str, Option<String>>) 
         .all(|name| hashes[name].is_some() && record.sha256.get(*name) == hashes[name].as_ref())
 }
 
-/// `~/.kanban` or `~/.kanban/bin` is a link, so writes would land somewhere Kanban does not own.
+/// Writes through a link would land somewhere Kanban does not own.
 fn linked_folder(home: &Path) -> Result<bool, BoardError> {
     for path in [home.join(".kanban"), bin_dir(home)] {
         match fs::symlink_metadata(&path) {
@@ -301,7 +267,6 @@ fn refuse_linked_folder(home: &Path) -> Result<(), BoardError> {
     Ok(())
 }
 
-/// Installs the app's copies and records the pair: the guide's Install and Settings' Replace Tools.
 pub fn install_tools(
     source_dir: &Path,
     home: &Path,
@@ -344,7 +309,6 @@ fn failed_results(bin: &Path, error: &BoardError) -> Vec<ToolInstallResult> {
         .collect()
 }
 
-/// Run at launch: finishes or undoes an interrupted replacement, then replaces the recorded pair if the app is newer.
 pub fn update_at_launch(
     source_dir: &Path,
     home: &Path,
@@ -393,7 +357,6 @@ pub fn update_at_launch_with(
     })
 }
 
-/// Stages both tools, keeps a copy of each one it replaces, renames them into place, then writes the record.
 /// The caller holds the lock and has run `recover`.
 fn install_locked(
     source_dir: &Path,
@@ -531,7 +494,6 @@ fn install_locked(
     results
 }
 
-/// Writes the record the journal names, then removes the journal and the copies it kept.
 fn commit(bin: &Path, journal: &Journal) -> Result<(), BoardError> {
     if let Some(target) = &journal.target {
         let record = ToolRecord {
@@ -552,7 +514,7 @@ enum Phase {
     Target,
 }
 
-/// Finishes or undoes a replacement that a journal shows was interrupted. The caller holds the lock.
+/// The caller holds the lock.
 fn recover(
     source_dir: &Path,
     bin: &Path,
@@ -666,7 +628,6 @@ fn recover(
     Ok(Some(Recovered::RolledBack))
 }
 
-/// The copy kept before replacing `destination` still holds what the journal says was there.
 fn previous_copy_matches(destination: &Path, prior: &Prior) -> Result<bool, BoardError> {
     let copy = read_installed(&sidecar(destination, PREVIOUS_SUFFIX))?;
     Ok(match prior {
@@ -675,14 +636,12 @@ fn previous_copy_matches(destination: &Path, prior: &Prior) -> Result<bool, Boar
     })
 }
 
-/// Leaves the tools as they are for Replace Tools and clears what the interrupted replacement left behind.
 fn abandon(bin: &Path) -> Result<Option<Recovered>, BoardError> {
     remove_leftovers(bin)?;
     remove_if_present(&bin.join(RECOVERY_FILE))?;
     Ok(Some(Recovered::Abandoned))
 }
 
-/// Holds an advisory lock on `.kanban-tools.lock`.
 struct ToolsLock {
     _file: File,
 }
@@ -714,7 +673,6 @@ impl ToolsLock {
     }
 }
 
-/// A tool at its installed path, with whether the path itself is a regular file rather than a link.
 struct Installed {
     regular: bool,
     executable: bool,
@@ -723,7 +681,6 @@ struct Installed {
 }
 
 impl Installed {
-    /// A regular file with the mode Kanban installs and the bytes the journal names.
     fn is_target(&self, sha256: &str) -> bool {
         self.regular && self.executable && self.hash().as_deref() == Some(sha256)
     }
@@ -768,13 +725,11 @@ struct Tool {
 }
 
 impl Tool {
-    /// An installed tool matches the app's copy when it has the same bytes and the mode Kanban installs.
     fn same_as(&self, app: &Tool) -> bool {
         self.executable && self.bytes == app.bytes
     }
 }
 
-/// A tool's bytes and whether its mode is the one Kanban installs, or `None` when it is missing or not a file.
 fn read_tool(path: &Path) -> Result<Option<Tool>, BoardError> {
     let metadata = match fs::metadata(path) {
         Ok(metadata) if metadata.is_file() => metadata,
@@ -808,7 +763,6 @@ fn stage(destination: &Path, tool: &Tool) -> Result<(), BoardError> {
         .map_err(|error| BoardError::io(&path, error))
 }
 
-/// Keeps the file about to be replaced, so an interrupted replacement can be undone.
 fn keep_previous(destination: &Path) -> Result<(), BoardError> {
     let previous = sidecar(destination, PREVIOUS_SUFFIX);
     let metadata = match fs::symlink_metadata(destination) {
@@ -835,8 +789,7 @@ fn remove_leftovers(bin: &Path) -> Result<(), BoardError> {
     })
 }
 
-/// `None` when the file is missing, not a regular file, unreadable, or does not parse: none of those proves who
-/// installed the pair.
+/// A file that is missing, unreadable, or does not parse proves nothing about who installed the pair.
 fn read_json<T: for<'de> Deserialize<'de>>(path: &Path) -> Option<T> {
     if !fs::symlink_metadata(path).is_ok_and(|metadata| metadata.is_file()) {
         return None;

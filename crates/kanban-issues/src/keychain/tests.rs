@@ -8,7 +8,6 @@ const TOKEN: &str = r#"fake-token-"quoted"-'$(x)`\1"#;
 const ID: &str = "0123456789abcdef";
 const ADDRESS: &str = "https://jira.acme.test:8443/jira";
 
-/// `security` with a keychain file of its own. The user's keychains are never used.
 struct Fixture {
     dir: tempfile::TempDir,
     tool: SecurityTool,
@@ -44,7 +43,6 @@ impl Fixture {
         assert!(output.status.success(), "{output:?}");
     }
 
-    /// Replaces `security` with a script.
     fn with_program(&self, script: &str) -> SecurityTool {
         let program = self.dir.path().join("security");
         fs::write(&program, format!("#!/bin/sh\n{script}\n")).unwrap();
@@ -150,7 +148,6 @@ fn what_security_prints_goes_nowhere() {
     assert!(!printed.contains("fake-token") && !printed.contains(&hex));
 }
 
-/// A dialog would wait for the password until the test times out.
 #[test]
 fn a_locked_keychain_is_an_error_at_once() {
     let f = Fixture::new();
