@@ -958,7 +958,7 @@ public final class BoardModel {
       return ProjectsError(([cause.hasSuffix(".") ? cause : "\(cause)."] + left).joined(separator: " "))
     }
     if case .NotFound = error as? BoardError { return ProjectsError("That project no longer exists.") }
-    return ProjectsError((error as? DirectoryUnavailable)?.message ?? message(for: error))
+    return ProjectsError(message(for: error))
   }
 
   // MARK: Actions
@@ -1234,7 +1234,7 @@ public final class BoardModel {
       await refresh()
       return changed
     case .failure(let error)?:
-      unassignedNotice = .failed((error as? DirectoryUnavailable)?.message ?? Self.message(for: error))
+      unassignedNotice = .failed(Self.message(for: error))
       noticeOnCatchUp = onCatchUp
       return []
     case nil:
@@ -1384,7 +1384,7 @@ public final class BoardModel {
     defer { releaseQuit() }
     guard let board, let result = await writeLedger({ try write(board) }) else { return }
     if case .failure(let error) = result {
-      let message = (error as? DirectoryUnavailable)?.message ?? Self.message(for: error)
+      let message = Self.message(for: error)
       unassignedNotice = .failed("\(taskID) was not updated: \(message)")
       announce("\(taskID) was not updated: \(message)")
     }
@@ -1417,7 +1417,7 @@ public final class BoardModel {
     let result = await refreshIssues(.task(id: taskID))
     guard openTaskID == taskID, !shuttingDown else { return }
     if case .failure(let error) = result {
-      let message = (error as? DirectoryUnavailable)?.message ?? Self.message(for: error)
+      let message = Self.message(for: error)
       detailActionError = message
       announce(message)
     } else if let note = detail?.task.issue.flatMap({ LinkedIssue($0).note }) {
@@ -1471,7 +1471,7 @@ public final class BoardModel {
       return "Kanban is quitting."
     }
     if let error = result.failure {
-      return (error as? DirectoryUnavailable)?.message ?? Self.message(for: error)
+      return Self.message(for: error)
     }
     await refresh()
     return nil
@@ -1529,7 +1529,7 @@ public final class BoardModel {
       })
     else { return }
     if case .failure(let error) = result {
-      archiveDoneError = (error as? DirectoryUnavailable)?.message ?? Self.message(for: error)
+      archiveDoneError = Self.message(for: error)
     }
     await refresh()
   }
@@ -1579,7 +1579,7 @@ public final class BoardModel {
       await refresh()
       return true
     case .failure(let error):
-      let message = (error as? DirectoryUnavailable)?.message ?? Self.message(for: error)
+      let message = Self.message(for: error)
       // Navigation does not wait for a write, so a failure after leaving still has to be seen.
       let shown = openTaskID == taskID ? message : "\(taskID) was not updated: \(message)"
       detailActionError = shown
@@ -1982,7 +1982,7 @@ public final class BoardModel {
       markSeenError = nil
       if let revision, isLive { await waitForRevision(revision) } else { await refresh() }
     case .failure(let error):
-      markSeenError = (error as? DirectoryUnavailable)?.message ?? Self.message(for: error)
+      markSeenError = Self.message(for: error)
     }
   }
 
@@ -2148,9 +2148,6 @@ public final class BoardModel {
       return .created(taskID: taskID)
     case .failure(let error):
       let message: String
-      if let error = error as? DirectoryUnavailable {
-        return .failed(error.message)
-      }
       switch error as? BoardError {
       case .Conflict(_, let taskID):
         message = "Already assigned to \(taskID)"
@@ -2166,6 +2163,7 @@ public final class BoardModel {
   }
 
   public nonisolated static func message(for error: any Error) -> String {
+    if let error = error as? DirectoryUnavailable { return error.message }
     guard let error = error as? BoardError else { return error.localizedDescription }
     switch error {
     case .Io(let path, let message): return "\(message) (\(path))"

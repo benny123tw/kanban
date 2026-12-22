@@ -230,11 +230,7 @@ public final class IssueServersModel {
   }
 
   private static func message(for error: any Error) -> String {
-    switch error {
-    case let error as IssueConnectionError: error.message
-    case let error as DirectoryUnavailable: error.message
-    default: BoardModel.message(for: error)
-    }
+    (error as? IssueConnectionError)?.message ?? BoardModel.message(for: error)
   }
 }
 
