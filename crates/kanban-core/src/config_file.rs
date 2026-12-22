@@ -31,6 +31,15 @@ pub(crate) fn entry_at(path: &Path) -> Result<Option<Metadata>, BoardError> {
     }
 }
 
+pub(crate) fn directory_exists(path: &Path) -> Result<bool, BoardError> {
+    match fs::metadata(path) {
+        Ok(metadata) if metadata.is_dir() => Ok(true),
+        Ok(_) => Err(BoardError::io(path, io::ErrorKind::NotADirectory.into())),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(false),
+        Err(error) => Err(BoardError::io(path, error)),
+    }
+}
+
 /// The link that keeps a missing path from resolving: the path itself or a directory above it.
 pub(crate) fn dangling_link(path: &Path) -> Result<Option<&Path>, BoardError> {
     // A path that ends in a slash names the link's target. `as_path` drops the slash.

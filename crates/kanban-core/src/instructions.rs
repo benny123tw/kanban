@@ -20,8 +20,8 @@ use sha2::{Digest, Sha256};
 
 use crate::archive::sync_directory;
 use crate::config_file::{
-    dangling_link, entry_at, exists, next_backup_path, read_file, remove_if_present, FileContents,
-    FileEdit,
+    dangling_link, directory_exists, entry_at, exists, next_backup_path, read_file,
+    remove_if_present, FileContents, FileEdit,
 };
 use crate::error::BoardError;
 use crate::hooks::{Agent, HookHome};
@@ -452,16 +452,8 @@ impl Inspection {
         entry: Option<&Entry>,
     ) -> Result<Place, BoardError> {
         let directory = config_dir(agent, path).unwrap();
-        match fs::metadata(directory) {
-            Ok(metadata) if metadata.is_dir() => {}
-            Ok(_) => {
-                return Err(BoardError::io(
-                    directory,
-                    io::ErrorKind::NotADirectory.into(),
-                ))
-            }
-            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(Place::NoConfigDir),
-            Err(error) => return Err(BoardError::io(directory, error)),
+        if !directory_exists(directory)? {
+            return Ok(Place::NoConfigDir);
         }
         let original = read_file(&resolved)?;
         let text = match &original {

@@ -8,8 +8,8 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Map, Value};
 
 use crate::config_file::{
-    config_target, dangling_link, invalid_config, next_backup_path, read_file, sidecar,
-    FileContents, FileEdit, STAGED_SUFFIX,
+    config_target, dangling_link, directory_exists, invalid_config, next_backup_path, read_file,
+    sidecar, FileContents, FileEdit, STAGED_SUFFIX,
 };
 use crate::instructions::{InstructionsReport, RecordedInstructions};
 use crate::login_shell::LoginShell;
@@ -365,24 +365,14 @@ fn process_config(report: &mut HookReport, action: Action) -> Result<(), BoardEr
     let agent = report.agent;
     let path = &report.file_path;
     let directory = path.parent().unwrap();
-    match fs::metadata(directory) {
-        Ok(metadata) if metadata.is_dir() => {}
-        Ok(_) => {
-            return Err(BoardError::io(
-                directory,
-                io::ErrorKind::NotADirectory.into(),
-            ))
-        }
-        Err(error) if error.kind() == io::ErrorKind::NotFound => {
-            report.state = HookState::NotFound;
-            return match action {
-                Action::Install(_) | Action::Uninstall(_) => {
-                    Err(BoardError::NotFound(directory.display().to_string()))
-                }
-                Action::Status | Action::Plan(_) => Ok(()),
-            };
-        }
-        Err(error) => return Err(BoardError::io(directory, error)),
+    if !directory_exists(directory)? {
+        report.state = HookState::NotFound;
+        return match action {
+            Action::Install(_) | Action::Uninstall(_) => {
+                Err(BoardError::NotFound(directory.display().to_string()))
+            }
+            Action::Status | Action::Plan(_) => Ok(()),
+        };
     }
 
     let target = config_target(path)?;
