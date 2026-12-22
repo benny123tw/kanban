@@ -460,7 +460,8 @@ public final class BoardModel {
       resolveListSelection()
       resolveSessionSelection()
       attentionNotifier?.reconcile(eligibleIDs: snapshot.notificationIds)
-      issueRefresh.boardChanged(servers: snapshot.issueServers, linkedTasks: snapshot.linkedTasks)
+      issueRefresh.boardChanged(
+        servers: snapshot.issueServers, linkedTasks: snapshot.linkedTasks, candidateTasks: snapshot.candidateTasks)
       if reminders != snapshot.reminders {
         reminders = snapshot.reminders
         // Immediate, so that quitting right after this already waits for it.
@@ -1392,7 +1393,7 @@ public final class BoardModel {
 
   // MARK: Issues
 
-  /// The board's Refresh, which also reads the linked issues again. The board does not wait for their servers.
+  /// The board's Refresh, which also reads the issues again. The board does not wait for their servers.
   public func refreshWithIssues() async {
     issueRefresh.start()
     await refresh()
@@ -1479,6 +1480,26 @@ public final class BoardModel {
   func unlinkIssue(of taskID: String) async {
     guard let issueService else { return }
     await change(taskID) { _ in try issueService.unlinkIssue(taskId: taskID) }
+  }
+
+  /// Whether the app suggests the issues that branches name. The setting is there before the board is read first.
+  public func setSuggestsIssues(_ on: Bool) {
+    issueService?.setSuggestsIssues(on: on)
+    guard phase != .loading else { return }
+    Task {
+      await refresh()
+      if on { issueRefresh.start() }
+    }
+  }
+
+  func linkSuggestedIssue(_ key: String, to taskID: String) async {
+    guard let issueService else { return }
+    await change(taskID) { _ in try issueService.linkSuggestedIssue(taskId: taskID, key: key) }
+  }
+
+  func declineSuggestedIssue(_ key: String, for taskID: String) async {
+    guard let issueService else { return }
+    await change(taskID) { _ in try issueService.declineSuggestedIssue(taskId: taskID, key: key) }
   }
 
   var archivedTasksLabel: String? {

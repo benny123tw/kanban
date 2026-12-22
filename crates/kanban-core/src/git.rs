@@ -407,13 +407,13 @@ const REPOSITORY_ENV: [&str; 4] = [
     "GIT_OBJECT_DIRECTORY",
 ];
 
-struct GitFailure {
+pub(crate) struct GitFailure {
     /// None when git did not run, or a signal ended it.
     code: Option<i32>,
     stderr: String,
 }
 
-fn run_git(cwd: &str, args: &[&str]) -> Result<String, GitFailure> {
+pub(crate) fn run_git(cwd: &str, args: &[&str]) -> Result<String, GitFailure> {
     let mut command = Command::new("git");
     for name in REPOSITORY_ENV {
         command.env_remove(name);
@@ -441,7 +441,7 @@ fn run_git(cwd: &str, args: &[&str]) -> Result<String, GitFailure> {
 
 /// For work that its caller abandons after a time, because git and even a `stat` can hang on a volume
 /// that does not answer.
-fn in_thread<T: Send + 'static>(
+pub(crate) fn in_thread<T: Send + 'static>(
     work: impl FnOnce() -> T + Send + 'static,
 ) -> Option<mpsc::Receiver<T>> {
     let (send, receive) = mpsc::sync_channel(1);

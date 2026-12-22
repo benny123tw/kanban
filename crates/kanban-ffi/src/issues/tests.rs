@@ -1,16 +1,19 @@
 use std::io::{Read, Write};
 use std::net::TcpListener;
 use std::path::Path;
+use std::process::Command;
 use std::sync::{mpsc, Mutex};
 use std::thread;
 use std::time::Duration;
 
 use kanban_core::issues::{IssueServer as SavedServer, ServerAddress};
-use kanban_core::{IssueKey, Kanban, TaskCommand};
+use kanban_core::{ClaimTarget, GitInfo, IssueKey, Kanban, TaskCommand};
 use kanban_issues::{TokenError, TokenStore};
 
 use super::*;
-use crate::{Board, BoardIssue, BoardNotification, BoardObserver, BoardSnapshot, ObserverError};
+use crate::{
+    Board, BoardError, BoardIssue, BoardNotification, BoardObserver, BoardSnapshot, ObserverError,
+};
 
 /// Has a token of its own for every server, so that no test asks the login keychain.
 struct FakeTokens;
@@ -30,11 +33,13 @@ impl TokenStore for FakeTokens {
     }
 }
 
-/// A Jira whose only issue is AUTH-123. The test sets the answer for it and for the check of the server.
+/// A Jira whose only issue is AUTH-123, or a Gitea whose only issue is acme/web#52. The test sets the answer for it and
+/// for the check of the server.
 struct Jira {
     address: String,
     answer: Arc<Mutex<(&'static str, &'static str)>>,
     requests: Arc<Mutex<usize>>,
+    checks: Arc<Mutex<usize>>,
 }
 
 const IN_PROGRESS: &str = r#"{"key": "AUTH-123", "fields": {"summary": "Login redirect drops the query string",
@@ -47,8 +52,8 @@ impl Jira {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let address = format!("http://{}", listener.local_addr().unwrap());
         let answer = Arc::new(Mutex::new(("200 OK", IN_PROGRESS)));
-        let requests = Arc::new(Mutex::new(0));
-        let (said, count) = (answer.clone(), requests.clone());
+        let (requests, checks) = (Arc::new(Mutex::new(0)), Arc::new(Mutex::new(0)));
+        let (said, count, counted_checks) = (answer.clone(), requests.clone(), checks.clone());
         thread::spawn(move || {
             for mut stream in listener.incoming().flatten() {
                 let (mut head, mut byte) = (Vec::new(), [0]);
@@ -58,7 +63,14 @@ impl Jira {
                 *count.lock().unwrap() += 1;
                 let head = String::from_utf8(head).unwrap();
                 let path = head.split(' ').nth(1).unwrap_or_default();
-                let known = ["/rest/api/2/issue/AUTH-123?", "/rest/api/2/myself"];
+                if path == "/rest/api/2/myself" {
+                    *counted_checks.lock().unwrap() += 1;
+                }
+                let known = [
+                    "/rest/api/2/issue/AUTH-123?",
+                    "/rest/api/2/myself",
+                    "/api/v1/repos/acme/web/issues/52",
+                ];
                 let (status, body) = match known.iter().any(|known| path.starts_with(known)) {
                     true => *said.lock().unwrap(),
                     false => ("404 Not Found", "{}"),
@@ -74,6 +86,7 @@ impl Jira {
             address,
             answer,
             requests,
+            checks,
         }
     }
 
@@ -83,6 +96,11 @@ impl Jira {
 
     fn requests(&self) -> usize {
         *self.requests.lock().unwrap()
+    }
+
+    /// The requests for an issue. A round whose first answer is a 404 also checks the server.
+    fn reads(&self) -> usize {
+        self.requests() - *self.checks.lock().unwrap()
     }
 }
 
@@ -255,6 +273,29 @@ fn an_address_comes_from_the_connected_server_or_the_last_read() {
 }
 
 /// The next published board, or None when nothing is published
+/// Makes every answer in `issues.json` two hours older.
+fn age_answers(dir: &Path) {
+    const KEY: &str = "\"ts_ms\":";
+    let path = dir.join("issues.json");
+    let text = std::fs::read_to_string(&path).unwrap();
+    let (mut aged, mut rest) = (String::new(), text.as_str());
+    while let Some(at) = rest.find(KEY) {
+        let (before, after) = rest.split_at(at + KEY.len());
+        let digits_from = after.len() - after.trim_start().len();
+        let digits = after[digits_from..]
+            .bytes()
+            .take_while(u8::is_ascii_digit)
+            .count();
+        let ms: u64 = after[digits_from..digits_from + digits].parse().unwrap();
+        aged += before;
+        aged += &after[..digits_from];
+        aged += &(ms - 2 * 60 * 60 * 1000).to_string();
+        rest = &after[digits_from + digits..];
+    }
+    aged += rest;
+    std::fs::write(&path, aged).unwrap();
+}
+
 fn next(changes: &mpsc::Receiver<(u64, BoardSnapshot)>) -> Option<(u64, BoardSnapshot)> {
     changes.recv_timeout(Duration::from_secs(5)).ok()
 }
@@ -439,6 +480,242 @@ fn a_link_from_another_process_is_published() {
     assert_eq!(
         snapshot.tasks[0].issue.as_ref().unwrap().host.as_ref(),
         Some(host)
+    );
+    board.stop();
+}
+
+/// A task that is bound to `branch` of the repository `repo_id`
+fn task_on(dir: &Path, repo_id: &str, branch: &str) -> String {
+    let git = GitInfo {
+        repo_id: repo_id.into(),
+        worktree: "/work/web".into(),
+        branch: Some(branch.into()),
+    };
+    let session = format!("codex:{branch}");
+    let task = ClaimTarget::New("Fix login".into());
+    let kanban = Kanban::open(dir);
+    kanban.claim(&session, task, Some(&git), 1).unwrap()
+}
+
+fn suggestion(board: &Board, id: &str) -> Option<IssueSuggestion> {
+    let detail = board.task_detail(id.into()).unwrap();
+    let mut tasks = board.snapshot().unwrap().tasks.into_iter();
+    let on_board = tasks.find(|task| task.id == id).unwrap().suggestion;
+    assert_eq!(detail.task.suggestion, on_board);
+    on_board
+}
+
+const REPO: &str = "/work/web/.git";
+
+#[test]
+fn a_board_suggests_the_issue_of_a_branch_only_while_that_is_on() {
+    let dir = tempfile::tempdir().unwrap();
+    let (board, jira) = (board(dir.path()), Jira::new());
+    connect(dir.path(), core::IssueSystem::Jira, &jira.address);
+    let id = task_on(dir.path(), REPO, "fix/AUTH-123-redirect");
+    task_on(dir.path(), REPO, "utf-8-names");
+    board.refresh_issues(IssuesToRefresh::All).unwrap();
+    assert_eq!(jira.requests(), 0, "it is off until the app turns it on");
+    assert!(board.snapshot().unwrap().candidate_tasks.is_empty());
+
+    board.set_suggests_issues(true);
+    let snapshot = board.snapshot().unwrap();
+    assert_eq!(snapshot.candidate_tasks[&IssueSystem::Jira], 2);
+    assert_eq!(snapshot.linked_tasks.len(), 0);
+    assert_eq!(suggestion(&board, &id), None, "nobody asked the server yet");
+    board
+        .refresh_issues(IssuesToRefresh::Task { id: id.clone() })
+        .unwrap();
+    assert_eq!(jira.requests(), 0, "Refresh Issue is about the linked one");
+    board.refresh_issues(IssuesToRefresh::Unanswered).unwrap();
+    assert_eq!(jira.requests(), 0, "a retry is about the linked issues");
+    board.refresh_issues(IssuesToRefresh::OpenTasks).unwrap();
+    assert_eq!(jira.requests(), 2);
+    let suggested = suggestion(&board, &id).unwrap();
+    assert_eq!(
+        (suggested.system, &*suggested.key, &*suggested.branch),
+        (IssueSystem::Jira, "AUTH-123", "fix/AUTH-123-redirect")
+    );
+    let title = "Login redirect drops the query string";
+    assert_eq!(suggested.values.title, title);
+    assert_eq!(suggested.values.assignee.as_deref(), Some("Dana Reyes"));
+
+    board.set_suggests_issues(false);
+    assert_eq!(suggestion(&board, &id), None);
+    board.refresh_issues(IssuesToRefresh::All).unwrap();
+    assert_eq!(jira.requests(), 2);
+}
+
+#[test]
+fn linking_a_suggestion_uses_the_values_that_were_shown() {
+    let dir = tempfile::tempdir().unwrap();
+    let (board, jira) = (board(dir.path()), Jira::new());
+    connect(dir.path(), core::IssueSystem::Jira, &jira.address);
+    board.set_suggests_issues(true);
+    let id = task_on(dir.path(), REPO, "AUTH-123");
+    let link = |key: &str| board.link_suggested_issue(id.clone(), key.into());
+    let gone = |key: &str| {
+        Err(BoardError::Invalid {
+            message: format!("{key} is no longer suggested for {id}"),
+        })
+    };
+    assert_eq!(link("AUTH-123"), gone("AUTH-123"), "not confirmed");
+    board.refresh_issues(IssuesToRefresh::All).unwrap();
+    let shown = suggestion(&board, &id).unwrap();
+    assert_eq!(link("AUTH-124"), gone("AUTH-124"));
+    assert_eq!(issue_of(&board, &id), None);
+
+    assert_eq!(link("AUTH-123"), Ok(id.clone()));
+    assert_eq!(jira.requests(), 1);
+    let issue = issue_of(&board, &id).unwrap();
+    assert_eq!(
+        (&*issue.key, issue.values),
+        ("AUTH-123", Some(shown.values))
+    );
+    assert_eq!(suggestion(&board, &id), None);
+    assert_eq!(link("AUTH-123"), gone("AUTH-123"));
+    let snapshot = board.snapshot().unwrap();
+    assert!(snapshot.candidate_tasks.is_empty());
+}
+
+#[test]
+fn a_declined_suggestion_never_comes_back() {
+    let dir = tempfile::tempdir().unwrap();
+    let (board, jira) = (board(dir.path()), Jira::new());
+    connect(dir.path(), core::IssueSystem::Jira, &jira.address);
+    board.set_suggests_issues(true);
+    let id = task_on(dir.path(), REPO, "AUTH-123");
+    let other = task_on(dir.path(), REPO, "fix/auth-123");
+    board.refresh_issues(IssuesToRefresh::All).unwrap();
+    let decline = || board.decline_suggested_issue(id.clone(), "AUTH-123".into());
+    assert_eq!(decline(), Ok(id.clone()));
+    assert_eq!(suggestion(&board, &id), None);
+    assert!(decline().is_err());
+    assert!(suggestion(&board, &other).is_some());
+    let again = Board::with(Kanban::open(dir.path()), true, Arc::new(FakeTokens));
+    again.set_suggests_issues(true);
+    assert_eq!(suggestion(&again, &id), None, "after a restart");
+}
+
+#[test]
+fn the_repository_of_a_gitea_issue_comes_from_the_git_remote() {
+    let dir = tempfile::tempdir().unwrap();
+    let (board, gitea) = (board(dir.path()), Jira::new());
+    let issue = r#"{"number": 52, "title": "New tokens", "state": "open", "assignees": null,
+        "pull_request": null, "repository": {"full_name": "acme/web"}}"#;
+    gitea.says("200 OK", issue);
+    connect(dir.path(), core::IssueSystem::Gitea, &gitea.address);
+    board.set_suggests_issues(true);
+    let here = gitea
+        .address
+        .replace("http://", "http://dana:not-a-secret@");
+    let mut ids = Vec::new();
+    for (name, remote) in [
+        ("web", format!("{here}/acme/web.git")),
+        ("mirror", "git@github.com:acme/web.git".into()),
+    ] {
+        let repository = dir.path().join(name);
+        let run = |args: &[&str]| {
+            let mut git = Command::new("git");
+            assert!(git.args(args).status().unwrap().success(), "{args:?}");
+        };
+        let folder = repository.to_str().unwrap();
+        run(&["init", "-q", "--bare", folder]);
+        run(&["-C", folder, "remote", "add", "origin", &remote]);
+        ids.push(task_on(dir.path(), folder, &format!("52-{name}")));
+    }
+    board.refresh_issues(IssuesToRefresh::All).unwrap();
+    let suggested = suggestion(&board, &ids[0]).unwrap();
+    assert_eq!(suggested.key, "acme/web#52");
+    assert_eq!(suggested.values.status, "Open");
+    assert_eq!(suggestion(&board, &ids[1]), None, "it is on another server");
+    assert_eq!(gitea.requests(), 1);
+    for file in ["issues.json", "tasks.jsonl"] {
+        let text = std::fs::read_to_string(dir.path().join(file)).unwrap();
+        assert!(!text.contains("not-a-secret"), "{file}");
+    }
+}
+
+#[test]
+fn a_live_board_reads_the_saved_answers_once_suggestions_are_turned_on() {
+    let dir = tempfile::tempdir().unwrap();
+    let jira = Jira::new();
+    connect(dir.path(), core::IssueSystem::Jira, &jira.address);
+    let id = task_on(dir.path(), REPO, "AUTH-123");
+    let earlier = board(dir.path());
+    earlier.set_suggests_issues(true);
+    earlier.refresh_issues(IssuesToRefresh::All).unwrap();
+    assert!(suggestion(&earlier, &id).is_some());
+
+    let board = board(dir.path());
+    let (send, changes) = mpsc::channel();
+    board.start(Arc::new(Changes(Mutex::new(send)))).unwrap();
+    next(&changes).unwrap();
+    assert_eq!(suggestion(&board, &id), None);
+    board.set_suggests_issues(true);
+    board.refresh().unwrap();
+    next(&changes).unwrap();
+    assert!(suggestion(&board, &id).is_some());
+    assert_eq!(jira.reads(), 1, "without a request");
+    board.stop();
+}
+
+#[test]
+fn a_live_board_publishes_a_suggestion_when_it_changes() {
+    let dir = tempfile::tempdir().unwrap();
+    let (board, jira) = (board(dir.path()), Jira::new());
+    connect(dir.path(), core::IssueSystem::Jira, &jira.address);
+    let id = task_on(dir.path(), REPO, "AUTH-123");
+    task_on(dir.path(), REPO, "utf-8-names");
+    board.set_suggests_issues(true);
+    let (send, changes) = mpsc::channel();
+    board.start(Arc::new(Changes(Mutex::new(send)))).unwrap();
+    let (_, snapshot) = next(&changes).unwrap();
+    assert_eq!(snapshot.candidate_tasks[&IssueSystem::Jira], 2);
+    let shown = |snapshot: &BoardSnapshot| {
+        let mut tasks = snapshot.tasks.iter();
+        let task = tasks.find(|task| task.id == id).unwrap();
+        task.suggestion.as_ref().map(|s| s.values.status.clone())
+    };
+    assert_eq!(shown(&snapshot), None);
+
+    board.refresh_issues(IssuesToRefresh::All).unwrap();
+    let (first, snapshot) = next(&changes).unwrap();
+    assert_eq!(shown(&snapshot).as_deref(), Some("In Progress"));
+    board.refresh_issues(IssuesToRefresh::All).unwrap();
+    assert_eq!(jira.reads(), 2, "the answers of a moment ago count");
+    assert_eq!(board.refresh().unwrap(), first, "nothing changed");
+    age_answers(dir.path());
+    assert_eq!(board.refresh().unwrap(), first, "only the times are older");
+    board.refresh_issues(IssuesToRefresh::All).unwrap();
+    assert_eq!(jira.reads(), 4, "an answer counts for an hour");
+    assert_eq!(
+        board.refresh().unwrap(),
+        first,
+        "the same answers, an hour later"
+    );
+
+    board.set_suggests_issues(false);
+    board.refresh().unwrap();
+    let (_, snapshot) = next(&changes).unwrap();
+    assert_eq!(shown(&snapshot), None);
+    assert!(snapshot.candidate_tasks.is_empty());
+    board.set_suggests_issues(true);
+    board.refresh().unwrap();
+    let (_, snapshot) = next(&changes).unwrap();
+    assert!(shown(&snapshot).is_some(), "the saved answer still counts");
+
+    board
+        .link_suggested_issue(id.clone(), "AUTH-123".into())
+        .unwrap();
+    board.refresh().unwrap();
+    let (_, snapshot) = changes.try_iter().last().unwrap();
+    let mut tasks = snapshot.tasks.iter();
+    let task = tasks.find(|task| task.id == id).unwrap();
+    assert_eq!(task.suggestion, None);
+    assert_eq!(
+        task.issue.as_ref().unwrap().values.as_ref().unwrap().status,
+        "In Progress"
     );
     board.stop();
 }

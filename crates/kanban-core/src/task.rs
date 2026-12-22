@@ -44,6 +44,8 @@ pub enum TaskOpKind {
     /// Links the task to `issue`, in place of the one it had
     Link,
     Unlink,
+    /// Keeps `issue` from being suggested for the task again
+    Decline,
 }
 
 /// One line of `tasks.jsonl`. Fields are optional depending on the op.
@@ -77,7 +79,7 @@ pub struct TaskOp {
     /// Only in a `create`: the ID of the project the task was created in
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub project: Option<String>,
-    /// The issue that a `link` adds or an `unlink` takes away
+    /// The issue that a `link` adds, an `unlink` takes away, or a `decline` refuses
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub issue: Option<IssueKey>,
 }
@@ -171,6 +173,8 @@ pub struct Task {
     /// The `create` op's project
     pub project: Option<String>,
     pub issue: Option<IssueKey>,
+    /// Those that were declined, and those that were unlinked
+    pub declined_issues: Vec<IssueKey>,
     /// The `create` op, which `activity` leaves out
     pub creation: TaskNote,
     pub activity: Vec<TaskNote>,
@@ -285,6 +289,7 @@ pub fn fold_tasks(ops: &[TaskOp]) -> TaskLedger {
                 repo_ids: Vec::new(),
                 project: op.project.clone(),
                 issue: None,
+                declined_issues: Vec::new(),
                 creation: TaskNote::of(op),
                 activity: Vec::new(),
                 intent_edit: None,
@@ -346,6 +351,10 @@ pub fn fold_tasks(ops: &[TaskOp]) -> TaskLedger {
                 task.snooze_until_ms = None;
                 continue;
             }
+            TaskOpKind::Decline => {
+                task.declined_issues.extend(op.issue.clone());
+                continue;
+            }
             TaskOpKind::Claim => {
                 if let Some(s) = &op.session {
                     ledger.claims.insert(s.clone(), task.id.clone());
@@ -396,7 +405,10 @@ pub fn fold_tasks(ops: &[TaskOp]) -> TaskLedger {
             TaskOpKind::Intent => task.intent_edit = task_edit(op),
             TaskOpKind::NextStep => task.next_step_edit = task_edit(op),
             TaskOpKind::Link => task.issue.clone_from(&op.issue),
-            TaskOpKind::Unlink => task.issue = None,
+            TaskOpKind::Unlink => {
+                task.issue = None;
+                task.declined_issues.extend(op.issue.clone());
+            }
             TaskOpKind::Create
             | TaskOpKind::Release
             | TaskOpKind::Dismiss

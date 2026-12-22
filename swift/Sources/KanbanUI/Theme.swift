@@ -34,6 +34,8 @@ public enum Theme {
   })
   public static let field = Color.neutralOverlay(0.04)
   static let tagFill = Color.neutralOverlay(0.06)
+  /// The dashes around an issue that a branch names, which is not the task's yet
+  static let suggestionBorder = Color.neutralOverlay(0.20)
   public static let tile = Color(light: 0xEFEFF2, dark: 0x17181B)
   public static let markTile = Color(light: 0xE7E7EC, dark: 0x1F2024)
   public static let tileBorder = Color.neutralOverlay(0.08)
@@ -140,6 +142,8 @@ public enum Theme {
     public static let detailMainMaxWidth: CGFloat = 884
     /// A detail's buttons move below the title rather than leave it less than this.
     static let detailTitleMinWidth: CGFloat = 160
+    /// The buttons of a suggested issue move below its text rather than leave it less than this.
+    static let suggestionMinWidth: CGFloat = 260
     public static let detailPropertiesWidth: CGFloat = 300
     public static let windowDefault = CGSize(width: 1280, height: 800)
     public static let windowMinimum = CGSize(width: 960, height: 600)

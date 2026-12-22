@@ -40,7 +40,8 @@ func task(
   intent: String? = nil,
   pinned: Bool = false,
   snoozedUntil: UInt64? = nil,
-  issue: TaskIssue? = nil
+  issue: TaskIssue? = nil,
+  suggestion: IssueSuggestion? = nil
 ) -> TaskView {
   let status: TaskStatus =
     switch rollup {
@@ -52,7 +53,7 @@ func task(
     id: id, title: "Task \(id)", status: status, rollup: rollup, blockedReason: blocked, createdMs: created,
     updatedMs: updated, doneMs: done, bindings: bindings, activity: activity, sessions: sessions,
     intent: intent.map { Intent(text: $0, source: .firstPrompt, tsMs: created) }, nextStep: next,
-    pinned: pinned, snoozedUntilMs: snoozedUntil, issue: issue
+    pinned: pinned, snoozedUntilMs: snoozedUntil, issue: issue, suggestion: suggestion
   )
 }
 
@@ -64,6 +65,7 @@ func snapshot(
     nowMs: now, tasks: tasks, unassigned: unassigned, badEventLines: bad, badTaskLines: 0, archivedTasks: archived,
     dismissed: dismissed, catchUp: catchUp,
     linkedTasks: Dictionary(tasks.compactMap { $0.issue.map { ($0.system, 1) } }, uniquingKeysWith: +),
+    candidateTasks: Dictionary(tasks.compactMap { $0.suggestion.map { ($0.system, 1) } }, uniquingKeysWith: +),
     issueServers: issueServers)
 }
 

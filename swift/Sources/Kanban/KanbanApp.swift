@@ -55,7 +55,8 @@ private struct KanbanApp: App {
         applyAppearance: { appearance in
           NSApplication.shared.appearance = appearance.appearanceName.flatMap(NSAppearance.init(named:))
         },
-        applyAutoArchive: { autoArchive.apply($0) }))
+        applyAutoArchive: { autoArchive.apply($0) },
+        board: model))
     appDelegate.configure(model: model, notifications: notifications, gate: gate, updater: AppUpdater(sandbox: sandbox))
   }
 

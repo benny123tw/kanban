@@ -12,6 +12,7 @@ public enum PaletteAction: Hashable, Sendable {
   case snooze(String, SnoozePreset), endSnooze(String)
   case openIssue(LinkedIssue)
   case linkIssue(String), unlinkIssue(String)
+  case linkSuggestedIssue(String, key: String), declineSuggestedIssue(String, key: String)
   case markAllSeen([SeenMark])
   case dismissEndedSessions([String])
   /// Nil shows all projects.
@@ -309,6 +310,13 @@ extension BoardModel {
       if draft == nil {
         if let issue {
           entries.append(.command("unlinkIssue", "Unlink \(issue.key) from \(task.id)", .unlinkIssue(task.id)))
+        } else if let suggestion = task.suggestion {
+          let key = suggestion.key
+          entries.append(
+            .command(
+              "linkSuggestedIssue", suggestion.linkTitle(for: task.id), .linkSuggestedIssue(task.id, key: key)))
+          let decline = "Don’t suggest \(key) for \(task.id)"
+          entries.append(.command("declineSuggestedIssue", decline, .declineSuggestedIssue(task.id, key: key)))
         }
         entries.append(.command("linkIssue", "Link Issue…", .linkIssue(task.id)))
       }
@@ -421,6 +429,8 @@ extension BoardModel {
     case .openIssue(let issue): openIssue(issue)
     case .linkIssue(let taskID): requestLink(of: taskID)
     case .unlinkIssue(let taskID): await unlinkIssue(of: taskID)
+    case .linkSuggestedIssue(let taskID, let key): await linkSuggestedIssue(key, to: taskID)
+    case .declineSuggestedIssue(let taskID, let key): await declineSuggestedIssue(key, for: taskID)
     case .markAllSeen(let marks): await markSeen(marks)
     case .dismissEndedSessions(let sessionKeys): await dismissEnded(sessions: sessionKeys).value
     case .showScope(let scope): choose(scope)

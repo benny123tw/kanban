@@ -7,7 +7,7 @@ enum SettingsRowID: Hashable {
   case shortcut(KeyAction), resetShortcuts
   case healthCheck, replaceTools, agent(HookAgent), setUpAgents, instructions(HookAgent), tool(String), path, logs, toolsVersion
   case newProject, project(String), repository(String), looseRepositories
-  case issueServer(IssueSystem), linkedTasks(IssueSystem)
+  case issueServer(IssueSystem), linkedTasks(IssueSystem), suggestIssues
 }
 
 struct SettingsSearchEntry: Equatable, Identifiable {
@@ -104,7 +104,10 @@ enum SettingsSearch {
   }
 
   @MainActor private static func issueEntries(_ issues: IssueServersModel) -> [SettingsSearchEntry] {
-    guard let servers = issues.servers else { return [] }
+    let suggestions = SettingsSearchEntry(
+      id: .suggestIssues, pane: .issues, label: "Suggest a link from the branch name",
+      terms: ["Issues", "Suggestions", "Branches"])
+    guard let servers = issues.servers else { return [suggestions] }
     return IssueSystem.all.flatMap { system -> [SettingsSearchEntry] in
       let server = SettingsSearchEntry(
         id: .issueServer(system), pane: .issues, label: system.name,
@@ -114,7 +117,7 @@ enum SettingsSearch {
       let linked = SettingsSearchEntry(
         id: .linkedTasks(system), pane: .issues, label: "Tasks linked to \(system.name)", terms: ["Linked tasks", "Issues"])
       return [server, linked]
-    }
+    } + [suggestions]
   }
 
   /// Entries whose label, keys, or terms contain `query`, ignoring case and accents, grouped by

@@ -1,11 +1,57 @@
-use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex, PoisonError};
 
+use kanban_core::issues::{
+    read_branches, remotes_to_read, Candidate, GitRemotes, IssueCopies, IssueCopyStore,
+};
 use kanban_core::{
-    self as core, BoardLogs, CatchUpEntry, IssueServers, Kanban, RecapPolicy, Seen, SeenMark,
-    SeenStore, SeenSubject, TaskIssue, TaskView,
+    self as core, BoardLogs, CatchUpEntry, IssueServers, IssueValues, Kanban, RecapPolicy, Seen,
+    SeenMark, SeenStore, SeenSubject, TaskIssue, TaskView,
 };
 
 use crate::{BoardError, BoardSnapshot, IssuesToRefresh, SessionDetail, TaskDetail};
+
+/// Finds the issues that branches name. Every reading of one board shares it, and so the remotes that Git was asked
+/// for.
+#[derive(Default)]
+pub(crate) struct Suggestions {
+    on: AtomicBool,
+    remotes: Mutex<GitRemotes>,
+}
+
+impl Suggestions {
+    pub(crate) fn turn(&self, on: bool) {
+        self.on.store(on, Ordering::SeqCst);
+    }
+
+    pub(crate) fn are_on(&self) -> bool {
+        self.on.load(Ordering::SeqCst)
+    }
+
+    /// The answers about candidates only while they count. There can be thousands, and reading them takes time.
+    pub(crate) fn copies(&self, store: &IssueCopyStore) -> IssueCopies {
+        match self.are_on() {
+            true => store.load_with_candidates(),
+            false => store.load(),
+        }
+    }
+
+    pub(crate) fn add_to(
+        &self,
+        snapshot: &mut core::BoardSnapshot,
+        logs: &BoardLogs,
+        servers: &IssueServers,
+        copies: &IssueCopies,
+    ) {
+        if self.are_on() {
+            let mut remotes = self.remotes.lock().unwrap_or_else(PoisonError::into_inner);
+            remotes.start(&remotes_to_read(snapshot, servers));
+            read_branches(snapshot, logs, servers, copies, |repo_id| {
+                remotes.origin(repo_id)
+            });
+        }
+    }
+}
 
 /// Everything the app shows comes from one of these: one read of the logs, with what the user had seen at the time.
 pub(crate) struct Reading {
@@ -36,16 +82,25 @@ impl Reading {
         }
     }
 
-    pub(crate) fn on_demand(kanban: &Kanban, seen: &SeenStore) -> Result<Self, BoardError> {
+    pub(crate) fn on_demand(
+        kanban: &Kanban,
+        seen: &SeenStore,
+        suggestions: &Suggestions,
+    ) -> Result<Self, BoardError> {
         let logs = kanban.read_board_logs()?;
-        let snapshot = kanban.project_board(
+        let copies = suggestions.copies(&kanban.issue_copies());
+        let mut snapshot = kanban.project_board_with(
             &logs,
+            // Health says why the file cannot be read.
+            &kanban.project_store().load().unwrap_or_default(),
+            &copies,
             core::now_ms(),
             &core::CommandGitResolver::new(),
             &core::session::claude_transcript_shows_interrupt,
         );
         // Settings › Issues says why the file cannot be read.
         let servers = kanban.issue_servers().load().unwrap_or_default();
+        suggestions.add_to(&mut snapshot, &logs, &servers, &copies);
         Ok(Self::new(snapshot, Arc::new(logs), seen, servers))
     }
 
@@ -81,6 +136,25 @@ impl Reading {
                 task.and_then(linked).into_iter().collect()
             }
         }
+    }
+
+    /// What the branches name, also the issues that were declined, whose copies say so while a branch names them
+    pub(crate) fn candidates(&self) -> Vec<Candidate> {
+        let named = self.snapshot.tasks.iter().filter_map(|task| {
+            let issues = task.branch_issues.as_ref()?;
+            Some(issues.candidates.iter().cloned())
+        });
+        named.flatten().collect()
+    }
+
+    /// The issue that the task is asked about, by the key that the app shows
+    pub(crate) fn suggested(&self, task_id: &str, key: &str) -> Result<IssueValues, BoardError> {
+        let task = self.snapshot.tasks.iter().find(|task| task.id == task_id);
+        let suggested = task.and_then(|task| task.branch_issues.as_ref()?.suggested());
+        let suggested = suggested.filter(|values| values.key.shown() == key);
+        suggested.cloned().ok_or_else(|| BoardError::Invalid {
+            message: format!("{key} is no longer suggested for {task_id}"),
+        })
     }
 
     pub(crate) fn board(&self) -> BoardSnapshot {

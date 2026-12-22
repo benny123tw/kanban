@@ -4,7 +4,7 @@ use kanban_core::{board as core, session, task, IssueServers};
 
 use crate::catch_up::CatchUpEntry;
 use crate::detail::{Intent, NextStep};
-use crate::issues::{IssueServer, IssueSystem, TaskIssue};
+use crate::issues::{IssueServer, IssueSuggestion, IssueSystem, TaskIssue};
 use crate::projects::{scope_members, Project, Repository, ScopeMembers};
 
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
@@ -43,6 +43,9 @@ pub struct BoardSnapshot {
     /// How many of `tasks` have an issue of each system. A system without one is left out.
     #[uniffi(default)]
     pub linked_tasks: HashMap<IssueSystem, u64>,
+    /// How many of `tasks` have a branch that may name an issue of each connected system, in the same way
+    #[uniffi(default)]
+    pub candidate_tasks: HashMap<IssueSystem, u64>,
     /// The connected servers, at most one of each system
     #[uniffi(default)]
     pub issue_servers: Vec<IssueServer>,
@@ -55,10 +58,13 @@ impl BoardSnapshot {
         let reminders = reminders.map(BoardReminder::from).collect();
         let repositories = snapshot.repositories();
         let scopes = scope_members(&snapshot, &repositories);
-        let mut linked_tasks = HashMap::new();
-        for issue in snapshot.tasks.iter().filter_map(|task| task.issue.as_ref()) {
-            *linked_tasks.entry(issue.key.system().into()).or_default() += 1;
-        }
+        let linked_tasks = by_system(&snapshot.tasks, |task, system| {
+            task.issue.iter().any(|issue| issue.key.system() == system)
+        });
+        let candidate_tasks = by_system(&snapshot.tasks, |task, system| {
+            let mut named = task.branch_issues.iter().flat_map(|issues| issues.open());
+            named.any(|issue| issue.key.system() == system)
+        });
         let core::BoardSnapshot {
             now_ms,
             tasks,
@@ -89,9 +95,23 @@ impl BoardSnapshot {
             repositories: repositories.into_iter().map(Repository::from).collect(),
             scopes,
             linked_tasks,
+            candidate_tasks,
             issue_servers: IssueServer::all(servers),
         }
     }
+}
+
+/// How many tasks count for each system. One without any is left out.
+fn by_system(
+    tasks: &[core::TaskView],
+    counts: impl Fn(&core::TaskView, kanban_core::IssueSystem) -> bool,
+) -> HashMap<IssueSystem, u64> {
+    let systems = kanban_core::IssueSystem::ALL.into_iter();
+    let counted = systems.map(|system| {
+        let tasks = tasks.iter().filter(|task| counts(task, system));
+        (system.into(), tasks.count() as u64)
+    });
+    counted.filter(|(_, tasks)| *tasks > 0).collect()
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
@@ -152,6 +172,9 @@ pub struct TaskView {
     pub project_ids: Vec<String>,
     #[uniffi(default)]
     pub issue: Option<TaskIssue>,
+    /// Never set together with `issue`
+    #[uniffi(default)]
+    pub suggestion: Option<IssueSuggestion>,
 }
 
 impl TaskView {
@@ -177,6 +200,7 @@ impl TaskView {
             snoozed_until_ms,
             snooze_ended_ms: _,
             issue,
+            branch_issues,
         } = view;
         Self {
             id,
@@ -197,6 +221,7 @@ impl TaskView {
             snoozed_until_ms,
             project_ids,
             issue: issue.map(|issue| TaskIssue::new(issue, servers)),
+            suggestion: branch_issues.as_ref().and_then(IssueSuggestion::new),
         }
     }
 }
@@ -426,6 +451,7 @@ pub enum TaskOpKind {
     Unsnooze,
     Link,
     Unlink,
+    Decline,
 }
 
 impl From<task::TaskOpKind> for TaskOpKind {
@@ -451,6 +477,7 @@ impl From<task::TaskOpKind> for TaskOpKind {
             task::TaskOpKind::Unsnooze => Self::Unsnooze,
             task::TaskOpKind::Link => Self::Link,
             task::TaskOpKind::Unlink => Self::Unlink,
+            task::TaskOpKind::Decline => Self::Decline,
         }
     }
 }

@@ -10,11 +10,12 @@ import Testing
 }
 
 private struct ScrolledPane: View {
+  let settings: SettingsModel
   let issues: IssueServersModel
   @Bindable var target: ScrollTarget
 
   var body: some View {
-    IssuesSettingsView(issues: issues, onScreen: false).scrollsToSearchResult($target.row)
+    IssuesSettingsView(settings: settings, issues: issues, onScreen: false).scrollsToSearchResult($target.row)
   }
 }
 
@@ -365,7 +366,7 @@ extension PaletteWindowTests {
     }
   }
 
-  @Test(arguments: [SettingsRowID.issueServer(.gitea), .linkedTasks(.jira), .linkedTasks(.gitea)])
+  @Test(arguments: [SettingsRowID.issueServer(.gitea), .linkedTasks(.jira), .linkedTasks(.gitea), .suggestIssues])
   func aSearchResultScrollsToItsRow(row: SettingsRowID) async throws {
     let f = try Fixture()
     defer { f.directory.remove() }
@@ -374,10 +375,11 @@ extension PaletteWindowTests {
     await f.board.refresh()
     await f.servers.read()
     let target = ScrollTarget()
+    let settings = SettingsModel(service: FakeSetupService(), dataDirectory: "/fixture/data", defaults: MemoryDefaults())
     let window = NSWindow(
       contentRect: NSRect(x: 0, y: 0, width: 560, height: 120), styleMask: [.titled], backing: .buffered, defer: false)
     window.isReleasedWhenClosed = false
-    window.contentView = NSHostingView(rootView: ScrolledPane(issues: f.servers, target: target))
+    window.contentView = NSHostingView(rootView: ScrolledPane(settings: settings, issues: f.servers, target: target))
     defer { window.close() }
     func offset() -> CGFloat? {
       window.contentView.flatMap { Self.first(NSScrollView.self, in: $0) }?.contentView.bounds.minY
@@ -388,6 +390,20 @@ extension PaletteWindowTests {
     target.row = row
     #expect(await eventually(in: window) { target.row == nil })
     #expect(await eventually(in: window) { offset().map { $0 > top } == true })
+  }
+
+  @Test func theSwitchTurnsSuggestionsOffAndOn() async throws {
+    let f = try Fixture()
+    defer { f.directory.remove() }
+    let keymap = TemporaryKeymap()
+    let (window, settings) = Self.settingsWindow(f, keymap: keymap.keymap)
+    defer { window.close() }
+    func toggle() -> NSSwitch? { window.contentView.flatMap { Self.first(NSSwitch.self, in: $0) } }
+    #expect(await eventually(in: window) { toggle()?.state == .on })
+    for on in [false, true] {
+      toggle()?.performClick(nil)
+      #expect(await eventually(in: window) { settings.suggestsIssues == on && toggle()?.state == (on ? .on : .off) })
+    }
   }
 
   @Test func disconnectAsksFirst() async throws {

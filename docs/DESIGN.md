@@ -453,15 +453,16 @@ Replaying these `v: 1` operations yields tasks, the claim map, and the dismissed
 | `pin` / `unpin` | Pin an unfinished task, or take the pin off (§5.6) |
 | `snooze` / `unsnooze` | Snooze an unfinished task until `until_ms`, or end the snooze (§5.6). A new `snooze` replaces the last one |
 | `link` / `unlink` | Link the task to the issue in `issue`, in place of the one it had, or take the link away (§5.8) |
+| `decline` | You said that the task is not about the issue in `issue`, which its branch names. The app does not suggest that issue for the task again (§5.8) |
 
-`pin`, `unpin`, `snooze`, and `unsnooze` say something about the task, as `dismiss` does about a session. They are not work on it, so they leave `updated_ms` and `activity` alone and make no timeline row. `done` clears both, and `reopen` does not bring them back. What is already so is not written again: a second `pin`, an `unpin` or `unsnooze` with nothing to clear, or a `snooze` until the time that is already set. The same goes for a `link` to the issue that the task has, and an `unlink` without one.
+`pin`, `unpin`, `snooze`, `unsnooze`, and `decline` say something about the task, as `dismiss` does about a session. They are not work on it, so they leave `updated_ms` and `activity` alone and make no timeline row. `done` clears the pin and the snooze, and `reopen` does not bring them back. What is already so is not written again: a second `pin`, an `unpin` or `unsnooze` with nothing to clear, or a `snooze` until the time that is already set. The same goes for a `link` to the issue that the task has, an `unlink` without one, and a second `decline` of an issue.
 
 - 💡 **Why not a JSON file or SQLite:** append-only never overwrites old data; several agents writing at once only need a short file lock; easy to debug (`tail -f`); tests can construct logs directly. Add a SQLite snapshot later if volume requires it (§7.1).
 - Every write is taken under `tasks.lock` (`O_EXCL` create as a lock, standard library only; a lock older than 10 seconds is treated as leftover and removed).
 - A duplicate create of the same id keeps the first; ops that refer to a missing task are ignored; bad lines are skipped and counted (🧪).
 - 🧪 **Version skew (M3).** A `kan` older than the `intent` and `next_step` ops counts those lines as bad lines and skips them, so it shows the derived intent and next step. It still writes its own ops, and a newer `kan` reads the mixed log. Checked on 2026-12-09 by running the `kan` from before the ops against a ledger with them. The health report (M3 PR 6) surfaces the skew. A `kan` or app older than `dismiss` and `undismiss` treats them the same way: it counts each line as a bad line and lists the dismissed sessions as unassigned. Nothing is lost, and a newer version reading the same log hides them again. 🧪 (M4) The same goes for `pin`, `unpin`, `snooze`, and `unsnooze`: a version older than them counts each as a bad line, lists the tasks without the pins, and still notifies about a snoozed task.
 - 🧪 **The `project` field of `create` (M4).** Ops are parsed without rejecting unknown fields, so a `kan` or app older than projects reads such a `create` as before and ignores the field. Checked on 2026-12-20 by running the `kan` of 0.9.0 against a ledger with it. A `create` without the field, from any older version, has no project.
-- 🧪 **`link` and `unlink` (M5).** A `kan` or app older than them counts each as a bad line and shows the task without its issue. A task that `kan claim <issue>` created is there, with the issue's title and the claim. Checked on 2026-12-22 by running the `kan` of 0.11.0 against a ledger with a link. It also wrote a note, and the newer `kan` then read the mixed log.
+- 🧪 **`link` and `unlink` (M5).** A `kan` or app older than them counts each as a bad line and shows the task without its issue. A task that `kan claim <issue>` created is there, with the issue's title and the claim. Checked on 2026-12-22 by running the `kan` of 0.11.0 against a ledger with a link. It also wrote a note, and the newer `kan` then read the mixed log. A version that has the links but not `decline` counts that line as a bad one and shows the rest of the task. Checked on 2026-12-22 with a `kan` built before the op. An app of that version suggests nothing, so it cannot ask again.
 
 ### 5.5 Session → task assignment (🧪 `board.rs`)
 
@@ -608,7 +609,7 @@ A task can be linked to one issue on a self-hosted Jira or Gitea server ([#246](
 - A failed try keeps the old values and their time. The outcomes are no answer, a server that is restarting or busy (5xx and 429), a certificate that the Mac does not trust, a refused token (401), no permission (403), not found (404), a pull request, an answer that is no issue, such as a sign-in page with status 200, and a token that the keychain did not give, which sends no request.
 - 💡 **An older result never replaces a newer one**, neither the values nor the last try. The app and `kan` can read an issue at the same time and save in the other order. A saved time that is still to come is from a clock that was wrong, and does not count.
 - 💡 **Losing the file costs only the copy.** A damaged file counts as missing and is replaced. One from a newer version stays as it is. The board shows the links either way.
-- 💡 **Each write drops the issues that no task links to.** It reads `tasks.jsonl` under `issues.lock` for that. A command links first and saves the values after, so a new link is there by then. If saving fails, the link stays and `kan` prints a warning.
+- 💡 **Each write drops the issues that no task links to**, apart from those that a branch names (below). It reads `tasks.jsonl` under `issues.lock` for that. A command links first and saves the values after, so a new link is there by then. If saving fails, the link stays and `kan` prints a warning.
 - `TaskView.issue` has the link and the copy. `kan list`, `kan show`, `kan handoff`, and the board read only this file and ask no server.
 
 **`kan claim <issue>`** looks for a task first and asks the server only when there is none.
@@ -618,14 +619,14 @@ A task can be linked to one issue on a self-hosted Jira or Gitea server ([#246](
 3. 💡 Only done tasks have it: the command lists them, mentions `kan reopen`, and creates nothing. A second task for a finished issue is seldom what the agent wants, and `kan claim --new` with `kan link` still makes one.
 4. No task has it: `kan` reads the issue, then creates, links, and claims a task in one append, with the issue's title. When the issue cannot be read, it creates nothing.
 
-**While the app is open, it reads the linked issues again.** `Issues::refresh` reads each issue of the unarchived tasks once, however many tasks share it. The app starts a round at launch, every 5 minutes, when a server is connected or gets a new token, on **Refresh** (⌘R), and when you return to the app. `kan` never refreshes.
+**While the app is open, it reads the linked issues again.** `Issues::refresh` reads each issue of the unarchived tasks once, however many tasks share it. The same round asks for what branches name (below). The app starts a round at launch, every 5 minutes, when a server is connected or gets a new token, on **Refresh** (⌘R), and when you return to the app. `kan` never refreshes.
 
 - 💡 **A return reads only the issues of open tasks**, those that are not done. The issue of a done task seldom changes, so it waits for the 5 minutes, a launch, or **Refresh**.
 
 - 💡 **A round after a return needs 30 seconds since the last round that got an answer ended.** Changing an issue in the browser takes longer than that, and switching between two apps does not.
 - 💡 **A round in which a server did not answer at all is tried once more after 15 seconds**, for the issues that got no answer. Right after the Mac wakes, or after a login, the network may not be up yet, and every card would keep its triangle for up to 5 minutes. The second try is the last one, and neither counts for the 30 seconds of a return.
 - 💡 **The 5 minutes leave out the time the Mac sleeps**, because right after it wakes no server can be reached yet. Your return to the app reads the issues then. macOS may add up to 30 seconds, to wake the app together with other timers.
-- **Without a connected server that has linked tasks, nothing runs**: no request, no read of the keychain, and no timer.
+- **Without a connected server that has linked tasks, or tasks whose branch may name an issue of it, nothing runs**: no request, no read of the keychain, and no timer.
 - **One round runs at a time.** A second start joins it. **Refresh Issue** reads one issue at once beside a round, because the round may have to wait for a server that does not answer. It works for an archived task too.
 - **Each server has its own thread and its token is read once per round**, so a server that is down does not delay the other one. The first request goes alone. After it, up to 4 run at once.
 - 💡 **A failure of the server costs one request and not one per issue.** A refused token or an untrusted certificate ends the round for that server, and every issue left gets the same outcome without a request. No answer, a busy server, no permission, and an answer that is no issue can also belong to one issue. So the round asks the server itself once, as Settings does. If that fails too, every issue left gets that outcome. If it works, the failure stays with its issue. When the check fails after the server gave an issue, the round ends for that server. The issue and the ones left keep what they had, so the next round asks for them first: a busy server turns away whichever request comes after its limit, and a try marked there would leave that issue unread behind the others. When a second issue gets no answer or a busy one after a check that worked, the round ends too, and that issue keeps its failure, because it may be the issue's own.
@@ -635,6 +636,40 @@ A task can be linked to one issue on a self-hosted Jira or Gitea server ([#246](
 - **The issue with the oldest try comes first**, so each gets its turn, also when every round ends early. A request that was on its way when the round gave up on its server leaves the issue as it was. When a server failed as a whole, all its issues have the same try, and the one with the oldest values comes first.
 - **The copy is saved as the round goes**, after the first outcome and then at most once a second. A round that is cut off keeps what it has read. When a save fails, the round ends.
 - **Quitting** starts no more requests and saves nothing more. It waits only for a save in progress, because `issues.lock` is a file that only its writer removes.
+
+**The app suggests a link when a branch names an issue** (`issues/branch.rs`). An open task without an issue has a suggestion once the connected server has confirmed that the issue exists. Kanban never links by itself. You link the issue, or say that the task is not about it. The branch is the one that the card shows.
+
+A branch only has candidates, the keys that it may name.
+
+| Branch | Candidate |
+|---|---|
+| `fix/AUTH-123-redirect`, `dana_AUTH-123` | `AUTH-123`. A key in capitals counts anywhere |
+| `feature/auth-123` | `AUTH-123` |
+| `MY_PROJ-12`, `feature_AUTH-12` | `MY_PROJ-12` and `AUTH-12`. 💡 In capitals, `_` joins the words of one key, because Jira allows it in a project key, so `FIX_AUTH-12` is one key too. After a word with a lowercase letter, `_` ends the word, as `-` does |
+| `update-api-2` | None. 💡 A key in another case has to begin a part of the path, because this is a second try and not issue 2 of a project API |
+| `52-new-tokens`, `fix/52`, `issue-52` | Issue 52 on Gitea. The number has to begin a part of the path, alone or after `issue` |
+| `KAN-33`, in any case | None. It is always Kanban's own task |
+| `utf-8-names`, `release-2`, `v2-3` | `UTF-8`, `RELEASE-2`, and `V2-3`. They have the form of a Jira key, and only the server knows that there is no such issue |
+| `2026-12-plan`, `release/2`, `release-1.2` | None. These are a date and versions |
+
+- A branch has at most three candidates, because each one costs a request. Those for Jira come first, then those for Gitea, each in the order of the branch. The app suggests the first one that the server confirmed and you did not decline.
+- **A number has no repository, so Kanban takes it from the Git remote `origin`.** Without that remote, or with one on another server than the connected one, there is no candidate. For an `http` or `https` remote, the host, the port, and the base path have to match. The scheme does not count, because a server can answer to both.
+- 💡 **For an SSH remote only the host counts**, also for `git+ssh://` and `ssh+git://`, which Git takes for `ssh://`. Its port is not the one of the web server, and Gitea leaves the base path out of SSH addresses. A server with another name for SSH, or with an alias in `~/.ssh/config`, gets no suggestions. Linking by hand still works.
+- **A remote can hold a password.** Kanban drops the user name and the password when it reads the remote. It keeps the rest in memory and never saves it. No request has it, apart from the owner and the repository of the issue.
+- 💡 **Git runs once per repository, and again after 5 minutes at the earliest.** A reading of the board starts Git for up to 8 repositories that are due at once, and they share 300 ms. The others keep what they had, and later readings of the board start them, so 20 new repositories take three readings. When Git takes longer, the board goes on without that remote, and a later reading of the board uses the answer. Git that still runs after its 300 ms is on a volume that does not answer. It cannot be ended, so it gives up its place. Git runs only for a branch with a number, and only while a Gitea server is connected.
+
+**A round asks for each candidate once**, however many branches name it, and not at all when a task links to that issue already. The rounds at launch, every 5 minutes, after a return, and on **Refresh** ask for candidates. The try after 15 seconds and **Refresh Issue** do not. The rules above for a server that is down, busy, refuses the token, or is replaced count the linked issues and the candidates together, so a candidate that a busy server turned away keeps its place too. Linked issues come first, and among each the one with the oldest try.
+
+- 💡 **An answer about a candidate counts for an hour**, also that there is no such issue. A branch like `utf-8-names` therefore costs one request an hour and not one every 5 minutes. When its “not found” is the first answer of a round, the round also asks the server, as above. An issue that is created after its branch shows within an hour, and **Link Issue…** finds it at once. A problem of the server or the token says nothing about the issue, so the next round asks again.
+- A new branch waits for the next round, which is at most 5 minutes away while the app is open.
+- 💡 **The answers are in a `candidates` section of `issues.json`**, each with the ID of the connection that gave it. A new server or a new token can give other answers, so Kanban asks again then. A round that asks for candidates drops those that no branch names any more, and all of them while the suggestions are off. A version without the section drops it on its next write, which costs one more request for each. 💡 Only a board that suggests issues reads the section, so that thousands of answers cost nothing while the suggestions are off.
+- A confirmed issue that the server no longer finds, or no longer shows to the token, is not suggested. When the server does not answer, the suggestion stays.
+
+💡 **Declining is history, like every other decision about a task.** `decline` is an op in `tasks.jsonl`, so it survives the loss of `issues.json` and an app of another version. Only you can decline, with **Not This One** and without a session. Every `unlink` counts as a decline too, also `kan unlink` by an agent, because the branch still names the issue that was taken away. A link that replaces another one does not. Both hold for one task and one issue, with the key that the server uses.
+
+💡 **The setting is one of the app** (Settings › Issues, [M2 app UI §4.14](m2-app-ui.md#414-settings--issues-m5)), in its own defaults, because only the app asks for suggestions. It is on until you turn it off. `Board` starts without suggestions and follows `set_suggests_issues`. Turning it off hides them at once, and a round that is running asks for no more candidates.
+
+`kan` shows no suggestions and never asks for one, and its JSON has no field for them.
 
 💡 **The address that the app opens is built from the connected server's address and the key.** Without a connected server it is the one that the server gave when Kanban last read the issue. Only an `http` or `https` address with a host opens or can be copied, because the logs and `issues.json` can be edited.
 
@@ -680,16 +715,19 @@ A task can be linked to one issue on a self-hosted Jira or Gitea server ([#246](
 - No record, error, or description has a token. `issue_server_address` reads an address while the user types it, without a request.
 - An error is `Address`, `Token`, or `Other`, for which of the two is wrong, with a text to show. A server that didn't answer and a certificate that the Mac doesn't trust are `Other`, because the address can be right. The texts are those of `kan` without the sentence that points to Settings › Issues, and with the permission below when a server didn't answer.
 - The app checks that its data folder exists before each call, as the board does before each read. A folder that is gone is therefore an error, not a folder without servers, and no token is sent then.
-- `BoardSnapshot.linked_tasks` counts, for each system, the tasks with an issue that are not archived.
+- `BoardSnapshot.linked_tasks` counts, for each system, the tasks with an issue that are not archived. `candidate_tasks` counts those whose branch may name an issue of a connected server.
 
-**The board shows and changes the links through `Board`.** `BoardSnapshot.issue_servers` lists the connected servers. `TaskView.issue` has the system, the key as Kanban shows it, the last values with their time, the last try with its problem, the address, and the host of the connected server, which is empty without one. These calls can wait for a server or the keychain, so they do not hold the lock of the board, and the app makes them off the main actor.
+**The board shows and changes the links through `Board`.** `BoardSnapshot.issue_servers` lists the connected servers. `TaskView.issue` has the system, the key as Kanban shows it, the last values with their time, the last try with its problem, the address, and the host of the connected server, which is empty without one. `TaskView.suggestion` has the system, the key, the values, and the branch, and is never set together with `issue`. These calls can wait for a server or the keychain, so they do not hold the lock of the board, and the app makes them off the main actor.
 
 | Call | What it does |
 |---|---|
 | `read_issue(text)` | Reads the issue that a typed key or address names, and saves nothing. Its error says whether the text, the settings, or the server is the reason |
 | `link_issue(task, issue)` | Links a task to an issue that `read_issue` read, and saves its values |
 | `unlink_issue(task)` | Unlinks a task |
-| `refresh_issues(task)` | Runs a round, or reads the issue of one task |
+| `link_suggested_issue(task, key)` | Links a task to the issue that the board suggests, with the values that it shows and without a request. It fails when the board no longer suggests that issue, or when the task got another one meanwhile |
+| `decline_suggested_issue(task, key)` | Never suggests that issue for the task again |
+| `set_suggests_issues(on)` | Turns the suggestions on or off. It returns at once |
+| `refresh_issues(which)` | Runs a round for `All`, `OpenTasks`, or `Unanswered`, or reads the issue of one `Task`. `All` and `OpenTasks` also ask for what branches name. True when a server did not answer at all |
 | `stop_refreshing_issues()` | Ends every refresh for good, and returns when no save is running |
 
 The app checks its data folder before each of these too, so a folder that is gone is an error there and not a board without servers. The texts of `read_issue` are those of `connect` for the same problem.
@@ -866,7 +904,7 @@ One file under two paths is one entry. If both agents' paths lead to one file, t
   - 💡 **The end of a snooze has a time of its own**, in a third map, `snoozes`, by task ID. The end is the time you chose and not the time of an op. Under the task's own time, seeing the end could hide a note that reaches the log late with an earlier time. The map is left out while it is empty, and the format version stays 1. A version without the map drops it on its next write, and an end that you have seen can then show once more.
 
 - 🧪 **Projects (M4).** `projects.json` sits next to the logs and holds the projects and their repositories (§5.7). It is replaced whole on each change, like `seen.json`, but under `projects.lock`, so two copies of the app and `kan` do not lose each other's changes.
-- 🧪 **Issues (M5).** `issue-servers.json` has the addresses of the connected servers, and `issues.json` has a copy of what they said about each linked issue (§5.8). Both sit next to the logs and are replaced whole, each under a lock of its own. The first is a setting. The second can be read again, so a damaged one is replaced. Tokens are in the login keychain and never in the data directory.
+- 🧪 **Issues (M5).** `issue-servers.json` has the addresses of the connected servers, and `issues.json` has a copy of what they said about each linked issue, and about each one that a branch names (§5.8). Both sit next to the logs and are replaced whole, each under a lock of its own. The first is a setting. The second can be read again, so a damaged one is replaced. Tokens are in the login keychain and never in the data directory.
 
 ### 7.2 Workspace layout
 
@@ -1179,7 +1217,7 @@ The [roadmap](roadmap.md) explains the proposed M4–M8 sequence and the decisio
 | **M3 polish** | Session state transitions in the timeline, manual intent / next-step edits (as ops in `tasks.jsonl`), Done and Reopen in the app, drag-to-assign, a health report behind `kan doctor` and a settings page, sidebar views for Working, Waiting for next, and Done, and rotation of `events.jsonl`. See the [M3 plan](m3-plan.md). The ⌘K palette and light theme moved out (#36, #37). | All PRs merged, and the [closeout](m3-plan.md#closeout-results-pr-12) passed on 2026-12-10. |
 | **Release 0.1.0** | Ad-hoc-signed DMG for Benny, one version number, tool replacement after upgrades, idle CPU fix, separate development builds, install and upgrade docs. See the [release plan](release-plan.md). | Released as [v0.1.0](https://github.com/benny123tw/kanban/releases/tag/v0.1.0) on 2026-12-12, after the [release check](release-plan.md#pr-9-results) on `v0.1.0-rc.4`. |
 | **[M4 handoffs, Catch Up and projects](roadmap.md#m4--copy-handoff-catch-up-and-projects)** | Record each session's branch as it was, copy context to another agent, catch up on local activity, pin tasks, snooze reminders, and filter by project or repository | Steps 1 to 5 are done |
-| **[M5 read-only Jira / Gitea mapping](roadmap.md#m5--read-only-jira-and-gitea-issues)** | Link self-hosted issues by external key, suggest links from branches, and refresh title, status and assignee (§13, decisions 2 and 7) | 🧪 The core, the servers, `kan`, and Settings › Issues are done (§5.8), and so are the card, the detail, ⌘K, and the refresh. Suggestions are left |
+| **[M5 read-only Jira / Gitea mapping](roadmap.md#m5--read-only-jira-and-gitea-issues)** | Link self-hosted issues by external key, suggest links from branches, and refresh title, status and assignee (§13, decisions 2 and 7) | 🧪 All steps are built (§5.8): the core, the servers, `kan`, Settings › Issues, the card, the detail, ⌘K, the refresh, and the suggestions. The check with real servers is left |
 | **[M6 delivery tracking](roadmap.md#m6--pull-requests-ci-and-review)** | Show pull requests, CI, review and merge status alongside local task progress | Proposed |
 | **[M7 parallel work and dependencies](roadmap.md#m7--parallel-work-and-task-dependencies)** | Flag worktree conflicts, and track task dependencies | Proposed |
 | **[M8 optional AI summaries](roadmap.md#m8--optional-ai-summaries-and-prioritization)** | Opt-in summaries and suggested priorities | Only if tasks still lack context after M4 |

@@ -2,6 +2,7 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fs;
 use std::path::PathBuf;
 
+use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
@@ -40,6 +41,17 @@ pub enum IssueProblem {
     NoToken,
 }
 
+impl IssueProblem {
+    /// Whether the server said that the token has no such issue. The other problems say nothing about the issue: a
+    /// sign-in page, for one, answers every request.
+    pub fn is_refusal(self) -> bool {
+        matches!(
+            self,
+            Self::NoPermission | Self::NotFound | Self::PullRequest
+        )
+    }
+}
+
 /// What a server said about an issue, as single lines without control characters
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct IssueValues {
@@ -73,6 +85,46 @@ struct IssueCopy {
     last_try: IssueTry,
 }
 
+impl IssueCopy {
+    /// Keeps what is newer, because the app and `kan` can read an issue at once and save in the other order.
+    fn updated(saved: Option<Self>, result: &Result<IssueValues, FailedRead>, now_ms: u64) -> Self {
+        // A saved time that is still to come is from a clock that was wrong, and would win until then.
+        let is_newer = |saved_ms: u64, ts_ms: u64| saved_ms > ts_ms && saved_ms <= now_ms;
+        let tried = match result {
+            Ok(values) => IssueTry {
+                ts_ms: values.read_ms,
+                problem: None,
+            },
+            Err(failed) => IssueTry {
+                ts_ms: failed.ts_ms,
+                problem: Some(failed.problem),
+            },
+        };
+        let last_try = saved.as_ref().map(|copy| copy.last_try);
+        let last_try = last_try.filter(|saved| is_newer(saved.ts_ms, tried.ts_ms));
+        let saved_values = saved.and_then(|copy| copy.values);
+        let values = match result {
+            Ok(read) => saved_values
+                .filter(|saved| is_newer(saved.read_ms, read.read_ms))
+                .or_else(|| Some(read.clone())),
+            Err(_) => saved_values,
+        };
+        Self {
+            values,
+            last_try: last_try.unwrap_or(tried),
+        }
+    }
+}
+
+/// What a server said about an issue that only branches name
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+struct CandidateCopy {
+    /// The ID of the connection. Another server, or another token, can give another answer.
+    server: String,
+    #[serde(flatten)]
+    copy: IssueCopy,
+}
+
 /// The issue of a task, with the values that Kanban last read
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TaskIssue {
@@ -94,7 +146,7 @@ impl TaskIssue {
     }
 
     pub(crate) fn fill(&mut self, copies: &IssueCopies) {
-        if let Some(copy) = copies.0.get(&self.key) {
+        if let Some(copy) = copies.linked.get(&self.key) {
             self.values.clone_from(&copy.values);
             self.last_try = Some(copy.last_try);
         }
@@ -110,6 +162,17 @@ impl TaskIssue {
                 is_web_address(url).then(|| url.clone())
             }
         }
+    }
+
+    /// Whether it is the issue that `key` names, also when the server has moved it there.
+    pub(super) fn is_about(&self, key: &IssueKey) -> bool {
+        self.key == *key || self.values.as_ref().is_some_and(|v| v.key == *key)
+    }
+
+    /// Whether the last answer was that the token has no such issue. The values can still be of an earlier one.
+    pub(super) fn is_refuted(&self) -> bool {
+        let problem = self.last_try.and_then(|last| last.problem);
+        problem.is_some_and(IssueProblem::is_refusal)
     }
 
     /// Whether both say the same about the issue, whenever they were read. A refresh that finds nothing new changes
@@ -130,41 +193,34 @@ impl TaskIssue {
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct IssueCopies(HashMap<IssueKey, IssueCopy>);
+pub struct IssueCopies {
+    linked: HashMap<IssueKey, IssueCopy>,
+    /// None when they were not loaded. A branch then names no issue, so that no round asks for them all again.
+    candidates: Option<HashMap<IssueKey, CandidateCopy>>,
+}
 
 impl IssueCopies {
     /// Whether `linked` is the issue that `key` names, also when the issue has moved to `key` since it was linked.
     pub(crate) fn same_issue(&self, linked: &IssueKey, key: &IssueKey) -> bool {
-        let moved_to = || self.0.get(linked)?.values.as_ref().map(|v| &v.key);
+        let moved_to = || self.linked.get(linked)?.values.as_ref().map(|v| &v.key);
         linked == key || moved_to() == Some(key)
     }
 
-    /// Keeps what is newer, because the app and `kan` can read an issue at once and save in the other order.
-    fn record(&mut self, key: &IssueKey, result: &Result<IssueValues, FailedRead>, now_ms: u64) {
-        // A saved time that is still to come is from a clock that was wrong, and would win until then.
-        let is_newer = |saved_ms: u64, ts_ms: u64| saved_ms > ts_ms && saved_ms <= now_ms;
-        let tried = match result {
-            Ok(values) => IssueTry {
-                ts_ms: values.read_ms,
-                problem: None,
-            },
-            Err(failed) => IssueTry {
-                ts_ms: failed.ts_ms,
-                problem: Some(failed.problem),
-            },
-        };
-        let saved = self.0.remove(key);
-        let last_try = saved.as_ref().map(|copy| copy.last_try);
-        let last_try = last_try.filter(|saved| is_newer(saved.ts_ms, tried.ts_ms));
-        let saved_values = saved.and_then(|copy| copy.values);
-        let values = match result {
-            Ok(read) => saved_values
-                .filter(|saved| is_newer(saved.read_ms, read.read_ms))
-                .or_else(|| Some(read.clone())),
-            Err(_) => saved_values,
-        };
-        let last_try = last_try.unwrap_or(tried);
-        self.0.insert(key.clone(), IssueCopy { values, last_try });
+    /// Whether these came from `load_with_candidates`
+    pub fn have_candidates(&self) -> bool {
+        self.candidates.is_some()
+    }
+
+    /// The issue as the connected server knows it. None without a server of its system.
+    pub(super) fn candidate(&self, key: IssueKey, servers: &IssueServers) -> Option<TaskIssue> {
+        let server = servers.get(key.system())?;
+        let saved = self.candidates.as_ref()?.get(&key);
+        let mut issue = TaskIssue::unread(key);
+        if let Some(saved) = saved.filter(|saved| saved.server == server.id) {
+            issue.values.clone_from(&saved.copy.values);
+            issue.last_try = Some(saved.copy.last_try);
+        }
+        Some(issue)
     }
 }
 
@@ -173,7 +229,35 @@ struct CopiesFile {
     version: u64,
     /// By link key. An entry that this version cannot read is dropped alone.
     issues: BTreeMap<String, Value>,
+    /// Those that branches name, by the key in the branch
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    candidates: BTreeMap<String, Value>,
 }
+
+/// `CopiesFile` without the candidates, which serde then skips without building them
+#[derive(Default, Deserialize)]
+struct LinkedCopiesFile {
+    issues: BTreeMap<String, Value>,
+}
+
+fn entries<T: DeserializeOwned>(section: BTreeMap<String, Value>) -> HashMap<IssueKey, T> {
+    let entry = |(key, copy): (String, Value)| {
+        let key = serde_json::from_value(Value::String(key)).ok()?;
+        Some((key, serde_json::from_value(copy).ok()?))
+    };
+    section.into_iter().filter_map(entry).collect()
+}
+
+fn section<'a, T: Serialize + 'a>(
+    entries: impl Iterator<Item = (&'a IssueKey, &'a T)>,
+) -> Result<BTreeMap<String, Value>, BoardError> {
+    let values = entries.map(|(key, copy)| Ok((key.stored(), serde_json::to_value(copy)?)));
+    let section: Result<_, serde_json::Error> = values.collect();
+    section.map_err(|e| BoardError::Invalid(e.to_string()))
+}
+
+/// The issues that branches name now, with the ID of the server that is asked for each
+pub type CandidateServers = HashMap<IssueKey, String>;
 
 /// Reads and replaces `issues.json`. The servers can fill it again, so the board goes on without it.
 #[derive(Debug, Clone)]
@@ -195,15 +279,24 @@ impl IssueCopyStore {
         FileFingerprint::read(&self.path(), &[])
     }
 
-    /// No copies when the file is missing or cannot be read.
+    /// The copies of the linked issues. No copies when the file is missing or cannot be read.
     pub fn load(&self) -> IssueCopies {
+        let file: Option<LinkedCopiesFile> =
+            read_versioned(&self.path(), VERSION).unwrap_or_default();
+        IssueCopies {
+            linked: entries(file.unwrap_or_default().issues),
+            candidates: None,
+        }
+    }
+
+    /// `load` with the answers about what branches name, which only a board that suggests issues needs
+    pub fn load_with_candidates(&self) -> IssueCopies {
         let file: Option<CopiesFile> = read_versioned(&self.path(), VERSION).unwrap_or_default();
-        let entry = |(key, copy): (String, Value)| {
-            let key = serde_json::from_value(Value::String(key)).ok()?;
-            Some((key, serde_json::from_value(copy).ok()?))
-        };
-        let issues = file.unwrap_or_default().issues;
-        IssueCopies(issues.into_iter().filter_map(entry).collect())
+        let file = file.unwrap_or_default();
+        IssueCopies {
+            linked: entries(file.issues),
+            candidates: Some(entries(file.candidates)),
+        }
     }
 
     /// Saves what came of asking for each link key, unless something newer is there. A failed try keeps the values of
@@ -213,6 +306,24 @@ impl IssueCopyStore {
         &self,
         results: &[(IssueKey, Result<IssueValues, FailedRead>)],
     ) -> Result<(), BoardError> {
+        self.save(results, None)
+    }
+
+    /// `record` for results that can also be of candidates. The copies of candidates that no branch names any more are
+    /// dropped too.
+    pub fn record_with_candidates(
+        &self,
+        results: &[(IssueKey, Result<IssueValues, FailedRead>)],
+        candidates: &CandidateServers,
+    ) -> Result<(), BoardError> {
+        self.save(results, Some(candidates))
+    }
+
+    fn save(
+        &self,
+        results: &[(IssueKey, Result<IssueValues, FailedRead>)],
+        candidates: Option<&CandidateServers>,
+    ) -> Result<(), BoardError> {
         fs::create_dir_all(&self.dir).map_err(|source| BoardError::io(&self.dir, source))?;
         let _lock = FileLock::acquire(&self.dir.join(ISSUES_LOCK_FILE))?;
         if let Err(error @ BoardError::Unavailable(_)) =
@@ -220,26 +331,35 @@ impl IssueCopyStore {
         {
             return Err(error);
         }
-        let mut copies = self.load();
+        let copies = self.load_with_candidates();
+        let (mut linked, mut named) = (copies.linked, copies.candidates.unwrap_or_default());
+        if let Some(candidates) = candidates {
+            named.retain(|key, saved| candidates.get(key) == Some(&saved.server));
+        }
         for (key, result) in results {
-            copies.record(key, result, now_ms());
+            let saved = linked.remove(key);
+            linked.insert(key.clone(), IssueCopy::updated(saved, result, now_ms()));
+            if let Some(server) = candidates.and_then(|candidates| candidates.get(key)) {
+                let saved = named.remove(key).map(|saved| saved.copy);
+                let candidate = CandidateCopy {
+                    server: server.clone(),
+                    copy: IssueCopy::updated(saved, result, now_ms()),
+                };
+                named.insert(key.clone(), candidate);
+            }
         }
         // Read under the lock: a writer links first and records after, so its link is in the ledger by now.
         let ledger = TaskStore::new(&self.dir).load()?;
-        let linked: HashSet<&IssueKey> = ledger
+        let linked_keys: HashSet<&IssueKey> = ledger
             .tasks
             .iter()
             .filter_map(|t| t.issue.as_ref())
             .collect();
-        let issues = linked.iter().filter_map(|key| {
-            let copy = serde_json::to_value(copies.0.get(key)?);
-            Some(copy.map(|copy| (key.stored(), copy)))
-        });
+        let issues = linked_keys.iter().map(|key| (*key, linked.get(key)));
         let file = CopiesFile {
             version: VERSION,
-            issues: issues
-                .collect::<Result<_, _>>()
-                .map_err(|e| BoardError::Invalid(e.to_string()))?,
+            issues: section(issues.filter_map(|(key, copy)| Some((key, copy?))))?,
+            candidates: section(named.iter())?,
         };
         replace_json(&self.path(), &file)
     }

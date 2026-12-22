@@ -85,6 +85,22 @@ struct SettingsModelTests {
     #expect(SettingsModel(service: service, dataDirectory: "/fixture/data", defaults: defaults).autoArchive == .sevenDays)
   }
 
+  @Test func suggestionsAreOnUntilTheUserTurnsThemOff() throws {
+    let defaults = MemoryDefaults()
+    let board = try IssueBoard([])
+    defer { board.directory.remove() }
+    func open() -> SettingsModel {
+      SettingsModel(service: FakeSetupService(), dataDirectory: "/fixture/data", defaults: defaults, board: board.model)
+    }
+    let settings = open()
+    #expect(settings.suggestsIssues)
+    settings.suggestsIssues = false
+    #expect(!open().suggestsIssues)
+    settings.suggestsIssues = true
+    #expect(open().suggestsIssues)
+    #expect(board.service.calls == [true, false, false, true, true].map(FakeIssueService.Call.suggest))
+  }
+
   @Test func appearanceMapsToAppKit() {
     #expect(AppAppearance.system.appearanceName == nil)
     #expect(AppAppearance.light.appearanceName == .aqua)
