@@ -16,6 +16,7 @@ use crate::login_shell::LoginShell;
 use crate::BoardError;
 
 const KANBAN_BIN_PREFIX: &str = "$HOME/.kanban/bin/";
+const CODEX_DESCRIPTION: &str = "kanban event logger";
 
 #[derive(Debug)]
 pub struct HookHome {
@@ -471,7 +472,7 @@ fn process_config(report: &mut HookReport, action: Action) -> Result<(), BoardEr
     report.events_to_fix = timing_fixes;
     let mut fragment = Map::new();
     if agent == Agent::Codex && original.is_none() {
-        fragment.insert("description".into(), json!("kanban event logger"));
+        fragment.insert("description".into(), json!(CODEX_DESCRIPTION));
     }
     fragment.insert(
         "hooks".into(),
@@ -490,7 +491,7 @@ fn process_config(report: &mut HookReport, action: Action) -> Result<(), BoardEr
         }
         Action::Install(timestamp_ms) => {
             if original.is_none() && agent == Agent::Codex {
-                document.insert("description".into(), json!("kanban event logger"));
+                document.insert("description".into(), json!(CODEX_DESCRIPTION));
             }
             let hooks = document
                 .entry("hooks")
