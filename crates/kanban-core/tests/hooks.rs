@@ -561,6 +561,26 @@ fn invalid_configs_and_missing_directories_never_get_written() {
 }
 
 #[test]
+fn a_file_in_place_of_the_config_directory_is_an_error_and_stays() {
+    for agent in Agent::ALL {
+        let (_dir, home) = temp_home();
+        let directory = agent.config_path(&home).parent().unwrap().to_owned();
+        fs::write(&directory, "mine").unwrap();
+        for failed in [
+            hooks::status(&home, agent),
+            hooks::plan_install(&home, agent, TIME),
+            hooks::install(&home, agent, TIME),
+            hooks::uninstall(&home, agent, TIME),
+        ] {
+            assert_eq!(failed.state, HookState::Invalid);
+            assert!(failed.error.unwrap().contains(directory.to_str().unwrap()));
+            assert!(!failed.changed);
+        }
+        assert_eq!(fs::read_to_string(&directory).unwrap(), "mine");
+    }
+}
+
+#[test]
 fn uninstall_removes_only_owned_handlers_and_newly_empty_groups_and_events() {
     let (_dir, home) = temp_home();
     let path = config_path(&home, Agent::Claude);

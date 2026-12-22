@@ -563,6 +563,26 @@ fn an_uninstall_backs_up_a_file_only_if_it_holds_text_of_the_user() {
 }
 
 #[test]
+fn a_file_in_place_of_the_config_directory_is_an_error_and_stays() {
+    for (agent, name) in [(Agent::Claude, ".claude"), (Agent::Codex, ".codex")] {
+        let setup = Setup::new();
+        let directory = setup.root.join(name);
+        fs::write(&directory, "mine").unwrap();
+        for failed in [
+            setup.status(agent),
+            setup.plan(agent, false),
+            setup.try_install(agent, false),
+            setup.uninstall(agent),
+        ] {
+            assert_eq!(failed.state, InstructionsState::Invalid);
+            assert!(failed.error.unwrap().contains(directory.to_str().unwrap()));
+            assert!(!failed.changed);
+        }
+        assert_eq!(fs::read_to_string(&directory).unwrap(), "mine");
+    }
+}
+
+#[test]
 fn text_that_is_gone_is_neither_restored_nor_an_error() {
     for agent in Agent::ALL {
         let setup = Setup::with_agents();
