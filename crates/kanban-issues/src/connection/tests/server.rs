@@ -92,20 +92,43 @@ pub struct TlsServer {
     requests: Arc<Mutex<Vec<String>>>,
 }
 
+/// Shows its certificate, and signs with its key, whether or not the two belong together.
+#[derive(Debug)]
+struct Shown(Arc<rustls::sign::CertifiedKey>);
+
+impl rustls::server::ResolvesServerCert for Shown {
+    fn resolve(
+        &self,
+        _: rustls::server::ClientHello<'_>,
+    ) -> Option<Arc<rustls::sign::CertifiedKey>> {
+        Some(self.0.clone())
+    }
+}
+
 impl TlsServer {
     pub fn new(
         certificate: CertificateDer<'static>,
         key: PrivateKeyDer<'static>,
         body: &str,
     ) -> Self {
+        Self::speaking(rustls::ALL_VERSIONS, certificate, key, body)
+    }
+
+    pub fn speaking(
+        versions: &[&'static rustls::SupportedProtocolVersion],
+        certificate: CertificateDer<'static>,
+        key: PrivateKeyDer<'static>,
+        body: &str,
+    ) -> Self {
         #[expect(deprecated, reason = "the client uses the same provider")]
         let provider = Arc::new(rustls::crypto::ring::default_provider());
+        let key = provider.key_provider.load_private_key(key).unwrap();
+        let shown = rustls::sign::CertifiedKey::new(vec![certificate], key);
         let config = rustls::ServerConfig::builder_with_provider(provider)
-            .with_safe_default_protocol_versions()
+            .with_protocol_versions(versions)
             .unwrap()
             .with_no_client_auth()
-            .with_single_cert(vec![certificate], key)
-            .unwrap();
+            .with_cert_resolver(Arc::new(Shown(Arc::new(shown))));
         let (config, body) = (Arc::new(config), body.to_owned());
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let address = format!(

@@ -539,14 +539,18 @@ impl IssueConnections {
     }
 
     /// Asks the connected server with its token, trusting `certificate` in place of the one that the connection
-    /// trusts, and saves nothing. `save` then makes it a new connection.
+    /// trusts, and saves nothing. `save` then makes it a new connection. `server` is the ID of the connection whose
+    /// certificate the user reviewed.
     pub fn check_certificate(
         &self,
         system: IssueSystem,
+        server: String,
         certificate: TrustedCertificate,
     ) -> Result<Arc<CheckedIssueServer>, IssueConnectionError> {
         let certificate = certificate.try_into()?;
-        let checked = self.issues.check_certificate(system.into(), certificate)?;
+        let checked = self
+            .issues
+            .check_certificate(system.into(), &server, certificate)?;
         Ok(Arc::new(CheckedIssueServer(checked)))
     }
 

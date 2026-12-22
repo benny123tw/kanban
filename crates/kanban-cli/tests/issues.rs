@@ -512,7 +512,7 @@ mod with_a_server {
         keychain.connect(&f, IssueSystem::Jira, &server.address);
         let host = server.address.trim_start_matches("https://");
         f.kan(&["claim", "AUTH-123"]).failed(&format!(
-            "kan: Your Mac doesn’t trust the certificate of {host}: it is valid for longer than macOS allows. Kanban sent it nothing. Nothing was created."
+            "kan: Your Mac doesn’t trust the certificate of {host}: it was issued by an authority that your Mac doesn’t trust, and it is valid for longer than macOS allows. Kanban sent it nothing. Nothing was created."
         ));
         let certificate =
             include_bytes!("../../kanban-issues/src/connection/tests/localhost.cert.der");

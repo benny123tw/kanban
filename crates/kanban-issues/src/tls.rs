@@ -3,6 +3,7 @@
 
 use std::fmt;
 use std::io::{Read, Write};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 
 use kanban_core::issues::Fingerprint;
@@ -24,13 +25,24 @@ use crate::certificate::{Leaf, RefusedCertificate};
 const TOO_LONG: i64 = -67901;
 
 /// Why macOS refused a certificate, in so far as Kanban can tell
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum RefusalReason {
-    /// It is valid for longer than macOS allows. Browsers built on Chromium accept it.
-    TooLong,
+    /// It doesn't name the server's host.
+    OtherHost {
+        /// The names that it does name
+        issued_for: Vec<String>,
+        host: String,
+    },
     Expired,
     NotValidYet,
-    UnknownIssuer,
+    /// The Mac doesn't trust its issuer.
+    UnknownIssuer {
+        /// It is also valid for longer than macOS allows.
+        too_long: bool,
+    },
+    /// The Mac trusts its issuer, but the certificate is valid for longer than macOS allows. Browsers built on Chromium
+    /// accept it.
+    TooLong,
     Other,
 }
 
@@ -59,18 +71,113 @@ impl fmt::Display for Refused {
 
 impl std::error::Error for Refused {}
 
+/// Whether the Mac trusts the issuer of a certificate that it refused
+pub(crate) trait Issuers: fmt::Debug + Send + Sync {
+    /// None when Kanban can't tell
+    fn trust(
+        &self,
+        end_entity: &CertificateDer<'_>,
+        intermediates: &[CertificateDer<'_>],
+    ) -> Option<bool>;
+}
+
+/// The Mac's judgement of the chain, by the rules for any certificate. Those for the certificate of a server add the
+/// limit of 825 days, which macOS reports before an issuer that it doesn't trust.
+#[derive(Debug, Default)]
+pub(crate) struct PlatformIssuers {
+    /// Trusted beside those that the Mac trusts, as `rustls_platform_verifier::Verifier::new_with_extra_roots` does
+    pub anchors: Vec<CertificateDer<'static>>,
+}
+
+#[cfg(target_vendor = "apple")]
+impl Issuers for PlatformIssuers {
+    fn trust(
+        &self,
+        end_entity: &CertificateDer<'_>,
+        intermediates: &[CertificateDer<'_>],
+    ) -> Option<bool> {
+        use security_framework::{certificate::SecCertificate, policy::SecPolicy, trust::SecTrust};
+
+        let read = |der: &CertificateDer<'_>| SecCertificate::from_der(der).ok();
+        let chain = std::iter::once(end_entity).chain(intermediates);
+        let chain = chain.map(read).collect::<Option<Vec<_>>>()?;
+        let anchors = self.anchors.iter().map(read).collect::<Option<Vec<_>>>()?;
+        let mut trust =
+            SecTrust::create_with_certificates(&chain, &[SecPolicy::create_x509()]).ok()?;
+        if !anchors.is_empty() {
+            trust.set_anchor_certificates(&anchors).ok()?;
+            trust.set_trust_anchor_certificates_only(false).ok()?;
+        }
+        Some(trust.evaluate_with_error().is_ok())
+    }
+}
+
+#[cfg(not(target_vendor = "apple"))]
+impl Issuers for PlatformIssuers {
+    fn trust(&self, _: &CertificateDer<'_>, _: &[CertificateDer<'_>]) -> Option<bool> {
+        None
+    }
+}
+
 /// Accepts what the platform accepts. Of what macOS refuses, it accepts the leaf certificate whose SHA-256 is the
 /// trusted one, while it names the host and today is within its dates. The handshake still proves that the server
 /// holds that certificate's key.
 #[derive(Debug)]
 pub(crate) struct Verifier {
     platform: Arc<dyn ServerCertVerifier>,
+    issuers: Arc<dyn Issuers>,
     trusted: Option<Fingerprint>,
+    /// Set once the trusted certificate let through a certificate that macOS refused
+    used: Arc<AtomicBool>,
 }
 
 impl Verifier {
-    pub fn new(platform: Arc<dyn ServerCertVerifier>, trusted: Option<Fingerprint>) -> Self {
-        Self { platform, trusted }
+    pub fn new(
+        platform: Arc<dyn ServerCertVerifier>,
+        issuers: Arc<dyn Issuers>,
+        trusted: Option<Fingerprint>,
+        used: Arc<AtomicBool>,
+    ) -> Self {
+        Self {
+            platform,
+            issuers,
+            trusted,
+            used,
+        }
+    }
+
+    fn reason(
+        &self,
+        refused: &CertificateError,
+        leaf: &Leaf,
+        chain: (&CertificateDer<'_>, &[CertificateDer<'_>]),
+        server_name: &ServerName<'_>,
+        now: UnixTime,
+    ) -> RefusalReason {
+        if !leaf.names(server_name) {
+            return RefusalReason::OtherHost {
+                issued_for: leaf.refused().issued_to,
+                host: server_name.to_str().into_owned(),
+            };
+        }
+        if leaf.is_not_valid_yet(now) {
+            return RefusalReason::NotValidYet;
+        }
+        if !leaf.is_valid_at(now) {
+            return RefusalReason::Expired;
+        }
+        let too_long = match refused {
+            CertificateError::UnknownIssuer => {
+                return RefusalReason::UnknownIssuer { too_long: false }
+            }
+            CertificateError::Other(other) => apple_code(other) == Some(TOO_LONG),
+            _ => return RefusalReason::Other,
+        };
+        match (self.issuers.trust(chain.0, chain.1), too_long) {
+            (Some(false), too_long) => RefusalReason::UnknownIssuer { too_long },
+            (Some(true), true) => RefusalReason::TooLong,
+            _ => RefusalReason::Other,
+        }
     }
 }
 
@@ -103,20 +210,13 @@ impl ServerCertVerifier for Verifier {
         };
         let can_trust = leaf.names(server_name) && leaf.is_valid_at(now);
         if can_trust && self.trusted == Some(leaf.fingerprint) {
+            self.used.store(true, Ordering::Relaxed);
             return Ok(ServerCertVerified::assertion());
         }
-        let reason = match refused {
-            _ if leaf.is_not_valid_yet(now) => RefusalReason::NotValidYet,
-            _ if !leaf.is_valid_at(now) => RefusalReason::Expired,
-            CertificateError::UnknownIssuer => RefusalReason::UnknownIssuer,
-            CertificateError::Other(other) if apple_code(&other) == Some(TOO_LONG) => {
-                RefusalReason::TooLong
-            }
-            _ => RefusalReason::Other,
-        };
+        let chain = (end_entity, intermediates);
         let refused = Refused {
             refusal: CertificateRefusal {
-                reason,
+                reason: self.reason(&refused, &leaf, chain, server_name, now),
                 offer: can_trust.then(|| leaf.refused()),
             },
             changed: can_trust && self.trusted.is_some(),
@@ -154,14 +254,17 @@ fn apple_code(error: &OtherError) -> Option<i64> {
     text.rsplit_once(": ")?.1.parse().ok()
 }
 
-/// The rustls configuration of one connection, or why the platform has no verifier
+/// The rustls configuration of one connection, or why the platform has no verifier. `used` is set once the trusted
+/// certificate let a connection through.
 pub(crate) fn config(
     provider: Arc<CryptoProvider>,
     trusted: Option<Fingerprint>,
+    used: Arc<AtomicBool>,
 ) -> Result<Arc<ClientConfig>, rustls::Error> {
     // The verifier of the platform also accepts a private certificate authority that the user's Mac trusts.
     let platform = rustls_platform_verifier::Verifier::new(provider.clone())?;
-    let verifier = Verifier::new(Arc::new(platform), trusted);
+    let issuers = Arc::new(PlatformIssuers::default());
+    let verifier = Verifier::new(Arc::new(platform), issuers, trusted, used);
     let config = ClientConfig::builder_with_provider(provider)
         .with_safe_default_protocol_versions()?
         .dangerous()

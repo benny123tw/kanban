@@ -3,7 +3,7 @@ use std::time::Duration;
 use kanban_core::issues::{
     Fingerprint, IssueServer, IssueServerStore, IssueServers, ServerAddress, TrustedCertificate,
 };
-use kanban_core::{now_ms, IssueKey, IssueProblem, IssueSystem, IssueValues, TypedKey};
+use kanban_core::{now_ms, BoardError, IssueKey, IssueProblem, IssueSystem, IssueValues, TypedKey};
 use serde::de::IgnoredAny;
 use serde::Deserialize;
 use ureq::http::HeaderValue;
@@ -62,16 +62,26 @@ impl<S: TokenStore> Issues<S> {
     }
 
     /// Asks the connected server with its token, trusting `certificate` in place of the one that the connection trusts,
-    /// and saves nothing. [`Issues::save`] then makes it a new connection.
+    /// and saves nothing. [`Issues::save`] then makes it a new connection. `server` is the ID of the connection whose
+    /// certificate the user reviewed.
     pub fn check_certificate(
         &self,
         system: IssueSystem,
+        server: &str,
         certificate: TrustedCertificate,
     ) -> Result<CheckedServer, IssueError> {
         let servers = self.servers()?;
+        let reviewed = server;
         let server = servers
             .get(system)
             .ok_or(IssueError::NotConnected(system))?;
+        if server.id != reviewed {
+            return Err(BoardError::Invalid(format!(
+                "The connection to {} changed while you reviewed the certificate",
+                system.name()
+            ))
+            .into());
+        }
         let token = self.token(system, server)?;
         CheckedServer::check(system, server.address.clone(), token, Some(certificate))
     }
@@ -154,12 +164,13 @@ impl CheckedServer {
         trusted: Option<TrustedCertificate>,
     ) -> Result<Self, IssueError> {
         let fingerprint = trusted.as_ref().map(|certificate| certificate.sha256);
-        Connection::new(system, address.clone(), &token, fingerprint).check()?;
+        let connection = Connection::new(system, address.clone(), &token, fingerprint);
+        connection.check()?;
         Ok(Self {
             system,
             address,
             token,
-            trusted,
+            trusted: trusted.filter(|_| connection.client.used_trusted_certificate()),
         })
     }
 

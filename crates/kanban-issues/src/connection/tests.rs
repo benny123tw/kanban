@@ -772,11 +772,14 @@ fn a_certificate_that_macos_refuses_can_be_trusted_for_one_connection() {
     assert_eq!(offered.issued_by, TestAuthority::NAME);
     assert_eq!(offered.certificate, long.trusted());
     let host = server.address.trim_start_matches("https://");
-    if cfg!(target_vendor = "apple") {
-        let text = format!("Your Mac doesn’t trust the certificate of {host}: it is valid for longer than macOS allows. Kanban sent it nothing.");
-        assert_eq!(error.to_string(), text);
-        assert_eq!(IssueError::from(error.clone()).reason(), text);
-    }
+    // Linux has no limit on the days.
+    let too_long = match cfg!(target_vendor = "apple") {
+        true => ", and it is valid for longer than macOS allows",
+        false => "",
+    };
+    let text = format!("Your Mac doesn’t trust the certificate of {host}: it was issued by an authority that your Mac doesn’t trust{too_long}. Kanban sent it nothing.");
+    assert_eq!(error.to_string(), text);
+    assert_eq!(IssueError::from(error.clone()).reason(), text);
     assert_eq!((server.connections(), server.requests().len()), (1, 0));
 
     let jira = tls_connection(&server, Some(&long));
@@ -817,11 +820,23 @@ fn a_certificate_for_another_name_or_out_of_its_dates_is_not_offered() {
         from: crate::certificate::tests::days(-800),
         to: crate::certificate::tests::days(-400),
     };
+    let many = ["a.test", "b.test", "c.test", "d.test", "e.test"];
     for (certificate, reason) in [
-        (authority.issue(&["other.test"], Validity::long()), None),
+        (
+            authority.issue(&["other.test"], Validity::long()),
+            ": it was issued for other.test, not localhost. Kanban sent it nothing.",
+        ),
+        (
+            authority.issue(&["a.test", "b.test"], Validity::long()),
+            ": it was issued for a.test and b.test, not localhost. Kanban sent it nothing.",
+        ),
+        (
+            authority.issue(&many, Validity::long()),
+            ": it was issued for a.test, b.test, c.test and 2 more, not localhost. Kanban sent it nothing.",
+        ),
         (
             authority.issue(&["localhost"], expired),
-            Some(": it has expired. Kanban sent it nothing."),
+            ": it has expired. Kanban sent it nothing.",
         ),
     ] {
         let server = certificate.serve(&jira_answer());
@@ -831,11 +846,26 @@ fn a_certificate_for_another_name_or_out_of_its_dates_is_not_offered() {
                 .unwrap_err();
             assert_eq!(error.problem, IssueProblem::UntrustedCertificate);
             assert_eq!(error.refusal.as_ref().unwrap().offer, None);
-            if let Some(reason) = reason {
-                assert!(error.to_string().ends_with(reason), "{error}");
-            }
+            assert!(error.to_string().ends_with(reason), "{error}");
         }
         assert!(server.requests().is_empty());
+    }
+}
+
+/// The handshake proves that the server holds the key of the trusted certificate, in either version of TLS.
+#[test]
+fn the_server_has_to_hold_the_key_of_the_trusted_certificate() {
+    let authority = TestAuthority::new();
+    let trusted = authority.issue(&["localhost"], Validity::long());
+    let another = authority.issue(&["localhost"], Validity::long());
+    for version in [&rustls::version::TLS13, &rustls::version::TLS12] {
+        for (signing, works) in [(&trusted.key, true), (&another.key, false)] {
+            let (certificate, signing) = (trusted.der.clone(), signing.clone_key());
+            let server = TlsServer::speaking(&[version], certificate, signing, &jira_answer());
+            let read = tls_connection(&server, Some(&trusted)).read(&key("AUTH-123"));
+            assert_eq!(read.is_ok(), works, "{version:?}");
+            assert_eq!(server.requests().len(), usize::from(works), "{version:?}");
+        }
     }
 }
 
@@ -930,6 +960,10 @@ fn trust_and_connect_keeps_the_certificate_with_that_connection_alone() {
     let other = accepting_server();
     f.connect(IssueSystem::Gitea, &other).unwrap();
     assert_eq!(f.servers().gitea.unwrap().trusted_certificate, None);
+    let address = ServerAddress::parse(&other.address).unwrap();
+    let unneeded = CheckedServer::check(IssueSystem::Gitea, address, token(), Some(long.trusted()));
+    let unneeded = f.issues().save(&unneeded.unwrap()).unwrap();
+    assert_eq!(unneeded.trusted_certificate, None, "not needed for http");
     let again = check(None).err().unwrap();
     assert_eq!(
         server_error(again).problem,
@@ -997,14 +1031,23 @@ fn a_new_certificate_is_checked_before_the_connection_trusts_it() {
     let other = authority.issue(&["localhost"], Validity::long());
     let wrong = f
         .issues()
-        .check_certificate(IssueSystem::Jira, other.trusted());
+        .check_certificate(IssueSystem::Jira, &saved.id, other.trusted());
     let wrong = server_error(wrong.err().unwrap());
     assert_eq!(wrong.problem, IssueProblem::CertificateChanged);
     assert_eq!(f.servers().jira, Some(saved.clone()));
+    let replaced = f
+        .issues()
+        .check_certificate(IssueSystem::Jira, "replaced", offer(&changed));
+    assert!(
+        matches!(&replaced, Err(IssueError::Settings(BoardError::Invalid(why)))
+            if why == "The connection to Jira changed while you reviewed the certificate"),
+        "{:?}",
+        replaced.err()
+    );
 
     let checked = f
         .issues()
-        .check_certificate(IssueSystem::Jira, offer(&changed));
+        .check_certificate(IssueSystem::Jira, &saved.id, offer(&changed));
     let trusted = f.issues().save(&checked.unwrap()).unwrap();
     assert_ne!(trusted.id, saved.id);
     assert_eq!(trusted.trusted_certificate, Some(new.trusted()));
@@ -1015,7 +1058,7 @@ fn a_new_certificate_is_checked_before_the_connection_trusts_it() {
     f.issues().disconnect(IssueSystem::Jira).unwrap();
     let error = f
         .issues()
-        .check_certificate(IssueSystem::Jira, new.trusted());
+        .check_certificate(IssueSystem::Jira, &trusted.id, new.trusted());
     assert!(matches!(
         error,
         Err(IssueError::NotConnected(IssueSystem::Jira))

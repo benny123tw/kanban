@@ -1,3 +1,4 @@
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -41,6 +42,7 @@ pub(crate) struct Client {
     authorization: HeaderValue,
     /// For one read, with its redirects
     timeout: Duration,
+    used_trusted_certificate: Arc<AtomicBool>,
 }
 
 impl Client {
@@ -53,16 +55,17 @@ impl Client {
         timeout: Duration,
     ) -> Self {
         authorization.set_sensitive(true);
+        let used = Arc::new(AtomicBool::new(false));
         #[expect(
             deprecated,
             reason = "rustls prefers aws-lc-rs for its post-quantum algorithms, which would add another 0.5 MB to `kan`"
         )]
         let provider = Arc::new(rustls::crypto::ring::default_provider());
-        let connector =
-            ().chain(SocksConnector::default())
-                .chain(ConnectProxyConnector::default())
-                .chain(TcpConnector::default())
-                .chain(TlsConnector(tls::config(provider, trusted)));
+        let connector = ()
+            .chain(SocksConnector::default())
+            .chain(ConnectProxyConnector::default())
+            .chain(TcpConnector::default())
+            .chain(TlsConnector(tls::config(provider, trusted, used.clone())));
         let config = Agent::config_builder()
             .proxy(proxy)
             .user_agent(concat!("kanban/", env!("CARGO_PKG_VERSION")))
@@ -78,7 +81,13 @@ impl Client {
             address,
             authorization,
             timeout,
+            used_trusted_certificate: used,
         }
+    }
+
+    /// Whether the trusted certificate let a connection through that macOS refused
+    pub fn used_trusted_certificate(&self) -> bool {
+        self.used_trusted_certificate.load(Ordering::Relaxed)
     }
 
     pub fn address(&self) -> &ServerAddress {

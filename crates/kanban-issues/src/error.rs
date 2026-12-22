@@ -88,6 +88,21 @@ impl fmt::Display for IssueError {
     }
 }
 
+/// Such as `a.test, b.test and c.test`, or `a.test, b.test, c.test and 2 more`
+fn listed(names: &[String]) -> String {
+    const SHOWN: usize = 3;
+    match names {
+        [] => String::new(),
+        [name] => name.clone(),
+        [first @ .., last] if names.len() <= SHOWN => format!("{} and {last}", first.join(", ")),
+        _ => format!(
+            "{} and {} more",
+            names[..SHOWN].join(", "),
+            names.len() - SHOWN
+        ),
+    }
+}
+
 impl ServerError {
     fn statement(&self) -> String {
         let (system, host) = (self.system.name(), self.address.host());
@@ -142,16 +157,25 @@ impl ServerError {
         }
     }
 
-    fn refusal_clause(&self) -> Option<&'static str> {
-        match self.refusal.as_ref()?.reason {
-            RefusalReason::TooLong => Some("it is valid for longer than macOS allows"),
-            RefusalReason::Expired => Some("it has expired"),
-            RefusalReason::NotValidYet => Some("it isn’t valid yet"),
-            RefusalReason::UnknownIssuer => {
-                Some("it was issued by an authority that your Mac doesn’t trust")
+    fn refusal_clause(&self) -> Option<String> {
+        const UNKNOWN_ISSUER: &str = "it was issued by an authority that your Mac doesn’t trust";
+        const TOO_LONG: &str = "it is valid for longer than macOS allows";
+        Some(match &self.refusal.as_ref()?.reason {
+            RefusalReason::OtherHost { issued_for, host } if issued_for.is_empty() => {
+                format!("it doesn’t name {host}")
             }
-            RefusalReason::Other => None,
-        }
+            RefusalReason::OtherHost { issued_for, host } => {
+                format!("it was issued for {}, not {host}", listed(issued_for))
+            }
+            RefusalReason::Expired => "it has expired".into(),
+            RefusalReason::NotValidYet => "it isn’t valid yet".into(),
+            RefusalReason::UnknownIssuer { too_long: false } => UNKNOWN_ISSUER.into(),
+            RefusalReason::UnknownIssuer { too_long: true } => {
+                format!("{UNKNOWN_ISSUER}, and {TOO_LONG}")
+            }
+            RefusalReason::TooLong => TOO_LONG.into(),
+            RefusalReason::Other => return None,
+        })
     }
 
     fn remedy(&self) -> &'static str {
