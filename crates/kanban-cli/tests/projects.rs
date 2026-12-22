@@ -296,6 +296,28 @@ fn a_missing_project_operand_is_a_command_error() {
 }
 
 #[test]
+fn project_help_shows_the_operands_as_required() {
+    let env = Env::new();
+    for usage in [
+        "create [OPTIONS] <NAME>",
+        "rename [OPTIONS] <NAME> <NEW_NAME>",
+        "delete [OPTIONS] <NAME>",
+        "star [OPTIONS] <NAME>",
+        "unstar [OPTIONS] <NAME>",
+        "add-repo [OPTIONS] <NAME> <PATH>",
+        "remove-repo [OPTIONS] <NAME> <PATH>",
+    ] {
+        let command = usage.split(' ').next().unwrap();
+        let (code, out, err) = env.kan(&env.root, &["project", command, "--help"]);
+        assert_eq!(code, 0, "{err}");
+        assert!(
+            out.contains(&format!("Usage: kan project {usage}\n")),
+            "{out}"
+        );
+    }
+}
+
+#[test]
 fn kan_list_shows_what_the_app_shows_for_a_project_or_a_repository() {
     let env = Env::new();
     let web = env.repo("acme/web");
