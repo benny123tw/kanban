@@ -4,7 +4,6 @@ import Testing
 
 @testable import KanbanUI
 
-/// Stands in for the servers, the settings file, and the keychain.
 final class FakeIssueConnections: IssueConnectionsProtocol, @unchecked Sendable {
   private final class Checked: CheckedIssueServer, @unchecked Sendable {
     let server: IssueServer
@@ -39,20 +38,15 @@ final class FakeIssueConnections: IssueConnectionsProtocol, @unchecked Sendable 
   nonisolated(unsafe) var disconnectError: IssueConnectionError?
   nonisolated(unsafe) var certificateError: IssueConnectionError?
   nonisolated(unsafe) var stopTrustingError: IssueConnectionError?
-  /// Each holds its call on the way back, once the server or the keychain has answered.
   nonisolated(unsafe) var checks: Hold?
   nonisolated(unsafe) var connects: Hold?
   nonisolated(unsafe) var saves: Hold?
   nonisolated(unsafe) var disconnections: Hold?
 
-  /// The systems of every `check`, in order
   var checkedSystems: [IssueSystem] { lock.withLock { checked } }
-  /// What every `connect` got, in order
   var sentTokens: [Sent] { lock.withLock { sent } }
   var disconnectCalls: Int { lock.withLock { disconnects } }
-  /// What every `checkCertificate` got, in order
   var checkedCertificates: [TrustedCertificate] { lock.withLock { certificates } }
-  /// How many calls of `connect` have an answer
   var connectAnswers: Int { lock.withLock { answeredConnects } }
 
   func server(_ system: IssueSystem) -> IssueServer? { lock.withLock { saved[system] } }
@@ -162,7 +156,6 @@ struct IssueServersFixture {
     servers.trustDelay = .zero
   }
 
-  /// A sheet with both fields filled in
   func filledSheet(_ system: IssueSystem, _ address: String) -> IssueServerSheetModel {
     let sheet = IssueServerSheetModel(system, servers: servers)
     sheet.address = address
@@ -190,7 +183,6 @@ struct IssueServersFixture {
   nonisolated static let changed = "The certificate of jira.acme.test changed, so Kanban sent it nothing."
 }
 
-/// Settings › Issues and its sheet, without their views.
 @MainActor
 @Suite(.endsHangs, .opensHolds) struct IssueServersTests {
   private typealias Fixture = IssueServersFixture
@@ -314,7 +306,6 @@ struct IssueServersFixture {
     #expect(f.servers.disconnecting.isEmpty)
   }
 
-  /// The token goes first, so a failure after that leaves a server without one.
   @Test(arguments: [false, true])
   func aDisconnectThatFailsHalfwayChecksTheServerAgain(duringACheck: Bool) async throws {
     let f = try Fixture()
@@ -452,7 +443,6 @@ struct IssueServersFixture {
     #expect(try #require(f.fake.server(.jira)).trustedCertificate == refused.certificate)
   }
 
-  /// A click meant for one certificate never trusts another that took its place, nor one that has just appeared.
   @Test func trustWaitsUntilTheCertificateOnOfferWasOnScreen() async throws {
     let f = try Fixture()
     defer { f.directory.remove() }
@@ -653,7 +643,6 @@ struct IssueServersFixture {
     #expect(f.problem(.jira) == nil)
   }
 
-  /// The keyboard was in `from`, and an error that is about neither field leaves it there.
   @Test(arguments: [
     (
       IssueConnectionError.Address(message: "git.acme.test:3000 didn’t answer like a Gitea server."),
@@ -782,7 +771,6 @@ struct IssueServersFixture {
     }
   }
 
-  /// Without a stand-in: each board reads the settings file of its own folder.
   @Test func eachDataFolderHasItsOwnServers() async throws {
     let (one, other) = (try TemporaryDirectory(), try TemporaryDirectory())
     defer {
@@ -800,7 +788,6 @@ struct IssueServersFixture {
     let unopened = BoardModel(dataDirectory: one.url.path, launchError: "--data-dir needs a path", loadNow: false)
     #expect(IssueServersModel(board: unopened) == nil)
   }
-  /// Also without a stand-in. Both texts are refused before any request.
   @Test(arguments: [
     ("two words", Fixture.typed, IssueServerSheetModel.Field.address, "“two words” isn’t the address of a server."),
     (Fixture.jira, "fake token", .token, "This isn’t an access token."),

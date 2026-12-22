@@ -15,12 +15,10 @@ public enum PaletteAction: Hashable, Sendable {
   case linkSuggestedIssue(String, key: String), declineSuggestedIssue(String, key: String)
   case markAllSeen([SeenMark])
   case dismissEndedSessions([String])
-  /// Nil shows all projects.
   case showScope(BoardScope?)
   case setFavorite(projectID: String, Bool)
 }
 
-/// In the order the palette lists them.
 public enum PaletteSection: CaseIterable, Hashable, Sendable {
   case scopes, branches, tasks, actions
 
@@ -38,25 +36,19 @@ public struct PaletteEntry: Identifiable, Hashable, Sendable {
   public enum Kind: Hashable, Sendable {
     case task(id: String, status: StatusKind, resumeCommand: String?, issue: LinkedIssue? = nil)
     case action(shortcut: KeyAction?)
-    /// A project or repository. `detail` says which.
     case scope(detail: String)
-    /// A branch a session of the task recorded.
     case branch(detail: String)
   }
 
-  /// Stable across board updates, so the selection survives a live refresh.
   public let id: String
   public let title: String
   public let kind: Kind
   public let action: PaletteAction
   public var searchOnly = false
-  /// Other words that find the entry, such as a repository's folder or a project's repositories. The row names the
-  /// one that matched when its title does not.
   public var keywords: [Keyword] = []
 
   public struct Keyword: Hashable, Sendable {
     let text: String
-    /// How the row names it.
     let shown: String
     /// A folder matches only a query with a slash, because the folders share their first components, such as `src`.
     var isFolder = false
@@ -75,7 +67,6 @@ public struct PaletteEntry: Identifiable, Hashable, Sendable {
     }
   }
 
-  /// The detail the row shows for `query`.
   func detail(for query: String) -> String? {
     let base: String
     switch kind {
@@ -93,18 +84,15 @@ public struct PaletteEntry: Identifiable, Hashable, Sendable {
     if case .task(let id, _, _, _) = kind { id } else { nil }
   }
 
-  /// Nil for other entries than a task with an issue.
   var issue: LinkedIssue? {
     if case .task(_, _, _, let issue) = kind { issue } else { nil }
   }
 
-  /// What ⌘Return runs on this row.
   public var alternateAction: PaletteAction? {
     guard case .task(_, _, let command?, _) = kind else { return nil }
     return .copyResumeCommand(command)
   }
 
-  /// The status glyph is hidden from VoiceOver, so the label names the status.
   public var accessibilityLabel: String {
     switch kind {
     case .task(let id, let status, _, let issue):
@@ -135,7 +123,6 @@ public struct PaletteEntry: Identifiable, Hashable, Sendable {
   }
 }
 
-/// Section headers are not rows, so the selection never lands on one.
 struct PaletteResults: Equatable {
   struct Section: Equatable {
     let kind: PaletteSection
@@ -143,7 +130,6 @@ struct PaletteResults: Equatable {
   }
 
   let sections: [Section]
-  /// The row that matches the query best, a task on a tie, since the sections put tasks below projects and branches.
   private let bestID: String?
 
   init(query: String, entries: [PaletteEntry]) {
@@ -161,8 +147,8 @@ struct PaletteResults: Equatable {
 
   var rows: [PaletteEntry] { sections.flatMap(\.entries) }
 
-  /// The best match stands in only until the user selects a row. A selected row that a live update takes out of the
-  /// list leaves no selection, so Return and ⌘Return never run a row the user did not select.
+  /// A selected row that a live update takes out of the list leaves no selection, so Return and ⌘Return never run a row
+  /// the user did not select.
   func selection(_ id: String?) -> PaletteEntry? {
     rows.first { $0.id == (id ?? bestID) }
   }
@@ -175,7 +161,6 @@ struct PaletteResults: Equatable {
 }
 
 enum PaletteSearch {
-  /// How well an entry matches, best first.
   enum Match: Int, CaseIterable, Comparable {
     case id, prefix, wordStart, substring, subsequence
 
@@ -186,7 +171,6 @@ enum PaletteSearch {
     ranked(for: query, in: entries).map(\.entry)
   }
 
-  /// Best match first. An empty query lists the entries that show without one, unranked.
   static func ranked(for query: String, in entries: [PaletteEntry]) -> [(entry: PaletteEntry, match: Match?)] {
     let query = folded(query.trimmingCharacters(in: .whitespacesAndNewlines))
     guard !query.isEmpty else { return entries.filter { !$0.searchOnly }.map { ($0, nil) } }
@@ -337,7 +321,6 @@ extension BoardModel {
     entries.append(.command("keyboardShortcuts", "Keyboard Shortcuts", .keyboardShortcuts))
     if canGoBack { entries.append(.command("goBack", "Back", keyAction: .back, .goBack)) }
     if canGoForward { entries.append(.command("goForward", "Forward", keyAction: .forward, .goForward)) }
-    // An open detail covers its section, and Go to that section closes the detail.
     let sectionOnScreen = openDetail == nil ? section : nil
     entries += BoardSection.allCases.filter { $0 != sectionOnScreen }.map(PaletteEntry.section)
     return entries
@@ -374,7 +357,6 @@ extension BoardModel {
     return all + repositories + projects
   }
 
-  /// The folder as the row shows it, with the home folder as `~`, and as a pasted path has it.
   private static func folderForms(_ folder: String) -> [String] {
     [DetailProjection.abbreviatingHome(folder), folder]
   }

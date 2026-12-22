@@ -110,7 +110,7 @@ private struct KanbanApp: App {
           presenter.present(.settings)
         }
     }
-    // Never opens itself: AppDelegate presents it on launch and reopen.
+    // AppDelegate presents it on launch and reopen.
     .defaultLaunchBehavior(.suppressed)
     .defaultSize(Theme.Metric.windowDefault)
     .windowStyle(.hiddenTitleBar)
@@ -125,7 +125,6 @@ private struct KanbanApp: App {
       }
       CommandMenu("Go") {
         Button("Command Palette…") {
-          // From Settings or the popover, ⌘K brings the board forward so the palette's field gets the keys.
           if !model.paletteOpen { presenter.present() }
           model.paletteOpen.toggle()
         }
@@ -170,7 +169,6 @@ private struct KanbanApp: App {
   }
 }
 
-/// The keys also work from Settings or the popover, so each brings the board forward first.
 private struct ProjectCommands: View {
   let model: BoardModel
   let keymap: Keymap

@@ -25,7 +25,6 @@ struct CommandPaletteLayer: View {
   }
 }
 
-/// Created each time the palette opens, so the query and selection start fresh.
 struct CommandPaletteView: View {
   let model: BoardModel
   @Environment(Keymap.self) private var keymap
@@ -278,7 +277,6 @@ private struct PaletteRow: View {
     }
   }
 
-  /// The issue takes the place of the status, which the glyph also shows.
   private func issueTag(_ issue: LinkedIssue) -> some View {
     HStack(spacing: 7) {
       Image(systemName: issue.system.symbol).font(.system(size: 10))

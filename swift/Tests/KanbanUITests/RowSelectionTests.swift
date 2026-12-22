@@ -75,9 +75,6 @@ private func selection(_ row: String) throws -> RowSelection<String> {
   #expect(RowClick([.option, .control]) == .open)
 }
 
-/// `LiveFixture`'s board, all of it seen, and `count` sessions without a task whose turns ended since. Catch Up lists
-/// them under Finished, newest first, so `sessions` is in the order it draws them. With `note`, KAN-6 has a new note,
-/// which Catch Up lists below them under Other changes.
 @MainActor
 struct ReturnedFixture {
   let directory: URL
@@ -110,7 +107,6 @@ struct ReturnedFixture {
   var seenFile: URL { directory.appendingPathComponent("seen.json") }
 }
 
-/// Reads the board until `failFromNow`, then fails as an unreadable log does.
 private final class FailingReads: @unchecked Sendable {
   private let lock = NSLock()
   private var failing = false

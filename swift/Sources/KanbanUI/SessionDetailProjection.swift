@@ -1,16 +1,13 @@
 import Foundation
 import KanbanBindings
 
-/// What a session's page shows, whether or not a task has the session.
 struct SessionDetailProjection: Sendable {
   let id: String
   let title: String
   let nextStep: DetailProjection.NextStepLine?
   let firstPrompt: String?
-  /// Nil in a snapshot preview: only the detail read opens the agents' files.
   let recap: DetailProjection.RecapLine?
   let resumeCommand: String?
-  /// Newest first.
   let activity: [DetailProjection.ActivityRow]
   let isLoadingActivity: Bool
   let status: StatusKind
@@ -19,14 +16,12 @@ struct SessionDetailProjection: Sendable {
   let folder: String?
   let repo: String?
   let branch: String?
-  /// Nil when it is the folder.
   let worktree: String?
   let started: String
   let lastActive: String
 
   var name: String { DetailProjection.sessionName(id) }
 
-  /// `now` advances relative times past the detail's own read time.
   init(detail: SessionDetail, now: UInt64? = nil, timeZone: TimeZone = .current) {
     let now = max(now ?? 0, detail.nowMs)
     self.init(

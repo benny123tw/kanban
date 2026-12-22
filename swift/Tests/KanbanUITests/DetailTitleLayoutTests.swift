@@ -4,7 +4,6 @@ import Testing
 
 @testable import KanbanUI
 
-/// The frame of each button of a task's title row, in a row of this width.
 @MainActor
 private func buttonFrames(archived: Bool, row width: CGFloat) async -> [String: CGRect] {
   let model = BoardModel(dataDirectory: nil, launchError: "")

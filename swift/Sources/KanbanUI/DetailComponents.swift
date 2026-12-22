@@ -1,6 +1,5 @@
 import SwiftUI
 
-/// The two columns every detail shares: the content, which returns to its Activity row, and the properties.
 struct DetailScaffold<Main: View, Properties: View>: View {
   let scroll: PageScroll
   @ViewBuilder let main: (LazyRowFrames) -> Main
@@ -33,7 +32,6 @@ struct DetailScaffold<Main: View, Properties: View>: View {
   }
 }
 
-/// Stands in for a detail with nothing to show yet, or whose read failed.
 struct DetailPlaceholder: View {
   let name: String
   let failure: String?

@@ -4,7 +4,6 @@ import Testing
 
 @testable import KanbanUI
 
-/// Part of the serialized `PaletteWindowTests`, because these tests open the palette too.
 extension PaletteWindowTests {
   struct TypedKey: Sendable, CustomTestStringConvertible {
     let name: String
@@ -58,7 +57,6 @@ extension PaletteWindowTests {
         modifiers: [.function, .numericPad])
     }
 
-    /// Bound nowhere in the board window.
     static let unbound = [
       letter, digit, punctuation, shifted, space, delete, pageDown, home, f5, controlH, optionJ, controlShiftX,
       controlOptionX, optionShiftJ, optionDown,
@@ -68,9 +66,6 @@ extension PaletteWindowTests {
   enum Surface: Sendable, CaseIterable {
     case board, detail, needsYou, waiting
 
-    /// Keys with nothing to act on there, besides the unbound ones. On the board and the list pages, Return with
-    /// nothing selected opens nothing. A list has no columns for the side arrows to move between. No session is
-    /// selected for ⌘Delete to dismiss.
     var idleKeys: [TypedKey] {
       switch self {
       case .board: TypedKey.unbound + [.commandDelete, .escape, .returnKey]
@@ -106,8 +101,6 @@ extension PaletteWindowTests {
     }
   }
 
-  /// AppKit leaves full screen on an Esc that nothing takes, so there the board passes on an Esc it has no use for.
-  /// Clearing the selection comes first.
   @Test(arguments: [BoardSection.board, .waiting])
   func escWithNothingToCloseLeavesFullScreen(on section: BoardSection) async throws {
     let hosted = try await host([task("KAN-1", .idle)], showing: .board())
@@ -129,8 +122,6 @@ extension PaletteWindowTests {
     #expect(hosted.window.alertSounds == 0)
   }
 
-  /// An overlay takes the keyboard in a later update than the one that opens it, so keys typed at once reach the
-  /// board root.
   @Test(arguments: [Overlay.palette, .shortcuts])
   func keysTheBoardGetsUnderAnOpeningOverlayPlayNoAlertSound(overlay: Overlay) async throws {
     let hosted = try await host([task("KAN-1", .idle)], showing: .board(openTask: "KAN-1"))
@@ -145,9 +136,6 @@ extension PaletteWindowTests {
     #expect(hosted.model.openTaskID == "KAN-1")
   }
 
-  /// AppKit offers ⌘ and ⌃ keys to the window's key equivalents and the main menu before any view sees the key press,
-  /// and the system takes global hotkeys first, so the board must not claim them as key equivalents. A ⌘ key that
-  /// nothing uses goes on past the board and plays the alert sound, as in other Mac apps.
   @Test func keysWithCommandPassTheBoardByAndNoKeyIsClaimedAsAKeyEquivalent() async throws {
     let hosted = try await host([task("KAN-1", .idle)], showing: .board())
     defer { hosted.close() }
@@ -174,7 +162,6 @@ extension PaletteWindowTests {
     #expect(hosted.window.alertSounds == before + 2)
   }
 
-  /// The root takes a ⌃ or ⌥ key only after its page keys, so ⌃D and a chord rebound in Settings still act.
   @Test func controlAndOptionChordsBoundInTheKeymapStillAct() async throws {
     let hosted = try await host([task("KAN-1", .idle), task("KAN-2", .idle)], showing: .board())
     defer { hosted.close() }
@@ -198,7 +185,6 @@ extension PaletteWindowTests {
     #expect(hosted.window.alertSounds == 0)
   }
 
-  /// The sheet holds the keyboard and has nothing to scroll or select with it.
   @Test func keyboardShortcutsTakesEveryKeyWithoutCommand() async throws {
     let hosted = try await host([task("KAN-1", .idle)], showing: .board())
     defer { hosted.close() }
@@ -267,8 +253,6 @@ extension PaletteWindowTests {
     #expect(window.firstResponder is NSTextView, "\(String(describing: window.firstResponder)) holds the keyboard")
   }
 
-  /// The Settings search field takes its keys without the alert sound, Delete and Esc also in an empty field, and ↓
-  /// hands the keyboard to the sidebar's first pane, which ends the search.
   @Test func theSettingsSearchFieldTakesItsKeysQuietly() async throws {
     let keymap = TemporaryKeymap()
     let window = hostSettings(keymap)
@@ -299,7 +283,6 @@ extension PaletteWindowTests {
     #expect(window.alertSounds == 0)
   }
 
-  /// A query wider than the field scrolls, so the caret stays where the text is typed.
   @Test func aLongSettingsSearchKeepsTheCaretInView() async throws {
     let keymap = TemporaryKeymap()
     let window = hostSettings(keymap)
@@ -320,8 +303,6 @@ extension PaletteWindowTests {
     #expect(visible.contains(NSPoint(x: caret.minX, y: caret.midY)), "caret \(caret) in \(visible)")
   }
 
-  /// A click on the clear button needs no keyboard in the field. The field then changes without typing, and the pane
-  /// still follows it.
   @Test func theSettingsSearchClearButtonEndsTheSearchWithoutTheKeyboard() async throws {
     let keymap = TemporaryKeymap()
     let window = hostSettings(keymap)
@@ -345,8 +326,6 @@ extension PaletteWindowTests {
     #expect(await eventually(in: window) { window.title == SettingsPane.general.title })
   }
 
-  /// The first Tab gives the board root the keyboard, which then keeps an x quiet, and the second Tab moves the
-  /// keyboard on to the edit's field.
   @Test func tabMovesTheKeyboardFromTheBoardRootIntoAnOpenEdit() async throws {
     let hosted = try await host(showing: .board(openTask: "KAN-5"), fromLogs: true)
     defer { hosted.close() }
@@ -365,7 +344,6 @@ extension PaletteWindowTests {
     #expect(hosted.model.draft?.text == "q")
   }
 
-  /// The board root sees keys typed into a field inside it, so the field must still get them.
   @Test func anOpenEditStillGetsTypingAndItsEditingKeys() async throws {
     let hosted = try await host(showing: .board(openTask: "KAN-5"), fromLogs: true)
     defer { hosted.close() }
@@ -373,7 +351,6 @@ extension PaletteWindowTests {
     hosted.model.beginEditing(.nextStep)
     try await hosted.waitForTheEditField()
 
-    // The field selects its text when it takes the keyboard, so the first key replaces it.
     let a = TypedKey(name: "a", characters: "a", keyCode: 0)
     let b = TypedKey(name: "b", characters: "b", keyCode: 11)
     let j = TypedKey(name: "j", characters: "j", keyCode: 38)
@@ -413,7 +390,6 @@ extension PaletteWindowTests.Hosted {
     try await press(PaletteWindowTests.g)
   }
 
-  /// The edit focuses its field in a later update.
   func waitForTheEditField() async throws {
     try #require(
       await eventually(in: window) { window.firstResponder is NSTextView }, "the edit's field never took focus")

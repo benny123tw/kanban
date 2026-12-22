@@ -49,7 +49,6 @@ struct SetupWorkflowStep: View {
   }
 }
 
-/// One agent: its state, the choice, and the preview of what that choice writes.
 private struct SetupWorkflowCard: View {
   let agent: AgentInstructions
   let model: SetupModel

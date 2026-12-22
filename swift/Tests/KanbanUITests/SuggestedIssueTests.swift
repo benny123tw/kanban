@@ -4,7 +4,6 @@ import Testing
 
 @testable import KanbanUI
 
-/// The issue that a branch names, until the task has it or the user says that it is another
 @MainActor
 @Suite(.endsHangs, .opensHolds) struct SuggestedIssueTests {
   private static let suggested = task(
@@ -31,7 +30,6 @@ import Testing
     #expect(f.service.rounds == 1)
   }
 
-  /// A branch that is new on the board waits for the next round, as a link does.
   @Test func aNewBranchOnlyStartsTheTimer() async throws {
     let f = try await refreshed([task("KAN-33", .working)])
     defer { f.directory.remove() }

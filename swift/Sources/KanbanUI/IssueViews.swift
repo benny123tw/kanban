@@ -2,7 +2,6 @@ import KanbanBindings
 import SwiftUI
 
 extension EnvironmentValues {
-  /// Opens Settings at its Issues pane. The app sets it, because the board window cannot open another window.
   @Entry var openIssueSettings: (@MainActor () -> Void)?
 }
 
@@ -21,7 +20,6 @@ extension IssueSystem {
   }
 }
 
-/// An issue's status in the server's own words. It is always gray, because the colors belong to the status of tasks.
 struct IssueStatusTag: View {
   let status: String
 
@@ -46,7 +44,6 @@ struct StaleGlyph: View {
   }
 }
 
-/// The issue's line on a card: the key, which opens the issue, and the status. The card speaks for it.
 struct CardIssueLine: View {
   let issue: LinkedIssue
   let now: UInt64
@@ -93,7 +90,6 @@ struct CardIssueLine: View {
   }
 }
 
-/// The card's line for an issue that the branch names. The card opens its task, where the user decides.
 struct CardSuggestionLine: View {
   let suggestion: IssueSuggestion
 
@@ -114,7 +110,6 @@ struct CardSuggestionLine: View {
   }
 }
 
-/// Below the title of a task whose branch names an issue: what the issue is, and whether it is the task's.
 struct SuggestionBand: View {
   let suggestion: IssueSuggestion
   let taskID: String
@@ -187,8 +182,6 @@ extension View {
   }
 }
 
-/// Puts the status after the key. When both don't fit, the status gets shorter first, until the key has `keyShare` of
-/// the width.
 private struct KeyAndStatus: Layout {
   static let keyShare: CGFloat = 0.6
   let spacing: CGFloat
@@ -221,14 +214,12 @@ private struct KeyAndStatus: Layout {
   }
 }
 
-/// The Issue section at the top of a task's properties
 struct IssueSection: View {
   private static let menuHeight: CGFloat = 20
   let issue: LinkedIssue?
   let taskID: String
   let model: BoardModel
   let now: UInt64
-  /// False for history layers.
   let interactive: Bool
   @Environment(\.openIssueSettings) private var openIssueSettings
 

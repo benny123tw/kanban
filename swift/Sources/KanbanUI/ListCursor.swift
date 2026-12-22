@@ -1,4 +1,3 @@
-/// The sidebar pages below Board. Each lists its rows in groups and has a keyboard selection of its own.
 enum ListPage: CaseIterable, Hashable, Sendable {
   case needsYou, working, waiting, done, catchUp
 
@@ -42,9 +41,8 @@ extension Page {
 }
 
 extension BoardProjection {
-  /// What the rows of a list page open, in the order they are drawn. Group headers are not rows. Done's day groups
-  /// split the newest-first done tasks without reordering them, so Done's order needs neither cards nor the clock,
-  /// and a refresh does not build a card for every done and archived task.
+  /// Done's day groups split the newest-first done tasks without reordering them, so a refresh does not build a card
+  /// for every done and archived task.
   func listOrder(_ list: ListPage, showingArchived: Bool) -> [DetailTarget] {
     switch list {
     case .needsYou: (needsInput + blockedAttention + snoozed).map { .task($0.id) }
@@ -56,22 +54,13 @@ extension BoardProjection {
   }
 }
 
-/// A list page's selection, which history saves with the page.
 typealias ListSelection = RowSelection<DetailTarget>
 
-/// The selected rows of a list, and its cursor among them. A click or a cursor key selects one row. On Catch Up and in
-/// the sidebar's session lists, a ⌘-click adds or removes a row, and a ⇧-click, ⇧J, or ⇧K selects the rows from the
-/// anchor to another row, in the order the list draws them.
 struct RowSelection<Row: Hashable & Sendable>: Equatable, Sendable {
-  /// The cursor: the row the last click or key reached. Return opens it, and it has the ring.
   let target: Row
-  /// Where `target` was last drawn, so when it leaves the list, the row that takes its place becomes the selection.
   let index: Int
-  /// Every selected row, `target` among them.
   let rows: Set<Row>
-  /// Where a ⇧ range starts: the row of the last click or ⌘-click.
   private let anchor: Row
-  /// Selected rows outside the anchor's range. A new range from the same anchor keeps them.
   private let kept: Set<Row>
 
   private init(target: Row, index: Int, rows: Set<Row>, anchor: Row, kept: Set<Row>) {
@@ -89,14 +78,10 @@ struct RowSelection<Row: Hashable & Sendable>: Equatable, Sendable {
 
   var isMultiple: Bool { rows.count > 1 }
 
-  /// The cursor's row alone.
   var single: Self { Self(target: target, index: index, rows: [target], anchor: target, kept: []) }
 
-  /// The selected rows in the order the list draws them.
   func ordered(in drawn: [Row]) -> [Row] { drawn.filter(rows.contains) }
 
-  /// Rows that left the list leave the selection. A cursor that left moves to the nearest selected row still drawn,
-  /// or with none left, to the row drawn at its place, or past the end to the last row.
   func resolved(in drawn: [Row]) -> Self? {
     guard !drawn.isEmpty else { return nil }
     let remaining = rows.filter(drawn.contains)
@@ -114,14 +99,12 @@ struct RowSelection<Row: Hashable & Sendable>: Equatable, Sendable {
     return Self(target: target, index: drawn.firstIndex(of: target) ?? place, rows: rows, anchor: anchor, kept: kept)
   }
 
-  /// Rows that left the list leave the selection, which ends with the last of them. A list without a cursor uses this
-  /// rather than `resolved(in:)`, so a row the user didn't pick never becomes selected.
+  /// A list without a cursor uses this rather than `resolved(in:)`, so a row the user didn't pick never becomes
+  /// selected.
   func keeping(_ drawn: [Row]) -> Self? {
     rows.contains(where: drawn.contains) ? resolved(in: drawn) : nil
   }
 
-  /// A ⌘-click: adds `row` as the cursor and the anchor, or removes it. Removing the cursor's row moves the cursor to
-  /// the next selected row, or else the one above. Nil once no row is selected.
   func toggling(_ row: Row, in drawn: [Row]) -> Self? {
     guard let position = drawn.firstIndex(of: row) else { return self }
     guard rows.contains(row) else {
@@ -136,8 +119,6 @@ struct RowSelection<Row: Hashable & Sendable>: Equatable, Sendable {
     return Self(target: target, index: index, rows: remaining, anchor: target, kept: remaining.subtracting([target]))
   }
 
-  /// A ⇧-click: the rows from the anchor to `row`, which becomes the cursor, and the rows a ⌘-click kept outside them.
-  /// Without a selection, `row` alone.
   static func extending(_ selection: Self?, to row: Row, in drawn: [Row]) -> Self? {
     guard let end = drawn.firstIndex(of: row) else { return selection }
     guard let selection, let start = drawn.firstIndex(of: selection.anchor) else { return Self(row, in: drawn) }
@@ -146,7 +127,6 @@ struct RowSelection<Row: Hashable & Sendable>: Equatable, Sendable {
       target: row, index: end, rows: selection.kept.union(range), anchor: selection.anchor, kept: selection.kept)
   }
 
-  /// ⇧J and ⇧K: moves the cursor down or up as J and K do, and selects the rows from the anchor to it.
   static func extending(_ move: CursorMove, from selection: Self?, in drawn: [Row]) -> Self? {
     guard let selection, let current = drawn.firstIndex(of: selection.target) else {
       return target(move, from: selection, in: drawn)
@@ -155,8 +135,6 @@ struct RowSelection<Row: Hashable & Sendable>: Equatable, Sendable {
     return extending(selection, to: drawn[next], in: drawn)
   }
 
-  /// Down and up stop at the ends, and select one row. Without a selection, every move selects the first row, except
-  /// Last, which selects the last. A list has no columns, so left and right keep the selection.
   static func target(_ move: CursorMove, from selection: Self?, in rows: [Row]) -> Self? {
     guard !rows.isEmpty else { return nil }
     guard let selection, let current = rows.firstIndex(of: selection.target) else {

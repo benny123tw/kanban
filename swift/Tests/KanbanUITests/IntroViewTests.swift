@@ -4,7 +4,6 @@ import Testing
 
 @testable import KanbanUI
 
-/// The first launch in an offscreen window, where the intro only moves when a test ticks it.
 @MainActor
 @Suite(.serialized) struct IntroViewTests {
   @MainActor struct Hosted {
@@ -69,7 +68,6 @@ import Testing
       window: window, gate: gate, guide: try #require(gate.guide), intro: try #require(gate.intro), player: player)
   }
 
-  /// The intro leaves between two frames, so the last one it draws has to be the guide itself.
   @Test(
     arguments: [Theme.Metric.windowDefault, Theme.Metric.windowMinimum, CGSize(width: 1500, height: 900)],
     [NSAppearance.Name.darkAqua, .aqua])
@@ -137,7 +135,7 @@ import Testing
     #expect(hosted.intro.phase == .playing)
   }
 
-  /// Whether every channel of every pixel is the same, give or take the rounding at a curve's edge.
+  /// A curve's edge can round differently.
   private func looksTheSame(_ first: NSBitmapImageRep, _ second: NSBitmapImageRep) throws -> Bool {
     let width = first.bytesPerRow
     try #require(first.bitsPerSample == 8 && second.bytesPerRow == width && second.pixelsHigh == first.pixelsHigh)

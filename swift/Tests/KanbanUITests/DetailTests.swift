@@ -230,7 +230,6 @@ private func detail(
   #expect(AbsoluteTime.withTime(friday - 86_400_000, now: friday, timeZone: utc) == "Thu 10:00")
 }
 
-/// Returns a canned detail per task, and can hold one task's read until released.
 private final class DetailReader: @unchecked Sendable {
   private let lock = NSLock()
   private var held: String?
@@ -241,12 +240,10 @@ private final class DetailReader: @unchecked Sendable {
 
   var reads: [String] { lock.withLock { recorded } }
 
-  /// Runs once, inside the next read, before it reads the logs.
   func onNextRead(_ body: @escaping (String) throws -> Void) {
     lock.withLock { beforeRead = body }
   }
 
-  /// How many reads were held so far.
   var heldReads: Int { gate.arrivals }
 
   func hold(_ taskID: String) {
@@ -527,7 +524,6 @@ private func makeModel(_ reader: DetailReader) async throws -> (BoardModel, URL)
   await model.open("KAN-5")
   #expect(model.projection?.cards(in: .waiting).contains { $0.id == "KAN-5" } == true)
 
-  // KAN-5 is blocked after the board read but before the detail read.
   let log = directory.appendingPathComponent("tasks.jsonl")
   reader.onNextRead { _ in
     let now = UInt64(Date().timeIntervalSince1970 * 1_000)
@@ -550,7 +546,6 @@ private func makeModel(_ reader: DetailReader) async throws -> (BoardModel, URL)
 @Test func jAndKWaitWhileTheBoardDisagreesWithTheDetail() async throws {
   let directory = try LiveFixture.makeDirectory()
   defer { try? FileManager.default.removeItem(at: directory) }
-  // Freeze the board before the block to simulate a refresh that cannot catch up.
   let frozen = try Board(dataDir: directory.path).snapshot()
   let model = BoardModel(
     dataDirectory: directory.path, launchError: nil, loadNow: false, readSnapshot: { _ in frozen })
@@ -572,7 +567,6 @@ private func makeModel(_ reader: DetailReader) async throws -> (BoardModel, URL)
   #expect(model.openTaskID == "KAN-5")
 }
 
-/// Serves an older snapshot until told to catch up, and can pause the next read.
 private final class SnapshotGate: @unchecked Sendable {
   private let lock = NSLock()
   private let frozen: BoardSnapshot
@@ -586,7 +580,6 @@ private final class SnapshotGate: @unchecked Sendable {
 
   var holdsARead: Bool { gate.arrivals > 0 }
 
-  /// Lets the held read finish with the live logs.
   func catchUpAndRelease() {
     lock.withLock { stale = false }
     gate.release()
@@ -602,8 +595,6 @@ private final class SnapshotGate: @unchecked Sendable {
   }
 }
 
-/// KAN-5 blocked after the board read, so the detail shows Blocked while the board still shows
-/// it in Waiting, where J would open KAN-6.
 @MainActor
 private func makeDisagreeingModel() async throws -> (BoardModel, SnapshotGate, URL) {
   let directory = try LiveFixture.makeDirectory()

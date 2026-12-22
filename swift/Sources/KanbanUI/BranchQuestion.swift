@@ -2,12 +2,10 @@ import Foundation
 import KanbanBindings
 import SwiftUI
 
-/// Where the user files a session, which is also where a question about it shows.
 public enum FilingSurface: Equatable, Sendable {
   case board, popover
 }
 
-/// Asks whether the other sessions on a feature branch join the task that one of them is filed under.
 public struct BranchQuestion: Identifiable, Equatable, Sendable {
   public let id = UUID()
   let surface: FilingSurface

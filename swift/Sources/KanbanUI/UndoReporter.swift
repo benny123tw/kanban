@@ -3,16 +3,13 @@ import SwiftUI
 
 extension View {
   /// AppKit's field editor posts no text change for an undo or a redo, and a SwiftUI text field updates its binding
-  /// only on a text change. While `focused` says that the field has the keyboard, this posts the change for the field
-  /// editor of the view's own window, so an undo or a redo reaches the binding as typing does. It doesn't suit a
-  /// `searchable` field: SwiftUI writes each change of the query back into the field as an undo step, and after an
-  /// undo that write clears the redo stack.
+  /// only on a text change. Don't use this on a `searchable` field: SwiftUI writes each change of the query back into
+  /// the field as an undo step, and after an undo that write clears the redo stack.
   func reportsUndo(while focused: Bool) -> some View {
     background(UndoReporter(fieldFocused: focused))
   }
 
-  /// AppKit records what the user types in a secure field for Undo as it does for any other field. This stops that for
-  /// the secure fields of the view's own window.
+  /// AppKit records what the user types in a secure field for Undo as it does for any other field.
   func keepsSecretsOutOfUndo() -> some View { background(SecretUndoBlocker()) }
 }
 

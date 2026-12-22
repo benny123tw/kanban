@@ -5,7 +5,6 @@ import Testing
 
 @testable import KanbanUI
 
-/// Drives the recorder and the keymap the way a Settings row does.
 @MainActor
 private final class Recording {
   let keymap: Keymap
@@ -245,8 +244,6 @@ private final class Recording {
     #expect(keymap.action(for: typed, in: .palette) == .paletteUp)
   }
 
-  /// Menus take a ⌘ key before the board sees it, including by the character it types with Shift,
-  /// so a page key with ⌘ could be swallowed by a command such as New Task on ⌘!.
   @Test func boardAndDetailRowsLeaveCommandToTheMenus() throws {
     let temporary = TemporaryKeymap(stored: [
       "version": 1, "bindings": ["board.cursorDown": ["key": "j", "modifiers": ["command"]]],

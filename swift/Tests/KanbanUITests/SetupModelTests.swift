@@ -15,7 +15,6 @@ final class FakeSetupService: SetupService {
   var nextToolStatuses: [ToolStatus]?
   var nextHookResults: [HookAgent: AgentSetup] = [:]
   var pausePathCheck = false
-  /// Runs while an install of tools or hooks is under way.
   var duringInstall: (@MainActor () async throws -> Void)?
   private(set) var toolInstalls = 0
   private(set) var pathChecks = 0
@@ -37,7 +36,6 @@ final class FakeSetupService: SetupService {
       backupPath: nil, jsonFragment: nil, error: error, changed: changed)
   }
 
-  /// Runs after a read of the tools has its rows and before it returns them.
   var duringToolRead: (@MainActor () async -> Void)?
   private(set) var finishedToolReads = 0
   func toolStatus() async -> [ToolStatus] {
@@ -92,13 +90,11 @@ final class FakeSetupService: SetupService {
   }
 
   var workflow = [instructions(.claude, .notAdded), instructions(.codex, .notAdded)]
-  /// What an install or a removal returns instead of working.
   var nextInstructionErrors: [HookAgent: String] = [:]
   private(set) var workflowReads = 0
   private(set) var instructionInstalls: [(agent: HookAgent, token: String, timestampMs: UInt64)] = []
   private(set) var instructionRemovals: [(agent: HookAgent, token: String)] = []
 
-  /// `change` is the one a real preview offers in `state`, unless it is given.
   static func instructions(
     _ agent: HookAgent, _ state: InstructionsState, change kind: InstructionsChangeKind? = nil,
     message: String? = nil, warnings: [InstructionsWarning] = [], token: String = "preview 1"
@@ -204,7 +200,6 @@ func settle(_ model: SetupModel) async {
   #expect(await eventually { !model.isBusy })
 }
 
-/// Skips the agents, then the agent workflow.
 @MainActor
 func skipAgents(_ model: SetupModel) async {
   model.skip()

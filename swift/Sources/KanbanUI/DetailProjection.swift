@@ -4,13 +4,11 @@ import KanbanBindings
 public struct DetailProjection: Sendable {
   public struct NextStepLine: Hashable, Sendable {
     public let text: String
-    /// "from Claude’s last turn, 12s ago" or "from the latest note, 5m ago"
     public let source: String
   }
 
   public struct RecapLine: Hashable, Sendable {
     public let text: String
-    /// "Recap · from Claude, 2h ago" or "Recap · Codex thread title, 3d ago"
     public let heading: String
   }
 
@@ -27,12 +25,10 @@ public struct DetailProjection: Sendable {
     case session, working, needsYou, idle, note, op, blocked, done
   }
 
-  /// Stays with its event when the timeline gains earlier events, such as those of an older
-  /// session claimed later, which shift every position after them.
+  /// Stays with its event when the timeline gains earlier events, such as those of an older session claimed later.
   public struct ActivityRowID: Hashable, Sendable {
     public let tsMs: UInt64
     public let sessionKey: String?
-    /// The event's place among the events with the same time and session.
     public let ordinal: Int
   }
 
@@ -48,15 +44,12 @@ public struct DetailProjection: Sendable {
   public let id: String
   public let title: String
   public let status: StatusKind
-  /// Archived for archived tasks; Idle, Stale, or Open for waiting tasks; otherwise the column name.
   public let statusLabel: String
   public let blockedReason: String?
   public let nextStep: NextStepLine?
   public let nextStepEdited: Bool
   public let intent: String?
-  /// "edited 20m ago" for your edit; nil for the first prompt.
   public let intentSource: String?
-  /// Nil in a snapshot preview: only the detail read opens the agents' files.
   public let recap: RecapLine?
   public let isDone: Bool
   let isArchived: Bool
@@ -66,19 +59,16 @@ public struct DetailProjection: Sendable {
   let suggestion: IssueSuggestion?
   var archiveButtonTitle: String? { isDone ? (isArchived ? "Unarchive" : "Archive") : nil }
   public let sessions: [SessionRow]
-  /// Newest first.
   public let activity: [ActivityRow]
   public let isLoadingActivity: Bool
   public let branch: String?
   public let worktree: String?
   public let agents: String?
   public let latestNote: String?
-  /// "Codex · 6m" under the latest note.
   public let latestNoteSource: String?
   public let updated: String
   public let created: String
 
-  /// `now` advances relative times past the detail's own read time.
   public init(detail: TaskDetail, now: UInt64? = nil, timeZone: TimeZone = .current) {
     self.init(
       task: detail.task, resume: detail.resume, timeline: detail.timeline,
@@ -160,7 +150,6 @@ public struct DetailProjection: Sendable {
       dates.withTime(task.createdMs) + (creator.map { " by \($0 == "You" ? "you" : $0)" } ?? "")
   }
 
-  /// Newest first.
   static func activity(
     _ timeline: [TimelineEntry], agentNames: [String: String], dates: AbsoluteTime.Formatter
   ) -> [ActivityRow] {
@@ -231,8 +220,6 @@ public struct DetailProjection: Sendable {
     }
   }
 
-  /// Session rows read "Claude 7f3a"; ops read "You" for the user or terminal, "Kanban" for the
-  /// app's automatic archive, else the agent.
   static func who(_ entry: TimelineEntry, agentNames: [String: String]) -> String {
     let agent = entry.agent.map { AgentBadge(agent: $0).name }
       ?? entry.sessionKey.flatMap { agentNames[$0] ?? agentName(fromKey: $0) }
@@ -248,7 +235,6 @@ public struct DetailProjection: Sendable {
     }
   }
 
-  /// Op text, the session title on a session's start row, or what a session waited on.
   static func text(_ entry: TimelineEntry) -> String? {
     switch entry.kind {
     case .sessionEnded, .lastActivity, .sessionWorking, .sessionIdle, .created, .claimed, .released, .unblocked,
@@ -263,7 +249,6 @@ public struct DetailProjection: Sendable {
     "\(prefix) \(RelativeTime.ago(ms, now: now))"
   }
 
-  /// "Claude 7f3a"
   static func sessionName(_ key: String, agent: String? = nil) -> String {
     let id = key.split(separator: ":", maxSplits: 1).last ?? ""
     return [agent ?? agentName(fromKey: key) ?? "Session", String(id.prefix(4))].filter { !$0.isEmpty }
@@ -314,7 +299,6 @@ public enum AbsoluteTime {
     Formatter(now: now, timeZone: timeZone).short(ms)
   }
 
-  /// "Thu 14:20" this week, "Dec 3 14:20" older, "14:20" today.
   public static func withTime(_ ms: UInt64, now: UInt64, timeZone: TimeZone = .current) -> String {
     Formatter(now: now, timeZone: timeZone).withTime(ms)
   }

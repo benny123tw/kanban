@@ -377,7 +377,6 @@ struct SettingsModelTests {
     #expect(workflow.outcomes.isEmpty)
   }
 
-  /// The sheet can show another profile by the time the user answers the dialog.
   @Test func aRemovalStaysWithTheTextThatTheUserConfirmed() async throws {
     let service = FakeSetupService()
     service.workflow[1] = FakeSetupService.instructions(.codex, .added, token: "confirmed")

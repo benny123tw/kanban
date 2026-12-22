@@ -5,7 +5,6 @@ enum PresentedWindow: Hashable {
   case board, settings
 }
 
-/// Shows the app in the Dock and Cmd-Tab while the board or Settings is open; the process otherwise stays an accessory app.
 @MainActor
 final class BoardPresenter {
   private let setActivationPolicy: (NSApplication.ActivationPolicy) -> Void
@@ -81,7 +80,6 @@ final class BoardPresenter {
   }
 }
 
-/// Reports the NSWindow hosting it, so the presenter can tell the board apart from the popover, sheets, and alerts.
 struct WindowReader: NSViewRepresentable {
   let onWindow: (NSWindow) -> Void
 
@@ -119,8 +117,8 @@ struct ConnectingMenuBarLabel<Label: View>: View {
   }
 }
 
-/// Gives the presenter the popover's dismiss action. Closing the popover's NSWindow directly would leave the menu bar
-/// item thinking that it is open, so the next click on the icon would do nothing.
+/// Closing the popover's NSWindow directly would leave the menu bar item thinking that it is open, so the next click on
+/// the icon would do nothing.
 struct ConnectingPopover<Content: View>: View {
   let presenter: BoardPresenter
   @ViewBuilder let content: Content

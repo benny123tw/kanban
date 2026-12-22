@@ -4,12 +4,11 @@ import Synchronization
 import Testing
 
 extension Trait where Self == TimeLimitTrait {
-  /// For every test that waits. The limit only ends a hang, so it is far above what the slowest runner needs.
+  /// The limit only ends a hang, so it is far above what the slowest runner needs.
   static var endsHangs: Self { .timeLimit(.minutes(3)) }
 }
 
-/// Waits until `condition` holds, however long that takes. The test's time limit cancels a wait that hangs, which then
-/// returns false, so every caller needs `.endsHangs`.
+/// The test's time limit cancels a wait that hangs, which then returns false, so every caller needs `.endsHangs`.
 func eventually(
   sourceLocation: SourceLocation = #_sourceLocation, _ condition: () async throws -> Bool
 ) async rethrows -> Bool {

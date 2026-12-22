@@ -5,20 +5,17 @@ import Testing
 
 @testable import KanbanUI
 
-/// The palette and the Keyboard Shortcuts sheet hosted in an offscreen window at the board window's
-/// minimum size. Serialized, because a palette opening in another offscreen window can keep this one's
-/// search field from taking focus.
+/// Serialized, because a view that takes the keyboard in another offscreen window can keep this one's from taking it.
+/// Every suite that hosts a window extends this one for that reason.
 @MainActor
 @Suite(.serialized, .endsHangs) struct PaletteWindowTests {
   enum Layer {
     case palette, shortcuts
-    /// The palette alone, without the layer that places it, reporting the size SwiftUI gave it.
     case measuredPalette(MeasuredSize)
-    /// The whole board window, with the task's detail open when one is given. With `reduceMotion`, a half-page
-    /// scroll jumps to its target: an offscreen window may never run the scroll's animation.
+    /// With `reduceMotion`, a half-page scroll jumps to its target: an offscreen window may never run the scroll's
+    /// animation.
     case board(
       openTask: String? = nil, overlayFade: TimeInterval = Theme.Motion.hoverDuration, reduceMotion: Bool = false)
-    /// What the app's board window holds: the setup guide while the gate shows one, otherwise the board.
     case setupRoot(SetupGate)
   }
 
@@ -29,8 +26,6 @@ import Testing
   /// AppKit reports a window as key only while its app is active, and a test run never is.
   final class SwitchingWindow: NSWindow {
     private var key: Bool?
-    /// Key presses that went unhandled to the end of the responder chain, where AppKit plays the alert sound. The
-    /// window counts them instead of playing it.
     fileprivate(set) var alertSounds = 0
     override var isKeyWindow: Bool { key ?? super.isKeyWindow }
     /// An Esc that no view takes reaches the window's `cancelOperation(_:)`, which passes it on only while the window
@@ -39,7 +34,6 @@ import Testing
     private var shown = false
     override var occlusionState: NSWindow.OcclusionState { shown ? .visible : super.occlusionState }
 
-    /// What AppKit reports once a window is on screen, which a test's window never is.
     func reportShown() {
       shown = true
       NotificationCenter.default.post(name: NSWindow.didChangeOcclusionStateNotification, object: self)
@@ -53,9 +47,8 @@ import Testing
       }
     }
 
-    /// The window passes such an Esc on as `cancel:` to the first responder, which hands it up the chain to here.
-    /// Without a delegate or a popover to take it, AppKit then leaves full screen when the window fills the screen in
-    /// it, and otherwise plays the alert sound.
+    /// The window passes an Esc that no view takes on as `cancel:`, which makes AppKit leave full screen or else play
+    /// the alert sound.
     override func doCommand(by selector: Selector) {
       if selector == Selector(("cancel:")), fullScreen {
         fullScreenExits += 1
@@ -64,7 +57,6 @@ import Testing
       }
     }
 
-    /// Stands in for a window in full screen, which a test can't put on screen.
     var fullScreen = false
     fileprivate(set) var fullScreenExits = 0
     override var styleMask: NSWindow.StyleMask {
@@ -72,7 +64,6 @@ import Testing
       set { super.styleMask = newValue }
     }
 
-    /// Another app takes the keyboard, then Kanban takes it back.
     func switchAppsAndBack() async {
       key = false
       resignKey()
@@ -87,7 +78,6 @@ import Testing
     var size: CGSize = .zero
   }
 
-  /// The board each pull-mode refresh reads, which a test can replace to stand in for a live update.
   final class Snapshots: @unchecked Sendable {
     private let lock = NSLock()
     private var current: BoardSnapshot
@@ -132,7 +122,6 @@ import Testing
       await window.update()
     }
 
-    /// `/` opens the palette and `?`, the same key with Shift, toggles Keyboard Shortcuts.
     func sendOpenKey(for overlay: Overlay) throws {
       switch overlay {
       case .palette: try send("/", keyCode: 44)
@@ -150,13 +139,11 @@ import Testing
       if overlay == .palette { try await waitForTheSearchField() }
     }
 
-    /// The palette focuses its field in a later update.
     func waitForTheSearchField() async throws {
       try #require(
         await eventually(in: window) { window.firstResponder is NSTextView }, "the search field never took focus")
     }
 
-    /// The board asks for the keyboard in a later update than the one that shows it or closes what covered it.
     func waitForTheBoardToTakeKeys() async throws {
       // At the top of a page, scrolling up changes nothing but this count. An overlay that fades out can still take
       // the key, so a press without an alert sound says nothing about the board.
@@ -184,8 +171,6 @@ import Testing
     }
   }
 
-  /// With `fromLogs`, the board and its task details come from `LiveFixture`'s logs instead of `tasks`, so a detail
-  /// opens for editing.
   func host(_ tasks: [TaskView] = [], showing layer: Layer = .palette, fromLogs: Bool = false) async throws -> Hosted {
     _ = NSApplication.shared
     let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
@@ -250,11 +235,9 @@ import Testing
     [view as? View].compactMap(\.self) + view.subviews.flatMap { all(type, in: $0) }
   }
 
-  /// The palette's frame in window coordinates, with the origin at the bottom left. Only the glass
-  /// surface gets AppKit views of its own, and the opaque one drawn under Reduce Transparency has none.
-  /// So the frame comes from the two AppKit views every palette with results has: the list spans the
-  /// palette's width, the search field is centered in the top row, and a hairline and the footer sit
-  /// below the list.
+  /// The palette's surface has no AppKit view under Reduce Transparency, so the frame comes from the two views every
+  /// palette with results has: the list spans the palette's width, the search field is centered in the top row, and a
+  /// hairline and the footer sit below the list.
   private static func paletteFrame(in host: NSView) throws -> NSRect {
     let field = try #require(first(NSTextField.self, in: host))
     let list = try #require(first(NSScrollView.self, in: host))
@@ -272,7 +255,6 @@ import Testing
     list.documentVisibleRect.minY.rounded()...list.documentVisibleRect.maxY.rounded()
   }
 
-  /// Five task rows and the actions run the list past its height limit, so the palette is as tall as it gets.
   @Test func thePaletteIsCenteredBelowTheTopAndFitsTheSmallestWindow() async throws {
     let hosted = try await host((1...30).map { task("KAN-\($0)", .idle, updated: UInt64($0)) })
     defer { hosted.close() }
@@ -286,8 +268,6 @@ import Testing
     #expect(palette.minY >= 0, "the palette runs \(-palette.minY) pt past the bottom of the window")
   }
 
-  /// An empty query lists only five tasks, so “t” lists all eleven and some actions. The tasks fill the list, so
-  /// Down from the last task has to scroll to reach the actions.
   @Test func theSelectedRowAndItsSectionsHeaderStayInView() async throws {
     let hosted = try await host((1...11).map { task("KAN-\($0)", .idle, updated: UInt64($0)) })
     defer { hosted.close() }
@@ -317,8 +297,6 @@ import Testing
     }
   }
 
-  /// A row's span in the list's content, measured from the top, with its section's header when it
-  /// is the section's first row.
   private static func span(ofRow index: Int, in results: PaletteResults) -> ClosedRange<CGFloat> {
     var top = Theme.Metric.palettePadding
     var remaining = index
@@ -337,8 +315,6 @@ import Testing
     return top...top
   }
 
-  /// A long pasted query that matches nothing must not wrap the empty state and push the palette out
-  /// of the window.
   @Test func anUnmatchedQueryKeepsTheEmptyStateToOneLine() async throws {
     let measured = MeasuredSize()
     let hosted = try await host([task("KAN-1", .idle)], showing: .measuredPalette(measured))
@@ -363,7 +339,6 @@ import Testing
     #expect(height <= Theme.Metric.windowMinimum.height, "the sheet is \(sheet.fittingSize.height) pt tall")
   }
 
-  /// A rebound move key adds rows past what the smallest window can show.
   @Test func keyboardShortcutsScrollsItsGroupsWhenTheyDoNotFitTheWindow() async throws {
     let hosted = try await host(showing: .shortcuts)
     defer { hosted.close() }
@@ -391,7 +366,6 @@ import Testing
     case stayedOpen
   }
 
-  /// The second down arrow passes the Actions header and selects New Task.
   @Test(arguments: [
     ([Key.commandReturn], Outcome.copied("claude --resume a1")),
     ([.down, .commandReturn], .copied("codex resume c3")),
@@ -433,8 +407,6 @@ import Testing
     case pushedPastTheCap, archived
   }
 
-  /// Down four times selects KAN-5, the last of the five task rows. A live update then takes that row
-  /// out of the list: a new task that needs you pushes it to sixth place, or another client archives it.
   @Test(arguments: [LiveChange.pushedPastTheCap, .archived])
   func returnAndCommandReturnRunNothingOnceTheSelectedRowLeavesTheList(change: LiveChange) async throws {
     let open = (1...5).map { number in
@@ -477,8 +449,6 @@ import Testing
       "a move from no selection selects the first row")
   }
 
-  /// Typing reaches the search field only while it holds the keyboard, and `?` closes the sheet only while the
-  /// sheet holds it.
   private func expectHoldsTheKeyboard(_ overlay: Overlay, in hosted: Hosted) async throws {
     switch overlay {
     case .palette:
@@ -497,8 +467,6 @@ import Testing
     }
   }
 
-  /// A Z typed into the closing palette must not come back with it. The fade outlasts the test, so the closing
-  /// overlay is still on screen when the open key goes in.
   @Test(arguments: [Overlay.palette, .shortcuts])
   func anOverlayReopenedWhileItFadesOutStartsFreshWithTheKeyboard(overlay: Overlay) async throws {
     let hosted = try await host([task("KAN-1", .idle)], showing: .board(overlayFade: 3_600))
@@ -525,8 +493,6 @@ import Testing
     try await expectHoldsTheKeyboard(overlay, in: hosted)
   }
 
-  /// An overlay takes the keyboard in a later update than the one that opens it, so the first Esc reaches the board
-  /// root. The second Esc shows that the detail keeps its own Esc once the overlay is gone.
   @Test(arguments: [Overlay.palette, .shortcuts])
   func escClosesAnOverlayBeforeItTakesTheKeyboardAndLeavesTheDetailOpen(overlay: Overlay) async throws {
     let hosted = try await host([task("KAN-1", .idle)], showing: .board(openTask: "KAN-1"))

@@ -38,7 +38,6 @@ extension BoardModel {
     }
   }
 
-  /// A click on the list's header, and Collapse or Expand in its menu.
   func toggle(_ list: SessionListKind) {
     withAnimation(Theme.Motion.disclosure) {
       switch list {
@@ -52,7 +51,6 @@ extension BoardModel {
     resolveSessionSelection()
   }
 
-  /// Leaves out the sessions that other writes hold, which the action would skip.
   func action(for list: SessionListKind, on surface: FilingSurface = .board) -> SessionListAction {
     let listed = projection(for: surface)
     let onScreen =
@@ -95,7 +93,6 @@ struct SessionListMenu: View {
   }
 }
 
-/// The header's menu, which is also its context menu.
 struct SessionListMenuItems: View {
   let list: SessionListKind
   let model: BoardModel

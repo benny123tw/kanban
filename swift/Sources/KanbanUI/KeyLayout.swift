@@ -1,8 +1,7 @@
 import Carbon.HIToolbox
 import Foundation
 
-/// A keyboard layout's key tables. A global binding stores the character its key types with ⌘, and
-/// Carbon registers a key code, so registration looks the key up here.
+/// A global binding stores the character its key types with ⌘, but Carbon registers a key code.
 @MainActor
 struct KeyLayout {
   private let data: Data
@@ -11,7 +10,6 @@ struct KeyLayout {
     TISCopyCurrentKeyboardLayoutInputSource().flatMap { KeyLayout(source: $0.takeRetainedValue()) }
   }
 
-  /// An installed layout, such as `com.apple.keylayout.Dvorak`, whether or not it is selected.
   init?(id: String) {
     let filter = [kTISPropertyInputSourceID as String: id] as CFDictionary
     guard let sources = TISCreateInputSourceList(filter, true)?.takeRetainedValue() as? [TISInputSource],
@@ -25,7 +23,6 @@ struct KeyLayout {
     data = Unmanaged<CFData>.fromOpaque(property).takeUnretainedValue() as Data
   }
 
-  /// The main key that types `character` with ⌘, which is how the recorder reads a global binding.
   /// The recorder refuses keypad keys, so the lookup skips them too.
   func keyCode(typingWithCommand character: Character) -> UInt16? {
     (UInt16(0)..<128).first { keyCode in
@@ -33,9 +30,8 @@ struct KeyLayout {
     }
   }
 
-  /// What the board, task detail, and palette read from the key that a global `chord` registers.
-  /// They read a key without its modifiers, Shift aside, as `ShortcutPress` does. On a layout such
-  /// as Dvorak – QWERTY ⌘ that table differs from the Command table, so the chords differ.
+  /// Pages and the palette read a key without its modifiers, Shift aside. On a layout such as Dvorak – QWERTY ⌘ that
+  /// table differs from the Command table.
   func pageChord(forKeyOf chord: KeyChord) -> KeyChord? {
     guard let keyCode = keyCode(typingWithCommand: chord.key),
       let typed = characters(keyCode, modifiers: chord.modifiers.contains(.shift) ? shiftKey : 0)?

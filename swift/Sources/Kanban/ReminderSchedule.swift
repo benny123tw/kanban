@@ -2,7 +2,6 @@ import Foundation
 import KanbanBindings
 import UserNotifications
 
-/// The notification requests that macOS has for Kanban.
 @MainActor
 protocol NotificationRequests {
   func pending() async -> [UNNotificationRequest]
@@ -14,14 +13,13 @@ protocol NotificationRequests {
   func removeDelivered(_ ids: [String])
 }
 
-/// Keeps one request with macOS for every snooze that has not ended, so that the reminder comes also while Kanban is
-/// not running. It compares with what macOS has instead of remembering what it asked for: the requests outlive the
-/// app, and macOS drops those added without permission.
+/// Compares with what macOS has instead of remembering what it asked for: the requests outlive the app, and macOS drops
+/// those added without permission.
 @MainActor
 final class ReminderSchedule {
   private let requests: any NotificationRequests
   private let now: @MainActor () -> Date
-  /// Nil until the board was read. The requests of the last run stay until then.
+  /// Nil until the board was read, so that the requests of the last run stay until then.
   private var wanted: [BoardReminder]?
 
   init(requests: any NotificationRequests, now: @escaping @MainActor () -> Date = { Date() }) {
@@ -54,7 +52,6 @@ final class ReminderSchedule {
 extension BoardReminder {
   private static let dueKey = "due_ms"
 
-  /// Nil for a request that is not a reminder's.
   init?(_ request: UNNotificationRequest) {
     let content = request.content
     guard let dueMs = (content.userInfo[Self.dueKey] as? String).flatMap(UInt64.init),

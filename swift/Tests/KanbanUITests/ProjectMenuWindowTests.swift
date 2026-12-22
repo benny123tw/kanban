@@ -5,11 +5,9 @@ import Testing
 
 @testable import KanbanUI
 
-/// Part of the serialized `PaletteWindowTests`, because these tests host the board window.
 extension PaletteWindowTests {
   private static let tools = "/src/tools/.git"
 
-  /// Favorites Docs with no repository, Acme web with web, and Tools with api and tools. dotfiles is in no project.
   private func hostFavorites() async throws -> Hosted {
     let hosted = try await host(showing: .board(), fromLogs: true)
     let handle = try FileHandle(forWritingTo: hosted.directory.appendingPathComponent("tasks.jsonl"))
@@ -31,7 +29,6 @@ extension PaletteWindowTests {
     try #require(hosted.model.projection?.index.projects.first { $0.name == name }, "no project \(name)")
   }
 
-  /// The middle of each row whose right-click opens a project's menu, top to bottom.
   private static func favoriteRows(in hosted: Hosted) throws -> [NSPoint] {
     let x = Theme.Metric.sidebarWidth / 2
     var bands: [ClosedRange<CGFloat>] = []
@@ -129,7 +126,6 @@ extension PaletteWindowTests {
     #expect(docsRepositories() == ["dotfiles"])
   }
 
-  /// The window can show one sheet, and the panel is one.
   @Test func newTaskWaitsWhileTheRowMenusFolderPanelIsOpen() async throws {
     let hosted = try await hostFavorites()
     defer { hosted.close() }
@@ -160,7 +156,6 @@ extension PaletteWindowTests {
     }
   }
 
-  /// The trailing end of Docs' row, where the count, the ⌘ badge, and the `···` button each go.
   private func rowEnd(count: Int, hovering: Bool, badges: Bool, in hosted: Hosted) throws -> NSBitmapImageRep {
     let model = hosted.model
     let project = try project("Docs", in: hosted)

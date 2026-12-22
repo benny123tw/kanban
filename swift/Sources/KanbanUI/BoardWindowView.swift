@@ -6,9 +6,8 @@ public struct BoardWindowView: View {
   @Environment(Keymap.self) private var keymap
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
   @FocusState private var keysFocused: Bool
-  /// The running swipe's amount: positive reveals the previous page, negative the next.
+  /// Positive reveals the previous page, negative the next.
   @State private var swipe: CGFloat?
-  /// The page a running swipe started on, and the neighbors it can reveal.
   @State private var swipeStart: SwipeStart?
   @State private var swipeCancellations = 0
   @State private var pageWidth: CGFloat = 0
@@ -36,7 +35,6 @@ public struct BoardWindowView: View {
     .environment(\.showsShortcutBadges, commandHold.held && !model.pagesCovered)
     .environment(\.snoozeTimes, model.snoozeTimes)
     .background(Theme.window)
-    // Extending into the title bar relies on the sidebar's spacer to clear the window controls.
     .ignoresSafeArea(.container, edges: .top)
     .foregroundStyle(Theme.ink)
     .frame(minWidth: Theme.Metric.windowMinimum.width, minHeight: Theme.Metric.windowMinimum.height)
@@ -60,7 +58,6 @@ public struct BoardWindowView: View {
     .onChange(of: model.sheetOpen) {
       if model.sheetOpen { model.paletteOpen = false }
     }
-    // A shortcut that changes the page while the palette is open, such as ⌥⌘2 or ⌘[, also closes it.
     .onChange(of: model.navigation) { model.paletteOpen = false }
     .onDisappear {
       deactivateCommandHold()
@@ -74,7 +71,6 @@ public struct BoardWindowView: View {
       guard !Task.isCancelled, commandHold.deadline == deadline, !model.pagesCovered else { return }
       commandHold.tick(at: clock.now)
     }
-    // The root lets go while an edit is open, so the editor's field can take the keyboard.
     .onChange(of: model.draft == nil) { reclaimKeys() }
     .onPreferenceChange(UnassignedTitleEditing.self) { unassignedTitleOpen = $0 }
     .onChange(of: unassignedTitleOpen) {
@@ -133,8 +129,7 @@ public struct BoardWindowView: View {
     swipe != nil || model.pagesCovered || unassignedTitleOpen
   }
 
-  /// The keymap scope of the page on screen, while its keys are enabled. Key presses in descendant fields also
-  /// reach the root's handlers.
+  /// Key presses in descendant fields also reach the root's handlers.
   private var pageKeyScope: KeyScope? {
     guard keysFocused, !keysTaken, model.draft == nil, model.phase == .ready else { return nil }
     return model.page.keyScope
@@ -250,8 +245,7 @@ public struct BoardWindowView: View {
       flagsChanged: observeFlagsChanged, keyWindowChanged: deactivateCommandHold)
   }
 
-  /// The lower page stays still while the upper page slides. An interrupted turn keeps its
-  /// moving layers behind the new destination until the cross-fade covers them.
+  /// An interrupted turn keeps its moving layers behind the new destination until the cross-fade covers them.
   private var pages: some View {
     let pendingTurn = model.pageTurn
     let turn = pageWidth > 0 ? pendingTurn : nil
@@ -345,8 +339,6 @@ public struct BoardWindowView: View {
       .zIndex(depth)
   }
 
-  /// Another input changed or covered the page during a swipe, which must not then commit on top
-  /// of it.
   private func dropSwipe() {
     guard swipeStart != nil else { return }
     swipe = nil
@@ -354,7 +346,7 @@ public struct BoardWindowView: View {
     swipeCancellations += 1
   }
 
-  /// A finished swipe swaps the pages without animation: the revealed page is already in place.
+  /// The revealed page is already in place, so the swap must not animate.
   private func swiped(_ update: PageNavigationUpdate) {
     switch update {
     case .progress(let amount):
@@ -390,7 +382,7 @@ private struct SwipeStart {
   let forward: HistoryEntry?
 }
 
-/// The window hosting a view, which SwiftUI does not expose.
+/// SwiftUI does not expose the window that hosts a view.
 final class WindowReference {
   weak var window: NSWindow?
 
@@ -438,12 +430,11 @@ struct BoardGPrefix {
   }
 }
 
-/// One page of the content area. It reads the model itself and compares equal while it shows the
-/// same page, so the many updates of a running swipe move it without rebuilding its contents.
+/// Compares equal while it shows the same page, so the many updates of a running swipe move it without rebuilding its
+/// contents.
 private struct PageView: View, @MainActor Equatable {
   let model: BoardModel
   let page: Page
-  /// A history layer keeps its own detail and scroll offsets while the current page changes.
   let revealing: HistoryEntry?
 
   static func == (lhs: PageView, rhs: PageView) -> Bool {
@@ -514,9 +505,8 @@ private struct PageView: View, @MainActor Equatable {
   }
 }
 
-/// A gradient just outside the leading edge of the page a swipe moves, cheaper than a shadow of
-/// the whole page. It sits outside the page, so it fades over its own width as that edge nears the
-/// right side, or it would stay on screen after the page has left and vanish at once.
+/// Cheaper than a shadow of the whole page. It sits outside the page, so it fades over its own width as that edge nears
+/// the right side, or it would stay on screen after the page has left and vanish at once.
 private struct SwipeEdgeShadow: View {
   let edge: CGFloat
   let pageWidth: CGFloat
@@ -700,15 +690,9 @@ struct SidebarRowLabel<Glyph: View>: View {
   }
 }
 
-/// The Unassigned and Dismissed lists, the only part of the sidebar that scrolls. Each list's header stays at the top
-/// while its rows scroll under it, until the next header pushes it out.
 private struct SessionLists: View {
   let model: BoardModel
-  /// The open session, from when it opens until its row is in view below the pinned header, the user scrolls, or a
-  /// list opens or closes.
   @State private var rowToUncover: String?
-  /// From when Dismissed collapses under its pinned header until that header is at the bottom of the view, the user
-  /// scrolls, or a list or a session opens.
   @State private var landingDismissedHeader = false
 
   static let rowGap: CGFloat = 2
@@ -748,7 +732,6 @@ private struct SessionLists: View {
           proxy.scrollTo(DismissedHeader(), anchor: .bottom)
         }
       }
-      // A click, the palette, or J, K, and Dismiss on a session's page can open one whose row is out of view.
       .onChange(of: model.openDetail) {
         rowToUncover = nil
         landingDismissedHeader = false
@@ -796,7 +779,6 @@ private struct ListEnd: Equatable {
   }
 }
 
-/// The open session's row and the height of a pinned header above it.
 private struct UncoveredRow: Hashable {}
 
 /// `scrollTo(key)` puts a row that was above the view at the very top, under the pinned header, so the list then
@@ -807,8 +789,7 @@ private struct Uncovering {
   let finish: () -> Void
 }
 
-/// Reports the proposed height plus `extra`, so as a bottom-aligned background it reaches `extra` above its view.
-/// `scrollTo` goes by the size a view reports.
+/// `scrollTo` goes by the size a view reports, so this reports `extra` more than its height.
 private struct ReachingAbove: Layout {
   let extra: CGFloat
 
@@ -855,9 +836,7 @@ private struct SessionDisclosure: View {
   let list: SessionListKind
   let count: Int
   let model: BoardModel
-  /// Runs when the list collapses while it is pinned, from here or from the popover's Unassigned header.
   let collapsedWhilePinned: () -> Void
-  /// Pinned, the header has rows under it.
   @State private var pinned = false
 
   var body: some View {
@@ -893,8 +872,8 @@ private struct SessionDisclosure: View {
     .overlay(alignment: .bottom) {
       if pinned { Hairline() }
     }
-    // A pinned header is at the top of the scroll view, or partly above it while the next header pushes it out. So is
-    // the Unassigned header before the list scrolls, but only that one is also at the top of the content.
+    // The Unassigned header is also at the top of the scroll view before the list scrolls, but only that one is also at
+    // the top of the content.
     .onGeometryChange(for: Bool.self) { geometry in
       let top = geometry.frame(in: .scrollView).minY
       return top <= SessionLists.rounding && top > -geometry.size.height
@@ -978,7 +957,6 @@ private struct DismissedSection: View {
 }
 
 private struct Breadcrumb: View {
-  /// The page under the detail, which closing the detail returns to.
   let section: BoardSection
   let detail: DetailTarget
   let close: () -> Void
@@ -1207,7 +1185,7 @@ private struct ToolbarView: View {
   }
 }
 
-/// Cards are named apart from their attention rows, which scroll by the bare task ID.
+/// The task's attention row in the same scroll view already has the bare task ID.
 private struct CardScrollID: Hashable {
   let taskID: String
 }
@@ -1273,7 +1251,7 @@ private struct BoardContentView: View {
 
   private var isEmpty: Bool { !loading && projection.taskCount == 0 }
 
-  // No vertical scroller: the block centers in the remaining height, and the 960 × 600 window minimum leaves room for it.
+  // The 960 × 600 window minimum leaves room for this without a vertical scroller.
   private var emptyBoard: some View {
     VStack(spacing: 0) {
       columnScroller
@@ -1340,7 +1318,6 @@ private struct BoardContentView: View {
 }
 
 private struct EmptyBoardBlock: View {
-  /// Nil while the board shows all projects.
   let empty: EmptyScope?
   let newTask: () -> Void
   @Environment(Keymap.self) private var keymap
@@ -1403,14 +1380,12 @@ private struct EmptyBoardBlock: View {
 private struct ColumnView: View {
   let column: BoardColumn
   let cards: [TaskCard]
-  /// Session key and task ID. Nil for the Done column, which takes no sessions.
   var dropSession: ((String, String) -> Bool)? = nil
   let overflow: Int
   let now: UInt64
   let showEmpty: Bool
   let dimmed: Bool
   let selectedTaskID: String?
-  /// Repository names by ID, empty where the board shows one repository.
   var repositories: [String: String] = [:]
   let openIssue: (LinkedIssue) -> Void
   let select: (String) -> Void

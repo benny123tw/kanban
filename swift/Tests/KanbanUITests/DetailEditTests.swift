@@ -217,9 +217,7 @@ func aLiveRefreshWhileEditingKeepsTheDraftAndSaveWritesYourEdit() async throws {
   #expect(model.draft?.text == "Typed on KAN-6")
 }
 
-/// Part of the serialized `PaletteWindowTests`, because these tests host the board window.
 extension PaletteWindowTests {
-  /// The board window and the rest of the task page read `draft` only to see whether an edit is open.
   @Test(arguments: [DetailField.nextStep, .intent])
   func typingInAnEditChangesOnlyItsTextAndReturnSavesIt(field: DetailField) async throws {
     let hosted = try await host(showing: .board(openTask: "KAN-5"), fromLogs: true)
@@ -228,7 +226,6 @@ extension PaletteWindowTests {
     hosted.model.beginEditing(field)
     try await hosted.waitForTheEditField()
 
-    // The field selects its text when it takes the keyboard, so the first key replaces it.
     let a = TypedKey(name: "a", characters: "a", keyCode: 0)
     let b = TypedKey(name: "b", characters: "b", keyCode: 11)
     let reader = DraftReader(hosted.model)
@@ -243,8 +240,8 @@ extension PaletteWindowTests {
     #expect((field == .intent ? task.intent?.text : task.nextStep?.text) == "a")
   }
 
-  /// Edit › Undo and Redo, and ⌘Z and ⇧⌘Z, send `undo:` and `redo:` up the responder chain from the key window's
-  /// first responder. A test's window is never key, so the commands start at the edit's field here.
+  /// The Edit menu sends `undo:` and `redo:` to the key window's first responder. A test's window is never key, so the
+  /// commands start at the edit's field here.
   @Test(arguments: [DetailField.nextStep, .intent], [["undo:"], ["undo:", "undo:", "redo:"]])
   func returnAfterAnUndoOrRedoSavesWhatTheFieldShows(field: DetailField, commands: [String]) async throws {
     let hosted = try await host(showing: .board(openTask: "KAN-5"), fromLogs: true)
@@ -253,7 +250,6 @@ extension PaletteWindowTests {
     try await hosted.waitForTheEditField()
     let editor = try #require(hosted.window.firstResponder as? NSTextView)
 
-    // The first key replaces the opening text, and the break makes " c" an undo step of its own.
     let a = TypedKey(name: "a", characters: "a", keyCode: 0)
     let b = TypedKey(name: "b", characters: "b", keyCode: 11)
     let c = TypedKey(name: "c", characters: "c", keyCode: 8)
@@ -278,7 +274,6 @@ extension PaletteWindowTests {
   }
 }
 
-/// Stands in for a view that reads `draft` only to see whether an edit is open.
 private final class DraftReader: Sendable {
   private let changed = Mutex(false)
   var invalidated: Bool { changed.withLock { $0 } }

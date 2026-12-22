@@ -1,13 +1,9 @@
 import Carbon.HIToolbox
 import Observation
 
-/// Why macOS didn't register a global binding. The binding stays saved either way.
 public enum HotKeyFailure: Equatable, Sendable {
-  /// Another app, or the other Kanban build, registered the chord exclusively first.
   case usedByAnotherApp
-  /// No key on the current keyboard layout types the chord's character.
   case notOnLayout
-  /// Kanban leaves the chord unregistered, so the page or palette key keeps working.
   case takesKey(TakenKey)
   case refused(OSStatus)
 
@@ -43,7 +39,6 @@ public final class GlobalHotKeys {
     self.init(registrar: CarbonHotKeyRegistrar(pressed: pressed))
   }
 
-  /// Also tries again each chord that macOS refused before.
   public func update(from keymap: Keymap) {
     guard !suspended else { return }
     let layout = registrar.layout
@@ -80,8 +75,7 @@ public final class GlobalHotKeys {
     update(from: keymap)
   }
 
-  /// While Settings records a shortcut, a registered chord would run its action instead of reaching
-  /// the recorder, so every hot key stays off until `resume(from:)`, through any update or layout change.
+  /// While Settings records a shortcut, a registered chord would run its action instead of reaching the recorder.
   func suspend() {
     suspended = true
     releaseAll()
@@ -134,7 +128,6 @@ final class CarbonHotKeyRegistrar: HotKeyRegistrar {
 
   var layout: KeyLayout? { KeyLayout.current() }
 
-  /// The ID is the action's position in the table.
   static func hotKeyID(for action: KeyAction) -> EventHotKeyID {
     EventHotKeyID(signature: signature, id: KeyAction.allCases.firstIndex(of: action).map(UInt32.init) ?? .max)
   }

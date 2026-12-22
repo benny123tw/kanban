@@ -6,7 +6,6 @@ import Testing
 @MainActor
 final class FakeIntroPlayer: IntroPlayer {
   var starts = true
-  /// What the player reports, or nil when it is not playing.
   var position: TimeInterval?
   private(set) var plays = 0
   private(set) var stops: [TimeInterval] = []
@@ -25,7 +24,6 @@ final class FakeIntroPlayer: IntroPlayer {
 
 @MainActor
 struct IntroModelTests {
-  /// An intro whose ticks and player a test moves by hand.
   @MainActor final class Run {
     let player: FakeIntroPlayer?
     private(set) var seen = 0
@@ -42,7 +40,6 @@ struct IntroModelTests {
       intro.tick(at: date)
     }
 
-    /// Starts the intro and ticks once with the music at `position`.
     func play(to position: TimeInterval) {
       tick()
       player?.position = position

@@ -24,7 +24,6 @@ private func allCardIDs(_ model: BoardModel) -> [String] {
   BoardColumn.allCases.flatMap { model.projection?.cards(in: $0) ?? [] }.map(\.id)
 }
 
-/// Pauses the first pull read and then returns `stale`, as a read that began before a live session.
 private final class HeldSnapshot: @unchecked Sendable {
   private let lock = NSLock()
   private var held = true
@@ -48,7 +47,6 @@ private final class HeldSnapshot: @unchecked Sendable {
   }
 }
 
-/// Reads a live detail while its revision is current, then pauses before returning it.
 private final class HeldLiveDetail: @unchecked Sendable {
   private let lock = NSLock()
   private var held: String?
@@ -71,8 +69,6 @@ private final class HeldLiveDetail: @unchecked Sendable {
   }
 }
 
-/// Pauses the worker stop, as a board that keeps serving its last publication while it stops, and
-/// records whether each pull detail read began after the stop finished.
 private final class HeldStop: @unchecked Sendable {
   private let lock = NSLock()
   private var stopped = false
