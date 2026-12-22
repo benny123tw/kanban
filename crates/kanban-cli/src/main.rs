@@ -558,23 +558,7 @@ fn cmd_hooks(command: HooksCommand, json: bool) -> Result<ExitCode, BoardError> 
         || instruction_reports.iter().any(|report| report.changed);
     let found = !reports.is_empty() || !instruction_reports.is_empty();
     if json {
-        let agents: Vec<_> = reports
-            .into_iter()
-            .map(|report| {
-                json!({
-                    "agent": report.agent,
-                    "file_path": report.file_path.to_string_lossy(),
-                    "state": report.state,
-                    "events_to_add": report.events_to_add,
-                    "events_to_fix": report.events_to_fix,
-                    "kept_count": report.kept_count,
-                    "backup_path": report.backup_path.as_deref().map(|path| path.to_string_lossy()),
-                    "json_fragment": report.json_fragment,
-                    "changed": report.changed,
-                    "error": report.error,
-                })
-            })
-            .collect();
+        let agents: Vec<_> = reports.iter().map(hook_report_json).collect();
         let mut result = json!({"ok": ok, "agents": agents});
         if let Some(usage) = usage {
             result["usage"] = json!(usage);
@@ -587,46 +571,8 @@ fn cmd_hooks(command: HooksCommand, json: bool) -> Result<ExitCode, BoardError> 
         }
         println!("{result}");
     } else {
-        for report in reports {
-            println!(
-                "{} {}  {}",
-                report.agent.as_str(),
-                report.state.as_str(),
-                report.file_path.display()
-            );
-            if preview && !report.events_to_add.is_empty() {
-                let updates = report
-                    .events_to_add
-                    .iter()
-                    .filter(|event| !report.events_to_fix.contains(event))
-                    .map(String::as_str)
-                    .collect::<Vec<_>>();
-                if !updates.is_empty() {
-                    println!("  update {}", updates.join(", "));
-                }
-            }
-            if !report.events_to_fix.is_empty() {
-                let label = if report.changed {
-                    "fixed timing"
-                } else {
-                    "fix timing"
-                };
-                println!("  {label} {}", report.events_to_fix.join(", "));
-            }
-            if preview && !report.events_to_add.is_empty() {
-                println!("  keep {} existing handler(s)", report.kept_count);
-            }
-            if let Some(backup) = report.backup_path {
-                let label = if preview {
-                    "would back up to"
-                } else {
-                    "backup"
-                };
-                println!("  {label} {}", backup.display());
-            }
-            if let Some(error) = report.error {
-                println!("  error {error}");
-            }
+        for report in &reports {
+            print_hook_report(report, preview);
         }
         if let Some(usage) = usage {
             println!("Usage: {usage}");
@@ -645,6 +591,63 @@ fn cmd_hooks(command: HooksCommand, json: bool) -> Result<ExitCode, BoardError> 
     } else {
         ExitCode::from(1)
     })
+}
+
+fn hook_report_json(report: &HookReport) -> Value {
+    json!({
+        "agent": report.agent,
+        "file_path": report.file_path.to_string_lossy(),
+        "state": report.state,
+        "events_to_add": report.events_to_add,
+        "events_to_fix": report.events_to_fix,
+        "kept_count": report.kept_count,
+        "backup_path": report.backup_path.as_deref().map(|path| path.to_string_lossy()),
+        "json_fragment": report.json_fragment,
+        "changed": report.changed,
+        "error": report.error,
+    })
+}
+
+fn print_hook_report(report: &HookReport, preview: bool) {
+    println!(
+        "{} {}  {}",
+        report.agent.as_str(),
+        report.state.as_str(),
+        report.file_path.display()
+    );
+    if preview && !report.events_to_add.is_empty() {
+        let updates = report
+            .events_to_add
+            .iter()
+            .filter(|event| !report.events_to_fix.contains(event))
+            .map(String::as_str)
+            .collect::<Vec<_>>();
+        if !updates.is_empty() {
+            println!("  update {}", updates.join(", "));
+        }
+    }
+    if !report.events_to_fix.is_empty() {
+        let label = if report.changed {
+            "fixed timing"
+        } else {
+            "fix timing"
+        };
+        println!("  {label} {}", report.events_to_fix.join(", "));
+    }
+    if preview && !report.events_to_add.is_empty() {
+        println!("  keep {} existing handler(s)", report.kept_count);
+    }
+    if let Some(backup) = &report.backup_path {
+        let label = if preview {
+            "would back up to"
+        } else {
+            "backup"
+        };
+        println!("  {label} {}", backup.display());
+    }
+    if let Some(error) = &report.error {
+        println!("  error {error}");
+    }
 }
 
 fn required_text(words: &[String], what: &str) -> Result<String, BoardError> {
