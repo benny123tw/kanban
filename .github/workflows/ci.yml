@@ -12,6 +12,8 @@ concurrency:
   group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.event.pull_request.number || github.sha }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
+# The ruleset on main requires these jobs by name: Rust checks, Rust 1.85, Mac changes, Mac build and test, and
+# Mac app and cask. If a name changes only here, no pull request can merge.
 jobs:
   rust:
     name: Rust checks
