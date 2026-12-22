@@ -273,7 +273,6 @@ pub struct TaskDetail {
     pub resume: ResumeContext,
     pub timeline: Vec<TimelineEntry>,
     pub handoff: String,
-    /// What marks this much of the task as seen. Empty when nothing in it is new.
     #[uniffi(default)]
     pub unseen: Vec<SeenMark>,
 }
@@ -310,7 +309,6 @@ pub struct SessionDetail {
     pub next_step: Option<NextStep>,
     pub recap: Option<Recap>,
     pub timeline: Vec<TimelineEntry>,
-    /// What marks this much of the session as seen. Empty when nothing in it is new.
     #[uniffi(default)]
     pub unseen: Vec<SeenMark>,
 }

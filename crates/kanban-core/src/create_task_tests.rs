@@ -36,7 +36,6 @@ fn git(branch: Option<&str>) -> GitInfo {
     }
 }
 
-/// The answer of a user who wants the whole branch that `git` is on.
 fn whole_branch(git: Option<&GitInfo>) -> BranchChoice {
     match git.and_then(feature_branch) {
         Some((repo_id, branch)) => BranchChoice::WholeBranch {
@@ -800,8 +799,6 @@ fn an_open_turn_binds_its_record_while_git_cannot_read_the_branch() {
     }
 }
 
-/// `work` and the dismissed `hidden` are on feature/login without a task, as `next` is. KAN-1 has `taken`, which is on
-/// the branch too, and `elsewhere` is on another one.
 fn shared_branch(dir: &Path) -> Kanban {
     let board = open(dir);
     for (id, branch) in [

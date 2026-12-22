@@ -5,24 +5,20 @@ use std::path::PathBuf;
 
 #[derive(Debug)]
 pub enum BoardError {
-    /// An I/O failure at a data directory or file.
     Io {
         path: PathBuf,
         source: io::Error,
     },
     NotFound(String),
     Invalid(String),
-    /// cwd does not resolve to a unique session; includes candidates
     Ambiguous {
         message: String,
         candidates: Vec<String>,
     },
-    /// The selected session is already assigned to a task.
     Conflict {
         message: String,
         task_id: String,
     },
-    /// The board inputs changed throughout a checked operation.
     Unavailable(String),
 }
 

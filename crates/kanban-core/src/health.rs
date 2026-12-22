@@ -1,8 +1,5 @@
-//! One read-only report on whether Kanban is wired up, for `kan doctor` and the app's settings.
-//!
-//! It never runs `kanban-hook`: the shim treats whatever it reads as a hook event. Every crate
-//! shares one version number, so installed tools are compared byte for byte with the app's copies
-//! instead of by version.
+//! Never runs `kanban-hook`: the shim treats whatever it reads as a hook event. Every crate shares one version number,
+//! so installed tools are compared byte for byte with the app's copies instead of by version.
 
 use std::collections::BTreeMap;
 use std::ffi::OsStr;
@@ -28,7 +25,6 @@ const LOG_FILES: [&str; 3] = [
 pub struct HealthOptions<'a> {
     pub hook_home: &'a HookHome,
     pub data_dir: &'a Path,
-    /// The directory holding the app's bundled `kan` and `kanban-hook`, when known.
     pub reference_tools: Option<&'a Path>,
     /// A `PATH` value and who it belongs to, such as "this shell". The app's own environment is not
     /// the login shell's, so each caller reports the one it can see.
@@ -36,7 +32,6 @@ pub struct HealthOptions<'a> {
     /// What macOS asks about folder access for this check: "Kanban" in the app, the terminal for `kan doctor`.
     /// Folder access is granted per app, so each caller can only report its own.
     pub reader: &'a str,
-    /// Permission failures from this process's Git lookups (`git::access_failures`).
     pub git_access: &'a [crate::git::AccessFailure],
 }
 
@@ -77,7 +72,6 @@ pub struct ToolHealth {
     pub path: PathBuf,
     pub present: bool,
     pub executable: bool,
-    /// None when there was no app copy to compare with.
     pub matches_app: Option<bool>,
 }
 
@@ -85,7 +79,6 @@ pub struct ToolHealth {
 pub struct PathHealth {
     pub source: String,
     pub bin_on_path: bool,
-    /// The first `kan` on that `PATH`.
     pub kan: Option<PathBuf>,
 }
 
@@ -102,7 +95,6 @@ pub struct HealthReport {
     pub tools: Vec<ToolHealth>,
     pub reference_tools: Option<PathBuf>,
     pub path: Option<PathHealth>,
-    /// Warnings first, then notes, each in check order.
     pub findings: Vec<Finding>,
 }
 
@@ -218,7 +210,6 @@ pub fn report(options: &HealthOptions<'_>) -> HealthReport {
     }
 }
 
-/// Whether the data dir exists, or None when the path is there but unusable.
 fn check_data_dir(data_dir: &Path, findings: &mut Vec<Finding>) -> Option<bool> {
     match fs::metadata(data_dir) {
         Ok(meta) if meta.is_dir() => Some(true),
@@ -357,8 +348,7 @@ fn check_tasks_and_projects(data_dir: &Path, findings: &mut Vec<Finding>) -> u64
     bad_task_lines
 }
 
-/// Reads a log only when it is a regular file, so a FIFO or a directory at the path cannot block
-/// or fail the report. A missing log reads as empty.
+/// Reads only a regular file, because a FIFO at the path would block the report.
 fn read_log<T: Default>(
     path: &Path,
     read: impl FnOnce(&Path) -> Result<T, crate::BoardError>,
@@ -621,7 +611,6 @@ fn has_execute_bit(_meta: &fs::Metadata) -> bool {
     true
 }
 
-/// Reports the permission failures the board's Git lookups hit, grouped by what grants access.
 fn check_folder_access(
     failures: &[crate::git::AccessFailure],
     reader: &str,
@@ -683,7 +672,7 @@ fn on_volume(path: &Path) -> bool {
     path.starts_with("/Volumes")
 }
 
-/// The folder macOS asks about by name: Desktop, Documents, Downloads, or iCloud Drive.
+/// The folders that macOS asks about by name. `Library/Mobile Documents` is iCloud Drive.
 fn protected_root(folder: &Path, home: Option<&Path>) -> Option<PathBuf> {
     let home = home.map(crate::git::resolve_links)?;
     [

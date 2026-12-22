@@ -344,7 +344,6 @@ fn bulk_archive_rejects_task_before_or_after_the_subcommand() {
     assert_eq!(std::fs::read(&tasks).unwrap(), before);
 }
 
-// The worktree has a working claude:s1 and idle codex:s2. claude:s3 is in scratch.
 fn seed(env: &Env) {
     let t = now() - 60_000;
     let wt = env.wt.to_str().unwrap();
@@ -452,8 +451,7 @@ fn session_resolution_sources_and_precedence() {
 
 #[test]
 fn nested_agent_shell_must_name_the_session() {
-    // Codex started from inside a Claude shell: CLAUDE_CODE_SESSION_ID is inherited from the parent (claude:s1, which
-    // is logged and holds KAN-1); the child's first hook is not in the log yet.
+    // Codex started from a Claude shell inherits CLAUDE_CODE_SESSION_ID, and its first hook is not in the log yet.
     let env = setup();
     seed(&env);
     ab_json(&env, &env.repo, &["new", "login page redirect"]);
@@ -540,7 +538,6 @@ fn a_folder_where_git_does_not_answer_is_listed_but_not_claimed() {
     }
     ab(&env, &env.repo, &["new", "login page redirect"], &[]);
 
-    // One after another, the waits would add up.
     let [list, here, open, over] = std::thread::scope(|scope| {
         let run = |cwd: &Path, args: &'static [&'static str], session: &'static str| {
             let (env, cwd) = (&env, cwd.to_owned());
@@ -549,7 +546,6 @@ fn a_folder_where_git_does_not_answer_is_listed_but_not_claimed() {
         [
             run(folder, &["list", "-a"], "open"),
             run(folder, &["new", "second", "--here"], "open"),
-            // This shell is in another repository, whose branch is not the session's.
             run(&env.wt, &["claim", "KAN-1"], "open"),
             run(&env.wt, &["claim", "KAN-1"], "over"),
         ]
@@ -621,7 +617,6 @@ fn clear_successor_release_falls_back_to_the_branch_and_reclaim_restores_the_cla
     ab(&env, &env.repo, &["new", "login page redirect"], &[]);
     let (code, out, err) = ab(&env, &env.wt, &["claim", "KAN-1", "--json"], &old);
     assert_eq!(code, 0, "{out}{err}");
-    // …then /clear: the old id ends with reason clear and a new id starts with source clear
     let c = now();
     hook(
         &env,
@@ -657,7 +652,6 @@ fn clear_successor_release_falls_back_to_the_branch_and_reclaim_restores_the_cla
         "inherited across /clear"
     );
 
-    // Releasing or reclaiming the old session afterwards does not touch the successor
     ab(&env, &env.wt, &["release", "--session", "claude:old"], &[]);
     assert_eq!(me(&new), pair("KAN-1", "claimed"));
 
@@ -1005,7 +999,6 @@ fn show_escapes_control_characters_in_the_recap_line() {
     assert_eq!(json["resume"]["recap"]["text"], content);
 }
 
-/// Every file under the data directory with its contents.
 fn files(dir: &Path) -> std::collections::BTreeMap<PathBuf, Vec<u8>> {
     let mut files = std::collections::BTreeMap::new();
     for entry in std::fs::read_dir(dir).unwrap() {
@@ -1028,7 +1021,6 @@ fn handoff_prints_only_the_text_of_the_core_and_writes_nothing() {
     ab_json(&env, &env.wt, &["note", "It lives in the middleware"]);
     let before = files(&env.home);
 
-    // No session works in this folder, so nothing here can depend on a current session.
     let (code, text, stderr) = ab(&env, &env.repo, &["handoff", "kan-1"], &[]);
     assert_eq!((code, stderr.as_str()), (0, ""));
     let detail = Kanban::open(&env.home).task_detail("KAN-1", now()).unwrap();
@@ -1132,7 +1124,6 @@ fn plain_list_collapses_unassigned() {
     assert!(out.contains("just a quick question"), "{out}");
 }
 
-/// The seed plus `codex:done` and `codex:done-2`, which ended in scratch.
 fn seed_with_ended(env: &Env) {
     seed(env);
     let t = now() - 30_000;
@@ -1378,7 +1369,6 @@ fn help_explains_session_resolution_order() {
 fn claim_new_and_env_session() {
     let env = setup();
     seed(&env);
-    // scratch is not a git repo; pin the session with an env var
     let (code, out, err) = ab(
         &env,
         &env.scratch,
@@ -1601,7 +1591,6 @@ fn errors_are_clear() {
     let v = ab_json(&env, &env.repo, &["whoami"]);
     assert_eq!(v["ok"], false);
 
-    // Two working sessions in one worktree → --session is required
     hook(
         &env,
         "codex",

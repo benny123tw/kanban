@@ -500,7 +500,6 @@ fn a_link_into_a_protected_folder_is_named_by_that_folder() {
     let root = tempfile::tempdir().unwrap();
     let home = root.path();
     fs::create_dir_all(home.join("Documents")).unwrap();
-    // The target need not be reachable: only the link is read.
     std::os::unix::fs::symlink(home.join("Documents/client"), home.join("src")).unwrap();
     let resolved = crate::git::resolve_links(&home.join("src/project"));
     assert_eq!(

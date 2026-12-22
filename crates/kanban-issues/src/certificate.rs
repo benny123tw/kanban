@@ -1,5 +1,4 @@
-//! What Kanban reads from a server's leaf certificate: the names, the issuer, the dates, and the SHA-256. A certificate
-//! comes from the server before anything proves who that is, so every text in it is untrusted.
+//! A certificate comes from the server before anything proves who that is, so every text in it is untrusted.
 
 use std::net::IpAddr;
 
@@ -28,32 +27,25 @@ const COMMON_NAME: &[u8] = &[0x55, 0x04, 0x03];
 const ORGANIZATION: &[u8] = &[0x55, 0x04, 0x0a];
 const SUBJECT_ALT_NAME: &[u8] = &[0x55, 0x1d, 0x11];
 
-/// A server's certificate that macOS refused, as the user sees it before trusting it
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RefusedCertificate {
-    /// Its alternative names, or its common name when it has none
     pub issued_to: Vec<String>,
-    /// The common name of the issuer, or its organization. Empty when it has neither.
     pub issued_by: String,
-    /// What the connection keeps when the user trusts it
     pub certificate: TrustedCertificate,
 }
 
-/// A leaf certificate as Kanban reads it
 pub(crate) struct Leaf {
     pub fingerprint: Fingerprint,
     not_before_ms: u64,
     not_after_ms: u64,
     common_name: Option<String>,
     issuer: String,
-    /// Whether it has the extension of alternative names, even an empty one
     has_alternative_names: bool,
     dns_names: Vec<String>,
     ip_addresses: Vec<IpAddr>,
 }
 
 impl Leaf {
-    /// None when it isn't a certificate in DER.
     pub fn parse(der: &[u8]) -> Option<Self> {
         let mut certificate = Der(Der(der).take(SEQUENCE)?);
         let mut fields = Der(certificate.take(SEQUENCE)?);
@@ -120,13 +112,12 @@ impl Leaf {
         Some(())
     }
 
-    /// Whether it lacks the extension of alternative names, so that its common name names the server. macOS no longer
-    /// reads the common name, but an older certificate authority may still issue such certificates.
+    /// An older certificate authority may still issue certificates without alternative names, although macOS no longer
+    /// reads the common name.
     fn names_by_common_name(&self) -> bool {
         !self.has_alternative_names
     }
 
-    /// Whether it is a certificate for `host`, with at most one `*` for the first label of a name
     pub fn names(&self, host: &ServerName<'_>) -> bool {
         match host {
             ServerName::DnsName(host) => {
@@ -191,7 +182,6 @@ fn matches_dns_name(pattern: &str, host: &str) -> bool {
     }
 }
 
-/// The text of the first attribute with `id` in a name
 fn attribute(name: &[u8], id: &[u8]) -> Option<String> {
     let mut parts = Der(name);
     while let Some(part) = parts.take(SET) {
@@ -227,8 +217,7 @@ fn text((tag, bytes): (u8, &[u8])) -> Option<String> {
     }
 }
 
-/// Milliseconds since 1970, or 0 for a time before it. The forms are those that RFC 5280 allows: UTCTime as
-/// `YYMMDDHHMMSSZ` for the years 1950 to 2049, and GeneralizedTime as `YYYYMMDDHHMMSSZ`.
+/// RFC 5280 allows UTCTime as `YYMMDDHHMMSSZ` for the years 1950 to 2049, and GeneralizedTime as `YYYYMMDDHHMMSSZ`.
 fn time((tag, bytes): (u8, &[u8])) -> Option<u64> {
     let digits = std::str::from_utf8(bytes).ok()?.strip_suffix('Z')?;
     let year_digits = match tag {
@@ -260,11 +249,9 @@ fn time((tag, bytes): (u8, &[u8])) -> Option<u64> {
     Some(u64::try_from(seconds).unwrap_or(0) * 1000)
 }
 
-/// One element at a time of DER, the encoding of certificates
 struct Der<'a>(&'a [u8]);
 
 impl<'a> Der<'a> {
-    /// The tag and the content of the next element
     fn next(&mut self) -> Option<(u8, &'a [u8])> {
         let (&tag, rest) = self.0.split_first()?;
         let (&first, rest) = rest.split_first()?;
@@ -284,7 +271,6 @@ impl<'a> Der<'a> {
         Some((tag, content))
     }
 
-    /// The content of the next element when it has `tag`. Otherwise it stays the next one.
     fn take(&mut self, tag: u8) -> Option<&'a [u8]> {
         let mut ahead = Der(self.0);
         let (found, content) = ahead.next()?;

@@ -258,7 +258,6 @@ fn copies_of_issues_that_no_task_links_to_are_dropped() {
     assert_eq!(saved(&f), ["gitea:Acme/Web#45"]);
 }
 
-/// The app and `kan` can read an issue at the same time, and save in the other order.
 #[test]
 fn an_older_result_never_replaces_a_newer_one() {
     let f = Fixture::new();
@@ -290,7 +289,6 @@ fn an_older_result_never_replaces_a_newer_one() {
     assert_eq!(shown(), ("Fourth".into(), 50, None));
 }
 
-/// Runs `change` while another process holds `lock`. That one finishes `other`, then lets go.
 fn while_another_writes(
     f: &Fixture,
     lock: &str,
@@ -399,7 +397,6 @@ fn claiming_an_issue_without_a_task_creates_links_and_claims_one() {
     }
 }
 
-/// The caller reads the issue without the lock, so another claim can come first.
 #[test]
 fn a_task_that_got_the_issue_meanwhile_is_claimed_and_not_doubled() {
     let f = Fixture::new();
@@ -446,19 +443,16 @@ fn an_issue_that_moved_still_leads_to_its_task() {
     let id = f.linked("Fix login", &old);
     let moved = values("WEB-7", "Login", 40);
 
-    // The server answers the old key with the new one.
     let other = Fixture::new();
     let other_id = other.linked("Fix login", &new);
     let claim = other.claim(&old, Some(&moved));
     assert_eq!(claim, claimed(&other_id, "WEB-7", false));
 
-    // The task keeps its link, and the copy knows the new key.
     f.read(&old, moved);
     assert_eq!(f.issue(&id).key, old);
     assert_eq!(f.claim(&new, None), claimed(&id, "AUTH-123", false));
     assert_eq!(f.claim(&old, None), claimed(&id, "AUTH-123", false));
 
-    // Without a task, the new link has the key of the answer.
     let empty = Fixture::new();
     let found = values("WEB-7", "Login", 40);
     let claim = empty.claim(&old, Some(&found));

@@ -5,19 +5,14 @@ use std::time::{Duration, Instant};
 use super::key::{split_origin, ServerAddress};
 use crate::git::{in_thread, run_git};
 
-/// The address of a Git remote, without the user name and the password that its text can hold
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct GitRemote {
     is_ssh: bool,
-    /// As in [`ServerAddress::host`], but never with a port for SSH
     host: String,
-    /// `/owner/repo`, after the base path of the server when the remote is a web address
     path: String,
 }
 
 impl GitRemote {
-    /// Reads `https://host/owner/repo.git`, `ssh://git@host:2222/owner/repo.git`, and `git@host:owner/repo.git`. Git
-    /// also takes `git+ssh://` and `ssh+git://` for `ssh://`.
     pub fn parse(text: &str) -> Option<Self> {
         let text = text.trim();
         let (scheme, authority, path) = match text.split_once("://") {
@@ -50,8 +45,8 @@ impl GitRemote {
         })
     }
 
-    /// `owner/repo` on `server`, or None when the remote is on another one. The port of an SSH address says nothing
-    /// about the web server, and Gitea leaves its base path out there, so only the host counts then.
+    /// The port of an SSH address says nothing about the web server, and Gitea leaves its base path out there, so only
+    /// the host counts then.
     pub(super) fn repository_on(&self, server: &ServerAddress) -> Option<&str> {
         let (host, base) = if self.is_ssh {
             (without_port(server.host()), "")
@@ -69,14 +64,11 @@ fn without_port(host: &str) -> &str {
     port.map_or(host, |at| &host[..name_from + at])
 }
 
-/// How long the remote of a repository counts. Reading it starts Git.
 const REMOTE_TTL: Duration = Duration::from_secs(5 * 60);
 /// Git answers in milliseconds, unless the volume is slow or gone.
 const PATIENCE: Duration = Duration::from_millis(300);
-/// How many runs of Git a reading waits for at once
 const GIT_AT_ONCE: usize = 8;
 
-/// The remote `origin` of each repository, by its ID
 #[derive(Default)]
 pub struct GitRemotes(HashMap<String, Origin>);
 
@@ -100,8 +92,7 @@ impl Origin {
 }
 
 impl GitRemotes {
-    /// What Git read for the repository, after a wait for the run that `start` began until its 300 ms are over. An
-    /// answer that takes longer counts in a later call.
+    /// Waits for the run that `start` began until its 300 ms are over.
     pub fn origin(&mut self, repo_id: &str) -> Option<GitRemote> {
         let origin = self.0.get_mut(repo_id)?;
         if let Some(running) = &origin.running {
@@ -115,8 +106,7 @@ impl GitRemotes {
         origin.remote.clone()
     }
 
-    /// Starts Git for the repositories whose remote is due, without waiting, so that the waits of the next calls
-    /// overlap. At most 8 runs wait at once. The repositories after them keep what they had until a later call.
+    /// Does not wait, so that the waits of the next calls overlap.
     pub fn start(&mut self, repo_ids: &[&str]) {
         self.start_within(REMOTE_TTL, repo_ids);
     }

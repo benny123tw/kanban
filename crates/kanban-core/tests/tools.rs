@@ -470,7 +470,6 @@ fn a_crash_right_after_the_journal_is_recovered_twice_over() {
         }
     }
 
-    // Recovery from the app's copies crashes after its first rename.
     let mut rename = fail_second_rename();
     assert!(
         tools::update_at_launch_with(&setup.app, &setup.home, Some(&newer), &mut rename).is_err()
@@ -478,7 +477,6 @@ fn a_crash_right_after_the_journal_is_recovered_twice_over() {
     assert_eq!(setup.tool("kan"), b"kan 2");
     assert!(setup.bin().join("kan.kanban-previous").exists());
 
-    // Without the staged hook, a different app cannot finish, so it rolls back from the copy recovery kept.
     fs::remove_file(setup.bin().join("kanban-hook.kanban-tmp")).unwrap();
     setup.ship(b"kan 3", b"hook 3");
     let launch = setup.launch(&bundle("0.1.0", 1));

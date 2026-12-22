@@ -23,8 +23,7 @@ pub struct IssueServer {
     /// directories, such as those of Kanban and Kanban Dev, then never share or delete each other's.
     pub id: String,
     pub address: ServerAddress,
-    /// The one certificate that this connection accepts beside those that macOS trusts. One that Kanban can't read is
-    /// none, so that the rest of the file stays.
+    /// One that Kanban can't read is none, so that the rest of the file stays.
     #[serde(
         default,
         deserialize_with = "readable",
@@ -55,7 +54,6 @@ fn readable<'de, D: Deserializer<'de>>(
     Ok(TrustedCertificate::deserialize(value).ok())
 }
 
-/// A server's certificate that macOS refuses and the user trusts. It is no secret, so it is kept in the settings.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TrustedCertificate {
     pub sha256: Fingerprint,
@@ -63,7 +61,6 @@ pub struct TrustedCertificate {
     pub not_after_ms: u64,
 }
 
-/// The SHA-256 of a certificate in DER, written as 64 lowercase hex digits
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
 pub struct Fingerprint([u8; 32]);
 
@@ -72,7 +69,6 @@ impl Fingerprint {
         Self(Sha256::digest(der).into())
     }
 
-    /// Takes the hex digits in either case.
     pub fn parse(hex: &str) -> Option<Self> {
         let digits = hex.as_bytes();
         if digits.len() != 64 || !digits.iter().all(u8::is_ascii_hexdigit) {
@@ -111,7 +107,6 @@ impl<'de> Deserialize<'de> for Fingerprint {
     }
 }
 
-/// The connected servers, at most one of each system
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct IssueServers {
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -135,7 +130,6 @@ impl IssueServers {
         }
     }
 
-    /// The issue that `address` shows, or None when no connected server has that address.
     pub fn key_at(&self, address: &IssueAddress) -> Option<IssueKey> {
         IssueSystem::ALL
             .into_iter()
@@ -152,7 +146,7 @@ struct ServersFile {
     extra: Map<String, Value>,
 }
 
-/// Reads and replaces `issue-servers.json`. It never holds a token.
+/// The file never holds a token.
 #[derive(Debug, Clone)]
 pub struct IssueServerStore {
     dir: PathBuf,
@@ -167,7 +161,6 @@ impl IssueServerStore {
         self.dir.join(ISSUE_SERVERS_FILE)
     }
 
-    /// Changes whenever the file is replaced or written, so that a reader can tell when to load it again.
     pub fn fingerprint(&self) -> Result<Option<FileFingerprint>, BoardError> {
         FileFingerprint::read(&self.path(), &[])
     }
@@ -176,12 +169,10 @@ impl IssueServerStore {
         Ok(read_versioned(&self.path(), VERSION)?.unwrap_or_default())
     }
 
-    /// No servers when the file is missing. A file that cannot be read is an error, and so is one from a newer version.
     pub fn load(&self) -> Result<IssueServers, BoardError> {
         Ok(self.read()?.servers)
     }
 
-    /// Returns the server that `server` replaces.
     pub fn connect(
         &self,
         system: IssueSystem,
@@ -190,14 +181,12 @@ impl IssueServerStore {
         self.change(|servers| servers.slot(system).replace(server))
     }
 
-    /// Does nothing when another connection has replaced the one with `id`.
     pub fn disconnect(&self, system: IssueSystem, id: &str) -> Result<(), BoardError> {
         self.change(|servers| {
             servers.slot(system).take_if(|server| server.id == id);
         })
     }
 
-    /// Drops the certificate that the connection with `id` trusts, unless another connection has replaced it.
     pub fn stop_trusting(&self, system: IssueSystem, id: &str) -> Result<(), BoardError> {
         self.change(|servers| {
             if let Some(server) = servers

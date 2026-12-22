@@ -1,6 +1,3 @@
-//! `~/.kanban/instructions.json`: which text Kanban installed, and where. It is the only proof that a text is
-//! Kanban's.
-
 use std::fs::{self, File};
 use std::path::{Path, PathBuf};
 
@@ -21,10 +18,8 @@ const VERSION: u32 = 1;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub(super) struct Installed {
-    /// Of the exact text: the whole rule file, or the block with its markers.
     pub(super) sha256: String,
     pub(super) revision: u32,
-    /// The bytes Kanban added around a block to set it apart from the user's text.
     pub(super) separator_before: String,
     pub(super) separator_after: String,
     pub(super) created_file: bool,
@@ -33,22 +28,18 @@ pub(super) struct Installed {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub(super) struct Entry {
     pub(super) agent: Agent,
-    /// Where the agent looks for the file.
     pub(super) path: PathBuf,
-    /// The file that `path` led to.
     pub(super) resolved_path: PathBuf,
     #[serde(flatten)]
     pub(super) installed: Installed,
     /// The copy that an update is replacing, until the update is finished. Either can be in the file.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) replacing: Option<Installed>,
-    /// Identifies the staged file of a write that has not finished. See `staged_path`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) staged: Option<u64>,
 }
 
 impl Entry {
-    /// The recorded copy that `text` is, if the user has not changed it.
     pub(super) fn copy_matching(&self, text: &[u8]) -> Option<&Installed> {
         let sha256 = sha256_hex(text);
         [Some(&self.installed), self.replacing.as_ref()]
@@ -57,8 +48,7 @@ impl Entry {
             .find(|copy| copy.sha256 == sha256)
     }
 
-    /// The file that an unfinished write creates before it replaces `resolved_path`. Its name leaves out the
-    /// target's, which can already be as long as the file system allows.
+    /// The name leaves out the target's, which can already be as long as the file system allows.
     pub(super) fn staged_path(&self) -> Option<PathBuf> {
         let id = self.staged?;
         Some(
@@ -136,7 +126,6 @@ fn parse(path: &Path, bytes: &[u8]) -> Result<Vec<Entry>, BoardError> {
     Ok(record.entries)
 }
 
-/// The record, locked against other writers.
 pub(super) struct Store {
     path: PathBuf,
     pub(super) entries: Vec<Entry>,
@@ -158,7 +147,6 @@ impl Store {
         })
     }
 
-    /// `None` when there is no record. Creates nothing.
     pub(super) fn open_existing(home: &Path) -> Result<Option<Self>, BoardError> {
         let path = path(home);
         let unfinished = sidecar(&path, STAGED_SUFFIX);
@@ -188,7 +176,6 @@ impl Store {
         self.save(entries)
     }
 
-    /// Removes what an interrupted write left, and a record without entries.
     pub(super) fn clean_up(&mut self) -> Result<(), BoardError> {
         if self.entries.is_empty() {
             return self.save(Vec::new());
@@ -196,7 +183,6 @@ impl Store {
         remove_if_present(&sidecar(&self.path, STAGED_SUFFIX))
     }
 
-    /// Writes `entries`, or deletes the file when there are none.
     pub(super) fn save(&mut self, entries: Vec<Entry>) -> Result<(), BoardError> {
         let staged = sidecar(&self.path, STAGED_SUFFIX);
         // Every writer holds the lock, so a staged file that is already there was abandoned.

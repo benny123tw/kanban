@@ -18,34 +18,26 @@ use crate::task::TaskStore;
 
 const VERSION: u64 = 1;
 
-/// Why a server gave no issue
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum IssueProblem {
     NoAnswer,
-    /// 5xx or 429. The server is there, but it is restarting or busy.
     Unavailable,
-    /// The Mac does not trust the server's certificate.
     UntrustedCertificate,
-    /// The connection trusts one certificate that macOS refuses, and the server showed another one that macOS refuses.
     CertificateChanged,
-    /// 401
     TokenRefused,
-    /// 403: the token is good, but it may not read this
     NoPermission,
-    /// 404. The issue is gone, or the token cannot see it.
+    /// Also when the token cannot see the issue
     NotFound,
     /// Gitea numbers its issues and pull requests together.
     PullRequest,
-    /// Not the answer of a Jira or Gitea server, such as a sign-in page
     UnexpectedAnswer,
-    /// The keychain is locked or has no token for the server, so nothing was sent.
+    /// Also when the keychain is locked
     NoToken,
 }
 
 impl IssueProblem {
-    /// Whether the server said that the token has no such issue. The other problems say nothing about the issue: a
-    /// sign-in page, for one, answers every request.
+    /// The other problems say nothing about the issue: a sign-in page, for one, answers every request.
     pub fn is_refusal(self) -> bool {
         matches!(
             self,
@@ -54,20 +46,18 @@ impl IssueProblem {
     }
 }
 
-/// What a server said about an issue, as single lines without control characters
+/// Single lines without control characters
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct IssueValues {
     /// It differs from the key that was asked for when the issue has moved.
     pub key: IssueKey,
     pub title: String,
-    /// In the server's own words
     pub status: String,
     pub assignee: Option<String>,
     pub url: String,
     pub read_ms: u64,
 }
 
-/// A try to read an issue that gave no values
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct FailedRead {
     pub ts_ms: u64,
@@ -77,7 +67,6 @@ pub struct FailedRead {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct IssueTry {
     pub ts_ms: u64,
-    /// None when the values could be read
     pub problem: Option<IssueProblem>,
 }
 
@@ -118,7 +107,6 @@ impl IssueCopy {
     }
 }
 
-/// What a server said about an issue that only branches name
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 struct CandidateCopy {
     /// The ID of the connection. Another server, or another token, can give another answer.
@@ -127,12 +115,10 @@ struct CandidateCopy {
     copy: IssueCopy,
 }
 
-/// The issue of a task, with the values that Kanban last read
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TaskIssue {
     pub key: IssueKey,
     pub shown_key: String,
-    /// None before the first read, and after the copy was lost
     pub values: Option<IssueValues>,
     pub last_try: Option<IssueTry>,
 }
@@ -154,8 +140,7 @@ impl TaskIssue {
         }
     }
 
-    /// Where a browser shows the issue: on the connected server, or else where it was last read. `issues.json` is not
-    /// protected, so an address from there counts only when it is http or https.
+    /// `issues.json` is not protected, so an address from there counts only when it is http or https.
     pub fn address(&self, servers: &IssueServers) -> Option<String> {
         match servers.get(self.key.system()) {
             Some(server) => Some(server.address.issue_url(&self.key)),
@@ -166,19 +151,15 @@ impl TaskIssue {
         }
     }
 
-    /// Whether it is the issue that `key` names, also when the server has moved it there.
     pub(super) fn is_about(&self, key: &IssueKey) -> bool {
         self.key == *key || self.values.as_ref().is_some_and(|v| v.key == *key)
     }
 
-    /// Whether the last answer was that the token has no such issue. The values can still be of an earlier one.
     pub(super) fn is_refuted(&self) -> bool {
         let problem = self.last_try.and_then(|last| last.problem);
         problem.is_some_and(IssueProblem::is_refusal)
     }
 
-    /// Whether both say the same about the issue, whenever they were read. A refresh that finds nothing new changes
-    /// only the times.
     pub fn says_the_same(&self, other: &Self) -> bool {
         let without_times = |issue: &Self| {
             let mut issue = issue.clone();
@@ -202,18 +183,15 @@ pub struct IssueCopies {
 }
 
 impl IssueCopies {
-    /// Whether `linked` is the issue that `key` names, also when the issue has moved to `key` since it was linked.
     pub(crate) fn same_issue(&self, linked: &IssueKey, key: &IssueKey) -> bool {
         let moved_to = || self.linked.get(linked)?.values.as_ref().map(|v| &v.key);
         linked == key || moved_to() == Some(key)
     }
 
-    /// Whether these came from `load_with_candidates`
     pub fn have_candidates(&self) -> bool {
         self.candidates.is_some()
     }
 
-    /// The issue as the connected server knows it. None without a server of its system.
     pub(super) fn candidate(&self, key: IssueKey, servers: &IssueServers) -> Option<TaskIssue> {
         let server = servers.get(key.system())?;
         let saved = self.candidates.as_ref()?.get(&key);
@@ -229,9 +207,8 @@ impl IssueCopies {
 #[derive(Default, Serialize, Deserialize)]
 struct CopiesFile {
     version: u64,
-    /// By link key. An entry that this version cannot read is dropped alone.
+    /// An entry that this version cannot read is dropped alone.
     issues: BTreeMap<String, Value>,
-    /// Those that branches name, by the key in the branch
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     candidates: BTreeMap<String, Value>,
 }
@@ -258,10 +235,10 @@ fn section<'a, T: Serialize + 'a>(
     section.map_err(|e| BoardError::Invalid(e.to_string()))
 }
 
-/// The issues that branches name now, with the ID of the server that is asked for each
+/// The ID of the server that is asked for each issue
 pub type CandidateServers = HashMap<IssueKey, String>;
 
-/// Reads and replaces `issues.json`. The servers can fill it again, so the board goes on without it.
+/// The servers can fill `issues.json` again, so the board goes on without it.
 #[derive(Debug, Clone)]
 pub struct IssueCopyStore {
     dir: PathBuf,
@@ -276,12 +253,10 @@ impl IssueCopyStore {
         self.dir.join(ISSUES_FILE)
     }
 
-    /// Changes whenever the file is replaced, so that a reader can tell when to load it again.
     pub fn fingerprint(&self) -> Result<Option<FileFingerprint>, BoardError> {
         FileFingerprint::read(&self.path(), &[])
     }
 
-    /// The copies of the linked issues. No copies when the file is missing or cannot be read.
     pub fn load(&self) -> IssueCopies {
         let file: Option<LinkedCopiesFile> =
             read_versioned(&self.path(), VERSION).unwrap_or_default();
@@ -291,7 +266,6 @@ impl IssueCopyStore {
         }
     }
 
-    /// `load` with the answers about what branches name, which only a board that suggests issues needs
     pub fn load_with_candidates(&self) -> IssueCopies {
         let file: Option<CopiesFile> = read_versioned(&self.path(), VERSION).unwrap_or_default();
         let file = file.unwrap_or_default();
@@ -301,9 +275,6 @@ impl IssueCopyStore {
         }
     }
 
-    /// Saves what came of asking for each link key, unless something newer is there. A failed try keeps the values of
-    /// the last good one. Issues that no task links to are dropped. A damaged file is replaced, and one from a newer
-    /// version stays as it is.
     pub fn record(
         &self,
         results: &[(IssueKey, Result<IssueValues, FailedRead>)],
@@ -311,8 +282,6 @@ impl IssueCopyStore {
         self.save(results, None)
     }
 
-    /// `record` for results that can also be of candidates. The copies of candidates that no branch names any more are
-    /// dropped too.
     pub fn record_with_candidates(
         &self,
         results: &[(IssueKey, Result<IssueValues, FailedRead>)],

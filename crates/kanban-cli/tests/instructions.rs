@@ -274,7 +274,6 @@ fn the_agents_must_be_named() {
     }
 }
 
-/// The code spans of the template that start with `kan`, split into arguments as a shell would.
 fn template_commands() -> Vec<Vec<String>> {
     TEMPLATE
         .split('`')
@@ -304,7 +303,6 @@ fn every_command_in_the_template_works() {
         .unwrap();
     let created: Value = serde_json::from_slice(&created.stdout).unwrap();
     let id = created["task"].as_str().unwrap();
-    // An issue that a task has is claimed without a server.
     let board = Kanban::open(setup.home.join("board"));
     let linked = board.create_task("an issue", "user", None, None, 1);
     let issue = IssueKey::jira("AUTH-123").unwrap();

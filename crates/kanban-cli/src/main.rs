@@ -75,7 +75,6 @@ fn main() -> ExitCode {
     }
 }
 
-/// Why `kan` exits with 1, in the words that it prints
 struct Failure(String);
 
 impl From<BoardError> for Failure {
@@ -305,9 +304,8 @@ fn cmd_doctor(app: Option<PathBuf>, json: bool) -> Result<ExitCode, BoardError> 
     let home = hook_home("doctor")?;
     let reference = app_tools(app, &home.home)?;
     let board = Kanban::open_default();
-    // Resolving the sessions runs their Git lookups, whose permission failures the report shows. A log
-    // or transcript that is not a regular file could block the read, so logs are checked first and
-    // transcripts are not read; the report itself warns about a bad log.
+    // Resolving the sessions runs their Git lookups, whose permission failures the report shows. A log or transcript
+    // that is not a regular file could block the read.
     let logs_are_files = [
         kanban_core::paths::EVENTS_FILE,
         kanban_core::paths::EVENTS_ROTATED_FILE,
@@ -662,7 +660,6 @@ fn required_text(words: &[String], what: &str) -> Result<String, BoardError> {
     }
 }
 
-/// `--clear` or blank text clears the edit; no text at all is an error.
 fn edit_text(words: &[String], clear: bool, what: &str) -> Result<String, BoardError> {
     if clear || (!words.is_empty() && words.join(" ").trim().is_empty()) {
         Ok(String::new())
@@ -975,8 +972,7 @@ fn cmd_handoff(ctx: &Ctx, id: &str) -> Result<(), BoardError> {
     Ok(())
 }
 
-/// Text from an agent's files on one line, with any other control character escaped so it cannot
-/// drive the terminal.
+/// A control character in an agent's files could drive the terminal.
 fn terminal_line(text: &str) -> String {
     let mut line = String::with_capacity(text.len());
     for c in text.chars() {
@@ -1139,7 +1135,6 @@ fn cmd_project_list(ctx: &Ctx) -> Result<(), BoardError> {
     Ok(())
 }
 
-/// The Git info of the session on the board, or else of its folder, or else of the shell's folder.
 fn git_for_claim(ctx: &Ctx, view: Option<&SessionView>) -> Result<Option<GitInfo>, BoardError> {
     if let Some(view) = view {
         if let Some(git) = view.git_info() {
@@ -1198,14 +1193,12 @@ fn cmd_release(ctx: &Ctx) -> Result<(), BoardError> {
     Ok(())
 }
 
-/// The task that a command changes, and who changes it
 struct OpTarget {
     task_id: String,
     session_key: Option<String>,
     by: &'static str,
 }
 
-/// The task of `--task`, or else the one of the current session
 fn op_target(ctx: &Ctx, snap: &BoardSnapshot) -> Result<OpTarget, BoardError> {
     Ok(match &ctx.task {
         Some(task_id) => {
@@ -1284,7 +1277,6 @@ fn in_agent_shell() -> bool {
     env.claude_session_id.is_some() || env.codex_session_id.is_some()
 }
 
-/// Intent and next step are yours to edit, so an agent shell is refused and the op names no session.
 fn cmd_edit(
     ctx: &Ctx,
     field: &str,
@@ -1315,7 +1307,6 @@ fn cmd_edit(
     Ok(())
 }
 
-/// An agent could otherwise snooze the task that its own question is on.
 fn cmd_user_only_task_op(
     ctx: &Ctx,
     command: TaskCommand<'_>,

@@ -1,6 +1,3 @@
-//! What you have seen of the board. Only the app keeps it, in the data directory its task IDs belong to
-//! (docs/DESIGN.md §7.1).
-
 use std::collections::{BTreeMap, HashSet};
 use std::fs;
 use std::io;
@@ -16,26 +13,21 @@ use crate::BoardLogs;
 
 const VERSION: u64 = 1;
 
-/// What an entry of the Catch Up page is about.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub enum SeenSubject {
-    /// By the ID that created it
     Task(String),
     Session(String),
 }
 
-/// Where changes come from. The times of one source say nothing about another: both logs get a line a moment after
-/// the time in it, and a snooze ends at the time you chose.
+/// The times of one source say nothing about another: both logs get a line a moment after the time in it, and a snooze
+/// ends at the time you chose.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub enum SeenSource {
-    /// What was done to the task
     Task(String),
     Session(String),
-    /// The end of the task's snooze
     Snooze(String),
 }
 
-/// Everything from `source` up to the time of the newest change you were shown.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SeenMark {
     pub source: SeenSource,
@@ -45,11 +37,9 @@ pub struct SeenMark {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Seen {
     version: u64,
-    /// Nothing up to this time is ever new.
     baseline_ms: u64,
     tasks: BTreeMap<String, u64>,
     sessions: BTreeMap<String, u64>,
-    /// By task ID
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     snoozes: BTreeMap<String, u64>,
 }
@@ -104,7 +94,7 @@ impl Seen {
     }
 }
 
-/// Reads and writes `seen.json`. Its threads take turns, so no write loses what another one added.
+/// Threads take turns, so no write loses what another one added.
 pub struct SeenStore {
     path: PathBuf,
     turn: Mutex<()>,
@@ -118,7 +108,6 @@ impl SeenStore {
         }
     }
 
-    /// Starts from `now_ms` when the file is missing or damaged. Fails on a file that a newer version wrote.
     /// Nothing is new while the data directory is missing, and it is left missing.
     pub fn read_or_create(&self, now_ms: u64) -> Result<Seen, BoardError> {
         let _turn = self.turn.lock().unwrap();
@@ -134,7 +123,6 @@ impl SeenStore {
         }
     }
 
-    /// Writes only if a mark goes past what you had seen, and then drops the sessions that `logs` no longer has.
     pub fn mark(
         &self,
         marks: &[SeenMark],

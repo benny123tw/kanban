@@ -37,7 +37,6 @@ impl Setup {
         }
     }
 
-    /// The same home with Codex in `directory`.
     fn codex_profile(&self, directory: &str) -> HookHome {
         HookHome {
             home: self.root.clone(),
@@ -53,7 +52,6 @@ impl Setup {
         setup
     }
 
-    /// A Codex home whose `AGENTS.md` holds `bytes`.
     fn with_codex_file(bytes: &[u8]) -> Self {
         let setup = Self::with_agents();
         fs::write(setup.file(Agent::Codex), bytes).unwrap();
@@ -115,7 +113,6 @@ impl Setup {
         instructions::uninstall_all(&self.home, TIME).unwrap()
     }
 
-    /// Turns the installed copy into an untouched one from an older revision, and returns that text.
     fn make_older(&self, agent: Agent) -> String {
         let mut file = self.bytes(agent);
         let current = match agent {

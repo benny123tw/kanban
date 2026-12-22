@@ -14,13 +14,11 @@ const KIND: &str = "Kanban issue token";
 const ITEM_NOT_FOUND: i32 = 44;
 const INTERACTION_NOT_ALLOWED: i32 = 36;
 
-/// Keeps tokens in the login keychain through `/usr/bin/security`. The app is signed ad hoc, so every release has
-/// another code identity, and macOS would ask for the password before it lets a release read what an earlier one saved.
-/// The identity of `security` stays the same.
+/// The app is signed ad hoc, so every release has another code identity, and macOS would ask for the password before it
+/// lets a release read what an earlier one saved. The identity of `security` stays the same.
 #[derive(Debug, Clone)]
 pub struct SecurityTool {
     program: PathBuf,
-    /// None is the user's default keychain.
     keychain: Option<PathBuf>,
     timeout: Duration,
 }
@@ -50,14 +48,12 @@ impl SecurityTool {
         }
     }
 
-    /// `attribute` tells the items of one server ID apart from any others.
     fn item(&self, command: &str, server: &IssueServer, attribute: [&str; 2]) -> Command {
         let mut security = Command::new(&self.program);
         security.args([command, "-a", &server.id]).args(attribute);
         security
     }
 
-    /// Returns the exit status, and what `security` printed.
     fn run(
         &self,
         mut security: Command,
@@ -187,7 +183,7 @@ mod status {
         fn CFRelease(object: *const c_void);
     }
 
-    /// None when the keychain is missing or cannot be reached. This never opens a dialog.
+    /// This never opens a dialog.
     pub fn is_unlocked(keychain: Option<&Path>) -> Option<bool> {
         let path = keychain
             .map(|path| CString::new(path.as_os_str().as_bytes()))

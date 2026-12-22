@@ -9,7 +9,6 @@ const MINUTE_MS: u64 = 60_000;
 const SESSIONS_PER_DAY: u64 = 30;
 const TASKS_PER_DAY: usize = 3;
 const SESSIONS_PER_TASK: usize = 3;
-/// Sessions at the end of the newest day that are still running, the last one waiting on you.
 const LIVE_SESSIONS: u64 = 3;
 
 pub struct Shape {
@@ -45,7 +44,6 @@ const CWDS: [&str; 5] = [
 ];
 const TOOLS: [&str; 6] = ["Bash", "Read", "Edit", "Grep", "Write", "Glob"];
 
-/// A small deterministic generator, so every run writes the same logs.
 struct Rng(u64);
 impl Rng {
     fn next(&mut self) -> u64 {
@@ -114,8 +112,6 @@ struct Day {
     tasks: Vec<(u64, String)>,
 }
 
-/// One session's lines and its start. A live session never stops, and the last live one ends on
-/// a permission request.
 fn session(
     rng: &mut Rng,
     number: u64,
@@ -185,10 +181,6 @@ fn session(
     (format!("{agent}:{sid}"), lines)
 }
 
-/// Builds days from the newest back until the events reach `target` bytes, then writes them
-/// oldest first, so nothing is dated after now. The newest day ends with live sessions. About a
-/// third of each day's sessions are claimed by that day's tasks, after each session starts, and
-/// most tasks older than two days are done.
 pub fn generate(dir: &Path, target: u64, split: bool, now: u64) -> Shape {
     let mut rng = Rng(0x9E37_79B9_7F4A_7C15);
     let mut days: Vec<Day> = Vec::new();

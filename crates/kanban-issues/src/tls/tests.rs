@@ -8,7 +8,6 @@ fn provider() -> Arc<CryptoProvider> {
     Arc::new(rustls::crypto::ring::default_provider())
 }
 
-/// The verifier of macOS, or of the platform that runs the tests
 fn platform() -> Arc<dyn ServerCertVerifier> {
     Arc::new(rustls_platform_verifier::Verifier::new(provider()).unwrap())
 }
@@ -18,7 +17,6 @@ fn verifier(trusted: Option<Fingerprint>) -> Verifier {
     Verifier::new(platform(), issuers, trusted, Arc::default())
 }
 
-/// The same, as on a Mac that trusts `authority`, without asking the Mac's keychain
 fn verifier_trusting(authority: &TestAuthority, trusted: Option<Fingerprint>) -> Verifier {
     let roots = vec![authority.der.clone()];
     let platform =
@@ -32,7 +30,6 @@ fn verifier_trusting(authority: &TestAuthority, trusted: Option<Fingerprint>) ->
     )
 }
 
-/// A platform with one verdict on every certificate
 #[derive(Debug)]
 struct Platform(rustls::Error);
 
@@ -80,7 +77,6 @@ impl super::Issuers for Issuers {
     }
 }
 
-/// An error of macOS that rustls-platform-verifier doesn't map, with its code
 #[derive(Debug)]
 struct AppleError(i64);
 
@@ -116,7 +112,6 @@ fn verify(
     verifier.verify_server_cert(&certificate.der, &[], &host, &[], UnixTime::now())
 }
 
-/// What the verifier says about a certificate that it refused
 fn refused(verdict: Result<ServerCertVerified, rustls::Error>) -> (CertificateRefusal, bool) {
     match verdict {
         Err(rustls::Error::InvalidCertificate(CertificateError::Other(other))) => {
@@ -144,7 +139,6 @@ fn a_certificate_that_macos_refuses_comes_with_what_the_user_needs_to_trust_it()
     assert_eq!(offer.certificate, long.trusted());
 }
 
-/// macOS reports the 825 days before an issuer that it doesn't trust, so Kanban asks about the issuer again.
 #[cfg(target_vendor = "apple")]
 #[test]
 fn macos_names_its_reasons() {
@@ -302,7 +296,6 @@ fn a_trusted_certificate_counts_only_within_its_dates() {
     assert_eq!(refused(verdict).0.reason, RefusalReason::Expired);
 }
 
-/// The platform's other verdicts stand, such as a certificate that its issuer revoked.
 #[test]
 fn only_a_refused_certificate_can_be_trusted() {
     let certificate = TestAuthority::new().issue(&["localhost"], Validity::long());

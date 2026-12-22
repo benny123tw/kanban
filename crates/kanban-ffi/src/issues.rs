@@ -32,13 +32,10 @@ impl From<core::IssueSystem> for IssueSystem {
 
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
 pub struct IssueServerAddress {
-    /// The whole base address, such as `https://host/jira`
     pub url: String,
     /// With the port when it is not the default one
     pub host: String,
-    /// Whether others on the network could read the token: neither encrypted nor on this Mac
     pub is_exposed: bool,
-    /// Where the user creates a token
     pub token_page: String,
 }
 
@@ -53,22 +50,17 @@ impl IssueServerAddress {
     }
 }
 
-/// None when `text` is not the address of a server. `connect` says why. This only reads the text, so any thread can
-/// call it.
 #[uniffi::export]
 pub fn issue_server_address(system: IssueSystem, text: String) -> Option<IssueServerAddress> {
     let address = core::ServerAddress::parse(&text).ok()?;
     Some(IssueServerAddress::new(system.into(), &address))
 }
 
-/// A connected server. Its token is never part of it.
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
 pub struct IssueServer {
-    /// New for each connection, also to the same address, and for another trusted certificate
     pub id: String,
     pub system: IssueSystem,
     pub address: IssueServerAddress,
-    /// The certificate that the connection accepts beside those that macOS trusts
     pub trusted_certificate: Option<TrustedCertificate>,
 }
 
@@ -90,10 +82,8 @@ impl IssueServer {
     }
 }
 
-/// A server's certificate that macOS refuses and the user trusts for one connection
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
 pub struct TrustedCertificate {
-    /// 64 lowercase hex digits
     pub sha256: String,
     pub not_before_ms: u64,
     pub not_after_ms: u64,
@@ -126,11 +116,8 @@ impl TryFrom<TrustedCertificate> for core::TrustedCertificate {
     }
 }
 
-/// A server's certificate that macOS refused and that the user can trust for the connection: it names the server's
-/// host, and today is within its dates.
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
 pub struct RefusedCertificate {
-    /// Its alternative names, or its common name when it has none
     pub issued_to: Vec<String>,
     /// Empty when the certificate names no issuer
     pub issued_by: String,
@@ -147,23 +134,17 @@ impl From<&kanban_issues::RefusedCertificate> for RefusedCertificate {
     }
 }
 
-/// Why the last try to read an issue gave no values
 #[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
 pub enum IssueProblem {
     NoAnswer,
-    /// The server is restarting or busy.
     Unavailable,
     UntrustedCertificate,
-    /// The server showed another certificate than the one that the connection trusts, and macOS refuses that one too.
     CertificateChanged,
     TokenRefused,
     NoPermission,
-    /// The issue is gone, or the token cannot see it.
     NotFound,
     PullRequest,
-    /// Not the answer of a Jira or Gitea server, such as a sign-in page
     UnexpectedAnswer,
-    /// The keychain is locked or has no token for the server.
     NoToken,
 }
 
@@ -184,11 +165,9 @@ impl From<Problem> for IssueProblem {
     }
 }
 
-/// What the server last said about an issue
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
 pub struct IssueValues {
     pub title: String,
-    /// In the server's own words
     pub status: String,
     pub assignee: Option<String>,
     pub read_ms: u64,
@@ -216,22 +195,17 @@ impl IssueValues {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Record)]
 pub struct IssueTry {
     pub ts_ms: u64,
-    /// None when the values could be read
     pub problem: Option<IssueProblem>,
 }
 
-/// The issue that a task is linked to, from the saved copy
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
 pub struct TaskIssue {
     pub system: IssueSystem,
-    /// The key for people, such as `AUTH-123` or `acme/web#45`
     pub key: String,
-    /// None before the first read
     pub values: Option<IssueValues>,
     pub last_try: Option<IssueTry>,
-    /// The page of the issue, always http or https. None when no server is connected and the issue was never read.
+    /// Always http or https.
     pub url: Option<String>,
-    /// The connected server that the values are read from, as [`IssueServerAddress::host`]. None without one.
     pub host: Option<String>,
 }
 
@@ -262,11 +236,9 @@ impl TaskIssue {
     }
 }
 
-/// An issue that the branch of a task names and the server has. Only the user can say whether the task is about it.
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
 pub struct IssueSuggestion {
     pub system: IssueSystem,
-    /// The key that the server uses. It differs from the one in the branch when the issue has moved.
     pub key: String,
     pub values: IssueValues,
     pub branch: String,
@@ -284,41 +256,32 @@ impl IssueSuggestion {
     }
 }
 
-/// An issue that a server answered with. Linking it saves what it said, without another request.
 #[derive(uniffi::Object)]
 pub struct ReadIssue(pub(crate) core::IssueValues);
 
-/// What the link sheet shows before the user links
 #[derive(uniffi::Record)]
 pub struct IssuePreview {
     pub system: IssueSystem,
-    /// The key that the server uses, which can differ from the typed one when the issue has moved
     pub key: String,
     pub values: IssueValues,
     pub read: Arc<ReadIssue>,
 }
 
-/// Which linked issues [`crate::Board::refresh_issues`] reads
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Enum)]
 pub enum IssuesToRefresh {
-    /// Those of every task that is not archived
+    /// Leaves out archived tasks.
     All,
-    /// Those of the tasks that are neither done nor archived
     OpenTasks,
-    /// Those of the tasks that are not archived, whose last try got no answer
     Unanswered,
-    /// The one of this task, also when it is archived
-    Task { id: String },
+    Task {
+        id: String,
+    },
 }
 
-/// Why a typed issue could not be read. The text is ready to show.
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Error)]
 pub enum IssueReadError {
-    /// The text names no issue. Nothing was sent.
     Typed { message: String },
-    /// Settings › Issues has to change first: a server to connect, or a token.
     Settings { message: String },
-    /// The server or the issue
     Server { message: String },
 }
 
@@ -355,7 +318,6 @@ impl From<IssueError> for IssueReadError {
     }
 }
 
-/// Reads the issue that someone typed, and saves nothing.
 pub(crate) fn preview<S: kanban_issues::TokenStore>(
     issues: &Issues<S>,
     typed: &str,
@@ -374,7 +336,6 @@ pub(crate) fn preview<S: kanban_issues::TokenStore>(
     })
 }
 
-/// The text is ready to show, and it never holds a token. The case says which of the two is wrong.
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Error)]
 pub enum IssueConnectionError {
     Address {
@@ -383,16 +344,13 @@ pub enum IssueConnectionError {
     Token {
         message: String,
     },
-    /// Both can be right, such as when the server didn't answer or the keychain is locked.
     Other {
         message: String,
     },
-    /// macOS refuses the server's certificate, and the user can trust it for this connection.
     UntrustedCertificate {
         message: String,
         certificate: RefusedCertificate,
     },
-    /// The server showed another certificate than the one that the connection trusts, and the user can trust that one.
     CertificateChanged {
         message: String,
         certificate: RefusedCertificate,
@@ -483,8 +441,7 @@ fn core_text(error: &kanban_core::BoardError) -> String {
     }
 }
 
-/// The Jira and Gitea servers of one data folder, from [`crate::Board::issue_connections`]. Every call that waits for a
-/// server or the keychain can take 10 seconds or more, and none holds a lock of the board. Call them off the UI thread.
+/// Every call but `servers` can wait 10 seconds or more for a server or the keychain. Call them off the UI thread.
 #[derive(uniffi::Object)]
 pub struct IssueConnections {
     issues: Issues<SecurityTool>,
@@ -500,18 +457,15 @@ impl IssueConnections {
 
 #[uniffi::export]
 impl IssueConnections {
-    /// Reads the settings file only.
     pub fn servers(&self) -> Result<Vec<IssueServer>, IssueConnectionError> {
         Ok(IssueServer::all(&self.issues.servers()?))
     }
 
-    /// Whether the connected server still takes the token
     pub fn check(&self, system: IssueSystem) -> Result<(), IssueConnectionError> {
         Ok(self.issues.open(system.into())?.check()?)
     }
 
-    /// Asks the server whether it takes the token, and saves nothing. The only call that takes a token. `trusted` is the
-    /// certificate that the connection accepts beside those that macOS trusts.
+    /// Saves nothing until `save`.
     pub fn connect(
         &self,
         system: IssueSystem,
@@ -554,12 +508,10 @@ impl IssueConnections {
         Ok(Arc::new(CheckedIssueServer(checked)))
     }
 
-    /// The connection then trusts only what macOS trusts. It keeps its ID and its token.
     pub fn stop_trusting(&self, system: IssueSystem) -> Result<(), IssueConnectionError> {
         Ok(self.issues.stop_trusting(system.into())?)
     }
 
-    /// Saves the server, its token, and its trusted certificate, in place of the connection that the system had.
     pub fn save(
         &self,
         checked: Arc<CheckedIssueServer>,
@@ -568,14 +520,11 @@ impl IssueConnections {
         Ok(IssueServer::new(checked.0.system(), &server))
     }
 
-    /// Deletes the token, the address, and the trusted certificate. The links and the last known values of their issues
-    /// stay.
     pub fn disconnect(&self, system: IssueSystem) -> Result<(), IssueConnectionError> {
         Ok(self.issues.disconnect(system.into())?)
     }
 }
 
-/// A server that took the token. Dropping it forgets the token, so an app that stops connecting saves nothing.
 #[derive(uniffi::Object)]
 pub struct CheckedIssueServer(CheckedServer);
 

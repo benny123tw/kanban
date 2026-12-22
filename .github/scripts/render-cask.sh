@@ -1,5 +1,4 @@
 #!/usr/bin/env bash
-# Prints the Homebrew cask for VERSION, whose DMG has the checksum SHA256.
 set -euo pipefail
 
 version=$1

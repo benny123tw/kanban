@@ -15,7 +15,6 @@ use std::time::SystemTime;
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct ParseOutcome {
     pub events: Vec<Event>,
-    /// Count of lines that are corrupt, not an object, or missing session_id / event name. Skipped; never panics.
     pub bad_lines: u64,
 }
 
@@ -97,7 +96,6 @@ pub fn parse_events(text: &str) -> ParseOutcome {
     out
 }
 
-/// Read the whole file; missing file is empty. Non-UTF-8 bytes become replacement chars (that line usually becomes bad).
 pub fn read_events_file(path: &Path) -> Result<ParseOutcome, BoardError> {
     match std::fs::read(path) {
         Ok(bytes) => Ok(parse_events(&String::from_utf8_lossy(&bytes))),
@@ -212,7 +210,6 @@ impl EventLogFingerprint {
     }
 }
 
-/// What says that a file changed: its size, times, and identity.
 #[derive(Debug, PartialEq, Eq)]
 pub struct FileFingerprint {
     len: u64,
@@ -272,7 +269,6 @@ pub struct LogFingerprint {
 }
 
 impl LogFingerprint {
-    /// Bytes in `events.jsonl`, the file rotation watches.
     pub fn current_events_len(&self) -> u64 {
         self.events.current_len()
     }

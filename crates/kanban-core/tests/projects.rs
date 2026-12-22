@@ -62,7 +62,6 @@ impl Fixture {
         writeln!(log, "{line}").unwrap();
     }
 
-    /// A task that a session claimed in the folder `cwd`.
     fn claimed(&self, title: &str, session: &str, cwd: &str) -> String {
         self.session(session, cwd);
         let git = self.git.resolve(cwd);
