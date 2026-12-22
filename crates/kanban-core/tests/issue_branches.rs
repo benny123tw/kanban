@@ -455,16 +455,23 @@ fn an_answer_of_another_connection_confirms_nothing() {
 #[test]
 fn a_declined_or_unlinked_issue_is_never_suggested_for_that_task_again() {
     let f = Fixture::new();
-    let (declined, unlinked, other) = (
+    let (declined, unlinked, by_agent, other) = (
         f.task_on("AUTH-1-redirect"),
         f.task_on("fix/AUTH-1"),
+        f.task_on("feature/AUTH-1"),
         f.task_on("AUTH-1-tests"),
     );
     f.answered(&key("AUTH-1"), values("AUTH-1"));
     f.run(&declined, TaskCommand::Decline(&key("AUTH-1")));
     f.run(&unlinked, TaskCommand::Link(&key("AUTH-1")));
     f.run(&unlinked, TaskCommand::Unlink);
-    for id in [&declined, &unlinked] {
+    let agent = Some("codex:feature/AUTH-1");
+    for command in [TaskCommand::Link(&key("AUTH-1")), TaskCommand::Unlink] {
+        f.board
+            .task_op(command, &by_agent, agent, "codex", 20)
+            .unwrap();
+    }
+    for id in [&declined, &unlinked, &by_agent] {
         assert_eq!(f.suggested(id), None, "{id}");
         assert!(f.open(id).is_empty(), "nothing is asked for {id}");
     }
@@ -473,6 +480,9 @@ fn a_declined_or_unlinked_issue_is_never_suggested_for_that_task_again() {
     f.run(&declined, TaskCommand::Done);
     f.run(&declined, TaskCommand::Reopen);
     assert_eq!(f.suggested(&declined), None);
+    f.run(&declined, TaskCommand::Link(&key("AUTH-1")));
+    let linked = f.task(&declined).issue.map(|issue| issue.key);
+    assert_eq!(linked, Some(key("AUTH-1")), "by hand");
 }
 
 #[test]
