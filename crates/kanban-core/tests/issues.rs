@@ -581,13 +581,23 @@ fn a_fingerprint_is_64_hex_digits() {
     ] {
         assert_eq!(Fingerprint::parse(wrong), None, "{wrong}");
     }
+}
 
+#[test]
+fn a_trusted_certificate_that_kanban_cannot_read_is_none() {
     let f = Fixture::new();
-    let file = json!({"version": 1, "jira": {"id": "x", "address": "https://j.test",
-        "trusted_certificate": {"sha256": "3fa2", "not_before_ms": 1, "not_after_ms": 2}}});
+    let file = json!({"version": 1,
+        "jira": {"id": "x", "address": "https://j.test",
+            "trusted_certificate": {"sha256": "3fa2", "not_before_ms": 1, "not_after_ms": 2}},
+        "gitea": {"id": "y", "address": "https://g.test",
+            "trusted_certificate": {"sha256": Fingerprint::of(b"").to_string(),
+                "not_before_ms": 1, "not_after_ms": 2}}});
     fs::write(f.path("issue-servers.json"), file.to_string()).unwrap();
-    let error = f.board.issue_servers().load().unwrap_err().to_string();
-    assert!(error.contains("SHA-256"), "{error}");
+    let servers = f.board.issue_servers().load().unwrap();
+    let jira = servers.jira.unwrap();
+    assert_eq!((jira.id.as_str(), jira.trusted_certificate), ("x", None));
+    let gitea = servers.gitea.unwrap().trusted_certificate.unwrap();
+    assert_eq!(gitea.sha256, Fingerprint::of(b""));
 }
 
 #[test]

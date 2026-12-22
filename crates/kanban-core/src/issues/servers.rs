@@ -23,8 +23,13 @@ pub struct IssueServer {
     /// directories, such as those of Kanban and Kanban Dev, then never share or delete each other's.
     pub id: String,
     pub address: ServerAddress,
-    /// The one certificate that this connection accepts beside those that macOS trusts
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    /// The one certificate that this connection accepts beside those that macOS trusts. One that Kanban can't read is
+    /// none, so that the rest of the file stays.
+    #[serde(
+        default,
+        deserialize_with = "readable",
+        skip_serializing_if = "Option::is_none"
+    )]
     pub trusted_certificate: Option<TrustedCertificate>,
     /// Fields from a later version, kept so that this version's writes do not drop them
     #[serde(flatten)]
@@ -41,6 +46,13 @@ impl IssueServer {
             extra: Map::new(),
         }
     }
+}
+
+fn readable<'de, D: Deserializer<'de>>(
+    deserializer: D,
+) -> Result<Option<TrustedCertificate>, D::Error> {
+    let value = Value::deserialize(deserializer)?;
+    Ok(TrustedCertificate::deserialize(value).ok())
 }
 
 /// A server's certificate that macOS refuses and the user trusts. It is no secret, so it is kept in the settings.
