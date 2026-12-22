@@ -538,7 +538,7 @@ dependencies = [
 
 [[package]]
 name = "kanban-cli"
-version = "0.11.0"
+version = "0.12.0"
 dependencies = [
  "clap",
  "kanban-core",
@@ -550,7 +550,7 @@ dependencies = [
 
 [[package]]
 name = "kanban-core"
-version = "0.11.0"
+version = "0.12.0"
 dependencies = [
  "libc",
  "serde",
@@ -561,7 +561,7 @@ dependencies = [
 
 [[package]]
 name = "kanban-ffi"
-version = "0.11.0"
+version = "0.12.0"
 dependencies = [
  "kanban-core",
  "kanban-issues",
@@ -573,7 +573,7 @@ dependencies = [
 
 [[package]]
 name = "kanban-hook"
-version = "0.11.0"
+version = "0.12.0"
 dependencies = [
  "kanban-core",
  "serde_json",
@@ -582,7 +582,7 @@ dependencies = [
 
 [[package]]
 name = "kanban-issues"
-version = "0.11.0"
+version = "0.12.0"
 dependencies = [
  "kanban-core",
  "rustls",
@@ -1220,7 +1220,7 @@ dependencies = [
 
 [[package]]
 name = "uniffi-bindgen"
-version = "0.11.0"
+version = "0.12.0"
 dependencies = [
  "uniffi",
 ]
