@@ -1421,7 +1421,8 @@ A task can be linked to one Jira or Gitea issue ([#246](https://github.com/benny
 
 - **The card** has “Link acme/web#52?” with the system's icon in a dashed outline, where the issue's line would be. It is part of the card, so a click opens the task and links nothing. The tooltip has the issue's title and “The branch names this issue. Click to review.” VoiceOver reads “suggested Gitea issue acme/web#52” with the card.
 - **The detail** has a band with the same outline between the title and the next step. It shows the key and the title, then “Named by the branch `52-new-tokens` · Open · Dana Reyes” with the issue's status and assignee. The texts wrap, so you can read all of what you link. **Not This One** and **Link** stand beside them, or below them when the text would get less than 260 pt.
-- **Link** links the task with the values on show. **Not This One** is remembered for this task and this issue, and its tooltip says so. The band goes away with either. The branch can name a second issue, which the band shows next.
+- **Link** links the task with the values on show. **Not This One** is remembered for this task and this issue, and its tooltip says so. Nothing undoes it, but **Link Issue…** still links that issue by hand. The band goes away with either. The branch can name a second issue, which the band shows next.
+- A part of a branch that begins with a number, such as `fix/404-page`, suggests that Gitea issue, here 404, when the repository has it. The number may mean something else, so the band shows the issue's title before you link it.
 - Both buttons wait for the current detail and a closed editor, as **Mark done** does. When the change can't be saved, the band stays, and the reason shows below the title and VoiceOver reads it.
 - ⌘K has both as actions (§4.7), so they need no pointer.
 - 💡 **The card offers no Link button of its own.** The band has the title, the status, and the assignee, which tell you whether it is the right issue.
