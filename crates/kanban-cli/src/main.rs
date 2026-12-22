@@ -237,7 +237,7 @@ fn run(cli: Cli) -> Result<ExitCode, Failure> {
         Command::Unblock => cmd_task_op(&ctx, TaskCommand::Unblock),
         Command::Done => cmd_task_op(&ctx, TaskCommand::Done),
         Command::Reopen { task_id } => {
-            cmd_user_task_op(&ctx, TaskCommand::Reopen, task_id.as_deref())
+            cmd_task_op_as_user(&ctx, TaskCommand::Reopen, task_id.as_deref())
         }
         Command::Archive { all_done: true, .. } => cmd_archive_done(&ctx, None),
         Command::Archive {
@@ -245,10 +245,10 @@ fn run(cli: Cli) -> Result<ExitCode, Failure> {
             ..
         } => cmd_archive_done(&ctx, Some(days)),
         Command::Archive { task_id, .. } => {
-            cmd_user_task_op(&ctx, TaskCommand::Archive, task_id.as_deref())
+            cmd_task_op_as_user(&ctx, TaskCommand::Archive, task_id.as_deref())
         }
         Command::Unarchive { task_id } => {
-            cmd_user_task_op(&ctx, TaskCommand::Unarchive, task_id.as_deref())
+            cmd_task_op_as_user(&ctx, TaskCommand::Unarchive, task_id.as_deref())
         }
         Command::Dismiss { ended: true, .. } => cmd_dismiss_ended(&ctx),
         Command::Dismiss { sessions, .. } => cmd_dismiss(&ctx, &sessions),
@@ -266,9 +266,11 @@ fn run(cli: Cli) -> Result<ExitCode, Failure> {
                 text.is_empty(),
             )
         }
-        Command::Pin { task_id } => cmd_your_task_op(&ctx, TaskCommand::Pin, task_id.as_deref()),
+        Command::Pin { task_id } => {
+            cmd_user_only_task_op(&ctx, TaskCommand::Pin, task_id.as_deref())
+        }
         Command::Unpin { task_id } => {
-            cmd_your_task_op(&ctx, TaskCommand::Unpin, task_id.as_deref())
+            cmd_user_only_task_op(&ctx, TaskCommand::Unpin, task_id.as_deref())
         }
         Command::Snooze {
             task_id,
@@ -278,10 +280,10 @@ fn run(cli: Cli) -> Result<ExitCode, Failure> {
                 BoardError::Invalid("missing --for <DURATION>, such as --for 2h".into())
             })?;
             let until_ms = ctx.now.saturating_add(duration_ms);
-            cmd_your_task_op(&ctx, TaskCommand::Snooze(until_ms), task_id.as_deref())
+            cmd_user_only_task_op(&ctx, TaskCommand::Snooze(until_ms), task_id.as_deref())
         }
         Command::Unsnooze { task_id } => {
-            cmd_your_task_op(&ctx, TaskCommand::Unsnooze, task_id.as_deref())
+            cmd_user_only_task_op(&ctx, TaskCommand::Unsnooze, task_id.as_deref())
         }
         Command::Whoami => cmd_whoami(&ctx),
         Command::Hooks { .. } | Command::Instructions { .. } | Command::Doctor { .. } => {
@@ -1307,7 +1309,7 @@ fn cmd_edit(
 }
 
 /// An agent could otherwise snooze the task that its own question is on.
-fn cmd_your_task_op(
+fn cmd_user_only_task_op(
     ctx: &Ctx,
     command: TaskCommand<'_>,
     task_id: Option<&str>,
@@ -1317,10 +1319,10 @@ fn cmd_your_task_op(
             "pins and snoozes are yours to set; run kan from your own terminal".into(),
         ));
     }
-    cmd_user_task_op(ctx, command, task_id)
+    cmd_task_op_as_user(ctx, command, task_id)
 }
 
-fn cmd_user_task_op(
+fn cmd_task_op_as_user(
     ctx: &Ctx,
     command: TaskCommand<'_>,
     task_id: Option<&str>,
