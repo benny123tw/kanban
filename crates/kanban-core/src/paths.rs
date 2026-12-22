@@ -5,7 +5,6 @@ const HOME_ENV: &str = "KANBAN_HOME";
 pub const NO_TEXT_ENV: &str = "KANBAN_NO_TEXT";
 pub const EVENTS_FILE: &str = "events.jsonl";
 pub const EVENTS_ROTATED_FILE: &str = "events.1.jsonl";
-pub const EVENTS_ARCHIVE_PREFIX: &str = crate::archive::PREFIX;
 pub const TASKS_FILE: &str = "tasks.jsonl";
 pub const TASKS_LOCK_FILE: &str = "tasks.lock";
 pub const EVENTS_LOCK_FILE: &str = "events.lock";

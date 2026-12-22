@@ -280,7 +280,7 @@ fn run(cli: Cli) -> Result<ExitCode, Failure> {
                 BoardError::Invalid("missing --for <DURATION>, such as --for 2h".into())
             })?;
             let until_ms = ctx.now.saturating_add(duration_ms);
-            cmd_user_only_task_op(&ctx, TaskCommand::Snooze(until_ms), task_id.as_deref())
+            cmd_user_only_task_op(&ctx, TaskCommand::Snooze { until_ms }, task_id.as_deref())
         }
         Command::Unsnooze { task_id } => {
             cmd_user_only_task_op(&ctx, TaskCommand::Unsnooze, task_id.as_deref())
@@ -1264,7 +1264,7 @@ fn task_op_verb(command: TaskCommand<'_>) -> &'static str {
         TaskCommand::NextStep(_) => "next step edited",
         TaskCommand::Pin => "pinned",
         TaskCommand::Unpin => "unpinned",
-        TaskCommand::Snooze(_) => "snoozed",
+        TaskCommand::Snooze { .. } => "snoozed",
         TaskCommand::Unsnooze => "no longer snoozed",
         TaskCommand::Link(_) | TaskCommand::LinkSuggested(_) => "linked",
         TaskCommand::Unlink => "unlinked",

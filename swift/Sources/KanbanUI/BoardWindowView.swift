@@ -572,8 +572,8 @@ private struct SidebarView: View {
       }
 
       VStack(alignment: .leading, spacing: 4) {
-        if let issue = model.issue {
-          Text(issue)
+        if let failure = model.liveUpdateFailure {
+          Text(failure)
             .font(Theme.Font.small)
             .foregroundStyle(Theme.blockedText)
             .lineLimit(3)

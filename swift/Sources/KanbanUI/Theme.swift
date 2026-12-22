@@ -126,8 +126,7 @@ public enum Theme {
     public static let emptyTextMaxWidth: CGFloat = 380
     public static let detailMainMaxWidth: CGFloat = 884
     static let detailTitleMinWidth: CGFloat = 160
-    /// The buttons of a suggested issue move below its text rather than leave it less than this.
-    static let suggestionMinWidth: CGFloat = 260
+    static let suggestionTextMinWidth: CGFloat = 260
     public static let detailPropertiesWidth: CGFloat = 300
     public static let windowDefault = CGSize(width: 1280, height: 800)
     public static let windowMinimum = CGSize(width: 960, height: 600)

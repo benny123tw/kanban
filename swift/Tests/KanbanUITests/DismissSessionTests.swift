@@ -99,9 +99,9 @@ private func keys(_ items: [UnassignedItem]?) -> Set<String> {
   defer { try? FileManager.default.removeItem(at: directory) }
   let model = await readyModel(directory)
 
-  #expect(model.startAssign(session: "codex:loose", to: "KAN-4"))
+  #expect(model.startAssign(session: "codex:loose", to: "KAN-4") != nil)
   let dismissal = model.dismiss(sessions: ["codex:loose", "codex:done-1"])
-  #expect(!model.startAssign(session: "codex:done-1", to: "KAN-5"))
+  #expect(model.startAssign(session: "codex:done-1", to: "KAN-5") == nil)
   await dismissal.value
   #expect(await eventually { model.claimingSessions.isEmpty })
 

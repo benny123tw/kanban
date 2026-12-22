@@ -15,8 +15,7 @@ use crate::connection::{Connection, Issues};
 use crate::error::{IssueError, ServerError};
 use crate::token::TokenStore;
 
-/// For one server
-const REQUESTS_AT_ONCE: usize = 4;
+const REQUESTS_AT_ONCE_PER_SERVER: usize = 4;
 /// Each save replaces `issues.json`, and the board reads it again.
 const SAVE_GAP: Duration = Duration::from_secs(1);
 
@@ -267,7 +266,7 @@ impl<'a> Round<'a> {
         }
         let left = lock(&self.asks).len();
         thread::scope(|scope| {
-            for _ in 0..left.min(REQUESTS_AT_ONCE) {
+            for _ in 0..left.min(REQUESTS_AT_ONCE_PER_SERVER) {
                 scope.spawn(|| while self.read_next(send, ended) {});
             }
         });

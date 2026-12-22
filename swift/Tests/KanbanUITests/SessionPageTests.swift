@@ -172,7 +172,7 @@ func aSessionShowsTheSnapshotUntilItsLiveReadAndThenFollowsTheLog() async throws
   await model.openNeighbor(1)
   #expect(model.page == .session(beta), "Dismissed ends here")
 
-  _ = await model.assign(session: alpha, to: "KAN-5")
+  _ = await model.startAssign(session: alpha, to: "KAN-5")?.value
   await model.open(.session(alpha))
   await model.openNeighbor(1)
   #expect(model.page == .session(alpha), "an assigned session is in neither list")
@@ -182,9 +182,9 @@ enum Filing: CaseIterable, Sendable {
   case assign, newTask
 
   @MainActor
-  func file(_ key: String, in model: BoardModel) async -> ActionOutcome {
+  func file(_ key: String, in model: BoardModel) async -> ActionOutcome? {
     switch self {
-    case .assign: await model.assign(session: key, to: "KAN-4")
+    case .assign: await model.startAssign(session: key, to: "KAN-4")?.value
     case .newTask: await model.createTask(fromSession: key, title: "Fix the login loop")
     }
   }
@@ -298,7 +298,7 @@ func returningToThePageDuringADismissalDoesNotMoveItOn() async throws {
   await model.open(.session(alpha))
   _ = try Board(dataDir: directory.path).assignSession(sessionKey: alpha, taskId: "KAN-5", choice: .undecided)
 
-  _ = await model.assign(session: alpha, to: "KAN-4")
+  _ = await model.startAssign(session: alpha, to: "KAN-4")?.value
   #expect(model.page == .session(alpha))
   #expect(model.unassignedNotice == .failed("Already assigned to KAN-5"))
 }

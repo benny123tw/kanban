@@ -133,7 +133,7 @@ private struct SetupWorkflowCard: View {
     case .added: .ok
     case .notLoaded, .needsReview: .attention
     case .unreadable: .failed
-    case .notFound, .notAdded, .updateAvailable, .edited, .matches: .idle
+    case .notFound, .notAdded, .updateAvailable, .edited, .addedByUser: .idle
     }
   }
 }

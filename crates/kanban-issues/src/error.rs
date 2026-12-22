@@ -37,8 +37,7 @@ impl ServerError {
 }
 
 impl IssueError {
-    /// The text for the app, whose own Settings › Issues shows it
-    pub fn reason(&self) -> String {
+    pub fn app_message(&self) -> String {
         match self {
             Self::Server(error) => format!("{}{}", error.statement(), error.app_remedy()),
             _ => self.statement(),

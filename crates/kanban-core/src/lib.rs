@@ -223,8 +223,7 @@ pub enum TaskCommand<'a> {
     NextStep(&'a str),
     Pin,
     Unpin,
-    /// Until this time in milliseconds
-    Snooze(u64),
+    Snooze { until_ms: u64 },
     Unsnooze,
     Link(&'a IssueKey),
     LinkSuggested(&'a IssueKey),
@@ -246,7 +245,7 @@ impl TaskCommand<'_> {
             Self::NextStep(_) => TaskOpKind::NextStep,
             Self::Pin => TaskOpKind::Pin,
             Self::Unpin => TaskOpKind::Unpin,
-            Self::Snooze(_) => TaskOpKind::Snooze,
+            Self::Snooze { .. } => TaskOpKind::Snooze,
             Self::Unsnooze => TaskOpKind::Unsnooze,
             Self::Link(_) | Self::LinkSuggested(_) => TaskOpKind::Link,
             Self::Unlink => TaskOpKind::Unlink,
@@ -418,18 +417,6 @@ impl Kanban {
         let logs = self.read_board_logs()?;
         let snapshot = self.project_board(&logs, now_ms, git, interrupt_probe);
         logs.task_detail(&snapshot, task_id, &self.recaps)
-    }
-
-    pub fn session_detail_with(
-        &self,
-        session_key: &str,
-        now_ms: u64,
-        git: &dyn GitResolver,
-        interrupt_probe: &dyn Fn(&str) -> bool,
-    ) -> Result<SessionDetail, BoardError> {
-        let logs = self.read_board_logs()?;
-        let snapshot = self.project_board(&logs, now_ms, git, interrupt_probe);
-        logs.session_detail(&snapshot, session_key, &self.recaps)
     }
 
     pub fn create_task(
@@ -905,7 +892,7 @@ impl Kanban {
             TaskCommand::Intent(_) | TaskCommand::NextStep(_) => Some("intent and next step edits"),
             TaskCommand::Pin
             | TaskCommand::Unpin
-            | TaskCommand::Snooze(_)
+            | TaskCommand::Snooze { .. }
             | TaskCommand::Unsnooze => Some("pins and snoozes"),
             TaskCommand::LinkSuggested(_) | TaskCommand::Decline(_) => {
                 Some("answers to a suggested issue")
@@ -928,7 +915,7 @@ impl Kanban {
             TaskCommand::Intent(text) | TaskCommand::NextStep(text) => {
                 Some(text.trim()).filter(|text| !text.is_empty())
             }
-            TaskCommand::Snooze(until_ms) if until_ms <= now_ms => {
+            TaskCommand::Snooze { until_ms } if until_ms <= now_ms => {
                 return Err(BoardError::Invalid(
                     "the time to snooze until has already passed".into(),
                 ));
@@ -952,7 +939,7 @@ impl Kanban {
                 TaskCommand::Unarchive if t.archived_ms.is_none() => {
                     return Ok((Vec::new(), t.id.clone()));
                 }
-                TaskCommand::Pin | TaskCommand::Snooze(_) if t.status == TaskStatus::Done => {
+                TaskCommand::Pin | TaskCommand::Snooze { .. } if t.status == TaskStatus::Done => {
                     return Err(BoardError::Invalid(format!(
                         "{} is done. Only an unfinished task can be pinned or snoozed.",
                         t.id
@@ -963,7 +950,7 @@ impl Kanban {
                 {
                     return Ok((Vec::new(), t.id.clone()));
                 }
-                TaskCommand::Snooze(until_ms) if t.snoozed_until(now_ms) == Some(until_ms) => {
+                TaskCommand::Snooze { until_ms } if t.snoozed_until(now_ms) == Some(until_ms) => {
                     return Ok((Vec::new(), t.id.clone()));
                 }
                 TaskCommand::Unsnooze if t.snoozed_until(now_ms).is_none() => {
@@ -1006,7 +993,7 @@ impl Kanban {
             op.task = Some(t.id.clone());
             op.text = text.map(str::to_owned);
             match command {
-                TaskCommand::Snooze(until_ms) => op.until_ms = Some(until_ms),
+                TaskCommand::Snooze { until_ms } => op.until_ms = Some(until_ms),
                 TaskCommand::Link(key)
                 | TaskCommand::LinkSuggested(key)
                 | TaskCommand::Decline(key) => op.issue = Some(key.clone()),

@@ -349,7 +349,7 @@ impl Board {
     }
 
     pub fn snooze(&self, task_id: String, until_ms: u64) -> Result<String, BoardError> {
-        self.user_op(TaskCommand::Snooze(until_ms), &task_id)
+        self.user_op(TaskCommand::Snooze { until_ms }, &task_id)
     }
 
     pub fn unsnooze(&self, task_id: String) -> Result<String, BoardError> {

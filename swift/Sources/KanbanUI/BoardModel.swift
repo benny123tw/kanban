@@ -69,8 +69,7 @@ public final class BoardModel {
   public private(set) var scoped: BoardProjection?
   public private(set) var chosenScope: BoardScope?
   public private(set) var isRefreshing = false
-  /// A live read failure reported while the last good board stays on screen.
-  public private(set) var issue: String?
+  public private(set) var liveUpdateFailure: String?
   public let dataDirectory: String
 
   public var section: BoardSection {
@@ -530,7 +529,7 @@ public final class BoardModel {
       guard revision > appliedRevision else { return }
       appliedRevision = revision
       clockMs = wallClockMs()
-      issue = nil
+      liveUpdateFailure = nil
       timeoutShown = false
       apply(.success(snapshot))
       resumeWaiters(through: revision)
@@ -552,7 +551,7 @@ public final class BoardModel {
     if projection == nil {
       phase = .failed(message)
     } else {
-      issue = message
+      liveUpdateFailure = message
       timeoutShown = false
     }
   }
@@ -585,7 +584,7 @@ public final class BoardModel {
       await waitForRevision(revision)
       guard isCurrent(session) else { return false }
       if timeoutShown {
-        issue = nil
+        liveUpdateFailure = nil
         timeoutShown = false
       }
       await ensureLiveDetail(reread: true)
@@ -599,7 +598,7 @@ public final class BoardModel {
       case .RefreshTimedOut(let message)?:
         // A snapshot that arrived meanwhile is newer than this report.
         if appliedRevision == shownBefore {
-          issue = message
+          liveUpdateFailure = message
           timeoutShown = true
         }
         return true
@@ -935,13 +934,6 @@ public final class BoardModel {
 
   var handoff: String? { canActOnDetail ? detailReadThisVisit?.handoff : nil }
 
-  public func assign(
-    session sessionKey: String, to taskID: String, on surface: FilingSurface = .board
-  ) async -> ActionOutcome {
-    guard claimingSessions.insert(sessionKey).inserted else { return .failed("Already being filed") }
-    return await assignReserved(sessionKey, to: taskID, on: surface)
-  }
-
   private enum FilingEnd {
     case ended(Result<String, any Error>)
     case stopped(ActionOutcome)
@@ -1156,17 +1148,16 @@ public final class BoardModel {
   public func dropSession(_ sessionKey: String, on taskID: String) -> Bool {
     guard sessionKey == draggedSession else { return false }
     draggedSession = nil
-    return startAssign(session: sessionKey, to: taskID)
+    return startAssign(session: sessionKey, to: taskID) != nil
   }
 
   /// Reserves the session before the task starts, so nothing else can claim it in between.
   @discardableResult
   public func startAssign(
     session sessionKey: String, to taskID: String, on surface: FilingSurface = .board
-  ) -> Bool {
-    guard claimingSessions.insert(sessionKey).inserted else { return false }
-    Task { _ = await assignReserved(sessionKey, to: taskID, on: surface) }
-    return true
+  ) -> Task<ActionOutcome, Never>? {
+    guard claimingSessions.insert(sessionKey).inserted else { return nil }
+    return Task { await assignReserved(sessionKey, to: taskID, on: surface) }
   }
 
   public func beginEditing(_ field: DetailField) {

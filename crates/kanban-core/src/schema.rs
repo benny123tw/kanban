@@ -116,7 +116,7 @@ pub enum Kind {
     TurnError,
     Interrupted,
     SessionEnd,
-    Ignored,
+    Other,
 }
 
 const BLOCKING_NOTIFICATIONS: &[&str] = &[
@@ -148,14 +148,14 @@ impl Event {
             "Notification" => match self.detail.notification_type.as_deref() {
                 Some(t) if BLOCKING_NOTIFICATIONS.contains(&t) => Kind::Blocked,
                 // Claude's idle_prompt reports inactivity and must never put a session in needs_input.
-                _ => Kind::Ignored,
+                _ => Kind::Other,
             },
             "PostToolUse" | "PostToolUseFailure" => Kind::ToolDone,
             "Stop" => Kind::TurnEnd,
             "StopFailure" => Kind::TurnError,
             "Interrupt" => Kind::Interrupted,
             "SessionEnd" => Kind::SessionEnd,
-            _ => Kind::Ignored,
+            _ => Kind::Other,
         }
     }
 
@@ -400,16 +400,10 @@ mod tests {
             mk("Notification", Some("permission_prompt")).kind(),
             Kind::Blocked
         );
-        assert_eq!(
-            mk("Notification", Some("idle_prompt")).kind(),
-            Kind::Ignored
-        );
-        assert_eq!(
-            mk("Notification", Some("auth_success")).kind(),
-            Kind::Ignored
-        );
+        assert_eq!(mk("Notification", Some("idle_prompt")).kind(), Kind::Other);
+        assert_eq!(mk("Notification", Some("auth_success")).kind(), Kind::Other);
         assert_eq!(mk("PermissionRequest", None).kind(), Kind::Blocked);
         assert_eq!(mk("Interrupt", None).kind(), Kind::Interrupted);
-        assert_eq!(mk("PreCompact", None).kind(), Kind::Ignored);
+        assert_eq!(mk("PreCompact", None).kind(), Kind::Other);
     }
 }

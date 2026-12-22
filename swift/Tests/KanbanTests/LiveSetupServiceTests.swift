@@ -59,9 +59,9 @@ func configOverridesRejectPathsThatAreNotValidAbsolutePaths(_ path: String?) {
   let earlierFrame = "startup\0KANBAN-SETUP\0/old/claude\0/old/codex\0"
   let lastFrame = "\0KANBAN-SETUP\0\0/new/codex/KANBAN-SETUP\0"
   let output = Data((earlierFrame + lastFrame).utf8)
-  let overrides = LiveSetupService.parseConfigOverrides(output)
-  #expect(overrides == .init(claude: nil, codex: "/new/codex/KANBAN-SETUP"))
-  #expect(LiveSetupService.parseConfigOverrides(Data("\0KANBAN-SETUP\0\0\0".utf8)) == .init())
+  let overrides = { LiveSetupService.parseProbe($0, count: 2).map(LiveSetupService.ConfigOverrides.init(probed:)) }
+  #expect(overrides(output) == .init(claude: nil, codex: "/new/codex/KANBAN-SETUP"))
+  #expect(overrides(Data("\0KANBAN-SETUP\0\0\0".utf8)) == .init())
 }
 
 @Test(arguments: [
@@ -72,7 +72,7 @@ func configOverridesRejectPathsThatAreNotValidAbsolutePaths(_ path: String?) {
   "\0KANBAN-SETUP\0/claude\0/codex\0\0KANBAN-SETUP\0",
 ])
 func configProbeRejectsMissingOrMalformedFrames(_ output: String) {
-  #expect(LiveSetupService.parseConfigOverrides(Data(output.utf8)) == nil)
+  #expect(LiveSetupService.parseProbe(Data(output.utf8), count: 2) == nil)
 }
 
 @MainActor

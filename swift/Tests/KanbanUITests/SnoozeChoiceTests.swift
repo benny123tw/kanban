@@ -34,7 +34,7 @@ extension SnoozeChoice {
 @Test func thePickerStartsTomorrowAtNine() throws {
   let choice = try picker()
   #expect(choice.end == (try date("2026-12-19T09:00:00")))
-  #expect(choice.minute == 9 * 60)
+  #expect(choice.minuteOfDay == 9 * 60)
   #expect(choice.monthTitle == "December 2026")
 
   let newYearsEve = try picker(now: "2026-12-31T22:00:00")
@@ -163,12 +163,12 @@ func aTimeReadsBackAsTheLocaleWritesIt(locale: String) throws {
 @Test func anInvalidTimeKeepsTheLastOne() throws {
   var choice = try picker()
   choice.chooseTime(typed: "6 pm")
-  #expect(choice.minute == 18 * 60)
+  #expect(choice.minuteOfDay == 18 * 60)
   choice.chooseTime(typed: "25:00")
-  #expect(choice.minute == 18 * 60)
+  #expect(choice.minuteOfDay == 18 * 60)
   #expect(plain(choice.timeText) == "6:00 PM")
   choice.chooseTime(typed: "7")
-  #expect(choice.minute == 7 * 60)
+  #expect(choice.minuteOfDay == 7 * 60)
 }
 
 @Test(
@@ -248,17 +248,17 @@ func aDayIsItsNumberAloneInTheLocalesDigits(locale: String, number: String) thro
 @Test func aTimeTheDaySkipsBecomesTheTimeTheSnoozeEnds() throws {
   var spring = try picker(now: "2026-03-07T10:00:00")
   spring.chooseTime(typed: "2:30")
-  #expect(spring.minute == 3 * 60)
+  #expect(spring.minuteOfDay == 3 * 60)
   #expect(plain(spring.timeText) == "3:00 AM")
   #expect(spring.end == (try date("2026-03-08T03:00:00")))
 
   var later = try picker(now: "2026-03-07T10:00:00").chosen("2026-03-09", at: 2, 30)
-  #expect(later.minute == 2 * 60 + 30)
+  #expect(later.minuteOfDay == 2 * 60 + 30)
   later.move(byDays: -1)
-  #expect(later.minute == 3 * 60)
+  #expect(later.minuteOfDay == 3 * 60)
   #expect(plain(later.timeText) == "3:00 AM")
 
   var autumn = try picker(now: "2026-10-31T10:00:00")
   autumn.chooseTime(typed: "1:34")
-  #expect(autumn.minute == 60 + 34)
+  #expect(autumn.minuteOfDay == 60 + 34)
 }

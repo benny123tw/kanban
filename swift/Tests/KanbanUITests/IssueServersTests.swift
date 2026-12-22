@@ -91,7 +91,7 @@ final class FakeIssueConnections: IssueConnectionsProtocol, @unchecked Sendable 
   }
 
   func checkCertificate(
-    system: IssueSystem, server id: String, certificate: TrustedCertificate
+    system: IssueSystem, reviewedServerId id: String, certificate: TrustedCertificate
   ) throws -> CheckedIssueServer {
     let server = lock.withLock {
       certificates.append(certificate)

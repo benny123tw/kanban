@@ -465,7 +465,10 @@ fn a_server_that_fails_after_it_gave_an_issue_leaves_the_rest_as_they_were() {
     let tried = f.problems().into_iter().filter(|problem| *problem == busy);
     assert_eq!(tried.count(), 0, "{:?}", f.problems());
     let asked = server.requests().len();
-    assert!(asked <= 10 + REQUESTS_AT_ONCE + 1, "{asked} requests");
+    assert!(
+        asked <= 10 + REQUESTS_AT_ONCE_PER_SERVER + 1,
+        "{asked} requests"
+    );
 }
 
 #[test]
@@ -587,7 +590,7 @@ fn a_few_requests_run_at_once() {
     let server = Server::new(move |path, stream| {
         let now = running.fetch_add(1, Ordering::SeqCst) + 1;
         seen.fetch_max(now, Ordering::SeqCst);
-        if now == REQUESTS_AT_ONCE {
+        if now == REQUESTS_AT_ONCE_PER_SERVER {
             full.open();
         }
         if asked(path) != Some(1) {
@@ -600,7 +603,7 @@ fn a_few_requests_run_at_once() {
     (1..=30).for_each(|number| f.link(&auth(number)));
     f.refresh().unwrap();
     assert_eq!(issues_asked(&server)[0], 1, "the first request is alone");
-    assert_eq!(most.load(Ordering::SeqCst), REQUESTS_AT_ONCE);
+    assert_eq!(most.load(Ordering::SeqCst), REQUESTS_AT_ONCE_PER_SERVER);
     assert_eq!(f.problems(), [None; 30]);
 }
 
@@ -821,7 +824,7 @@ fn a_token_refused_during_a_round_marks_every_issue_left() {
         assert_eq!(problem, Some(IssueProblem::TokenRefused), "{number}");
     }
     assert!(
-        server.requests().len() <= 2 + REQUESTS_AT_ONCE,
+        server.requests().len() <= 2 + REQUESTS_AT_ONCE_PER_SERVER,
         "{:?}",
         paths(&server)
     );

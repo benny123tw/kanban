@@ -266,15 +266,15 @@ fn a_trusted_certificate_counts_only_within_its_dates() {
     for (validity, reason) in [
         (
             Validity {
-                from: days(-800),
-                to: days(-400),
+                from_secs: days(-800),
+                to_secs: days(-400),
             },
             RefusalReason::Expired,
         ),
         (
             Validity {
-                from: days(10),
-                to: days(300),
+                from_secs: days(10),
+                to_secs: days(300),
             },
             RefusalReason::NotValidYet,
         ),

@@ -142,7 +142,7 @@ func leavingBeforeTheQuestionComesKeepsItFromOpening(way: WayToCancel) async thr
   model.cancelFiling(ofSession: loose)
   await dismissing.value
 
-  #expect(model.startAssign(session: loose, to: "KAN-4"))
+  #expect(model.startAssign(session: loose, to: "KAN-4") != nil)
   #expect(await eventually { model.branchQuestion(on: .board) != nil || model.claimingSessions.isEmpty })
   let question = try #require(model.branchQuestion(on: .board))
   model.answer(question, with: nil)
@@ -153,7 +153,7 @@ func leavingBeforeTheQuestionComesKeepsItFromOpening(way: WayToCancel) async thr
 @Test(.endsHangs) func returnInThePopoverFilesOnlyThisSession() async throws {
   let (model, directory) = try await sharedBranchModel()
   defer { try? FileManager.default.removeItem(at: directory) }
-  let filing = Task { await model.assign(session: loose, to: "KAN-4", on: .popover) }
+  let filing = try #require(model.startAssign(session: loose, to: "KAN-4", on: .popover))
   #expect(await eventually { model.branchQuestion(on: .popover) != nil })
   let question = try #require(model.branchQuestion(on: .popover))
   let window = NSWindow(
@@ -178,14 +178,14 @@ func leavingBeforeTheQuestionComesKeepsItFromOpening(way: WayToCancel) async thr
   let (model, directory) = try await sharedBranchModel()
   defer { try? FileManager.default.removeItem(at: directory) }
 
-  let first = Task { await model.assign(session: loose, to: "KAN-4", on: .popover) }
+  let first = try #require(model.startAssign(session: loose, to: "KAN-4", on: .popover))
   #expect(await eventually { model.branchQuestion(on: .popover) != nil })
-  let second = Task { await model.assign(session: neighbor, to: "KAN-5", on: .board) }
+  let second = try #require(model.startAssign(session: neighbor, to: "KAN-5", on: .board))
   #expect(await first.value == .cancelled)
   let question = try #require(model.branchQuestion(on: .board))
   #expect(question.sessionKey == neighbor)
 
-  #expect(await model.assign(session: loose, to: "KAN-4", on: .board) == .cancelled)
+  #expect(await model.startAssign(session: loose, to: "KAN-4", on: .board)?.value == .cancelled)
   #expect(model.branchQuestion(on: .board) == question)
   model.answer(question, with: .onlyThisSession)
   #expect(await second.value == .assigned(taskID: "KAN-5"))
@@ -199,7 +199,7 @@ extension PaletteWindowTests {
     try putTwoSessionsOnOneBranch(in: hosted.directory)
     await hosted.model.refresh()
 
-    let filing = Task { await hosted.model.assign(session: loose, to: "KAN-4") }
+    let filing = try #require(hosted.model.startAssign(session: loose, to: "KAN-4"))
     #expect(await eventually(in: hosted.window) { hosted.window.attachedSheet != nil })
     let sheet = try #require(hosted.window.attachedSheet)
     let content = try #require(sheet.contentView)

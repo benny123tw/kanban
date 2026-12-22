@@ -15,7 +15,7 @@ import Testing
   #expect(!assignable.contains("KAN-7"))
   #expect(assignable.first == "KAN-1")
 
-  #expect(await model.assign(session: "codex:loose", to: "kan-4") == .assigned(taskID: "KAN-4"))
+  #expect(await model.startAssign(session: "codex:loose", to: "kan-4")?.value == .assigned(taskID: "KAN-4"))
   #expect(model.projection?.unassigned.isEmpty == true)
   #expect(model.selectedTaskID == "KAN-4")
   #expect(model.unassignedNotice == nil)
@@ -37,7 +37,7 @@ import Testing
   let log = directory.appendingPathComponent("tasks.jsonl")
   let before = try Data(contentsOf: log)
 
-  let done = await model.assign(session: "codex:loose", to: "KAN-7")
+  let done = await model.startAssign(session: "codex:loose", to: "KAN-7")?.value
   guard case .failed(let message) = done else {
     Issue.record("expected a refusal, got \(done)")
     return
@@ -45,11 +45,11 @@ import Testing
   #expect(message.contains("KAN-7 is done"))
   #expect(model.unassignedNotice == .failed(message))
 
-  #expect(await model.assign(session: "codex:loose", to: "KAN-99") == .failed("That session or task no longer exists"))
+  #expect(await model.startAssign(session: "codex:loose", to: "KAN-99")?.value == .failed("That session or task no longer exists"))
   #expect(try Data(contentsOf: log) == before)
 
-  #expect(await model.assign(session: "codex:loose", to: "KAN-4") == .assigned(taskID: "KAN-4"))
-  #expect(await model.assign(session: "codex:loose", to: "KAN-5") == .failed("Already assigned to KAN-4"))
+  #expect(await model.startAssign(session: "codex:loose", to: "KAN-4")?.value == .assigned(taskID: "KAN-4"))
+  #expect(await model.startAssign(session: "codex:loose", to: "KAN-5")?.value == .failed("Already assigned to KAN-4"))
   #expect(model.unassignedNotice == .failed("Already assigned to KAN-4"))
 }
 
@@ -61,7 +61,7 @@ import Testing
   await model.refresh()
   await model.open("KAN-5")
 
-  #expect(await model.assign(session: "codex:loose", to: "KAN-4") == .assigned(taskID: "KAN-4"))
+  #expect(await model.startAssign(session: "codex:loose", to: "KAN-4")?.value == .assigned(taskID: "KAN-4"))
   #expect(model.openTaskID == "KAN-5")
 }
 
@@ -77,7 +77,7 @@ import Testing
   #expect(model.dropSession("codex:loose", on: "KAN-4"))
   #expect(!model.dropSession("codex:loose", on: "KAN-5"))
   #expect(model.claimingSessions == ["codex:loose"])
-  #expect(await model.assign(session: "codex:loose", to: "KAN-5") == .failed("Already being filed"))
+  #expect(model.startAssign(session: "codex:loose", to: "KAN-5") == nil)
   #expect(await eventually { model.projection?.unassigned.isEmpty == true && model.claimingSessions.isEmpty })
   let snapshot = try Board(dataDir: directory.path).snapshot()
   #expect(snapshot.tasks.first { $0.id == "KAN-4" }?.sessions.contains { $0.key == "codex:loose" } == true)
@@ -92,7 +92,7 @@ import Testing
   _ = try Board(dataDir: directory.path).markDone(taskId: "KAN-4")
   #expect(model.projection?.assignableTasks.contains { $0.id == "KAN-4" } == true)
 
-  guard case .failed = await model.assign(session: "codex:loose", to: "KAN-4") else {
+  guard case .failed? = await model.startAssign(session: "codex:loose", to: "KAN-4")?.value else {
     Issue.record("expected a refusal")
     return
   }

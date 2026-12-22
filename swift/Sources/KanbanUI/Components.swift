@@ -423,8 +423,7 @@ struct ShortcutLabel: View {
 
 struct AgentAvatars: View {
   let agents: [AgentBadge]
-  /// Matches the surface behind the avatars so overlaps read as separate circles.
-  var ring: Color
+  var surface: Color
 
   var body: some View {
     HStack(spacing: -4) {
@@ -440,7 +439,7 @@ struct AgentAvatars: View {
         }
         .frame(width: Theme.Metric.avatarSize, height: Theme.Metric.avatarSize)
         .background(Circle().fill(Theme.avatar))
-        .overlay(Circle().stroke(ring, lineWidth: 2))
+        .overlay(Circle().stroke(surface, lineWidth: 2))
       }
     }
     .accessibilityElement(children: .ignore)
@@ -565,7 +564,7 @@ struct TaskCardView: View {
           Text(card.id).font(Theme.Font.meta).foregroundStyle(Theme.inkTertiary)
           if card.pinned { PinGlyph() }
           Spacer(minLength: 4)
-          AgentAvatars(agents: card.agents, ring: hovering ? Theme.cardHover : Theme.card)
+          AgentAvatars(agents: card.agents, surface: hovering ? Theme.cardHover : Theme.card)
         }
         Text(card.title)
           .font(Theme.Font.title)
@@ -746,7 +745,7 @@ struct AttentionRow: View {
             .lineLimit(1)
             .frame(maxWidth: .infinity, alignment: .leading)
           if let agent = item.agent {
-            AgentAvatars(agents: [agent], ring: Theme.window)
+            AgentAvatars(agents: [agent], surface: Theme.window)
           }
           if tagged, let tag = item.tag {
             ProjectTag(name: tag)
@@ -839,7 +838,7 @@ struct TaskListRow: View {
               .truncationMode(.middle)
               .frame(width: Theme.Metric.listBranchWidth, alignment: .leading)
           }
-          AgentAvatars(agents: card.agents, ring: Theme.window)
+          AgentAvatars(agents: card.agents, surface: Theme.window)
             .frame(width: 32, alignment: .trailing)
           Text(card.sessionsText)
             .font(Theme.Font.meta)
