@@ -59,6 +59,13 @@ extension PaletteWindowTests {
     await window.update()
   }
 
+  /// Return as the keyboard sends it: to a button that takes it, or else to the field that has the keyboard
+  private static func pressReturn(in window: NSWindow) async throws {
+    let taken = window.performKeyEquivalent(with: try keyEvent(36, "\r", []))
+    if !taken, let editor = window.firstResponder as? NSTextView { editor.insertNewline(nil) }
+    await window.update()
+  }
+
   /// Types each text and Return, which goes to the next field and connects from the last one.
   private static func enter(_ texts: [String], in sheet: NSWindow) async throws {
     for text in texts {
@@ -164,7 +171,12 @@ extension PaletteWindowTests {
       }
 
       f.fake.connectError = nil
-      try await Self.press(36, "\r", in: window)
+      #expect(window.firstResponder is NSTextView, "a field has the keyboard")
+      try await Self.pressReturn(in: window)
+      for _ in 0..<5 { await window.update() }
+      #expect(f.fake.sentTokens.count == 1, "Return trusts no certificate")
+      #expect(window.isEnabled("Trust and Connect") == true)
+      try window.press("Trust and Connect")
       #expect(await eventually(in: window) { f.fake.server(.jira)?.trustedCertificate == refused.certificate })
       #expect(f.fake.sentTokens.map(\.trusted) == [nil, refused.certificate])
     }
@@ -238,6 +250,39 @@ extension PaletteWindowTests {
         await eventually(in: window) {
           window.speaks("Connected · certificate trusted in Kanban only · checked just now")
         })
+    }
+  }
+
+  @Test func aRefusedCertificateIsReviewedAndTrustedWithTheConnectionsToken() async throws {
+    let f = try Fixture()
+    defer { f.directory.remove() }
+    let jira = f.fake.add(.jira, Fixture.jira)
+    let refused = Fixture.refused()
+    f.fake.checkErrors[.jira] = .UntrustedCertificate(message: Fixture.untrusted, certificate: refused)
+    let keymap = TemporaryKeymap()
+    let (window, _) = Self.settingsWindow(f, keymap: keymap.keymap)
+    defer { window.close() }
+
+    try await withVoiceOver {
+      await f.servers.check()
+      #expect(await eventually(in: window) { window.speaks("Review Jira Certificate…") })
+      #expect(!window.speaks("Change Jira Token…"))
+      try window.press("Review Jira Certificate…")
+      #expect(await eventually(in: window) { window.attachedSheet != nil })
+      let sheet = try #require(window.attachedSheet)
+      #expect(await eventually(in: sheet) { sheet.speaks("Trust the certificate of jira.acme.test") })
+      #expect(sheet.speaks(Fixture.untrusted))
+      #expect(!sheet.speaks("Trusted until now"))
+      #expect(Self.values(of: "SHA-256", in: sheet) == [refused.certificate.fingerprint])
+      f.fake.checkErrors[.jira] = nil
+      try await Self.pressReturn(in: sheet)
+      for _ in 0..<5 { await sheet.update() }
+      #expect(f.fake.checkedCertificates.isEmpty, "Return trusts no certificate")
+      try sheet.press("Trust Certificate")
+      #expect(await eventually(in: window) { window.attachedSheet == nil })
+      let trusted = try #require(f.fake.server(.jira))
+      #expect(trusted.id != jira.id && trusted.trustedCertificate == refused.certificate)
+      #expect(f.fake.sentTokens.isEmpty)
     }
   }
 

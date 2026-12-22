@@ -72,7 +72,7 @@ public struct LinkedIssue: Hashable, Sendable {
   var needsSettings: Bool {
     guard host != nil else { return true }
     return switch problem {
-    case .tokenRefused, .noPermission, .noToken, .certificateChanged: true
+    case .tokenRefused, .noPermission, .noToken, .untrustedCertificate, .certificateChanged: true
     default: false
     }
   }

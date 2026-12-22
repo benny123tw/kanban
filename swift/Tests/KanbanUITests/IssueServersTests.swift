@@ -96,13 +96,19 @@ final class FakeIssueConnections: IssueConnectionsProtocol, @unchecked Sendable 
     return Checked(lock.withLock { newServer(system, address, trusted) })
   }
 
-  func checkCertificate(system: IssueSystem, certificate: TrustedCertificate) throws -> CheckedIssueServer {
+  func checkCertificate(
+    system: IssueSystem, server id: String, certificate: TrustedCertificate
+  ) throws -> CheckedIssueServer {
     let server = lock.withLock {
       certificates.append(certificate)
       return saved[system]
     }
     if let certificateError { throw certificateError }
     guard let server else { throw IssueConnectionError.Other(message: "Kanban isn’t connected to \(system.name).") }
+    guard server.id == id else {
+      throw IssueConnectionError.Other(
+        message: "The connection to \(system.name) changed while you reviewed the certificate.")
+    }
     return Checked(lock.withLock { newServer(system, server.address.url, certificate) })
   }
 
@@ -153,6 +159,7 @@ struct IssueServersFixture {
         return board
       }, defaults: MemoryDefaults())
     servers = IssueServersModel(connections: fake, board: board) { [announced] in announced.texts.append($0) }
+    servers.trustDelay = .zero
   }
 
   /// A sheet with both fields filled in
@@ -427,9 +434,12 @@ struct IssueServersFixture {
     #expect(sheet.offered == refused)
     #expect(sheet.neededField == .token)
     #expect(f.fake.sentTokens.map(\.trusted) == [nil])
+    #expect(!(await sheet.connect()), "a Connect that saw no certificate, such as Return, trusts none")
+    #expect(!(await sheet.connect(trusting: Fixture.refused("b"))))
+    #expect(f.fake.sentTokens.count == 1)
 
     f.fake.connectError = .Token(message: "Jira refused the token.")
-    #expect(!(await sheet.connect()))
+    #expect(!(await sheet.connect(trusting: refused)))
     #expect(f.fake.sentTokens.last?.trusted == refused.certificate)
     #expect(sheet.offered == nil, "only a refused certificate is offered")
     #expect(f.fake.server(.jira) == nil)
@@ -437,9 +447,34 @@ struct IssueServersFixture {
     f.fake.connectError = .UntrustedCertificate(message: Fixture.untrusted, certificate: refused)
     #expect(!(await sheet.connect()))
     f.fake.connectError = nil
-    #expect(await sheet.connect())
+    #expect(await sheet.connect(trusting: refused))
     #expect(f.fake.sentTokens.last?.trusted == refused.certificate)
     #expect(try #require(f.fake.server(.jira)).trustedCertificate == refused.certificate)
+  }
+
+  /// A click meant for one certificate never trusts another that took its place, nor one that has just appeared.
+  @Test func trustWaitsUntilTheCertificateOnOfferWasOnScreen() async throws {
+    let f = try Fixture()
+    defer { f.directory.remove() }
+    f.servers.trustDelay = .milliseconds(300)
+    let sheet = f.filledSheet(.jira, Fixture.jira)
+    let (first, second) = (Fixture.refused("a"), Fixture.refused("b"))
+    f.fake.connectError = .UntrustedCertificate(message: Fixture.untrusted, certificate: first)
+    #expect(!(await sheet.connect()))
+    #expect(sheet.offered == first && !sheet.canConnect)
+    #expect(!(await sheet.connect(trusting: first)))
+    #expect(f.fake.sentTokens.count == 1)
+    #expect(await eventually { sheet.canConnect })
+
+    f.fake.connectError = .UntrustedCertificate(message: Fixture.untrusted, certificate: second)
+    #expect(!(await sheet.connect(trusting: first)))
+    #expect(sheet.offered == second && !sheet.canConnect)
+    #expect(await eventually { sheet.canConnect })
+    #expect(!(await sheet.connect(trusting: first)), "the click was meant for the certificate before")
+    #expect(f.fake.sentTokens.map(\.trusted) == [nil, first.certificate])
+    f.fake.connectError = nil
+    #expect(await sheet.connect(trusting: second))
+    #expect(f.fake.server(.jira)?.trustedCertificate == second.certificate)
   }
 
   @Test func anOfferBelongsToItsAddress() async throws {
@@ -500,11 +535,16 @@ struct IssueServersFixture {
     await f.servers.check()
     let check = try #require(f.servers.lastCheck(of: jira))
     #expect(check.problem == Fixture.changed)
-    #expect(check.changedCertificate == shown)
+    #expect(check.offeredCertificate == shown && check.certificateChanged)
+
+    f.fake.checkErrors[.jira] = .UntrustedCertificate(message: Fixture.untrusted, certificate: shown)
+    await f.servers.check()
+    let untrusted = try #require(f.servers.lastCheck(of: jira))
+    #expect(untrusted.offeredCertificate == shown && !untrusted.certificateChanged)
 
     f.fake.checkErrors[.jira] = .Other(message: "jira.acme.test didn’t answer.")
     await f.servers.check()
-    #expect(f.servers.lastCheck(of: jira)?.changedCertificate == nil)
+    #expect(f.servers.lastCheck(of: jira)?.offeredCertificate == nil)
   }
 
   @Test func trustNewCertificateMakesANewConnectionOnceTheServerShowsIt() async throws {
@@ -514,20 +554,45 @@ struct IssueServersFixture {
     await f.servers.read()
     let review = CertificateReviewModel(old, shown: Fixture.refused("b"), servers: f.servers)
 
+    #expect(review.isChange)
     let another = Fixture.refused("c")
     f.fake.certificateError = .CertificateChanged(message: Fixture.changed, certificate: another)
-    #expect(!(await review.trust()))
+    #expect(!(await review.trust(Fixture.refused("b"))))
     #expect(review.error == Fixture.changed)
     #expect(review.shown == another, "the review shows what the server shows now")
     #expect(f.announced.texts == [Fixture.changed])
     #expect(f.fake.server(.jira) == old)
 
     f.fake.certificateError = nil
-    #expect(await review.trust())
+    #expect(!(await review.trust(Fixture.refused("b"))), "the click was meant for the certificate before")
+    #expect(await review.trust(another))
     #expect(f.fake.checkedCertificates == [Fixture.certificate("b"), another.certificate])
     let new = try #require(f.servers.servers?[.jira])
     #expect(new.id != old.id && new.trustedCertificate == another.certificate)
     #expect(f.servers.lastCheck(of: new)?.problem == nil)
+  }
+
+  @Test func aCertificateIsTrustedAgainWithTheTokenThatTheConnectionHas() async throws {
+    let f = try Fixture()
+    defer { f.directory.remove() }
+    let jira = f.fake.add(.jira, Fixture.jira)
+    f.fake.checkErrors[.jira] = .UntrustedCertificate(message: Fixture.untrusted, certificate: Fixture.refused())
+    await f.servers.check()
+    let check = try #require(f.servers.lastCheck(of: jira))
+    let review = CertificateReviewModel(
+      jira, shown: try #require(check.offeredCertificate), reason: check.problem, servers: f.servers)
+    #expect(!review.isChange && review.reason == Fixture.untrusted)
+
+    let replaced = f.fake.add(.jira, Fixture.jira)
+    #expect(!(await review.trust(Fixture.refused())))
+    #expect(review.error == "The connection to Jira changed while you reviewed the certificate.")
+    #expect(f.fake.server(.jira) == replaced)
+
+    let again = CertificateReviewModel(replaced, shown: Fixture.refused(), servers: f.servers)
+    #expect(await again.trust(Fixture.refused()))
+    let trusted = try #require(f.fake.server(.jira))
+    #expect(trusted.id != replaced.id && trusted.trustedCertificate == Fixture.certificate())
+    #expect(f.fake.sentTokens.isEmpty, "no new token")
   }
 
   @Test func stopTrustingKeepsTheConnectionAndChecksItAgain() async throws {
@@ -566,6 +631,9 @@ struct IssueServersFixture {
     let unnamed = RefusedCertificate(issuedTo: ["a.test", "10.0.0.5"], issuedBy: "", certificate: certificate)
     #expect(CertificateBox.rows(of: unnamed).map(\.value).first == "a.test, 10.0.0.5")
     #expect(!CertificateBox.rows(of: unnamed).map(\.label).contains("Issued by"))
+    let many = ["a.test", "b.test", "c.test", "d.test", "e.test"]
+    #expect(CertificateBox.listed(many) == "a.test, b.test, c.test and 2 more")
+    #expect(CertificateBox.listed(Array(many.prefix(3))) == "a.test, b.test, c.test")
   }
 
   @Test func changeTokenStartsWithTheAddressAndAnEmptyToken() async throws {

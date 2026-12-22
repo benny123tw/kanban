@@ -40,8 +40,10 @@ public final class IssueServersModel {
     let atMs: UInt64
     /// Nil when the server took the token.
     let problem: String?
-    /// The certificate that the server showed in place of the trusted one
-    var changedCertificate: RefusedCertificate?
+    /// The certificate that macOS refused and the user can trust, with the token that the connection has
+    var offeredCertificate: RefusedCertificate?
+    /// The server showed it in place of the trusted one.
+    var certificateChanged = false
   }
 
   /// Nil until the settings file was read, and while it can't be read.
@@ -63,6 +65,8 @@ public final class IssueServersModel {
   @ObservationIgnored private let board: BoardModel
   /// Tells VoiceOver about an error that appears without the focus moving to it.
   @ObservationIgnored let announce: @MainActor (String) -> Void
+  /// How long Trust stays off after a certificate appears or changes on screen
+  @ObservationIgnored var trustDelay: Duration = .seconds(1)
 
   /// Nil when the board can't be opened, so there is no data folder.
   public convenience init?(board: BoardModel) {
@@ -130,10 +134,11 @@ public final class IssueServersModel {
       result = await board.readLedger { try connections.check(system: server.system) }
     } while outdated.contains(server.id)
     checking.remove(server.id)
-    let changed = (result.failure as? IssueConnectionError).flatMap { error in
-      if case .CertificateChanged(_, let certificate) = error { certificate } else { nil }
-    }
-    checks[server.id] = Check(atMs: Date().ms, problem: result.failure.map(Self.message), changedCertificate: changed)
+    let failure = result.failure as? IssueConnectionError
+    let changed = if case .CertificateChanged = failure { true } else { false }
+    checks[server.id] = Check(
+      atMs: Date().ms, problem: result.failure.map(Self.message), offeredCertificate: failure?.offeredCertificate,
+      certificateChanged: changed)
   }
 
   /// Asks the server, and saves nothing. The connection accepts `trusted` beside the certificates that macOS trusts.
@@ -148,11 +153,11 @@ public final class IssueServersModel {
   }
 
   /// Asks the connected server with its token whether it shows `certificate`, then saves a new connection that trusts
-  /// it. Nil once it is saved.
-  func trust(_ certificate: TrustedCertificate, of system: IssueSystem) async -> IssueConnectionError? {
+  /// it. Nil once it is saved. Nothing is trusted once `server` is no longer the connection.
+  func trust(_ certificate: TrustedCertificate, of server: IssueServer) async -> IssueConnectionError? {
     let connections = connections
     let checked = await board.readLedger {
-      try connections.checkCertificate(system: system, certificate: certificate)
+      try connections.checkCertificate(system: server.system, server: server.id, certificate: certificate)
     }
     switch checked.mapError(Self.connectionError) {
     case .success(let checked): return await save(checked)
@@ -249,6 +254,8 @@ final class IssueServerSheetModel {
   private var closed = false
   /// The certificate that the server at that address showed and macOS refused
   private var offer: (address: String, certificate: RefusedCertificate)?
+  /// Keeps Trust and Connect off for a moment after a certificate appears
+  let pause: TrustPause
   /// The certificate that the connection trusts, which a new token for the same address keeps
   @ObservationIgnored private let kept: (address: String, certificate: TrustedCertificate)?
   @ObservationIgnored private let servers: IssueServersModel
@@ -259,6 +266,7 @@ final class IssueServerSheetModel {
     self.system = system
     self.address = address
     self.servers = servers
+    pause = TrustPause(servers.trustDelay)
     kept = trusted.map { (address, $0) }
     neededField = address.isEmpty ? .address : .token
   }
@@ -288,13 +296,14 @@ final class IssueServerSheetModel {
   /// Nil when both fields have a text.
   var emptyField: Field? { Self.isBlank(address) ? .address : Self.isBlank(token) ? .token : nil }
 
-  var canConnect: Bool { emptyField == nil && !pending }
+  var canConnect: Bool { emptyField == nil && !pending && (offered == nil || pause.isOver) }
 
   /// Whether the server is connected. The check can't be stopped, so the save is a step of its own that a closed sheet
   /// never takes. Both happen on the main actor, so no close can come between the two.
-  /// An error about neither field gives the keyboard back to `field`.
-  func connect(from field: Field? = nil) async -> Bool {
-    guard canConnect, !closed else { return false }
+  /// An error about neither field gives the keyboard back to `field`. `shown` is the certificate on screen when the user
+  /// asked, which has to be the one on offer still.
+  func connect(from field: Field? = nil, trusting shown: RefusedCertificate? = nil) async -> Bool {
+    guard canConnect, !closed, shown == offered else { return false }
     work = .checking
     error = nil
     let url = parsedAddress?.url
@@ -311,8 +320,10 @@ final class IssueServerSheetModel {
       return true
     }
     error = failure.message
+    let before = offered
     offer = nil
     if let url, let offered = failure.offeredCertificate { offer = (url, offered) }
+    if let offered, offered != before { pause.start() }
     servers.announce(failure.message)
     neededField =
       switch failure {
@@ -334,34 +345,76 @@ final class IssueServerSheetModel {
   }
 }
 
-/// The review of the certificate that a server showed in place of the trusted one
+/// The review of a certificate that macOS refused for a connection: one that the server showed in place of the trusted
+/// one, or one after the user stopped trusting it
 @MainActor @Observable
 final class CertificateReviewModel: Identifiable {
   let server: IssueServer
+  /// Why macOS refused it, from the last check
+  let reason: String?
   /// Changes when the server shows yet another certificate during the review
   private(set) var shown: RefusedCertificate
   private(set) var error: String?
   private(set) var pending = false
+  /// Keeps Trust off for a moment after a certificate appears
+  let pause: TrustPause
   @ObservationIgnored private let servers: IssueServersModel
 
-  init(_ server: IssueServer, shown: RefusedCertificate, servers: IssueServersModel) {
+  init(_ server: IssueServer, shown: RefusedCertificate, reason: String? = nil, servers: IssueServersModel) {
     self.server = server
+    self.reason = reason
     self.shown = shown
     self.servers = servers
+    pause = TrustPause(servers.trustDelay)
+    pause.start()
   }
 
-  /// Whether a new connection that trusts the shown certificate is saved
-  func trust() async -> Bool {
-    guard !pending else { return false }
+  /// The connection trusts another certificate.
+  var isChange: Bool { server.trustedCertificate != nil }
+
+  var canTrust: Bool { !pending && pause.isOver }
+
+  /// Whether a new connection that trusts the shown certificate is saved. `seen` is the certificate on screen when the
+  /// user asked, which has to be the one shown still.
+  func trust(_ seen: RefusedCertificate) async -> Bool {
+    guard canTrust, seen == shown else { return false }
     pending = true
     error = nil
-    let failure = await servers.trust(shown.certificate, of: server.system)
+    let failure = await servers.trust(shown.certificate, of: server)
     pending = false
     guard let failure else { return true }
     error = failure.message
-    if let offered = failure.offeredCertificate { shown = offered }
+    if let offered = failure.offeredCertificate, offered != shown {
+      shown = offered
+      pause.start()
+    }
     servers.announce(failure.message)
     return false
+  }
+}
+
+/// Keeps a Trust button off for a moment after a certificate appears or changes on screen, so that a click meant for
+/// what was there before can't trust it.
+@MainActor @Observable
+final class TrustPause {
+  private(set) var isOver = true
+  @ObservationIgnored private var started = 0
+  @ObservationIgnored private let delay: Duration
+
+  init(_ delay: Duration) {
+    self.delay = delay
+  }
+
+  func start() {
+    started += 1
+    guard delay > .zero else { return }
+    isOver = false
+    let this = started
+    Task { [weak self, delay] in
+      try? await Task.sleep(for: delay)
+      guard let self, started == this else { return }
+      isOver = true
+    }
   }
 }
 

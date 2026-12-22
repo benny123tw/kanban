@@ -109,9 +109,10 @@ struct IssuesSettingsView: View {
   @ViewBuilder private func connected(_ server: IssueServer) -> some View {
     let system = server.system
     let check = issues.lastCheck(of: server)
-    let changed = check?.changedCertificate
+    let offered = check?.offeredCertificate
+    let changed = offered != nil && check?.certificateChanged == true
     IssueServerRow(system: system, title: server.address.host, help: server.address.url) {
-      if changed != nil {
+      if changed {
         Text("The certificate changed, so Kanban sent nothing").issueServerLine(Theme.blockedText)
       } else {
         IssueServerState(server: server, check: check)
@@ -120,9 +121,9 @@ struct IssuesSettingsView: View {
         Text(error).issueServerLine(Theme.blockedText)
       }
     } buttons: {
-      if let changed {
+      if let offered {
         Button("Review Certificate…") {
-          review = CertificateReviewModel(server, shown: changed, servers: issues)
+          review = CertificateReviewModel(server, shown: offered, reason: check?.problem, servers: issues)
         }
         .accessibilityLabel("Review \(system.name) Certificate…")
         .disabled(issues.disconnecting.contains(system))
@@ -137,7 +138,7 @@ struct IssuesSettingsView: View {
         .accessibilityLabel("Disconnect \(system.name)…")
         .disabled(issues.disconnecting.contains(system))
     }
-    if let trusted = server.trustedCertificate, changed == nil {
+    if let trusted = server.trustedCertificate, !changed {
       TrustedCertificateRow(system: system, certificate: trusted, error: issues.stopTrustingErrors[system]) {
         stopTrusting = server
       }

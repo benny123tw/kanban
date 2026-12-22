@@ -53,10 +53,8 @@ struct LinkedIssueTests {
         "jira.acme.test can’t answer right now. It may be restarting or busy. These are the last known values.", false
       ),
       (
-        .untrustedCertificate,
-        "Your Mac doesn’t trust the certificate of jira.acme.test, so Kanban sent it nothing. "
-          + "These are the last known values.",
-        false
+        .untrustedCertificate, "Your Mac doesn’t trust the certificate of jira.acme.test, so Kanban sent it nothing.",
+        true
       ),
       (
         .unexpectedAnswer,

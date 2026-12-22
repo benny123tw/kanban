@@ -17,8 +17,14 @@ struct CertificateBox: View {
   /// Everything that the user compares before trusting `refused`
   static func rows(of refused: RefusedCertificate) -> [Row] {
     let issuer = refused.issuedBy.isEmpty ? [] : [Row(label: "Issued by", value: refused.issuedBy)]
-    return [Row(label: "Issued to", value: refused.issuedTo.joined(separator: ", "))] + issuer
-      + rows(of: refused.certificate)
+    return [Row(label: "Issued to", value: listed(refused.issuedTo))] + issuer + rows(of: refused.certificate)
+  }
+
+  /// A certificate can name hundreds of hosts, and the sheet can't grow past the screen.
+  static func listed(_ names: [String]) -> String {
+    let shown = 3
+    let first = names.prefix(shown).joined(separator: ", ")
+    return names.count > shown ? "\(first) and \(names.count - shown) more" : first
   }
 
   static func rows(of certificate: TrustedCertificate, isStruckOut: Bool = false) -> [Row] {
@@ -63,7 +69,7 @@ struct CertificateBox: View {
   }
 }
 
-/// Shows the certificate that the server showed in place of the trusted one, and trusts it on request.
+/// Shows a certificate that macOS refused for a connection, and trusts it on request with the connection's token.
 struct CertificateReviewSheet: View {
   @State private var review: CertificateReviewModel
   @Environment(\.dismiss) private var dismiss
@@ -74,24 +80,33 @@ struct CertificateReviewSheet: View {
 
   var body: some View {
     let host = review.server.address.host
+    let shown = review.shown
     VStack(alignment: .leading, spacing: 8) {
-      Text("The certificate of \(host) changed")
+      Text(review.isChange ? "The certificate of \(host) changed" : "Trust the certificate of \(host)")
         .font(Theme.Font.heading)
         .padding(.bottom, 6)
         .accessibilityAddTraits(.isHeader)
-      note(
-        "Kanban trusted one certificate of this server, and the server now shows another one. Kanban sent it nothing. A server gets a new certificate when the old one is renewed, but so does anyone who poses as it."
-      )
       if let trusted = review.server.trustedCertificate {
+        note(
+          "Kanban trusted one certificate of this server, and the server now shows another one. Kanban sent it nothing. A server gets a new certificate when the old one is renewed, but so does anyone who poses as it."
+        )
         heading("Trusted until now")
         CertificateBox(rows: CertificateBox.rows(of: trusted, isStruckOut: true))
+        heading("Shown now")
+      } else {
+        note(review.reason ?? "Your Mac doesn’t trust the certificate of \(host), so Kanban sent it nothing.")
       }
-      heading("Shown now")
-      CertificateBox(rows: CertificateBox.rows(of: review.shown))
+      CertificateBox(rows: CertificateBox.rows(of: shown))
       if let error = review.error {
         note(error, Theme.blockedText)
       }
-      note("Compare it with what your browser shows, or ask whoever runs the server.")
+      if review.isChange {
+        note("Compare it with what your browser shows, or ask whoever runs the server.")
+      } else {
+        note(
+          "Compare the SHA-256 with the one your browser shows for this address, or ask whoever runs the server. If you trust it, Kanban accepts this one certificate from \(host) with the token that it has. Your Mac and other apps stay as they are. If the server gets another certificate, Kanban stops and asks you again."
+        )
+      }
       HStack(spacing: 8) {
         if review.pending {
           ProgressView().controlSize(.small)
@@ -106,10 +121,10 @@ struct CertificateReviewSheet: View {
           .buttonStyle(KanbanButtonStyle(kind: .secondary))
           .keyboardShortcut(.cancelAction)
           .disabled(review.pending)
-        Button("Trust New Certificate", action: trust)
+        // Return doesn't trust a certificate. Only a click on this button does.
+        Button(review.isChange ? "Trust New Certificate" : "Trust Certificate") { trust(shown) }
           .buttonStyle(KanbanButtonStyle(kind: .primary))
-          .keyboardShortcut(.defaultAction)
-          .disabled(review.pending)
+          .disabled(!review.canTrust)
       }
       .padding(.top, 12)
     }
@@ -135,7 +150,7 @@ struct CertificateReviewSheet: View {
       .accessibilityAddTraits(.isHeader)
   }
 
-  private func trust() {
-    Task { if await review.trust() { dismiss() } }
+  private func trust(_ shown: RefusedCertificate) {
+    Task { if await review.trust(shown) { dismiss() } }
   }
 }
