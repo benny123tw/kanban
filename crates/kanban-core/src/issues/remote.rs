@@ -16,7 +16,8 @@ pub struct GitRemote {
 }
 
 impl GitRemote {
-    /// Reads `https://host/owner/repo.git`, `ssh://git@host:2222/owner/repo.git`, and `git@host:owner/repo.git`.
+    /// Reads `https://host/owner/repo.git`, `ssh://git@host:2222/owner/repo.git`, and `git@host:owner/repo.git`. Git
+    /// also takes `git+ssh://` and `ssh+git://` for `ssh://`.
     pub fn parse(text: &str) -> Option<Self> {
         let text = text.trim();
         let (scheme, authority, path) = match text.split_once("://") {
@@ -30,7 +31,9 @@ impl GitRemote {
                 (!authority.contains('/')).then_some(("ssh", authority, path))?
             }
         };
-        let is_ssh = scheme.eq_ignore_ascii_case("ssh");
+        let is_ssh = ["ssh", "git+ssh", "ssh+git"]
+            .iter()
+            .any(|ssh| scheme.eq_ignore_ascii_case(ssh));
         let host = authority.rsplit('@').next()?;
         let address = format!("{}://{host}", if is_ssh { "http" } else { scheme });
         let (origin, rest) = split_origin(&address)?;

@@ -200,6 +200,9 @@ fn a_remote_has_to_be_on_the_connected_server() {
         ("ssh://git@git.acme.test:2222/acme/web.git", root),
         ("ssh://git@acme.test:2222/acme/web.git", below),
         ("ssh://git@[::1]:2222/acme/web.git", "http://[::1]:3000"),
+        ("git+ssh://git@git.acme.test:2222/acme/web.git", root),
+        ("ssh+git://git@git.acme.test/acme/web.git", root),
+        ("SSH://git@git.acme.test/acme/web.git", root),
     ] {
         let found = repository(remote, server);
         assert_eq!(
