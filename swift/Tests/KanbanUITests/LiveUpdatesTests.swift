@@ -170,7 +170,7 @@ func liveCreateAndRefreshShowTheirWritesWhenTheyReturn() async throws {
   let external = try Board(dataDir: directory.path).createTask(title: "Written by kan")
   await model.refresh()
   #expect(allCardIDs(model).contains(external))
-  #expect(model.issue == nil)
+  #expect(model.liveUpdateFailure == nil)
 
   await model.stopLive()
 }
@@ -246,7 +246,7 @@ func stoppedAndObsoleteSubscriptionsCannotChangeTheBoard() async throws {
   let whileStopped = try Board(dataDir: directory.path).createTask(title: "While stopped")
   await model.refresh()
   #expect(allCardIDs(model).contains(whileStopped))
-  #expect(model.issue == nil)
+  #expect(model.liveUpdateFailure == nil)
 
   await model.startLive()
   let second = try #require(model.liveObserver)
@@ -274,7 +274,7 @@ func aStoppedWorkerFallsBackToReadsAndKeepsTheBoard() async throws {
 
   try observer.onError(issue: BoardIssue(code: "worker_stopped", message: "Live updates stopped."))
   #expect(await eventually { !model.isLive })
-  #expect(model.issue == "Live updates stopped.")
+  #expect(model.liveUpdateFailure == "Live updates stopped.")
   #expect(model.phase == .ready)
   #expect(model.projection?.taskCount == shown)
 
@@ -302,13 +302,13 @@ func anUnreadableLogKeepsTheLastBoardUntilItRecovers() async throws {
   }
 
   await model.refresh()
-  #expect(await eventually { model.issue != nil })
+  #expect(await eventually { model.liveUpdateFailure != nil })
   #expect(model.phase == .ready)
   #expect(model.projection?.taskCount == shown)
 
   try FileManager.default.setAttributes([.posixPermissions: 0o644], ofItemAtPath: tasks.path)
   await model.refresh()
-  #expect(model.issue == nil)
+  #expect(model.liveUpdateFailure == nil)
   #expect(model.projection?.taskCount == shown)
 
   await model.stopLive()

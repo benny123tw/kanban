@@ -87,8 +87,8 @@ public struct PopoverView: View {
       // A bare ScrollView collapses in a window that sizes to its content.
       ScrollView(.vertical) {
         VStack(alignment: .leading, spacing: 0) {
-          if let issue = model.issue {
-            issueBanner(issue)
+          if let failure = model.liveUpdateFailure {
+            failureBanner(failure)
             Hairline()
           }
           sections(projection)
@@ -113,9 +113,9 @@ public struct PopoverView: View {
     }
   }
 
-  private func issueBanner(_ issue: String) -> some View {
+  private func failureBanner(_ failure: String) -> some View {
     HStack(alignment: .center, spacing: 10) {
-      Text(issue)
+      Text(failure)
         .font(Theme.Font.small)
         .foregroundStyle(Theme.blockedText)
         .lineLimit(3)

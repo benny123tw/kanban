@@ -392,7 +392,7 @@ fn apply_event(s: &mut Session, ev: &Event, event_order: Option<usize>) {
             s.end_reason = ev.detail.reason.clone();
             s.ended_ms = Some(ev.ts_ms);
         }
-        Kind::Ignored => {
+        Kind::Other => {
             // PreToolUse is evidence of activity even though it has no state transition of its own.
             if ev.event == "PreToolUse" {
                 if let Some(id) = ev
@@ -454,7 +454,7 @@ fn news(s: &Session, event: Kind, before: Before, asks_again: bool) -> Option<Se
         Kind::SessionStart => None,
         Kind::Blocked => (!asks_again).then_some(SessionChangeKind::NeedsInput),
         _ if s.ended || (s.raw_state == before.state && !before.ended) => None,
-        Kind::ToolDone | Kind::Ignored if last == Some(SessionChangeKind::Working) => None,
+        Kind::ToolDone | Kind::Other if last == Some(SessionChangeKind::Working) => None,
         _ => (s.raw_state == SessionState::Working).then_some(SessionChangeKind::Working),
     }
 }
@@ -871,16 +871,7 @@ const ROLLOUT_TAIL_BYTES: u64 = 1024 * 1024;
 /// The first line holds the session's metadata, including its base instructions.
 const ROLLOUT_HEADER_BYTES: u64 = 256 * 1024;
 
-pub fn effective_state(
-    s: &Session,
-    now_ms: u64,
-    cfg: &StateConfig,
-    interrupt_probe: &dyn Fn(&str) -> bool,
-) -> SessionState {
-    effective_state_and_ended(s, now_ms, cfg, interrupt_probe).0
-}
-
-pub(crate) fn effective_state_and_ended(
+pub fn effective_state_and_ended(
     s: &Session,
     now_ms: u64,
     cfg: &StateConfig,

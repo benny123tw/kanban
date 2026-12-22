@@ -350,7 +350,7 @@ final class LiveSetupService: SetupService {
       if isolatedHome {
         overrides = ConfigOverrides()
       } else if let probed {
-        overrides = ConfigOverrides(claude: Self.absolutePath(probed[0]), codex: Self.absolutePath(probed[1]))
+        overrides = ConfigOverrides(probed: probed)
         cachedOverrides.withLock { $0 = overrides }
       } else {
         overrides = configOverrides(home: home)
@@ -490,9 +490,8 @@ final class LiveSetupService: SetupService {
   private func probeConfigOverrides(home: String, timeout: DispatchTimeInterval = .seconds(3)) -> ConfigOverrides? {
     if let overridesProbe { return overridesProbe() }
     if isolatedHome { return ConfigOverrides() }
-    return probeVariables(["CLAUDE_CONFIG_DIR", "CODEX_HOME"], home: home, timeout: timeout).map {
-      ConfigOverrides(claude: Self.absolutePath($0[0]), codex: Self.absolutePath($0[1]))
-    }
+    return probeVariables(["CLAUDE_CONFIG_DIR", "CODEX_HOME"], home: home, timeout: timeout)
+      .map(ConfigOverrides.init(probed:))
   }
 
   /// The login shell's environment can differ from the app's, which comes from launchd.
@@ -520,12 +519,6 @@ final class LiveSetupService: SetupService {
       return Self.parseProbe(data, count: names.count)
     } catch {
       return nil
-    }
-  }
-
-  static func parseConfigOverrides(_ output: Data) -> ConfigOverrides? {
-    parseProbe(output, count: 2).map {
-      ConfigOverrides(claude: absolutePath($0[0]), codex: absolutePath($0[1]))
     }
   }
 
@@ -634,5 +627,12 @@ final class LiveSetupService: SetupService {
   struct ConfigOverrides: Equatable {
     var claude: String?
     var codex: String?
+  }
+}
+
+extension LiveSetupService.ConfigOverrides {
+  init(probed values: [String]) {
+    self.init(
+      claude: LiveSetupService.absolutePath(values[0]), codex: LiveSetupService.absolutePath(values[1]))
   }
 }

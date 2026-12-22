@@ -114,7 +114,7 @@ struct CommandPaletteView: View {
   }
 
   private func list(_ results: PaletteResults, selected: PaletteEntry?) -> some View {
-    let idTemplate = results.rows.compactMap(\.taskID).max { $0.count < $1.count } ?? ""
+    let longestTaskID = results.rows.compactMap(\.taskID).max { $0.count < $1.count } ?? ""
     return ScrollViewReader { proxy in
       ScrollView(.vertical) {
         LazyVStack(spacing: 0) {
@@ -127,7 +127,7 @@ struct CommandPaletteView: View {
                     .padding(.top, index == 0 ? 0 : Theme.Metric.paletteSectionGap)
                 }
                 PaletteRow(
-                  entry: entry, query: query, idTemplate: idTemplate, selected: entry.id == selected?.id,
+                  entry: entry, query: query, longestTaskID: longestTaskID, selected: entry.id == selected?.id,
                   run: { run(entry.action) }, runAlternate: entry.alternateAction.map { action in { run(action) } }
                 )
               }
@@ -202,9 +202,7 @@ private struct PaletteSectionHeader: View {
 private struct PaletteRow: View {
   let entry: PaletteEntry
   let query: String
-  /// The longest task ID listed. Every row sizes its ID column to it, so titles line up and no ID
-  /// is cut off.
-  let idTemplate: String
+  let longestTaskID: String
   let selected: Bool
   let run: () -> Void
   let runAlternate: (() -> Void)?
@@ -219,7 +217,7 @@ private struct PaletteRow: View {
         case .task(let taskID, let status, _, let issue):
           StatusGlyph(status)
           ZStack(alignment: .leading) {
-            Text(idTemplate).hidden()
+            Text(longestTaskID).hidden()
             Text(taskID)
           }
           .font(Theme.Font.meta.monospacedDigit())

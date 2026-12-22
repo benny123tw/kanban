@@ -49,10 +49,14 @@ fn events() -> Vec<Value> {
     ]
 }
 
+fn try_read(board: &Kanban, key: &str) -> Result<SessionDetail, BoardError> {
+    let logs = board.read_board_logs()?;
+    let snapshot = board.project_board(&logs, NOW, &NoGit, &|_| false);
+    logs.session_detail(&snapshot, key, board.recaps())
+}
+
 fn read(board: &Kanban, key: &str) -> SessionDetail {
-    board
-        .session_detail_with(key, NOW, &NoGit, &|_| false)
-        .unwrap()
+    try_read(board, key).unwrap()
 }
 
 fn rows(detail: &SessionDetail) -> Vec<(u64, TimelineEntryKind, Option<&str>)> {
@@ -220,7 +224,7 @@ fn the_recap_comes_from_the_agents_file_only_when_the_policy_reads_it() {
 fn an_unknown_session_is_not_found() {
     let (_dir, board) = board(&events(), &[]);
     assert!(matches!(
-        board.session_detail_with("claude:gone", NOW, &NoGit, &|_| false),
+        try_read(&board, "claude:gone"),
         Err(BoardError::NotFound(message)) if message == "session claude:gone"
     ));
 }

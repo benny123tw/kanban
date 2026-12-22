@@ -4,8 +4,8 @@ use kanban_core::board::{
 use kanban_core::reader::{parse_events, read_events_file};
 use kanban_core::schema::{normalize, to_line, EnvInfo, Event, NormalizeOptions};
 use kanban_core::session::{
-    claude_transcript_shows_interrupt, effective_state, fold_sessions, Session, SessionState,
-    StateConfig,
+    claude_transcript_shows_interrupt, effective_state_and_ended, fold_sessions, Session,
+    SessionState, StateConfig,
 };
 use kanban_core::task::{fold_tasks, TaskOp, TaskOpKind, TaskStatus};
 use kanban_core::{ClaimTarget, GitInfo, Kanban, NoGit, StaticGitResolver};
@@ -42,6 +42,15 @@ fn load_fixture(name: &str, transcript: Option<&str>) -> Vec<Event> {
             .unwrap()
         })
         .collect()
+}
+
+fn effective_state(
+    session: &Session,
+    now_ms: u64,
+    cfg: &StateConfig,
+    interrupt_probe: &dyn Fn(&str) -> bool,
+) -> SessionState {
+    effective_state_and_ended(session, now_ms, cfg, interrupt_probe).0
 }
 
 fn state_after(events: &[Event], n: usize, now: u64) -> SessionState {

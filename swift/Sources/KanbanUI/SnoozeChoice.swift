@@ -7,8 +7,7 @@ struct SnoozeChoice {
   private let calendar: Calendar
   var now: Date
   private(set) var day: Date
-  /// Minutes after midnight, at a time the chosen day has.
-  private(set) var minute: Int
+  private(set) var minuteOfDay: Int
   private(set) var month: Date
 
   init(times: SnoozeTimes, now: Date) {
@@ -20,11 +19,11 @@ struct SnoozeChoice {
     let start = times.end(of: .tomorrow, from: now)
     let clock = calendar.dateComponents([.hour, .minute], from: start)
     day = calendar.startOfDay(for: start)
-    minute = (clock.hour ?? 9) * 60 + (clock.minute ?? 0)
+    minuteOfDay = (clock.hour ?? 9) * 60 + (clock.minute ?? 0)
     month = calendar.dateInterval(of: .month, for: start)?.start ?? day
   }
 
-  var end: Date { end(at: minute) }
+  var end: Date { end(at: minuteOfDay) }
 
   var canSnooze: Bool { end > now }
 
@@ -107,14 +106,14 @@ struct SnoozeChoice {
     return isToday(day) ? "\(date), today" : date
   }
 
-  var timeText: String { text(ofTime: minute) }
+  var timeText: String { text(ofTime: minuteOfDay) }
 
   func text(ofTime minute: Int) -> String { end(at: minute).formatted(times.style.hour().minute()) }
 
   func hasPassed(time minute: Int) -> Bool { isToday(day) && end(at: minute) <= now }
 
   mutating func chooseTime(_ minute: Int) {
-    self.minute = minute
+    minuteOfDay = minute
     keepATimeTheDayHas()
   }
 
@@ -151,7 +150,7 @@ struct SnoozeChoice {
   /// would end at, so the field and the footer agree.
   private mutating func keepATimeTheDayHas() {
     let clock = calendar.dateComponents([.hour, .minute], from: end)
-    minute = (clock.hour ?? 0) * 60 + (clock.minute ?? 0)
+    minuteOfDay = (clock.hour ?? 0) * 60 + (clock.minute ?? 0)
   }
 
   private func startOfMonth(_ date: Date) -> Date {

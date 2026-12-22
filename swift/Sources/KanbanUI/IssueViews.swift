@@ -149,7 +149,7 @@ struct SuggestionBand: View {
       .foregroundStyle(Theme.inkSecondary)
     }
     .fixedSize(horizontal: false, vertical: true)
-    .frame(idealWidth: Theme.Metric.suggestionMinWidth, maxWidth: .infinity, alignment: .leading)
+    .frame(idealWidth: Theme.Metric.suggestionTextMinWidth, maxWidth: .infinity, alignment: .leading)
     .accessibilityElement(children: .combine)
   }
 

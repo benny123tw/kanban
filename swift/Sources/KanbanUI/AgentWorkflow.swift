@@ -22,8 +22,7 @@ extension AgentInstructions {
 
 enum InstructionsStatus: Equatable {
   case notFound, notAdded, added, updateAvailable, edited, notLoaded, needsReview, unreadable
-  /// The user added the same text. Kanban can take it over.
-  case matches
+  case addedByUser
 
   init(_ agent: AgentInstructions) {
     if agent.isInstalled, agent.warnings.contains(where: \.notLoaded) {
@@ -37,7 +36,7 @@ enum InstructionsStatus: Equatable {
       case .added: .added
       case .updateAvailable: .updateAvailable
       case .edited: .edited
-      case .conflict: agent.change?.kind == .adopt ? .matches : .needsReview
+      case .conflict: agent.change?.kind == .adopt ? .addedByUser : .needsReview
       case .invalid: .unreadable
       }
   }
@@ -52,14 +51,14 @@ enum InstructionsStatus: Equatable {
     case .notLoaded: "Not loaded"
     case .needsReview: "Needs review"
     case .unreadable: "Can’t read"
-    case .matches: "Added by you"
+    case .addedByUser: "Added by you"
     }
   }
 
   var isProblem: Bool {
     switch self {
     case .notLoaded, .needsReview, .unreadable: true
-    case .notFound, .notAdded, .added, .updateAvailable, .edited, .matches: false
+    case .notFound, .notAdded, .added, .updateAvailable, .edited, .addedByUser: false
     }
   }
 }

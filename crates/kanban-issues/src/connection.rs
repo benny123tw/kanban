@@ -61,20 +61,18 @@ impl<S: TokenStore> Issues<S> {
     }
 
     /// Asks the connected server with its token, trusting `certificate` in place of the one that the connection trusts,
-    /// and saves nothing. [`Issues::save`] then makes it a new connection. `server` is the ID of the connection whose
-    /// certificate the user reviewed.
+    /// and saves nothing. [`Issues::save`] then makes it a new connection.
     pub fn check_certificate(
         &self,
         system: IssueSystem,
-        server: &str,
+        reviewed_server_id: &str,
         certificate: TrustedCertificate,
     ) -> Result<CheckedServer, IssueError> {
         let servers = self.servers()?;
-        let reviewed = server;
         let server = servers
             .get(system)
             .ok_or(IssueError::NotConnected(system))?;
-        if server.id != reviewed {
+        if server.id != reviewed_server_id {
             return Err(BoardError::Invalid(format!(
                 "The connection to {} changed while you reviewed the certificate",
                 system.name()

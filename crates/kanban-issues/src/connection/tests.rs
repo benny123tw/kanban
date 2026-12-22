@@ -560,8 +560,8 @@ fn a_connection_that_does_not_work_changes_nothing() {
         let server = Server::new(move |_, stream| respond(stream, status, body));
         let error = f.connect(IssueSystem::Gitea, &server).unwrap_err();
         assert!(error.to_string().contains(message), "{error}");
-        assert!(error.reason().contains(message));
-        assert!(!error.reason().contains("Settings"), "{}", error.reason());
+        assert!(error.app_message().contains(message));
+        assert!(!error.app_message().contains("Settings"), "{}", error.app_message());
         assert_hides_the_token(&error);
         assert_eq!(f.servers().gitea.as_ref(), Some(&saved));
         assert_eq!(f.tokens.ids(), std::slice::from_ref(&saved.id));
@@ -586,13 +586,13 @@ fn only_the_app_names_the_permission_for_the_local_network() {
     let silent = error("http://gitea.local:3000", IssueProblem::NoAnswer);
     assert_eq!(silent.to_string(), "gitea.local:3000 didn’t answer.");
     assert_eq!(
-        silent.reason(),
+        silent.app_message(),
         "gitea.local:3000 didn’t answer. If it’s on your local network, turn on Kanban in System Settings › Privacy & Security › Local Network, then try again."
     );
     let here = error("http://localhost:3000", IssueProblem::NoAnswer);
-    assert_eq!(here.reason(), "localhost:3000 didn’t answer.");
+    assert_eq!(here.app_message(), "localhost:3000 didn’t answer.");
     let busy = error("http://gitea.local:3000", IssueProblem::Unavailable);
-    assert_eq!(busy.reason(), busy.to_string());
+    assert_eq!(busy.app_message(), busy.to_string());
 }
 
 #[test]
@@ -608,7 +608,7 @@ fn no_permission_for_one_issue_says_nothing_about_the_others() {
             ts_ms: 1,
             refusal: None,
         };
-        IssueError::from(error).reason()
+        IssueError::from(error).app_message()
     };
     let (jira, gitea) = (IssueSystem::Jira, IssueSystem::Gitea);
     assert_eq!(
@@ -713,7 +713,7 @@ fn a_server_without_a_connection_or_a_token_is_not_asked() {
         error(&f).to_string(),
         "Kanban isn’t connected to Jira. Connect it in Settings › Issues."
     );
-    assert_eq!(error(&f).reason(), "Kanban isn’t connected to Jira.");
+    assert_eq!(error(&f).app_message(), "Kanban isn’t connected to Jira.");
     let server = accepting_server();
     f.connect(IssueSystem::Jira, &server).unwrap();
     f.tokens.saved.lock().unwrap().clear();
@@ -721,7 +721,7 @@ fn a_server_without_a_connection_or_a_token_is_not_asked() {
         "Kanban has no Jira token for {} in the macOS keychain.",
         server.address
     );
-    assert_eq!(error(&f).reason(), reason);
+    assert_eq!(error(&f).app_message(), reason);
     assert_eq!(
         error(&f).to_string(),
         format!("{reason} Connect it again in Settings › Issues.")
@@ -775,7 +775,7 @@ fn a_certificate_that_macos_refuses_can_be_trusted_for_one_connection() {
     };
     let text = format!("Your Mac doesn’t trust the certificate of {host}: it was issued by an authority that your Mac doesn’t trust{too_long}. Kanban sent it nothing.");
     assert_eq!(error.to_string(), text);
-    assert_eq!(IssueError::from(error.clone()).reason(), text);
+    assert_eq!(IssueError::from(error.clone()).app_message(), text);
     assert_eq!((server.connections(), server.requests().len()), (1, 0));
 
     let jira = tls_connection(&server, Some(&long));
@@ -805,7 +805,7 @@ fn another_certificate_than_the_trusted_one_is_a_changed_one() {
         error.to_string(),
         format!("{text} Review it in Settings › Issues.")
     );
-    assert_eq!(IssueError::from(error).reason(), text);
+    assert_eq!(IssueError::from(error).app_message(), text);
     assert!(server.requests().is_empty());
 }
 
@@ -813,8 +813,8 @@ fn another_certificate_than_the_trusted_one_is_a_changed_one() {
 fn a_certificate_for_another_name_or_out_of_its_dates_is_not_offered() {
     let authority = TestAuthority::new();
     let expired = Validity {
-        from: crate::certificate::tests::days(-800),
-        to: crate::certificate::tests::days(-400),
+        from_secs: crate::certificate::tests::days(-800),
+        to_secs: crate::certificate::tests::days(-400),
     };
     let many = ["a.test", "b.test", "c.test", "d.test", "e.test"];
     for (certificate, reason) in [

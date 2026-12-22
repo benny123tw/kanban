@@ -45,24 +45,23 @@ impl TestCertificate {
 }
 
 pub(crate) struct Validity {
-    /// Seconds since 1970
-    pub from: u64,
-    pub to: u64,
+    pub from_secs: u64,
+    pub to_secs: u64,
 }
 
 impl Validity {
     /// Longer than macOS allows
     pub fn long() -> Self {
         Self {
-            from: days(-1),
-            to: days(5 * 365),
+            from_secs: days(-1),
+            to_secs: days(5 * 365),
         }
     }
 
     pub fn short() -> Self {
         Self {
-            from: days(-1),
-            to: days(300),
+            from_secs: days(-1),
+            to_secs: days(300),
         }
     }
 }
@@ -73,8 +72,8 @@ impl TestAuthority {
     pub fn new() -> Self {
         let key = TestKey::new();
         let validity = Validity {
-            from: days(-1),
-            to: days(3650),
+            from_secs: days(-1),
+            to_secs: days(3650),
         };
         let own_name = name(Self::NAME);
         let der = sign(
@@ -175,7 +174,7 @@ fn sign(
         tlv(INTEGER, &serial),
         algorithm.clone(),
         issuer.to_vec(),
-        sequence(&[time_of(validity.from), time_of(validity.to)]),
+        sequence(&[time_of(validity.from_secs), time_of(validity.to_secs)]),
         subject.to_vec(),
         key.public_key_info(),
         tlv(EXTENSIONS, &sequence(extensions)),
@@ -366,22 +365,22 @@ fn a_wildcard_names_one_label_below_a_name_with_a_dot() {
 #[test]
 fn the_dates_are_those_of_the_certificate() {
     let authority = TestAuthority::new();
-    for (from, to) in [
+    for (from_secs, to_secs) in [
         // 2024-03-01 and 2029-03-01, both UTCTime
         (1_709_251_200, 1_867_017_600),
         // 1970-01-01 as UTCTime, and 2050-01-01 07:08:09 as GeneralizedTime
         (0, 2_524_633_689),
     ] {
-        let validity = Validity { from, to };
+        let validity = Validity { from_secs, to_secs };
         let certificate = authority.issue(&["jira.acme.test"], validity);
         let dates = certificate.trusted();
         assert_eq!(
             (dates.not_before_ms, dates.not_after_ms),
-            (from * 1000, to * 1000)
+            (from_secs * 1000, to_secs * 1000)
         );
         let leaf = read(&certificate);
-        assert!(leaf.is_valid_at(UnixTime::since_unix_epoch(Duration::from_secs(to))));
-        assert!(!leaf.is_valid_at(UnixTime::since_unix_epoch(Duration::from_secs(to + 1))));
+        assert!(leaf.is_valid_at(UnixTime::since_unix_epoch(Duration::from_secs(to_secs))));
+        assert!(!leaf.is_valid_at(UnixTime::since_unix_epoch(Duration::from_secs(to_secs + 1))));
     }
     let before_1970 = (tlv(UTC_TIME, b"500101000000Z"), Some(0));
     let leap_day = (

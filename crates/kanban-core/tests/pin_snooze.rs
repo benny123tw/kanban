@@ -91,9 +91,13 @@ fn reminders(snapshot: &BoardSnapshot) -> Vec<(String, u64)> {
     reminders.map(|r| (r.id, r.due_ms / MIN)).collect()
 }
 
+const fn snooze(until_ms: u64) -> TaskCommand<'static> {
+    TaskCommand::Snooze { until_ms }
+}
+
 const EVERY_COMMAND: [TaskCommand; 4] = [
     TaskCommand::Pin,
-    TaskCommand::Snooze(END * MIN),
+    snooze(END * MIN),
     TaskCommand::Unpin,
     TaskCommand::Unsnooze,
 ];
@@ -125,7 +129,7 @@ fn an_agent_can_neither_pin_nor_snooze() {
     let board = Board::new();
     let id = board.task("Title");
     board.write(TaskCommand::Pin, &id, 2).unwrap();
-    board.write(TaskCommand::Snooze(END * MIN), &id, 2).unwrap();
+    board.write(snooze(END * MIN), &id, 2).unwrap();
     let log = board.log();
     for command in EVERY_COMMAND {
         for (session, by) in [
@@ -157,9 +161,9 @@ fn what_is_already_so_writes_nothing_and_a_new_snooze_replaces_the_old_one() {
     assert_eq!(writes(TaskCommand::Unsnooze, 2), 0);
     assert_eq!(writes(TaskCommand::Pin, 2), 1);
     assert_eq!(writes(TaskCommand::Pin, 3), 0);
-    assert_eq!(writes(TaskCommand::Snooze(20 * MIN), 3), 1);
-    assert_eq!(writes(TaskCommand::Snooze(END * MIN), 3), 1);
-    assert_eq!(writes(TaskCommand::Snooze(END * MIN), 4), 0);
+    assert_eq!(writes(snooze(20 * MIN), 3), 1);
+    assert_eq!(writes(snooze(END * MIN), 3), 1);
+    assert_eq!(writes(snooze(END * MIN), 4), 0);
     let task = &board.at(50).tasks[0];
     assert!(task.pinned);
     assert_eq!(task.snoozed_until_ms, Some(END * MIN));
@@ -179,7 +183,7 @@ fn a_snooze_needs_a_time_in_the_future() {
     let id = board.task("Title");
     let log = board.log();
     let snooze = |until_ms| {
-        let command = TaskCommand::Snooze(until_ms);
+        let command = snooze(until_ms);
         board.kanban.task_op(command, &id, None, "user", END * MIN)
     };
     for past in [0, END * MIN - 1, END * MIN] {
@@ -195,10 +199,10 @@ fn only_an_unfinished_task_is_pinned_or_snoozed_and_reopening_brings_neither_bac
     let board = Board::new();
     let id = board.task("Title");
     board.write(TaskCommand::Pin, &id, 2).unwrap();
-    board.write(TaskCommand::Snooze(END * MIN), &id, 2).unwrap();
+    board.write(snooze(END * MIN), &id, 2).unwrap();
     board.write(TaskCommand::Done, &id, 3).unwrap();
     let log = board.log();
-    for command in [TaskCommand::Pin, TaskCommand::Snooze(END * MIN)] {
+    for command in [TaskCommand::Pin, snooze(END * MIN)] {
         assert!(
             matches!(board.write(command, &id, 4), Err(BoardError::Invalid(message))
             if message == "KAN-1 is done. Only an unfinished task can be pinned or snoozed.")
@@ -279,7 +283,7 @@ fn a_snoozed_task_keeps_its_state_and_asks_for_nothing_until_the_time_comes() {
         .write(TaskCommand::Block("No key"), &awake, 95)
         .unwrap();
     for id in [&waiting, &blocked] {
-        board.write(TaskCommand::Snooze(END * MIN), id, 96).unwrap();
+        board.write(snooze(END * MIN), id, 96).unwrap();
     }
 
     let last = board.at_ms(END * MIN - 1);
@@ -306,9 +310,7 @@ fn a_snoozed_task_keeps_its_state_and_asks_for_nothing_until_the_time_comes() {
 fn a_question_from_during_the_snooze_does_not_notify_when_the_snooze_ends() {
     let board = Board::new();
     let id = board.task("Title");
-    board
-        .write(TaskCommand::Snooze(END * MIN), &id, 90)
-        .unwrap();
+    board.write(snooze(END * MIN), &id, 90).unwrap();
     let before = board.at(94);
     board.ask(95, &id, "a");
     board.write(TaskCommand::Block("No key"), &id, 95).unwrap();
@@ -337,16 +339,12 @@ fn a_snooze_that_no_board_showed_has_no_reminder_to_cover_a_question() {
     let board = Board::new();
     let id = board.task("Title");
     let before = board.at(90);
-    board
-        .write(TaskCommand::Snooze(END * MIN), &id, 91)
-        .unwrap();
+    board.write(snooze(END * MIN), &id, 91).unwrap();
     board.ask(95, &id, "a");
     assert_eq!(fresh(&before, &board.at(END)), ["needs-input:claude:a"]);
 
     let asked = board.at(END);
-    board
-        .write(TaskCommand::Snooze((END + 2) * MIN), &id, END + 1)
-        .unwrap();
+    board.write(snooze((END + 2) * MIN), &id, END + 1).unwrap();
     assert!(
         fresh(&asked, &board.at(END + 2)).is_empty(),
         "the question was there before"
@@ -357,9 +355,7 @@ fn a_snooze_that_no_board_showed_has_no_reminder_to_cover_a_question() {
 fn what_began_after_the_end_notifies_although_the_same_kind_was_open_before() {
     let board = Board::new();
     let id = board.task("Title");
-    board
-        .write(TaskCommand::Snooze(END * MIN), &id, 90)
-        .unwrap();
+    board.write(snooze(END * MIN), &id, 90).unwrap();
     board.ask(95, &id, "a");
     board.write(TaskCommand::Block("No key"), &id, 95).unwrap();
     let during = board.at(96);
@@ -388,9 +384,7 @@ fn what_began_after_the_end_notifies_although_the_same_kind_was_open_before() {
 fn asking_again_after_the_end_for_the_same_reason_is_not_new() {
     let board = Board::new();
     let id = board.task("Title");
-    board
-        .write(TaskCommand::Snooze(END * MIN), &id, 90)
-        .unwrap();
+    board.write(snooze(END * MIN), &id, 90).unwrap();
     board.ask(94, &id, "a");
     let call = |id: &str| json!({"tool_name": "Bash", "tool_use_id": id});
     board.event_with(94, "a", "PermissionRequest", call("asked"));
@@ -427,9 +421,7 @@ fn ending_a_snooze_yourself_does_not_notify_about_what_was_open() {
     let board = Board::new();
     let id = board.task("Title");
     board.ask(95, &id, "a");
-    board
-        .write(TaskCommand::Snooze(END * MIN), &id, 96)
-        .unwrap();
+    board.write(snooze(END * MIN), &id, 96).unwrap();
     let snoozed = board.at(97);
     board.write(TaskCommand::Unsnooze, &id, 98).unwrap();
     let awake = board.at(98);
@@ -443,9 +435,7 @@ fn a_reminder_stays_due_after_its_time_until_the_task_is_done_or_snoozed_again()
     let quiet = board.task("Quiet task");
     board.task("Never snoozed");
     assert!(board.at(2).reminders().is_empty());
-    board
-        .write(TaskCommand::Snooze(END * MIN), &quiet, 2)
-        .unwrap();
+    board.write(snooze(END * MIN), &quiet, 2).unwrap();
     let reminder = &board.at(3).reminders()[0];
     assert_eq!(
         (&*reminder.title, &*reminder.body, &*reminder.task_id),
@@ -458,9 +448,7 @@ fn a_reminder_stays_due_after_its_time_until_the_task_is_done_or_snoozed_again()
         );
     }
 
-    board
-        .write(TaskCommand::Snooze(200 * MIN), &quiet, END + 1)
-        .unwrap();
+    board.write(snooze(200 * MIN), &quiet, END + 1).unwrap();
     assert_eq!(
         reminders(&board.at(END + 1)),
         [("reminder:KAN-1".to_owned(), 200)]
@@ -469,9 +457,7 @@ fn a_reminder_stays_due_after_its_time_until_the_task_is_done_or_snoozed_again()
     assert!(board.at(103).reminders().is_empty());
     assert!(board.at(300).reminders().is_empty());
 
-    board
-        .write(TaskCommand::Snooze(400 * MIN), &quiet, 300)
-        .unwrap();
+    board.write(snooze(400 * MIN), &quiet, 300).unwrap();
     board.write(TaskCommand::Done, &quiet, 401).unwrap();
     assert!(board.at(402).reminders().is_empty());
 }

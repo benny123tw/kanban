@@ -208,7 +208,7 @@ private struct IntroColumn: View {
       HStack {
         Text(sample.id).font(Theme.Font.meta).foregroundStyle(Theme.inkTertiary)
         Spacer()
-        AgentAvatars(agents: [AgentBadge(agent: sample.agent)], ring: Theme.card)
+        AgentAvatars(agents: [AgentBadge(agent: sample.agent)], surface: Theme.card)
       }
       Text(sample.title).font(Theme.Font.title)
       HStack(spacing: 7) {

@@ -157,7 +157,7 @@ struct QuitTests {
     await model.shutdown()
     #expect(await model.createTask(title: "After quit") == .quitting)
     #expect(await model.createTask(fromSession: "codex:loose", title: "After quit") == .quitting)
-    #expect(await model.assign(session: "codex:loose", to: "KAN-6") == .quitting)
+    #expect(await model.startAssign(session: "codex:loose", to: "KAN-6")?.value == .quitting)
     await model.dismiss(sessions: ["codex:loose"]).value
     await model.archive(on: "KAN-7")
     #expect(model.detailActionError == nil)

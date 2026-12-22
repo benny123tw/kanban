@@ -32,9 +32,7 @@ impl TokenStore for FakeTokens {
     }
 }
 
-/// A Jira whose only issue is AUTH-123, or a Gitea whose only issue is acme/web#52. The test sets the answer for it and
-/// for the check of the server.
-struct Jira {
+struct FakeServer {
     address: String,
     answer: Arc<Mutex<(&'static str, &'static str)>>,
     requests: Arc<Mutex<usize>>,
@@ -46,7 +44,7 @@ const IN_PROGRESS: &str = r#"{"key": "AUTH-123", "fields": {"summary": "Login re
 const IN_REVIEW: &str = r#"{"key": "AUTH-123", "fields": {"summary": "Login redirect drops the query string",
     "status": {"name": "In Review"}, "assignee": {"displayName": "Dana Reyes"}}}"#;
 
-impl Jira {
+impl FakeServer {
     fn new() -> Self {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let address = format!("http://{}", listener.local_addr().unwrap());
@@ -143,7 +141,7 @@ fn typed(board: &Board, text: &str) -> IssueReadError {
 #[test]
 fn a_typed_text_that_names_no_issue_sends_nothing() {
     let dir = tempfile::tempdir().unwrap();
-    let (board, jira) = (board(dir.path()), Jira::new());
+    let (board, jira) = (board(dir.path()), FakeServer::new());
     connect(dir.path(), core::IssueSystem::Jira, &jira.address);
     let message = "KAN-12 is a task, not an issue. Name an issue such as AUTH-123 or acme/web#45, and write jira:KAN-12 for an issue of a Jira project named KAN.";
     let error = IssueReadError::Typed {
@@ -168,7 +166,7 @@ fn a_typed_text_that_names_no_issue_sends_nothing() {
 #[test]
 fn a_problem_of_the_server_says_whether_the_settings_can_help() {
     let dir = tempfile::tempdir().unwrap();
-    let (board, jira) = (board(dir.path()), Jira::new());
+    let (board, jira) = (board(dir.path()), FakeServer::new());
     connect(dir.path(), core::IssueSystem::Jira, &jira.address);
     jira.says("401 Unauthorized", "{}");
     let message = "Jira refused the token.".into();
@@ -193,7 +191,7 @@ fn a_problem_of_the_server_says_whether_the_settings_can_help() {
 #[test]
 fn linking_saves_the_issue_that_was_read_without_another_request() {
     let dir = tempfile::tempdir().unwrap();
-    let (board, jira) = (board(dir.path()), Jira::new());
+    let (board, jira) = (board(dir.path()), FakeServer::new());
     connect(dir.path(), core::IssueSystem::Jira, &jira.address);
     let id = board.create_task("Fix login".into(), None).unwrap();
     let address = format!("{}/browse/AUTH-123?focus=1", jira.address);
@@ -299,7 +297,7 @@ fn next(changes: &mpsc::Receiver<(u64, BoardSnapshot)>) -> Option<(u64, BoardSna
 #[test]
 fn a_refresh_publishes_only_what_changed_on_the_board() {
     let dir = tempfile::tempdir().unwrap();
-    let (board, jira) = (board(dir.path()), Jira::new());
+    let (board, jira) = (board(dir.path()), FakeServer::new());
     connect(dir.path(), core::IssueSystem::Jira, &jira.address);
     let id = board.create_task("Fix login".into(), None).unwrap();
     let read = board.read_issue("AUTH-123".into()).unwrap().read;
@@ -351,7 +349,7 @@ fn a_refresh_publishes_only_what_changed_on_the_board() {
 #[test]
 fn archived_tasks_are_refreshed_only_when_asked_for() {
     let dir = tempfile::tempdir().unwrap();
-    let (board, jira) = (board(dir.path()), Jira::new());
+    let (board, jira) = (board(dir.path()), FakeServer::new());
     connect(dir.path(), core::IssueSystem::Jira, &jira.address);
     let id = board.create_task("Fix login".into(), None).unwrap();
     let read = board.read_issue("AUTH-123".into()).unwrap().read;
@@ -414,7 +412,7 @@ fn a_return_reads_the_issues_of_open_tasks_and_a_retry_those_without_an_answer()
     let no_answer = Some(IssueProblem::NoAnswer);
     assert_eq!(tried, [no_answer, no_answer, None, no_answer]);
 
-    let jira = Jira::new();
+    let jira = FakeServer::new();
     jira.says("200 OK", r#"{"displayName": "Dana Reyes"}"#);
     connect(dir.path(), core::IssueSystem::Jira, &jira.address);
     let answered = board.refresh_issues(IssuesToRefresh::Unanswered).unwrap();
@@ -503,7 +501,7 @@ const REPO: &str = "/work/web/.git";
 #[test]
 fn a_board_suggests_the_issue_of_a_branch_only_while_that_is_on() {
     let dir = tempfile::tempdir().unwrap();
-    let (board, jira) = (board(dir.path()), Jira::new());
+    let (board, jira) = (board(dir.path()), FakeServer::new());
     connect(dir.path(), core::IssueSystem::Jira, &jira.address);
     let id = task_on(dir.path(), REPO, "fix/AUTH-123-redirect");
     task_on(dir.path(), REPO, "utf-8-names");
@@ -542,7 +540,7 @@ fn a_board_suggests_the_issue_of_a_branch_only_while_that_is_on() {
 #[test]
 fn linking_a_suggestion_uses_the_values_that_were_shown() {
     let dir = tempfile::tempdir().unwrap();
-    let (board, jira) = (board(dir.path()), Jira::new());
+    let (board, jira) = (board(dir.path()), FakeServer::new());
     connect(dir.path(), core::IssueSystem::Jira, &jira.address);
     board.set_suggests_issues(true);
     let id = task_on(dir.path(), REPO, "AUTH-123");
@@ -574,7 +572,7 @@ fn linking_a_suggestion_uses_the_values_that_were_shown() {
 #[test]
 fn a_declined_suggestion_never_comes_back() {
     let dir = tempfile::tempdir().unwrap();
-    let (board, jira) = (board(dir.path()), Jira::new());
+    let (board, jira) = (board(dir.path()), FakeServer::new());
     connect(dir.path(), core::IssueSystem::Jira, &jira.address);
     board.set_suggests_issues(true);
     let id = task_on(dir.path(), REPO, "AUTH-123");
@@ -593,7 +591,7 @@ fn a_declined_suggestion_never_comes_back() {
 #[test]
 fn the_repository_of_a_gitea_issue_comes_from_the_git_remote() {
     let dir = tempfile::tempdir().unwrap();
-    let (board, gitea) = (board(dir.path()), Jira::new());
+    let (board, gitea) = (board(dir.path()), FakeServer::new());
     let issue = r#"{"number": 52, "title": "New tokens", "state": "open", "assignees": null,
         "pull_request": null, "repository": {"full_name": "acme/web"}}"#;
     gitea.says("200 OK", issue);
@@ -632,7 +630,7 @@ fn the_repository_of_a_gitea_issue_comes_from_the_git_remote() {
 #[test]
 fn a_live_board_reads_the_saved_answers_once_suggestions_are_turned_on() {
     let dir = tempfile::tempdir().unwrap();
-    let jira = Jira::new();
+    let jira = FakeServer::new();
     connect(dir.path(), core::IssueSystem::Jira, &jira.address);
     let id = task_on(dir.path(), REPO, "AUTH-123");
     let earlier = board(dir.path());
@@ -656,7 +654,7 @@ fn a_live_board_reads_the_saved_answers_once_suggestions_are_turned_on() {
 #[test]
 fn a_live_board_publishes_a_suggestion_when_it_changes() {
     let dir = tempfile::tempdir().unwrap();
-    let (board, jira) = (board(dir.path()), Jira::new());
+    let (board, jira) = (board(dir.path()), FakeServer::new());
     connect(dir.path(), core::IssueSystem::Jira, &jira.address);
     let id = task_on(dir.path(), REPO, "AUTH-123");
     task_on(dir.path(), REPO, "utf-8-names");

@@ -58,7 +58,7 @@ impl Env {
 
 #[test]
 fn archives_preserve_list_show_and_agent_health_and_report_disk_usage() {
-    use kanban_core::paths::{EVENTS_ARCHIVE_PREFIX, EVENTS_ROTATED_FILE, TASKS_FILE};
+    use kanban_core::paths::{EVENTS_ROTATED_FILE, TASKS_FILE};
     use serde_json::json;
 
     let env = Env::new();
@@ -89,10 +89,9 @@ fn archives_preserve_list_show_and_agent_health_and_report_disk_usage() {
     let before = project();
     let agents = doctor()["agents"].clone();
     let archive = format!("4\n[0,0,{prompt}]\n[3,2,{stop}]\n");
-    let filename = format!(
-        "{EVENTS_ARCHIVE_PREFIX}00000000000000000001-00000000000000000004-1-2-ff-00000000000000000000000000000004.jsonl"
-    );
-    fs::write(env.data.join(&filename), &archive).unwrap();
+    let filename =
+        "events.archive-00000000000000000001-00000000000000000004-1-2-ff-00000000000000000000000000000004.jsonl";
+    fs::write(env.data.join(filename), &archive).unwrap();
     fs::remove_file(raw).unwrap();
     assert_eq!(project(), before);
     let report = doctor();
@@ -103,7 +102,7 @@ fn archives_preserve_list_show_and_agent_health_and_report_disk_usage() {
     let text = String::from_utf8(env.doctor(&["--app", path_str(&env.app)]).stdout).unwrap();
     assert!(text.contains("Archives     1 · "));
 
-    fs::write(env.data.join(&filename), "corrupt archive\n").unwrap();
+    fs::write(env.data.join(filename), "corrupt archive\n").unwrap();
     assert!(env.kan(&["--json", "list"]).status.success());
     let report = env.doctor(&["--app", path_str(&env.app), "--json"]);
     assert_eq!(report.status.code(), Some(1));
@@ -114,7 +113,7 @@ fn archives_preserve_list_show_and_agent_health_and_report_disk_usage() {
         .any(|finding| {
             finding["level"] == "warning"
                 && finding["code"] == "event_archive_unreadable"
-                && finding["message"].as_str().unwrap().contains(&filename)
+                && finding["message"].as_str().unwrap().contains(filename)
         }));
 }
 

@@ -83,11 +83,10 @@ enum Acme {
     .repository(id: dotfiles): (["KAN-7", "KAN-8"], ["codex:u-dot"]),
   ]
 
-  /// `projects: false` is a snapshot taken while projects.json could not be read.
-  static func snapshot(projects: Bool = true, without removed: String? = nil) -> BoardSnapshot {
+  static func snapshot(projectsReadable: Bool = true, without removed: String? = nil) -> BoardSnapshot {
     var board = KanbanUITests.snapshot(
       tasks: tasks, archived: archived, unassigned: unassigned, dismissed: dismissed, catchUp: catchUp)
-    guard projects else {
+    guard projectsReadable else {
       board.repositories = repositories.map { Repository(id: $0.id, name: $0.name, folder: $0.folder, projectId: nil) }
       board.scopes = repositories.map { ScopeMembers(scope: .repository(id: $0.id), taskIds: [], sessionKeys: []) }
       return board
@@ -260,7 +259,7 @@ enum Acme {
     let (elsewhere, _) = try await Acme.model(defaults: defaults, directory: other.url, board: board)
     #expect(elsewhere.scope == nil)
 
-    board.snapshot = Acme.snapshot(projects: false)
+    board.snapshot = Acme.snapshot(projectsReadable: false)
     await model.refresh()
     #expect(model.scope == nil)
     #expect(model.scoped?.taskCount == 9)

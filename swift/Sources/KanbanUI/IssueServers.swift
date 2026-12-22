@@ -138,7 +138,8 @@ public final class IssueServersModel {
   func trust(_ certificate: TrustedCertificate, of server: IssueServer) async -> IssueConnectionError? {
     let connections = connections
     let checked = await board.readLedger {
-      try connections.checkCertificate(system: server.system, server: server.id, certificate: certificate)
+      try connections.checkCertificate(
+        system: server.system, reviewedServerId: server.id, certificate: certificate)
     }
     switch checked.mapError(Self.connectionError) {
     case .success(let checked): return await save(checked)

@@ -128,7 +128,7 @@ struct SnoozeTimePicker: View {
     .frame(width: Theme.Metric.snoozePickerWidth)
     .defaultFocus($focus, .calendar)
     .onChange(of: model.nowMs) { choice.now = model.now }
-    .onChange(of: choice.minute) { if focus != .time { timeText = choice.timeText } }
+    .onChange(of: choice.minuteOfDay) { if focus != .time { timeText = choice.timeText } }
     .onChange(of: focus) { old, new in
       if old == .time { timeText = choice.timeText }
       if new == .calendar { showsDayRing = Self.isTab(NSApp.currentEvent) }
@@ -264,7 +264,7 @@ struct SnoozeTimePicker: View {
   }
 
   private func timeRow(_ minute: Int) -> some View {
-    let chosen = choice.minute == minute
+    let chosen = choice.minuteOfDay == minute
     let passed = choice.hasPassed(time: minute)
     let text = choice.text(ofTime: minute)
     return Button {

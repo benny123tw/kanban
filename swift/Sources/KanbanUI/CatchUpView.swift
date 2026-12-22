@@ -125,7 +125,7 @@ private struct CatchUpRowView: View {
         .foregroundStyle(Theme.inkTertiary)
     case .session:
       if let agent = row.agent {
-        AgentAvatars(agents: [agent], ring: Theme.window)
+        AgentAvatars(agents: [agent], surface: Theme.window)
           .alignmentGuide(.firstTextBaseline) { $0[.bottom] - 4 }
       }
     }
