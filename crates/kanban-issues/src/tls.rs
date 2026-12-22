@@ -86,6 +86,10 @@ pub(crate) trait Issuers: fmt::Debug + Send + Sync {
 #[derive(Debug, Default)]
 pub(crate) struct PlatformIssuers {
     /// Trusted beside those that the Mac trusts, as `rustls_platform_verifier::Verifier::new_with_extra_roots` does
+    #[cfg_attr(
+        not(target_vendor = "apple"),
+        expect(dead_code, reason = "only macOS asks about the issuer")
+    )]
     pub anchors: Vec<CertificateDer<'static>>,
 }
 
