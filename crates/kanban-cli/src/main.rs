@@ -16,8 +16,8 @@ use kanban_core::resolve::{find_session, resolve_session, ResolvedSession, Sessi
 use kanban_core::{
     ago, now_ms, BoardError, BoardSnapshot, ClaimTarget, CommandGitResolver, GitInfo, IntentSource,
     Kanban, NextStepSource, Project, RecapPolicy, RecapSource, Repository, Scope, SessionState,
-    SessionView, TaskCommand, TaskRollup, TaskStatus, TaskView, TimelineEntryKind, TypedKey,
-    DAY_MS,
+    SessionView, TaskCommand, TaskRollup, TaskStatus, TaskView, TimelineEntry, TimelineEntryKind,
+    TypedKey, DAY_MS,
 };
 use kanban_issues::IssueError;
 use serde_json::{json, Value};
@@ -699,6 +699,33 @@ fn state_label(s: SessionState) -> &'static str {
     }
 }
 
+fn timeline_label(entry: &TimelineEntry) -> &'static str {
+    match entry.kind {
+        TimelineEntryKind::Created => "created",
+        TimelineEntryKind::Claimed => "claimed",
+        TimelineEntryKind::Released => "released",
+        TimelineEntryKind::Note => "note",
+        TimelineEntryKind::Blocked => "blocked",
+        TimelineEntryKind::Unblocked => "unblocked",
+        TimelineEntryKind::Done => "done",
+        TimelineEntryKind::Reopened => "reopened",
+        TimelineEntryKind::Archived => "archived",
+        TimelineEntryKind::Unarchived => "unarchived",
+        TimelineEntryKind::IntentEdited if entry.text.is_some() => "intent set",
+        TimelineEntryKind::IntentEdited => "intent cleared",
+        TimelineEntryKind::NextStepEdited if entry.text.is_some() => "next step set",
+        TimelineEntryKind::NextStepEdited => "next step cleared",
+        TimelineEntryKind::IssueLinked => "linked",
+        TimelineEntryKind::IssueUnlinked => "unlinked",
+        TimelineEntryKind::SessionStarted => "session started",
+        TimelineEntryKind::SessionWorking => "working",
+        TimelineEntryKind::SessionNeedsInput => "needs input",
+        TimelineEntryKind::SessionIdle => "idle",
+        TimelineEntryKind::SessionEnded => "session ended",
+        TimelineEntryKind::LastActivity => "last activity",
+    }
+}
+
 fn session_line(now: u64, s: &SessionView) -> String {
     let mut line = format!(
         "{:<6} {:<10} {:<20} {}  · {}",
@@ -916,30 +943,7 @@ fn cmd_show(ctx: &Ctx, id: &str) -> Result<(), BoardError> {
     }
     println!("  timeline:");
     for entry in &detail.timeline {
-        let kind = match entry.kind {
-            TimelineEntryKind::Created => "created",
-            TimelineEntryKind::Claimed => "claimed",
-            TimelineEntryKind::Released => "released",
-            TimelineEntryKind::Note => "note",
-            TimelineEntryKind::Blocked => "blocked",
-            TimelineEntryKind::Unblocked => "unblocked",
-            TimelineEntryKind::Done => "done",
-            TimelineEntryKind::Reopened => "reopened",
-            TimelineEntryKind::Archived => "archived",
-            TimelineEntryKind::Unarchived => "unarchived",
-            TimelineEntryKind::IntentEdited if entry.text.is_some() => "intent set",
-            TimelineEntryKind::IntentEdited => "intent cleared",
-            TimelineEntryKind::NextStepEdited if entry.text.is_some() => "next step set",
-            TimelineEntryKind::NextStepEdited => "next step cleared",
-            TimelineEntryKind::IssueLinked => "linked",
-            TimelineEntryKind::IssueUnlinked => "unlinked",
-            TimelineEntryKind::SessionStarted => "session started",
-            TimelineEntryKind::SessionWorking => "working",
-            TimelineEntryKind::SessionNeedsInput => "needs input",
-            TimelineEntryKind::SessionIdle => "idle",
-            TimelineEntryKind::SessionEnded => "session ended",
-            TimelineEntryKind::LastActivity => "last activity",
-        };
+        let kind = timeline_label(entry);
         let actor = entry
             .agent
             .as_deref()
