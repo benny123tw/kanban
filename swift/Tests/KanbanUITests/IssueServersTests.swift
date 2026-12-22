@@ -21,6 +21,7 @@ final class FakeIssueConnections: IssueConnectionsProtocol, @unchecked Sendable 
     let system: IssueSystem
     let address: String
     let token: String
+    var trusted: TrustedCertificate?
   }
 
   private let lock = NSLock()
@@ -30,11 +31,14 @@ final class FakeIssueConnections: IssueConnectionsProtocol, @unchecked Sendable 
   private var answeredConnects = 0
   private var sent: [Sent] = []
   private var disconnects = 0
+  private var certificates: [TrustedCertificate] = []
   nonisolated(unsafe) var readError: IssueConnectionError?
   nonisolated(unsafe) var checkErrors: [IssueSystem: IssueConnectionError] = [:]
   nonisolated(unsafe) var connectError: IssueConnectionError?
   nonisolated(unsafe) var saveError: IssueConnectionError?
   nonisolated(unsafe) var disconnectError: IssueConnectionError?
+  nonisolated(unsafe) var certificateError: IssueConnectionError?
+  nonisolated(unsafe) var stopTrustingError: IssueConnectionError?
   /// Each holds its call on the way back, once the server or the keychain has answered.
   nonisolated(unsafe) var checks: Hold?
   nonisolated(unsafe) var connects: Hold?
@@ -46,24 +50,26 @@ final class FakeIssueConnections: IssueConnectionsProtocol, @unchecked Sendable 
   /// What every `connect` got, in order
   var sentTokens: [Sent] { lock.withLock { sent } }
   var disconnectCalls: Int { lock.withLock { disconnects } }
+  /// What every `checkCertificate` got, in order
+  var checkedCertificates: [TrustedCertificate] { lock.withLock { certificates } }
   /// How many calls of `connect` have an answer
   var connectAnswers: Int { lock.withLock { answeredConnects } }
 
   func server(_ system: IssueSystem) -> IssueServer? { lock.withLock { saved[system] } }
 
   @discardableResult
-  func add(_ system: IssueSystem, _ address: String) -> IssueServer {
+  func add(_ system: IssueSystem, _ address: String, trusting trusted: TrustedCertificate? = nil) -> IssueServer {
     lock.withLock {
-      let server = newServer(system, address)
+      let server = newServer(system, address, trusted)
       saved[system] = server
       return server
     }
   }
 
-  private func newServer(_ system: IssueSystem, _ address: String) -> IssueServer {
+  private func newServer(_ system: IssueSystem, _ address: String, _ trusted: TrustedCertificate?) -> IssueServer {
     guard let address = issueServerAddress(system: system, text: address) else { fatalError("no address: \(address)") }
     nextID += 1
-    return IssueServer(id: "\(nextID)", system: system, address: address)
+    return IssueServer(id: "\(nextID)", system: system, address: address, trustedCertificate: trusted)
   }
 
   func servers() throws -> [IssueServer] {
@@ -80,12 +86,29 @@ final class FakeIssueConnections: IssueConnectionsProtocol, @unchecked Sendable 
     if let error { throw error }
   }
 
-  func connect(system: IssueSystem, address: String, token: String) throws -> CheckedIssueServer {
-    lock.withLock { sent.append(Sent(system: system, address: address, token: token)) }
+  func connect(
+    system: IssueSystem, address: String, token: String, trusted: TrustedCertificate?
+  ) throws -> CheckedIssueServer {
+    lock.withLock { sent.append(Sent(system: system, address: address, token: token, trusted: trusted)) }
     connects?.wait()
     defer { lock.withLock { answeredConnects += 1 } }
     if let connectError { throw connectError }
-    return Checked(lock.withLock { newServer(system, address) })
+    return Checked(lock.withLock { newServer(system, address, trusted) })
+  }
+
+  func checkCertificate(system: IssueSystem, certificate: TrustedCertificate) throws -> CheckedIssueServer {
+    let server = lock.withLock {
+      certificates.append(certificate)
+      return saved[system]
+    }
+    if let certificateError { throw certificateError }
+    guard let server else { throw IssueConnectionError.Other(message: "Kanban isn’t connected to \(system.name).") }
+    return Checked(lock.withLock { newServer(system, server.address.url, certificate) })
+  }
+
+  func stopTrusting(system: IssueSystem) throws {
+    if let stopTrustingError { throw stopTrustingError }
+    lock.withLock { saved[system]?.trustedCertificate = nil }
   }
 
   func save(checked: CheckedIssueServer) throws -> IssueServer {
@@ -143,6 +166,21 @@ struct IssueServersFixture {
   func problem(_ system: IssueSystem) -> String? {
     servers.servers?[system].flatMap(servers.lastCheck(of:))?.problem
   }
+
+  /// 1 Mar 2024 to 1 Mar 2029, at noon
+  nonisolated static func certificate(_ digit: Character = "a") -> TrustedCertificate {
+    TrustedCertificate(
+      sha256: "3fa2910c" + String(repeating: digit, count: 52) + "2a9c", notBeforeMs: 1_709_294_400_000,
+      notAfterMs: 1_867_060_800_000)
+  }
+
+  nonisolated static func refused(_ digit: Character = "a") -> RefusedCertificate {
+    RefusedCertificate(issuedTo: ["jira.acme.test"], issuedBy: "Acme Internal CA", certificate: certificate(digit))
+  }
+
+  nonisolated static let untrusted =
+    "Your Mac doesn’t trust the certificate of jira.acme.test: it is valid for longer than macOS allows. Kanban sent it nothing."
+  nonisolated static let changed = "The certificate of jira.acme.test changed, so Kanban sent it nothing."
 }
 
 /// Settings › Issues and its sheet, without their views.
@@ -378,6 +416,158 @@ struct IssueServersFixture {
     #expect(f.fake.checkedSystems.isEmpty, "Connect has just checked the token")
   }
 
+  @Test func connectTrustsARefusedCertificateOnlyWhenTheConnectionThenWorks() async throws {
+    let f = try Fixture()
+    defer { f.directory.remove() }
+    let sheet = f.filledSheet(.jira, Fixture.jira)
+    let refused = Fixture.refused()
+    f.fake.connectError = .UntrustedCertificate(message: Fixture.untrusted, certificate: refused)
+    #expect(!(await sheet.connect(from: .token)))
+    #expect(sheet.error == Fixture.untrusted)
+    #expect(sheet.offered == refused)
+    #expect(sheet.neededField == .token)
+    #expect(f.fake.sentTokens.map(\.trusted) == [nil])
+
+    f.fake.connectError = .Token(message: "Jira refused the token.")
+    #expect(!(await sheet.connect()))
+    #expect(f.fake.sentTokens.last?.trusted == refused.certificate)
+    #expect(sheet.offered == nil, "only a refused certificate is offered")
+    #expect(f.fake.server(.jira) == nil)
+
+    f.fake.connectError = .UntrustedCertificate(message: Fixture.untrusted, certificate: refused)
+    #expect(!(await sheet.connect()))
+    f.fake.connectError = nil
+    #expect(await sheet.connect())
+    #expect(f.fake.sentTokens.last?.trusted == refused.certificate)
+    #expect(try #require(f.fake.server(.jira)).trustedCertificate == refused.certificate)
+  }
+
+  @Test func anOfferBelongsToItsAddress() async throws {
+    let f = try Fixture()
+    defer { f.directory.remove() }
+    let sheet = f.filledSheet(.jira, Fixture.jira)
+    let refused = Fixture.refused()
+    f.fake.connectError = .UntrustedCertificate(message: Fixture.untrusted, certificate: refused)
+    #expect(!(await sheet.connect()))
+    sheet.address = "https://other.acme.test"
+    #expect(sheet.offered == nil)
+    f.fake.connectError = nil
+    #expect(await sheet.connect())
+    #expect(f.fake.sentTokens.last?.trusted == nil)
+    #expect(f.fake.server(.jira)?.trustedCertificate == nil)
+  }
+
+  @Test func cancelAfterARefusedCertificateSavesNothing() async throws {
+    let f = try Fixture()
+    defer { f.directory.remove() }
+    let sheet = f.filledSheet(.jira, Fixture.jira)
+    f.fake.connectError = .UntrustedCertificate(message: Fixture.untrusted, certificate: Fixture.refused())
+    #expect(!(await sheet.connect()))
+    sheet.close()
+    f.fake.connectError = nil
+    #expect(!(await sheet.connect()))
+    #expect(f.fake.sentTokens.count == 1)
+    #expect(f.fake.server(.jira) == nil)
+  }
+
+  @Test func changeTokenKeepsTheTrustedCertificateOfTheSameAddress() async throws {
+    let f = try Fixture()
+    defer { f.directory.remove() }
+    let pinned = Fixture.certificate()
+    let before = f.fake.add(.jira, Fixture.jira, trusting: pinned)
+    let sheet = IssueServerSheetModel(
+      .jira, address: before.address.url, trusted: before.trustedCertificate, servers: f.servers)
+    sheet.token = Fixture.typed
+    #expect(sheet.offered == nil)
+    #expect(await sheet.connect())
+    #expect(f.fake.sentTokens.last?.trusted == pinned)
+    let after = try #require(f.fake.server(.jira))
+    #expect(after.id != before.id && after.trustedCertificate == pinned)
+
+    let moved = IssueServerSheetModel(.jira, address: after.address.url, trusted: pinned, servers: f.servers)
+    moved.address = "https://jira.acme.test:8443"
+    moved.token = Fixture.typed
+    #expect(await moved.connect())
+    #expect(f.fake.sentTokens.last?.trusted == nil, "the certificate is one of the old address")
+  }
+
+  @Test func aCheckTellsOfAChangedCertificate() async throws {
+    let f = try Fixture()
+    defer { f.directory.remove() }
+    let jira = f.fake.add(.jira, Fixture.jira, trusting: Fixture.certificate())
+    let shown = Fixture.refused("b")
+    f.fake.checkErrors[.jira] = .CertificateChanged(message: Fixture.changed, certificate: shown)
+    await f.servers.check()
+    let check = try #require(f.servers.lastCheck(of: jira))
+    #expect(check.problem == Fixture.changed)
+    #expect(check.changedCertificate == shown)
+
+    f.fake.checkErrors[.jira] = .Other(message: "jira.acme.test didn’t answer.")
+    await f.servers.check()
+    #expect(f.servers.lastCheck(of: jira)?.changedCertificate == nil)
+  }
+
+  @Test func trustNewCertificateMakesANewConnectionOnceTheServerShowsIt() async throws {
+    let f = try Fixture()
+    defer { f.directory.remove() }
+    let old = f.fake.add(.jira, Fixture.jira, trusting: Fixture.certificate())
+    await f.servers.read()
+    let review = CertificateReviewModel(old, shown: Fixture.refused("b"), servers: f.servers)
+
+    let another = Fixture.refused("c")
+    f.fake.certificateError = .CertificateChanged(message: Fixture.changed, certificate: another)
+    #expect(!(await review.trust()))
+    #expect(review.error == Fixture.changed)
+    #expect(review.shown == another, "the review shows what the server shows now")
+    #expect(f.announced.texts == [Fixture.changed])
+    #expect(f.fake.server(.jira) == old)
+
+    f.fake.certificateError = nil
+    #expect(await review.trust())
+    #expect(f.fake.checkedCertificates == [Fixture.certificate("b"), another.certificate])
+    let new = try #require(f.servers.servers?[.jira])
+    #expect(new.id != old.id && new.trustedCertificate == another.certificate)
+    #expect(f.servers.lastCheck(of: new)?.problem == nil)
+  }
+
+  @Test func stopTrustingKeepsTheConnectionAndChecksItAgain() async throws {
+    let f = try Fixture()
+    defer { f.directory.remove() }
+    let jira = f.fake.add(.jira, Fixture.jira, trusting: Fixture.certificate())
+    await f.servers.check()
+    #expect(f.fake.checkedSystems == [.jira])
+
+    f.fake.stopTrustingError = .Other(message: "The disk is full (/data).")
+    await f.servers.stopTrusting(.jira)
+    #expect(f.servers.stopTrustingErrors == [.jira: "Still trusted. The disk is full (/data)."])
+    #expect(f.announced.texts == ["Still trusted. The disk is full (/data)."])
+    #expect(f.servers.servers?[.jira] == jira)
+    #expect(f.fake.checkedSystems == [.jira])
+
+    f.fake.stopTrustingError = nil
+    f.fake.checkErrors[.jira] = .Other(message: Fixture.untrusted)
+    await f.servers.stopTrusting(.jira)
+    #expect(f.servers.stopTrustingErrors.isEmpty)
+    let kept = try #require(f.servers.servers?[.jira])
+    #expect(kept.id == jira.id && kept.trustedCertificate == nil)
+    #expect(f.fake.checkedSystems == [.jira, .jira])
+    #expect(f.problem(.jira) == Fixture.untrusted)
+  }
+
+  @Test func aCertificateReadsAsBrowsersShowIt() {
+    let certificate = IssueServersFixture.certificate()
+    #expect(certificate.validity == "1 Mar 2024 to 1 Mar 2029")
+    #expect(certificate.lastDay == "1 Mar 2029")
+    #expect(certificate.shortFingerprint == "3F A2 91 … 2A 9C")
+    #expect(certificate.fingerprint.hasPrefix("3F A2 91 0C AA AA"))
+    #expect(certificate.fingerprint.count == 32 * 3 - 1)
+    let rows = CertificateBox.rows(of: IssueServersFixture.refused())
+    #expect(rows.map(\.label) == ["Issued to", "Issued by", "Valid", "SHA-256"])
+    let unnamed = RefusedCertificate(issuedTo: ["a.test", "10.0.0.5"], issuedBy: "", certificate: certificate)
+    #expect(CertificateBox.rows(of: unnamed).map(\.value).first == "a.test, 10.0.0.5")
+    #expect(!CertificateBox.rows(of: unnamed).map(\.label).contains("Issued by"))
+  }
+
   @Test func changeTokenStartsWithTheAddressAndAnEmptyToken() async throws {
     let f = try Fixture()
     defer { f.directory.remove() }
@@ -514,6 +704,11 @@ struct IssueServersFixture {
     #expect(found("linked tasks", issues: f.servers) == ["Tasks linked to Jira"])
     #expect(found("connect…", issues: f.servers).isEmpty)
     #expect(found("gitea", issues: f.servers) == ["Gitea"])
+    #expect(found("certificate", issues: f.servers).isEmpty)
+    f.fake.add(.gitea, Fixture.gitea, trusting: Fixture.certificate())
+    await f.servers.read()
+    #expect(found("certificate", issues: f.servers) == ["Gitea"])
+    #expect(found("stop trusting", issues: f.servers) == ["Gitea"])
     for query in ["token", "issues", "server"] {
       #expect(found(query, issues: f.servers).starts(with: ["Jira"]), "\(query)")
     }

@@ -47,6 +47,7 @@ struct LinkedIssueTests {
       (.tokenRefused, "Jira refused the token.", true),
       (.noPermission, "Jira accepted the token, but it can’t read this issue.", true),
       (.noToken, "Kanban couldn’t read the token for jira.acme.test from the macOS keychain.", true),
+      (.certificateChanged, "The certificate of jira.acme.test changed, so Kanban sent it nothing.", true),
       (
         .unavailable,
         "jira.acme.test can’t answer right now. It may be restarting or busy. These are the last known values.", false

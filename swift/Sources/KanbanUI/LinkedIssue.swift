@@ -51,6 +51,7 @@ public struct LinkedIssue: Hashable, Sendable {
     case .noAnswer: "\(host) didn’t answer."
     case .unavailable: "\(host) can’t answer right now. It may be restarting or busy."
     case .untrustedCertificate: "Your Mac doesn’t trust the certificate of \(host), so Kanban sent it nothing."
+    case .certificateChanged: "The certificate of \(host) changed, so Kanban sent it nothing."
     case .tokenRefused: "\(system.name) refused the token."
     case .noPermission: "\(system.name) accepted the token, but it can’t read this issue."
     case .notFound: "Deleted, or your token can’t see it."
@@ -71,7 +72,7 @@ public struct LinkedIssue: Hashable, Sendable {
   var needsSettings: Bool {
     guard host != nil else { return true }
     return switch problem {
-    case .tokenRefused, .noPermission, .noToken: true
+    case .tokenRefused, .noPermission, .noToken, .certificateChanged: true
     default: false
     }
   }

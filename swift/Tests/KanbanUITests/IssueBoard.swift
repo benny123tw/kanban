@@ -7,7 +7,7 @@ import Testing
 func issueServer(_ system: IssueSystem, id: String? = nil) -> IssueServer {
   let address = system == .jira ? "https://jira.acme.test" : "https://git.acme.test"
   guard let parsed = issueServerAddress(system: system, text: address) else { fatalError("no address: \(address)") }
-  return IssueServer(id: id ?? system.name, system: system, address: parsed)
+  return IssueServer(id: id ?? system.name, system: system, address: parsed, trustedCertificate: nil)
 }
 
 /// An issue as the core reports it, with the address that it builds. A key with a `#` is Gitea's.

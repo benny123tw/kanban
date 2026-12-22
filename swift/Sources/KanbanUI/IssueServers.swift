@@ -18,7 +18,17 @@ extension IssueSystem {
 extension IssueConnectionError {
   var message: String {
     switch self {
-    case .Address(let message), .Token(let message), .Other(let message): message
+    case .Address(let message), .Token(let message), .Other(let message), .UntrustedCertificate(let message, _),
+      .CertificateChanged(let message, _):
+      message
+    }
+  }
+
+  /// The certificate that macOS refused and the user can trust for the connection
+  var offeredCertificate: RefusedCertificate? {
+    switch self {
+    case .UntrustedCertificate(_, let certificate), .CertificateChanged(_, let certificate): certificate
+    case .Address, .Token, .Other: nil
     }
   }
 }
@@ -30,6 +40,8 @@ public final class IssueServersModel {
     let atMs: UInt64
     /// Nil when the server took the token.
     let problem: String?
+    /// The certificate that the server showed in place of the trusted one
+    var changedCertificate: RefusedCertificate?
   }
 
   /// Nil until the settings file was read, and while it can't be read.
@@ -38,6 +50,7 @@ public final class IssueServersModel {
   var readError: String? { reading.value?.failure.map(Self.message) }
   private(set) var disconnecting: Set<IssueSystem> = []
   private(set) var disconnectErrors: [IssueSystem: String] = [:]
+  private(set) var stopTrustingErrors: [IssueSystem: String] = [:]
 
   /// By the ID of the server, which is new for each connection. A result that comes after its server was disconnected or
   /// replaced therefore never shows.
@@ -94,6 +107,7 @@ public final class IssueServersModel {
 
   func paneOpened() async {
     disconnectErrors = [:]
+    stopTrustingErrors = [:]
     await check()
   }
 
@@ -116,16 +130,58 @@ public final class IssueServersModel {
       result = await board.readLedger { try connections.check(system: server.system) }
     } while outdated.contains(server.id)
     checking.remove(server.id)
-    checks[server.id] = Check(atMs: Date().ms, problem: result.failure.map(Self.message))
+    let changed = (result.failure as? IssueConnectionError).flatMap { error in
+      if case .CertificateChanged(_, let certificate) = error { certificate } else { nil }
+    }
+    checks[server.id] = Check(atMs: Date().ms, problem: result.failure.map(Self.message), changedCertificate: changed)
   }
 
-  /// Asks the server, and saves nothing.
+  /// Asks the server, and saves nothing. The connection accepts `trusted` beside the certificates that macOS trusts.
   func connect(
-    _ system: IssueSystem, address: String, token: String
+    _ system: IssueSystem, address: String, token: String, trusting trusted: TrustedCertificate?
   ) async -> Result<CheckedIssueServer, IssueConnectionError> {
     let connections = connections
-    return await board.readLedger { try connections.connect(system: system, address: address, token: token) }
-      .mapError(Self.connectionError)
+    return await board.readLedger {
+      try connections.connect(system: system, address: address, token: token, trusted: trusted)
+    }
+    .mapError(Self.connectionError)
+  }
+
+  /// Asks the connected server with its token whether it shows `certificate`, then saves a new connection that trusts
+  /// it. Nil once it is saved.
+  func trust(_ certificate: TrustedCertificate, of system: IssueSystem) async -> IssueConnectionError? {
+    let connections = connections
+    let checked = await board.readLedger {
+      try connections.checkCertificate(system: system, certificate: certificate)
+    }
+    switch checked.mapError(Self.connectionError) {
+    case .success(let checked): return await save(checked)
+    case .failure(let error): return error
+    }
+  }
+
+  /// The connection keeps its token and trusts only what macOS trusts. It is checked again at once.
+  func stopTrusting(_ system: IssueSystem) async {
+    stopTrustingErrors[system] = nil
+    let connections = connections
+    let result = await board.writeLedger { try connections.stopTrusting(system: system) }
+    let failure: String? =
+      switch result {
+      case .failure(let error): Self.message(for: error)
+      case nil: "Kanban is quitting."
+      case .success: nil
+      }
+    if let failure {
+      let message = "Still trusted. \(failure)"
+      stopTrustingErrors[system] = message
+      announce(message)
+    }
+    await read()
+    guard let server = servers?[system], server.trustedCertificate == nil else { return }
+    // A check on the way may still trust the certificate, so it asks again.
+    checks[server.id] = nil
+    outdated.insert(server.id)
+    await check(server)
   }
 
   /// Nil once the server and its token are saved.
@@ -191,17 +247,38 @@ final class IssueServerSheetModel {
   private(set) var neededField: Field?
   private var work: Work?
   private var closed = false
+  /// The certificate that the server at that address showed and macOS refused
+  private var offer: (address: String, certificate: RefusedCertificate)?
+  /// The certificate that the connection trusts, which a new token for the same address keeps
+  @ObservationIgnored private let kept: (address: String, certificate: TrustedCertificate)?
   @ObservationIgnored private let servers: IssueServersModel
 
-  init(_ system: IssueSystem, address: String = "", servers: IssueServersModel) {
+  init(
+    _ system: IssueSystem, address: String = "", trusted: TrustedCertificate? = nil, servers: IssueServersModel
+  ) {
     self.system = system
     self.address = address
     self.servers = servers
+    kept = trusted.map { (address, $0) }
     neededField = address.isEmpty ? .address : .token
   }
 
   /// Nil while `address` is not the address of a server.
   var parsedAddress: IssueServerAddress? { issueServerAddress(system: system, text: address) }
+
+  /// The certificate that Connect trusts, shown until the address changes
+  var offered: RefusedCertificate? {
+    guard let offer, offer.address == parsedAddress?.url else { return nil }
+    return offer.certificate
+  }
+
+  private var trusted: TrustedCertificate? {
+    if let offered { return offered.certificate }
+    guard let kept, issueServerAddress(system: system, text: kept.address)?.url == parsedAddress?.url else {
+      return nil
+    }
+    return kept.certificate
+  }
 
   var pending: Bool { work != nil }
 
@@ -220,7 +297,8 @@ final class IssueServerSheetModel {
     guard canConnect, !closed else { return false }
     work = .checking
     error = nil
-    let result = await servers.connect(system, address: address, token: token)
+    let url = parsedAddress?.url
+    let result = await servers.connect(system, address: address, token: token, trusting: trusted)
     guard !closed else { return false }
     var failure = result.failure
     if case .success(let checked) = result {
@@ -233,12 +311,14 @@ final class IssueServerSheetModel {
       return true
     }
     error = failure.message
+    offer = nil
+    if let url, let offered = failure.offeredCertificate { offer = (url, offered) }
     servers.announce(failure.message)
     neededField =
       switch failure {
       case .Address: .address
       case .Token: .token
-      case .Other: field
+      case .Other, .UntrustedCertificate, .CertificateChanged: field
       }
     return false
   }
@@ -251,5 +331,59 @@ final class IssueServerSheetModel {
 
   private static func isBlank(_ text: String) -> Bool {
     text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+  }
+}
+
+/// The review of the certificate that a server showed in place of the trusted one
+@MainActor @Observable
+final class CertificateReviewModel: Identifiable {
+  let server: IssueServer
+  /// Changes when the server shows yet another certificate during the review
+  private(set) var shown: RefusedCertificate
+  private(set) var error: String?
+  private(set) var pending = false
+  @ObservationIgnored private let servers: IssueServersModel
+
+  init(_ server: IssueServer, shown: RefusedCertificate, servers: IssueServersModel) {
+    self.server = server
+    self.shown = shown
+    self.servers = servers
+  }
+
+  /// Whether a new connection that trusts the shown certificate is saved
+  func trust() async -> Bool {
+    guard !pending else { return false }
+    pending = true
+    error = nil
+    let failure = await servers.trust(shown.certificate, of: server.system)
+    pending = false
+    guard let failure else { return true }
+    error = failure.message
+    if let offered = failure.offeredCertificate { shown = offered }
+    servers.announce(failure.message)
+    return false
+  }
+}
+
+extension TrustedCertificate {
+  /// `1 Mar 2024 to 1 Mar 2029`
+  var validity: String { "\(Self.day(notBeforeMs)) to \(Self.day(notAfterMs))" }
+
+  var lastDay: String { Self.day(notAfterMs) }
+
+  /// `3F A2 91 … 2A 9C`, as browsers show it
+  var fingerprint: String { pairs.joined(separator: " ") }
+
+  /// The first three and the last two pairs
+  var shortFingerprint: String { (pairs.prefix(3) + ["…"] + pairs.suffix(2)).joined(separator: " ") }
+
+  private var pairs: [String] {
+    let digits = Array(sha256.uppercased())
+    return stride(from: 0, to: digits.count, by: 2).map { String(digits[$0..<min($0 + 2, digits.count)]) }
+  }
+
+  private static func day(_ ms: UInt64) -> String {
+    Date(timeIntervalSince1970: Double(ms) / 1_000)
+      .formatted(.dateTime.day().month(.abbreviated).year().locale(Locale(identifier: "en_GB")))
   }
 }

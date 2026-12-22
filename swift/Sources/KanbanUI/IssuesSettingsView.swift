@@ -10,11 +10,14 @@ struct IssuesSettingsView: View {
   let onScreen: Bool
   @State private var sheet: SheetRequest?
   @State private var disconnecting: IssueServer?
+  @State private var stopTrusting: IssueServer?
+  @State private var review: CertificateReviewModel?
 
   private struct SheetRequest: Identifiable {
     let id = UUID()
     let system: IssueSystem
     var address = ""
+    var trusted: TrustedCertificate?
   }
 
   var body: some View {
@@ -49,7 +52,7 @@ struct IssuesSettingsView: View {
       Section {
       } footer: {
         Text(
-          "Kanban only reads issues. It never changes anything in Jira or Gitea. While the app is open it checks linked issues every 5 minutes, when you return to it, and on Refresh. For suggestions it also asks the server about the issue keys in branch names, each at most once an hour. Disconnecting deletes the token and keeps the links with their last known values."
+          "Kanban only reads issues. It never changes anything in Jira or Gitea. While the app is open it checks linked issues every 5 minutes, when you return to it, and on Refresh. For suggestions it also asks the server about the issue keys in branch names, each at most once an hour. Disconnecting deletes the token and the trusted certificate, and keeps the links with their last known values."
         )
         .font(.footnote)
         .foregroundStyle(.secondary)
@@ -62,7 +65,23 @@ struct IssuesSettingsView: View {
       if onScreen { Task { await issues.check() } }
     }
     .sheet(item: $sheet) { request in
-      IssueServerSheet(IssueServerSheetModel(request.system, address: request.address, servers: issues))
+      IssueServerSheet(
+        IssueServerSheetModel(request.system, address: request.address, trusted: request.trusted, servers: issues))
+    }
+    .sheet(item: $review) { review in
+      CertificateReviewSheet(review)
+    }
+    .alert(
+      stopTrusting.map { "Stop trusting the certificate of \($0.address.host)?" } ?? "",
+      isPresented: Binding(get: { stopTrusting != nil }, set: { if !$0 { stopTrusting = nil } }),
+      presenting: stopTrusting
+    ) { server in
+      Button("Cancel", role: .cancel) {}
+      Button("Stop Trusting", role: .destructive) { Task { await issues.stopTrusting(server.system) } }
+    } message: { server in
+      Text(
+        "Kanban then accepts only certificates that your Mac trusts, so it can’t reach \(server.address.host) until you trust this certificate again. The token and the links stay."
+      )
     }
     .alert(
       disconnecting.map { "Disconnect \($0.system.name)?" } ?? "",
@@ -89,18 +108,40 @@ struct IssuesSettingsView: View {
 
   @ViewBuilder private func connected(_ server: IssueServer) -> some View {
     let system = server.system
+    let check = issues.lastCheck(of: server)
+    let changed = check?.changedCertificate
     IssueServerRow(system: system, title: server.address.host, help: server.address.url) {
-      IssueServerState(server: server, check: issues.lastCheck(of: server))
+      if changed != nil {
+        Text("The certificate changed, so Kanban sent nothing").issueServerLine(Theme.blockedText)
+      } else {
+        IssueServerState(server: server, check: check)
+      }
       if let error = issues.disconnectErrors[system] {
         Text(error).issueServerLine(Theme.blockedText)
       }
     } buttons: {
-      Button("Change Token…") { sheet = SheetRequest(system: system, address: server.address.url) }
+      if let changed {
+        Button("Review Certificate…") {
+          review = CertificateReviewModel(server, shown: changed, servers: issues)
+        }
+        .accessibilityLabel("Review \(system.name) Certificate…")
+        .disabled(issues.disconnecting.contains(system))
+      } else {
+        Button("Change Token…") {
+          sheet = SheetRequest(system: system, address: server.address.url, trusted: server.trustedCertificate)
+        }
         .accessibilityLabel("Change \(system.name) Token…")
         .disabled(issues.disconnecting.contains(system))
+      }
       Button("Disconnect…") { disconnecting = server }
         .accessibilityLabel("Disconnect \(system.name)…")
         .disabled(issues.disconnecting.contains(system))
+    }
+    if let trusted = server.trustedCertificate, changed == nil {
+      TrustedCertificateRow(system: system, certificate: trusted, error: issues.stopTrustingErrors[system]) {
+        stopTrusting = server
+      }
+      .disabled(issues.disconnecting.contains(system))
     }
     if let linked = issues.linkedTasks(system) {
       LabeledContent("Linked tasks") { Text("\(linked)") }
@@ -159,6 +200,32 @@ private struct IssueServerRow<Lines: View, Buttons: View>: View {
   }
 }
 
+private struct TrustedCertificateRow: View {
+  let system: IssueSystem
+  let certificate: TrustedCertificate
+  let error: String?
+  let stopTrusting: () -> Void
+
+  var body: some View {
+    HStack(alignment: .firstTextBaseline, spacing: 10) {
+      VStack(alignment: .leading, spacing: 2) {
+        Text("Trusted certificate")
+        Text("Valid until \(certificate.lastDay) · SHA-256 \(certificate.shortFingerprint)")
+          .issueServerLine(.secondary)
+          .help(certificate.fingerprint)
+          .accessibilityLabel("Valid until \(certificate.lastDay), SHA-256 \(certificate.fingerprint)")
+        if let error {
+          Text(error).issueServerLine(Theme.blockedText)
+        }
+      }
+      .frame(maxWidth: .infinity, alignment: .leading)
+      Button("Stop Trusting…", action: stopTrusting)
+        .accessibilityLabel("Stop Trusting \(system.name) Certificate…")
+        .fixedSize()
+    }
+  }
+}
+
 private struct IssueServerState: View {
   let server: IssueServer
   let check: IssueServersModel.Check?
@@ -181,7 +248,9 @@ private struct IssueServerState: View {
 
   private func line(_ check: IssueServersModel.Check, _ age: String) -> String {
     guard check.problem == nil else { return "Checked \(age)" }
-    return "\(server.address.isExposed ? "Connected without encryption" : "Connected") · checked \(age)"
+    let connected = server.address.isExposed ? "Connected without encryption" : "Connected"
+    let trusted = server.trustedCertificate == nil ? "" : " · certificate trusted in Kanban only"
+    return "\(connected)\(trusted) · checked \(age)"
   }
 }
 

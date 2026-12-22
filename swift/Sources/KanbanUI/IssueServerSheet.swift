@@ -42,8 +42,15 @@ struct IssueServerSheet: View {
       if let error = sheet.error {
         note(error, Theme.blockedText)
       }
-      tokenHelp(address)
-      note(system.tokenRisk)
+      if let offered = sheet.offered, let host = address?.host {
+        CertificateBox(rows: CertificateBox.rows(of: offered))
+        note(
+          "Compare the SHA-256 with the one your browser shows for this address, or ask whoever runs the server. If you trust it, Kanban accepts this one certificate from \(host). Your Mac and other apps stay as they are. If the server gets another certificate, Kanban stops and asks you again."
+        )
+      } else {
+        tokenHelp(address)
+        note(system.tokenRisk)
+      }
       HStack(spacing: 8) {
         if sheet.pending {
           ProgressView().controlSize(.small)
@@ -61,7 +68,7 @@ struct IssueServerSheet: View {
         .buttonStyle(KanbanButtonStyle(kind: .secondary))
         .keyboardShortcut(.cancelAction)
         .disabled(sheet.saving)
-        Button("Connect", action: connect)
+        Button(sheet.offered == nil ? "Connect" : "Trust and Connect", action: connect)
           .buttonStyle(KanbanButtonStyle(kind: .primary))
           .keyboardShortcut(.defaultAction)
           .disabled(!sheet.canConnect)
