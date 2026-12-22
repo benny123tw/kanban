@@ -170,7 +170,6 @@ final class LiveSetupService: SetupService {
     return ToolsSummary(line: line, needsReplace: needsReplace)
   }
 
-  /// The name macOS shows under Files & Folders, which differs for Kanban Dev.
   static var appName: String {
     let info = Bundle.main.infoDictionary
     return info?["CFBundleDisplayName"] as? String ?? info?["CFBundleName"] as? String ?? "Kanban"
@@ -345,7 +344,7 @@ final class LiveSetupService: SetupService {
       } catch {
         return .failed(error.localizedDescription)
       }
-      // Settings shows Checking… meanwhile, and a login shell started right after launch can take longer than 3 s.
+      // A login shell started right after launch can take longer than 3 s.
       let probed = probeVariables(["CLAUDE_CONFIG_DIR", "CODEX_HOME", "PATH"], home: home, timeout: .seconds(10))
       let overrides: ConfigOverrides
       if isolatedHome {
@@ -395,7 +394,6 @@ final class LiveSetupService: SetupService {
     NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: absolutePath)])
   }
 
-  /// Shortens the setup home to `~` in what Settings shows; the home may be an isolated test home.
   static func displayReport(_ report: HealthReport, home: String) -> HealthReport {
     var report = report
     report.findings = report.findings.map { finding in
@@ -420,7 +418,7 @@ final class LiveSetupService: SetupService {
     return report
   }
 
-  /// `displayReport` for the instructions. The text and the diff stay exact.
+  /// The text and the diff stay exact.
   static func displayInstructions(_ agent: AgentInstructions, home: String) -> AgentInstructions {
     var agent = agent
     agent.filePath = displayPath(agent.filePath, home: home)
@@ -435,14 +433,12 @@ final class LiveSetupService: SetupService {
 
   private static func shorteningHome(in message: String, home: String) -> String {
     let prefix = home.hasSuffix("/") ? home : home + "/"
-    // Only a path that starts at the home counts, not one that merely contains it.
     let startOfPath = try? NSRegularExpression(
       pattern: "(^|(?<=[\\s(]))" + NSRegularExpression.escapedPattern(for: prefix))
     return startOfPath?.stringByReplacingMatches(
       in: message, range: NSRange(message.startIndex..., in: message), withTemplate: "~/") ?? message
   }
 
-  /// Kanban Dev checks the PATH it was launched with, since it never starts a login shell.
   static func searchPath(_ path: String, for name: String) -> Bool {
     path.split(separator: ":").contains { directory in
       directory.hasPrefix("/")
@@ -483,7 +479,6 @@ final class LiveSetupService: SetupService {
     }
   }
 
-  /// What the login shell says now, or the profile that the app showed when the shell does not answer.
   private func currentConfigOverrides(home: String) -> ConfigOverrides {
     guard let overrides = probeConfigOverrides(home: home, timeout: .seconds(10)) else {
       return cachedOverrides.withLock { $0 } ?? ConfigOverrides()
@@ -500,7 +495,7 @@ final class LiveSetupService: SetupService {
     }
   }
 
-  /// The values of `names` in the login shell, which can differ from the app's launchd environment.
+  /// The login shell's environment can differ from the app's, which comes from launchd.
   private func probeVariables(
     _ names: [String], home: String, timeout: DispatchTimeInterval = .seconds(3)
   ) -> [String]? {

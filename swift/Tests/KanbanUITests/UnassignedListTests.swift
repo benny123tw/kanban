@@ -5,9 +5,7 @@ import Testing
 
 @testable import KanbanUI
 
-/// Part of the serialized `PaletteWindowTests`, because these tests host the board too.
 extension PaletteWindowTests {
-  /// The newest session comes first, so `s-1` is the last row.
   private func hostSessions(_ count: Int) async throws -> Hosted {
     let hosted = try await host(showing: .board())
     hosted.board.snapshot = snapshot(
@@ -17,7 +15,6 @@ extension PaletteWindowTests {
     return hosted
   }
 
-  /// The fastest of three openings of Unassigned, each from closed.
   private static func timeToOpen(_ model: BoardModel, in view: NSView) async -> Duration {
     let window = view.window
     var fastest = Duration.seconds(60)
@@ -76,8 +73,7 @@ extension PaletteWindowTests {
     return all(view).min { $0.convert($0.bounds, to: nil).minX < $1.convert($1.bounds, to: nil).minX }
   }
 
-  /// J, K, and Dismiss on a session's page can open a session whose row the lazy list hasn't built yet. Neither end of
-  /// the list is a session's row, so the sidebar stops a little short of it.
+  /// Neither end of the list is a session's row, so the sidebar stops a little short of it.
   @Test func openingASessionScrollsTheSidebarToARowNotYetBuilt() async throws {
     let hosted = try await hostSessions(185)
     defer { hosted.close() }
@@ -101,7 +97,6 @@ extension PaletteWindowTests {
 }
 
 extension PaletteWindowTests {
-  /// A lazy list rebuilds a row's views when it scrolls back into view, and the row's state outlives them.
   @Test func aTypedTitleSurvivesScrollingOutOfViewAndBack() async throws {
     let hosted = try await hostSessions(1)
     defer { hosted.close() }

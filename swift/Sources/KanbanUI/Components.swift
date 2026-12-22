@@ -1,7 +1,6 @@
 import AppKit
 import SwiftUI
 
-/// Decorative glyph. Callers supply the accessible status label.
 public struct StatusGlyph: View {
   let kind: StatusKind
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -39,14 +38,13 @@ struct WorkingGlyph: View {
   }
 }
 
-/// Turns in Core Animation's render server. SwiftUI keeps a closed window's views alive, and a per-frame SwiftUI
-/// timeline relayouts its hosting view on every frame, even while the window is closed.
+/// Core Animation turns it, because a per-frame SwiftUI timeline relayouts its hosting view on every frame, even while
+/// the window is closed.
 struct WorkingSpinner: NSViewRepresentable {
   struct Arc {
     let side: CGFloat
     let diameter: CGFloat
     let lineWidth: CGFloat
-    /// The part of the circle that is drawn.
     let sweep: CGFloat
 
     static let glyph = Arc(side: 10, diameter: 7, lineWidth: 2, sweep: 0.75)
@@ -180,14 +178,12 @@ struct CatchUpGlyph: View {
   }
 }
 
-/// The app's three-bar mark, on a 12-unit grid scaled to `size`.
 struct BoardMark: View {
   enum Style {
     case filled(Color)
     case outlined(Color)
   }
 
-  /// The bars of a mark drawn in some bounds.
   struct Bars: Equatable {
     fileprivate static let heights: [CGFloat] = [9, 6, 3.5]
     fileprivate static let width: CGFloat = 2.6
@@ -221,7 +217,7 @@ struct BoardMark: View {
     .accessibilityHidden(true)
   }
 
-  // An inner stroke keeps the 1.1-unit gaps open; a centered stroke would close them.
+  // A centered stroke would close the gaps between the bars.
   @ViewBuilder private func bar(unit: CGFloat) -> some View {
     let shape = RoundedRectangle(cornerRadius: unit)
     switch style {
@@ -252,7 +248,6 @@ struct BoardMarkTile: View {
   }
 }
 
-/// Where the mark in a `BoardMarkTile` is, so the intro's bars can land on the guide's.
 struct BoardMarkBounds: PreferenceKey {
   static let defaultValue: Anchor<CGRect>? = nil
 
@@ -285,12 +280,9 @@ struct Keycap: View {
 
 extension EnvironmentValues {
   @Entry var showsShortcutBadges = false
-  /// Seconds the palette and Keyboard Shortcuts take to fade. Tests lengthen it to keep a closing overlay on screen.
   @Entry var overlayFade = Theme.Motion.hoverDuration
-  /// False where a whole screen is disabled while it comes in, so its buttons do not change when it is enabled.
   @Entry var dimsDisabledButtons = true
   @Entry var guideEntrance = GuideEntrance()
-  /// Tests slow the checks down to catch them part-drawn.
   @Entry var checkSpeed = 1.0
 }
 
@@ -331,7 +323,7 @@ struct ShortcutBadge: View {
   }
 }
 
-/// Names a sheet's field for the eye. The field has the same name for VoiceOver.
+/// The field has the same name for VoiceOver.
 struct SheetFieldLabel: View {
   let text: String
 
@@ -346,7 +338,6 @@ struct SheetFieldLabel: View {
 }
 
 extension View {
-  /// The box around a sheet's text field
   func sheetFieldStyle() -> some View {
     let shape = RoundedRectangle(cornerRadius: Theme.Metric.rowRadius)
     return textFieldStyle(.plain)
@@ -464,7 +455,6 @@ extension NSPasteboard {
   }
 }
 
-/// Copies `text`. The icon turns into a check and the title into “Copied”, without changing width.
 struct CopyButton: View {
   let text: String
   let label: String
@@ -506,10 +496,8 @@ struct CopyButton: View {
   }
 }
 
-/// Copies the exact resume command.
 struct CopyResumeButton: View {
   let command: String
-  /// The task or session the command resumes.
   let subject: String
   var height: CGFloat = Theme.Metric.rowButtonHeight
   var title = "Copy resume"
@@ -532,7 +520,6 @@ struct Hairline: View {
   }
 }
 
-/// The refresh icon spins only for waits over 300 ms, and then for at least one full turn.
 struct RefreshIcon: View {
   let model: BoardModel
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -562,9 +549,7 @@ struct TaskCardView: View {
   let card: TaskCard
   let now: UInt64
   let selected: Bool
-  /// Shown where the board holds more than one repository.
   var repository: String?
-  /// Takes a dropped session key and says whether it was accepted. Nil where a session cannot go.
   var dropSession: ((String) -> Bool)? = nil
   let openIssue: (LinkedIssue) -> Void
   let select: () -> Void
@@ -605,8 +590,6 @@ struct TaskCardView: View {
             .font(Theme.Font.small)
             .foregroundStyle(Theme.inkTertiary)
         }
-        // A narrow card leaves out the session count, then the repository, before the branch truncates, because the
-        // branch tells the cards apart.
         ViewThatFits(in: .horizontal) {
           footer(repository: repository, sessions: true)
           footer(repository: repository, sessions: false)
@@ -668,8 +651,7 @@ struct TaskCardView: View {
 }
 
 extension View {
-  /// The keyboard selection's ring, drawn inside the edge over any border, so it moves neither the layout nor the
-  /// text and no scroll view clips it.
+  /// Drawn inside the edge, so no scroll view clips it.
   func selectionRing(_ shown: Bool, cornerRadius: CGFloat) -> some View {
     overlay {
       if shown {
@@ -740,7 +722,6 @@ struct AttentionRow: View {
   let model: BoardModel
   var height: CGFloat = Theme.Metric.attentionRowHeight
   var selected = false
-  /// Needs you lists every project's tasks, so its rows name the project.
   var tagged = false
   let select: () -> Void
   @Environment(\.snoozeTimes) private var times
@@ -822,7 +803,6 @@ struct TaskListRow: View {
   let status: StatusKind
   let now: UInt64
   var selected = false
-  /// Archived rows are dimmed, apart from their selection ring.
   var dimmed = false
   let select: () -> Void
   @Environment(\.snoozeTimes) private var times
@@ -923,7 +903,6 @@ struct GroupHeader: View {
   }
 }
 
-/// Where a task under Needs you is from.
 struct ProjectTag: View {
   static let maxTextWidth: CGFloat = 140
   let name: String
@@ -941,15 +920,11 @@ struct ProjectTag: View {
   }
 }
 
-/// A session's row in the sidebar or the popover. A click anywhere on it apart from its own buttons opens the
-/// session's page.
 private struct SessionRow<Content: View>: View {
   let item: UnassignedItem
   let model: BoardModel
   let selected: Bool
-  /// In a selection made with ⌘-click or ⇧-click.
   var picked = false
-  /// Nil while the row edits a title, which takes the row's clicks.
   let open: (() -> Void)?
   @ViewBuilder let content: Content
   @State private var hovering = false
@@ -1012,7 +987,6 @@ struct UnassignedRow: View {
   var compact = false
   var selected = false
   var picked = false
-  /// The board window's sidebar gives the row its context menu, which waits while the row names a new task.
   var hasRowMenu = false
   let open: () -> Void
   @State private var editing = false
@@ -1089,7 +1063,6 @@ struct DismissedRow: View {
   }
 }
 
-/// Assigns a session to an open task, or asks for a new task's title.
 struct AssignMenu: View {
   let sessionKey: String
   let sessionTitle: String
@@ -1118,8 +1091,6 @@ struct AssignMenu: View {
   }
 }
 
-/// Names the task that a session starts. It closes once the task exists, and stays with its text after a failure or a
-/// cancelled question about the branch.
 struct NewTaskTitleField: View {
   enum Placement {
     case sidebar, popover, page
@@ -1211,7 +1182,6 @@ struct NewTaskTitleField: View {
   }
 }
 
-/// The board window's root keeps its keys away while a session's title field is open, on its row or its page.
 struct UnassignedTitleEditing: PreferenceKey {
   static let defaultValue = false
 
@@ -1244,7 +1214,6 @@ private struct SessionDrag: ViewModifier {
   }
 }
 
-/// Stays until closed, even after the list empties.
 struct UnassignedNoticeRow: View {
   let notice: UnassignedNotice
   let model: BoardModel
@@ -1286,8 +1255,7 @@ struct UnassignedNoticeRow: View {
   }
 }
 
-/// Reports whether its window is on screen. SwiftUI keeps a closed window's views alive, so a `.task` in one
-/// would keep running after the window closes.
+/// SwiftUI keeps a closed window's views alive, so a `.task` in one would keep running after the window closes.
 struct WindowVisibilityReader: NSViewRepresentable {
   let onChange: @MainActor (Bool) -> Void
   var onClose: @MainActor () -> Void = {}

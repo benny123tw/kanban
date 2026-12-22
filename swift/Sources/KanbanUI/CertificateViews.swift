@@ -1,20 +1,17 @@
 import KanbanBindings
 import SwiftUI
 
-/// What a certificate says, as pairs of a label and a value
 struct CertificateBox: View {
   struct Row: Identifiable {
     let label: String
     let value: String
     var isFingerprint = false
-    /// A certificate that is no longer shown
     var isStruckOut = false
     var id: String { label }
   }
 
   let rows: [Row]
 
-  /// Everything that the user compares before trusting `refused`
   static func rows(of refused: RefusedCertificate) -> [Row] {
     let issuer = refused.issuedBy.isEmpty ? [] : [Row(label: "Issued by", value: refused.issuedBy)]
     return [Row(label: "Issued to", value: listed(refused.issuedTo))] + issuer + rows(of: refused.certificate)
@@ -69,7 +66,6 @@ struct CertificateBox: View {
   }
 }
 
-/// Shows a certificate that macOS refused for a connection, and trusts it on request with the connection's token.
 struct CertificateReviewSheet: View {
   @State private var review: CertificateReviewModel
   @Environment(\.dismiss) private var dismiss

@@ -100,7 +100,6 @@ struct SetupGateTests {
     }
   }
 
-  /// Runs the intro on the clock until Get Started is there to press.
   private func reachWelcome(_ intro: IntroModel) {
     intro.tick(at: Date(timeIntervalSinceReferenceDate: 0))
     intro.tick(at: Date(timeIntervalSinceReferenceDate: 9.2))

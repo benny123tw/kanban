@@ -6,7 +6,6 @@ import Testing
 
 @testable import KanbanUI
 
-/// A keymap that stores its bindings in memory, so no test touches the app's domain.
 @MainActor
 final class TemporaryKeymap {
   private final class Counter { var count = 0 }
@@ -49,7 +48,6 @@ private let shiftCommandT = KeyChord("t", [.shift, .command])
     #expect(keymap.stored == nil)
   }
 
-  /// The page keys and the project keys take ⌥⌘ and ⌘ with every digit, which macOS and the menu bar leave free.
   @Test func theDigitChordsCollideWithNothing() {
     for digit in "0123456789" {
       for chord in [KeyChord(digit), KeyChord(digit, .optionCommand)] {
@@ -59,7 +57,6 @@ private let shiftCommandT = KeyChord("t", [.shift, .command])
     }
   }
 
-  /// Shift-Tab types the back-tab character, so ⌃⇧Tab reads as Tab with Shift on every page.
   @Test func controlTabAndControlShiftTabStepThroughTheProjectsOnEveryPage() {
     let keymap = TemporaryKeymap().keymap
     let controlTab = ShortcutPress(key: .tab, characters: "\t", modifiers: .control)
@@ -76,7 +73,6 @@ private let shiftCommandT = KeyChord("t", [.shift, .command])
     #expect(keymap.action(for: held, in: .board) == nil)
   }
 
-  /// Only the window's key monitor sees ⌃Tab, and it handles only the project keys.
   @Test func onlyTheProjectKeysTakeATabChord() {
     let keymap = TemporaryKeymap().keymap
     #expect(keymap.refusal(for: KeyChord("\t", .control), binding: .boardOpen) == .unsupportedKey)
@@ -153,8 +149,6 @@ private let shiftCommandT = KeyChord("t", [.shift, .command])
     #expect(refusal(shiftCommandT) == nil)
   }
 
-  /// AppKit matches menu items by the character a key types with Shift, and layouts put `?` on
-  /// different keys.
   @Test func menuItemsMatchTheCharacterTheKeyTypes() {
     let shiftCommand: KeyModifiers = [.shift, .command]
     #expect(KeyChord("/", shiftCommand).menuItem(typing: "?") == "Help")
@@ -293,8 +287,6 @@ private let shiftCommandT = KeyChord("t", [.shift, .command])
     #expect(try load(["app.settings": entry("p")]) == defaults)
   }
 
-  /// ⌘3 bound to New Task before the favorite keys existed keeps it from Go to favorite project 3, and a later write
-  /// must not store that favorite as cleared, so it gets ⌘3 back once New Task lets go.
   @Test func aDefaultThatAStoredBindingDisplacesIsNotStoredAsCleared() throws {
     let commandThree = ["key": "3", "modifiers": ["command"]] as [String: Any]
     let temporary = TemporaryKeymap(stored: ["version": 1, "bindings": ["app.newTask": commandThree]] as [String: Any])

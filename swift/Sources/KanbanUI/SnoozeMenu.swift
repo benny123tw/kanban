@@ -56,7 +56,6 @@ struct SnoozeMenu: View {
   }
 }
 
-/// The menu's choices as a row's accessibility actions, because its button shows only under the pointer.
 struct SnoozeActions: View {
   let taskID: String
   let snoozed: Bool
@@ -95,7 +94,6 @@ struct SnoozeTimePicker: View {
   let model: BoardModel
   @State private var choice: SnoozeChoice
   @State private var timeText: String
-  /// The keyboard reached the calendar, so its chosen day shows the focus ring.
   @State private var showsDayRing = false
   @FocusState private var focus: Focus?
   @Environment(\.dismiss) private var dismiss
@@ -136,8 +134,6 @@ struct SnoozeTimePicker: View {
       if new == .calendar { showsDayRing = Self.isTab(NSApp.currentEvent) }
     }
   }
-
-  // MARK: Calendar
 
   private var calendar: some View {
     VStack(spacing: 0) {
@@ -237,8 +233,6 @@ struct SnoozeTimePicker: View {
     .accessibilityAddTraits(chosen ? .isSelected : [])
   }
 
-  // MARK: Time
-
   private var timeColumn: some View {
     VStack(alignment: .leading, spacing: 0) {
       Text("Time")
@@ -293,8 +287,6 @@ struct SnoozeTimePicker: View {
     .accessibilityAddTraits(chosen ? .isSelected : [])
   }
 
-  // MARK: Footer
-
   private var footer: some View {
     HStack(spacing: 12) {
       VStack(alignment: .leading, spacing: 0) {
@@ -328,7 +320,7 @@ struct SnoozeTimePicker: View {
     }
   }
 
-  /// Tab or Shift-Tab, and not the Return that picks Choose a Time… in the menu and opens the popover.
+  /// Not the Return that picks Choose a Time… in the menu and opens the popover.
   static func isTab(_ event: NSEvent?) -> Bool {
     event?.type == .keyDown && event?.keyCode == UInt16(kVK_Tab)
   }

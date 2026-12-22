@@ -4,7 +4,7 @@ import Observation
 @MainActor @Observable
 public final class SetupGate {
   public private(set) var guide: SetupModel?
-  /// The first launch's intro. It stays after it finishes, because its music can still ring under the guide.
+  /// It stays after it finishes, because its music can still ring under the guide.
   private(set) var intro: IntroModel?
   public var isShowing: Bool { guide != nil }
 

@@ -9,7 +9,6 @@ import Testing
 @MainActor
 @Suite(.endsHangs)
 struct SetupWorkflowTests {
-  /// A service whose command-line tools are this app's.
   private func service(_ workflow: [AgentInstructions]? = nil) -> FakeSetupService {
     let service = FakeSetupService()
     service.tools = service.tools.map { ToolStatus(name: $0.name, state: .installed) }
@@ -279,7 +278,6 @@ struct SetupWorkflowTests {
     #expect(model.summary[3] == SummaryRow(label: "Agent workflow", note: "Added for Claude Code", mark: .ok))
   }
 
-  /// A refused preview is the same: the error arrives, and the next press carries the token of the new preview.
   @Test func oneFailureKeepsTheOtherAndRetriesWithANewPreview() async {
     let service = service()
     service.nextInstructionErrors[.codex] = "AGENTS.md changed since the preview"
@@ -370,7 +368,6 @@ struct SetupWorkflowTests {
 
     """
 
-  /// The footer stays in the window, and the long text scrolls in its card instead of widening the column.
   @Test(arguments: [ColorScheme.light, .dark], [true, false])
   func aLongPreviewFitsTheSmallestWindow(_ scheme: ColorScheme, reduceMotion: Bool) async throws {
     _ = NSApplication.shared
@@ -431,7 +428,6 @@ struct SetupWorkflowTests {
     #expect(change(.update, diff: diff, backup: "~/backup").lines == lines)
   }
 
-  /// The app and docs/install.md give the same rules.
   @Test func thePermissionRulesMatchTheDocs() throws {
     let docs = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
       .appendingPathComponent("../../../docs/install.md")

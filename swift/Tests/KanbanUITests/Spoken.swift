@@ -1,14 +1,13 @@
 import AppKit
 import Testing
 
-/// An element as VoiceOver finds it. SwiftUI draws its texts and buttons without views of their own, so this is how a
-/// test sees them.
+/// SwiftUI draws its texts and buttons without views of their own, so this is how a test sees them.
 struct Spoken: Equatable {
   let text: String
   let isEnabled: Bool
 }
 
-/// Runs `body` as if VoiceOver were on. SwiftUI describes a window's elements only then.
+/// SwiftUI describes a window's elements only while VoiceOver is on.
 @MainActor
 func withVoiceOver<T>(_ body: () async throws -> T) async throws -> T {
   let key = "accessibilityEnhancedUserInterface"
@@ -19,7 +18,6 @@ func withVoiceOver<T>(_ body: () async throws -> T) async throws -> T {
 }
 
 extension NSWindow {
-  /// The elements in the window that have a text, in the order VoiceOver reads them.
   @MainActor var spoken: [Spoken] { spokenElements.map(\.spoken) }
 
   @MainActor private var spokenElements: [(spoken: Spoken, element: AnyObject)] {
@@ -39,12 +37,10 @@ extension NSWindow {
 
   @MainActor func speaks(_ text: String) -> Bool { spoken.contains { $0.text == text } }
 
-  /// Nil without the element.
   @MainActor func isEnabled(_ text: String) -> Bool? { spoken.first { $0.text == text }?.isEnabled }
 
   @MainActor func element(_ text: String) -> AnyObject? { spokenElements.first { $0.spoken.text == text }?.element }
 
-  /// Presses the button as VoiceOver does. SwiftUI draws most of its buttons without a view to click.
   @MainActor func press(_ text: String) throws {
     let element = try #require(self.element(text), "no \(text) in \(spoken)")
     try #require(element.accessibilityPerformPress?() == true, "\(text) took no press")

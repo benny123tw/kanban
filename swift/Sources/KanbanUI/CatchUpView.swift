@@ -66,10 +66,8 @@ struct CatchUpView: View {
 private struct CatchUpRowView: View {
   let row: CatchUpRow
   let now: UInt64
-  /// Return opens the cursor's row, which has the ring.
   let cursor: Bool
   let selected: Bool
-  /// Whether the selection holds several rows, which each get the tint.
   let picked: Bool
   let select: () -> Void
   @State private var hovering = false

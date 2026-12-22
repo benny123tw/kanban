@@ -19,8 +19,6 @@ private struct ScrolledPane: View {
   }
 }
 
-/// Settings › Issues and its sheet in offscreen windows. Part of the serialized `PaletteWindowTests`, because the
-/// sheet's fields take the keyboard.
 extension PaletteWindowTests {
   private typealias Fixture = IssueServersFixture
 
@@ -59,14 +57,12 @@ extension PaletteWindowTests {
     await window.update()
   }
 
-  /// Return as the keyboard sends it: to a button that takes it, or else to the field that has the keyboard
   private static func pressReturn(in window: NSWindow) async throws {
     let taken = window.performKeyEquivalent(with: try keyEvent(36, "\r", []))
     if !taken, let editor = window.firstResponder as? NSTextView { editor.insertNewline(nil) }
     await window.update()
   }
 
-  /// Types each text and Return, which goes to the next field and connects from the last one.
   private static func enter(_ texts: [String], in sheet: NSWindow) async throws {
     for text in texts {
       let editor = try #require(sheet.firstResponder as? NSTextView)
@@ -126,7 +122,6 @@ extension PaletteWindowTests {
     }
   }
 
-  /// The label and the value of each element, which VoiceOver reads as a pair
   private static func pairs(in window: NSWindow) -> [(label: String, value: String)] {
     func pairs(below element: AnyObject, depth: Int = 0) -> [(label: String, value: String)] {
       guard depth < 100 else { return [] }
@@ -391,7 +386,6 @@ extension PaletteWindowTests {
     }
   }
 
-  /// Cancel forgets it at once. The sheet is gone only after its animation, in which a check could still end.
   @Test(arguments: [true, false])
   func theTokenGoesWithTheSheet(cancelled: Bool) async throws {
     let f = try Fixture()

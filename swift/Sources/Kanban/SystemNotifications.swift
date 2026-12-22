@@ -38,7 +38,6 @@ final class SystemNotifications: NSObject, NotificationSink, UNUserNotificationC
     reminders = requests.map { ReminderSchedule(requests: $0) }
   }
 
-  /// Posts nothing and never asks macOS for permission, so a development build stays out of Notification Center.
   static func disabled() -> SystemNotifications {
     SystemNotifications(
       readStatus: { .denied }, requestPermission: {}, delivery: AuthorizedDelivery { _ in })

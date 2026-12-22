@@ -1,7 +1,6 @@
 import KanbanBindings
 import SwiftUI
 
-/// One agent's instructions in Agents & Tools.
 struct InstructionsRow: View {
   let agent: AgentInstructions
   let workflow: AgentWorkflowModel
@@ -46,14 +45,13 @@ struct InstructionsRow: View {
   }
 }
 
-/// The preview of the setup guide, with every action that fits the agent's state.
 struct InstructionsSheet: View {
   let agent: AgentInstructions
   let workflow: AgentWorkflowModel
   /// Fits over a Settings window at its minimum size.
   static let size = CGSize(width: 540, height: 380)
   @Environment(\.dismiss) private var dismiss
-  /// What the removal dialog names. The sheet can show a newer reading by the time the user answers.
+  /// The sheet can show a newer reading by the time the user answers.
   @State private var removing: AgentInstructions?
 
   /// The sheet stays open after a removal, and its default button must not add the text back.

@@ -4,7 +4,6 @@ import SwiftUI
 
 struct ProjectSheetRequest: Identifiable {
   enum Purpose: Equatable {
-    /// A project created from the sidebar gets a star and shows on the board. Settings shows the star to set instead.
     case create(fromSidebar: Bool)
     case edit(projectID: String)
   }
@@ -44,15 +43,14 @@ struct ProjectDraft: Equatable {
   }
 }
 
-/// One write to an existing project. It does nothing when the project already has it.
 enum ProjectChange: Equatable, Sendable {
   case rename(String)
   case add(String)
   case remove(String)
 }
 
-/// The project that the sheet edits, as it opened and then with each change that Save wrote. Save compares with this and
-/// not with the board, so a name or a repository that only someone else changed meanwhile stays.
+/// Save compares with this and not with the board, so a name or a repository that only someone else changed meanwhile
+/// stays.
 struct SavedProject: Equatable {
   let id: String
   private(set) var name: String
@@ -89,7 +87,6 @@ extension ProjectIndex {
     self.repository(repository.id).map(\.projectId) ?? repository.projectId
   }
 
-  /// The project that a repository in the sheet leaves when the project `projectID` takes it.
   func movesFrom(_ repository: Repository, into projectID: String?) -> Project? {
     guard let owner = owner(of: repository), owner != projectID else { return nil }
     return project(owner)
@@ -104,7 +101,6 @@ final class ProjectSheetModel {
   let request: ProjectSheetRequest
   @ObservationIgnored private let board: BoardModel
   var draft: ProjectDraft
-  /// Nil for a new project.
   private var saved: SavedProject?
   private(set) var error: String?
   private var work: Work?
@@ -129,7 +125,6 @@ final class ProjectSheetModel {
 
   var addable: [Repository] { unlisted(index.looseRepositories) }
 
-  /// The project's own repositories that × took off the list, until Save takes them out of the project.
   var takenOff: [Repository] {
     guard let saved else { return [] }
     return unlisted(index.repositories(in: saved.id).filter { saved.repositoryIDs.contains($0.id) })
@@ -164,7 +159,6 @@ final class ProjectSheetModel {
     }
   }
 
-  /// Whether everything was written. What was written before a failure stays written.
   func save() async -> Bool {
     guard canSave else { return false }
     work = .saving
@@ -401,10 +395,8 @@ struct AddRepositoryItems: View {
   }
 }
 
-/// A folder that Choose Folder… offers, in any Git repository.
 @MainActor
 enum FolderPanel {
-  /// On `window`, or in a window of its own without one.
   static func choose(on window: NSWindow?) async -> URL? {
     let panel = NSOpenPanel()
     panel.canChooseFiles = false
@@ -417,7 +409,6 @@ enum FolderPanel {
   }
 }
 
-/// The writes that create a project. Core makes each on its own.
 struct ProjectCreation: Sendable {
   struct Move: Sendable {
     let repositoryID: String
@@ -425,7 +416,6 @@ struct ProjectCreation: Sendable {
     let from: Project
   }
 
-  /// A write failed, and so did putting `moves` back.
   struct NotPutBack: Error {
     let cause: any Error
     let moves: [Move]
@@ -473,7 +463,6 @@ struct ProjectCreation: Sendable {
 }
 
 extension BoardModel {
-  /// Adds the repository of the folder that a panel on `window` asks for, moving it out of any other project.
   func addRepository(ofFolderChosenOn window: NSWindow?, to projectID: String) async -> ProjectsError? {
     choosingFolder = true
     let folder = await chooseFolder(window)

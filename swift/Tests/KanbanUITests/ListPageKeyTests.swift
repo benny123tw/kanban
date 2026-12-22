@@ -5,9 +5,7 @@ import Testing
 
 @testable import KanbanUI
 
-/// Part of the serialized `PaletteWindowTests`, because these tests open the palette too.
 extension PaletteWindowTests {
-  /// Two rows on each list page. Catch Up's come from `listSnapshot`.
   static let listBoard = [
     task("N-1", .needsYou, updated: 9), task("N-2", .blocked, updated: 10),
     task("W-1", .working, updated: 8), task("W-2", .working, updated: 7),
@@ -30,7 +28,6 @@ extension PaletteWindowTests {
     let section: BoardSection
     let page: Page
     let list: ListPage
-    /// Drawn top to bottom: groups first, then the order within each group.
     let rows: [DetailTarget]
 
     var testDescription: String { section.title }
@@ -158,7 +155,6 @@ extension PaletteWindowTests {
     }
   }
 
-  /// A rebinding in Settings applies on the list pages without a relaunch.
   @Test func aReboundKeyMovesTheListSelection() async throws {
     let hosted = try await host(Self.listBoard, showing: .board())
     defer { hosted.close() }
@@ -174,7 +170,6 @@ extension PaletteWindowTests {
     #expect(hosted.window.alertSounds == 0)
   }
 
-  /// Forty done rows run past the smallest window.
   @Test func theSelectedRowScrollsIntoViewAndControlDScrollsWithoutMovingIt() async throws {
     let done = (1...40).map { task("D-\($0)", .done, updated: 1, done: UInt64(100 - $0)) }
     let hosted = try await host(done, showing: .board(reduceMotion: true))

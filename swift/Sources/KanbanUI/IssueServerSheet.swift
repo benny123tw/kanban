@@ -1,7 +1,6 @@
 import KanbanBindings
 import SwiftUI
 
-/// Connects a Jira or Gitea server, or changes its token.
 struct IssueServerSheet: View {
   @State private var sheet: IssueServerSheetModel
   @Environment(\.dismiss) private var dismiss
@@ -99,7 +98,6 @@ struct IssueServerSheet: View {
       .fixedSize(horizontal: false, vertical: true)
   }
 
-  /// The link follows the text on its line when it fits there.
   private func tokenHelp(_ address: IssueServerAddress?) -> some View {
     let link = Button("Open that page") {
       if let page = address.flatMap({ URL(string: $0.tokenPage) }) { openURL(page) }
@@ -120,7 +118,6 @@ struct IssueServerSheet: View {
     }
   }
 
-  /// Return in a field, or Connect. It trusts no certificate, so Return does nothing while one is on offer.
   private func submit() {
     guard sheet.offered == nil else { return }
     connect(trusting: nil)

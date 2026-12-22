@@ -5,12 +5,10 @@ import Testing
 
 @testable import KanbanUI
 
-/// Asks the window for what a pointer would, which no test has: the help at a point and a click.
 @MainActor
 enum Pointer {
   struct Help: Equatable {
     let text: String
-    /// The frame of the view that has the help, in the host's coordinates.
     let frame: CGRect
   }
 
@@ -28,7 +26,7 @@ enum Pointer {
     return text.map { Help(text: $0, frame: frame) }
   }
 
-  /// Every help beside the sidebar, top to bottom. The smallest view with one is 10 points wide.
+  /// The smallest view with a help text is 10 points wide.
   static func help(in host: NSView) -> [Help] {
     var found: [Help] = []
     for y in stride(from: 0, to: host.bounds.maxY, by: 8) {
@@ -81,8 +79,6 @@ enum Pointer {
   }
 }
 
-/// The issue on the board and in the detail, in windows. Part of the serialized `PaletteWindowTests`, because these
-/// tests host the board window.
 extension PaletteWindowTests {
   final class Settings { var opened = 0 }
 
@@ -377,7 +373,6 @@ extension NSWindow {
     element(text)?.accessibilityCustomActions?() ?? []
   }
 
-  /// The named actions that VoiceOver offers for the element
   @MainActor func actions(of text: String) -> [String] { customActions(of: text).map(\.name) }
 
   @MainActor func perform(_ action: String, of text: String) throws {

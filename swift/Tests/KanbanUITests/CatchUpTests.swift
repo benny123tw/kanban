@@ -89,8 +89,6 @@ import Testing
     ])
 }
 
-/// Every task of `LiveFixture` and the sessions alpha and beta are new here, because the user saw nothing yet. The
-/// session loose only started, which is no change.
 @MainActor
 private struct Away {
   let directory: URL
@@ -121,7 +119,6 @@ private struct Away {
 
   func everythingBut(_ seen: DetailTarget...) -> [DetailTarget] { Self.everything.filter { !seen.contains($0) } }
 
-  /// What another program writes while the app runs, shown by the model once this returns.
   func note(_ text: String, on taskID: String) async throws {
     try append(
       #"{"ts_ms":\#(wallMs() + 1),"op":"note","task":"\#(taskID)","text":"\#(text)"}"#,
@@ -222,7 +219,6 @@ struct CatchUpModelTests {
     await away.close()
   }
 
-  /// A notification or a popover row can open the detail that is already open.
   @Test(arguments: [false, true])
   func openingTheOpenPageAgainIsAVisit(live: Bool) async throws {
     let away = try await Away(live: live)
@@ -234,7 +230,6 @@ struct CatchUpModelTests {
     await away.close()
   }
 
-  /// The model opens and reads a detail whether or not the window shows the pages.
   @Test(arguments: [false, true])
   func aPageIsSeenOnlyWhileTheWindowShowsThePages(live: Bool) async throws {
     let away = try await Away(live: live)
@@ -368,13 +363,11 @@ struct CatchUpModelTests {
   }
 }
 
-/// Part of the serialized `PaletteWindowTests`, because these tests host the board window.
 extension PaletteWindowTests {
   enum Cover: CaseIterable {
     case closedWindow, setupGuide
   }
 
-  /// A notification can open a detail at any time, also when the window has nothing to show it in.
   @Test(arguments: Cover.allCases)
   func aPageOpenedWhereNobodySeesItIsNewUntilItShows(_ cover: Cover) async throws {
     let gate = SetupGate(defaults: MemoryDefaults()) { SetupModel(service: FakeSetupService(), finish: $0) }
@@ -411,7 +404,6 @@ extension PaletteWindowTests {
     #expect(isNew("KAN-5"))
   }
 
-  /// Pages can also arrive in a window that is not on screen, such as when a failed read recovers.
   @Test func pagesThatArriveInAHiddenWindowAreNotSeen() async throws {
     let gate = SetupGate(defaults: MemoryDefaults()) { SetupModel(service: FakeSetupService(), finish: $0) }
     gate.open()

@@ -1,7 +1,6 @@
 import KanbanBindings
 import SwiftUI
 
-/// Settings › Projects: each project with its repositories, then the repositories in no project.
 struct ProjectsSettingsView: View {
   let board: BoardModel
   @State private var sheet: ProjectSheetRequest?

@@ -8,7 +8,6 @@ private let loose = "codex:loose"
 private let alpha = "claude:alpha-1"
 private let beta = "claude:beta-1"
 
-/// The live fixture plus two idle sessions, so Unassigned lists loose, alpha, and beta from the newest.
 func makeSessionPageDirectory() throws -> URL {
   let directory = try LiveFixture.makeDirectory()
   let now = wallMs()
@@ -70,7 +69,6 @@ private func loaded(_ model: BoardModel, _ key: String) throws -> SessionDetail 
   #expect(model.selectedTaskID == "KAN-5")
 }
 
-/// A session has no card, so the board comes back with nothing selected.
 @MainActor
 @Test func returningFromASessionOverTheBoardLeavesNoCardSelected() async throws {
   let (model, directory) = try await readyModel()
@@ -264,7 +262,6 @@ func returningToThePageDuringADismissalDoesNotMoveItOn() async throws {
   #expect(try loaded(model, alpha).session.taskId == "KAN-4")
 }
 
-/// Pulled, the board and the detail are two reads, so the detail can be the first to show an assignment.
 @MainActor
 @Test func openingASessionThatWasJustAssignedCatchesTheBoardUp() async throws {
   let (model, directory) = try await readyModel()

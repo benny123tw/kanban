@@ -11,8 +11,7 @@ public struct KeyModifiers: OptionSet, Hashable, Sendable {
   public static let command = Self(rawValue: 1 << 3)
   public static let optionCommand: Self = [.option, .command]
 
-  /// In the order macOS draws them. The names are the stored form, so renaming one loses stored
-  /// bindings.
+  /// The names are the stored form, so renaming one loses stored bindings.
   static let ordered: [(modifier: KeyModifiers, symbol: String, name: String)] = [
     (.control, "⌃", "control"), (.option, "⌥", "option"), (.shift, "⇧", "shift"), (.command, "⌘", "command"),
   ]
@@ -100,8 +99,7 @@ public struct KeyChord: Hashable, Sendable {
   public let key: Character
   public let modifiers: KeyModifiers
 
-  /// The board and task detail match `?` by the character it types, and store it as ⇧/ whatever
-  /// the layout.
+  /// Pages match `?` by the character it types, and store it as ⇧/ whatever the layout.
   static let questionMark = KeyChord("/", .shift)
 
   public init(_ key: Character, _ modifiers: KeyModifiers = .command) {
@@ -133,7 +131,7 @@ public struct KeyChord: Hashable, Sendable {
     self.init(characters: characters, flags: event.modifierFlags)
   }
 
-  /// ⌃Tab or ⌃⇧Tab. Tab and ⇧Tab move focus, and other modifiers with Tab belong to the system.
+  /// Tab and ⇧Tab move focus, and other modifiers with Tab belong to the system.
   var isTabChord: Bool { key == "\t" && (modifiers == .control || modifiers == [.control, .shift]) }
 
   var isRecordable: Bool {

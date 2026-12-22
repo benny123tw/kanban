@@ -29,8 +29,7 @@ final class LiveObserver: BoardObserver {
   }
 }
 
-/// One `Board.start` subscription. The consumer refers to it only by `id`, so neither keeps the
-/// other alive.
+/// The consumer refers to it only by `id`, so neither keeps the other alive.
 final class LiveSession: Sendable {
   let id: Int
   let observer: LiveObserver

@@ -3,7 +3,6 @@ import Testing
 
 @testable import KanbanUI
 
-/// The issue in ⌘K
 @MainActor
 struct LinkedIssuePaletteTests {
   private static let login = task(
@@ -41,7 +40,6 @@ struct LinkedIssuePaletteTests {
     #expect(results.rows.compactMap(\.taskID) == ["KAN-35", "KAN-1"])
   }
 
-  /// Its title may start with the key too, as often as another task's.
   @Test func theWholeKeyComesBeforeATitleThatStartsWithIt() async throws {
     var notes = task("KAN-1", .working, updated: 9)
     notes.title = "AUTH-123 notes"

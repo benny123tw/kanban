@@ -95,7 +95,6 @@ import Testing
   #expect(!FileManager.default.fileExists(atPath: directory.path))
 }
 
-/// Holds the first snapshot read until the test releases it.
 private final class ReadGate: @unchecked Sendable {
   private let lock = NSLock()
   private var reads = 0

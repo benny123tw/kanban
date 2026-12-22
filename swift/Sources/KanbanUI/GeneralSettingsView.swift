@@ -182,7 +182,6 @@ private struct AppearanceThumbnail: View {
   }
 }
 
-/// The thumbnails show each appearance whatever the current one is, so their colors are fixed.
 private struct WindowSketch: View {
   let dark: Bool
 

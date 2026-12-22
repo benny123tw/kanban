@@ -1,8 +1,8 @@
 import CoreGraphics
 import Foundation
 
-/// When the picture lands on the music, in seconds. The notes' times come from the score in
-/// swift/Resources/Intro.music.js, so a change on either side needs the same change on the other.
+/// The notes' times come from the score in swift/Resources/Intro.music.js, so a change on either side needs the same
+/// change on the other.
 enum IntroScore {
   static let cards: [TimeInterval] = [2.5, 3.75, 5.0]
   static let resolve: TimeInterval = 7.5
@@ -10,11 +10,9 @@ enum IntroScore {
   static let words: [TimeInterval] = [8.333, 8.542, 8.75]
   static let tagline: TimeInterval = 8.95
   static let ready: TimeInterval = 9.2
-  /// Everything on the welcome screen is in place, while the music's tail still rings.
   static let settled: TimeInterval = 11
 }
 
-/// Where the intro is drawn: a fixed-size stage, centred in the window and scaled down to fit, never up.
 struct IntroStage: Equatable {
   static let size = CGSize(width: 1280, height: 800)
   static let columns = [170, 490, 810].map { CGRect(x: $0, y: 170, width: 300, height: 360) }
@@ -29,8 +27,8 @@ struct IntroStage: Equatable {
       x: (window.width - Self.size.width * scale) / 2, y: (window.height - Self.size.height * scale) / 2)
   }
 
-  /// The bars SwiftUI draws for a mark at `bounds` in the window, in stage points. SwiftUI moves the edges of each
-  /// bar's frame to whole pixels, so the bars' proportions alone would end a fraction of a point away.
+  /// SwiftUI moves the edges of each bar's frame to whole pixels, so the bars' proportions alone would end a fraction
+  /// of a point away.
   func mark(inWindow bounds: CGRect, pixelLength: CGFloat) -> BoardMark.Bars {
     func toPixels(_ value: CGFloat) -> CGFloat { (value / pixelLength).rounded() * pixelLength }
     var bars = BoardMark.Bars(in: bounds)
@@ -45,19 +43,16 @@ struct IntroStage: Equatable {
   }
 }
 
-/// How far a piece of a screen has come in. By default it is in place.
 struct Entrance: Equatable {
   var opacity = 1.0
   var offset: CGFloat = 0
 }
 
-/// One moment of the welcome intro, in stage points.
 struct IntroFrame: Equatable {
   struct Column: Equatable {
     var rect: CGRect
     var cornerRadius: CGFloat
     var opacity: Double
-    /// 0 is the empty column's ground and 1 the solid bar it folds into.
     var solidity: Double
     var edge: Double
     var halo: Double
@@ -77,9 +72,7 @@ struct IntroFrame: Equatable {
   let glow: Double
   let ring: Ring?
   let columns: [Column]
-  /// The mark that fades in where it stands when the columns may not fold into it.
   let stillMark: Double
-  /// How far the bars have turned from their status colours to the guide mark's ink.
   let ink: Double
   let words: [Entrance]
   let tagline: Entrance
@@ -87,7 +80,6 @@ struct IntroFrame: Equatable {
   let skip: Double
   let setUpLater: Double
 
-  /// `handoff` is the seconds since Get Started, and `target` the guide's welcome mark, where the bars end.
   init(time: TimeInterval, handoff: TimeInterval?, reduceMotion: Bool, target: BoardMark.Bars?) {
     let go = handoff ?? 0
     let assembled = progress(go, over: 0.9)
@@ -151,20 +143,17 @@ struct IntroFrame: Equatable {
   }
 }
 
-/// How far each piece of the guide's welcome page has come in behind the intro.
 struct GuideEntrance: Equatable {
   var tile = Entrance()
   var mark = Entrance()
   var heading = Entrance()
   var card = Entrance()
   var note = Entrance()
-  /// The progress dots and the footer.
   var chrome = Entrance()
   var setUpLater = Entrance()
 }
 
 extension GuideEntrance {
-  /// The page behind an intro that handed over `handoff` seconds ago, or has not yet.
   init(handoff: TimeInterval?, reduceMotion: Bool) {
     let go = handoff ?? 0
     func piece(from start: TimeInterval, rising distance: CGFloat) -> Entrance {

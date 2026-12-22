@@ -1,29 +1,22 @@
 import Foundation
 import Observation
 
-/// Plays the intro's music.
 @MainActor
 public protocol IntroPlayer: AnyObject {
-  /// Starts from the beginning, and says whether the music plays.
   func play() -> Bool
-  /// Seconds into the music, or nil when it is not playing.
   var position: TimeInterval? { get }
   func stop(fadingOver duration: TimeInterval)
 }
 
-/// The welcome intro: it plays along with the music, waits for Get Started, and hands over to the setup guide.
-/// The music can ring on after the intro has finished.
 @MainActor @Observable
 final class IntroModel {
   enum Phase: Equatable {
     case playing
     case waiting
-    /// The seconds since Get Started.
     case handingOff(TimeInterval)
     case finished
   }
 
-  /// What moves `time` while the intro plays.
   private enum Clock {
     case unstarted
     case music(position: TimeInterval, reachedAt: Date)
@@ -37,7 +30,6 @@ final class IntroModel {
   private(set) var time: TimeInterval = 0
 
   private let player: (any IntroPlayer)?
-  /// Called once the intro has been seen or skipped, so it does not play again.
   private let played: @MainActor () -> Void
   private var clock = Clock.unstarted
   private var lastTick: Date?
@@ -47,12 +39,10 @@ final class IntroModel {
     self.played = played
   }
 
-  /// Seconds since Get Started, until the guide has taken over.
   var handoff: TimeInterval? {
     if case .handingOff(let seconds) = phase { seconds } else { nil }
   }
 
-  /// False once ticks no longer change the picture.
   var isAnimating: Bool {
     switch phase {
     case .playing, .handingOff: true
@@ -94,7 +84,6 @@ final class IntroModel {
     phase = .handingOff(0)
   }
 
-  /// Ends the intro wherever it is, and the music with it.
   func end() {
     player?.stop(fadingOver: Self.fadeDuration)
     if phase == .playing { played() }
@@ -138,7 +127,6 @@ final class IntroModel {
     }
   }
 
-  /// `time` only moves forward, and not past the settled welcome screen.
   private func advance(to newTime: TimeInterval) {
     time = max(time, min(newTime, IntroScore.settled))
   }

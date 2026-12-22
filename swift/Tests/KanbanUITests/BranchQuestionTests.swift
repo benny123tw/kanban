@@ -8,7 +8,6 @@ import Testing
 private let loose = "codex:loose"
 private let neighbor = "codex:neighbor"
 
-/// `LiveFixture` with loose and neighbor on one feature branch. Neither has a task.
 private func putTwoSessionsOnOneBranch(in directory: URL) throws {
   let now = UInt64(Date().timeIntervalSince1970 * 1_000)
   let events = directory.appendingPathComponent("events.jsonl")
@@ -192,7 +191,6 @@ func leavingBeforeTheQuestionComesKeepsItFromOpening(way: WayToCancel) async thr
   #expect(await second.value == .assigned(taskID: "KAN-5"))
 }
 
-/// Part of the serialized `PaletteWindowTests`, which hosts the board window.
 extension PaletteWindowTests {
   @Test(arguments: [BranchQuestion.onlyThisLabel, "Include All 2", "Cancel"])
   func theBoardsDialogActsOnTheButtonPressed(label: String) async throws {

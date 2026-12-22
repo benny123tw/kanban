@@ -19,7 +19,6 @@ private let newYork: SnoozeTimes = {
   return SnoozeTimes(calendar: calendar, locale: Locale(identifier: "en_US"))
 }()
 
-/// The pinned task of each state changed before the others.
 @Test func pinnedTasksLeadEachGroupTheyAreDrawnIn() {
   let halfDone = [session("half", halfDone: true)]
   let projection = board([
@@ -112,7 +111,7 @@ extension DetailTarget {
 @MainActor
 @Suite(.endsHangs)
 struct PinSnoozeModelTests {
-  /// Wednesday, June 10, 2099 at 14:20 in New York. Core refuses a time that is not in the future of the real clock.
+  /// Core refuses a time that is not in the future of the real clock.
   private static let wednesday = newYork.calendar.date(
     from: DateComponents(year: 2099, month: 6, day: 10, hour: 14, minute: 20))!
 
@@ -286,7 +285,6 @@ struct PinSnoozeModelTests {
     #expect(await eventually { picker.model.projection?.task("KAN-2")?.snoozedUntilMs == shown })
   }
 
-  /// The picker's time can be a clock tick old, so a minute that passed since then would end the snooze at once.
   @Test func snoozeRefusesATimeThatPassedSinceTheLastTick() async throws {
     var now = Date.distantPast
     let picker = try await picker(clock: { now })

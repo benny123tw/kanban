@@ -5,9 +5,7 @@ import Testing
 
 @testable import KanbanUI
 
-/// Part of the serialized `PaletteWindowTests`, because these tests host the board window.
 extension PaletteWindowTests {
-  /// Under Finished, the sessions s-1 to s-3, each with one line. Under Other changes, the tasks KAN-1 and KAN-2.
   private static let catchUpSnapshot = snapshot(
     tasks: [task("KAN-1", .open), task("KAN-2", .open)],
     unassigned: [session("s-1"), session("s-2"), session("s-3")],
@@ -24,8 +22,7 @@ extension PaletteWindowTests {
     unassigned: [session("u-1", last: 3), session("u-2", last: 2), session("u-3", last: 1)],
     dismissed: [session("d-1", ended: true), session("d-2", ended: true)])
 
-  /// The runs of a column, top to bottom, where a right-click opens a menu whose items pass `matches`. Context
-  /// menus are the one thing these rows draw that a test can find without reading pixels.
+  /// Context menus are the one thing these rows draw that a test can find without reading pixels.
   private static func menuBands(
     in hosted: Hosted, x: CGFloat, from top: CGFloat? = nil, to bottom: CGFloat = 0,
     where matches: ([ShownMenuItem]) -> Bool
@@ -46,14 +43,11 @@ extension PaletteWindowTests {
     return bands
   }
 
-  /// The middles of `count` rows of one height that fill `band`, top to bottom.
   private static func rows(_ count: Int, in band: ClosedRange<CGFloat>, x: CGFloat) -> [NSPoint] {
     let height = (band.upperBound - band.lowerBound + 1) / CGFloat(count)
     return (0..<count).map { NSPoint(x: x, y: band.upperBound + 0.5 - height * (CGFloat($0) + 0.5)) }
   }
 
-  /// Every row of `counts.count` lists of rows of one height, whether or not the lists put space between rows. A row is
-  /// where a menu starts with `title`.
   private static func rows(
     _ counts: [Int], in hosted: Hosted, x: CGFloat, from top: CGFloat? = nil, to bottom: CGFloat = 0,
     starting title: String = "Open"
@@ -119,8 +113,7 @@ extension PaletteWindowTests {
     #expect(model.selection(on: .catchUp)?.rows == selected, "the menu left the selection alone")
   }
 
-  /// Waits for the sidebar's lists to stop moving. A collapse from the model animates, and rows probed meanwhile are
-  /// found where they were partway through it.
+  /// A collapse from the model animates, and rows probed meanwhile are found where they were partway through it.
   private func waitForTheSessionListsToSettle(in hosted: Hosted) async throws {
     let scroll = try Self.sessionListsScroll(in: hosted)
     var heights: [CGFloat] = []
@@ -132,7 +125,7 @@ extension PaletteWindowTests {
       }, "the lists still move: \(heights.suffix(5))")
   }
 
-  /// CI shows legacy scroll bars, which take width from the rows, so the test runs with both styles.
+  /// CI shows legacy scroll bars, which take width from the rows.
   @Test(arguments: [NSScroller.Style.overlay, .legacy])
   func theSidebarsSessionRowMenusActOnTheSelectionOfTheirList(scrollers: NSScroller.Style) async throws {
     let hosted = try await host(showing: .board())
@@ -183,7 +176,6 @@ extension PaletteWindowTests {
     return (hosted, fixture)
   }
 
-  /// The first row of Catch Up whose menu starts with `title`.
   private func catchUpRow(starting title: String, in hosted: Hosted) throws -> NSPoint {
     let band = try #require(
       try Self.menuBands(in: hosted, x: Self.catchUpColumn) { $0.first?.title == title }.first,
@@ -349,7 +341,7 @@ extension PaletteWindowTests {
     #expect(hosted.window.alertSounds == 0)
   }
 
-  /// The Catch Up scroll view, scrolled to its end once the lazy stack has measured its rows.
+  /// The lazy stack corrects its estimate of the end as it measures rows, so one scroll is not enough.
   private func scrollCatchUpToTheEnd(in hosted: Hosted) async throws {
     func all(_ view: NSView) -> [NSScrollView] {
       [view as? NSScrollView].compactMap(\.self) + view.subviews.flatMap(all)
@@ -365,8 +357,6 @@ extension PaletteWindowTests {
     }
   }
 
-  /// How far above the bottom of the window the last row of Catch Up, KAN-6's, ends once the page is scrolled to its
-  /// end.
   private func lastRowsHeight(in hosted: Hosted) async throws -> CGFloat {
     try await scrollCatchUpToTheEnd(in: hosted)
     let task: [ShownMenuItem] = [.init(title: "Open"), .init(title: "Mark as Seen")]
@@ -388,9 +378,8 @@ extension PaletteWindowTests {
     #expect(after >= before + 40, "the notice moved the end of the list up from \(before) to \(after)")
   }
 
-  /// An Unassigned row leaves its menu out while it names a new task by giving the menu no items. The title field opens
-  /// from the Assign menu, which a test can't choose from, so this checks a row made without its menu, as the
-  /// popover's rows are.
+  /// The title field opens from the Assign menu, which a test can't choose from, so this checks a row made without its
+  /// menu.
   @Test func aRowMenuWithNoItemsOpensNoMenu() async throws {
     let hosted = try await host(showing: .board())
     defer { hosted.close() }

@@ -1,14 +1,11 @@
 import SwiftUI
 
-/// A filled disc with a check, green unless told otherwise. It draws itself when `drawn` turns true, and stays still when it is already drawn
-/// as it first appears.
 struct DrawnCheck: View {
-  /// Seconds from the start: the ring closes around the edge, the disc fills it, then the check is drawn.
+  /// Seconds from the start: when the ring has closed, and when the disc and the check begin.
   struct Timing {
     let ring: TimeInterval?
     let disc: TimeInterval
     let check: TimeInterval
-    /// The check's stroke, as a part of the size.
     var weight: CGFloat = 0.115
 
     static let mark = Timing(ring: 0.28, disc: 0.18, check: 0.28)
@@ -22,7 +19,6 @@ struct DrawnCheck: View {
   var delay: TimeInterval = 0
   var animates = true
   var halo = false
-  /// The disc is a circle without one.
   var cornerRadius: CGFloat?
   var fill = Theme.success
   var check = Color.white
@@ -80,7 +76,6 @@ private struct CheckShape: Shape {
   }
 }
 
-/// Invisible at both ends, so a halo at rest leaves nothing behind.
 private struct Halo: ViewModifier, Animatable {
   var progress: Double
   nonisolated var animatableData: Double {
@@ -99,13 +94,11 @@ enum SetupMark {
   case idle, working, ok, attention, failed, skipped
 }
 
-/// Where one item of the setup guide stands. Callers supply the words.
 struct SetupMarkView: View {
   nonisolated static let ringWidth: CGFloat = 1.5
 
   let mark: SetupMark
   var delay: TimeInterval = 0
-  /// False where the result was already there and the guide only read it.
   var animates = true
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
   @Environment(\.checkSpeed) private var speed

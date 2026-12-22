@@ -1,7 +1,6 @@
 import Foundation
 import KanbanBindings
 
-/// The calls of `Board` about issues
 protocol IssueService: Sendable {
   func readIssue(text: String) throws -> IssuePreview
   func linkIssue(taskId: String, issue: ReadIssue) throws -> String
@@ -15,20 +14,16 @@ protocol IssueService: Sendable {
 
 extension Board: IssueService {}
 
-/// Decides when the issues of tasks are read again. It sleeps only while a connected server has any, linked or named by
-/// a branch.
 @MainActor
 final class IssueRefreshSchedule {
   static let interval: Duration = .seconds(5 * 60)
-  /// macOS may wake the app this much later, together with other timers.
   static let tolerance: Duration = .seconds(30)
-  /// A return sooner after the last round that got an answer starts none. Changing an issue in the browser takes
-  /// longer than this, and switching between two apps does not.
+  /// Changing an issue in the browser takes longer than this, and switching between two apps does not.
   static let returnGap: Duration = .seconds(30)
-  /// After a round that got no answer at all, such as right after the Mac wakes and before the network is up
+  /// Right after the Mac wakes, the network may not be up yet.
   static let retryDelay: Duration = .seconds(15)
 
-  /// Reads the issues once. True when a server did not answer at all.
+  /// True when a server did not answer at all.
   var round: (@MainActor (IssuesToRefresh) async -> Bool)?
   private let sleep: @Sendable (Duration) async throws -> Void
   private let now: @MainActor () -> ContinuousClock.Instant
@@ -37,7 +32,6 @@ final class IssueRefreshSchedule {
   private var running: (round: Task<Void, Never>, which: IssuesToRefresh)?
   private var timer: Task<Void, Never>?
   private var lastEnd: ContinuousClock.Instant?
-  /// What the running round does not read, such as a server that came while it ran
   private var next: IssuesToRefresh?
   private var stopped = false
 
@@ -54,7 +48,6 @@ final class IssueRefreshSchedule {
 
   deinit { timer?.cancel() }
 
-  /// Reads at once when a server is new, which at launch each one is.
   func boardChanged(
     servers: [IssueServer], linkedTasks: [IssueSystem: UInt64], candidateTasks: [IssueSystem: UInt64] = [:]
   ) {
@@ -77,13 +70,11 @@ final class IssueRefreshSchedule {
     }
   }
 
-  /// The issues of done tasks wait for the five minutes, a launch, or Refresh.
   func appBecameActive() {
     if let lastEnd, now() - lastEnd < Self.returnGap { return }
     start(.openTasks)
   }
 
-  /// Joins a round that is already running and reads those issues too, or else runs once it ends.
   func start(_ which: IssuesToRefresh = .all) {
     guard hasIssues, !stopped else { return }
     if let running {

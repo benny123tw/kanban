@@ -2,7 +2,6 @@ import AppKit
 import KanbanBindings
 import SwiftUI
 
-/// Settings › Issues: the Jira server and the Gitea server.
 struct IssuesSettingsView: View {
   @Bindable var settings: SettingsModel
   let issues: IssueServersModel
@@ -151,7 +150,6 @@ struct IssuesSettingsView: View {
   }
 }
 
-/// The buttons stand beside the title, or below the lines when the title doesn't fit there.
 private struct IssueServerRow<Lines: View, Buttons: View>: View {
   let system: IssueSystem
   let title: String

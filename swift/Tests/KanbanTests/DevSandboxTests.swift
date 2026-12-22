@@ -126,7 +126,6 @@ func setupRefusesAFileThatLinksOutside(_ relative: String) throws {
   #expect(throws: DevSandboxError.self) { try scratch.sandbox.checkSetupDestinations() }
 }
 
-/// The file does not exist yet, so only its name gives the link away.
 @Test(arguments: [".claude/rules/kanban.md", ".codex/AGENTS.md", ".kanban/instructions.json"])
 func setupRefusesALinkToAMissingFileOutside(_ relative: String) throws {
   let scratch = try Scratch()

@@ -2,7 +2,6 @@ import KanbanBindings
 import SwiftUI
 
 extension EnvironmentValues {
-  /// Opens Settings at its Projects pane. The app sets it, because the board window cannot open another window.
   @Entry var editProjects: (@MainActor () -> Void)?
 }
 
@@ -12,7 +11,6 @@ extension View {
   }
 }
 
-/// The sidebar's Projects section: All projects, the favorites, and More with everything else.
 struct ProjectsSection: View {
   let model: BoardModel
   @Environment(\.editProjects) private var editProjects

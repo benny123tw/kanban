@@ -4,10 +4,8 @@ import Testing
 
 @testable import KanbanUI
 
-/// Two projects and a repository in none. Acme web has web and api, Internal tools has tools, and dotfiles is loose.
-/// The members of each scope are those kanban-core gives (DESIGN §5.7): KAN-6 was created in Acme web and has no
-/// repository yet, so it shows under the project and both its repositories, and KAN-7 has neither, so it shows
-/// everywhere.
+/// `members` repeats what kanban-core gives (DESIGN §5.7): KAN-6 was created in Acme web and has no repository yet, so
+/// it shows under the project and both its repositories, and KAN-7 has neither, so it shows everywhere.
 enum Acme {
   static let web = "/src/acme/web/.git"
   static let api = "/src/acme/api/.git"
@@ -314,7 +312,6 @@ enum Acme {
     #expect(model.scope == nil)
   }
 
-  /// Every repository's folder starts with the same components, so a folder matches only a query with a slash.
   @Test func aFolderMatchesOnlyAQueryWithASlash() async throws {
     let (model, directory) = try await Acme.model()
     defer { try? FileManager.default.removeItem(at: directory) }
@@ -328,7 +325,6 @@ enum Acme {
     #expect(scopes("src/").count == 6)
   }
 
-  /// A repository under the home folder shows as `~/…`, and a pasted absolute path still finds it.
   @Test func aFolderUnderTheHomeFolderMatchesBothForms() async throws {
     let home = FileManager.default.homeDirectoryForCurrentUser.path
     var board = Acme.snapshot()
@@ -347,8 +343,6 @@ enum Acme {
     #expect(api?.detail(for: home + "/src/acme/api") == "Repository in Acme web · ~/src/acme/api")
   }
 
-  /// Return runs the best match, a task on a tie, so an exact repository or branch name beats a task that only has its
-  /// letters in order.
   @Test func returnRunsTheBestMatchAndATaskOnATie() {
     let pipeline = PaletteEntry.task("KAN-20", title: "Update pipeline docs", status: .waiting, resumeCommand: nil)
     let alerts = PaletteEntry.task("KAN-21", title: "Fix CI/CD rate-limit alerts", status: .waiting, resumeCommand: nil)
@@ -366,7 +360,6 @@ enum Acme {
     #expect(PaletteResults(query: "", entries: [api, pipeline]).selection(nil)?.id == pipeline.id)
   }
 
-  /// The branch issue-12 comes first in the list, and Return still opens KAN-12.
   @Test func returnOpensTheMatchingTaskBeforeABranchOrAProject() async throws {
     var board = Acme.snapshot()
     board.tasks.append(Acme.task("KAN-12", .idle, in: []))
@@ -383,7 +376,6 @@ enum Acme {
     #expect(PaletteResults(query: "acme/api", entries: model.paletteEntries).selection(nil)?.title == "api")
   }
 
-  /// The popover lists every project's sessions, so one can open while the board shows another project.
   @Test func aSessionFromAnotherProjectWalksAndLeavesEveryProjectsList() async throws {
     let directory = try TemporaryDirectory().url
     try ["u-web", "u-dot", "u-none"].map { id in
@@ -412,8 +404,6 @@ enum Acme {
     #expect(model.scope == Acme.acme)
   }
 
-  /// A detail opened outside the chosen project walks every project's list until it closes, also once a step lands
-  /// inside the project, so the step back returns.
   @Test func aStepBackReturnsToADetailFromAnotherProject() async throws {
     let directory = try TemporaryDirectory().url
     try ["u-web", "u-dot", "u-none"].map { id in
@@ -444,7 +434,6 @@ enum Acme {
     #expect(model.page == .task("KAN-1"), "a task opened inside the project walks the project's column")
   }
 
-  /// Three favorites have rows. More holds the rest and stands for a choice without a row.
   @Test func moreHoldsTheFavoritesPastThreeAndStandsForAChoiceWithoutARow() async throws {
     let (model, directory) = try await Acme.model()
     defer { try? FileManager.default.removeItem(at: directory) }
@@ -468,7 +457,6 @@ enum Acme {
     #expect(!crowded.moreShows(.project(id: "p3")))
   }
 
-  /// ⌃Tab walks All projects, then the favorites, and wraps. A choice outside them steps in at either end.
   @Test func controlTabWalksAllProjectsAndTheFavorites() {
     var board = Acme.snapshot()
     board.projects = [
@@ -493,7 +481,6 @@ enum Acme {
     #expect(ProjectIndex(board).choice(after: nil, step: -1) == nil)
   }
 
-  /// A number key chooses as the favorite's sidebar row does, also from Needs you.
   @Test func aNumberKeyShowsItsFavoriteAndAnEmptySlotDoesNothing() async throws {
     let (model, directory) = try await Acme.model()
     defer { try? FileManager.default.removeItem(at: directory) }
@@ -533,7 +520,6 @@ enum Acme {
   }
 }
 
-/// Project changes go through a real board in a temporary folder.
 @MainActor
 @Suite struct ProjectChangeTests {
   private func makeModel(defaults: UserDefaults = MemoryDefaults()) async throws -> (BoardModel, URL) {
@@ -577,7 +563,6 @@ enum Acme {
       await model.changeProject(id, [.rename("Gone")]).failure == ProjectsError("That project no longer exists."))
   }
 
-  /// Each change is a write of its own, so a later one that fails takes the project out again.
   @Test func aProjectWhoseRepositoryCannotBeAddedIsNotLeftBehind() async throws {
     let (model, directory) = try await makeModel()
     defer { try? FileManager.default.removeItem(at: directory) }

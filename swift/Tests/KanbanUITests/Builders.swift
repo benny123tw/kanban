@@ -83,7 +83,6 @@ func detail(
     timeline: timeline, handoff: handoff)
 }
 
-/// A pull-mode model that has refreshed once. The directory only has to exist unless a reader uses its logs.
 @MainActor
 func makeModel(
   in existing: URL? = nil, defaults: UserDefaults = .standard,
@@ -148,7 +147,6 @@ func catchUpChange(_ kind: CatchUpChangeKind, _ text: String? = nil, agent: Stri
   CatchUpChange(kind: kind, text: text, agent: agent)
 }
 
-/// Adapts a read of one task to the model's. Sessions are read from the logs.
 func taskReads(
   _ read: @escaping @Sendable (Board, String) throws -> TaskDetail
 ) -> @Sendable (Board, DetailTarget) throws -> LoadedDetail {
@@ -171,7 +169,6 @@ func taskReads(
   }
 }
 
-/// Writes logs whose timestamps are relative to now, so working and needs-input sessions stay live.
 enum LiveFixture {
   static func write(to directory: URL) throws {
     let now = UInt64(Date().timeIntervalSince1970 * 1_000)
@@ -218,8 +215,7 @@ enum LiveFixture {
   }
 }
 
-/// A board whose KAN-1 has one Claude session. Its transcript sits outside the data directory, as
-/// an agent's does, so rewriting it changes no Kanban log.
+/// The transcript sits outside the data directory, as an agent's does, so rewriting it changes no Kanban log.
 struct RecapFixture {
   let root: URL
   var data: URL { root.appendingPathComponent("data") }

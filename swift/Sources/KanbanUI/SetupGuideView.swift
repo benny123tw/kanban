@@ -1,8 +1,6 @@
 import KanbanBindings
 import SwiftUI
 
-/// The first-run guide fills the board window: one step at a time, with progress dots on top and
-/// the step's actions in the footer.
 public struct SetupGuideView: View {
   @Bindable var model: SetupModel
 
@@ -97,7 +95,6 @@ public struct SetupGuideView: View {
   }
 }
 
-/// One dot per step: past steps dim, the current one widens into a bar.
 private struct SetupProgress: View {
   let step: SetupStep
 
@@ -134,8 +131,6 @@ extension SetupStep {
   }
 }
 
-// MARK: - Shared pieces
-
 struct SetupHeading: View {
   var stepLabel: String?
   let title: String
@@ -160,7 +155,6 @@ struct SetupHeading: View {
   }
 }
 
-/// Inline monospaced text inside running copy.
 func setupCode(_ text: String, size: CGFloat = 13, color: Color = Theme.inkBody) -> Text {
   Text(text).font(.system(size: size, design: .monospaced)).foregroundColor(color)
 }
@@ -176,10 +170,8 @@ struct SetupCard<Content: View>: View {
   }
 }
 
-/// A tinted callout inside a card: orange for something to do, red for a failure.
 struct SetupCallout<Content: View>: View {
   let failed: Bool
-  /// The distance from the card around it. 0 outside a card.
   var inset: CGFloat = 10
   @ViewBuilder let content: Content
 

@@ -19,7 +19,7 @@ extension InstructionsChange {
 
   var isNewFile: Bool { kind == .add && backupPath == nil }
 
-  /// The text itself where there is nothing to compare it with, otherwise the diff without its two file names.
+  /// The first two lines of a diff are its file names.
   var lines: [Line] {
     if isNewFile || diff.isEmpty { return Self.lines(of: text).map { Line(mark: .none, text: $0) } }
     return Self.lines(of: diff).dropFirst(2).map { line in
@@ -41,7 +41,6 @@ extension InstructionsChange {
   }
 }
 
-/// What Kanban would change for one agent: the facts first, then the exact text.
 struct InstructionsPreview: View {
   let agent: AgentInstructions
   let change: InstructionsChange
@@ -95,7 +94,6 @@ struct InstructionsPreview: View {
   private var noBackup: String { change.kind == .adopt ? "None, nothing in the file changes" : "None, the file is new" }
 }
 
-/// Text or a diff in a box, which scrolls once it is taller than `maxHeight`.
 struct InstructionsText: View {
   let lines: [InstructionsChange.Line]
   let maxHeight: CGFloat?
@@ -143,8 +141,6 @@ struct InstructionsText: View {
   }
 }
 
-/// Why Kanban leaves an agent's file alone, what can keep the agent from following the text, and how the last change
-/// went.
 struct InstructionsNotes: View {
   let agent: AgentInstructions
   let outcome: AgentWorkflowModel.Outcome?
@@ -184,7 +180,6 @@ struct InstructionsNotes: View {
   }
 }
 
-/// Rules that the user can copy into an agent's settings. Kanban never writes them.
 struct PermissionRulesDisclosure: View {
   let agents: [AgentInstructions]
   let kanPath: String

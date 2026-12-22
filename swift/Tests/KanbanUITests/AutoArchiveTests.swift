@@ -4,7 +4,6 @@ import Testing
 
 @testable import KanbanUI
 
-/// Stands in for the schedule's daily sleep, so a test decides when a day has passed.
 @MainActor
 private final class ManualDays {
   private(set) var requested: [Duration] = []
@@ -164,7 +163,6 @@ struct AutoArchiveTests {
     #expect(try fixture.archived() == ["KAN-1": "auto"])
   }
 
-  /// kanban-core waits 3 seconds for `tasks.lock`, so of two passes that wait for it together both can give up.
   @Test func aPassStartedDuringAnotherPassWaitsForItBeforeWaitingForTheLock() async throws {
     let fixture = try DoneTasks()
     defer { fixture.remove() }

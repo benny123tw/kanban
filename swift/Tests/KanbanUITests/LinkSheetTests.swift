@@ -3,7 +3,6 @@ import Testing
 
 @testable import KanbanUI
 
-/// The sheet that links a task, without its view
 @MainActor
 @Suite(.endsHangs, .opensHolds) struct LinkSheetTests {
   private let jira = taskIssue("AUTH-123")
@@ -15,7 +14,6 @@ import Testing
     let sheet: LinkSheetModel
     var service: FakeIssueService { board.service }
 
-    /// The key of the issue on show
     var shown: String? { if case .issue(let issue) = sheet.preview { issue.key } else { nil } }
     var failure: String? { if case .failed(let message, _) = sheet.preview { message } else { nil } }
     var isEmpty: Bool { if case .empty = sheet.preview { true } else { false } }
@@ -145,7 +143,6 @@ import Testing
     #expect(await eventually { f.shown == "AUTH-123" })
   }
 
-  /// The core reads a missing folder as one without servers.
   @Test func aDataFolderThatIsGoneIsNamed() async throws {
     let f = try await fixture()
     f.board.directory.remove()
@@ -201,7 +198,6 @@ import Testing
     #expect(f.isEmpty && !f.sheet.canLink)
   }
 
-  /// Settings gives each connection a new ID, also a new token for the same address.
   @Test func aNewTokenReadsTheTextAgain() async throws {
     let f = try await fixture()
     defer { f.board.directory.remove() }

@@ -21,7 +21,6 @@ struct TemporaryDirectory {
   }
 }
 
-/// A name kanban-core accepts as a compaction archive.
 func archiveName(_ sequence: Int) -> String {
   let padded = String(format: "%020d", sequence)
   return "events.archive-\(padded)-00000001765000000000-1a2b-17f3c-fa0-0123456789abcdef0123456789abcdef.jsonl"

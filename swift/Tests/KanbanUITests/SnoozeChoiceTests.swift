@@ -10,7 +10,6 @@ private func date(_ text: String, zone: String = "America/New_York") throws -> D
       .time(includingFractionalSeconds: false))
 }
 
-/// Friday, December 18, 2026 at 16:12:31 in New York, unless `now` says otherwise.
 private func picker(
   _ locale: String = "en_US", now: String = "2026-12-18T16:12:31", zone: String = "America/New_York"
 ) throws -> SnoozeChoice {
@@ -230,7 +229,6 @@ func theFooterSaysHowFarAwayTheEndIs(now: String, day: String, hour: Int, remain
   #expect(choice.accessibilityLabel(of: try date("2026-12-18T00:00:00")) == "Friday, December 18, 2026, today")
 }
 
-/// The calendar's value, which VoiceOver also announces when an arrow moves the day.
 @Test func voiceOverHearsTheChosenDayMove() throws {
   var choice = try picker()
   #expect(choice.chosenDayLabel == "Saturday, December 19, 2026")

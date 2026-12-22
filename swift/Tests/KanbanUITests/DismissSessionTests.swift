@@ -4,14 +4,12 @@ import Testing
 
 @testable import KanbanUI
 
-/// The live fixture plus two unassigned sessions that have ended.
 private func makeDirectory() throws -> URL {
   let directory = try LiveFixture.makeDirectory()
   try appendEndedSessions(to: directory)
   return directory
 }
 
-/// Adds the unassigned sessions `codex:done-1` and `codex:done-2`, which have ended, to the live fixture's logs.
 func appendEndedSessions(to directory: URL) throws {
   let now = wallMs()
   let events = ["done-1", "done-2"].flatMap { id in
@@ -70,7 +68,6 @@ private func keys(_ items: [UnassignedItem]?) -> Set<String> {
   let model = await readyModel(directory)
   let onScreen = try #require(model.projection?.endedUnassigned)
   #expect(Set(onScreen) == ["codex:done-1", "codex:done-2"])
-  // The board on screen is behind: an agent has claimed one of them.
   _ = try Board(dataDir: directory.path).assignSession(sessionKey: "codex:done-2", taskId: "KAN-4", choice: .undecided)
 
   await model.dismissEnded(sessions: onScreen).value
@@ -220,7 +217,6 @@ private func keys(_ items: [UnassignedItem]?) -> Set<String> {
   #expect(task.sessions.contains { $0.key == "codex:done-1" })
 }
 
-/// Restoring adds to Unassigned, so the open page has nothing to move on from.
 @MainActor
 @Test func restoreAllAndItsUndoLeaveTheOpenSessionsPage() async throws {
   let directory = try makeDirectory()

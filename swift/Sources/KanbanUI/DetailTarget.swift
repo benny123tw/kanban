@@ -1,11 +1,9 @@
 import KanbanBindings
 
-/// What an open detail is about. A session is named by its key.
 public enum DetailTarget: Hashable, Sendable {
   case task(String)
   case session(String)
 
-  /// "KAN-5" or "Claude 7f3a"
   var name: String {
     switch self {
     case .task(let taskID): taskID
@@ -14,7 +12,6 @@ public enum DetailTarget: Hashable, Sendable {
   }
 }
 
-/// One read of the open detail.
 public enum LoadedDetail: Equatable, Sendable {
   case task(TaskDetail)
   case session(SessionDetail)

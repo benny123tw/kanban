@@ -1,7 +1,6 @@
 import KanbanBindings
 import SwiftUI
 
-/// What the board window's content area shows.
 public enum Page: Hashable, Sendable {
   case board, needsYou, working, waiting, done, catchUp
   case task(String)
@@ -22,14 +21,11 @@ extension Page {
   }
 }
 
-/// The scroll views whose offsets a page keeps when the user leaves it and comes back.
 public enum ScrollKey: Hashable, Sendable {
   case board, columns, needsYou, working, waiting, done, catchUp, detailMain, detailProperties
 
-  /// Detail offsets belong to one detail; the board and the list pages keep theirs across pages.
   var belongsToDetail: Bool { self == .detailMain || self == .detailProperties }
 
-  /// Each page's main scroll view.
   var scrollsByHalfPage: Bool {
     switch self {
     case .board, .needsYou, .working, .waiting, .done, .catchUp, .detailMain: true
@@ -41,8 +37,6 @@ public enum ScrollKey: Hashable, Sendable {
 enum HalfPage {
   case down, up
 
-  /// Where `presses` take the view from `current`, in order. Each moves half the visible height and
-  /// stops at the top or bottom of the content on its own. Nil when they end where the view is.
   static func offset(
     from current: CGFloat, after presses: some Sequence<HalfPage>, visible: CGFloat, content: CGFloat
   ) -> CGFloat? {
@@ -54,8 +48,7 @@ enum HalfPage {
   }
 }
 
-/// Half-page presses in order. A scroll view applies the presses added since its last update, so
-/// presses that arrive between two updates each count.
+/// Presses that arrive between two updates of a scroll view each count.
 struct HalfPagePresses: Equatable {
   /// A scroll view updates long before this many presses arrive, so older ones are dropped.
   private static let kept = 64
@@ -73,11 +66,8 @@ struct HalfPagePresses: Equatable {
   }
 }
 
-/// Where a scroll view was left.
 public struct ScrollSpot: Equatable, Sendable {
   public var offset: CGPoint
-  /// The lazy row at the top edge, when one is there. A lazy stack estimates the heights of rows
-  /// it has not drawn, so the same offset can land on a different row once the page is rebuilt.
   public var topRow: TopRow?
 
   public init(offset: CGPoint, topRow: TopRow? = nil) {
@@ -88,19 +78,14 @@ public struct ScrollSpot: Equatable, Sendable {
 
 public struct TopRow: Equatable, Sendable {
   public let id: DetailProjection.ActivityRowID
-  /// How far into the row the top edge was.
   public let depth: CGFloat
 }
 
-/// One visited page of the board window, with what it takes to show it again as it was left.
 public struct HistoryEntry {
-  /// The sidebar item, which an open detail covers.
   public let section: BoardSection
   public let openDetail: DetailTarget?
   public let selectedTaskID: String?
   let listSelection: ListSelection?
-  /// The detail on screen when the page was left, drawn while a swipe reveals the page and
-  /// until its detail loads again.
   public let detail: LoadedDetail?
   public let scroll: [ScrollKey: ScrollSpot]
 
@@ -156,7 +141,6 @@ struct PageTurn {
   }
 }
 
-/// A detail page before and after its read. The snapshot's `Partial` stands in until then.
 enum DetailPage<Loaded, Partial> {
   case loaded(Loaded)
   case partial(Partial)
@@ -170,15 +154,12 @@ enum DetailPage<Loaded, Partial> {
 
 extension DetailPage: Equatable where Loaded: Equatable, Partial: Equatable {}
 
-/// Where a page's scroll views start, and where they report their offsets while the page is the
-/// current one. A page drawn under a swipe starts at its saved offsets and reports nothing.
 @MainActor
 struct PageScroll {
   let initial: [ScrollKey: ScrollSpot]
   let record: (@MainActor (ScrollKey, ScrollSpot) -> Void)?
   let recordBoardSwipes: (@MainActor (Set<PageDirection>) -> Void)?
-  /// Read by the scroll view that acts on it rather than by the page, so a press redraws only that
-  /// scroll view. Nil for a page drawn under a swipe, which never scrolls by key.
+  /// Read by the scroll view that acts on it rather than by the page, so a press redraws only that scroll view.
   let halfPagePresses: @MainActor () -> HalfPagePresses?
 
   /// A page that was just left can still report as its rows go away, after the model has cleared
@@ -206,9 +187,7 @@ struct PageScroll {
 @MainActor
 private final class HalfPageScroller {
   private var geometry: ScrollGeometry?
-  /// Where a running ⌃D or ⌃U animation is headed. A press during it continues from there, so quick
-  /// presses and key repeat each move a full half page. The animation's completion runs before the
-  /// scroll lands, so the scroll phase marks the end instead.
+  /// The animation's completion runs before the scroll lands, so the scroll phase marks the end instead.
   private var flight: CGFloat?
 
   func update(_ geometry: ScrollGeometry) {
@@ -232,9 +211,8 @@ private final class HalfPageScroller {
   }
 }
 
-/// Where the drawn Activity rows sit in their scroll view's content, and which of them is at the
-/// top edge. It is not observed: rows write their frames as they lay out, and a row's place in the
-/// content does not change as the view scrolls, so scrolling writes only the offset.
+/// Not observed: rows write their frames as they lay out, and a row's place in the content does not change as the view
+/// scrolls, so scrolling writes only the offset.
 @MainActor
 final class LazyRowFrames {
   typealias ID = DetailProjection.ActivityRowID
@@ -242,8 +220,7 @@ final class LazyRowFrames {
   private var spans: [ID: Range<CGFloat>] = [:]
   private var offset: CGPoint = .zero
   private var reported: TopRow?
-  /// Called with the offset and the row at the top edge. Rows that the offset brings in report
-  /// their frames after the scroll does, so the row can change after the offset.
+  /// Rows that the offset brings in report their frames after the scroll does, so the row can change after the offset.
   var report: (@MainActor (ScrollSpot) -> Void)?
 
   func set(_ id: ID, minY: CGFloat, maxY: CGFloat) {
@@ -279,7 +256,6 @@ final class LazyRowFrames {
 }
 
 extension View {
-  /// With `rows`, the view returns to the row that was at its top edge rather than to its offset.
   /// The rows' frames must be read in `LazyRowFrames.space`, set on the scroll view's content.
   func remembersScroll(_ key: ScrollKey, in scroll: PageScroll, rows: LazyRowFrames? = nil) -> some View {
     modifier(RememberedScroll(key: key, scroll: scroll, rows: rows))

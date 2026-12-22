@@ -4,7 +4,6 @@ import SwiftUI
 struct ShortcutSettingsView: View {
   struct KeyGroup {
     let title: String
-    /// Where the group's keys work.
     let note: String
     let actions: [KeyAction]
   }
@@ -122,8 +121,6 @@ struct ShortcutSettingsView: View {
   }
 }
 
-/// Clear and Reset show while the pointer is over the row or keyboard focus is in it. VoiceOver
-/// reaches them as actions on the recorder field.
 private struct ShortcutRow: View {
   private enum RowButton { case reset, clear }
 

@@ -1,4 +1,3 @@
-/// The Settings window's sidebar items, in sidebar order.
 enum SettingsPane: String, CaseIterable, Sendable {
   case agentsAndTools, general, shortcuts, projects, issues
 
@@ -13,7 +12,6 @@ enum SettingsPane: String, CaseIterable, Sendable {
   }
 }
 
-/// The panes visited in the Settings window, for its back and forward buttons.
 struct PaneHistory: Equatable {
   private var visited: [SettingsPane]
   private var position = 0
@@ -26,7 +24,6 @@ struct PaneHistory: Equatable {
   var canGoBack: Bool { position > 0 }
   var canGoForward: Bool { position < visited.count - 1 }
 
-  /// Drops the panes ahead of the current one, as a browser does.
   mutating func visit(_ pane: SettingsPane) {
     guard pane != current else { return }
     visited.removeSubrange((position + 1)...)

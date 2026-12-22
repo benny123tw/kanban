@@ -1,15 +1,12 @@
 import Foundation
 import KanbanBindings
 
-/// The issue of a task, as the card, the detail, and the palette show it.
 public struct LinkedIssue: Hashable, Sendable {
   let system: IssueSystem
   let key: String
-  /// The server's last answer, which stays while later tries fail. Nil before the first one.
   let values: IssueValues?
   private let lastTry: IssueTry?
   private let address: String?
-  /// The connected server. Nil without one, when nothing reads the issue.
   let host: String?
 
   init(_ issue: TaskIssue) {
@@ -21,7 +18,6 @@ public struct LinkedIssue: Hashable, Sendable {
     host = issue.host
   }
 
-  /// Nil unless the address is http or https, so nothing else is ever opened.
   var page: URL? { address.flatMap(Self.webPage) }
 
   static func webPage(_ address: String) -> URL? {
@@ -35,16 +31,12 @@ public struct LinkedIssue: Hashable, Sendable {
 
   var isGone: Bool { problem == .notFound }
 
-  /// The server's own word, or that the issue is gone
   var status: String? { isGone ? "Not found" : values?.status }
 
-  /// When the shown status was read. For an issue that is gone, that was the last try.
   var checkedMs: UInt64? { isGone ? lastTry?.tsMs : values?.readMs }
 
-  /// Why the values could not be refreshed. Nil after a good try, for an issue that is gone, and without a server.
   var staleReason: String? { isGone ? nil : reason }
 
-  /// Why the last try gave no values
   var reason: String? {
     guard let host, let problem else { return nil }
     return switch problem {
@@ -61,14 +53,12 @@ public struct LinkedIssue: Hashable, Sendable {
     }
   }
 
-  /// What the detail says below the values. They stay there, so it says so when a later try can bring newer ones.
   var note: String? {
     guard let text = notConnected ?? reason else { return nil }
     let areOld = values != nil && !isGone && (host == nil || !needsSettings)
     return areOld ? "\(text) These are the last known values." : text
   }
 
-  /// Whether Settings › Issues can end the problem
   var needsSettings: Bool {
     guard host != nil else { return true }
     return switch problem {
@@ -79,7 +69,6 @@ public struct LinkedIssue: Hashable, Sendable {
 
   var notConnected: String? { host == nil ? "Kanban isn’t connected to \(system.name)." : nil }
 
-  /// What the key says under the pointer: the title and the assignee, which don't fit on a card.
   func hover(now: UInt64) -> String {
     var lines = values.map { [$0.title, $0.assignee ?? "No assignee"] } ?? []
     if let notConnected {
@@ -90,7 +79,6 @@ public struct LinkedIssue: Hashable, Sendable {
     return lines.isEmpty ? key : lines.joined(separator: "\n")
   }
 
-  /// What the triangle says under the pointer: how old the values are, and why.
   func staleHover(now: UInt64) -> String? {
     staleReason.map { "\(age(now: now, RelativeTime.ago)) \($0)" }
   }

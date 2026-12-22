@@ -132,8 +132,6 @@ import Testing
     #expect(keymap.action(for: ShortcutPress(key: "/", characters: "?", modifiers: .shift), in: .list) == nil)
   }
 
-  /// The list scope overlaps only itself, so the defaults keep every chord, and a chord a list action holds is refused
-  /// to the actions that share a page with it.
   @Test func theListScopeAddsNoConflictsAndGuardsItsChords() throws {
     let temporary = TemporaryKeymap()
     let keymap = temporary.keymap
@@ -250,7 +248,6 @@ import Testing
     #expect(keymap.refusal(for: KeyChord("j", [.control, .option]), binding: .paletteUp) == .needsControl)
   }
 
-  /// First card's restored `gg` yields to Move down's stored `g`, as any default yields to an override.
   @Test func storedConflictsFallBackTogetherAndRestoredDefaultsYieldToOverrides() throws {
     let temporary = try configured([
       "board.cursorDown": entry("g"),
