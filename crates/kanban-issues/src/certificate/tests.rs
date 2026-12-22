@@ -106,11 +106,20 @@ impl TestAuthority {
         names: &[&str],
         validity: Validity,
     ) -> TestCertificate {
-        let key = TestKey::new();
         let mut extensions = leaf_extensions();
         if !names.is_empty() {
             extensions.push(alternative_names(names));
         }
+        self.issue_with(common_name, extensions, validity)
+    }
+
+    fn issue_with(
+        &self,
+        common_name: &str,
+        extensions: Vec<Vec<u8>>,
+        validity: Validity,
+    ) -> TestCertificate {
+        let key = TestKey::new();
         let subject = name(common_name);
         let der = sign(
             &subject,
@@ -321,6 +330,33 @@ fn without_alternative_names_the_common_name_names_the_server() {
 }
 
 #[test]
+fn alternative_names_without_a_host_still_hide_the_common_name() {
+    const EMAIL: u8 = 0x81;
+    let email = sequence(&[tlv(EMAIL, b"jira@acme.test")]);
+    let mut extensions = leaf_extensions();
+    extensions.push(extension(SUBJECT_ALT_NAME, false, email));
+    let authority = TestAuthority::new();
+    let certificate = authority.issue_with("jira.acme.test", extensions, Validity::short());
+    let leaf = read(&certificate);
+    assert!(!leaf.names(&dns("jira.acme.test")));
+    assert!(leaf.refused().issued_to.is_empty());
+}
+
+#[test]
+fn a_certificate_with_an_extension_twice_is_not_read() {
+    let authority = TestAuthority::new();
+    let once = alternative_names(&["jira.acme.test"]);
+    let mut extensions = leaf_extensions();
+    extensions.extend([once.clone(), once.clone()]);
+    let twice = authority.issue_with("jira.acme.test", extensions, Validity::short());
+    assert!(Leaf::parse(&twice.der).is_none());
+    let mut extensions = [leaf_extensions(), leaf_extensions()].concat();
+    extensions.push(once);
+    let twice = authority.issue_with("jira.acme.test", extensions, Validity::short());
+    assert!(Leaf::parse(&twice.der).is_none());
+}
+
+#[test]
 fn a_wildcard_names_one_label_below_a_name_with_a_dot() {
     for (pattern, host, named) in [
         ("*.acme.test", "jira.acme.test", true),
@@ -405,4 +441,45 @@ fn what_is_not_a_certificate_is_not_read() {
     assert!(Leaf::parse(&[0x30, 0x80, 0, 0]).is_none());
     assert!(Leaf::parse(&[0x30, 0x85, 0, 0, 0, 0, 1, 0]).is_none());
     assert!(Leaf::parse(&der).is_some());
+}
+
+#[test]
+fn bytes_that_are_nearly_a_certificate_never_panic() {
+    let authority = TestAuthority::new();
+    let names = ["jira.acme.test", "*.dev.acme.test", "10.0.0.5", "::1"];
+    let der = authority
+        .issue_named("Jira", &names, Validity::long())
+        .der
+        .to_vec();
+    let mut seed: u64 = 0x9e37_79b9_7f4a_7c15;
+    let mut next = || {
+        seed ^= seed << 13;
+        seed ^= seed >> 7;
+        seed ^= seed << 17;
+        seed
+    };
+    let hosts = [
+        dns("jira.acme.test"),
+        ServerName::try_from("10.0.0.5").unwrap(),
+    ];
+    for _ in 0..100_000 {
+        let mut bytes = der.clone();
+        for _ in 0..next() % 4 + 1 {
+            let at = (next() as usize) % bytes.len();
+            match next() % 3 {
+                0 => bytes[at] = next() as u8,
+                1 => {
+                    bytes.remove(at);
+                }
+                _ => bytes.insert(at, next() as u8),
+            }
+        }
+        if let Some(leaf) = Leaf::parse(&bytes) {
+            for host in &hosts {
+                leaf.names(host);
+            }
+            leaf.is_valid_at(UnixTime::now());
+            leaf.refused();
+        }
+    }
 }

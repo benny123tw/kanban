@@ -45,6 +45,8 @@ pub(crate) struct Leaf {
     not_after_ms: u64,
     common_name: Option<String>,
     issuer: String,
+    /// Whether it has the extension of alternative names, even an empty one
+    has_alternative_names: bool,
     dns_names: Vec<String>,
     ip_addresses: Vec<IpAddr>,
 }
@@ -73,25 +75,33 @@ impl Leaf {
             issuer: attribute(issuer, COMMON_NAME)
                 .or_else(|| attribute(issuer, ORGANIZATION))
                 .unwrap_or_default(),
+            has_alternative_names: false,
             dns_names: Vec::new(),
             ip_addresses: Vec::new(),
         };
         if let Some(extensions) = fields.take(EXTENSIONS) {
-            leaf.read_alternative_names(Der(extensions).take(SEQUENCE)?)?;
+            leaf.read_extensions(Der(extensions).take(SEQUENCE)?)?;
         }
         Some(leaf)
     }
 
-    fn read_alternative_names(&mut self, extensions: &[u8]) -> Option<()> {
+    /// None when an extension comes twice, which RFC 5280 forbids and macOS refuses.
+    fn read_extensions(&mut self, extensions: &[u8]) -> Option<()> {
         let mut extensions = Der(extensions);
+        let mut ids = Vec::new();
         while let Some(extension) = extensions.take(SEQUENCE) {
             let mut extension = Der(extension);
             let id = extension.take(OBJECT_ID)?;
+            if ids.contains(&id) {
+                return None;
+            }
+            ids.push(id);
             extension.take(BOOLEAN);
             let value = extension.take(OCTET_STRING)?;
             if id != SUBJECT_ALT_NAME {
                 continue;
             }
+            self.has_alternative_names = true;
             let mut names = Der(Der(value).take(SEQUENCE)?);
             while let Some((tag, name)) = names.next() {
                 match (tag, name.len()) {
@@ -109,10 +119,10 @@ impl Leaf {
         Some(())
     }
 
-    /// Whether it has no alternative names, so that its common name names the server. macOS no longer reads the common
-    /// name, but an older certificate authority may still issue such certificates.
+    /// Whether it lacks the extension of alternative names, so that its common name names the server. macOS no longer
+    /// reads the common name, but an older certificate authority may still issue such certificates.
     fn names_by_common_name(&self) -> bool {
-        self.dns_names.is_empty() && self.ip_addresses.is_empty()
+        !self.has_alternative_names
     }
 
     /// Whether it is a certificate for `host`, with at most one `*` for the first label of a name
@@ -142,12 +152,12 @@ impl Leaf {
         ms(now) < self.not_before_ms
     }
 
-    pub fn refused(self) -> RefusedCertificate {
+    pub fn refused(&self) -> RefusedCertificate {
         let issued_to: Vec<String> = if self.names_by_common_name() {
-            self.common_name.into_iter().collect()
+            self.common_name.iter().cloned().collect()
         } else {
             let addresses = self.ip_addresses.iter().map(IpAddr::to_string);
-            self.dns_names.into_iter().chain(addresses).collect()
+            self.dns_names.iter().cloned().chain(addresses).collect()
         };
         let issued_to = issued_to.iter().map(|name| one_line(name));
         RefusedCertificate {
