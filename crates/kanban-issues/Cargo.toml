@@ -9,9 +9,14 @@ license.workspace = true
 [dependencies]
 kanban-core = { path = "../kanban-core" }
 rustls = { version = "0.23.42", default-features = false, features = ["ring", "std", "tls12"] }
+rustls-platform-verifier = "0.7"
 serde.workspace = true
 serde_json.workspace = true
-ureq = { version = "3.6", default-features = false, features = ["platform-verifier", "rustls-no-provider", "socks-proxy"] }
+ureq = { version = "3.6", default-features = false, features = ["rustls-no-provider", "socks-proxy"] }
+
+[target.'cfg(target_vendor = "apple")'.dependencies]
+security-framework = "3.5"
 
 [dev-dependencies]
+ring = "0.17"
 tempfile.workspace = true

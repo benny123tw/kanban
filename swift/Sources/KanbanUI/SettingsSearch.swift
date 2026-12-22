@@ -112,7 +112,8 @@ enum SettingsSearch {
       let server = SettingsSearchEntry(
         id: .issueServer(system), pane: .issues, label: system.name,
         terms: ["Issues", "Server", "Tickets"]
-          + (servers[system].map { ["Change Token", "Disconnect", $0.address.url] } ?? ["Connect", "Token"]))
+          + (servers[system].map { ["Change Token", "Disconnect", $0.address.url] } ?? ["Connect", "Token"])
+          + (servers[system]?.trustedCertificate == nil ? [] : ["Trusted certificate", "Stop Trusting"]))
       guard servers[system] != nil, issues.linkedTasks(system) != nil else { return [server] }
       let linked = SettingsSearchEntry(
         id: .linkedTasks(system), pane: .issues, label: "Tasks linked to \(system.name)", terms: ["Linked tasks", "Issues"])

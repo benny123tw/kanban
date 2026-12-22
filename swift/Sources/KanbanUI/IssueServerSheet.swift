@@ -26,7 +26,7 @@ struct IssueServerSheet: View {
         .focused($focus, equals: .address)
         .reportsUndo(while: focus == .address)
         .disabled(sheet.pending)
-        .onSubmit(connect)
+        .onSubmit(submit)
         .accessibilityLabel("Server address")
       if address?.isExposed == true {
         note("This address isn’t encrypted. Anyone on the network could read the token.", Theme.needsYou)
@@ -37,13 +37,20 @@ struct IssueServerSheet: View {
         .focused($focus, equals: .token)
         .keepsSecretsOutOfUndo()
         .disabled(sheet.pending)
-        .onSubmit(connect)
+        .onSubmit(submit)
         .accessibilityLabel(system.tokenName)
       if let error = sheet.error {
         note(error, Theme.blockedText)
       }
-      tokenHelp(address)
-      note(system.tokenRisk)
+      if let offered = sheet.offered, let host = address?.host {
+        CertificateBox(rows: CertificateBox.rows(of: offered))
+        note(
+          "Compare the SHA-256 with the one your browser shows for this address, or ask whoever runs the server. If you trust it, Kanban accepts this one certificate from \(host). Your Mac and other apps stay as they are. If the server gets another certificate, Kanban stops and asks you again."
+        )
+      } else {
+        tokenHelp(address)
+        note(system.tokenRisk)
+      }
       HStack(spacing: 8) {
         if sheet.pending {
           ProgressView().controlSize(.small)
@@ -61,10 +68,17 @@ struct IssueServerSheet: View {
         .buttonStyle(KanbanButtonStyle(kind: .secondary))
         .keyboardShortcut(.cancelAction)
         .disabled(sheet.saving)
-        Button("Connect", action: connect)
-          .buttonStyle(KanbanButtonStyle(kind: .primary))
-          .keyboardShortcut(.defaultAction)
-          .disabled(!sheet.canConnect)
+        if let offered = sheet.offered {
+          // Return doesn't trust a certificate. Only a click on this button does.
+          Button("Trust and Connect") { connect(trusting: offered) }
+            .buttonStyle(KanbanButtonStyle(kind: .primary))
+            .disabled(!sheet.canConnect)
+        } else {
+          Button("Connect", action: submit)
+            .buttonStyle(KanbanButtonStyle(kind: .primary))
+            .keyboardShortcut(.defaultAction)
+            .disabled(!sheet.canConnect)
+        }
       }
       .padding(.top, 12)
     }
@@ -106,13 +120,19 @@ struct IssueServerSheet: View {
     }
   }
 
-  private func connect() {
+  /// Return in a field, or Connect. It trusts no certificate, so Return does nothing while one is on offer.
+  private func submit() {
+    guard sheet.offered == nil else { return }
+    connect(trusting: nil)
+  }
+
+  private func connect(trusting offered: RefusedCertificate?) {
     if let empty = sheet.emptyField {
       focus = empty
       return
     }
     let field = focus
-    Task { if await sheet.connect(from: field) { dismiss() } }
+    Task { if await sheet.connect(from: field, trusting: offered) { dismiss() } }
   }
 }
 

@@ -3,6 +3,7 @@ use std::fmt;
 use kanban_core::issues::{IssueAddress, ServerAddress};
 use kanban_core::{BoardError, FailedRead, IssueKey, IssueProblem, IssueSystem};
 
+use crate::tls::{CertificateRefusal, RefusalReason};
 use crate::token::TokenError;
 
 /// Why an issue could not be read. The text is for people, and it never holds a token.
@@ -29,6 +30,8 @@ pub struct ServerError {
     pub key: Option<IssueKey>,
     pub problem: IssueProblem,
     pub ts_ms: u64,
+    /// Why macOS refused the certificate, when it did and Kanban could read the certificate
+    pub refusal: Option<Box<CertificateRefusal>>,
 }
 
 impl ServerError {
@@ -85,6 +88,21 @@ impl fmt::Display for IssueError {
     }
 }
 
+/// Such as `a.test, b.test and c.test`, or `a.test, b.test, c.test and 2 more`
+fn listed(names: &[String]) -> String {
+    const SHOWN: usize = 3;
+    match names {
+        [] => String::new(),
+        [name] => name.clone(),
+        [first @ .., last] if names.len() <= SHOWN => format!("{} and {last}", first.join(", ")),
+        _ => format!(
+            "{} and {} more",
+            names[..SHOWN].join(", "),
+            names.len() - SHOWN
+        ),
+    }
+}
+
 impl ServerError {
     fn statement(&self) -> String {
         let (system, host) = (self.system.name(), self.address.host());
@@ -93,9 +111,17 @@ impl ServerError {
             (IssueProblem::Unavailable, _) => format!(
                 "{host} can’t answer right now. It may be restarting or busy, so try again in a few minutes."
             ),
-            (IssueProblem::UntrustedCertificate, _) => format!(
-                "Your Mac doesn’t trust the certificate of {host}, so Kanban sent it nothing."
-            ),
+            (IssueProblem::UntrustedCertificate, _) => match self.refusal_clause() {
+                Some(why) => format!(
+                    "Your Mac doesn’t trust the certificate of {host}: {why}. Kanban sent it nothing."
+                ),
+                None => format!(
+                    "Your Mac doesn’t trust the certificate of {host}, so Kanban sent it nothing."
+                ),
+            },
+            (IssueProblem::CertificateChanged, _) => {
+                format!("The certificate of {host} changed, so Kanban sent it nothing.")
+            }
             (IssueProblem::TokenRefused, _) => format!("{system} refused the token."),
             (IssueProblem::NoPermission, None) => {
                 let hint = match self.system {
@@ -131,9 +157,31 @@ impl ServerError {
         }
     }
 
+    fn refusal_clause(&self) -> Option<String> {
+        const UNKNOWN_ISSUER: &str = "it was issued by an authority that your Mac doesn’t trust";
+        const TOO_LONG: &str = "it is valid for longer than macOS allows";
+        Some(match &self.refusal.as_ref()?.reason {
+            RefusalReason::OtherHost { issued_for, host } if issued_for.is_empty() => {
+                format!("it doesn’t name {host}")
+            }
+            RefusalReason::OtherHost { issued_for, host } => {
+                format!("it was issued for {}, not {host}", listed(issued_for))
+            }
+            RefusalReason::Expired => "it has expired".into(),
+            RefusalReason::NotValidYet => "it isn’t valid yet".into(),
+            RefusalReason::UnknownIssuer { too_long: false } => UNKNOWN_ISSUER.into(),
+            RefusalReason::UnknownIssuer { too_long: true } => {
+                format!("{UNKNOWN_ISSUER}, and {TOO_LONG}")
+            }
+            RefusalReason::TooLong => TOO_LONG.into(),
+            RefusalReason::Other => return None,
+        })
+    }
+
     fn remedy(&self) -> &'static str {
         match self.problem {
             IssueProblem::TokenRefused => " Change it in Settings › Issues.",
+            IssueProblem::CertificateChanged => " Review it in Settings › Issues.",
             _ => "",
         }
     }

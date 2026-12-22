@@ -7,8 +7,12 @@ use kanban_core::issues::{IssueServer as SavedServer, IssueServerStore, ServerAd
 use kanban_core::{IssueKey, IssueSystem as CoreSystem, Kanban, TaskCommand};
 use kanban_ffi::{
     issue_server_address, Board, IssueConnectionError, IssueConnections, IssueServerAddress,
-    IssueSystem,
+    IssueSystem, TrustedCertificate,
 };
+
+#[path = "../../kanban-issues/src/connection/tests/server.rs"]
+#[allow(dead_code)]
+mod server;
 
 const TOKEN: &str = "fake-token-for-tests";
 
@@ -38,8 +42,18 @@ impl Fixture {
     }
 
     fn connect(&self, address: &str, token: &str) -> Option<IssueConnectionError> {
+        self.connect_trusting(address, token, None)
+    }
+
+    fn connect_trusting(
+        &self,
+        address: &str,
+        token: &str,
+        trusted: Option<TrustedCertificate>,
+    ) -> Option<IssueConnectionError> {
         let connections = self.connections();
-        let result = connections.connect(IssueSystem::Gitea, address.into(), token.into());
+        let (address, token) = (address.into(), token.into());
+        let result = connections.connect(IssueSystem::Gitea, address, token, trusted);
         assert!(
             !self.dir.path().join("issue-servers.json").exists(),
             "connect saves nothing"
@@ -145,6 +159,7 @@ fn connect_saves_nothing_and_says_what_to_change() {
             Address { message } => ("address", message),
             Token { message } => ("token", message),
             Other { message } => ("other", message),
+            _ => panic!("a certificate error for status {status}"),
         };
         assert_eq!(found, about, "{error}");
         assert!(message.contains(text), "{message}");
@@ -160,7 +175,7 @@ fn what_was_typed_is_checked_before_any_request() {
     for (system, name) in [(IssueSystem::Jira, "jira"), (IssueSystem::Gitea, "gitea")] {
         let result = f
             .connections()
-            .connect(system, "two words".into(), TOKEN.into());
+            .connect(system, "two words".into(), TOKEN.into(), None);
         let message = format!(
             "“two words” isn’t the address of a server. Use one such as https://{name}.example.com, without a user name or a query."
         );
@@ -230,4 +245,109 @@ fn the_snapshot_counts_the_linked_tasks_that_are_not_archived() {
         .unwrap();
     let linked = f.board.snapshot().unwrap().linked_tasks;
     assert_eq!(linked.get(&IssueSystem::Gitea), None);
+}
+
+/// The certificate of `localhost` and `127.0.0.1` that signs itself, which nothing on the Mac trusts
+const CERTIFICATE: &[u8] =
+    include_bytes!("../../kanban-issues/src/connection/tests/localhost.cert.der");
+const KEY: &[u8] = include_bytes!("../../kanban-issues/src/connection/tests/localhost.key.der");
+
+/// A server that shows the committed certificate of `localhost`
+fn tls_server(body: &str) -> server::TlsServer {
+    use rustls::pki_types::{CertificateDer, PrivateKeyDer, PrivatePkcs8KeyDer};
+    let certificate = CertificateDer::from_slice(CERTIFICATE).into_owned();
+    let key = PrivateKeyDer::Pkcs8(PrivatePkcs8KeyDer::from(KEY.to_vec()));
+    server::TlsServer::new(certificate, key, body)
+}
+
+#[test]
+fn a_certificate_that_macos_refuses_can_be_trusted_for_the_connection() {
+    use IssueConnectionError::{CertificateChanged, Other, UntrustedCertificate};
+
+    let f = Fixture::new();
+    let server = tls_server("[]");
+    let address = server.address.clone();
+    let host = address.trim_start_matches("https://");
+    let Some(UntrustedCertificate {
+        message,
+        certificate,
+    }) = f.connect(&address, TOKEN)
+    else {
+        panic!("not offered");
+    };
+    let text = format!("Your Mac doesn’t trust the certificate of {host}");
+    assert!(message.starts_with(&text), "{message}");
+    assert!(!message.contains("Settings ›"), "{message}");
+    assert_eq!(certificate.issued_to, ["localhost", "127.0.0.1"]);
+    assert_eq!(certificate.issued_by, "Kanban test certificate");
+    let trusted = &certificate.certificate;
+    let sha256 = kanban_core::issues::Fingerprint::of(CERTIFICATE).to_string();
+    assert_eq!(trusted.sha256, sha256);
+    // 2026-12-21 16:04:13 and 2126-11-27 16:04:13
+    assert_eq!(
+        (trusted.not_before_ms, trusted.not_after_ms),
+        (1_797_869_053_000, 4_951_469_053_000)
+    );
+
+    assert_eq!(
+        f.connect_trusting(&address, TOKEN, Some(trusted.clone())),
+        None
+    );
+    let upper = TrustedCertificate {
+        sha256: sha256.to_uppercase(),
+        ..trusted.clone()
+    };
+    assert_eq!(f.connect_trusting(&address, TOKEN, Some(upper)), None);
+    let another = TrustedCertificate {
+        sha256: "0".repeat(64),
+        ..trusted.clone()
+    };
+    let changed = f.connect_trusting(&address, TOKEN, Some(another));
+    let changed_text = format!("The certificate of {host} changed, so Kanban sent it nothing.");
+    assert_eq!(
+        changed,
+        Some(CertificateChanged {
+            message: changed_text,
+            certificate: certificate.clone()
+        })
+    );
+    let wrong = TrustedCertificate {
+        sha256: "3fa2".into(),
+        ..trusted.clone()
+    };
+    let wrong = f.connect_trusting(&address, TOKEN, Some(wrong));
+    let message = "That isn’t the SHA-256 of a certificate.".to_owned();
+    assert_eq!(wrong, Some(Other { message }));
+}
+
+#[test]
+fn the_settings_show_the_trusted_certificate_until_it_is_no_longer_trusted() {
+    let f = Fixture::new();
+    let mut server = SavedServer::new(ServerAddress::parse("https://jira.acme.test").unwrap());
+    let sha256 = kanban_core::issues::Fingerprint::of(CERTIFICATE);
+    server.trusted_certificate = Some(kanban_core::issues::TrustedCertificate {
+        sha256,
+        not_before_ms: 1,
+        not_after_ms: 2,
+    });
+    let store = IssueServerStore::new(f.dir.path());
+    store.connect(CoreSystem::Jira, server.clone()).unwrap();
+    let connections = f.connections();
+    let shown = connections.servers().unwrap();
+    let expected = TrustedCertificate {
+        sha256: sha256.to_string(),
+        not_before_ms: 1,
+        not_after_ms: 2,
+    };
+    assert_eq!(shown[0].trusted_certificate, Some(expected));
+    connections.stop_trusting(IssueSystem::Gitea).unwrap();
+    assert!(connections.servers().unwrap()[0]
+        .trusted_certificate
+        .is_some());
+    connections.stop_trusting(IssueSystem::Jira).unwrap();
+    let shown = connections.servers().unwrap();
+    assert_eq!(
+        (shown[0].id.as_str(), &shown[0].trusted_certificate),
+        (server.id.as_str(), &None)
+    );
 }

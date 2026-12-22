@@ -1,14 +1,16 @@
 use std::time::Duration;
 
-use kanban_core::issues::{IssueServer, IssueServerStore, IssueServers, ServerAddress};
-use kanban_core::{now_ms, IssueKey, IssueProblem, IssueSystem, IssueValues, TypedKey};
+use kanban_core::issues::{
+    Fingerprint, IssueServer, IssueServerStore, IssueServers, ServerAddress, TrustedCertificate,
+};
+use kanban_core::{now_ms, BoardError, IssueKey, IssueProblem, IssueSystem, IssueValues, TypedKey};
 use serde::de::IgnoredAny;
 use serde::Deserialize;
 use ureq::http::HeaderValue;
 use ureq::Proxy;
 
 use crate::error::{IssueError, ServerError};
-use crate::http::Client;
+use crate::http::{Client, Failure};
 use crate::token::{Token, TokenStore};
 
 const TIMEOUT: Duration = Duration::from_secs(10);
@@ -29,14 +31,19 @@ impl<S: TokenStore> Issues<S> {
         Ok(self.servers.load()?)
     }
 
-    /// Saves the address and the token, in place of the connection that the system had.
+    /// Saves the address, the token, and the trusted certificate, in place of the connection that the system had.
     pub fn save(&self, checked: &CheckedServer) -> Result<IssueServer, IssueError> {
         let CheckedServer {
             system,
             address,
             token,
+            trusted,
         } = checked;
-        let (system, server) = (*system, IssueServer::new(address.clone()));
+        let server = IssueServer {
+            trusted_certificate: trusted.clone(),
+            ..IssueServer::new(address.clone())
+        };
+        let system = *system;
         let written = self.tokens.write(&server, token);
         let saved = written.map_err(IssueError::from).and_then(|()| {
             let replaced = self.servers.connect(system, server.clone())?;
@@ -52,6 +59,39 @@ impl<S: TokenStore> Issues<S> {
             let _ = self.tokens.delete(unused);
         }
         saved.map(|_| server)
+    }
+
+    /// Asks the connected server with its token, trusting `certificate` in place of the one that the connection trusts,
+    /// and saves nothing. [`Issues::save`] then makes it a new connection. `server` is the ID of the connection whose
+    /// certificate the user reviewed.
+    pub fn check_certificate(
+        &self,
+        system: IssueSystem,
+        server: &str,
+        certificate: TrustedCertificate,
+    ) -> Result<CheckedServer, IssueError> {
+        let servers = self.servers()?;
+        let reviewed = server;
+        let server = servers
+            .get(system)
+            .ok_or(IssueError::NotConnected(system))?;
+        if server.id != reviewed {
+            return Err(BoardError::Invalid(format!(
+                "The connection to {} changed while you reviewed the certificate",
+                system.name()
+            ))
+            .into());
+        }
+        let token = self.token(system, server)?;
+        CheckedServer::check(system, server.address.clone(), token, Some(certificate))
+    }
+
+    /// The connection then trusts what macOS trusts, and nothing else.
+    pub fn stop_trusting(&self, system: IssueSystem) -> Result<(), IssueError> {
+        if let Some(server) = self.servers()?.get(system) {
+            self.servers.stop_trusting(system, &server.id)?;
+        }
+        Ok(())
     }
 
     /// Deletes the token, then the address. The links and the copies of their issues stay.
@@ -89,34 +129,48 @@ impl<S: TokenStore> Issues<S> {
         system: IssueSystem,
         server: &IssueServer,
     ) -> Result<Connection, IssueError> {
-        let token = self
-            .tokens
-            .read(server)?
-            .ok_or_else(|| IssueError::NoToken(system, server.address.clone()))?;
-        Ok(Connection::new(system, server.address.clone(), &token))
+        let token = self.token(system, server)?;
+        let trusted = server.trusted_certificate.as_ref();
+        let trusted = trusted.map(|certificate| certificate.sha256);
+        Ok(Connection::new(
+            system,
+            server.address.clone(),
+            &token,
+            trusted,
+        ))
+    }
+
+    fn token(&self, system: IssueSystem, server: &IssueServer) -> Result<Token, IssueError> {
+        let token = self.tokens.read(server)?;
+        token.ok_or_else(|| IssueError::NoToken(system, server.address.clone()))
     }
 }
 
-/// A server that took the token and lets it read issues. Only [`Issues::save`] keeps the two, so a caller that no longer
+/// A server that took the token and lets it read issues. Only [`Issues::save`] keeps them, so a caller that no longer
 /// wants the connection drops this.
 pub struct CheckedServer {
     system: IssueSystem,
     address: ServerAddress,
     token: Token,
+    trusted: Option<TrustedCertificate>,
 }
 
 impl CheckedServer {
-    /// Waits for the server.
+    /// Waits for the server. `trusted` is the certificate that the connection accepts beside those that macOS trusts.
     pub fn check(
         system: IssueSystem,
         address: ServerAddress,
         token: Token,
+        trusted: Option<TrustedCertificate>,
     ) -> Result<Self, IssueError> {
-        Connection::new(system, address.clone(), &token).check()?;
+        let fingerprint = trusted.as_ref().map(|certificate| certificate.sha256);
+        let connection = Connection::new(system, address.clone(), &token, fingerprint);
+        connection.check()?;
         Ok(Self {
             system,
             address,
             token,
+            trusted: trusted.filter(|_| connection.client.used_trusted_certificate()),
         })
     }
 
@@ -143,14 +197,27 @@ pub struct Connection {
 }
 
 impl Connection {
-    fn new(system: IssueSystem, address: ServerAddress, token: &Token) -> Self {
-        Self::with(system, address, token, Proxy::try_from_env(), TIMEOUT)
+    fn new(
+        system: IssueSystem,
+        address: ServerAddress,
+        token: &Token,
+        trusted: Option<Fingerprint>,
+    ) -> Self {
+        Self::with(
+            system,
+            address,
+            token,
+            trusted,
+            Proxy::try_from_env(),
+            TIMEOUT,
+        )
     }
 
     fn with(
         system: IssueSystem,
         address: ServerAddress,
         token: &Token,
+        trusted: Option<Fingerprint>,
         proxy: Option<Proxy>,
         timeout: Duration,
     ) -> Self {
@@ -162,7 +229,7 @@ impl Connection {
             .expect("a token is visible ASCII");
         Self {
             system,
-            client: Client::new(address, authorization, proxy, timeout),
+            client: Client::new(address, authorization, trusted, proxy, timeout),
         }
     }
 
@@ -183,7 +250,7 @@ impl Connection {
                 .get("/api/v1/repos/issues/search?limit=1")
                 .map(|_: Vec<IgnoredAny>| ()),
         };
-        answer.map_err(|problem| self.error(None, problem).into())
+        answer.map_err(|failure| self.error(None, failure).into())
     }
 
     /// `key` is of this connection's system.
@@ -192,20 +259,21 @@ impl Connection {
             IssueSystem::Jira => self.jira(key),
             IssueSystem::Gitea => self.gitea(key),
         };
-        answer.map_err(|problem| self.error(Some(key), problem))
+        answer.map_err(|failure| self.error(Some(key), failure))
     }
 
-    fn error(&self, key: Option<&IssueKey>, problem: IssueProblem) -> ServerError {
+    fn error(&self, key: Option<&IssueKey>, failure: Failure) -> ServerError {
         ServerError {
             system: self.system,
             address: self.client.address().clone(),
             key: key.cloned(),
-            problem,
+            problem: failure.problem,
             ts_ms: now_ms(),
+            refusal: failure.refusal,
         }
     }
 
-    fn jira(&self, key: &IssueKey) -> Result<IssueValues, IssueProblem> {
+    fn jira(&self, key: &IssueKey) -> Result<IssueValues, Failure> {
         #[derive(Deserialize)]
         struct Issue {
             key: String,
@@ -232,15 +300,15 @@ impl Connection {
         ))?;
         let key = IssueKey::jira(&issue.key).ok_or(IssueProblem::UnexpectedAnswer)?;
         let assignee = issue.fields.assignee.map(|user| user.display_name);
-        self.values(
+        Ok(self.values(
             key,
             &issue.fields.summary,
             &issue.fields.status.name,
             assignee,
-        )
+        ))
     }
 
-    fn gitea(&self, key: &IssueKey) -> Result<IssueValues, IssueProblem> {
+    fn gitea(&self, key: &IssueKey) -> Result<IssueValues, Failure> {
         #[derive(Deserialize)]
         struct Issue {
             number: u64,
@@ -271,7 +339,7 @@ impl Connection {
             .client
             .get(&format!("/api/v1/repos/{repository}/issues/{number}"))?;
         if issue.pull_request.is_some() {
-            return Err(IssueProblem::PullRequest);
+            return Err(IssueProblem::PullRequest.into());
         }
         let key = IssueKey::gitea_issue(&issue.repository.full_name, issue.number)
             .ok_or(IssueProblem::UnexpectedAnswer)?;
@@ -285,7 +353,7 @@ impl Connection {
             name => name.to_owned(),
         });
         let assignee = names.collect::<Vec<_>>().join(", ");
-        self.values(key, &issue.title, status, Some(assignee))
+        Ok(self.values(key, &issue.title, status, Some(assignee)))
     }
 
     fn values(
@@ -294,12 +362,12 @@ impl Connection {
         title: &str,
         status: &str,
         assignee: Option<String>,
-    ) -> Result<IssueValues, IssueProblem> {
+    ) -> IssueValues {
         let title = match one_line(title) {
             title if title.is_empty() => key.shown(),
             title => title,
         };
-        Ok(IssueValues {
+        IssueValues {
             title,
             status: one_line(status),
             assignee: assignee
@@ -309,13 +377,13 @@ impl Connection {
             url: self.client.address().issue_url(&key),
             key,
             read_ms: now_ms(),
-        })
+        }
     }
 }
 
 /// These texts are printed in a terminal and put in a handoff. A control character could drive the terminal, and an
 /// invisible one could give an agent text that nobody sees, or make a line read as something else.
-fn one_line(text: &str) -> String {
+pub(crate) fn one_line(text: &str) -> String {
     let text: String = text
         .chars()
         .filter(|&c| c.is_whitespace() || is_joiner(c) || !(c.is_control() || is_invisible(c)))

@@ -76,6 +76,8 @@ The servers are in **Settings › Issues** of the app, at most one Jira and one 
 
 An agent in a sandbox without network access gets “didn’t answer” for every new issue. `kan` uses the proxy that `HTTPS_PROXY` and the other usual variables name.
 
+`kan` trusts the certificate that you trusted for the connection in the app. When the server shows another one, `kan` says “The certificate of jira.example.com changed, so Kanban sent it nothing. Review it in Settings › Issues.”, and `kan show` says “last try …: the server’s certificate changed”.
+
 ## Clear finished tasks
 
 Archive one task with `kan archive <task>`, or every done task with `kan archive --all-done`. `kan archive --done-before 7d` archives the tasks finished more than 7 days ago. The app runs the same archive at launch and once a day, using the number of days in **Settings › General**, 7 by default.

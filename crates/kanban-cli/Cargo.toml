@@ -17,6 +17,7 @@ kanban-issues = { path = "../kanban-issues" }
 serde_json.workspace = true
 
 [dev-dependencies]
+rustls = { version = "0.23.42", default-features = false, features = ["ring", "std", "tls12"] }
 tempfile.workspace = true
 
 [target.'cfg(unix)'.dev-dependencies]

@@ -1,4 +1,5 @@
 use super::*;
+use crate::certificate::tests::{TestAuthority, Validity};
 use crate::connection::tests::server::{respond, Server};
 use crate::token::{Token, TokenError};
 use kanban_core::issues::{read_branches, GitRemote, IssueServer, ServerAddress};
@@ -291,6 +292,33 @@ fn a_refused_token_costs_one_request_and_marks_every_issue() {
     f.refresh().unwrap();
     assert_eq!(server.requests().len(), 1);
     assert_eq!(f.problems(), [Some(IssueProblem::TokenRefused); 20]);
+    assert_eq!(f.status(&auth(20)).as_deref(), Some("In Progress"));
+}
+
+#[test]
+fn a_changed_certificate_costs_one_connection_and_marks_every_issue() {
+    let f = Fixture::new();
+    let good = jira("In Progress");
+    f.connect(IssueSystem::Jira, &good.address);
+    (1..=20).for_each(|number| f.link(&auth(number)));
+    f.refresh().unwrap();
+    let authority = TestAuthority::new();
+    let (trusted, shown) = (
+        authority.issue(&["localhost"], Validity::long()),
+        authority.issue(&["localhost"], Validity::long()),
+    );
+    let server = shown.serve("{}");
+    let pinned = IssueServer {
+        trusted_certificate: Some(trusted.trusted()),
+        ..IssueServer::new(ServerAddress::parse(&server.address).unwrap())
+    };
+    f.board
+        .issue_servers()
+        .connect(IssueSystem::Jira, pinned)
+        .unwrap();
+    f.refresh().unwrap();
+    assert_eq!((server.connections(), server.requests().len()), (1, 0));
+    assert_eq!(f.problems(), [Some(IssueProblem::CertificateChanged); 20]);
     assert_eq!(f.status(&auth(20)).as_deref(), Some("In Progress"));
 }
 

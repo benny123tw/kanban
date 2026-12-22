@@ -544,6 +544,7 @@ dependencies = [
  "kanban-core",
  "kanban-issues",
  "libc",
+ "rustls",
  "serde_json",
  "tempfile",
 ]
@@ -567,6 +568,7 @@ dependencies = [
  "kanban-issues",
  "libc",
  "notify",
+ "rustls",
  "tempfile",
  "uniffi",
 ]
@@ -585,7 +587,10 @@ name = "kanban-issues"
 version = "0.12.0"
 dependencies = [
  "kanban-core",
+ "ring",
  "rustls",
+ "rustls-platform-verifier",
+ "security-framework",
  "serde",
  "serde_json",
  "tempfile",
@@ -1368,7 +1373,6 @@ dependencies = [
  "percent-encoding",
  "rustls",
  "rustls-pki-types",
- "rustls-platform-verifier",
  "ureq-proto",
  "utf8-zero",
 ]

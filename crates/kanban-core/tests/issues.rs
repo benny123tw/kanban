@@ -1,4 +1,4 @@
-use kanban_core::issues::{IssueServer, IssueTry, ServerAddress};
+use kanban_core::issues::{Fingerprint, IssueServer, IssueTry, ServerAddress, TrustedCertificate};
 use kanban_core::{
     BoardError, FailedRead, IssueClaim, IssueKey, IssueProblem, IssueSystem, IssueValues, Kanban,
     LinkedTask, TaskCommand, TaskIssue, TaskView, TimelineEntryKind, TypedKey,
@@ -523,6 +523,81 @@ fn the_server_settings_hold_one_server_of_each_system() {
     store.disconnect(IssueSystem::Jira, &jira.id).unwrap();
     assert_eq!(store.load().unwrap().jira, None);
     assert_eq!(store.load().unwrap().gitea, Some(gitea));
+}
+
+#[test]
+fn a_connection_keeps_its_trusted_certificate_until_it_stops_trusting_it() {
+    let f = Fixture::new();
+    let store = f.board.issue_servers();
+    let older = json!({"version": 1, "jira": {"id": "a", "address": "https://jira.acme.test"}});
+    std::fs::write(f.board.dir().join("issue-servers.json"), older.to_string()).unwrap();
+    assert_eq!(
+        store.load().unwrap().jira.unwrap().trusted_certificate,
+        None
+    );
+    let sha256 = Fingerprint::of(b"a certificate");
+    let trusted = TrustedCertificate {
+        sha256,
+        not_before_ms: 1_709_251_200_000,
+        not_after_ms: 1_867_017_600_000,
+    };
+    let mut jira = server("https://jira.acme.test");
+    jira.trusted_certificate = Some(trusted.clone());
+    store.connect(IssueSystem::Jira, jira.clone()).unwrap();
+    assert_eq!(
+        f.json("issue-servers.json")["jira"],
+        json!({"id": jira.id, "address": "https://jira.acme.test",
+            "trusted_certificate": {"sha256": sha256.to_string(),
+                "not_before_ms": 1_709_251_200_000_u64, "not_after_ms": 1_867_017_600_000_u64}})
+    );
+    assert_eq!(store.load().unwrap().jira, Some(jira.clone()));
+
+    store.stop_trusting(IssueSystem::Jira, "another").unwrap();
+    store.stop_trusting(IssueSystem::Gitea, &jira.id).unwrap();
+    assert_eq!(store.load().unwrap().jira, Some(jira.clone()));
+    store.stop_trusting(IssueSystem::Jira, &jira.id).unwrap();
+    let kept = store.load().unwrap().jira.unwrap();
+    assert_eq!((&kept.id, &kept.address), (&jira.id, &jira.address));
+    assert_eq!(kept.trusted_certificate, None);
+    assert_eq!(
+        f.json("issue-servers.json")["jira"],
+        json!({"id": jira.id, "address": "https://jira.acme.test"})
+    );
+}
+
+#[test]
+fn a_fingerprint_is_64_hex_digits() {
+    let sha256 = Fingerprint::of(b"");
+    let hex = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855";
+    assert_eq!(sha256.to_string(), hex);
+    assert_eq!(Fingerprint::parse(hex), Some(sha256));
+    assert_eq!(Fingerprint::parse(&hex.to_uppercase()), Some(sha256));
+    for wrong in [
+        "",
+        &hex[1..],
+        &format!("{hex}0"),
+        &hex.replace('e', "g"),
+        &format!("{}é", &hex[2..]),
+    ] {
+        assert_eq!(Fingerprint::parse(wrong), None, "{wrong}");
+    }
+}
+
+#[test]
+fn a_trusted_certificate_that_kanban_cannot_read_is_none() {
+    let f = Fixture::new();
+    let file = json!({"version": 1,
+        "jira": {"id": "x", "address": "https://j.test",
+            "trusted_certificate": {"sha256": "3fa2", "not_before_ms": 1, "not_after_ms": 2}},
+        "gitea": {"id": "y", "address": "https://g.test",
+            "trusted_certificate": {"sha256": Fingerprint::of(b"").to_string(),
+                "not_before_ms": 1, "not_after_ms": 2}}});
+    fs::write(f.path("issue-servers.json"), file.to_string()).unwrap();
+    let servers = f.board.issue_servers().load().unwrap();
+    let jira = servers.jira.unwrap();
+    assert_eq!((jira.id.as_str(), jira.trusted_certificate), ("x", None));
+    let gitea = servers.gitea.unwrap().trusted_certificate.unwrap();
+    assert_eq!(gitea.sha256, Fingerprint::of(b""));
 }
 
 #[test]

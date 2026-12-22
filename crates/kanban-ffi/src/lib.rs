@@ -48,7 +48,8 @@ pub use instructions::{
 pub use issues::{
     issue_server_address, CheckedIssueServer, IssueConnectionError, IssueConnections, IssuePreview,
     IssueProblem, IssueReadError, IssueServer, IssueServerAddress, IssueSuggestion, IssueSystem,
-    IssueTry, IssueValues, IssuesToRefresh, ReadIssue, TaskIssue,
+    IssueTry, IssueValues, IssuesToRefresh, ReadIssue, RefusedCertificate, TaskIssue,
+    TrustedCertificate,
 };
 pub use observer::{BoardIssue, BoardNotification, BoardObserver, ObserverError};
 pub use projects::{BoardScope, Project, Repository, ScopeMembers};
