@@ -651,6 +651,10 @@ fn print_hook_report(report: &HookReport, preview: bool) {
     }
 }
 
+fn required<T>(operand: Option<T>, what: &str) -> Result<T, BoardError> {
+    operand.ok_or_else(|| BoardError::Invalid(format!("missing {what}")))
+}
+
 fn required_text(words: &[String], what: &str) -> Result<String, BoardError> {
     let text = words.join(" ");
     if text.trim().is_empty() {
@@ -1014,11 +1018,14 @@ fn cmd_project(ctx: &Ctx, command: ProjectCommand) -> Result<(), BoardError> {
     let (project, repository, message) = match command {
         ProjectCommand::List => return cmd_project_list(ctx),
         ProjectCommand::Create { name } => {
+            let name = required(name, "project name")?;
             let project = change(Change::Create { name: &name })?;
             let message = format!("created project {}", project.name);
             (project, None, message)
         }
         ProjectCommand::Rename { name, new_name } => {
+            let name = required(name, "project name")?;
+            let new_name = required(new_name, "new project name")?;
             let old = ctx.project(&name)?;
             let project = change(Change::Rename {
                 id: &old.id,
@@ -1029,12 +1036,13 @@ fn cmd_project(ctx: &Ctx, command: ProjectCommand) -> Result<(), BoardError> {
         }
         ProjectCommand::Delete { name } => {
             let project = change(Change::Delete {
-                id: &ctx.project_id(&name)?,
+                id: &ctx.project_id(&required(name, "project name")?)?,
             })?;
             let message = format!("deleted project {}", project.name);
             (project, None, message)
         }
         ProjectCommand::Star { ref name } | ProjectCommand::Unstar { ref name } => {
+            let name = required(name.as_deref(), "project name")?;
             let favorite = matches!(command, ProjectCommand::Star { .. });
             let project = change(Change::SetFavorite {
                 id: &ctx.project_id(name)?,
@@ -1045,6 +1053,10 @@ fn cmd_project(ctx: &Ctx, command: ProjectCommand) -> Result<(), BoardError> {
             (project, None, message)
         }
         ProjectCommand::AddRepo { name, path } => {
+            let (name, path) = (
+                required(name, "project name")?,
+                required(path, "folder path")?,
+            );
             let projects = ctx.board.project_store().load()?;
             let id = find_by_name(&projects, &name)?.id.clone();
             let repo_id = ctx.repository(&path, std::iter::empty())?;
@@ -1061,6 +1073,10 @@ fn cmd_project(ctx: &Ctx, command: ProjectCommand) -> Result<(), BoardError> {
             (project, Some(repo_id), message)
         }
         ProjectCommand::RemoveRepo { name, path } => {
+            let (name, path) = (
+                required(name, "project name")?,
+                required(path, "folder path")?,
+            );
             let old = ctx.project(&name)?;
             let repo_id = ctx.repository(&path, old.repo_ids.iter().map(String::as_str))?;
             let project = change(Change::RemoveRepository {

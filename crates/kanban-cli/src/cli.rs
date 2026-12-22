@@ -252,30 +252,30 @@ pub(crate) enum ProjectCommand {
     #[command(visible_alias = "ls")]
     List,
     /// Create a project
-    Create { name: String },
+    Create { name: Option<String> },
     /// Rename a project
     Rename {
-        name: String,
+        name: Option<String>,
         #[arg(value_name = "NEW_NAME")]
-        new_name: String,
+        new_name: Option<String>,
     },
     /// Delete a project. Its tasks and repositories stay.
-    Delete { name: String },
+    Delete { name: Option<String> },
     /// Add a project to the app's sidebar
-    Star { name: String },
+    Star { name: Option<String> },
     /// Take a project out of the app's sidebar
-    Unstar { name: String },
+    Unstar { name: Option<String> },
     /// Add the repository of a folder to a project, moving it out of any other project
     AddRepo {
-        name: String,
+        name: Option<String>,
         #[arg(value_name = "PATH")]
-        path: PathBuf,
+        path: Option<PathBuf>,
     },
     /// Take the repository of a folder out of a project
     RemoveRepo {
-        name: String,
+        name: Option<String>,
         #[arg(value_name = "PATH")]
-        path: PathBuf,
+        path: Option<PathBuf>,
     },
 }
 

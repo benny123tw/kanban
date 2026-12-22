@@ -1013,7 +1013,7 @@ One file under two paths is one entry. If both agents' paths lead to one file, t
   4. cwd: unfinished sessions whose own `cwd` is now in the same git worktree (or the same directory / a subdirectory if there is no git). The recorded worktree (§5.5) does not count here, because the session may have left it. Prefer working / needs_input, because an agent running the CLI is necessarily working. If exactly one matches, use it; if several, error and list candidates (🧪).
 - ✅ **M0: Codex is no longer limited to step 4**, because `CODEX_SESSION_ID` identifies the session, so two Codex sessions in one worktree work without `--session` when the agent calls `kan` itself. `--session` is still needed when you run `kan` from a plain terminal (§13, decision 3).
 - `kan whoami` prints which source was used, e.g. `session: codex:… (resolved via CODEX_SESSION_ID)`; with `--json` it is the `via` field (`--session`, `KANBAN_SESSION`, `CLAUDE_CODE_SESSION_ID`, `CODEX_SESSION_ID` or `cwd`).
-- Successful commands exit with code 0. Command errors exit with code 1. Argument parsing errors print usage to stderr and exit with code 2.
+- Successful commands exit with code 0. Command errors exit with code 1. A missing operand is one, so that `--json` can report it. Argument parsing errors print usage to stderr and exit with code 2.
 - JSON responses use snake_case keys. Commands that return whole board records serialize the core types directly.
 
 #### 7.6.1 JSON output (🧪 shapes from a real run on the box)
