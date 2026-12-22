@@ -162,9 +162,17 @@ final class RoundTimer: @unchecked Sendable {
     }
     try await withTaskCancellationHandler {
       try await withCheckedThrowingContinuation { sleeper in
-        lock.withLock { sleepers[id] = sleeper }
-        // The handler may have run before there was anything to end.
-        if Task.isCancelled { cancel(id) }
+        // The handler may have run before there was anything to end. `sleeping` must never count such a sleeper, or a
+        // test passes it and leaves the one that comes after it waiting.
+        let isCancelled = lock.withLock {
+          guard !Task.isCancelled else {
+            cancelled += 1
+            return true
+          }
+          sleepers[id] = sleeper
+          return false
+        }
+        if isCancelled { sleeper.resume(throwing: CancellationError()) }
       }
     } onCancel: {
       cancel(id)
