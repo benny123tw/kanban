@@ -193,7 +193,6 @@ fn a_session_a_task_owns_cannot_be_dismissed() {
     let (_dir, board) = board(&[
         event("claimed", "SessionStart", "/tmp/a", 10),
         event("branch", "SessionStart", "/work/login", 10),
-        // `next` inherits the claim of `before`, which ended with /clear.
         event("before", "SessionStart", "/tmp/b", 10),
         clear(event("before", "SessionEnd", "/tmp/b", 20), "reason"),
         clear(event("next", "SessionStart", "/tmp/b", 21), "source"),

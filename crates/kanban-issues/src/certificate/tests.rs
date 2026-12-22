@@ -16,18 +16,15 @@ pub(crate) fn now_secs() -> u64 {
         .as_secs()
 }
 
-/// Seconds since 1970, `days` from now
 pub(crate) fn days(days: i64) -> u64 {
     now_secs().saturating_add_signed(days * DAY as i64)
 }
 
-/// A certificate authority that exists only in a test. Nothing on the Mac trusts it, and its key stays in memory.
 pub(crate) struct TestAuthority {
     key: TestKey,
     pub der: CertificateDer<'static>,
 }
 
-/// A leaf certificate for a test server, with its key
 pub(crate) struct TestCertificate {
     pub der: CertificateDer<'static>,
     pub key: PrivateKeyDer<'static>,
@@ -42,7 +39,6 @@ impl TestCertificate {
         Leaf::parse(&self.der).unwrap().refused().certificate
     }
 
-    /// A server on this machine that shows this certificate, and answers every request with `body`
     pub fn serve(&self, body: &str) -> TlsServer {
         TlsServer::new(self.der.clone(), self.key.clone_key(), body)
     }
@@ -55,7 +51,7 @@ pub(crate) struct Validity {
 }
 
 impl Validity {
-    /// For 5 years, which macOS calls too long
+    /// Longer than macOS allows
     pub fn long() -> Self {
         Self {
             from: days(-1),
@@ -63,7 +59,6 @@ impl Validity {
         }
     }
 
-    /// For 300 days, which macOS allows
     pub fn short() -> Self {
         Self {
             from: days(-1),
@@ -93,13 +88,11 @@ impl TestAuthority {
         Self { key, der }
     }
 
-    /// For `names`, which are DNS names or IP addresses
     pub fn issue(&self, names: &[&str], validity: Validity) -> TestCertificate {
         let common_name = names.first().copied().unwrap_or("Kanban test server");
         self.issue_named(common_name, names, validity)
     }
 
-    /// With the common name `common_name` and the alternative names `names`
     pub fn issue_named(
         &self,
         common_name: &str,
@@ -194,7 +187,6 @@ fn sign(
 
 const KEY_USAGE: &[u8] = &[0x55, 0x1d, 0x0f];
 
-/// A CA that signs certificates
 fn ca_extensions() -> Vec<Vec<u8>> {
     const BASIC_CONSTRAINTS: &[u8] = &[0x55, 0x1d, 0x13];
     let is_ca = sequence(&[tlv(BOOLEAN, &[0xff])]);

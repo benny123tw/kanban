@@ -1,6 +1,5 @@
-//! Where an agent left off, read from the agent's own files when a task's detail is read.
-//! These formats are undocumented and can change in any agent update, so anything unexpected
-//! yields no recap and never an error. Nothing here writes to those files.
+//! The formats of the agents' own files are undocumented and can change in any agent update, so
+//! anything unexpected yields no recap and never an error.
 
 use serde::{Deserialize, Serialize};
 use std::ffi::OsString;
@@ -17,7 +16,6 @@ use crate::session::Session;
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum RecapSource {
-    /// Claude Code's `away_summary`, written when you come back to a session
     ClaudeRecap,
     /// Codex writes no recap, so its thread title stands in
     CodexThreadTitle,
@@ -27,7 +25,6 @@ pub enum RecapSource {
 pub struct Recap {
     pub text: String,
     pub source: RecapSource,
-    /// When the agent wrote it; None when the agent's time does not parse
     pub ts_ms: Option<u64>,
     pub session_key: String,
 }
@@ -35,10 +32,7 @@ pub struct Recap {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum RecapPolicy {
     Off,
-    /// `codex_home` serves a Codex session whose hooks passed no rollout path.
-    Read {
-        codex_home: Option<PathBuf>,
-    },
+    Read { codex_home: Option<PathBuf> },
 }
 
 impl Default for RecapPolicy {
@@ -64,8 +58,6 @@ const CLAUDE_TAIL_BYTES: u64 = 1024 * 1024;
 /// Codex appends a line on each rename, so the newest name for a thread is near the end.
 const CODEX_INDEX_TAIL_BYTES: u64 = 4 * 1024 * 1024;
 
-/// The recap of the first session in `views` order that has one. `sessions` supplies each
-/// session's transcript path, which `SessionView` does not carry.
 pub(crate) fn session_recap(
     views: &[SessionView],
     sessions: &[Session],
@@ -143,8 +135,8 @@ fn codex_thread_title(home: &Path, thread_id: &str) -> Option<(String, Option<u6
         })
 }
 
-/// The complete lines in the last `window` bytes of `path`. The path comes from the event log, so
-/// only a regular file is opened: a FIFO would block the read.
+/// The path comes from the event log, so only a regular file is opened: a FIFO would block the
+/// read.
 fn read_tail(path: &Path, window: u64) -> Option<String> {
     if !std::fs::metadata(path).ok()?.is_file() {
         return None;
@@ -168,8 +160,6 @@ fn read_tail(path: &Path, window: u64) -> Option<String> {
     Some(String::from_utf8_lossy(&buf).into_owned())
 }
 
-/// Unix milliseconds for an RFC 3339 time such as `2026-12-12T08:01:02.345Z` or
-/// `2026-12-12T16:01:02+08:00`. Digits past milliseconds are dropped.
 fn parse_utc_ms(s: &str) -> Option<u64> {
     let b = s.as_bytes();
     let separators = [(4, b'-'), (7, b'-'), (10, b'T'), (13, b':'), (16, b':')];
@@ -247,7 +237,6 @@ mod tests {
 
     const MIB: usize = 1024 * 1024;
 
-    /// The recap of KAN-1, which claims each `(agent, session id, last event, transcript)` session.
     fn task_recap(sessions: &[(&str, &str, u64, Option<&Path>)]) -> Option<Recap> {
         task_recap_with(&RecapPolicy::default(), sessions)
     }

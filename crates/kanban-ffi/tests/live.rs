@@ -736,7 +736,6 @@ fn a_state_change_that_leaves_the_card_unchanged_still_publishes_the_detail() {
     let (first, before) = updated(&receive, |snap| !snap.tasks.is_empty());
     assert_eq!(before.tasks[0].sessions[0].state, SessionState::Working);
 
-    // Delayed writes from earlier in the turn: the fold places them before the newest event.
     append(dir, EVENTS_FILE, &event("PermissionRequest", now - 8));
     append(dir, EVENTS_FILE, &event("PostToolUse", now - 6));
     let (revision, after) = updated(&receive, |_| true);

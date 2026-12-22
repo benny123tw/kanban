@@ -16,7 +16,7 @@ use crate::token::{Token, TokenStore};
 const TIMEOUT: Duration = Duration::from_secs(10);
 const MAX_TEXT_CHARS: usize = 300;
 
-/// The connected servers and their tokens. A call can wait for a server or the keychain, so a caller holds no lock.
+/// A call can wait for a server or the keychain, so a caller holds no lock.
 pub struct Issues<S> {
     pub(crate) servers: IssueServerStore,
     tokens: S,
@@ -31,7 +31,6 @@ impl<S: TokenStore> Issues<S> {
         Ok(self.servers.load()?)
     }
 
-    /// Saves the address, the token, and the trusted certificate, in place of the connection that the system had.
     pub fn save(&self, checked: &CheckedServer) -> Result<IssueServer, IssueError> {
         let CheckedServer {
             system,
@@ -86,7 +85,6 @@ impl<S: TokenStore> Issues<S> {
         CheckedServer::check(system, server.address.clone(), token, Some(certificate))
     }
 
-    /// The connection then trusts what macOS trusts, and nothing else.
     pub fn stop_trusting(&self, system: IssueSystem) -> Result<(), IssueError> {
         if let Some(server) = self.servers()?.get(system) {
             self.servers.stop_trusting(system, &server.id)?;
@@ -94,7 +92,6 @@ impl<S: TokenStore> Issues<S> {
         Ok(())
     }
 
-    /// Deletes the token, then the address. The links and the copies of their issues stay.
     pub fn disconnect(&self, system: IssueSystem) -> Result<(), IssueError> {
         if let Some(server) = self.servers()?.get(system) {
             self.tokens.delete(server)?;
@@ -103,7 +100,6 @@ impl<S: TokenStore> Issues<S> {
         Ok(())
     }
 
-    /// The issue that someone typed, without a request
     pub fn key(&self, typed: TypedKey) -> Result<IssueKey, IssueError> {
         match typed {
             TypedKey::Issue(key) => Ok(key),
@@ -115,7 +111,6 @@ impl<S: TokenStore> Issues<S> {
         }
     }
 
-    /// The connection to the server that has the issue. It reads the token, and sends nothing.
     pub fn open(&self, system: IssueSystem) -> Result<Connection, IssueError> {
         let servers = self.servers()?;
         let server = servers
@@ -146,8 +141,6 @@ impl<S: TokenStore> Issues<S> {
     }
 }
 
-/// A server that took the token and lets it read issues. Only [`Issues::save`] keeps them, so a caller that no longer
-/// wants the connection drops this.
 pub struct CheckedServer {
     system: IssueSystem,
     address: ServerAddress,
@@ -156,7 +149,6 @@ pub struct CheckedServer {
 }
 
 impl CheckedServer {
-    /// Waits for the server. `trusted` is the certificate that the connection accepts beside those that macOS trusts.
     pub fn check(
         system: IssueSystem,
         address: ServerAddress,
@@ -179,7 +171,6 @@ impl CheckedServer {
     }
 }
 
-/// The page of the server where its user creates a token
 pub fn token_page(system: IssueSystem, address: &ServerAddress) -> String {
     let path = match system {
         IssueSystem::Jira => {
@@ -190,7 +181,6 @@ pub fn token_page(system: IssueSystem, address: &ServerAddress) -> String {
     format!("{address}{path}")
 }
 
-/// One server and its token, for any number of reads
 pub struct Connection {
     system: IssueSystem,
     client: Client,
@@ -233,7 +223,6 @@ impl Connection {
         }
     }
 
-    /// Whether the token can read issues
     pub fn check(&self) -> Result<(), IssueError> {
         let answer = match self.system {
             IssueSystem::Jira => {

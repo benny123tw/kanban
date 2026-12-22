@@ -21,7 +21,6 @@ test: bindings
 build-tests: bindings
 	$(DEBUG_SWIFT) build --build-tests $(DEBUG_BUILD)
 
-# Runs the tests that `build-tests` or `test` built.
 retest:
 	$(DEBUG_SWIFT) test --skip-build $(DEBUG_BUILD)
 

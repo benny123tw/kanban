@@ -218,7 +218,6 @@ impl LiveBoard {
         self.request(|requests| &mut requests.refreshes)
     }
 
-    /// Projects the board again without rereading the logs or the Git metadata that a refresh rechecks.
     pub(super) fn reproject(&self) -> Result<u64, BoardError> {
         self.request(|requests| &mut requests.reprojections)
     }
@@ -262,7 +261,6 @@ impl LiveBoard {
         })
     }
 
-    /// The current publication, when it is still the one the caller has on screen.
     pub(super) fn publication_at(&self, revision: u64) -> Result<Arc<Publication>, BoardError> {
         let current = self.publication()?.ok_or_else(inactive)?;
         if current.revision != revision {

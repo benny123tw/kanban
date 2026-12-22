@@ -15,7 +15,6 @@ use crate::{
     Board, BoardError, BoardIssue, BoardNotification, BoardObserver, BoardSnapshot, ObserverError,
 };
 
-/// Has a token of its own for every server, so that no test asks the login keychain.
 struct FakeTokens;
 
 impl TokenStore for FakeTokens {
@@ -98,7 +97,6 @@ impl Jira {
         *self.requests.lock().unwrap()
     }
 
-    /// The requests for an issue. A round whose first answer is a 404 also checks the server.
     fn reads(&self) -> usize {
         self.requests() - *self.checks.lock().unwrap()
     }
@@ -272,8 +270,6 @@ fn an_address_comes_from_the_connected_server_or_the_last_read() {
     assert_eq!(read_at(last).as_deref(), Some(connected));
 }
 
-/// The next published board, or None when nothing is published
-/// Makes every answer in `issues.json` two hours older.
 fn age_answers(dir: &Path) {
     const KEY: &str = "\"ts_ms\":";
     let path = dir.join("issues.json");
@@ -381,7 +377,6 @@ fn archived_tasks_are_refreshed_only_when_asked_for() {
     assert_eq!(jira.requests(), 2);
 }
 
-/// Links each task to an issue of its own, AUTH-1 and up, without a request.
 fn link_each(board: &Board, ids: &[&str]) -> Vec<IssueKey> {
     let kanban = &board.kanban;
     let keys: Vec<_> = (1..=ids.len())
@@ -443,7 +438,6 @@ fn a_link_from_another_process_is_published() {
     board.start(Arc::new(Changes(Mutex::new(send)))).unwrap();
     next(&changes).unwrap();
 
-    // As `kan link` does: the link first, and the values after
     let kanban = Kanban::open(dir.path());
     let key = IssueKey::jira("AUTH-123").unwrap();
     let link = TaskCommand::Link(&key);
@@ -484,7 +478,6 @@ fn a_link_from_another_process_is_published() {
     board.stop();
 }
 
-/// A task that is bound to `branch` of the repository `repo_id`
 fn task_on(dir: &Path, repo_id: &str, branch: &str) -> String {
     let git = GitInfo {
         repo_id: repo_id.into(),

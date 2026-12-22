@@ -2,7 +2,7 @@ use crate::git::GitInfo;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-/// Schema version we write. Higher versions are still parsed for known fields.
+/// Higher versions are still parsed for known fields.
 const SCHEMA_VERSION: u32 = 1;
 
 /// Target size for a JSONL record that can fit in one write to the shared log.
@@ -48,8 +48,6 @@ pub struct Detail {
     pub notification_type: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub tool_name: Option<String>,
-    /// `tool_input.description` (human-readable reason from Claude Bash / Codex PermissionRequest).
-    /// The `tool_input` object itself is not stored.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub tool_description: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -90,16 +88,14 @@ pub struct Event {
     pub event: String,
     pub session_id: String,
     pub cwd: String,
-    /// Only in a Git line: the raw name of the event it belongs to.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub for_event: Option<String>,
-    /// Only in a Git line: `GitInfo::repo_id`.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub repo_id: Option<String>,
-    /// `GitInfo::worktree` in a Git line, or the worktree root at a `/clear` boundary.
+    /// Set in a Git line and at a `/clear` boundary.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub worktree: Option<String>,
-    /// Only in a Git line, where an absent branch means a detached HEAD.
+    /// In a Git line, an absent branch means a detached HEAD.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub branch: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -114,14 +110,12 @@ pub struct Event {
 pub enum Kind {
     SessionStart,
     Prompt,
-    /// Blocked on you: permission, question, or MCP form
     Blocked,
     ToolDone,
     TurnEnd,
     TurnError,
     Interrupted,
     SessionEnd,
-    /// Unknown or uninteresting event: kept in the log, ignored by fold
     Ignored,
 }
 
@@ -169,8 +163,7 @@ impl Event {
         self.event == GIT_INFO_EVENT
     }
 
-    /// The Git line for this event. It repeats the time, so replay puts it next to its event however
-    /// late it was written.
+    /// Repeats the event's time, so replay puts it next to its event however late it was written.
     pub fn git_line(&self, info: GitInfo) -> Event {
         Event {
             v: self.v,
@@ -187,7 +180,6 @@ impl Event {
         }
     }
 
-    /// The content of a Git line: the kind of the event it belongs to, and the Git info.
     pub fn recorded_git(&self) -> Option<(Kind, GitInfo)> {
         if !self.is_git_line() {
             return None;
@@ -211,7 +203,6 @@ pub fn session_key(agent: &str, session_id: &str) -> String {
 
 #[derive(Debug, Clone)]
 pub struct NormalizeOptions {
-    /// When false, do not store prompt / last_message / message (`KANBAN_NO_TEXT=1`).
     pub store_text: bool,
 }
 
@@ -238,7 +229,6 @@ fn short(p: &Value, k: &str) -> Option<String> {
     s(p, k).map(|v| trunc_chars(v, SHORT_CHARS))
 }
 
-/// Turn Claude / Codex hook stdin JSON into an [`Event`]. Returns `None` if the payload is not an object.
 pub fn normalize(
     agent: &str,
     payload: &Value,
@@ -307,7 +297,7 @@ pub fn to_line(ev: &Event) -> String {
     line
 }
 
-/// Target `cap` bytes while preserving hook fields such as `turn_id` verbatim.
+/// `cap` is a target: fields such as `turn_id` stay whole, so a line can still be longer.
 pub fn enforce_line_cap(ev: &mut Event, cap: usize) {
     let fits = |e: &Event| to_line(e).len() <= cap;
     if fits(ev) {
@@ -344,7 +334,6 @@ mod tests {
 
     #[test]
     fn truncation_is_char_safe() {
-        // Multi-byte (3-byte UTF-8) characters: cutting must never split one
         assert_eq!(trunc_chars("→←↑↓", 2), "→←");
         assert_eq!(tail_chars("→←↑↓", 2), "↑↓");
         assert_eq!(tail_chars("ab", 5), "ab");

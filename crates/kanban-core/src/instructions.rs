@@ -1,8 +1,3 @@
-//! Installs the text that tells Claude Code and Codex how to use the board.
-//!
-//! Claude Code gets a rule file of its own. Codex gets one block in its `AGENTS.md`, which also holds the user's
-//! text. DESIGN §6.1 has the reasons for these rules.
-
 mod record;
 #[cfg(test)]
 mod tests;
@@ -38,17 +33,12 @@ const CLAIM_COMMAND: &str = "kan claim";
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum InstructionsState {
-    /// The agent has no config directory.
     NotFound,
     NotAdded,
     Added,
-    /// Kanban's text, unchanged by the user, but not the current one.
     UpdateAvailable,
-    /// Kanban installed the text and the user changed it.
     Edited,
-    /// Kanban has no record of the text, or cannot tell which file or text is its own.
     Conflict,
-    /// The file or Kanban's record cannot be read.
     Invalid,
 }
 
@@ -71,27 +61,21 @@ impl InstructionsState {
 pub enum ChangeKind {
     Add,
     Update,
-    /// Records text that is already there. The file stays as it is.
     Adopt,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct InstructionsChange {
     pub kind: ChangeKind,
-    /// The exact rule file, or the exact block with its markers.
     pub text: String,
-    /// A unified diff of the whole file. Empty for `Adopt`.
     pub diff: String,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum WarningKind {
-    /// Another file keeps the agent from loading the instructions.
     NotLoaded,
-    /// A file of the user's already tells the agent to use `kan`.
     OtherInstructions,
-    /// A file that could cause one of the other warnings cannot be read.
     NotChecked,
 }
 
@@ -105,24 +89,17 @@ pub struct InstructionsWarning {
 #[derive(Debug)]
 pub struct InstructionsReport {
     pub agent: Agent,
-    /// Where the agent looks for the file.
     pub file_path: PathBuf,
-    /// The file that `file_path` leads to. They differ when a link is on the way.
     pub resolved_path: Option<PathBuf>,
     pub state: InstructionsState,
-    /// Why the state is `Edited` or `Conflict`, or why an uninstall left the text, and what the user can do.
     pub reason: Option<String>,
-    /// The text is the current one without a matching record, so `InstallRequest::adopt` would record it.
     pub adoptable: bool,
-    /// Kanban's unchanged text as it was in the file before the command. A newer Kanban can have installed it.
+    /// As it was before the command. A newer Kanban can have installed it.
     pub installed_text: Option<String>,
     pub warnings: Vec<InstructionsWarning>,
-    /// What an install would change, or has changed.
     pub change: Option<InstructionsChange>,
-    /// Ties an install or an uninstall to its preview. `None` when there was nothing to preview from.
     pub token: Option<String>,
     pub backup_path: Option<PathBuf>,
-    /// The agent's file changed.
     pub changed: bool,
     pub error: Option<String>,
 }
@@ -139,7 +116,6 @@ impl InstructionsReport {
 #[derive(Debug, Clone, Copy)]
 pub struct InstallRequest {
     pub agent: Agent,
-    /// Take over text that is already current but not recorded.
     pub adopt: bool,
     /// Names the backup. Use the same time for the preview and the install to get the previewed name.
     pub timestamp_ms: u64,
@@ -156,7 +132,6 @@ pub fn status(home: &HookHome, agent: Agent) -> InstructionsReport {
     report
 }
 
-/// Shows what `install` would do with the same request. Writes nothing.
 pub fn plan_install(home: &HookHome, request: InstallRequest) -> InstructionsReport {
     let path = file_path(home, request.agent);
     match record::read(&home.home) {
@@ -165,8 +140,8 @@ pub fn plan_install(home: &HookHome, request: InstallRequest) -> InstructionsRep
     }
 }
 
-/// Installs or updates exactly what `plan_install` showed. `token` is the one in that report. If the file, its
-/// location, or Kanban's record changed since, nothing is written and the report has an error.
+/// `token` is the one in the report of `plan_install`. If the file, its location, or Kanban's record changed since,
+/// nothing is written and the report has an error.
 pub fn install(home: &HookHome, request: InstallRequest, token: &str) -> InstructionsReport {
     let path = file_path(home, request.agent);
     let confirm = |entries: &[Entry]| {
@@ -206,14 +181,11 @@ pub fn install(home: &HookHome, request: InstallRequest, token: &str) -> Instruc
     report
 }
 
-/// Removes Kanban's text from the file that `home` names. Text that the user changed stays, and Kanban forgets it.
 pub fn uninstall(home: &HookHome, agent: Agent, timestamp_ms: u64) -> InstructionsReport {
     uninstall_unless(home, agent, timestamp_ms, |_| None)
 }
 
-/// Like `uninstall`, but only for what the user saw. `token` is the one that `plan_install` reported for the same
-/// request. If the file, its location, or Kanban's record changed since, nothing is written and the report has an
-/// error.
+/// `token` is the one that `plan_install` reported for the same request.
 pub fn uninstall_confirmed(
     home: &HookHome,
     request: InstallRequest,
@@ -248,7 +220,6 @@ fn uninstall_unless(
     inspection.uninstall(store.as_mut(), timestamp_ms)
 }
 
-/// Removes Kanban's text from every file it is recorded in, wherever the environment points now.
 pub fn uninstall_all(
     home: &HookHome,
     timestamp_ms: u64,
@@ -260,7 +231,7 @@ pub fn uninstall_all(
     Ok(recorded.uninstall(timestamp_ms))
 }
 
-/// Every recorded file, locked so that no other Kanban process changes one between a check and its removal.
+/// Holds the record's lock, so that no other Kanban process changes a file between its check and its removal.
 pub(crate) struct RecordedInstructions(Store);
 
 impl RecordedInstructions {
@@ -268,7 +239,6 @@ impl RecordedInstructions {
         Ok(Store::open_existing(&home.home)?.map(Self))
     }
 
-    /// Reports only the files that an uninstall could not check.
     pub(crate) fn blocked(&self) -> Vec<InstructionsReport> {
         self.inspections()
             .filter_map(|inspection| {
@@ -308,7 +278,6 @@ fn file_path(home: &HookHome, agent: Agent) -> PathBuf {
     })
 }
 
-/// `None` when `path` is not one that `file_path` makes.
 fn config_dir(agent: Agent, path: &Path) -> Option<&Path> {
     match agent {
         Agent::Claude if path.ends_with(CLAUDE_RULE) => path.parent()?.parent(),
@@ -317,7 +286,6 @@ fn config_dir(agent: Agent, path: &Path) -> Option<&Path> {
     }
 }
 
-/// Follows every link on the way to `path`, which does not need to exist.
 fn resolve(path: &Path) -> Result<PathBuf, BoardError> {
     match fs::canonicalize(path) {
         Ok(resolved) => Ok(resolved),
@@ -330,7 +298,6 @@ fn resolve(path: &Path) -> Result<PathBuf, BoardError> {
     }
 }
 
-/// What is at one agent's path, read once. Every command decides from this.
 struct Inspection {
     agent: Agent,
     path: PathBuf,
@@ -340,7 +307,6 @@ struct Inspection {
 
 enum Place {
     NoConfigDir,
-    /// Links lead somewhere that Kanban must not write, or must not write without its record.
     Blocked(Blocked),
     Unreadable(BoardError),
     File {
@@ -351,15 +317,12 @@ enum Place {
 }
 
 enum Blocked {
-    /// This link leads nowhere.
     Dangling(PathBuf),
-    /// The path led to another file when Kanban wrote it.
     Moved {
         resolved: PathBuf,
         recorded: PathBuf,
     },
     LinkedRule,
-    /// The other agent's recorded text is in the same file.
     Shared {
         resolved: PathBuf,
         agent: Agent,
@@ -368,13 +331,11 @@ enum Blocked {
 
 enum Text {
     Absent,
-    /// A recorded copy.
     Ours {
         range: Range<usize>,
         copy: Installed,
         current: bool,
     },
-    /// Recorded, and changed since.
     Edited {
         range: Range<usize>,
         current: bool,
@@ -672,7 +633,6 @@ impl Inspection {
         warnings
     }
 
-    /// The change that `adopt` and the current text call for, or `None` if there is nothing to do.
     fn plan(&self, adopt: bool) -> Option<Plan> {
         let Place::File {
             resolved,
@@ -778,8 +738,7 @@ impl Inspection {
         Ok(())
     }
 
-    /// Replaces the agent's file, which brings it to `state`. Saves `entry` first, so that the record always covers
-    /// what is on the disk.
+    /// Saves `entry` first, so that the record always covers what is on the disk.
     fn write(
         &self,
         store: &mut Store,
@@ -832,7 +791,7 @@ impl Inspection {
         }
     }
 
-    /// Removes the staged file that an interrupted write left. The record names it, so no other file can go.
+    /// The record names the staged file, so no other file can go.
     fn discard_staged(&self) -> Result<(), BoardError> {
         let Some(staged) = self.entry.as_ref().and_then(Entry::staged_path) else {
             return Ok(());
@@ -845,7 +804,6 @@ impl Inspection {
         Ok(())
     }
 
-    /// Why an uninstall must keep the record and change nothing here.
     fn uninstall_blocker(&self) -> Option<String> {
         match &self.place {
             Place::Unreadable(error) => Some(error.to_string()),
@@ -981,7 +939,6 @@ impl Text {
         }
     }
 
-    /// An uninstall leaves text that is not a recorded copy.
     fn is_kept(&self) -> bool {
         !matches!(self, Self::Absent | Self::Ours { .. })
     }
@@ -997,12 +954,10 @@ impl Text {
 struct Plan {
     kind: ChangeKind,
     text: String,
-    /// The whole file after the change.
     file: Vec<u8>,
     entry: Entry,
 }
 
-/// The report for a planned install, with an error if the state does not allow one.
 fn preview(inspection: &Inspection, request: InstallRequest) -> (InstructionsReport, Option<Plan>) {
     let mut report = inspection.report();
     report.warnings = inspection.warnings();
@@ -1043,7 +998,7 @@ fn preview(inspection: &Inspection, request: InstallRequest) -> (InstructionsRep
     (report, plan)
 }
 
-/// Covers everything that a change depends on: both paths, the file's bytes, the record entry, and the new text.
+/// Covers everything that a change depends on.
 fn token(inspection: &Inspection, plan: Option<&Plan>) -> String {
     let resolved = match &inspection.place {
         Place::File { resolved, .. } => Some(resolved),

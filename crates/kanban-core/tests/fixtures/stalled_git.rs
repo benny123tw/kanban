@@ -1,5 +1,3 @@
-//! A repository whose `git` commands wait for `HEAD`, as they wait for a volume that does not answer.
-
 use std::fs;
 use std::io::Write;
 use std::os::unix::fs::OpenOptionsExt;
@@ -33,7 +31,6 @@ impl StalledGit {
         assert!(made.unwrap().success());
     }
 
-    /// Lets every `git` that waits read `HEAD`, which is an ordinary file from then on.
     pub fn answer(&self) {
         let mut rounds = 0..20;
         self.answer_until(|| rounds.next().is_none());

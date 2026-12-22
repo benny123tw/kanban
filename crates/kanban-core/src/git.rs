@@ -14,9 +14,8 @@ use std::time::{Duration, Instant};
 pub struct GitInfo {
     /// Absolute path from `git rev-parse --git-common-dir`: shared by every worktree of the same repo
     pub repo_id: String,
-    /// `--show-toplevel`: root of this worktree
     pub worktree: String,
-    /// `symbolic-ref --short HEAD`; None when HEAD is detached
+    /// None when HEAD is detached, and when Git could not read the branch.
     pub branch: Option<String>,
 }
 
@@ -34,7 +33,6 @@ impl GitInfo {
     }
 }
 
-/// Default branches are not auto-bound; otherwise every session on main would collapse into one task.
 pub fn is_default_branch(branch: &str) -> bool {
     branch == "main"
 }
@@ -87,13 +85,10 @@ impl GitResolver for NoGit {
     }
 }
 
-/// A Git lookup that failed because this process may not open a path. Health reports these.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AccessFailure {
-    /// The session folder the lookup was for.
     pub cwd: String,
-    /// The path that could not be opened, the folder itself or Git metadata, with links resolved
-    /// when it was recorded so that reporting it opens nothing.
+    /// Links are resolved when it is recorded, so that reporting it opens nothing.
     pub path: PathBuf,
     /// `EPERM`, which macOS returns for a privacy denial, rather than missing Unix permissions.
     pub privacy: bool,
@@ -103,8 +98,6 @@ pub struct AccessFailure {
 /// Health must report what this process's lookups hit.
 static ACCESS_FAILURES: Mutex<BTreeMap<String, AccessFailure>> = Mutex::new(BTreeMap::new());
 
-/// Permission failures from this process's Git lookups, one per session folder, as of each folder's
-/// latest lookup.
 pub fn access_failures() -> Vec<AccessFailure> {
     lock_failures().values().cloned().collect()
 }
@@ -115,8 +108,6 @@ fn lock_failures() -> std::sync::MutexGuard<'static, BTreeMap<String, AccessFail
         .unwrap_or_else(|poisoned| poisoned.into_inner())
 }
 
-/// Drops every recorded failure. The board's worker calls this when it starts a fresh resolver, so
-/// folders no session uses any more stop being reported.
 pub fn forget_access_failures() {
     lock_failures().clear();
 }
@@ -193,8 +184,7 @@ fn probe_metadata(cwd: &str, dirs: Option<(&Path, &Path)>) -> Option<AccessFailu
     }
 }
 
-/// The text of a regular file, or None for anything else. Opened without blocking, because a FIFO
-/// with no writer would stall the board.
+/// Opened without blocking, because a FIFO with no writer would stall the board.
 fn read_regular(path: &Path) -> io::Result<Option<String>> {
     let mut options = fs::OpenOptions::new();
     options.read(true);
@@ -212,7 +202,6 @@ fn read_regular(path: &Path) -> io::Result<Option<String>> {
     Ok(Some(text))
 }
 
-/// The Git directory for `cwd` from the nearest `.git`, or the permission failure on the way to it.
 fn find_git_dir(cwd: &str) -> Option<Result<PathBuf, AccessFailure>> {
     for dir in Path::new(cwd).ancestors() {
         let dot_git = dir.join(".git");
@@ -272,14 +261,12 @@ pub(crate) fn resolve_links(path: &Path) -> PathBuf {
     resolved
 }
 
-/// Calls real `git` (`GIT_OPTIONAL_LOCKS=0`, no lock grabbing). Cached by cwd within the same instance.
 pub struct CommandGitResolver {
-    /// Each lookup with the time it started.
     cache: RefCell<HashMap<String, (u64, Found)>>,
-    /// The folders whose last lookup took too long. They are not in the cache, so a late answer counts soon.
+    /// Kept out of `cache`, so that a late answer counts soon.
     unanswered: RefCell<HashSet<String>>,
-    /// How long the next lookup may take. One that takes longer leaves `MIN_WAIT` for each of the others,
-    /// because the folders of one volume that does not answer would otherwise add up.
+    /// A lookup that takes longer leaves `MIN_WAIT` for each of the others, because the folders of one volume that does
+    /// not answer would otherwise add up.
     patience: Cell<Duration>,
 }
 
@@ -292,19 +279,16 @@ const MIN_WAIT: Duration = Duration::from_millis(300);
 /// A claim fails without the answer, so it waits longer, but quitting the app waits at most 10 seconds for it.
 const CLAIM_PATIENCE: Duration = Duration::from_secs(8);
 
-/// A folder that always answers late is known by its last answer, up to this age.
 const LATE_ANSWER_MAX_AGE_MS: u64 = 60_000;
 
 type Answer = (u64, Found);
 
 struct SlowFolder {
-    /// The lookup that was abandoned.
     lookup: mpsc::Receiver<Answer>,
     late: Option<Answer>,
 }
 
 impl SlowFolder {
-    /// Whether the lookup still runs. Keeps its answer once it has ended.
     fn is_waiting(&mut self) -> bool {
         match self.lookup.try_recv() {
             Ok(answer) => self.late = Some(answer),
@@ -324,7 +308,6 @@ fn lock_slow_folders() -> std::sync::MutexGuard<'static, BTreeMap<String, SlowFo
         .unwrap_or_else(|poisoned| poisoned.into_inner())
 }
 
-/// The answer of a new lookup, or else a late one that is recent enough.
 fn new_or_late_answer(cwd: &str, timeout: Duration) -> Option<Answer> {
     let mut late = None;
     if let Some(slow) = lock_slow_folders().get_mut(cwd) {
@@ -364,7 +347,6 @@ pub fn resolve_for_claim(cwd: &str) -> Result<Option<GitInfo>, BoardError> {
     claim_resolver()(cwd, None)
 }
 
-/// [`resolve_for_claim`] for a claim that may have to ask again. All its lookups share `CLAIM_PATIENCE`.
 /// The second argument is that of [`GitResolver::resolve_over`].
 pub(crate) fn claim_resolver(
 ) -> impl FnMut(&str, Option<u64>) -> Result<Option<GitInfo>, BoardError> {
@@ -392,7 +374,6 @@ impl CommandGitResolver {
         }
     }
 
-    /// Whether the last answer for `cwd` was none because the folder took too long.
     pub fn is_unanswered(&self, cwd: &str) -> bool {
         self.unanswered.borrow().contains(cwd)
     }
@@ -408,7 +389,6 @@ const REPOSITORY_ENV: [&str; 4] = [
 ];
 
 pub(crate) struct GitFailure {
-    /// None when git did not run, or a signal ended it.
     code: Option<i32>,
     stderr: String,
 }
@@ -460,7 +440,6 @@ fn within<T: Send + 'static>(
     in_thread(work)?.recv_timeout(timeout).ok()?
 }
 
-/// The lookup of [`CommandGitResolver`], without an answer whose branch could not be read.
 pub fn resolve_within(cwd: &str, timeout: Duration) -> Option<GitInfo> {
     let cwd = cwd.to_owned();
     within(timeout, move || lookup(&cwd).complete())
@@ -477,7 +456,6 @@ pub fn worktree_root_within(cwd: &str, timeout: Duration) -> Option<String> {
     })
 }
 
-/// One lookup: the repository, worktree, and branch, and the permission failure that cost any of them.
 #[derive(Clone, Default)]
 struct Found {
     info: Option<GitInfo>,
@@ -498,7 +476,6 @@ impl Found {
         self.info.clone().filter(|_| self.branch_known)
     }
 
-    /// A record of the hook beats an answer whose branch could not be read.
     fn over(&self, recorded_ms: Option<u64>) -> Option<GitInfo> {
         match recorded_ms {
             Some(_) => self.complete(),
@@ -806,9 +783,7 @@ mod tests {
             self.root.path().to_str().unwrap()
         }
 
-        /// Returns once the abandoned lookup has ended, with the branch.
         fn answer(&self) {
-            // The limit only ends a hang, so it is far above what the slowest machine needs.
             let deadline = Instant::now() + Duration::from_secs(60);
             self.git.answer_until(|| {
                 assert!(Instant::now() < deadline, "the lookup never ended");

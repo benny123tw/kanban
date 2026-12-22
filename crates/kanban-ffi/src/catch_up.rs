@@ -42,7 +42,6 @@ impl From<SeenSource> for core::SeenSource {
     }
 }
 
-/// What the app passes back to `Board.mark_seen` once the user has seen it.
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
 pub struct SeenMark {
     pub source: SeenSource,
@@ -69,7 +68,6 @@ impl From<SeenMark> for core::SeenMark {
     }
 }
 
-/// In the order the page shows them.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
 pub enum CatchUpGroup {
     NeedsYou,
@@ -146,18 +144,14 @@ impl From<core::CatchUpChange> for CatchUpChange {
     }
 }
 
-/// A task or a session without one that has changed since the user last saw it. The snapshot has its view, among the
-/// archived tasks too.
+/// The task can be an archived one.
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
 pub struct CatchUpEntry {
     pub subject: SeenSubject,
     pub group: CatchUpGroup,
-    /// The newest change that is not seen
     pub changed_ms: u64,
-    /// The newest few, newest first
     pub changes: Vec<CatchUpChange>,
     pub more_changes: u64,
-    /// What marks this entry as seen
     pub marks: Vec<SeenMark>,
 }
 

@@ -24,7 +24,6 @@ fn note(ts_ms: u64, text: &str) -> Value {
     json!({"ts_ms": ts_ms, "op": "note", "text": text})
 }
 
-/// The handoff of KAN-42, "Fix login page redirect", with `ops` on it.
 fn handoff(events: &[Value], ops: &[Value], git: &dyn GitResolver) -> String {
     let lines = |values: &[Value]| values.iter().map(|v| format!("{v}\n")).collect::<String>();
     let mut all = vec![json!({"ts_ms": 1, "op": "create", "text": "Fix login page redirect"})];
@@ -39,7 +38,6 @@ fn handoff(events: &[Value], ops: &[Value], git: &dyn GitResolver) -> String {
         .handoff
 }
 
-/// The handoff of a task with one idle session whose only prompt is `prompt`.
 fn handoff_for_prompt(prompt: &str) -> String {
     handoff(
         &[
@@ -57,7 +55,6 @@ fn handoff_for_prompt(prompt: &str) -> String {
     )
 }
 
-/// The text under a heading, without the blank lines around it.
 fn section<'a>(text: &'a str, heading: &str) -> Option<&'a str> {
     let start = text.find(&format!("\n## {heading}\n"))? + heading.len() + 5;
     let body = &text[start..];
@@ -276,7 +273,6 @@ fn a_finished_task_asks_what_is_left_and_reopens_before_it_claims() {
     }
 }
 
-/// Two idle sessions of the task, the newest in `/new` and the other in `/old`.
 fn handoff_from_folders(git: &dyn GitResolver, ops: &[Value]) -> String {
     let session = |id: &str, ts_ms: u64, cwd: &str| {
         ["UserPromptSubmit", "Stop"]
@@ -287,7 +283,6 @@ fn handoff_from_folders(git: &dyn GitResolver, ops: &[Value]) -> String {
     handoff(&events, &ops, git)
 }
 
-/// A claim that bound this branch.
 fn bind(ts_ms: u64, repo_id: &str, branch: &str) -> Value {
     json!({"ts_ms": ts_ms, "op": "claim", "session": "claude:old", "repo_id": repo_id, "branch": branch})
 }
@@ -468,7 +463,6 @@ fn other_branches_are_the_newest_3_that_are_not_shown_yet() {
         "the folder of the older session has the newest session's branch now"
     );
 
-    // The session on `feature/old` had its last event at 11.
     let here = here.with("/old", "/app/.git", "/app-old", Some("feature/old"));
     let three = [
         bind(3, "/app/.git", "feature/old"),
@@ -688,8 +682,6 @@ fn the_transcript_is_that_of_the_newest_session_that_had_a_turn() {
     }
 }
 
-/// What a Markdown reader sees as the handoff's own lines: everything but the inside of quotes and
-/// of list items.
 fn skeleton(text: &str) -> Vec<String> {
     let mut lines: Vec<_> = text
         .lines()

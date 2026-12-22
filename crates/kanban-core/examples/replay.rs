@@ -1,18 +1,7 @@
-//! Times log replay on synthetic data shaped like a real `events.jsonl`.
+//! `cargo run --release -p kanban-core --example replay -- [--runs N] [--keep DIR] [--split] [SIZE_MB ...]`
 //!
-//! ```text
-//! cargo run --release -p kanban-core --example replay -- [--runs N] [--keep DIR] [--split] [SIZE_MB ...]
-//! ```
-//!
-//! For each size it writes `events.jsonl` and `tasks.jsonl` into a new directory, then times the
-//! core steps of a replay: parsing the event logs, reading the board logs (parse, session fold,
-//! task fold), projecting the board, and a fingerprint, read, and projection after one appended
-//! line. `--split` writes the older half of the events to `events.1.jsonl`, as rotation would.
-//! `--keep DIR` keeps the logs in a new `DIR/<size>mb`, and refuses one that exists.
-//!
-//! The release profile matches the shipped app. Git is `NoGit` and the transcript probe always
-//! answers false, so the numbers cover core replay alone, without Git, transcripts, or the FFI.
-//! Results are medians of `--runs` passes with the file cache warm.
+//! Times core replay alone: Git is `NoGit` and the transcript probe always answers false. Results are medians of
+//! `--runs` passes with the file cache warm.
 
 use std::fs;
 use std::path::{Path, PathBuf};

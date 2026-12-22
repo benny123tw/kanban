@@ -18,11 +18,9 @@ use crate::tls::{self, CertificateRefusal, Refused, TlsConnector};
 const MAX_BODY_BYTES: u64 = 2 * 1024 * 1024;
 const MAX_REDIRECTS: usize = 3;
 
-/// Why a request gave no answer to use
 #[derive(Debug)]
 pub(crate) struct Failure {
     pub problem: IssueProblem,
-    /// Only for a certificate that macOS refused
     pub refusal: Option<Box<CertificateRefusal>>,
 }
 
@@ -35,18 +33,15 @@ impl From<IssueProblem> for Failure {
     }
 }
 
-/// Sends GET requests to one server, with its token.
 pub(crate) struct Client {
     agent: Agent,
     address: ServerAddress,
     authorization: HeaderValue,
-    /// For one read, with its redirects
     timeout: Duration,
     used_trusted_certificate: Arc<AtomicBool>,
 }
 
 impl Client {
-    /// `trusted` is the certificate that the connection accepts beside those that macOS trusts.
     pub fn new(
         address: ServerAddress,
         mut authorization: HeaderValue,
@@ -85,7 +80,6 @@ impl Client {
         }
     }
 
-    /// Whether the trusted certificate let a connection through that macOS refused
     pub fn used_trusted_certificate(&self) -> bool {
         self.used_trusted_certificate.load(Ordering::Relaxed)
     }
@@ -94,7 +88,6 @@ impl Client {
         &self.address
     }
 
-    /// `path` is under the server's address, and starts with a slash.
     pub fn get<T: DeserializeOwned>(&self, path: &str) -> Result<T, Failure> {
         let deadline = Instant::now() + self.timeout;
         let mut url = format!("{}{path}", self.address);

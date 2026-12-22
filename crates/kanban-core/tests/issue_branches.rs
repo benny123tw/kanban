@@ -76,11 +76,9 @@ fn a_branch_names_jira_issues() {
         "-",
         "52-new-tokens",
         "2026-12-plan",
-        // Kanban's own tasks
         "KAN-33",
         "kan-33-new-tokens",
         "fix/KAN-33",
-        // A lowercase word in the middle
         "update-api-2",
         "fix/login-redirect-2",
         "AUTH-0",
@@ -92,7 +90,7 @@ fn a_branch_names_jira_issues() {
     ] {
         assert_eq!(named(branch), none, "{branch}");
     }
-    // Words with a number that have the form of a key. Only the server knows better.
+    // Only the server knows that these are not keys.
     assert_eq!(named("utf-8-names"), ["UTF-8"]);
     assert_eq!(named("release-2"), ["RELEASE-2"]);
     assert_eq!(named("v2-3"), ["V2-3"]);
@@ -103,7 +101,6 @@ fn a_branch_names_jira_issues() {
         "in their order, and only a few"
     );
 
-    // In capitals, `_` joins the words of one key. Otherwise it ends a word, as `-` does.
     for (branch, key) in [
         ("MY_PROJ-12", "MY_PROJ-12"),
         ("fix/MY_PROJ-12-login", "MY_PROJ-12"),
@@ -192,7 +189,6 @@ fn a_remote_has_to_be_on_the_connected_server() {
         ("https://dana:not-a-secret@git.acme.test/acme/web.git", root),
         ("http://git.acme.test:3000/acme/web.git", port),
         ("https://acme.test/git/acme/web.git", below),
-        // The port of SSH is not the one of the web server, and its path has no base path.
         ("git@git.acme.test:acme/web.git", root),
         ("git@git.acme.test:/acme/web.git", root),
         ("git.acme.test:acme/web", port),
@@ -280,7 +276,6 @@ struct Fixture {
     board: Kanban,
     servers: IssueServers,
     folders: StaticGitResolver,
-    /// Counts up, so that each answer is newer than the last
     clock: Cell<u64>,
 }
 
@@ -299,7 +294,6 @@ impl Fixture {
         }
     }
 
-    /// A task that is bound to `branch`
     fn task_on(&self, branch: &str) -> String {
         let task = ClaimTarget::New("Fix login".into());
         let session = format!("codex:{branch}");
@@ -338,7 +332,6 @@ impl Fixture {
         issues.suggested().map(|values| values.key.shown())
     }
 
-    /// The keys to ask the server for
     fn open(&self, id: &str) -> Vec<String> {
         let issues = self.task(id).branch_issues;
         let open = issues.iter().flat_map(|issues| issues.open());
@@ -408,7 +401,6 @@ fn an_issue_is_suggested_once_the_server_confirmed_it() {
     let branch = f.task(&id).branch_issues.unwrap().branch;
     assert_eq!(branch, "AUTH-1-and-AUTH-2");
 
-    // The server not answering is no reason to take the question back. The issue being gone is one.
     for (trouble, suggested) in [
         (IssueProblem::NoAnswer, Some("AUTH-1")),
         (IssueProblem::UnexpectedAnswer, Some("AUTH-1")),
@@ -596,7 +588,6 @@ fn copies_of_candidates_live_as_long_as_a_branch_names_them() {
     assert_eq!(kept("candidates"), ["jira:AUTH-1", "jira:AUTH-2"]);
     assert!(kept("issues").is_empty(), "no task links to them");
 
-    // `kan link` and the link sheet save only the issue that they read.
     f.run(&first, TaskCommand::Link(&key("AUTH-1")));
     let linked = [(key("AUTH-1"), Ok(values("AUTH-1")))];
     f.board.issue_copies().record(&linked).unwrap();
@@ -646,7 +637,6 @@ fn repo_id(folder: &Path) -> String {
         .into_owned()
 }
 
-/// What one reading of the board finds
 fn read(remotes: &mut GitRemotes, repo_id: &str) -> Option<GitRemote> {
     remotes.start(&[repo_id]);
     remotes.origin(repo_id)
@@ -742,7 +732,7 @@ fn repositories_that_do_not_answer_share_their_wait() {
     for id in &ids {
         assert_eq!(remotes.origin(id), None);
     }
-    // One after the other, they would wait 300 ms each. Those after the first 8 wait for a later reading.
+    // One after the other, they would wait 300 ms each.
     assert!(
         started.elapsed() < Duration::from_millis(1_500),
         "{:?}",

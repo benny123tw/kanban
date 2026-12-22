@@ -1,5 +1,5 @@
-//! Issues on a Jira or Gitea server that tasks link to (docs/DESIGN.md §5.8). Nothing here asks a server: the
-//! `kanban-issues` crate does, so that `kanban-hook`, which links this crate, has no network code.
+//! Nothing here asks a server: the `kanban-issues` crate does, so that `kanban-hook`, which links this crate, has no
+//! network code.
 
 mod branch;
 mod copies;

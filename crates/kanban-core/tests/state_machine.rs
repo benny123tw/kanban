@@ -1,5 +1,3 @@
-//! Integration tests for the state machine and the board (synthetic fixtures modelled on official hook payloads).
-
 use kanban_core::board::{
     build_board, new_notifications, Assignment, NotificationKind, TaskRollup,
 };
@@ -23,7 +21,6 @@ fn fixture_path(name: &str) -> PathBuf {
         .join(name)
 }
 
-/// Turn a fixture (hook stdin + relative seconds) into events; `__TRANSCRIPT__` is replaced with a real path.
 fn load_fixture(name: &str, transcript: Option<&str>) -> Vec<Event> {
     let mut text = std::fs::read_to_string(fixture_path(name)).unwrap();
     if let Some(t) = transcript {
@@ -160,7 +157,6 @@ fn session_end_done_vs_half_done() {
     let ev = load_fixture("codex_basic.jsonl", None);
     let s = one(&ev);
     assert!(s.ended);
-    // Last turn asked a question before being interrupted → half-done → shown as idle (not completed)
     let st = effective_state(
         &s,
         ev.last().unwrap().ts_ms + 1000,
@@ -273,7 +269,6 @@ fn claude_esc_interrupt_detected_from_transcript_tail() {
 
 #[test]
 fn claude_denied_permission_dialog_resolves_to_idle_via_transcript() {
-    // Deny / Esc at the dialog emits no hook event; the transcript tail gets "[Request interrupted by user for tool use]"
     let denied = fixture_path("claude_transcript_denied.jsonl");
     let ev = load_fixture(
         "claude_permission_denied.jsonl",
@@ -363,7 +358,6 @@ fn a_denied_tool_cannot_capture_the_next_claude_permission_request() {
 
 #[test]
 fn claude_open_permission_dialog_stays_needs_input() {
-    // While the dialog is still open the transcript tail is the assistant's tool call, not an interrupt
     let open = fixture_path("claude_transcript_permission_open.jsonl");
     let ev = load_fixture(
         "claude_permission_denied.jsonl",
@@ -384,7 +378,6 @@ fn claude_open_permission_dialog_stays_needs_input() {
 
 #[test]
 fn codex_needs_input_is_not_probed_in_a_transcript() {
-    // Codex reports Interrupt as an event, so the probe must never be consulted for it
     let ev = load_fixture("codex_basic.jsonl", None);
     let s = one(&ev[..3]);
     assert_eq!(s.raw_state, SessionState::NeedsInput);
@@ -397,8 +390,8 @@ fn codex_needs_input_is_not_probed_in_a_transcript() {
 
 #[test]
 fn codex_interrupt_event_moves_needs_input_to_idle_without_a_session_start() {
-    // Real Codex order: sandbox attempt (Pre/Post), then PermissionRequest for the escalation; deny / Esc → Interrupt, no Stop.
-    // Also: this session has no SessionStart at all (Codex rarely emits one), so the first event creates it.
+    // The order Codex sends: the sandbox attempt (PreToolUse, PostToolUse), then PermissionRequest for the escalation,
+    // and after Deny or Esc an Interrupt without Stop. It rarely sends SessionStart.
     let ev = load_fixture("codex_interrupt.jsonl", None);
     assert!(ev
         .iter()
@@ -559,7 +552,6 @@ fn a_resumed_codex_turn_can_request_permission_before_its_lifecycle_hooks() {
 
 #[test]
 fn parallel_tool_completion_does_not_dismiss_an_open_approval() {
-    // Bash (needs approval) and Read run in parallel; Read finishes while the Bash dialog is still open
     let ev = load_fixture("claude_parallel_tools.jsonl", None);
     let at = |n: usize| one(&ev[..n]).raw_state;
     assert_eq!(
@@ -600,7 +592,6 @@ fn parallel_tool_completion_does_not_dismiss_an_open_approval() {
     let mut anon = ev[..6].to_vec();
     anon[5].detail.tool_use_id = None;
     assert_eq!(one(&anon).raw_state, SessionState::Working);
-    // Two in-flight calls of the same tool are ambiguous: no pairing, so any completion clears it
     let mut twin = ev[..6].to_vec();
     twin[3].detail.tool_name = Some("Bash".into());
     assert_eq!(one(&twin[..5]).pending_tool, None);
@@ -620,13 +611,11 @@ fn needs_input_also_goes_stale() {
 
 #[test]
 fn late_async_tool_done_does_not_reopen_idle_turn() {
-    // An async PostToolUse is written after Stop but has an earlier timestamp → still idle after sorting by ts
     let ev = load_fixture("claude_basic.jsonl", None);
     let mut shuffled: Vec<Event> = ev[..7].to_vec();
     let late = shuffled.remove(5); // PostToolUse(at 50)
     shuffled.push(late);
     assert_eq!(one(&shuffled).raw_state, SessionState::Idle);
-    // A tool_done that is genuinely later than Stop also does not pull idle back to working
     let mut after = ev[..7].to_vec();
     let mut td = ev[5].clone();
     td.ts_ms = ev[6].ts_ms + 500;
@@ -643,7 +632,6 @@ fn stop_is_not_final_for_subagent_activity_and_synthetic_prompts() {
     };
     let intent = Some("Survey the module layout in the background".to_string());
     assert_eq!(at(3).0, SessionState::Idle, "Stop → idle");
-    // Subagent tool events carry agent_id and share the parent session_id: they revive the session
     assert_eq!(
         at(4).0,
         SessionState::Working,
@@ -654,9 +642,7 @@ fn stop_is_not_final_for_subagent_activity_and_synthetic_prompts() {
         SessionState::Working,
         "SubagentHandback tool event"
     );
-    // SubagentStop is unknown to us: ignored, and it neither creates a session nor changes the state
     assert_eq!(at(7).0, SessionState::Working);
-    // The synthetic prompt keeps it working and never replaces the user's intent
     let (st, first) = at(8);
     assert_eq!((st, first), (SessionState::Working, intent));
     let s = one(&ev);
@@ -671,7 +657,6 @@ fn stop_is_not_final_for_subagent_activity_and_synthetic_prompts() {
 
 #[test]
 fn plain_tool_done_after_stop_still_does_not_reopen_the_turn() {
-    // Only subagent events (agent_id) revive an idle session; an ordinary late async PostToolUse does not
     let ev = load_fixture("claude_subagent.jsonl", None);
     let mut events = ev[..3].to_vec();
     let mut late = ev[4].clone();
@@ -683,7 +668,6 @@ fn plain_tool_done_after_stop_still_does_not_reopen_the_turn() {
 
 #[test]
 fn subagent_stop_alone_does_not_revive_an_idle_session() {
-    // Stop → SubagentStop: SubagentStop carries agent_id, but it is not a tool event, so the session stays idle
     let ev = load_fixture("claude_subagent.jsonl", None);
     let mut events = ev[..3].to_vec();
     let mut sub_stop = ev[6].clone();
@@ -712,7 +696,6 @@ fn idle_prompt_does_not_advance_the_inactivity_clock() {
         effective_state(&s, ev[1].ts_ms + 11 * MIN, &cfg, &|_| false),
         SessionState::Stale
     );
-    // After a transcript-derived idle the needs_input check window does not restart either
     let blocked_at = ev[3].clone();
     let mut later = ev[7].clone();
     later.ts_ms = blocked_at.ts_ms + 30_000;
@@ -728,7 +711,6 @@ fn idle_prompt_does_not_advance_the_inactivity_clock() {
 fn any_event_can_create_a_session() {
     let sid = "019ae000-0000-7000-8000-000000000002";
     let mk = |name: &str, ts: u64| ev_at("codex", sid, "/work/api", name, T0 + ts);
-    // A tool event first (Codex without SessionStart): mid-turn → working
     assert_eq!(one(&[mk("PreToolUse", 0)]).raw_state, SessionState::Working);
     assert_eq!(
         one(&[mk("PostToolUse", 0)]).raw_state,
@@ -740,7 +722,7 @@ fn any_event_can_create_a_session() {
     );
     assert_eq!(one(&[mk("Stop", 0)]).raw_state, SessionState::Idle);
     assert_eq!(one(&[mk("Interrupt", 0)]).raw_state, SessionState::Idle);
-    // A resumed Codex session may emit only SessionEnd: it still shows up, ended, nothing unfinished
+    // A resumed Codex session may send only SessionEnd.
     let only_end = one(&[mk("SessionEnd", 0)]);
     assert!(only_end.ended);
     assert_eq!(
@@ -758,7 +740,6 @@ fn any_event_can_create_a_session() {
 
 #[test]
 fn post_tool_use_failure_from_a_deny_rule_keeps_working() {
-    // Claude: a settings deny rule gives PreToolUse then PostToolUseFailure, with no PermissionRequest and no dialog
     let ev = load_fixture("claude_denied_by_rule.jsonl", None);
     assert!(ev.iter().all(|e| e.event != "PermissionRequest"));
     let s = one(&ev);
@@ -805,7 +786,6 @@ fn end_with(agent: &str, sid: &str, cwd: &str, ts: u64, reason: &str) -> Event {
     e
 }
 
-/// Old session `old` claims KAN-1 and ends with `reason`; `new` starts with `source` a second later.
 fn clear_board(
     old: (&str, &str, &str),
     reason: &str,
@@ -880,7 +860,6 @@ fn clear_successor_inherits_the_explicit_claim() {
 
 #[test]
 fn clear_inheritance_is_chained_and_matches_by_worktree() {
-    // Two /clear in a row; the second one starts from a subdirectory of the same worktree
     let mut events = vec![
         start_with("claude", "a", "/work/app-login", T0, "startup"),
         end_with("claude", "a", "/work/app-login", T0 + MIN, "clear"),
@@ -963,7 +942,6 @@ fn clear_inheritance_has_strict_conditions() {
         vec![],
     );
     assert_eq!(task_of(&snap, "codex:new"), (None, Assignment::Unassigned));
-    // A different worktree does not inherit (and /work/api has no binding)
     let snap = clear_board(
         ("claude", "old", w),
         "clear",
@@ -1142,7 +1120,6 @@ fn interleaved_clears_in_one_worktree_pair_each_start_with_its_own_end() {
         (Some("KAN-2".into()), Assignment::Claimed)
     );
 
-    // Both clear before either new session starts: two ends qualify for each start → leave both unmatched
     events[4].ts_ms = t + 100;
     events[3].ts_ms = t + 200;
     events[5].ts_ms = t + 300;
@@ -1150,7 +1127,6 @@ fn interleaved_clears_in_one_worktree_pair_each_start_with_its_own_end() {
     assert_eq!(task_of(&snap, "claude:x2"), (None, Assignment::Unassigned));
     assert_eq!(task_of(&snap, "claude:y2"), (None, Assignment::Unassigned));
 
-    // Pane IDs disambiguate the two eligible ends.
     for (i, pane) in [(2, "%1"), (3, "%1"), (4, "%2"), (5, "%2")] {
         events[i].env.tmux_pane = Some(pane.into());
     }
@@ -1232,7 +1208,6 @@ fn three_clears_within_a_minute_each_inherit_from_their_own_predecessor() {
         end_with("claude", "c", w, t + 20_000, "clear"),
         start_with("claude", "d", w, t + 20_500, "clear"),
     ];
-    // a holds KAN-1; b switches to KAN-2 before its own /clear
     let ops = vec![
         op(
             TaskOpKind::Create,
@@ -1350,7 +1325,6 @@ fn clear_handoff_survives_later_release_reclaim_and_resume_of_the_old_session() 
         (Some("KAN-1".into()), Assignment::Claimed)
     );
 
-    // `claude --resume old` later: the old session lives again (same id) and its end markers are cleared
     let events = vec![
         start_with("claude", "old", w, T0, "startup"),
         end_with("claude", "old", w, T0 + 5 * MIN, "clear"),
@@ -1390,7 +1364,6 @@ fn clear_handoff_survives_later_release_reclaim_and_resume_of_the_old_session() 
 
 #[test]
 fn a_repeated_clear_end_is_handed_off_once() {
-    // The same SessionEnd(clear) logged twice (hook registered at two layers) must not feed a second, unrelated start
     let w = "/work/api";
     let t = T0 + MIN;
     let events = vec![
@@ -1445,8 +1418,6 @@ fn op(
     o
 }
 
-/// Two repos, three worktrees:
-/// /work/app (main), /work/app-login (feature/login), /work/api (feature/ratelimit)
 fn git() -> StaticGitResolver {
     StaticGitResolver::default()
         .with("/work/app", "/work/app/.git", "/work/app", Some("main"))
@@ -1999,7 +1970,6 @@ fn task_ids_are_sequential_under_lock() {
 #[test]
 fn claude_notification_alone_triggers_needs_input() {
     let ev = load_fixture("claude_basic.jsonl", None);
-    // Only a prompt + Notification(permission_prompt); no PermissionRequest
     let events = vec![ev[1].clone(), ev[4].clone()];
     assert_eq!(events[1].event, "Notification");
     let s = one(&events);
@@ -2014,8 +1984,6 @@ fn claude_notification_alone_triggers_needs_input() {
     assert_eq!(one(&events).raw_state, SessionState::Working);
 }
 
-/// A `codex exec` run can end without its `Stop` hook. Codex's own rollout still records
-/// whether each turn finished, matched by `turn_id`.
 mod codex_end_without_stop {
     use super::*;
     use std::fs;
@@ -2049,7 +2017,6 @@ mod codex_end_without_stop {
             + "\n"
     }
 
-    /// Writes an exec run that ends without `Stop`, and a rollout with the given markers.
     fn ended_mid_turn(agent: &str, rollout: Option<&[(&str, &str)]>) -> Session {
         let dir = tempfile::tempdir().unwrap();
         let transcript = dir.path().join("rollout.jsonl");

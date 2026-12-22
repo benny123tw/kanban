@@ -13,7 +13,6 @@ const START: u64 = 1_800_000_000_000;
 const MIN: u64 = 60_000;
 const HOUR: u64 = 60 * MIN;
 
-/// A board you last caught up with at `START`. Times are minutes after it.
 struct Board {
     dir: TempDir,
     store: SeenStore,
@@ -103,7 +102,6 @@ impl Board {
         self.event_with(minute, key, "PermissionRequest", detail);
     }
 
-    /// `by` as the log has it, with no field at all for `None`.
     fn op(&self, minute: u64, id: &str, op: &str, text: &str, by: Option<&str>) {
         self.op_from(minute, id, op, text, by, None);
     }
@@ -126,7 +124,6 @@ impl Board {
         self.append(TASKS_FILE, &line);
     }
 
-    /// A task you created, with the sessions it has claimed.
     fn task(&self, id: &str, sessions: &[&str]) {
         self.op(1, id, "create", "Title", Some("user"));
         for key in sessions {
@@ -442,7 +439,6 @@ fn a_session_end_is_news_only_when_it_cut_off_a_turn() {
     );
 }
 
-/// A request in a new turn revives a Codex session without any other event.
 #[test]
 fn the_same_question_after_the_session_ended_is_a_new_one() {
     let board = Board::new();
@@ -482,7 +478,6 @@ fn a_turn_that_failed_or_was_interrupted_did_not_finish() {
     }
 }
 
-/// Claude writes no event for an interrupt with Esc, so only its transcript shows it.
 #[test]
 fn a_question_you_dismissed_in_the_terminal_no_longer_waits() {
     let transcript = json!({ "transcript_path": "/transcripts/a.jsonl" });
@@ -527,7 +522,6 @@ fn a_codex_run_whose_rollout_confirms_the_turn_finished_it() {
     assert_eq!(board.at(3).rows(), ["Finished codex:a: TurnEnded codex"]);
 }
 
-/// A day later: the board calls sessions stale 10 minutes after they go quiet, and ended after 12 idle hours.
 #[test]
 fn groups_follow_the_state_now_and_a_question_stays_open_after_a_day() {
     let board = Board::new();
@@ -716,7 +710,6 @@ fn a_session_you_never_saw_is_new_under_a_task_you_saw_until_you_open_either() {
     }
 }
 
-/// The hook and `kan` write their lines a moment after the time in them.
 #[test]
 fn a_change_written_after_the_read_is_new_even_if_what_you_saw_is_stamped_later() {
     let board = Board::new();
@@ -734,7 +727,6 @@ fn a_change_written_after_the_read_is_new_even_if_what_you_saw_is_stamped_later(
     assert_eq!(board.at(8).rows(), ["Working KAN-1: Noted third"]);
 }
 
-/// A branch binds a session only to an unfinished task.
 #[test]
 fn a_session_you_saw_on_its_task_stays_seen_when_the_task_is_done() {
     let board = Board::new();

@@ -11,20 +11,14 @@ pub const CODEX_SESSION_ENV: &str = "CODEX_SESSION_ID";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ResolvedVia {
-    /// `--session`
     Flag,
-    /// `KANBAN_SESSION`
     Env,
-    /// `CLAUDE_CODE_SESSION_ID`
     ClaudeEnv,
-    /// `CODEX_SESSION_ID`
     CodexEnv,
-    /// The only active session in the cwd's worktree
     Cwd,
 }
 
 impl ResolvedVia {
-    /// What `whoami` prints: the flag, the environment variable, or `cwd`.
     pub fn label(&self) -> &'static str {
         match self {
             ResolvedVia::Flag => "--session",
@@ -58,7 +52,6 @@ impl SessionEnv {
 pub struct ResolvedSession {
     pub key: String,
     pub via: ResolvedVia,
-    /// Whether this session appears in the log (it may not, if the hook is not installed yet)
     pub view: Option<SessionView>,
 }
 
@@ -84,8 +77,6 @@ fn lookup(snap: &BoardSnapshot, needle: &str) -> Result<Option<SessionView>, Boa
     }
 }
 
-/// A session on the board, by the same names `--session` accepts: the full key, the session ID, or a
-/// unique prefix of either.
 pub fn find_session(snap: &BoardSnapshot, name: &str) -> Result<SessionView, BoardError> {
     if name.trim().is_empty() {
         return Err(BoardError::Invalid("session must not be empty".into()));

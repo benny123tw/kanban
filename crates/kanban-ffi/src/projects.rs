@@ -1,6 +1,5 @@
 use kanban_core::{self as core, Scope};
 
-/// Its repositories are those whose `Repository.project_id` is its ID.
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
 pub struct Project {
     pub id: String,
@@ -21,11 +20,9 @@ impl From<core::Project> for Project {
     }
 }
 
-/// A repository that a session ran in, or that a task or a project names.
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
 pub struct Repository {
     pub id: String,
-    /// The folder's name, or `parent/name` when two known repositories share it
     pub name: String,
     pub folder: String,
     pub project_id: Option<String>,
@@ -48,24 +45,19 @@ impl From<core::Repository> for Repository {
     }
 }
 
-/// A project or a repository that the board can be narrowed to. All projects shows everything, so it has no scope.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, uniffi::Enum)]
 pub enum BoardScope {
     Project { id: String },
     Repository { id: String },
 }
 
-/// What one scope shows, by the rule `kan list --project` and `--repo` follow.
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
 pub struct ScopeMembers {
     pub scope: BoardScope,
-    /// Of `tasks` and `archived_tasks`
     pub task_ids: Vec<String>,
-    /// Of `unassigned` and `dismissed`
     pub session_keys: Vec<String>,
 }
 
-/// One entry for each project, then one for each repository.
 pub(crate) fn scope_members(
     snapshot: &core::BoardSnapshot,
     repositories: &[core::Repository],

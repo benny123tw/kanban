@@ -16,9 +16,7 @@ use crate::task::{Binding, Task, TaskLedger, TaskNote, TaskOpKind, TaskStatus};
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Assignment {
-    /// An explicit claim or one inherited across `/clear`
     Claimed,
-    /// Inferred from the git branch / worktree
     Branch,
     Unassigned,
 }
@@ -39,9 +37,7 @@ pub struct SessionView {
     pub title: String,
     pub intent: Option<String>,
     pub next_step: Option<String>,
-    /// When the turn that wrote `next_step` ended.
     pub next_step_ms: Option<u64>,
-    /// When a turn last wrote a `NEXT:` line, even if a later turn cleared `next_step`
     pub next_marker_ms: Option<u64>,
     pub blocked_reason: Option<String>,
     pub started_ms: u64,
@@ -49,10 +45,8 @@ pub struct SessionView {
     pub resume_command: Option<String>,
     pub task_id: Option<String>,
     pub assignment: Assignment,
-    /// True only when the session belongs to an unfinished task and is in needs_input, also while the task is snoozed
+    /// Also true while the task is snoozed.
     pub notifiable: bool,
-    /// When the session began to ask for what it waits for. Unlike `last_event_ms`, a reminder of the question or
-    /// another event meanwhile leaves it. Not part of the JSON that `kan` prints.
     #[serde(skip)]
     pub asking_since_ms: Option<u64>,
 }
@@ -91,31 +85,23 @@ pub struct TaskView {
     pub done_ms: Option<u64>,
     pub archived_ms: Option<u64>,
     pub bindings: Vec<Binding>,
-    /// The repositories where it was created or claimed
     #[serde(default)]
     pub repo_ids: Vec<String>,
-    /// The projects of `repo_ids`, or, while it has none, the project it was created in
     #[serde(default)]
     pub project_ids: Vec<String>,
-    /// The Jira or Gitea issue it is linked to
     #[serde(default)]
     pub issue: Option<TaskIssue>,
-    /// What its branch may name while it has no issue. Only for a board that suggests issues, and not part of the JSON
-    /// that `kan` prints.
     #[serde(skip)]
     pub branch_issues: Option<BranchIssues>,
     pub activity: Vec<TaskNote>,
     pub sessions: Vec<SessionView>,
-    /// What the task set out to do: a hand edit, else the first prompt
     pub intent: Option<Intent>,
-    /// The next step the resume panel, the half-done list, and `kan show` all show
     pub next_step: Option<NextStep>,
     #[serde(default)]
     pub pinned: bool,
-    /// Set only until that time. The task does not ask for your attention meanwhile, and `rollup` still says what is true.
+    /// None once that time has passed. `rollup` ignores the snooze.
     #[serde(default)]
     pub snoozed_until_ms: Option<u64>,
-    /// When the last snooze ended, until the task is snoozed again or done. Not part of the JSON that `kan` prints.
     #[serde(skip)]
     pub snooze_ended_ms: Option<u64>,
 }
@@ -129,7 +115,7 @@ pub enum NotificationKind {
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct BoardNotification {
-    /// Dedup identifier (UNUserNotificationCenter identifier)
+    /// The app uses it as the `UNUserNotificationCenter` identifier.
     pub id: String,
     pub kind: NotificationKind,
     pub task_id: String,
@@ -138,10 +124,8 @@ pub struct BoardNotification {
     pub body: String,
 }
 
-/// The notification you asked for by snoozing a task.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct BoardReminder {
-    /// The same for every snooze of the task
     pub id: String,
     pub task_id: String,
     pub due_ms: u64,
@@ -156,10 +140,8 @@ pub struct BoardSnapshot {
     #[serde(default)]
     pub archived_tasks: Vec<TaskView>,
     pub unassigned: Vec<SessionView>,
-    /// Sessions that no task owns and the user hid from `unassigned`
     #[serde(default)]
     pub dismissed: Vec<SessionView>,
-    /// From `projects.json`, in its order
     #[serde(default)]
     pub projects: Vec<Project>,
     pub bad_event_lines: u64,
@@ -187,7 +169,6 @@ impl BoardSnapshot {
         self.all_sessions().find(|s| s.key == key)
     }
 
-    /// Notifications that should be showing now. Unassigned sessions and snoozed tasks are never included.
     pub fn notifications(&self) -> Vec<BoardNotification> {
         self.awake()
             .flat_map(TaskView::conditions)
@@ -212,7 +193,6 @@ impl BoardSnapshot {
             .collect()
     }
 
-    /// When the next snooze ends, which changes the board without a new line in the logs.
     pub fn next_snooze_end(&self) -> Option<u64> {
         self.tasks.iter().filter_map(|t| t.snoozed_until_ms).min()
     }
@@ -222,10 +202,8 @@ impl BoardSnapshot {
     }
 }
 
-/// A reason to notify, whether or not the task is snoozed.
 struct Condition {
     notification: BoardNotification,
-    /// When the reason began. Asking or blocking again for the same reason leaves it.
     since_ms: u64,
 }
 
@@ -288,10 +266,9 @@ impl TaskView {
     }
 }
 
-/// Return only newly appeared notifications (once, on entering needs_input / blocked). Where a snooze that `prev`
-/// showed has ended, the reminder covers what began before the end, and only what began after it is new. The IDs
-/// cannot tell, because a question that was answered and the next one of the same session share theirs. A snooze that
-/// came and went between the two never had a reminder, so it covers nothing.
+/// Where a snooze that `prev` showed has ended, the reminder covers what began before the end, and only what began
+/// after it is new. The IDs cannot tell, because a question that was answered and the next one of the same session
+/// share theirs. A snooze that came and went between the two never had a reminder, so it covers nothing.
 pub fn new_notifications(
     prev: Option<&BoardSnapshot>,
     next: &BoardSnapshot,
@@ -368,8 +345,7 @@ impl Boundary<'_> {
     }
 }
 
-/// Pair saved `/clear` boundaries so later session activity and filesystem changes cannot affect replay.
-/// Log order breaks timestamp ties. Each successor maps to its predecessor and that session's end time.
+/// Each successor maps to its predecessor and that session's end time.
 pub fn clear_handoffs(sessions: &[Session]) -> HashMap<&str, (&str, u64)> {
     let mut ends: Vec<Boundary> = Vec::new();
     let mut starts: Vec<Boundary> = Vec::new();
@@ -446,7 +422,6 @@ fn effective_claim<'a>(
     claim_as_of(predecessor, *ended_at, ledger, handoffs, handoffs.len())
 }
 
-/// Shared assignment rules for the board projection, checked task creation, and dismissal.
 pub(crate) struct AssignmentLookup<'a> {
     ledger: &'a TaskLedger,
     task_index: HashMap<String, usize>,
