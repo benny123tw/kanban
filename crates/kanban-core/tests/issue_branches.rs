@@ -260,15 +260,15 @@ fn on(branch: &str) -> GitInfo {
     }
 }
 
-fn values(at: &str) -> Result<IssueValues, FailedRead> {
-    Ok(IssueValues {
+fn values(at: &str) -> IssueValues {
+    IssueValues {
         key: key(at),
         title: "Login redirect drops the query string".into(),
         status: "In Progress".into(),
         assignee: None,
         url: format!("{JIRA}/browse/{at}"),
         read_ms: 0,
-    })
+    }
 }
 
 fn problem(problem: IssueProblem) -> Result<IssueValues, FailedRead> {
@@ -401,9 +401,9 @@ fn an_issue_is_suggested_once_the_server_confirmed_it() {
     assert_eq!(f.suggested(&id), None);
     f.answered(&key("AUTH-1"), problem(IssueProblem::NotFound));
     assert_eq!(f.suggested(&id), None);
-    f.answered(&key("AUTH-2"), values("AUTH-2"));
+    f.answered(&key("AUTH-2"), Ok(values("AUTH-2")));
     assert_eq!(f.suggested(&id).as_deref(), Some("AUTH-2"));
-    f.answered(&key("AUTH-1"), values("AUTH-1"));
+    f.answered(&key("AUTH-1"), Ok(values("AUTH-1")));
     assert_eq!(f.suggested(&id).as_deref(), Some("AUTH-1"), "it is first");
     let branch = f.task(&id).branch_issues.unwrap().branch;
     assert_eq!(branch, "AUTH-1-and-AUTH-2");
@@ -426,7 +426,7 @@ fn an_issue_is_suggested_once_the_server_confirmed_it() {
 fn copies_without_the_answers_about_branches_name_no_issue() {
     let f = Fixture::new();
     f.task_on("AUTH-1");
-    f.answered(&key("AUTH-1"), values("AUTH-1"));
+    f.answered(&key("AUTH-1"), Ok(values("AUTH-1")));
     let copies = f.board.issue_copies().load();
     assert!(!copies.have_candidates());
     let named = f
@@ -440,7 +440,7 @@ fn copies_without_the_answers_about_branches_name_no_issue() {
 fn an_answer_of_another_connection_confirms_nothing() {
     let mut f = Fixture::new();
     let id = f.task_on("AUTH-1");
-    f.answered(&key("AUTH-1"), values("AUTH-1"));
+    f.answered(&key("AUTH-1"), Ok(values("AUTH-1")));
     assert_eq!(f.suggested(&id).as_deref(), Some("AUTH-1"));
     let connected = f.servers.jira.replace(server(JIRA));
     assert_eq!(f.suggested(&id), None, "the same address again");
@@ -461,7 +461,7 @@ fn a_declined_or_unlinked_issue_is_never_suggested_for_that_task_again() {
         f.task_on("feature/AUTH-1"),
         f.task_on("AUTH-1-tests"),
     );
-    f.answered(&key("AUTH-1"), values("AUTH-1"));
+    f.answered(&key("AUTH-1"), Ok(values("AUTH-1")));
     f.run(&declined, TaskCommand::Decline(&key("AUTH-1")));
     f.run(&unlinked, TaskCommand::Link(&key("AUTH-1")));
     f.run(&unlinked, TaskCommand::Unlink);
@@ -489,8 +489,8 @@ fn a_declined_or_unlinked_issue_is_never_suggested_for_that_task_again() {
 fn the_next_issue_of_the_branch_is_suggested_after_the_first_was_declined() {
     let f = Fixture::new();
     let id = f.task_on("AUTH-1-and-AUTH-2");
-    f.answered(&key("AUTH-1"), values("AUTH-1"));
-    f.answered(&key("AUTH-2"), values("AUTH-2"));
+    f.answered(&key("AUTH-1"), Ok(values("AUTH-1")));
+    f.answered(&key("AUTH-2"), Ok(values("AUTH-2")));
     f.run(&id, TaskCommand::Decline(&key("AUTH-1")));
     assert_eq!(f.suggested(&id).as_deref(), Some("AUTH-2"));
 }
@@ -499,7 +499,7 @@ fn the_next_issue_of_the_branch_is_suggested_after_the_first_was_declined() {
 fn an_issue_that_moved_is_declined_by_its_new_key() {
     let f = Fixture::new();
     let id = f.task_on("AUTH-1");
-    f.answered(&key("AUTH-1"), values("PAY-9"));
+    f.answered(&key("AUTH-1"), Ok(values("PAY-9")));
     assert_eq!(f.suggested(&id).as_deref(), Some("PAY-9"));
     f.run(&id, TaskCommand::Decline(&key("PAY-9")));
     assert_eq!(f.suggested(&id), None);
@@ -584,7 +584,7 @@ fn copies_of_candidates_live_as_long_as_a_branch_names_them() {
         serde_json::from_slice(&text).unwrap()
     };
     let (first, second) = (f.task_on("AUTH-1"), f.task_on("AUTH-2"));
-    f.answered(&key("AUTH-1"), values("AUTH-1"));
+    f.answered(&key("AUTH-1"), Ok(values("AUTH-1")));
     f.answered(&key("AUTH-2"), problem(IssueProblem::NotFound));
     let id = &f.servers.jira.as_ref().unwrap().id;
     assert_eq!(file()["candidates"]["jira:AUTH-1"]["server"], *id);
@@ -598,13 +598,13 @@ fn copies_of_candidates_live_as_long_as_a_branch_names_them() {
 
     // `kan link` and the link sheet save only the issue that they read.
     f.run(&first, TaskCommand::Link(&key("AUTH-1")));
-    let linked = [(key("AUTH-1"), values("AUTH-1"))];
+    let linked = [(key("AUTH-1"), Ok(values("AUTH-1")))];
     f.board.issue_copies().record(&linked).unwrap();
     assert_eq!(kept("issues"), ["jira:AUTH-1"]);
     assert_eq!(kept("candidates"), ["jira:AUTH-1", "jira:AUTH-2"]);
 
     f.run(&second, TaskCommand::Done);
-    f.answered(&key("AUTH-1"), values("AUTH-1"));
+    f.answered(&key("AUTH-1"), Ok(values("AUTH-1")));
     assert!(kept("candidates").is_empty());
     assert_eq!(kept("issues"), ["jira:AUTH-1"]);
 }
@@ -617,17 +617,17 @@ fn two_answers_differ_only_in_what_the_board_shows() {
     let unread = now();
     f.answered(&key("AUTH-1"), problem(IssueProblem::NotFound));
     assert!(now().says_the_same(&unread));
-    f.answered(&key("AUTH-2"), values("AUTH-2"));
+    f.answered(&key("AUTH-2"), Ok(values("AUTH-2")));
     let confirmed = now();
     assert!(!confirmed.says_the_same(&unread));
-    f.answered(&key("AUTH-2"), values("AUTH-2"));
+    f.answered(&key("AUTH-2"), Ok(values("AUTH-2")));
     assert_ne!(now(), confirmed);
     assert!(now().says_the_same(&confirmed));
-    let closed = values("AUTH-2").map(|values| IssueValues {
+    let closed = IssueValues {
         status: "Done".into(),
-        ..values
-    });
-    f.answered(&key("AUTH-2"), closed);
+        ..values("AUTH-2")
+    };
+    f.answered(&key("AUTH-2"), Ok(closed));
     assert!(!now().says_the_same(&confirmed));
     f.run(&id, TaskCommand::Decline(&key("AUTH-1")));
     assert!(!now().says_the_same(&confirmed), "it is not asked for");

@@ -192,7 +192,8 @@ fn run(cli: Cli) -> Result<ExitCode, Failure> {
                 }
                 (None, None) => Scope::All,
             };
-            cmd_list(&ctx, &snap.scoped(&scope), cli.all || all, archived)
+            cmd_list(&ctx, &snap.scoped(&scope), cli.all || all, archived);
+            Ok(())
         }
         Command::Show { task_id } => cmd_show(&ctx, ctx.task_id(task_id.as_deref())?),
         Command::Handoff { task_id } => cmd_handoff(&ctx, ctx.task_id(task_id.as_deref())?),
@@ -762,7 +763,7 @@ fn attention_marks(now: u64, task: &TaskView) -> String {
     [pinned, snoozed].into_iter().flatten().collect()
 }
 
-fn cmd_list(ctx: &Ctx, snap: &BoardSnapshot, all: bool, archived: bool) -> Result<(), BoardError> {
+fn cmd_list(ctx: &Ctx, snap: &BoardSnapshot, all: bool, archived: bool) {
     let task_list = if archived {
         &snap.archived_tasks
     } else {
@@ -785,7 +786,7 @@ fn cmd_list(ctx: &Ctx, snap: &BoardSnapshot, all: bool, archived: bool) -> Resul
             "bad_task_lines": snap.bad_task_lines,
         });
         println!("{}", serde_json::to_string_pretty(&v).unwrap_or_default());
-        return Ok(());
+        return;
     }
     let print_task = |t: &TaskView| {
         println!(
@@ -861,7 +862,6 @@ fn cmd_list(ctx: &Ctx, snap: &BoardSnapshot, all: bool, archived: bool) -> Resul
             snap.bad_event_lines, snap.bad_task_lines
         );
     }
-    Ok(())
 }
 
 fn cmd_show(ctx: &Ctx, id: &str) -> Result<(), BoardError> {

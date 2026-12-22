@@ -289,13 +289,13 @@ mod tests {
         .to_string()
     }
 
-    fn claude_recap(text: &str, ts_ms: Option<u64>, session: &str) -> Option<Recap> {
-        Some(Recap {
+    fn claude_recap(text: &str, ts_ms: Option<u64>, session: &str) -> Recap {
+        Recap {
             text: text.into(),
             source: RecapSource::ClaudeRecap,
             ts_ms,
             session_key: session.into(),
-        })
+        }
     }
 
     const USER: &str =
@@ -316,11 +316,11 @@ mod tests {
         let transcript = write(&tmp.path().join("t.jsonl"), &(lines.join("\n") + "\n"));
         assert_eq!(
             task_recap(&[("claude", "s", 100, Some(&transcript))]),
-            claude_recap(
+            Some(claude_recap(
                 "Fixed the login redirect; tests pass.",
                 Some(1_797_062_462_345),
                 "claude:s"
-            )
+            ))
         );
     }
 
@@ -358,7 +358,7 @@ mod tests {
         let transcript = write(&tmp.path().join("t.jsonl"), &lines.join("\n"));
         assert_eq!(
             task_recap(&[("claude", "s", 100, Some(&transcript))]),
-            claude_recap("Usable recap.", None, "claude:s")
+            Some(claude_recap("Usable recap.", None, "claude:s"))
         );
     }
 
@@ -552,7 +552,7 @@ mod tests {
                 ("claude", "newest", 300, Some(&newest)),
                 ("claude", "older", 200, Some(&older)),
             ]),
-            claude_recap("Older recap.", older_ms, "claude:older")
+            Some(claude_recap("Older recap.", older_ms, "claude:older"))
         );
 
         write(&newest, &(away("Newest recap.", "bad") + "\n"));
@@ -561,7 +561,7 @@ mod tests {
                 ("claude", "older", 200, Some(&older)),
                 ("claude", "newest", 300, Some(&newest)),
             ]),
-            claude_recap("Newest recap.", None, "claude:newest")
+            Some(claude_recap("Newest recap.", None, "claude:newest"))
         );
     }
 
