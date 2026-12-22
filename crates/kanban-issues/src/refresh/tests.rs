@@ -902,6 +902,22 @@ fn an_issue_that_is_created_later_is_found() {
 }
 
 #[test]
+fn a_candidate_that_a_busy_server_turned_away_keeps_its_place() {
+    let f = Fixture::new();
+    let (server, budget) = limited_jira();
+    f.connect(IssueSystem::Jira, &server.address);
+    f.link(&auth(1));
+    f.task_on("AUTH-2");
+    budget.store(1, Ordering::SeqCst);
+    f.refresh_all();
+    let tries = || f.named().into_iter().map(|named| named.issue.last_try);
+    assert_eq!(tries().collect::<Vec<_>>(), [None]);
+    budget.store(2, Ordering::SeqCst);
+    f.refresh_all();
+    assert_eq!(f.suggested(), ["AUTH-2"]);
+}
+
+#[test]
 fn a_server_that_is_down_costs_candidates_no_more_requests_than_linked_issues() {
     for (status, requests) in [("401 Unauthorized", 1), ("503 Service Unavailable", 2)] {
         let f = Fixture::new();
