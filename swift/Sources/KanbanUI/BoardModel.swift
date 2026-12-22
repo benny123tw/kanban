@@ -250,7 +250,7 @@ public final class BoardModel {
 
   @ObservationIgnored private var mode: Mode = .pull
   @ObservationIgnored private var epoch = 0
-  @ObservationIgnored private var sessions = 0
+  @ObservationIgnored private var lastLiveSessionID = 0
   @ObservationIgnored private var shuttingDown = false
   @ObservationIgnored private let lifetime = LiveLifetime()
   /// Revisions increase across restarts of the same board, so this is never reset.
@@ -478,8 +478,8 @@ public final class BoardModel {
   /// If the subscription cannot start, the model reads the logs as in pull mode.
   public func startLive() async {
     guard let board, case .pull = mode, !shuttingDown else { return }
-    sessions += 1
-    let id = sessions
+    lastLiveSessionID += 1
+    let id = lastLiveSessionID
     let (stream, continuation) = AsyncStream.makeStream(of: LiveEvent.self, bufferingPolicy: .unbounded)
     let observer = LiveObserver(continuation)
     let consumer = Task { [weak self] in
@@ -1308,7 +1308,7 @@ public final class BoardModel {
       return
     }
     let field = draft.field
-    let saved = await updateTask(draft.taskID) { board, taskID in
+    let saved = await updateOpenTask(draft.taskID) { board, taskID in
       switch field {
       case .intent: try board.setIntent(taskId: taskID, text: text)
       case .nextStep: try board.setNextStep(taskId: taskID, text: text)
@@ -1323,7 +1323,7 @@ public final class BoardModel {
   /// on, so one queued behind navigation does not act on the next page.
   public func clearEdit(_ field: DetailField, on clicked: String? = nil) async {
     guard let taskID = actionTarget(clicked) else { return }
-    await updateTask(taskID) { board, taskID in
+    await updateOpenTask(taskID) { board, taskID in
       switch field {
       case .intent: try board.setIntent(taskId: taskID, text: "")
       case .nextStep: try board.setNextStep(taskId: taskID, text: "")
@@ -1333,28 +1333,28 @@ public final class BoardModel {
 
   public func markDone(on clicked: String? = nil) async {
     guard let taskID = actionTarget(clicked) else { return }
-    await updateTask(taskID) { board, taskID in try board.markDone(taskId: taskID) }
+    await updateOpenTask(taskID) { board, taskID in try board.markDone(taskId: taskID) }
   }
 
   public func reopen(on clicked: String? = nil) async {
     guard let taskID = actionTarget(clicked) else { return }
-    await updateTask(taskID) { board, taskID in try board.reopen(taskId: taskID) }
+    await updateOpenTask(taskID) { board, taskID in try board.reopen(taskId: taskID) }
   }
 
   func archive(on clicked: String? = nil) async {
     guard let taskID = actionTarget(clicked), let task = detail?.task,
       task.status == .done, task.archivedMs == nil
     else { return }
-    await updateTask(taskID) { board, taskID in try board.archive(taskId: taskID) }
+    await updateOpenTask(taskID) { board, taskID in try board.archive(taskId: taskID) }
   }
 
   func unarchive(on clicked: String? = nil) async {
     guard let taskID = actionTarget(clicked), detail?.task.archivedMs != nil else { return }
-    await updateTask(taskID) { board, taskID in try board.unarchive(taskId: taskID) }
+    await updateOpenTask(taskID) { board, taskID in try board.unarchive(taskId: taskID) }
   }
 
   public func setPinned(_ pinned: Bool, on taskID: String) async {
-    await change(taskID) { board in
+    await updateAnyTask(taskID) { board in
       pinned ? try board.pin(taskId: taskID) : try board.unpin(taskId: taskID)
     }
   }
@@ -1365,19 +1365,19 @@ public final class BoardModel {
 
   func snooze(_ taskID: String, until end: Date) async {
     let untilMs = UInt64(max(0, end.timeIntervalSince1970) * 1_000)
-    await change(taskID) { board in try board.snooze(taskId: taskID, untilMs: untilMs) }
+    await updateAnyTask(taskID) { board in try board.snooze(taskId: taskID, untilMs: untilMs) }
   }
 
   public func endSnooze(of taskID: String) async {
-    await change(taskID) { board in try board.unsnooze(taskId: taskID) }
+    await updateAnyTask(taskID) { board in try board.unsnooze(taskId: taskID) }
   }
 
   /// Rows, the popover, and the palette can change a task whose detail is not open, and show no error of their own.
-  private func change(
+  private func updateAnyTask(
     _ taskID: String, _ write: @escaping @Sendable (Board) throws -> String
   ) async {
     guard openTaskID != taskID else {
-      await updateTask(taskID) { board, _ in try write(board) }
+      await updateOpenTask(taskID) { board, _ in try write(board) }
       return
     }
     quitHolds += 1
@@ -1479,7 +1479,7 @@ public final class BoardModel {
 
   func unlinkIssue(of taskID: String) async {
     guard let issueService else { return }
-    await change(taskID) { _ in try issueService.unlinkIssue(taskId: taskID) }
+    await updateAnyTask(taskID) { _ in try issueService.unlinkIssue(taskId: taskID) }
   }
 
   /// Whether the app suggests the issues that branches name. The setting is there before the board is read first.
@@ -1494,12 +1494,12 @@ public final class BoardModel {
 
   func linkSuggestedIssue(_ key: String, to taskID: String) async {
     guard let issueService else { return }
-    await change(taskID) { _ in try issueService.linkSuggestedIssue(taskId: taskID, key: key) }
+    await updateAnyTask(taskID) { _ in try issueService.linkSuggestedIssue(taskId: taskID, key: key) }
   }
 
   func declineSuggestedIssue(_ key: String, for taskID: String) async {
     guard let issueService else { return }
-    await change(taskID) { _ in try issueService.declineSuggestedIssue(taskId: taskID, key: key) }
+    await updateAnyTask(taskID) { _ in try issueService.declineSuggestedIssue(taskId: taskID, key: key) }
   }
 
   var archivedTasksLabel: String? {
@@ -1558,7 +1558,7 @@ public final class BoardModel {
   /// Holds quitting until the board was read again, because the reminders that macOS keeps while Kanban is not running
   /// come from that board.
   @discardableResult
-  private func updateTask(
+  private func updateOpenTask(
     _ taskID: String, _ write: @escaping @Sendable (Board, String) throws -> String
   ) async -> Bool {
     guard let board else {
