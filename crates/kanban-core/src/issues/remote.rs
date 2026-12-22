@@ -73,6 +73,8 @@ fn without_port(host: &str) -> &str {
 const REMOTE_TTL: Duration = Duration::from_secs(5 * 60);
 /// Git answers in milliseconds, unless the volume is slow or gone.
 const PATIENCE: Duration = Duration::from_millis(300);
+/// How many runs of Git a reading waits for at once
+const GIT_AT_ONCE: usize = 8;
 
 /// The remote `origin` of each repository, by its ID
 #[derive(Default)]
@@ -85,37 +87,23 @@ struct Origin {
     running: Option<mpsc::Receiver<Option<GitRemote>>>,
 }
 
+impl Origin {
+    /// A run that still goes after its wait is on a volume that does not answer. It gives up its place, or a few such
+    /// volumes would keep Git from every other repository.
+    fn is_waited_for(&self) -> bool {
+        self.running.is_some() && self.asked.elapsed() < PATIENCE
+    }
+
+    fn is_due(&self, ttl: Duration) -> bool {
+        self.running.is_none() && self.asked.elapsed() >= ttl
+    }
+}
+
 impl GitRemotes {
-    /// Waits a moment for Git the first time and every few minutes. An answer that takes longer counts in a later call.
+    /// What Git read for the repository, after a wait for the run that `start` began until its 300 ms are over. An
+    /// answer that takes longer counts in a later call.
     pub fn origin(&mut self, repo_id: &str) -> Option<GitRemote> {
-        self.origin_within(REMOTE_TTL, repo_id)
-    }
-
-    /// Starts Git for each repository whose remote is due, without waiting, so that the waits of the next calls
-    /// overlap.
-    pub fn start(&mut self, repo_ids: &[&str]) {
-        for repo_id in repo_ids {
-            let origin = self.started(REMOTE_TTL, repo_id);
-            self.0.insert((*repo_id).to_owned(), origin);
-        }
-    }
-
-    fn started(&mut self, ttl: Duration, repo_id: &str) -> Origin {
-        match self.0.remove(repo_id) {
-            Some(known) if known.running.is_some() || known.asked.elapsed() < ttl => known,
-            known => {
-                let id = repo_id.to_owned();
-                Origin {
-                    asked: Instant::now(),
-                    remote: known.and_then(|known| known.remote),
-                    running: in_thread(move || read_origin(&id)),
-                }
-            }
-        }
-    }
-
-    fn origin_within(&mut self, ttl: Duration, repo_id: &str) -> Option<GitRemote> {
-        let mut origin = self.started(ttl, repo_id);
+        let origin = self.0.get_mut(repo_id)?;
         if let Some(running) = &origin.running {
             let patience = PATIENCE.saturating_sub(origin.asked.elapsed());
             match running.recv_timeout(patience) {
@@ -124,9 +112,36 @@ impl GitRemotes {
                 Err(mpsc::RecvTimeoutError::Disconnected) => origin.running = None,
             }
         }
-        let remote = origin.remote.clone();
-        self.0.insert(repo_id.to_owned(), origin);
-        remote
+        origin.remote.clone()
+    }
+
+    /// Starts Git for the repositories whose remote is due, without waiting, so that the waits of the next calls
+    /// overlap. At most 8 runs wait at once. The repositories after them keep what they had until a later call.
+    pub fn start(&mut self, repo_ids: &[&str]) {
+        self.start_within(REMOTE_TTL, repo_ids);
+    }
+
+    fn start_within(&mut self, ttl: Duration, repo_ids: &[&str]) {
+        let waited_for = self.0.values().filter(|origin| origin.is_waited_for());
+        let mut places = GIT_AT_ONCE.saturating_sub(waited_for.count());
+        for repo_id in repo_ids {
+            if places == 0 {
+                return;
+            }
+            let origin = match self.0.remove(*repo_id) {
+                Some(known) if !known.is_due(ttl) => known,
+                known => {
+                    places -= 1;
+                    let id = (*repo_id).to_owned();
+                    Origin {
+                        asked: Instant::now(),
+                        remote: known.and_then(|known| known.remote),
+                        running: in_thread(move || read_origin(&id)),
+                    }
+                }
+            };
+            self.0.insert((*repo_id).to_owned(), origin);
+        }
     }
 }
 
@@ -150,6 +165,50 @@ mod tests {
     }
 
     #[test]
+    fn a_reading_waits_for_eight_runs_of_git_and_the_rest_wait_for_a_later_one() {
+        let ids: Vec<_> = (0..10).map(|n| format!("/nowhere/{n}/.git")).collect();
+        let ids: Vec<&str> = ids.iter().map(String::as_str).collect();
+        let mut remotes = GitRemotes::default();
+        remotes.start(&ids);
+        let started =
+            |remotes: &GitRemotes| ids.iter().filter(|id| remotes.0.contains_key(**id)).count();
+        assert_eq!(started(&remotes), 8);
+        for id in &ids {
+            assert_eq!(remotes.origin(id), None);
+        }
+        remotes.start(&ids);
+        assert_eq!(started(&remotes), 10);
+    }
+
+    #[test]
+    fn a_run_that_outlasts_its_wait_gives_up_its_place() {
+        let mut answers = Vec::new();
+        let mut stall = |remotes: &mut GitRemotes, asked: Instant| {
+            for n in 0..GIT_AT_ONCE {
+                let (answer, running) = mpsc::channel();
+                answers.push(answer);
+                let (remote, running) = (None, Some(running));
+                let origin = Origin {
+                    asked,
+                    remote,
+                    running,
+                };
+                remotes.0.insert(format!("/stalled/{n}/.git"), origin);
+            }
+        };
+        let mut remotes = GitRemotes::default();
+        stall(&mut remotes, Instant::now());
+        remotes.start(&["/nowhere/.git"]);
+        assert!(
+            !remotes.0.contains_key("/nowhere/.git"),
+            "every place is taken"
+        );
+        stall(&mut remotes, Instant::now().checked_sub(PATIENCE).unwrap());
+        remotes.start(&["/nowhere/.git"]);
+        assert!(remotes.0.contains_key("/nowhere/.git"));
+    }
+
+    #[test]
     fn an_old_answer_is_read_again() {
         let dir = tempfile::tempdir().unwrap();
         let init = Command::new("git")
@@ -162,7 +221,8 @@ mod tests {
         for repository in ["web", "api"] {
             let address = format!("https://git.acme.test/acme/{repository}");
             set_remote(dir.path(), &address);
-            let read = remotes.origin_within(Duration::ZERO, id);
+            remotes.start_within(Duration::ZERO, &[id]);
+            let read = remotes.origin(id);
             assert_eq!(read, GitRemote::parse(&address));
         }
     }

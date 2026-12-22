@@ -636,6 +636,12 @@ fn repo_id(folder: &Path) -> String {
         .into_owned()
 }
 
+/// What one reading of the board finds
+fn read(remotes: &mut GitRemotes, repo_id: &str) -> Option<GitRemote> {
+    remotes.start(&[repo_id]);
+    remotes.origin(repo_id)
+}
+
 #[test]
 fn the_remote_of_a_repository_is_read_once() {
     let dir = tempfile::tempdir().unwrap();
@@ -645,8 +651,8 @@ fn the_remote_of_a_repository_is_read_once() {
     let id = repo_id(&repository.join(".git"));
     let mut remotes = GitRemotes::default();
     let mut early = GitRemotes::default();
-    assert_eq!(early.origin(&id), None);
-    assert_eq!(remotes.origin("/nowhere/.git"), None);
+    assert_eq!(read(&mut early, &id), None);
+    assert_eq!(read(&mut remotes, "/nowhere/.git"), None);
 
     let with_password = "https://dana:not-a-secret@git.acme.test/acme/web.git";
     git(&repository, &["remote", "add", "origin", with_password]);
@@ -654,8 +660,8 @@ fn the_remote_of_a_repository_is_read_once() {
         &repository,
         &["remote", "add", "upstream", "https://github.com/acme/web"],
     );
-    assert_eq!(remotes.origin(&id), web());
-    assert_eq!(early.origin(&id), None, "read a moment ago");
+    assert_eq!(read(&mut remotes, &id), web());
+    assert_eq!(read(&mut early, &id), None, "read a moment ago");
     git(
         &repository,
         &[
@@ -665,7 +671,7 @@ fn the_remote_of_a_repository_is_read_once() {
             "https://git.acme.test/acme/api",
         ],
     );
-    assert_eq!(remotes.origin(&id), web(), "read a moment ago");
+    assert_eq!(read(&mut remotes, &id), web(), "read a moment ago");
 }
 
 #[test]
@@ -678,7 +684,7 @@ fn git_applies_the_users_short_forms_to_a_remote() {
         &["config", "url.https://git.acme.test/.insteadOf", "work:"],
     );
     let id = repo_id(dir.path());
-    assert_eq!(GitRemotes::default().origin(&id), web());
+    assert_eq!(read(&mut GitRemotes::default(), &id), web());
 }
 
 #[cfg(unix)]
@@ -695,13 +701,13 @@ fn a_repository_that_does_not_answer_costs_one_short_wait() {
     let mut remotes = GitRemotes::default();
     let started = Instant::now();
     for _ in 0..50 {
-        assert_eq!(remotes.origin(&id), None);
+        assert_eq!(read(&mut remotes, &id), None);
     }
     assert!(started.elapsed() < Duration::from_secs(3));
 
     stalled.answer();
     let deadline = Instant::now() + Duration::from_secs(10);
-    while remotes.origin(&id).is_none() {
+    while read(&mut remotes, &id).is_none() {
         assert!(Instant::now() < deadline, "the late answer never counted");
         std::thread::sleep(Duration::from_millis(10));
     }
@@ -710,7 +716,7 @@ fn a_repository_that_does_not_answer_costs_one_short_wait() {
 #[cfg(unix)]
 #[test]
 fn repositories_that_do_not_answer_share_their_wait() {
-    let dirs: Vec<_> = (0..8).map(|_| tempfile::tempdir().unwrap()).collect();
+    let dirs: Vec<_> = (0..12).map(|_| tempfile::tempdir().unwrap()).collect();
     let stalled: Vec<_> = dirs
         .iter()
         .map(|dir| stalled_git::StalledGit::new(dir.path()))
@@ -726,7 +732,7 @@ fn repositories_that_do_not_answer_share_their_wait() {
     for id in &ids {
         assert_eq!(remotes.origin(id), None);
     }
-    // One after the other, they would wait 300 ms each.
+    // One after the other, they would wait 300 ms each. Those after the first 8 wait for a later reading.
     assert!(
         started.elapsed() < Duration::from_millis(1_500),
         "{:?}",
@@ -780,7 +786,7 @@ fn every_worktree_of_a_repository_has_its_remote() {
     );
     let info = kanban_core::git::resolve_within(path, Duration::from_secs(10)).unwrap();
     assert_eq!(info.branch.as_deref(), Some("52-tokens"));
-    let origin = GitRemotes::default().origin(&info.repo_id);
+    let origin = read(&mut GitRemotes::default(), &info.repo_id);
     let named = gitea_only(GITEA).named_by("52-tokens", || origin);
     assert_eq!(shown(named), ["acme/web#52"]);
 }
