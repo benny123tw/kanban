@@ -68,8 +68,6 @@ struct KeyboardShortcutsView: View {
 
   private var groups: some View {
     Grid(alignment: .topLeading, horizontalSpacing: 24, verticalSpacing: 16) {
-      // With the default keys, seven rows beside the board's seven, so the project keys add no height to the sheet. A
-      // rebound project key splits its row, and the sheet may then scroll.
       GridRow {
         group("Board and lists") {
           shortcuts(Self.pageRows(in: .board, keymap: keymap))
@@ -92,7 +90,6 @@ struct KeyboardShortcutsView: View {
           shortcuts(Self.pageRows(in: .palette, keymap: keymap))
         }
       }
-      // Beside the global group, so the sheet grows no taller with both global shortcuts bound.
       GridRow {
         group("Selected rows") {
           shortcuts(Self.selectionRows(keymap: keymap))
@@ -165,13 +162,11 @@ struct KeyboardShortcutsView: View {
     return result
   }
 
-  /// Extending works on Catch Up, and dismissing also in the sidebar's Unassigned list.
   static func selectionRows(keymap: Keymap) -> [Row] {
     rows("Extend selection", [.listExtendDown, .listExtendUp], keymap: keymap, after: ["⇧↓", "⇧↑"])
       + [("Dismiss selected sessions", ["⌫", "⌘⌫"])]
   }
 
-  /// Keys on consecutive digits with the same modifiers read as one keycap, such as ⌥⌘1–6, so the row fits the sheet.
   static func numberedRows(_ title: String, _ actions: [KeyAction], keymap: Keymap) -> [Row] {
     let chords = actions.compactMap(keymap.chord)
     let digits = chords.compactMap(\.key.wholeNumberValue)
@@ -217,6 +212,5 @@ struct KeyboardShortcutsView: View {
 }
 
 extension KeyEquivalent {
-  /// AppKit's `NSBackTabCharacter`, which Shift-Tab types.
   static let backTab = KeyEquivalent("\u{19}")
 }

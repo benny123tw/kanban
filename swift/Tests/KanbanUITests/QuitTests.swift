@@ -5,8 +5,7 @@ import Testing
 @testable import KanbanUI
 
 extension BoardModel {
-  /// A pull-mode model whose writes wait at `hold`. Holding `tasks.lock` instead would leave the test 3 seconds, after
-  /// which kanban-core gives up.
+  /// Holding `tasks.lock` instead would leave the test 3 seconds, after which kanban-core gives up.
   convenience init(
     in directory: URL, holdingWritesAt hold: Hold, notificationSink: (any NotificationSink)? = nil,
     quitWaitLimit: Duration = .seconds(3_600)
@@ -23,7 +22,6 @@ private final class SlowSink: NotificationSink {
   private var requests: [[BoardReminder]] = []
   private var confirmed: Set<Int> = []
 
-  /// The tasks in the latest request, which replaces the ones before it, or nil until macOS has confirmed it.
   var remindedTasks: [String]? {
     guard let latest = requests.last, confirmed.contains(requests.count - 1) else { return nil }
     return latest.map(\.taskId)
@@ -95,7 +93,6 @@ struct QuitTests {
     #expect(model.claimingSessions.isEmpty)
   }
 
-  /// The write has finished when quitting looks, and the board that has the snooze was not read yet.
   @Test(arguments: [false, true], [false, true])
   func quittingWaitsUntilMacOSHasTheReminderOfASnoozeInFlight(live: Bool, detailOpen: Bool) async throws {
     let directory = try LiveFixture.makeDirectory()

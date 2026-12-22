@@ -1,7 +1,6 @@
 import SwiftUI
 
 extension View {
-  /// Covers the setup guide with the intro until the intro finishes.
   func intro(_ intro: IntroModel?, over guide: SetupModel) -> some View {
     modifier(IntroCover(intro: intro, guide: guide))
   }
@@ -51,7 +50,6 @@ private struct IntroView: View {
   let intro: IntroModel
   let guide: SetupModel
   let size: CGSize
-  /// The guide's welcome mark, in this view's coordinates.
   let target: CGRect?
   let onScreen: Bool
   let reduceMotion: Bool
@@ -112,7 +110,6 @@ private struct IntroView: View {
   }
 }
 
-/// The lights, the ring, and the columns that fold into the bars.
 private struct IntroBackdrop: View {
   let stage: IntroStage
   let frame: IntroFrame

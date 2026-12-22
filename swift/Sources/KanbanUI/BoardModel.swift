@@ -11,18 +11,15 @@ public enum DetailField: Hashable, Sendable {
   case intent, nextStep
 }
 
-/// An edit in progress in the open task's detail. It belongs to one task, so moving to another
-/// task or back to the board drops it, while refreshes of the same task leave it alone.
-/// Typing changes only `text`, so views that read `BoardModel.draft` to see whether an edit is
-/// open do not run again on each keystroke.
+/// Typing changes only `text`, so views that read `BoardModel.draft` to see whether an edit is open do not run again on
+/// each keystroke.
 @MainActor
 @Observable
 public final class DetailDraft {
   public let taskID: String
   public let field: DetailField
   public var text: String
-  /// What the editor opened with. A refresh can change the shown value, and saving the opening
-  /// text must still write nothing.
+  /// A refresh can change the shown value, and saving the opening text must still write nothing.
   public let original: String
 
   public init(taskID: String, field: DetailField, text: String, original: String? = nil) {
@@ -37,35 +34,27 @@ public enum ActionOutcome: Equatable, Sendable {
   case created(taskID: String)
   case assigned(taskID: String)
   case failed(String)
-  /// Nothing was written, because the user closed the question about the branch.
   case cancelled
-  /// Nothing was written, because the app is quitting.
   case quitting
 }
 
-/// What the last action on an unassigned session reported.
 public enum UnassignedNotice: Equatable, Sendable {
   case failed(String)
-  /// The sessions a dismissal hid, which Undo returns.
   case dismissed([String])
-  /// The sessions Restore All returned, which Undo hides again.
   case restored([String])
 }
 
 struct ArchiveDoneConfirmation {
   let count: Int
-  /// The done tasks of the chosen project or repository. Nil archives every done task.
+  /// Nil archives every done task.
   var taskIDs: [String]?
 
   var title: String { "Archive \(count) done \(count == 1 ? "task" : "tasks")?" }
 }
 
-/// The single model shared by the menu bar popover and the board window.
-///
-/// In pull mode every refresh reads the logs. In live mode the Rust worker publishes revisioned
-/// snapshots through one ordered stream, and a refresh waits until the revision it forced is shown.
-/// Every switch between the modes bumps `epoch` and `detailGeneration`, so reads started under
-/// the previous mode or session are discarded when they finish.
+/// In pull mode every refresh reads the logs. In live mode the Rust worker publishes revisioned snapshots through one
+/// ordered stream, and a refresh waits until the revision it forced is shown. Every switch between the modes bumps
+/// `epoch` and `detailGeneration`, so reads started under the previous mode or session are discarded when they finish.
 @MainActor
 @Observable
 public final class BoardModel {
@@ -76,21 +65,14 @@ public final class BoardModel {
   }
 
   public private(set) var phase: Phase = .loading
-  /// Every project's tasks and sessions, which Needs you, notifications, and the popover show.
   public private(set) var projection: BoardProjection?
-  /// What the chosen project or repository shows: Board, Working, Waiting for next, Done, Catch Up, and the
-  /// sidebar's Unassigned and Dismissed lists. It is `projection` while the board shows all projects.
   public private(set) var scoped: BoardProjection?
-  /// The project or repository the user chose for this data folder. Nil is All projects.
   public private(set) var chosenScope: BoardScope?
   public private(set) var isRefreshing = false
   /// A live read failure reported while the last good board stays on screen.
   public private(set) var issue: String?
   public let dataDirectory: String
 
-  /// The sidebar item on screen, under the open detail when there is one. Setting it is a navigation the user can go
-  /// back from. It leaves any open detail, which Back brings again, so no hidden task decides what Board or a
-  /// selection shows, and the page it shows starts with nothing selected.
   public var section: BoardSection {
     get { shownSection }
     set {
@@ -103,11 +85,7 @@ public final class BoardModel {
   }
   private var shownSection: BoardSection = .board
   public var selectedTaskID: String?
-  /// The selected rows of the list page on screen or under the open detail. History saves them with the page, as it
-  /// saves `selectedTaskID` with the board.
   private var listSelection: ListSelection?
-  /// The sessions selected in the sidebar's Unassigned or Dismissed list. A click on a row there selects it, and the
-  /// next page change, a cursor key, or a click on Catch Up ends the selection.
   private(set) var sessionSelection: SessionSelection?
   public var unassignedExpanded = false
   public var dismissedExpanded = false
@@ -123,12 +101,9 @@ public final class BoardModel {
       if oldValue !== linkSheet { oldValue?.close() }
     }
   }
-  /// While the folder panel that a sidebar row's menu opened is on the board window. The project sheet's own panel is on
-  /// the sheet.
   var choosingFolder = false
   public var sheetOpen: Bool { newTaskRequested || projectSheet != nil || linkSheet != nil || choosingFolder }
 
-  /// The window shows one sheet at a time, so New Task does nothing while another sheet or a folder panel is open.
   public func requestNewTask() {
     guard projectSheet == nil, linkSheet == nil, !choosingFolder else { return }
     newTaskRequested = true
@@ -149,32 +124,27 @@ public final class BoardModel {
   var pagesCovered: Bool {
     sheetOpen || paletteOpen || shortcutsOpen || branchQuestion(on: .board) != nil
   }
-  /// The current page's main scroll view carries them out.
   private(set) var halfPagePresses = HalfPagePresses()
   public var unassignedNotice: UnassignedNotice? {
     didSet { noticeOnCatchUp = false }
   }
-  /// Whether the notice reports an action taken on Catch Up, which shows it while Catch Up is on screen.
   private(set) var noticeOnCatchUp = false
   var showsArchivedTasks = false {
     didSet { resolveListSelection() }
   }
   private var isArchivingDone = false
   private(set) var archiveDoneError: String?
-  /// Sessions with a create, assign, dismiss, or restore write in flight. Rows, menus, and drops
-  /// share it, so one session never has two writes racing.
+  /// Rows, menus, and drops share this, so one session never has two writes racing.
   public private(set) var claimingSessions: Set<String> = []
   private var branchQuestion: BranchQuestion?
   @ObservationIgnored private var branchAnswer: CheckedContinuation<BranchChoice?, Never>?
   /// The user can leave while the first write still runs, before there is a question to cancel.
   @ObservationIgnored private var popoverClosings = 0
   @ObservationIgnored private var withdrawnFilings: Set<String> = []
-  /// The session the board window is dragging. A drop names it, so plain text from another app
-  /// cannot assign anything, and a row a refresh removed mid-drag still reports why it failed.
+  /// A drop must name this session, so plain text from another app cannot assign anything.
   @ObservationIgnored private var draggedSession: String?
 
   public private(set) var openDetail: DetailTarget?
-  /// The open detail's last read, or the copy history kept until it is read again.
   private var loadedDetail: LoadedDetail?
   public var openTaskID: String? {
     if case .task(let taskID) = openDetail { taskID } else { nil }
@@ -182,10 +152,8 @@ public final class BoardModel {
   public var detail: TaskDetail? { loadedDetail?.taskDetail }
   public private(set) var detailError: String?
   public var draft: DetailDraft?
-  /// Why the last edit, Done, Reopen, Archive, Unarchive, pin, or snooze of the open task failed.
   public private(set) var detailActionError: String?
   public private(set) var isSavingDetail = false
-  /// The tasks whose issue Refresh Issue is reading
   private(set) var refreshingIssues: Set<String> = []
 
   public private(set) var backHistory: [HistoryEntry] = []
@@ -194,29 +162,24 @@ public final class BoardModel {
   public var canGoBack: Bool { !backHistory.isEmpty }
   public var canGoForward: Bool { !forwardHistory.isEmpty }
   public var page: Page { entry().page }
-  /// Offsets of the scroll views on screen. Views write it as they scroll and read it only when
-  /// they appear, so it is not observed.
+  /// Views write this as they scroll and read it only when they appear, so it is not observed.
   @ObservationIgnored public var scroll: [ScrollKey: ScrollSpot] = [:]
-  /// Where a scroll swipe on the board may start, which the columns write as they reach or leave an edge (§9.1).
   var boardSwipeDirections: Set<PageDirection> = [.back, .forward]
 
   /// Rust publishes only when the board changes, so relative times need a local clock while live.
   private var clockMs: UInt64 = 0
   public var nowMs: UInt64 { max(clockMs, projection?.nowMs ?? 0) }
-  /// For what a menu shows. A click counts from `clock`, because this can be one tick old.
+  /// This can be one tick old, so a click counts from `clock`.
   var now: Date { Date(timeIntervalSince1970: TimeInterval(nowMs) / 1_000) }
   @ObservationIgnored let snoozeTimes: SnoozeTimes
   @ObservationIgnored let clock: @MainActor () -> Date
-  /// Nil until it was read, and without a sink.
   public var notificationAuthorization: NotificationAuthorization? { notificationReading.value }
   private var notificationReading = LatestReading<NotificationAuthorization>()
-  /// Nil until the board was read.
   @ObservationIgnored private var reminders: [BoardReminder]?
 
   @ObservationIgnored private let board: Board?
   @ObservationIgnored private let explicitDirectory: String?
   @ObservationIgnored private let defaults: UserDefaults
-  /// The last snapshot read, which a change of scope narrows again.
   @ObservationIgnored private var snapshot: BoardSnapshot?
   @ObservationIgnored private let readSnapshot: @Sendable (Board) throws -> BoardSnapshot
   @ObservationIgnored private let readDetail: @Sendable (Board, DetailTarget) throws -> LoadedDetail
@@ -226,23 +189,18 @@ public final class BoardModel {
   @ObservationIgnored private let notificationSink: (any NotificationSink)?
   @ObservationIgnored private let attentionNotifier: AttentionNotifier?
   @ObservationIgnored let copyText: @MainActor (String) -> Void
-  /// Asks for a folder with a panel on the window it is given.
   @ObservationIgnored let chooseFolder: @MainActor (NSWindow?) async -> URL?
   @ObservationIgnored let revealInFinder: @MainActor (URL) -> Void
   @ObservationIgnored private let openInBrowser: @MainActor (URL) -> Void
-  /// Tells VoiceOver about a result that appears without the focus moving to it.
   @ObservationIgnored let announce: @MainActor (String) -> Void
-  /// Nil without a board.
   @ObservationIgnored let issueService: (any IssueService)?
   @ObservationIgnored private let issueRefresh: IssueRefreshSchedule
-  /// Bumped per detail load, so a slower load for an earlier selection is discarded.
   @ObservationIgnored private var detailGeneration = 0
-  /// Reads asked for, and the newest request the last applied snapshot started after.
   @ObservationIgnored private var requestedReads = 0
   /// Refreshes leave this unchanged so they can serve a pending J or K press.
   private(set) var navigation = 0
-  /// Whether the board window shows the pages. A closed window does not, and neither does one where the setup guide or
-  /// a failure takes their place, although the model still opens and reads details then.
+  /// The model also opens and reads details while no page shows: the window is closed, or the setup guide or a failure
+  /// takes the pages' place.
   @ObservationIgnored private(set) var presentsPages = false
   @ObservationIgnored private var completedReads = 0
   @ObservationIgnored private var detailOpenedOutsideScope = false
@@ -257,14 +215,12 @@ public final class BoardModel {
   @ObservationIgnored private var appliedRevision: UInt64 = 0
   @ObservationIgnored private var revisionWaiters: [(revision: UInt64, resume: CheckedContinuation<Void, Never>)] = []
   @ObservationIgnored private var liveRefreshes = 0
-  /// `issue` holds a refresh timeout, which a later successful refresh clears. Read issues from
-  /// the worker stay until the worker publishes again.
+  /// True while the shown failure is a refresh timeout, which a later successful refresh clears. Failures from the
+  /// worker stay until it publishes again.
   @ObservationIgnored private var timeoutShown = false
   @ObservationIgnored private var loadedKey: DetailKey?
-  /// Whether the detail was read since it was opened. A page restored from history shows a
-  /// cached copy until then, and edits must not act on it.
+  /// A page restored from history shows a cached copy until the detail is read, and edits must not act on it.
   private var detailWasRead = false
-  /// Whether this visit to the open detail already marked what it showed as seen.
   @ObservationIgnored private var visitMarked = false
   private(set) var markSeenError: String?
   @ObservationIgnored private var liveDetailLoad: (key: DetailKey, generation: Int, task: Task<Void, Never>)?
@@ -273,9 +229,8 @@ public final class BoardModel {
   @ObservationIgnored private var quitHolds = 0
   @ObservationIgnored private var quitWaiters: [CheckedContinuation<Void, Never>] = []
   @ObservationIgnored private let quitWaitLimit: Duration
-  /// The newest automatic archive pass. Each waits for the one before, so a pass started by a
-  /// setting change does not wait for tasks.lock alongside the previous pass, where both could
-  /// give up.
+  /// Each pass waits for the one before, so a pass started by a setting change does not wait for tasks.lock alongside
+  /// the previous pass, where both could give up.
   @ObservationIgnored private var autoArchivePass: Task<UInt64, Never>?
 
   private enum Mode {
@@ -287,10 +242,6 @@ public final class BoardModel {
   private static let workerStopped = "worker_stopped"
   private static let clockTick: Duration = .seconds(10)
 
-  /// Opens the logs in `dataDirectory`, or the core default when it is nil.
-  /// A `launchError` (malformed arguments) is shown instead of reading anything.
-  /// `live` subscribes to the Rust worker instead of reading once.
-  /// `environment` is the app's, which decides the recaps a detail reads (`Board`).
   public convenience init(
     dataDirectory: String?, launchError: String? = nil, loadNow: Bool = true, live: Bool = false,
     environment: [String: String] = [:], notificationSink: (any NotificationSink)? = nil,
@@ -374,7 +325,6 @@ public final class BoardModel {
     lifetime.end()
   }
 
-  /// The Jira and Gitea servers of the board's data folder. Nil without a board.
   var issueConnections: IssueConnections? { board?.issueConnections() }
 
   var isLive: Bool {
@@ -382,20 +332,18 @@ public final class BoardModel {
     return false
   }
 
-  /// The observer Rust calls for the current subscription.
   var liveObserver: BoardObserver? {
     if case .live(let session) = mode { return session.observer }
     return nil
   }
 
-  /// Returns once a snapshot that started after this call has been applied.
-  /// Calls made while a read is running queue one more read instead of being dropped.
+  /// Returns once a snapshot that started after this call has been applied, so a call made during a read queues one
+  /// more.
   public func refresh() async {
     guard board != nil else { return }
-    // Each pass awaits a live refresh or a pull read, and a pull reader exits once live starts, so
-    // a request that began in pull mode is served by the session that replaced it.
+    // A pull reader exits once live starts, so a request that began in pull mode is served by the session that replaced
+    // it.
     while true {
-      // refreshLive returns false only once its session is no longer current.
       while case .live(let session) = mode {
         if await refreshLive(session) { return }
       }
@@ -408,7 +356,6 @@ public final class BoardModel {
     }
   }
 
-  /// Stops reading as soon as a live session starts; a later pull refresh resumes the count.
   private func readUntilCurrent() async {
     guard let board else { return }
     isRefreshing = true
@@ -437,7 +384,6 @@ public final class BoardModel {
         completedReads = generation
       }
       if !isLive, openDetail != nil, case .ready = phase, await loadDetail(), catchUps < 2 {
-        // J and K use the board’s column, which must agree with the detail’s status.
         catchUps += 1
         requestedReads += 1
       }
@@ -472,10 +418,6 @@ public final class BoardModel {
     }
   }
 
-  // MARK: Live updates
-
-  /// Subscribes to the Rust worker. The first snapshot or issue arrives through the stream.
-  /// If the subscription cannot start, the model reads the logs as in pull mode.
   public func startLive() async {
     guard let board, case .pull = mode, !shuttingDown else { return }
     lastLiveSessionID += 1
@@ -507,7 +449,6 @@ public final class BoardModel {
     }
   }
 
-  /// Ends the subscription and returns once the worker has stopped. Refresh then reads the logs.
   public func stopLive() async {
     guard case .live(let session) = mode else {
       if let nativeStop { await nativeStop.value }
@@ -517,8 +458,6 @@ public final class BoardModel {
     await stopWorker(after: session).value
   }
 
-  /// For app termination: prevents any later start, including one scheduled at launch, and any
-  /// later ledger write, then stops the worker off the main actor.
   public func shutdown() async {
     shuttingDown = true
     stopRefreshingIssues()
@@ -534,10 +473,8 @@ public final class BoardModel {
     await stopLive()
   }
 
-  /// Every write to the data directory goes through here, apart from what a refresh of the issues saves, which
-  /// `stopRefreshingIssues` waits for. Shutdown waits for each one this starts, because `tasks.lock` and the new
-  /// `seen.json` before its rename are files only their writer removes. Nil once shutdown has begun, when nothing is
-  /// written.
+  /// Every write to the data directory goes through here, apart from what an issue refresh saves. Shutdown waits for
+  /// each one, because `tasks.lock` and the new `seen.json` before its rename are files only their writer removes.
   func writeLedger<T: Sendable>(
     _ write: @escaping @Sendable () throws -> T
   ) async -> Result<T, any Error>? {
@@ -555,8 +492,7 @@ public final class BoardModel {
     }
   }
 
-  /// Reads the data directory apart from the board. A directory that is gone fails here too, instead of reading as one
-  /// without files.
+  /// Without the check, a directory that is gone would read as one without files.
   func readLedger<T: Sendable>(_ read: @escaping @Sendable () throws -> T) async -> Result<T, any Error> {
     let directory = explicitDirectory
     return await runBlocking {
@@ -612,7 +548,6 @@ public final class BoardModel {
     }
   }
 
-  /// Keeps the last good board on screen; before the first snapshot there is nothing to keep.
   private func report(_ message: String) {
     if projection == nil {
       phase = .failed(message)
@@ -662,7 +597,7 @@ public final class BoardModel {
         _ = stopWorker(after: session)
         return false
       case .RefreshTimedOut(let message)?:
-        // The worker is busy but alive. A snapshot that arrived meanwhile is newer than this report.
+        // A snapshot that arrived meanwhile is newer than this report.
         if appliedRevision == shownBefore {
           issue = message
           timeoutShown = true
@@ -745,9 +680,8 @@ public final class BoardModel {
     UInt64(clock().timeIntervalSince1970 * 1_000)
   }
 
-  /// Loads the open task's detail from the revision on screen, or joins a load already doing so.
-  /// `reread` starts a new read even then: a recap comes from an agent's files, which can change
-  /// without a new revision, and a refresh promises to show them.
+  /// `reread` reads again even at the same revision: a recap comes from an agent's files, which can change without a
+  /// new revision, and a refresh promises to show them.
   private func ensureLiveDetail(reread: Bool = false) async {
     guard case .live(let session) = mode, let openDetail, appliedRevision > 0 else { return }
     let key = DetailKey(target: openDetail, revision: appliedRevision)
@@ -796,9 +730,6 @@ public final class BoardModel {
     }
   }
 
-  // MARK: Scope
-
-  /// What the board shows: the chosen project or repository once the snapshot has it, or else all projects.
   public var scope: BoardScope? {
     guard let chosenScope, projection?.index.knows(chosenScope) == true else { return nil }
     return chosenScope
@@ -806,8 +737,6 @@ public final class BoardModel {
 
   private var scopeMemory: ScopeMemory { ScopeMemory(defaults: defaults, dataDirectory: dataDirectory) }
 
-  /// Shows `scope` on Board, Working, Waiting for next, Done, Catch Up and the sidebar's session lists. Needs you
-  /// shows every project, so choosing there goes to Board.
   public func choose(_ scope: BoardScope?) {
     remember(scope)
     navigate {
@@ -818,14 +747,12 @@ public final class BoardModel {
     resolveSessionSelection()
   }
 
-  /// A project key closes the palette and Keyboard Shortcuts as a page key does, also when the page stays the same.
   public func chooseByKey(_ scope: BoardScope?) {
     paletteOpen = false
     shortcutsOpen = false
     choose(scope)
   }
 
-  /// The favorite keys show the favorites in the sidebar's order. Returns false for a slot with no favorite.
   @discardableResult
   public func chooseFavorite(at slot: Int) -> Bool {
     guard let favorites = projection?.index.favorites, favorites.indices.contains(slot) else { return false }
@@ -844,9 +771,8 @@ public final class BoardModel {
     narrow()
   }
 
-  /// The chosen scope stays while a snapshot lacks it, because projects.json can be unreadable for a moment, and such
-  /// a snapshot lists no projects at all. A snapshot that lists projects read the file, so one that lacks the chosen
-  /// project or repository shows that it is gone.
+  /// projects.json can be unreadable for a moment, and such a snapshot lists no projects at all, so only a snapshot
+  /// that lists projects shows that the chosen one is gone.
   private func forgetVanishedScope() {
     guard let chosenScope, let index = projection?.index, !index.projects.isEmpty, !index.knows(chosenScope) else {
       return
@@ -862,13 +788,10 @@ public final class BoardModel {
     scoped = BoardProjection(snapshot: snapshot.narrowed(to: scope, in: projection.index))
   }
 
-  /// Where New Task puts a task: the chosen project, or the project of the chosen repository.
   var newTaskProject: Project? {
     scope.flatMap { projection?.index.project(of: $0) }
   }
 
-  /// Creates a project with its repositories, or nothing. A project made from the sidebar gets a star, so it appears
-  /// there.
   func createProject(named name: String, holding repoIDs: [String] = [], favorite: Bool = false) async -> Result<
     String, ProjectsError
   > {
@@ -879,7 +802,6 @@ public final class BoardModel {
     return await writeProjects { try creation.write(to: $0) }
   }
 
-  /// Its tasks and repositories stay. A board that showed it shows all projects.
   func deleteProject(_ id: String) async -> ProjectsError? {
     let failure = await writeProjects { try $0.deleteProject(id: id) }.failure
     if failure == nil, chosenScope == .project(id: id) { remember(nil) }
@@ -898,8 +820,6 @@ public final class BoardModel {
     await writeProjects { try $0.removeRepository(projectId: projectID, repoId: repoID) }.failure
   }
 
-  /// Writes the changes in order and stops at the first that fails. Core makes each on its own, so `written` stays
-  /// written.
   func changeProject(
     _ id: String, _ changes: [ProjectChange]
   ) async -> (written: [ProjectChange], failure: ProjectsError?) {
@@ -925,7 +845,6 @@ public final class BoardModel {
     }
   }
 
-  /// The repository of a folder from Choose Folder…, also one that the board does not know yet.
   func repository(forFolder folder: URL) async -> Result<Repository, ProjectsError> {
     guard let board else { return .failure(ProjectsError("The board is not available.")) }
     let path = folder.path
@@ -933,13 +852,11 @@ public final class BoardModel {
       .mapError { ProjectsError(Self.message(for: $0)) }
   }
 
-  /// A change to a project from the sidebar or the palette that fails says why in the sidebar's notice.
   func noteFailure(_ failure: ProjectsError?, changing project: String) {
     guard let failure else { return }
     unassignedNotice = .failed("\(project) was not updated: \(failure.message)")
   }
 
-  /// Returns once the board shows the change, or what a failed write left.
   private func writeProjects<T: Sendable>(_ write: @escaping @Sendable (Board) throws -> T) async -> Result<
     T, ProjectsError
   > {
@@ -960,8 +877,6 @@ public final class BoardModel {
     if case .NotFound = error as? BoardError { return ProjectsError("That project no longer exists.") }
     return ProjectsError(message(for: error))
   }
-
-  // MARK: Actions
 
   public func createTask(title: String) async -> ActionOutcome {
     let title = title.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -1009,7 +924,6 @@ public final class BoardModel {
     return outcome
   }
 
-  /// Nil while the page shows the snapshot or a copy cached in history.
   var detailReadThisVisit: TaskDetail? {
     guard detailWasRead, loadedDetail?.target == openDetail else { return nil }
     return detail
@@ -1019,12 +933,8 @@ public final class BoardModel {
     openTaskID != nil && detailWasRead && !isSavingDetail
   }
 
-  /// What Copy handoff copies, nil while the detail cannot act. An open edit leaves it available,
-  /// because copying writes nothing.
   var handoff: String? { canActOnDetail ? detailReadThisVisit?.handoff : nil }
 
-  /// Files an unassigned session, running or ended, under an open task. Failures also show in
-  /// the Unassigned notice, because a drop has no other place to report them.
   public func assign(
     session sessionKey: String, to taskID: String, on surface: FilingSurface = .board
   ) async -> ActionOutcome {
@@ -1037,8 +947,7 @@ public final class BoardModel {
     case stopped(ActionOutcome)
   }
 
-  /// Asks the user when the core finds other sessions on the branch, and again when the session has moved to another
-  /// shared branch by the time they answer.
+  /// The core asks again when the session has moved to another shared branch by the time the user answers.
   private func file(
     _ sessionKey: String, on surface: FilingSurface,
     _ write: @escaping @Sendable (BranchChoice) throws -> Filing
@@ -1080,7 +989,6 @@ public final class BoardModel {
     branchQuestion?.surface == surface ? branchQuestion : nil
   }
 
-  /// Nil cancels. An answer to a question that is no longer open does nothing.
   func answer(_ question: BranchQuestion, with choice: BranchChoice?) {
     guard branchQuestion?.id == question.id else { return }
     branchQuestion = nil
@@ -1094,13 +1002,11 @@ public final class BoardModel {
     if let question = branchQuestion(on: .popover) { answer(question, with: nil) }
   }
 
-  /// For leaving a title field, whose question can be open in the popover or still to come.
   func cancelFiling(ofSession sessionKey: String) {
     if claimingSessions.contains(sessionKey) { withdrawnFilings.insert(sessionKey) }
     if let question = branchQuestion, question.sessionKey == sessionKey { answer(question, with: nil) }
   }
 
-  /// The caller has put the session in `claimingSessions`. This takes it out again.
   private func assignReserved(
     _ sessionKey: String, to taskID: String, on surface: FilingSurface
   ) async -> ActionOutcome {
@@ -1140,7 +1046,6 @@ public final class BoardModel {
     }
   }
 
-  /// Hides sessions from the Unassigned list. The notice then offers Undo for the ones it hid.
   @discardableResult
   public func dismiss(sessions sessionKeys: [String]) -> Task<Void, Never> {
     dismiss(sessions: sessionKeys, onCatchUp: false)
@@ -1153,7 +1058,6 @@ public final class BoardModel {
     }
   }
 
-  /// `dismiss` for the ended sessions on screen. One that has resumed since stays in the list.
   @discardableResult
   public func dismissEnded(sessions sessionKeys: [String]) -> Task<Void, Never> {
     changeDismissal(of: sessionKeys, notice: UnassignedNotice.dismissed) {
@@ -1166,7 +1070,6 @@ public final class BoardModel {
     changeDismissal(of: sessionKeys, notice: nil) { try $0.undismissSessions(sessionKeys: $1) }
   }
 
-  /// Returns dismissed sessions to Unassigned. The notice then offers Undo for the ones it returned.
   @discardableResult
   public func restore(sessions sessionKeys: [String]) -> Task<Void, Never> {
     changeDismissal(of: sessionKeys, notice: UnassignedNotice.restored) {
@@ -1174,7 +1077,6 @@ public final class BoardModel {
     }
   }
 
-  /// An error of the Undo shows where the notice it undoes was.
   @discardableResult
   public func undo(_ notice: UnassignedNotice) -> Task<Void, Never>? {
     switch notice {
@@ -1190,8 +1092,7 @@ public final class BoardModel {
     }
   }
 
-  /// Reserves the sessions before the write's task starts, so nothing else can claim them in
-  /// between, and leaves out any that another write holds.
+  /// Reserves the sessions before the task starts, so nothing else can claim them in between.
   private func changeDismissal(
     of sessionKeys: [String], notice: (([String]) -> UnassignedNotice)?, onCatchUp: Bool = false,
     _ write: @escaping @Sendable (Board, [String]) throws -> [String]
@@ -1213,8 +1114,6 @@ public final class BoardModel {
     }
   }
 
-  /// The session to show once `key` has left the Unassigned list: the one below it in `listed`, the list as it was,
-  /// else the one above it. Sessions that have left since are passed over.
   private func unassignedSession(after key: String, in listed: [String], everyProject: Bool) -> String? {
     let current = sessions(in: .unassigned, everyProject: everyProject)
     return listed.drop { $0 != key }.first(where: current.contains)
@@ -1222,7 +1121,6 @@ public final class BoardModel {
       ?? current.first
   }
 
-  /// Returns the sessions the write changed, once the board shows it. `sessionKeys` are reserved until then.
   private func writeDismissal(
     of sessionKeys: [String], onCatchUp: Bool, _ write: @escaping @Sendable (Board, [String]) throws -> [String]
   ) async -> [String] {
@@ -1242,8 +1140,6 @@ public final class BoardModel {
     }
   }
 
-  /// Moves on from the page of a session that an action took off the Unassigned list, unless the user left the page
-  /// during the write. Nothing to show next closes it.
   private func replacePage(
     ofSession sessionKey: String, with next: DetailTarget?, ifStillOn visit: Int
   ) async {
@@ -1251,21 +1147,19 @@ public final class BoardModel {
     if let next { await moveDetail(to: next) } else { closeDetail() }
   }
 
-  /// The drag payload for a session row. SwiftUI asks for it when the drag starts.
+  /// SwiftUI asks for the payload when the drag starts.
   public func sessionDragPayload(_ sessionKey: String) -> String {
     draggedSession = sessionKey
     return sessionKey
   }
 
-  /// Accepts a drop only for the session this window is dragging.
   public func dropSession(_ sessionKey: String, on taskID: String) -> Bool {
     guard sessionKey == draggedSession else { return false }
     draggedSession = nil
     return startAssign(session: sessionKey, to: taskID)
   }
 
-  /// For a click or drop: reserves the session before the write's task starts, so nothing else can
-  /// claim it in between. False when a claim is already in flight.
+  /// Reserves the session before the task starts, so nothing else can claim it in between.
   @discardableResult
   public func startAssign(
     session sessionKey: String, to taskID: String, on surface: FilingSurface = .board
@@ -1275,8 +1169,6 @@ public final class BoardModel {
     return true
   }
 
-  /// Starts from the text the detail shows, which may be the agent's. One edit is open at a time,
-  /// so another field's Edit cannot drop unsaved text.
   public func beginEditing(_ field: DetailField) {
     guard draft == nil, canActOnDetail, let taskID = openTaskID else { return }
     let task = detail?.task.id == taskID ? detail?.task : nil
@@ -1285,16 +1177,14 @@ public final class BoardModel {
     detailActionError = nil
   }
 
-  /// A save that has started cannot be taken back, so it also cannot be cancelled.
   public func cancelEditing() {
     guard !isSavingDetail else { return }
     draft = nil
     detailActionError = nil
   }
 
-  /// Empty text clears your edit. Saving the text the editor opened with, or the text shown now,
-  /// writes nothing, so opening and saving an agent's next step does not turn it into your edit.
-  /// Pass the draft read at the click, so a save queued behind navigation does not save another.
+  /// Unchanged text writes nothing, so opening and saving an agent's next step does not turn it into the user's edit.
+  /// `clicked` is the draft at the click, so a save queued behind navigation does not save another.
   public func saveDraft(_ clicked: DetailDraft? = nil) async {
     guard let draft, draft.taskID == openTaskID, clicked == nil || clicked === draft, canActOnDetail
     else { return }
@@ -1319,8 +1209,7 @@ public final class BoardModel {
     }
   }
 
-  /// Drops your edit so the derived value shows again. Each action takes the task the click was
-  /// on, so one queued behind navigation does not act on the next page.
+  /// Each action takes the task the click was on, so one queued behind navigation does not act on the next page.
   public func clearEdit(_ field: DetailField, on clicked: String? = nil) async {
     guard let taskID = actionTarget(clicked) else { return }
     await updateOpenTask(taskID) { board, taskID in
@@ -1372,7 +1261,6 @@ public final class BoardModel {
     await updateAnyTask(taskID) { board in try board.unsnooze(taskId: taskID) }
   }
 
-  /// Rows, the popover, and the palette can change a task whose detail is not open, and show no error of their own.
   private func updateAnyTask(
     _ taskID: String, _ write: @escaping @Sendable (Board) throws -> String
   ) async {
@@ -1391,9 +1279,6 @@ public final class BoardModel {
     await refresh()
   }
 
-  // MARK: Issues
-
-  /// The board's Refresh, which also reads the issues again. The board does not wait for their servers.
   public func refreshWithIssues() async {
     issueRefresh.start()
     await refresh()
@@ -1409,7 +1294,6 @@ public final class BoardModel {
     (try? await refreshIssues(which).get()) ?? false
   }
 
-  /// Reads the issue of one task now, also while a round is running, which could still have to wait for a dead server.
   func refreshIssue(of taskID: String) async {
     guard refreshingIssues.insert(taskID).inserted else { return }
     defer { refreshingIssues.remove(taskID) }
@@ -1458,13 +1342,12 @@ public final class BoardModel {
     if let page = issue.page { copyText(page.absoluteString) }
   }
 
-  /// The window shows one sheet at a time.
   func requestLink(of taskID: String) {
     guard !sheetOpen else { return }
     linkSheet = LinkSheetModel(taskID: taskID, board: self)
   }
 
-  /// Nil once the board shows the link, or else why it failed.
+  /// Returns why it failed, or nil.
   func link(_ taskID: String, to issue: ReadIssue) async -> String? {
     guard let issueService else { return "The board is not available." }
     guard let result = await writeLedger({ try issueService.linkIssue(taskId: taskID, issue: issue) }) else {
@@ -1482,7 +1365,6 @@ public final class BoardModel {
     await updateAnyTask(taskID) { _ in try issueService.unlinkIssue(taskId: taskID) }
   }
 
-  /// Whether the app suggests the issues that branches name. The setting is there before the board is read first.
   public func setSuggestsIssues(_ on: Bool) {
     issueService?.setSuggestsIssues(on: on)
     guard phase != .loading else { return }
@@ -1580,7 +1462,6 @@ public final class BoardModel {
       return true
     case .failure(let error):
       let message = Self.message(for: error)
-      // Navigation does not wait for a write, so a failure after leaving still has to be seen.
       let shown = openTaskID == taskID ? message : "\(taskID) was not updated: \(message)"
       detailActionError = shown
       announce(shown)
@@ -1605,13 +1486,10 @@ public final class BoardModel {
     await open(.task(taskID))
   }
 
-  /// The detail opens over the page on screen, which Esc returns to. While it is open, that page selects the task or
-  /// session on screen.
   public func open(_ target: DetailTarget) async {
     await open(target, selectingIn: nil)
   }
 
-  /// `list` is the sidebar list whose row opened the session, which then selects that row alone.
   private func open(_ target: DetailTarget, selectingIn list: SessionListKind?) async {
     // Before `navigate` records the page, so Back returns to it with the opened row selected.
     if openDetail == nil { selectOnPage(target) }
@@ -1632,7 +1510,6 @@ public final class BoardModel {
     navigate { hideDetail() }
   }
 
-  /// The cursor's row of `list`.
   func listSelection(on list: ListPage) -> DetailTarget? {
     selection(on: list)?.target
   }
@@ -1641,7 +1518,7 @@ public final class BoardModel {
     shownSection.listPage == list ? listSelection : nil
   }
 
-  /// Sets the selection directly: `select` navigates, and a cursor move adds no history page.
+  /// Sets the selection directly, because `select` would add a history page.
   func moveCursor(_ move: CursorMove) {
     sessionSelection = nil
     if let list = page.listPage {
@@ -1651,14 +1528,12 @@ public final class BoardModel {
     }
   }
 
-  /// ⇧J and ⇧K. A list that selects one row at a time moves its cursor instead, as a single-selection table does.
   func extendSelection(_ move: CursorMove) {
     guard let list = page.listPage, list.selectsSeveralRows else { return moveCursor(move) }
     sessionSelection = nil
     listSelection = ListSelection.extending(move, from: listSelection, in: listRows(list))
   }
 
-  /// A click on a row of the list page on screen. A list that selects one row at a time opens the row on any click.
   func click(_ target: DetailTarget, _ click: RowClick) async {
     guard let list = page.listPage, list.selectsSeveralRows, click != .open else { return await open(target) }
     let rows = listRows(list)
@@ -1671,8 +1546,6 @@ public final class BoardModel {
       }
   }
 
-  /// A click on a row of the sidebar's Unassigned or Dismissed list. A ⌘-click there starts from the open session's
-  /// row, so a click and then a ⌘-click select two rows, as in Finder.
   func click(session key: String, in list: SessionListKind, _ click: RowClick) async {
     guard click != .open else { return await open(.session(key), selectingIn: list) }
     let rows = sessionRows(list)
@@ -1689,8 +1562,6 @@ public final class BoardModel {
     listSelection = listSelection?.single
   }
 
-  /// The selected sessions that `list` draws apart from the open session's own fill: those of a selection of several
-  /// rows, or a row selected without opening it.
   func pickedSessions(in list: SessionListKind) -> Set<String> {
     guard let sessionSelection, sessionSelection.list == list, sessionSelection.isPicked(open: openSessionKey) else {
       return []
@@ -1698,7 +1569,6 @@ public final class BoardModel {
     return sessionSelection.rows.rows
   }
 
-  /// Esc's step before closing the detail: ends a selection that a ⌘-click or ⇧-click made. True when it ended one.
   func clearPickedRows() -> Bool {
     if let sessionSelection, sessionSelection.isPicked(open: openSessionKey) {
       self.sessionSelection = nil
@@ -1709,10 +1579,6 @@ public final class BoardModel {
     return true
   }
 
-  /// ⌫ and ⌘⌫: dismisses the selected sessions of the sidebar's Unassigned list. Without a selection there, it
-  /// dismisses the open session while it is unassigned, so the page moves on and the next press takes the next session,
-  /// or the selected sessions of Catch Up while it is on screen. A selection that holds a task, or a session that can't
-  /// be dismissed, is left alone.
   func dismissSelectedSessions() {
     if let sessionSelection {
       guard sessionSelection.list == .unassigned else { return }
@@ -1727,7 +1593,6 @@ public final class BoardModel {
     }
   }
 
-  /// Esc's last step, after the overlays, an edit, and the detail. True when the page drew the selection it cleared.
   @discardableResult
   func clearSelection() -> Bool {
     let drawn = cursorTarget != nil
@@ -1735,8 +1600,6 @@ public final class BoardModel {
     return drawn
   }
 
-  /// Selects `target` on the board or list page on screen or under the open detail. A list selects only a row it
-  /// draws, and the board only a task. Anything else, or nil, leaves the page with nothing selected.
   private func selectOnPage(_ target: DetailTarget?) {
     if let list = shownSection.listPage {
       listSelection = target.flatMap { ListSelection($0, in: listRows(list)) }
@@ -1751,8 +1614,6 @@ public final class BoardModel {
     halfPagePresses.append(direction)
   }
 
-  /// Return opens the selected row of the sidebar's lists when it is not open yet, or else the page's cursor. With
-  /// several rows selected, it opens none of them.
   func openCursor() async {
     guard !pagesCovered else { return }
     if let sessionSelection, sessionSelection.isPicked(open: openSessionKey) {
@@ -1763,7 +1624,6 @@ public final class BoardModel {
     await open(target)
   }
 
-  /// What Return opens: the page's selection, while the page draws it.
   private var cursorTarget: DetailTarget? {
     if let list = page.listPage {
       guard let target = listSelection?.target, listRows(list).contains(target) else { return nil }
@@ -1777,30 +1637,25 @@ public final class BoardModel {
     projection(for: list)?.listOrder(list, showingArchived: showsArchivedTasks) ?? []
   }
 
-  /// Needs you lists every project's tasks, and the other pages follow the scope.
   func projection(for list: ListPage) -> BoardProjection? {
     list == .needsYou ? projection : scoped
   }
 
-  /// The popover lists every project's sessions, and the board window's sidebar follows the scope.
   func projection(for surface: FilingSurface) -> BoardProjection? {
     surface == .popover ? projection : scoped
   }
 
-  /// A selected row that left its list hands the selection to the row that took its place.
   private func resolveListSelection() {
     guard let list = shownSection.listPage, let listSelection else { return }
     let resolved = listSelection.resolved(in: listRows(list))
     if resolved != listSelection { self.listSelection = resolved }
   }
 
-  /// The rows `list` draws: none while it is collapsed.
   func sessionRows(_ list: SessionListKind) -> [String] {
     guard isExpanded(list) else { return [] }
     return sessions(in: list, everyProject: false)
   }
 
-  /// Sessions that left their list, or a list that collapsed, leave the sidebar's selection.
   func resolveSessionSelection() {
     guard let sessionSelection else { return }
     let resolved = sessionSelection.rows.keeping(sessionRows(sessionSelection.list))
@@ -1813,10 +1668,8 @@ public final class BoardModel {
     if case .session(let key) = openDetail { key } else { nil }
   }
 
-  /// A failed read replaces the board page with Try again but keeps the last projection.
   private var shownBoard: BoardProjection? { phase == .ready ? scoped : nil }
 
-  /// Pass `animated: false` for a swipe that has already revealed the previous page.
   @discardableResult
   public func goBack(animated: Bool = true) -> Task<Void, Never>? {
     guard let target = backHistory.popLast() else { return nil }
@@ -1885,8 +1738,6 @@ public final class BoardModel {
       detail: loadedDetail?.target == openDetail ? loadedDetail : nil, scroll: scroll)
   }
 
-  /// Records the page `change` leaves, when it leaves one. Every page change also invalidates a
-  /// J or K press that is waiting for a board read.
   private func navigate(_ change: () -> Void) {
     let left = entry()
     change()
@@ -1905,7 +1756,6 @@ public final class BoardModel {
     shownSection = target.section
     selectedTaskID = target.selectedTaskID
     listSelection = target.section.listPage.flatMap { target.listSelection?.resolved(in: listRows($0)) }
-    // The destination returns to where it was left; every other page keeps its latest offsets.
     let restored = target.page.scrollKeys
     scroll = scroll.filter { !$0.key.belongsToDetail && !restored.contains($0.key) }
       .merging(target.scroll.filter { restored.contains($0.key) }) { _, saved in saved }
@@ -1953,16 +1803,13 @@ public final class BoardModel {
     liveDetailLoad = nil
   }
 
-  // MARK: Seen
-
-  /// The marks of the detail on screen, once it was read in this visit.
   private var marksOnScreen: [SeenMark]? {
     guard presentsPages, detailWasRead, let loadedDetail, loadedDetail.target == openDetail else { return nil }
     return loadedDetail.unseen
   }
 
-  /// Marks what the open detail shows, once per visit. Later reads mark nothing until the user leaves, who may have
-  /// walked away from the open page.
+  /// Marks once per visit: the user may have walked away from the open page, so later reads mark nothing until they
+  /// leave it.
   private func markVisit() {
     guard !visitMarked, let marks = marksOnScreen else { return }
     visitMarked = true
@@ -1974,7 +1821,6 @@ public final class BoardModel {
     visitMarked = false
   }
 
-  /// Returns once the board shows it.
   func markSeen(_ marks: [SeenMark]) async {
     guard let board, !marks.isEmpty, let result = await writeLedger({ try board.markSeen(marks: marks) }) else { return }
     switch result {
@@ -1996,10 +1842,8 @@ public final class BoardModel {
     if await loadDetail() { await refresh() }
   }
 
-  /// A key press that waits for a refresh applies only to the same detail and page.
   public func openNeighbor(_ offset: Int) async {
     let pressedOn = navigation
-    // Each live attempt loads the newest revision, so the bound only matters while the logs churn.
     var attempts = 0
     while !detailMatchesBoard, attempts < 3 {
       attempts += 1
@@ -2020,7 +1864,6 @@ public final class BoardModel {
     await moveDetail(to: targets[index + offset])
   }
 
-  /// The details J and K walk, in the order the board or the sidebar draws them.
   private func neighbors(of target: DetailTarget) -> [DetailTarget] {
     let everyProject = walksEveryProject(from: target)
     switch target {
@@ -2033,8 +1876,8 @@ public final class BoardModel {
     }
   }
 
-  /// A task opened from Needs you, or a session from the popover, which list every project, can be outside the chosen
-  /// project. J and K then walk every project's list until the detail closes, so a step back returns.
+  /// Stays true until the detail closes, so that a step into the chosen project and back returns to a detail outside
+  /// it.
   private func walksEveryProject(from target: DetailTarget) -> Bool {
     detailOpenedOutsideScope || !inScope(target)
   }
@@ -2059,8 +1902,7 @@ public final class BoardModel {
     return (list == .unassigned ? shown.unassigned : shown.dismissed).map(\.id)
   }
 
-  /// J and K move within one visit to the detail, so they replace the open detail instead of adding
-  /// a page, and leave the forward pages alone.
+  /// Replaces the open detail without `navigate`, because J and K add no history page.
   private func moveDetail(to target: DetailTarget) async {
     let openedOutsideScope = detailOpenedOutsideScope
     navigation += 1
@@ -2073,8 +1915,7 @@ public final class BoardModel {
     await loadOpenDetail()
   }
 
-  /// Returns true when the detail puts the task or session in a different place than the board
-  /// shows, that is, the logs changed between the two reads and the board is behind.
+  /// Returns true when the logs changed between the two reads, so the board is behind.
   @discardableResult
   private func loadDetail() async -> Bool {
     guard let board, let target = openDetail, !isLive else { return false }
@@ -2178,7 +2019,6 @@ public final class BoardModel {
   }
 }
 
-/// Why a change to the projects failed, as Settings and the sidebar show it.
 struct ProjectsError: Error, Equatable {
   let message: String
 
@@ -2206,7 +2046,6 @@ struct DirectoryUnavailable: Error {
 }
 
 public enum DataDirectory {
-  /// Throws a typed `BoardError` unless `path` is an existing directory.
   public static func require(_ path: String) throws {
     var info = stat()
     guard stat(path, &info) == 0 else {

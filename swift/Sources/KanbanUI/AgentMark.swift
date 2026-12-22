@@ -2,8 +2,7 @@ import AppKit
 import KanbanBindings
 import SwiftUI
 
-/// An agent's mark, drawn bare and tinted. The shapes are Simple Icons v16.40.0 (CC0); the
-/// trademarks belong to Anthropic and OpenAI (docs/m2-app-ui.md §11).
+/// The shapes are Simple Icons v16.40.0 (CC0); the trademarks belong to Anthropic and OpenAI (docs/m2-app-ui.md §11).
 struct AgentMark: View {
   let agent: HookAgent
   let size: CGFloat

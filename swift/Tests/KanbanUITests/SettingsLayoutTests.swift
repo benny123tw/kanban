@@ -47,7 +47,6 @@ import Testing
     #expect(await eventually(in: hosted.window) { hosted.sidebarWidth == Theme.Metric.settingsSidebarWidth })
   }
 
-  /// The row and the sheet at the smallest window, with a path that cannot fit and a text that has to scroll.
   @Test(arguments: [NSAppearance.Name.aqua, .darkAqua])
   func theAgentWorkflowFitsTheSmallestWindow(_ appearance: NSAppearance.Name) async throws {
     let service = FakeSetupService()
@@ -101,7 +100,6 @@ import Testing
     defer { window.close() }
     window.contentView = NSHostingView(rootView: WorkflowSheet(workflow: workflow))
 
-    /// Whether a button took the key.
     func press(_ keyCode: Int, _ characters: String) async throws -> Bool {
       await window.update()
       let taken = window.contentView?.performKeyEquivalent(with: try keyEvent(keyCode, characters, []))

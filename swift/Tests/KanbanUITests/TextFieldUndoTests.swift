@@ -5,14 +5,11 @@ import Testing
 
 @testable import KanbanUI
 
-/// Part of the serialized `PaletteWindowTests`, because these tests give text fields the keyboard in offscreen windows.
 extension PaletteWindowTests {
-  /// Edit › Undo and Redo, and ⌘Z and ⇧⌘Z, send `undo:` and `redo:` up the responder chain from the key window's
-  /// first responder. A test's window is never key, so the commands start at the field here.
+  /// The Edit menu sends `undo:` and `redo:` to the key window's first responder. A test's window is never key, so the
+  /// commands start at the field here.
   private nonisolated static let undoCommands: [[String]] = [["undo:"], ["undo:", "undo:", "redo:"]]
 
-  /// Types each chunk as an undo step of its own, as a pause between words makes them. The first chunk replaces the
-  /// field's text, as typing does after a click or Tab selects it.
   private static func type(_ chunks: [String], into editor: NSTextView, in window: NSWindow) async {
     editor.selectAll(nil)
     for chunk in chunks {
@@ -37,7 +34,6 @@ extension PaletteWindowTests {
     [view as? View].compactMap(\.self) + view.subviews.flatMap { all(type, in: $0) }
   }
 
-  /// A field's editor takes the keyboard in a later update.
   private static func giveTheKeyboard(to field: NSTextField?, in window: NSWindow) async throws -> NSTextView {
     let field = try #require(field)
     window.makeFirstResponder(field)
@@ -53,7 +49,6 @@ extension PaletteWindowTests {
     return window
   }
 
-  /// “2x” matches nothing, and “2” finds KAN-2 by its number. An empty query lists KAN-1 first, because it needs you.
   @Test(arguments: undoCommands)
   func returnInThePaletteRunsTheRowOfTheQueryItShowsAfterAnUndo(commands: [String]) async throws {
     let hosted = try await host([task("KAN-1", .needsYou), task("KAN-2", .idle)])
@@ -113,7 +108,6 @@ extension PaletteWindowTests {
     #expect(task.title == "ab")
   }
 
-  /// The picker starts at 9:00 tomorrow. “815” reads as 8:15 and “8” as 8:00.
   @Test(arguments: undoCommands)
   func snoozeEndsAtTheTimeTheFieldShowsAfterAnUndo(commands: [String]) async throws {
     let directory = try LiveFixture.makeDirectory()
@@ -145,7 +139,6 @@ extension PaletteWindowTests {
     #expect(model.projection?.task("KAN-2")?.snoozedUntilMs == UInt64(eight.timeIntervalSince1970 * 1_000))
   }
 
-  /// Undo would bring a cleared token back.
   @Test func theTokenOfAServerIsNeverAnUndoStep() async throws {
     let fixture = try IssueServersFixture()
     defer { fixture.directory.remove() }
@@ -166,8 +159,6 @@ extension PaletteWindowTests {
     #expect(model.token == IssueServersFixture.typed + "2")
   }
 
-  /// Each ⌘Z takes back one typed step and each ⇧⌘Z puts it back, and the pane follows the query the field shows: the
-  /// results while it has one, and the pane again once it is empty.
   @Test func eachUndoAndRedoInTheSettingsSearchStepsThroughTheQuery() async throws {
     let keymap = TemporaryKeymap()
     let settings = SettingsModel(
@@ -196,9 +187,8 @@ extension PaletteWindowTests {
     }
   }
 
-  /// A field without the modifier stands in for another field, so its binding follows an undo only when a modifier
-  /// reaches it. A field that takes the keyboard in one test window ends the editing in another, so the field with the
-  /// modifier in another window is told that it keeps the keyboard.
+  /// A field that takes the keyboard in one test window ends the editing in another, so with `inAnotherWindow` the
+  /// field with the modifier is told that it keeps the keyboard.
   @Test(arguments: [false, true])
   func anUndoInAnotherFieldIsLeftToThatField(inAnotherWindow: Bool) async throws {
     let other = RecordedText()
@@ -231,7 +221,6 @@ private struct ReportingField: View {
   }
 }
 
-/// What a field without the modifier set its binding to.
 @MainActor
 private final class RecordedText {
   private(set) var values: [String] = []

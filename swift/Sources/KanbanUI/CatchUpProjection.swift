@@ -1,15 +1,12 @@
 import Foundation
 import KanbanBindings
 
-/// A task, or a session without one, that changed since the user last looked at it.
 public struct CatchUpRow: Identifiable, Hashable, Sendable {
   public let id: DetailTarget
   public let title: String
   public let status: StatusKind
-  /// Nil for a task, whose row shows its ID instead.
   public let agent: AgentBadge?
   public let changedMs: UInt64
-  /// What happened, newest first, then how much more did, then the next step.
   public let lines: [String]
   let marks: [SeenMark]
 

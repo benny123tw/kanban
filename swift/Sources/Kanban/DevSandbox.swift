@@ -11,10 +11,6 @@ enum BuildFlavor: Equatable {
   }
 }
 
-/// Keeps a development build out of the real board, tools, and agent configs: it writes only under `root`.
-///
-/// It guards against links and overrides that already exist when Dev checks them. A path swapped between the check
-/// and the write is out of scope (docs/release-plan.md, PR 3).
 struct DevSandbox {
   /// `kanban-dev` under the resolved Application Support folder, so a link at `kanban-dev` itself is caught.
   let root: URL
@@ -57,7 +53,6 @@ struct DevSandbox {
     return DevSandbox(root: support.appendingPathComponent("kanban-dev", isDirectory: true), realDataDirectories: real)
   }
 
-  /// The board to open: the sandbox's own unless `--data-dir` names one outside every real data directory.
   func dataDirectory(launchArgument: String?) throws -> String {
     guard let launchArgument else {
       try requirePinnedRoot()
@@ -74,7 +69,6 @@ struct DevSandbox {
     return launchArgument
   }
 
-  /// Fails before setup reads or writes anything if a destination, or a link already in one, leads outside the sandbox.
   func checkSetupDestinations() throws {
     try requirePinnedRoot()
     try requireInsideRoot(setupHome)
@@ -117,7 +111,7 @@ struct DevSandbox {
     }
   }
 
-  /// A path that is not a directory has no entries, and kanban-core reports it; failing to list a directory stops the check.
+  /// kanban-core reports a path that is not a directory.
   private func entries(of directory: URL) throws -> [String] {
     var isDirectory: ObjCBool = false
     guard FileManager.default.fileExists(atPath: directory.path, isDirectory: &isDirectory), isDirectory.boolValue
@@ -125,8 +119,7 @@ struct DevSandbox {
     return try FileManager.default.contentsOfDirectory(atPath: directory.path)
   }
 
-  /// Resolves every symlink in the path, including in the parts that do not exist yet and links to missing targets,
-  /// since opening a log with create follows a link whose target does not exist yet.
+  /// Also resolves links to missing targets, since opening a log with create follows them.
   static func resolve(_ url: URL, hops: Int = 32) -> URL {
     var existing = url.standardizedFileURL
     var missing: [String] = []

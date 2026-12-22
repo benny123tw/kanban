@@ -6,14 +6,11 @@ public enum SetupStep: Int, CaseIterable, Sendable {
 
 public enum ToolState: Equatable, Sendable {
   case notInstalled, installed
-  /// Present but not this app's copy; it waits for Replace Tools.
   case differs
   case failed(String)
-  /// Neither Install nor Replace Tools can work, for the reason given: the app lacks a tool, or the folder is a link.
   case blocked(String)
 }
 
-/// What Settings says about the installed pair and whether it waits for Replace Tools.
 public struct ToolsSummary: Equatable, Sendable {
   public let line: String
   public let needsReplace: Bool
@@ -113,22 +110,18 @@ public enum HealthCheck: Equatable, Sendable {
 public protocol SetupService: Sendable {
   func toolStatus() async -> [ToolStatus]
   func toolsSummary() async -> ToolsSummary
-  /// Installs both tools and records the pair. Without `replace` it changes nothing once a tool is there.
+  /// Without `replace` it changes nothing once a tool is there.
   func installTools(replace: Bool) async -> [ToolStatus]
   func loginShell() async -> LoginShell
   func checkPath() async -> PathCheck
   func agentStatus() async -> [AgentSetup]
   func installHooks(_ agents: [HookAgent]) async -> [AgentSetup]
-  /// Each agent's instructions and the change that Kanban could make. Writes nothing.
   func agentWorkflow() async -> AgentWorkflow
-  /// Applies `change` exactly as `agentWorkflow` returned it. If it no longer holds, or the installed tools are not
-  /// this app's, this writes nothing and returns an error.
+  /// If `change` no longer holds, or the installed tools are not this app's, this writes nothing and returns an error.
   func installInstructions(_ agent: HookAgent, _ change: InstructionsChange) async -> InstructionsResult
-  /// Removes `installed` exactly as `agentWorkflow` returned it, or writes nothing and returns an error.
   func uninstallInstructions(_ agent: HookAgent, _ installed: InstalledInstructions) async -> InstructionsResult
   func notificationAuthorization() async -> NotificationAuthorization
   func requestNotifications() async -> NotificationAuthorization
-  /// The core health report for `dataDirectory`, with the login shell's PATH.
   func healthReport(dataDirectory: String) async -> HealthCheck
   @MainActor func openNotificationSettings()
   @MainActor func reveal(_ absolutePath: String)

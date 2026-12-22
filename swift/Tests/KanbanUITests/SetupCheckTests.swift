@@ -4,8 +4,8 @@ import Testing
 
 @testable import KanbanUI
 
-/// The setup guide in an offscreen window, with its checks slowed until one takes days. A check that draws itself
-/// is then still missing long after its step appeared, and one that was already there is complete.
+/// Checks are slowed until one takes days, so a check that draws itself is still missing long after its step appeared,
+/// and one that was already there is complete.
 @MainActor
 @Suite(.serialized, .endsHangs) struct SetupCheckTests {
   @MainActor struct Hosted {
@@ -19,20 +19,18 @@ import Testing
       await window.update()
     }
 
-    /// Presses the primary button, as a person would, after the guide has drawn the last change.
     func primary() async {
       await model.primary()
       await window.update()
     }
 
-    /// How much green the guide shows, in whole 16 pt checks.
+    /// The unit is the green of one whole 16 pt check.
     func checks() async throws -> Double { try await green().checks }
 
     func green() async throws -> (checks: Double, area: CGRect) {
       try await count { red, green, blue in green > red + 60 && green > blue + 40 }
     }
 
-    /// Error text, and the marks for failures, unless they are dimmed.
     func red() async throws -> Double {
       try await count { red, green, blue in red > green + 90 && red > blue + 90 && green < blue + 40 }.checks
     }
@@ -60,9 +58,8 @@ import Testing
       )
     }
 
-    /// Off the main actor, which every suite's tests share. A debug build takes most of a second to look at each of
-    /// the picture's four million pixels, so this skips a row that repeats the one above and a pixel that repeats the
-    /// one before.
+    /// A debug build takes most of a second to look at each of the picture's four million pixels, so this runs off the
+    /// main actor, which every suite's tests share, and skips repeated rows and pixels.
     @concurrent nonisolated private static func count(
       _ matches: @Sendable (Int, Int, Int) -> Bool, in pixels: Data, rowBytes: Int, width: Int
     ) async -> (Int, CGRect) {
@@ -321,7 +318,6 @@ import Testing
     #expect(try await eventually { try await hosted.checks() > 2.5 })
   }
 
-  /// The large check is drawn on arrival, above rows that are already settled.
   @Test func doneDrawsOnlyTheLargeCheck() async throws {
     let service = installedService()
     service.agents = [FakeSetupService.agent(.claude, .connected), FakeSetupService.agent(.codex, .connected)]

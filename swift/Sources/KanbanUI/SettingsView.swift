@@ -4,9 +4,7 @@ import SwiftUI
 
 public struct SettingsView: View {
   @Bindable var settings: SettingsModel
-  /// Projects lists the board's projects and repositories. Without a board it is left out.
   let board: BoardModel?
-  /// Without it, Issues is left out.
   let issues: IssueServersModel?
   let setUpAgents: @MainActor () -> Void
   let setUpBusy: Bool
@@ -342,7 +340,6 @@ struct SettingsHeading: View {
   }
 }
 
-/// Kanban's own icon, which differs for Kanban Dev.
 struct AppIcon: View {
   let size: CGFloat
   var alert = false
@@ -366,7 +363,6 @@ struct AppIcon: View {
 }
 
 extension View {
-  /// Scrolls to the row that a search result opened, once the pane shows it.
   func scrollsToSearchResult(_ target: Binding<SettingsRowID?>) -> some View {
     ScrollViewReader { proxy in
       onChange(of: target.wrappedValue, initial: true) { _, row in

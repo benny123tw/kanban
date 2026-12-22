@@ -7,8 +7,6 @@ import Testing
 private let controlOptionCommand: KeyModifiers = [.control, .option, .command]
 private let showBoardDefault = KeyChord("k", controlOptionCommand)
 
-/// Stands in for macOS: holds the registered chords, refuses the ones a test names, and refuses a
-/// chord that another action holds, as an exclusive registration does.
 @MainActor
 private final class FakeRegistrar: HotKeyRegistrar {
   var layout: KeyLayout?
@@ -56,7 +54,6 @@ private final class FakeRegistrar: HotKeyRegistrar {
     #expect(refusal(KeyChord("b", controlOptionCommand)) == nil)
   }
 
-  /// A hot key takes its chord in every app, Kanban's own menus and the palette's field included.
   @Test func aGlobalChordConflictsWithEveryScope() throws {
     let temporary = TemporaryKeymap()
     let keymap = temporary.keymap
@@ -68,7 +65,6 @@ private final class FakeRegistrar: HotKeyRegistrar {
     #expect(keymap.refusal(for: showBoardDefault, binding: .newTask) == .usedBy(.globalShowBoard))
     #expect(keymap.refusal(for: KeyChord("o"), binding: .globalShowBoard) == .usedBy(.openBoard))
 
-    // The palette's fixed Control keys and Cocoa's Control editing keys stay with the field.
     #expect(keymap.refusal(for: KeyChord("n", .control), binding: .globalShowBoard) == .usedByFixedKey)
     #expect(keymap.refusal(for: KeyChord("a", .control), binding: .globalShowBoard) == .usedByFixedKey)
     #expect(keymap.refusal(for: KeyChord("d", .control), binding: .globalShowBoard) == .usedByFixedKey)
@@ -156,8 +152,6 @@ private final class FakeRegistrar: HotKeyRegistrar {
     #expect(temporary.stored == nil)
   }
 
-  /// Carbon registers a key code, and the registrar finds it from the stored character, so a
-  /// global row reads a key as a menu does and refuses the keypad.
   @Test func globalRowsReadKeysAsCommandRowsDo() throws {
     let event = try keyEvent(kVK_ANSI_K, "˚", [.control, .option, .command], ignoringModifiers: "k")
     let read = RecorderKey(event, for: .globalShowBoard)
@@ -207,7 +201,6 @@ private final class FakeRegistrar: HotKeyRegistrar {
     #expect(keymap.isDefault(.globalShowBoard))
   }
 
-  /// A layout change, or a new page or palette binding, can make a saved global chord take a key.
   @Test(.needsInstalledLayouts) func registrationLeavesAChordThatTakesAPageOrPaletteKeyOff() throws {
     let temporary = TemporaryKeymap()
     let keymap = temporary.keymap
@@ -265,7 +258,6 @@ private final class FakeRegistrar: HotKeyRegistrar {
     #expect(registrar.registered.isEmpty)
   }
 
-  /// Activation, a binding change, and a layout change each update the hot keys while a recorder is armed.
   @Test func recordingKeepsEveryHotKeyOffUntilItEnds() throws {
     let temporary = TemporaryKeymap()
     let keymap = temporary.keymap
@@ -286,7 +278,6 @@ private final class FakeRegistrar: HotKeyRegistrar {
     #expect(registrar.registered == [.globalShowBoard: controlOptionCommandB])
   }
 
-  /// Reset All moves ⌃⌥⌘K from Open command palette back to Show board, which comes first in the table.
   @Test func aChordThatMovesBetweenActionsRegistersForItsNewAction() throws {
     let temporary = TemporaryKeymap()
     let keymap = temporary.keymap
@@ -376,7 +367,6 @@ private final class FakeRegistrar: HotKeyRegistrar {
     #expect(rows().isEmpty)
   }
 
-  /// Registers a chord that nothing else on a Mac is likely to hold.
   @Test(.enabled("needs a session that can register ⌃⌥⇧⌘J") { await MainActor.run { canRegisterHotKeys() } })
   func carbonRegistersUnregistersAndDeliversAPress() throws {
     final class Presses { var actions: [KeyAction] = [] }
@@ -409,9 +399,8 @@ private final class FakeRegistrar: HotKeyRegistrar {
   }
 }
 
-/// A sandboxed session can refuse every hot key, with `eventInternalErr` for example. The probe
-/// calls Carbon directly, so a fault in the registrar under test still fails the test. A chord that
-/// another app holds also skips it, because the test needs that chord free.
+/// A sandboxed session can refuse every hot key, and another app can hold this chord. The probe calls Carbon directly,
+/// so a fault in the registrar under test still fails the test.
 @MainActor
 private func canRegisterHotKeys() -> Bool {
   var hotKey: EventHotKeyRef?

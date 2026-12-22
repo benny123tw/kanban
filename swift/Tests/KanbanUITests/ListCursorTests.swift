@@ -7,9 +7,6 @@ import Testing
 private let day: UInt64 = 86_400_000
 private let now: UInt64 = 1_000_000_000_000
 
-/// Needs input N-1 and N-2, then Blocked B-1, although B-1 changed after N-2. Working W-1 and W-2. Waiting has one
-/// task in each group, and the group order differs from the order they changed in. Done D-2 today and D-1 a month
-/// ago, with A-1 archived.
 private let tasks = [
   task("N-1", .needsYou, updated: now - 1),
   task("N-2", .needsYou, updated: now - 5),
@@ -35,8 +32,6 @@ private let projection = BoardProjection(snapshot: snapshot(now: now, tasks: tas
   #expect(projection.listOrder(.done, showingArchived: true) == [.task("D-2"), .task("D-1"), .task("A-1")])
 }
 
-/// Ties on the finish time, a done task with no finish time, one changed long after it finished, and one finished
-/// after the snapshot's clock, read at clocks and in time zones that move the day boundaries.
 @Test func theDoneOrderIsTheOrderTheDonePageDrawsItsRows() throws {
   let hour: UInt64 = 3_600_000
   let done = [
@@ -103,7 +98,6 @@ private let projection = BoardProjection(snapshot: snapshot(now: now, tasks: tas
   #expect(moved.resolved(in: [.task("X"), .task("Y"), .task("Z")])?.target == .task("Z"), "the place it was last drawn at counts")
 }
 
-/// A pull model whose reads return `board.snapshot`, so a test can change what the next refresh finds.
 @MainActor
 private func makeModel(_ board: PaletteWindowTests.Snapshots) async throws -> (BoardModel, URL) {
   try await makeModel(
@@ -214,7 +208,6 @@ private func makeModel(_ board: PaletteWindowTests.Snapshots) async throws -> (B
   #expect(model.listSelection(on: .working) == .task("W-1"), "a click selects the row it opens")
 }
 
-/// As from the palette.
 @MainActor
 @Test func aTaskOpenedOverAListThatDoesNotDrawItLeavesNoRowSelected() async throws {
   let board = PaletteWindowTests.Snapshots(snapshot(now: now, tasks: tasks))
@@ -235,8 +228,6 @@ private func makeModel(_ board: PaletteWindowTests.Snapshots) async throws -> (B
   #expect(model.listSelection(on: .done) == nil, "Back too")
 }
 
-/// The menu bar popover and a notification open a task before the window shows it, so the window opening must not
-/// take the task's row away.
 @MainActor
 @Test func returningFromADetailSelectsItsRowWhateverOpenedIt() async throws {
   let board = PaletteWindowTests.Snapshots(snapshot(now: now, tasks: tasks))
@@ -265,7 +256,6 @@ private func makeModel(_ board: PaletteWindowTests.Snapshots) async throws -> (B
   #expect(model.listSelection(on: .working) == .task("W-2"), "a task opened over another detail")
 }
 
-/// History saves a list's selection with the page, as it saves the board's.
 @MainActor
 @Test func backAndForwardReturnToAListWithTheSelectionItWasLeftWith() async throws {
   let board = PaletteWindowTests.Snapshots(snapshot(now: now, tasks: tasks))

@@ -7,7 +7,6 @@ struct SessionDetailView: View {
   let page: DetailPage<SessionDetail, SessionView>
   let now: UInt64
   let scroll: PageScroll
-  /// False for history layers, which offer no actions.
   let interactive: Bool
   let retry: () -> Void
 
@@ -114,8 +113,8 @@ private struct MainColumn: View {
 
   private var claiming: Bool { model.claimingSessions.contains(detail.id) }
 
-  /// The task that has the session. A live board shows this page's own assignment before its write returns and the
-  /// task's detail replaces the page, so the actions stay as they were until then.
+  /// A live board shows this page's own assignment before its write returns and the task's detail replaces the page, so
+  /// the actions stay as they were until then.
   private var owner: String? {
     guard case .task(let taskID) = place, !claiming else { return nil }
     return taskID

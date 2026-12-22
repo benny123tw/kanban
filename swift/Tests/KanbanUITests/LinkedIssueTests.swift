@@ -7,7 +7,6 @@ import Testing
 private let minute: UInt64 = 60_000
 private let hour = 60 * minute
 
-/// What the views say about an issue
 struct LinkedIssueTests {
   private func hover(_ issue: TaskIssue, now: UInt64 = 3 * hour) -> String { LinkedIssue(issue).hover(now: now) }
 
@@ -78,7 +77,6 @@ struct LinkedIssueTests {
     #expect(failed.note == "jira.acme.test didn’t answer.")
   }
 
-  /// Nothing reads the issue then, so nothing went wrong, whatever the last try says.
   @Test func withoutAServerTheValuesStayAndNothingWarns() {
     let issue = LinkedIssue(taskIssue("AUTH-123", problem: .tokenRefused, connected: false))
     #expect(issue.status == "In Progress")

@@ -1,8 +1,6 @@
 import KanbanBindings
 import SwiftUI
 
-// MARK: - Welcome
-
 struct SetupWelcomeStep: View {
   var body: some View {
     VStack(alignment: .leading, spacing: 24) {
@@ -45,8 +43,6 @@ struct SetupWelcomeStep: View {
     .frame(maxWidth: .infinity, alignment: .leading)
   }
 }
-
-// MARK: - Command-line tools
 
 struct SetupToolsStep: View {
   let model: SetupModel
@@ -203,8 +199,6 @@ struct SetupToolsStep: View {
   }
 }
 
-// MARK: - Agents
-
 struct SetupAgentsStep: View {
   let model: SetupModel
 
@@ -295,8 +289,6 @@ struct SetupCheckbox: View {
     .accessibilityHidden(true)
   }
 }
-
-// MARK: - Review
 
 struct SetupReviewStep: View {
   @Bindable var model: SetupModel
@@ -517,8 +509,6 @@ private struct SetupChangeCard: View {
   }
 }
 
-// MARK: - Notifications
-
 struct SetupNotifyStep: View {
   let model: SetupModel
 
@@ -561,7 +551,6 @@ struct SetupNotifyStep: View {
   }
 }
 
-/// A static picture of a Kanban banner, so the request explains itself.
 private struct SetupNotificationPreview: View {
   var body: some View {
     let shape = RoundedRectangle(cornerRadius: 16)
@@ -586,8 +575,6 @@ private struct SetupNotificationPreview: View {
     .accessibilityHidden(true)
   }
 }
-
-// MARK: - Done
 
 struct SetupDoneStep: View {
   let model: SetupModel

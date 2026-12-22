@@ -5,7 +5,6 @@ import Testing
 
 @testable import KanbanUI
 
-/// A menu item as AppKit would show it. A separator reads as “—”.
 struct ShownMenuItem: Equatable, CustomStringConvertible {
   let title: String
   var enabled = true
@@ -16,8 +15,8 @@ struct ShownMenuItem: Equatable, CustomStringConvertible {
 }
 
 extension NSView {
-  /// The context menu a right-click at `point`, in window coordinates, would open. A test's window never tracks a menu,
-  /// so a click on the `…` button opens nothing, but the context menu holds the same items and can run them.
+  /// A test's window never tracks a menu, so a click on the `…` button opens nothing, but the context menu holds the
+  /// same items.
   @MainActor func contextMenu(at point: NSPoint) throws -> NSMenu? {
     let event = try #require(
       NSEvent.mouseEvent(
@@ -38,7 +37,6 @@ extension NSMenu {
 }
 
 extension PaletteWindowTests {
-  /// The scroll view of the sidebar's lists.
   static func sessionListsScroll(in hosted: Hosted) throws -> NSScrollView {
     func all(_ view: NSView) -> [NSScrollView] {
       [view as? NSScrollView].compactMap(\.self) + view.subviews.flatMap(all)
@@ -47,13 +45,11 @@ extension PaletteWindowTests {
       all(hosted.host).min { $0.convert($0.bounds, to: nil).minX < $1.convert($1.bounds, to: nil).minX })
   }
 
-  /// The sidebar's lists in window coordinates.
   static func sessionLists(in hosted: Hosted) throws -> NSRect {
     let scroll = try sessionListsScroll(in: hosted)
     return scroll.convert(scroll.bounds, to: nil)
   }
 
-  /// Unassigned holds `codex:loose` and the ended `codex:done-1` and `codex:done-2`.
   private func hostEndedSessions() async throws -> Hosted {
     let hosted = try await host(showing: .board(), fromLogs: true)
     try appendEndedSessions(to: hosted.directory)
@@ -68,7 +64,6 @@ extension PaletteWindowTests {
     let model = hosted.model
     let lists = try Self.sessionLists(in: hosted)
     let unassignedHeader = NSPoint(x: lists.minX + 50, y: lists.maxY - Theme.Metric.navRowHeight / 2)
-    // Below the collapsed Unassigned header and the 8 pt between the lists.
     let dismissedHeader = NSPoint(x: unassignedHeader.x, y: unassignedHeader.y - Theme.Metric.navRowHeight - 8)
     let ended: Set = ["codex:done-1", "codex:done-2"]
 
@@ -109,7 +104,6 @@ extension PaletteWindowTests {
     #expect(expanded?.last == .init(title: "Collapse Unassigned"), "the menu reads \(String(describing: expanded))")
   }
 
-  /// Expand would close the notice of the dismissal that emptied the list, and open the list once it fills again.
   @Test func theEmptyUnassignedHeadersMenuIsDisabled() async throws {
     let hosted = try await host(showing: .board())
     defer { hosted.close() }
@@ -146,7 +140,6 @@ extension PaletteWindowTests {
     defer { window.close() }
     let model = hosted.model
 
-    // The header is the popover's only view with a context menu.
     let header = try #require(
       stride(from: popover.bounds.maxY, to: 0, by: -4).lazy.map { NSPoint(x: 100, y: $0) }.first {
         (try? popover.contextMenu(at: $0)) != nil
@@ -165,7 +158,6 @@ extension PaletteWindowTests {
     #expect(keys(model.projection?.unassigned) == ["codex:loose"])
   }
 
-  /// No row of actions sits between the header and the sessions: two rows add twice what one does.
   @Test func thePopoversUnassignedListHoldsOnlySessionRows() async throws {
     let hosted = try await host(showing: .board())
     defer { hosted.close() }

@@ -5,15 +5,13 @@ struct ShortcutRecorder: Equatable {
   enum State: Equatable {
     case idle
     case recording(KeyAction)
-    /// Why the last chord was refused. It outlasts the recording, so Tab can still reach Replace.
+    /// It outlasts the recording, so Tab can still reach Replace.
     case refused(KeyAction, KeyBinding, ChordRefusal, recording: Bool)
   }
 
   enum Event {
     case arm(KeyAction)
-    /// `refusal` is the keymap's verdict on the chord for the recording action.
     case press(KeyChord, refusal: ChordRefusal?)
-    /// `refusal` is the keymap's verdict on the action's default binding.
     case reset(KeyAction, refusal: ChordRefusal?)
     case replace
     case clear(KeyAction)
@@ -42,8 +40,6 @@ struct ShortcutRecorder: Equatable {
       }
     }
 
-    /// Read after `apply(to:)` and after recording ends, so it also says when macOS refused the new
-    /// global binding.
     @MainActor func announcement(hotKeys: GlobalHotKeys?) -> String {
       switch self {
       case .captured(let action, let binding), .replaced(let action, let binding, _):
@@ -120,14 +116,10 @@ struct ShortcutRecorder: Equatable {
 }
 
 enum RecorderKey: Equatable {
-  /// `typing` is the character the key types with Shift and no other modifier, which AppKit
-  /// matches menu items against.
   case chord(KeyChord, typing: Character?)
-  /// A key that the action's handler never matches.
   case refused(KeyChord, ChordRefusal)
   case cancel
   case clear
-  /// Tab and Shift-Tab end the recording and still move focus. An action that takes ⌃Tab records it instead.
   case leave
   case ignore
 
@@ -142,10 +134,9 @@ enum RecorderKey: Equatable {
     }
   }
 
-  /// Menus match a key by the layout's Command table, and a global hot key registers the key that
-  /// the table maps to the stored character. The board, task detail, and palette match a key with
-  /// `ShortcutPress.chord(in:)`, so a recording for them uses that conversion too, and a key that
-  /// the conversion drops is refused.
+  /// Menus match a key by the layout's Command table, and a global hot key registers the key that the table maps to the
+  /// stored character. Pages and the palette match a key with `ShortcutPress.chord(in:)`, so a recording for them uses
+  /// that conversion too, and a key that the conversion drops is refused.
   private init(chord event: NSEvent, for action: KeyAction) {
     let typed = event.charactersIgnoringModifiers.flatMap { $0.count == 1 ? $0.first : nil }
     let named = KeyChord(event: event)
@@ -171,8 +162,6 @@ enum RecorderKey: Equatable {
 }
 
 extension RecorderKey {
-  /// What the key does to a recording of `action`, with the keymap's verdict on a chord. A global
-  /// chord is also checked against the page and palette keys of `layout`.
   @MainActor func event(
     recording action: KeyAction, keymap: Keymap, layout: @autoclosure () -> KeyLayout? = KeyLayout.current()
   ) -> ShortcutRecorder.Event? {

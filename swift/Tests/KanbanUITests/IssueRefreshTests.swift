@@ -5,7 +5,6 @@ import Testing
 
 @testable import KanbanUI
 
-/// When the linked issues are read again
 @MainActor
 @Suite(.endsHangs, .opensHolds) struct IssueRefreshTests {
   private let linked = task("KAN-1", .working, issue: taskIssue("AUTH-123"))
@@ -75,7 +74,6 @@ import Testing
     #expect(f.timer.cancellations == 1, "the five minutes start again")
   }
 
-  /// Done tasks wait for the five minutes, a launch, or Refresh.
   @Test func aReturnReadsTheIssuesOfOpenTasks() async throws {
     let f = try await refreshed([linked])
     defer { f.directory.remove() }
@@ -124,7 +122,6 @@ import Testing
     #expect(f.service.calls == [.refresh(.all), .refresh(.unanswered), .refresh(.all)])
   }
 
-  /// Right after the Mac wakes, or after a login, the network may not be up yet.
   @Test func aRoundWithoutAnAnswerIsTriedOnceMoreSoon() async throws {
     let f = try IssueBoard([linked])
     defer { f.directory.remove() }
@@ -160,7 +157,6 @@ import Testing
     #expect(f.service.calls == [.refresh(.all), .refresh(.openTasks), .refresh(.unanswered)])
   }
 
-  /// A write reads the board again too, and starts no request.
   @Test func theUsersRefreshReadsTheIssuesAndOthersDoNot() async throws {
     let f = try await refreshed([linked])
     defer { f.directory.remove() }
@@ -201,7 +197,6 @@ import Testing
     #expect(await eventually { f.service.rounds == 3 && f.timer.sleeping == 1 })
   }
 
-  /// Linking has just read the issue.
   @Test func theFirstLinkOnlyStartsTheTimerAndTheLastUnlinkEndsIt() async throws {
     let f = try await refreshed([task("KAN-1", .working)])
     defer { f.directory.remove() }
@@ -314,7 +309,6 @@ import Testing
     #expect(f.announced.count == 1, "the detail has no problem to speak of")
   }
 
-  /// The core reads a missing folder as one without linked issues.
   @Test func aDataFolderThatIsGoneIsNamed() async throws {
     let f = try await refreshed([linked])
     #expect(await eventually { f.timer.sleeping == 1 })
@@ -337,7 +331,6 @@ import Testing
     #expect(f.announced == ["tasks.jsonl is locked", "KAN-2 was not updated: tasks.jsonl is locked"])
   }
 
-  /// A round that finds nothing new publishes no revision, so the detail has to read the times again.
   @Test func aRoundReadsTheOpenDetailOfTheLiveBoardAgain() async throws {
     let directory = try LiveFixture.makeDirectory()
     defer { try? FileManager.default.removeItem(at: directory) }
@@ -370,7 +363,6 @@ import Testing
     await model.shutdown()
   }
 
-  /// Every reader of the projection draws again when it is set, so a round without news must not set it.
   @Test func aRoundWithoutNewsLeavesTheLiveBoardAlone() async throws {
     let directory = try LiveFixture.makeDirectory()
     defer { try? FileManager.default.removeItem(at: directory) }

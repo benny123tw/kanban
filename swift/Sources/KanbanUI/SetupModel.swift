@@ -3,7 +3,6 @@ import Observation
 
 public enum SetupOutcome: Equatable, Sendable { case completed, deferred }
 
-/// What the primary button offered when it was drawn.
 public struct PrimaryAction: Equatable, Sendable {
   let step: SetupStep
   let title: String
@@ -45,7 +44,6 @@ public final class SetupModel {
   private var beforeWorkflow: SetupStep = .agents
   private var workflowPicks: Set<HookAgent> = []
   private var hookResults: [HookAgent: AgentSetup] = [:]
-  /// A failed Replace Tools stays a Replace Tools retry, whatever the rows say.
   private var replaceFailed = false
 
   public init(service: any SetupService, finish: @escaping @MainActor (SetupOutcome) -> Void) {
@@ -127,7 +125,6 @@ public final class SetupModel {
     await primary(primaryAction)
   }
 
-  /// Does what the button said, or nothing if it offers something else by now.
   public func primary(_ shown: PrimaryAction) async {
     guard shown == primaryAction, primaryEnabled else { return }
     switch shown.step {
@@ -260,7 +257,6 @@ public final class SetupModel {
     !tools.isEmpty && tools.allSatisfy { if case .blocked = $0.state { true } else { false } }
   }
 
-  /// A tool is present but not the app's copy, or only one is installed: both wait for Replace Tools.
   public var toolsNeedReplace: Bool {
     replaceFailed || tools.contains { $0.state == .differs }
       || (tools.contains { $0.state == .installed } && !toolsInstalled)
@@ -305,7 +301,6 @@ public final class SetupModel {
     notifications == .notDetermined && !notificationsAsked
   }
 
-  /// The workflow step sends the user back here when it finds that the tools changed.
   private func rereadTools() async {
     let reading = toolsReading.start()
     let rows = await service.toolStatus()
@@ -318,18 +313,15 @@ public final class SetupModel {
     guard !finished, step == .tools, toolsInstalled, !checkingPath else { return }
     checkingPath = true
     defer { checkingPath = false }
-    // A check that already passed keeps its result until a new one says otherwise.
     if pathCheck != .found { pathCheck = .checking }
     let result = await service.checkPath()
     pathCheck = toolsInstalled ? result : .notChecked
   }
 
-  /// The agents that the user picked, as their cards show them. An agent that can no longer change drops out.
   var workflowPicked: [AgentInstructions] {
     workflow.changeable.filter { workflowPicks.contains($0.agent) }
   }
 
-  /// While an agent has something to pick, its checkbox says whether it is picked. Its label says what is installed.
   func workflowIsChecked(_ agent: AgentInstructions) -> Bool {
     guard agent.change != nil else { return agent.isInstalled }
     return workflowPicked.contains { $0.agent == agent.agent }
@@ -346,7 +338,6 @@ public final class SetupModel {
     await readWorkflow().value
   }
 
-  /// False once the step has nothing left to decide, so that Continue replaces the action and Skip.
   private var workflowIsOpen: Bool {
     guard let status = workflow.status else { return true }
     if !workflowPicked.isEmpty { return true }

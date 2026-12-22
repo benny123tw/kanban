@@ -7,8 +7,8 @@ struct TaskDetailView: View {
   let page: DetailPage<TaskDetail, TaskView>
   let now: UInt64
   let scroll: PageScroll
-  /// False for history layers. A swipe preview may never commit, and an outgoing detail has
-  /// already lost its visit, so neither can show an editor or offer actions.
+  /// A swipe preview may never commit, and an outgoing detail has already lost its visit, so neither can show an editor
+  /// or offer actions.
   let interactive: Bool
   let retry: () -> Void
 
@@ -183,7 +183,7 @@ private struct FieldActions: View {
   }
 }
 
-/// Return saves, Esc cancels; both stay inside the field so the board's Esc and J/K do not fire.
+/// Return and Esc stay inside the field, so the board's Esc and J/K do not fire.
 private struct DraftEditor: View {
   let model: BoardModel
   let placeholder: String
@@ -290,7 +290,6 @@ private struct SessionRowView: View {
 }
 
 extension NotificationAuthorization {
-  /// What to expect at the end of a snooze when macOS cannot show the reminder.
   var snoozeNotice: String? {
     self == .on ? nil : "Notifications are off, so look for it in Catch Up."
   }

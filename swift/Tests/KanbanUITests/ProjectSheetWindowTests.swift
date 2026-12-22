@@ -5,8 +5,6 @@ import Testing
 
 @testable import KanbanUI
 
-/// The New project and Edit project sheet in a window of its own. Part of the serialized `PaletteWindowTests`, because
-/// a field that takes the keyboard in another offscreen window can keep this one's from taking it.
 extension PaletteWindowTests {
   @MainActor private struct HostedSheet {
     let window: NSWindow
@@ -104,7 +102,6 @@ extension PaletteWindowTests {
     }
   }
 
-  /// With `found`, Git finds the folder's repository.
   @Test(arguments: [true, false])
   func theNameHasTheKeyboardAfterChooseFolder(found: Bool) async throws {
     let folders = FolderStandIn()

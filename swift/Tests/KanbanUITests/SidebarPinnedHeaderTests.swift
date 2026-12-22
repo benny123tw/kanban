@@ -5,13 +5,11 @@ import Testing
 
 @testable import KanbanUI
 
-/// The Unassigned and Dismissed lists as drawn. Their headers and rows have no AppKit views, and SwiftUI gives a test
-/// no accessibility elements for them, so these tests read the pixels: a header is where its picture is, and the open
-/// session's row is where its `rowSelected` fill is.
+/// The headers and rows have no AppKit views, and SwiftUI gives a test no accessibility elements for them, so these
+/// tests read the pixels.
 extension PaletteWindowTests {
   /// The header's picture without its bottom line, where the hairline goes.
   private static let headerStrip = Theme.Metric.navRowHeight - 1
-  /// With Unassigned collapsed, its header, then the 8 pt between the lists.
   private static let dismissedHeaderAtRest = Theme.Metric.navRowHeight + 8
 
   @MainActor private struct SessionList {
@@ -47,7 +45,6 @@ extension PaletteWindowTests {
       }
     }
 
-    /// The list's height follows a collapse over several frames.
     func waitForTheAnimation() async throws {
       try await waitUntilStill { scroll.documentView?.bounds.height ?? 0 }
       try await draw()
@@ -64,8 +61,7 @@ extension PaletteWindowTests {
         })
     }
 
-    /// A mouse wheel's turn down the list, far enough to take a row out of view, which SwiftUI reports as the user's
-    /// own scrolling. AppKit can animate the scroll it makes.
+    /// SwiftUI reports a wheel's turn as the user's own scrolling. AppKit can animate the scroll it makes.
     func turnTheWheel() async throws {
       let event = try #require(
         CGEvent(scrollWheelEvent2Source: nil, units: .line, wheelCount: 1, wheel1: -30, wheel2: 0, wheel3: 0))
@@ -93,8 +89,6 @@ extension PaletteWindowTests {
       return sample
     }
 
-    /// How many pixels of a strip of this picture differ from those of a strip of `other`, across `columns` or else
-    /// across the list but for the scroller's side.
     func difference(
       at top: CGFloat, from other: ListPicture, at otherTop: CGFloat, height: CGFloat,
       across columns: Range<CGFloat>? = nil
@@ -110,8 +104,6 @@ extension PaletteWindowTests {
       }
     }
 
-    /// The top and bottom of the longest run down the rows' blank leading edge that isn't the list's background. Only
-    /// the open session's row has a fill there.
     func openRow() -> ClosedRange<CGFloat>? {
       let x: CGFloat = 20
       let background = pixel(x: x, y: 1)
@@ -132,7 +124,6 @@ extension PaletteWindowTests {
     }
   }
 
-  /// `scrollers` sets the list's own scroller style, whatever the system's is.
   private func hostLists(
     unassigned: Int, dismissed: Int, ended: Bool = false, scrollers: NSScroller.Style? = nil
   ) async throws -> (Hosted, SessionList) {
@@ -166,7 +157,6 @@ extension PaletteWindowTests {
     }
   }
 
-  /// The Dismissed header at rest, below the collapsed Unassigned one, is the picture to look for at the top.
   @Test(arguments: [true, false])
   func scrollingIntoDismissedPinsItsHeaderInstead(unassignedExpanded: Bool) async throws {
     let (hosted, list) = try await hostLists(unassigned: 200, dismissed: 120)
@@ -187,7 +177,6 @@ extension PaletteWindowTests {
     }
   }
 
-  /// A header collapses its list in `Theme.Motion.disclosure`, which the scroll must not fight.
   @Test func collapsingUnassignedUnderItsPinnedHeaderLeavesTheHeaderAtTheTop() async throws {
     let (hosted, list) = try await hostLists(unassigned: 200, dismissed: 120)
     defer { hosted.close() }
@@ -206,7 +195,6 @@ extension PaletteWindowTests {
       }, "the list is at \(list.scroll.documentVisibleRect.minY) instead of its top")
   }
 
-  /// Collapse in the header's menu goes the way of a click on the header.
   @Test func collapsingFromThePinnedHeadersMenuLeavesTheHeaderAtTheTop() async throws {
     let (hosted, list) = try await hostLists(unassigned: 200, dismissed: 120)
     defer { hosted.close() }
@@ -228,7 +216,6 @@ extension PaletteWindowTests {
       }, "the list is at \(list.scroll.documentVisibleRect.minY) instead of its top")
   }
 
-  /// No row of actions sits between the header and the sessions, also with ended ones among them.
   @Test func theFirstSessionsRowSitsRightBelowItsHeader() async throws {
     let (hosted, list) = try await hostLists(unassigned: 5, dismissed: 1, ended: true)
     defer { hosted.close() }
@@ -243,7 +230,6 @@ extension PaletteWindowTests {
       }, "the first row starts at \(String(describing: row?.lowerBound))")
   }
 
-  /// The popover's Unassigned header collapses the same list, while the sidebar can be deep in Dismissed.
   @Test func collapsingUnassignedWhileDismissedIsPinnedLeavesDismissedPinned() async throws {
     let (hosted, list) = try await hostLists(unassigned: 200, dismissed: 120)
     defer { hosted.close() }
@@ -262,10 +248,8 @@ extension PaletteWindowTests {
     #expect(difference < Self.similar, "the top of the list differs from the Dismissed header by \(difference)")
   }
 
-  /// Unassigned stays open above, so the collapsed Dismissed header is the last row, at the bottom of the list. Only
-  /// its title is compared: a legacy scroller shows only beside a list taller than the view and moves the count and the
-  /// menu button, and the chevron can sit half a point off the pixel grid. With a legacy scroller, the lazy stack's
-  /// first estimate of where the header is can be hundreds of points short.
+  /// Only the title is compared: a legacy scroller shows only beside a list taller than the view and moves the count
+  /// and the menu button, and the chevron can sit half a point off the pixel grid.
   @Test(arguments: [NSScroller.Style.overlay, .legacy])
   func collapsingDismissedUnderItsPinnedHeaderKeepsTheHeaderInView(scrollers: NSScroller.Style) async throws {
     let (hosted, list) = try await hostLists(unassigned: 200, dismissed: 120, scrollers: scrollers)
@@ -274,8 +258,8 @@ extension PaletteWindowTests {
     hosted.model.unassignedExpanded = true
     hosted.model.dismissedExpanded = true
     await list.settle()
-    // Far enough up Dismissed that the collapse alone would leave the view among Unassigned's rows. The lazy stack
-    // corrects its estimate of the end as it measures rows, so the scroll repeats until Dismissed's header is pinned.
+    // The lazy stack corrects its estimate of the end as it measures rows, so the scroll repeats until Dismissed's
+    // header is pinned.
     try #require(
       await eventually(in: hosted.window) {
         await list.scroll(to: list.bottom - 3_000)
@@ -301,8 +285,6 @@ extension PaletteWindowTests {
       }, "the Dismissed header is at \(String(describing: title)) in a list \(list.scroll.bounds.height) pt tall")
   }
 
-  /// A click, the palette, and J, K, and Dismiss on a session's page open a session whose row can be just above the
-  /// view or far from it.
   @Test(arguments: [true, false])
   func openingASessionLeavesItsRowBelowThePinnedHeader(inUnassigned: Bool) async throws {
     let (hosted, list) = try await hostLists(unassigned: 200, dismissed: 200)
@@ -338,8 +320,7 @@ extension PaletteWindowTests {
     #expect(list.scroll.documentVisibleRect.minY == 6_000, "the list went back to the open row")
   }
 
-  /// A long notice below the list leaves it shorter than a row and a header, so the list never finishes going to the
-  /// open row.
+  /// A list shorter than a row and a header never finishes going to the open row.
   private func hostAShortList() async throws -> (Hosted, SessionList) {
     let (hosted, list) = try await hostLists(unassigned: 200, dismissed: 40)
     hosted.model.unassignedExpanded = true
@@ -353,7 +334,6 @@ extension PaletteWindowTests {
     return (hosted, list)
   }
 
-  /// Nothing may pull the list back to the open row once the user scrolls, even while it waits for the row.
   @Test func scrollingByHandStopsTheListGoingToTheOpenRow() async throws {
     let (hosted, list) = try await hostAShortList()
     defer { hosted.close() }

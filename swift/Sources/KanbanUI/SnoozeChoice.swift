@@ -1,19 +1,14 @@
 import Foundation
 
-/// The day and time chosen in the Choose a Time popover, and the month it shows.
 struct SnoozeChoice {
-  /// Minutes after midnight.
   static let commonTimes = [8 * 60, 9 * 60, 12 * 60, 14 * 60, 18 * 60]
 
   private let times: SnoozeTimes
-  /// The snooze calendar, with the first weekday of the snooze locale.
   private let calendar: Calendar
   var now: Date
-  /// The start of the chosen day.
   private(set) var day: Date
   /// Minutes after midnight, at a time the chosen day has.
   private(set) var minute: Int
-  /// The start of the month on screen.
   private(set) var month: Date
 
   init(times: SnoozeTimes, now: Date) {
@@ -48,8 +43,6 @@ struct SnoozeChoice {
     let days = calendar.dateComponents([.day], from: today, to: day).day ?? 0
     return end.formatted(days < 365 ? style : style.year())
   }
-
-  // MARK: Calendar
 
   var monthTitle: String { month.formatted(times.style.month(.wide).year()) }
 
@@ -114,8 +107,6 @@ struct SnoozeChoice {
     return isToday(day) ? "\(date), today" : date
   }
 
-  // MARK: Time
-
   var timeText: String { text(ofTime: minute) }
 
   func text(ofTime minute: Int) -> String { end(at: minute).formatted(times.style.hour().minute()) }
@@ -131,7 +122,7 @@ struct SnoozeChoice {
     if let minute = minute(typed: text) { chooseTime(minute) }
   }
 
-  /// Reads “9”, “930”, “9:30”, “21:30”, “9:30 pm”, and the locale's own format, such as “晚上9:30”.
+  /// Also reads the locale's own format, such as “晚上9:30”.
   func minute(typed text: String) -> Int? {
     let typed = Self.plain(text)
     guard let digits = Self.clockRange(in: typed),
@@ -147,8 +138,6 @@ struct SnoozeChoice {
     let candidates = [asTyped, halfDay, halfDay.map { $0 + 12 * 60 }].compactMap(\.self)
     return candidates.first { Self.plain(self.text(ofTime: $0)) == typed }
   }
-
-  // MARK: Private
 
   private var today: Date { calendar.startOfDay(for: now) }
 
@@ -174,7 +163,6 @@ struct SnoozeChoice {
       ?? day.addingTimeInterval(TimeInterval(minute * 60))
   }
 
-  /// Lowercase, without spaces, periods, or direction marks, so “9:30 P.M.” reads as “9:30pm”.
   private static func plain(_ text: String) -> String {
     String(
       text.lowercased().filter { character in
@@ -183,7 +171,6 @@ struct SnoozeChoice {
       })
   }
 
-  /// The first run of digits and colons, in any script, such as “9:30” or “٩:٣٠”.
   private static func clockRange(in text: String) -> Range<String.Index>? {
     let isClock = { (character: Character) in character == ":" || isDigit(character) }
     guard let start = text.firstIndex(where: isClock) else { return nil }
@@ -192,7 +179,6 @@ struct SnoozeChoice {
 
   private static func isDigit(_ character: Character) -> Bool { (0..<10).contains(character.wholeNumberValue ?? -1) }
 
-  /// “9”, “09”, “930”, “0930”, “9:30”, or “09:30”, as an hour and a minute.
   private static func clock(_ text: Substring) -> (Int, Int)? {
     let parts = text.split(separator: ":", omittingEmptySubsequences: false).map { part in
       part.compactMap(\.wholeNumberValue)

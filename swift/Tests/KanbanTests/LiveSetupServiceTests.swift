@@ -102,12 +102,10 @@ func invalidSetupHomeDisablesToolAndHookOperations(_ home: String) async {
   #expect(await service.uninstallInstructions(.codex, InstalledInstructions(text: "", token: "")).error == message)
 }
 
-/// What the login shell answers, or nil when it does not.
 private final class LoginShellAnswer: Sendable {
   let overrides = Mutex<LiveSetupService.ConfigOverrides?>(.init())
 }
 
-/// A temporary home with Codex in it, and an app whose tools are two text files.
 @MainActor
 private struct CodexHome {
   let root: URL

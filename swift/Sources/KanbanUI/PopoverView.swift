@@ -187,7 +187,6 @@ public struct PopoverView: View {
               Text("\(projection.unassigned.count)").font(Theme.Font.meta).monospacedDigit()
             }
             .foregroundStyle(Theme.inkSecondary)
-            // Room for the menu button over the row's trailing edge.
             .padding(.trailing, 20)
           }
           .accessibilityLabel("Unassigned, \(projection.unassigned.count) sessions")

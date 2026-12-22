@@ -1,6 +1,5 @@
 import SwiftUI
 
-/// The board window's root: the setup guide while it runs, otherwise the board.
 public struct SetupRoot: View {
   let model: BoardModel
   let setup: SetupGate

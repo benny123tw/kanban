@@ -4,8 +4,6 @@ import Testing
 
 @testable import KanbanUI
 
-/// Needs you: N-1. Blocked: empty. Working: W-1, W-2, W-3. Waiting: empty. Done: D-12 to D-3
-/// drawn, D-2 and D-1 in the overflow.
 private let board =
   [
     task("N-1", .needsYou, updated: 5),
@@ -16,7 +14,6 @@ private let board =
 
 private let projection = BoardProjection(snapshot: snapshot(tasks: board))
 
-/// Serves `board` until told to fail every later read.
 private final class BoardReads: @unchecked Sendable {
   private let lock = NSLock()
   private var failing = false
@@ -29,7 +26,6 @@ private final class BoardReads: @unchecked Sendable {
   }
 }
 
-/// A pull model over `board`. The directory only has to exist; nothing is written to it.
 @MainActor
 private func makeModel(_ reads: BoardReads = BoardReads()) async throws -> (BoardModel, URL) {
   let snapshot = snapshot(tasks: board)
@@ -222,7 +218,6 @@ private func makeModel(_ reads: BoardReads = BoardReads()) async throws -> (Boar
 @Test func theBoardWindowOpensWithNothingSelectedOnTheBoardOrAList() async throws {
   let (model, directory) = try await makeModel()
   defer { try? FileManager.default.removeItem(at: directory) }
-  // Filing a session from the menu bar popover selects its task before the window has ever opened.
   model.select("W-2")
   model.setPagePresentationActive(true)
   #expect(model.selectedTaskID == nil, "at launch")
@@ -253,7 +248,6 @@ private func makeModel(_ reads: BoardReads = BoardReads()) async throws -> (Boar
   #expect(model.listSelection(on: .working) == .task("W-2"), "the page under an open detail keeps its task")
 }
 
-/// A task in the Done overflow has no card to draw a ring on until the overflow shrinks.
 @MainActor
 @Test func escClearsASelectionTheBoardDoesNotDraw() async throws {
   let (model, directory) = try await makeModel()
@@ -295,8 +289,6 @@ private func makeModel(_ reads: BoardReads = BoardReads()) async throws -> (Boar
   #expect(model.selectedTaskID == nil, "choosing the page on screen starts it anew too")
 }
 
-/// The menu bar popover and a notification open a task before the window shows it, so the window opening must not
-/// take the task's card away.
 @MainActor
 @Test func returningFromADetailSelectsItsCardWhateverOpenedIt() async throws {
   let (model, directory) = try await makeModel()

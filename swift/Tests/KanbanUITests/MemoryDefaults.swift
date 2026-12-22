@@ -3,8 +3,8 @@ import Testing
 
 @testable import KanbanUI
 
-/// Settings that stay in memory. `UserDefaults` hands its writes to a system service, so a test that used a real suite
-/// would depend on that service. Every typed read goes through `object(forKey:)`, which keeps Foundation's conversions.
+/// `UserDefaults` hands its writes to a system service, so a test that used a real suite would depend on that service.
+/// Every typed read goes through `object(forKey:)`.
 final class MemoryDefaults: UserDefaults, @unchecked Sendable {
   private var values: [String: Any] = [:]
 
@@ -40,7 +40,6 @@ private struct TemporarySuite {
   }
 }
 
-/// The one test of the storage that the app uses. Every other test keeps its settings in `MemoryDefaults`.
 @MainActor
 @Test(.endsHangs) func theNextLaunchReadsWhatThisOneStored() async throws {
   let suite = try TemporarySuite()

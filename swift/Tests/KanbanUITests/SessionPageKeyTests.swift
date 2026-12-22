@@ -3,9 +3,7 @@ import Testing
 
 @testable import KanbanUI
 
-/// Part of the serialized `PaletteWindowTests`, because these tests open the palette too.
 extension PaletteWindowTests {
-  /// Unassigned lists loose and then alpha, which has enough activity to scroll.
   private func hostSessions() async throws -> Hosted {
     let hosted = try await host(showing: .board(reduceMotion: true), fromLogs: true)
     let start = wallMs() - 120_000

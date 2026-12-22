@@ -19,7 +19,6 @@ private func actions(_ model: BoardModel) -> [PaletteEntry] {
   model.paletteEntries.filter { $0.section == .actions }
 }
 
-/// A pull model over a fixed snapshot. The directory only has to exist; nothing is written to it.
 @MainActor
 private func makeModel(
   _ tasks: [TaskView], archived: [TaskView] = [], copied: CopiedText = CopiedText()
@@ -42,7 +41,6 @@ private let mixedBoard = [
   task("KAN-4", .done, updated: 1, done: 1),
 ]
 
-/// KAN-2 has a session without a resume command, and done KAN-4 has nothing left to resume.
 private let resumableBoard = [
   task("KAN-1", .needsYou, updated: 5, sessions: [session("a1", state: .needsInput, resume: "claude --resume a1")]),
   task("KAN-2", .idle, updated: 9, sessions: [session("b2")]),
@@ -244,8 +242,6 @@ func controlChordsMoveThePaletteSelection(key: String, movement: KeyAction) thro
   #expect(copyAction() == nil, "a list page has no selected task")
 }
 
-/// Pull-mode logs where one task changes between reads. The board and the detail are separate reads,
-/// so the detail can be newer than the board's snapshot.
 private final class ChangingLogs: @unchecked Sendable {
   private let lock = NSLock()
   private var board: TaskView
@@ -409,16 +405,12 @@ private final class ChangingLogs: @unchecked Sendable {
 
 private let threeOpen = Array(mixedBoard.prefix(3))
 
-/// In board order, Needs you, Blocked, Working, then Waiting for next: O-7, O-4, O-2, O-5, O-1, O-3,
-/// O-6. Each column lists its newest update first, so the order differs from the update order.
 private let sevenOpen = [
   task("O-1", .idle, updated: 70), task("O-2", .working, updated: 60), task("O-3", .idle, updated: 50),
   task("O-4", .blocked, updated: 40, blocked: "Needs a label"), task("O-5", .working, updated: 30),
   task("O-6", .idle, updated: 20), task("O-7", .needsYou, updated: 10),
 ]
 
-/// D-12 finished last and D-1 first, while their updates run the other way, so the order follows
-/// when each finished. D-1 has the only title with “hook” in it.
 private let twelveDone = (1...12).map { number in
   var done = task("D-\(number)", .done, updated: UInt64(100 - number), done: UInt64(number))
   if number == 1 { done.title = "Rotate the hook logs" }
@@ -482,8 +474,6 @@ private let twelveDone = (1...12).map { number in
   #expect(taskRows("hook").isEmpty)
 }
 
-/// The board still lists D-1 as done, past the first five rows, when its detail read finds it
-/// reopened with a session to resume.
 @MainActor
 @Test func theOpenTaskPastTheFirstFiveIsOnlyFoundButKeepsItsResumeCommand() async throws {
   let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)

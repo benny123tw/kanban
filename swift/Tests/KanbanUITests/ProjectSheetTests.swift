@@ -5,7 +5,7 @@ import Testing
 
 @testable import KanbanUI
 
-/// A temporary folder by the path Git and Rust give it, without the links in `/var`.
+/// Git and Rust resolve the links in `/var`.
 func canonicalTemporaryDirectory() throws -> URL {
   let url = try TemporaryDirectory().url
   let resolved = try #require(realpath(url.path, nil))
@@ -13,7 +13,6 @@ func canonicalTemporaryDirectory() throws -> URL {
   return URL(fileURLWithPath: String(cString: resolved), isDirectory: true)
 }
 
-/// A Git repository with a `src` folder, which no session has run in.
 func makeGitRepository(at folder: URL) throws {
   try FileManager.default.createDirectory(at: folder.appendingPathComponent("src"), withIntermediateDirectories: true)
   let git = Process()
@@ -26,8 +25,6 @@ func makeGitRepository(at folder: URL) throws {
   try #require(git.terminationStatus == 0, "git init failed in \(folder.path)")
 }
 
-/// dotfiles, web, and api are in no project until a test puts them in one. The board is a real one in a temporary
-/// folder.
 @MainActor
 func modelWithLooseRepositories(
   folders: FolderStandIn, beforeWrite: @escaping @Sendable () -> Void = {}
@@ -45,7 +42,6 @@ func modelWithLooseRepositories(
   return (model, directory)
 }
 
-/// A board whose `addRepository` can fail part of the way through a change.
 private final class RefusingBoard: Board, @unchecked Sendable {
   nonisolated(unsafe) var refuses: (_ projectID: String, _ repoID: String) -> Bool = { _, _ in false }
 
@@ -55,7 +51,6 @@ private final class RefusingBoard: Board, @unchecked Sendable {
   }
 }
 
-/// The New project and Edit project sheet, without its view.
 @MainActor
 @Suite struct ProjectSheetTests {
   private let folders = FolderStandIn()
@@ -122,7 +117,6 @@ private final class RefusingBoard: Board, @unchecked Sendable {
     #expect(model.scope == .project(id: acme.id))
   }
 
-  /// Save writes what the sheet changed, so a repository that someone else added meanwhile stays.
   @Test func editRenamesAddsAndRemovesOnlyWhatTheSheetChanged() async throws {
     let (model, directory) = try await makeModel()
     defer { try? FileManager.default.removeItem(at: directory) }
@@ -157,7 +151,6 @@ private final class RefusingBoard: Board, @unchecked Sendable {
     #expect(try #require(SavedProject(request)).changes(to: draft, in: try index(model)) == [])
   }
 
-  /// After a Save that failed part of the way, the sheet compares with what that Save wrote.
   @Test func takingBackWhatAFailedSaveWroteIsSavedToo() async throws {
     let (model, directory) = try await makeModel()
     defer { try? FileManager.default.removeItem(at: directory) }
@@ -180,7 +173,6 @@ private final class RefusingBoard: Board, @unchecked Sendable {
     #expect(try names(in: id, model) == ["api", "web"])
   }
 
-  /// Another window or `kan` takes both repositories out of the project while the sheet shows them.
   @Test func aRowThatLeftTheProjectMeanwhileComesBackAsItsNoteSays() async throws {
     let (model, directory) = try await makeModel()
     defer { try? FileManager.default.removeItem(at: directory) }
@@ -219,7 +211,6 @@ private final class RefusingBoard: Board, @unchecked Sendable {
     #expect(sheet.addable.map(\.name) == ["api", "dotfiles"])
   }
 
-  /// The empty repository ID is one that core refuses.
   @Test func aCreateThatFailsLeavesOtherProjectsAlone() async throws {
     let (model, directory) = try await makeModel()
     defer { try? FileManager.default.removeItem(at: directory) }
@@ -247,7 +238,6 @@ private final class RefusingBoard: Board, @unchecked Sendable {
     #expect(error.map(BoardModel.projectsError) == ProjectsError("the disk is full (/disk)"))
   }
 
-  /// Tools could not take web back here, so Create must fail before it moves web.
   @Test func aCreateTakesNothingFromAnotherProjectBeforeItsOtherWrites() async throws {
     let (model, directory) = try await makeModel()
     defer { try? FileManager.default.removeItem(at: directory) }
@@ -278,8 +268,6 @@ private final class RefusingBoard: Board, @unchecked Sendable {
         == ProjectsError("the disk is full (/disk). web could not be put back in Tools."))
   }
 
-  /// Each change is written on its own, in order. The sheet stays open with what it shows, and saving again writes
-  /// only what is left.
   @Test func aSaveThatFailsKeepsWhatWasWrittenAndSavingAgainFinishes() async throws {
     let (model, directory) = try await makeModel()
     defer { try? FileManager.default.removeItem(at: directory) }

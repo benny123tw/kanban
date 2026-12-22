@@ -1,7 +1,6 @@
 import Foundation
 import KanbanBindings
 
-/// A Settings row that search finds and scrolls to.
 enum SettingsRowID: Hashable {
   case updates, appearance, notifications, autoArchive, dataFolder, eventLog
   case shortcut(KeyAction), resetShortcuts
@@ -14,9 +13,7 @@ struct SettingsSearchEntry: Equatable, Identifiable {
   let id: SettingsRowID
   let pane: SettingsPane
   let label: String
-  /// A shortcut's binding as its row shows it.
   var keys: String?
-  /// Other words that find the row.
   var terms: [String] = []
 }
 
@@ -27,7 +24,6 @@ struct SettingsSearchGroup: Equatable, Identifiable {
 }
 
 enum SettingsSearch {
-  /// The rows each pane shows now, so a result never opens a pane without its row.
   @MainActor static func entries(
     settings: SettingsModel, keymap: Keymap, updateStatus: UpdateStatus?, board: BoardModel? = nil,
     issues: IssueServersModel? = nil
@@ -121,8 +117,6 @@ enum SettingsSearch {
     } + [suggestions]
   }
 
-  /// Entries whose label, keys, or terms contain `query`, ignoring case and accents, grouped by
-  /// pane in sidebar order. Empty for a blank query.
   static func results(_ query: String, in entries: [SettingsSearchEntry]) -> [SettingsSearchGroup] {
     let query = query.trimmingCharacters(in: .whitespacesAndNewlines)
     guard !query.isEmpty else { return [] }

@@ -1,13 +1,9 @@
 import Foundation
 import KanbanBindings
 
-/// The projects and repositories the board can show on their own, and what each of them shows (DESIGN §5.7).
 public struct ProjectIndex: Sendable {
-  /// In the order of `projects.json`.
   public let projects: [Project]
-  /// By name.
   public let repositories: [Repository]
-  /// Every branch the board's tasks were bound to or their sessions recorded.
   let branches: [TaskBranch]
   private let members: [BoardScope: Members]
   private let openCounts: [BoardScope: Int]
@@ -38,12 +34,10 @@ public struct ProjectIndex: Sendable {
 
   func showsSession(_ key: String, in scope: BoardScope) -> Bool { members[scope]?.sessions.contains(key) == true }
 
-  /// The unfinished tasks `scope` shows.
   func openCount(in scope: BoardScope) -> Int { openCounts[scope] ?? 0 }
 
   public var favorites: [Project] { projects.filter(\.favorite) }
 
-  /// The repositories in no project, which have a scope of their own.
   var looseRepositories: [Repository] { repositories.filter { $0.projectId == nil } }
 
   func project(_ id: String) -> Project? { projects.first { $0.id == id } }
@@ -52,7 +46,6 @@ public struct ProjectIndex: Sendable {
 
   func repositories(in projectID: String) -> [Repository] { repositories.filter { $0.projectId == projectID } }
 
-  /// The project a scope belongs to: the project itself, or the project that has the repository.
   func project(of scope: BoardScope) -> Project? {
     switch scope {
     case .project(let id): project(id)
@@ -67,7 +60,6 @@ public struct ProjectIndex: Sendable {
     }
   }
 
-  /// Where a task under Needs you is from: its projects, or else the repositories its sessions ran in.
   func tag(for task: TaskView) -> String? {
     let names =
       task.projectIds.isEmpty
@@ -81,7 +73,6 @@ struct TaskBranch: Hashable, Sendable {
   let name: String
   let taskID: String
   let taskTitle: String
-  /// The repositories the sessions on the branch ran in, by name.
   let repositories: [String]
 
   static func all(of task: TaskView, repositoryNames: [String: String]) -> [TaskBranch] {
@@ -99,8 +90,7 @@ struct TaskBranch: Hashable, Sendable {
 }
 
 extension BoardSnapshot {
-  /// The tasks and sessions that `scope` shows, with every project and repository kept for the sidebar. Catch Up keeps
-  /// its entries, because the projection drops an entry whose task or session the snapshot lacks.
+  /// Catch Up keeps its entries, because the projection drops an entry whose task or session the snapshot lacks.
   func narrowed(to scope: BoardScope, in index: ProjectIndex) -> BoardSnapshot {
     var narrowed = self
     narrowed.tasks = tasks.filter { index.showsTask($0.id, in: scope) }
@@ -112,7 +102,6 @@ extension BoardSnapshot {
 }
 
 extension ProjectIndex {
-  /// The board's title: the project, or a repository in no project.
   func title(of scope: BoardScope?) -> String {
     guard let scope else { return "All projects" }
     return project(of: scope)?.name ?? name(of: scope) ?? "All projects"
@@ -126,13 +115,11 @@ extension ProjectIndex {
     return "\(count) \(count == 1 ? "repository" : "repositories") · \(tasks)"
   }
 
-  /// The project whose repositories the toolbar offers, when it has more than one.
   func repositoryChoice(for scope: BoardScope?) -> Project? {
     guard let project = scope.flatMap(project(of:)), repositories(in: project.id).count > 1 else { return nil }
     return project
   }
 
-  /// Repository names by ID, for cards on a board that shows several repositories.
   func cardRepositories(for scope: BoardScope?) -> [String: String] {
     switch scope {
     case .repository: return [:]
@@ -142,12 +129,10 @@ extension ProjectIndex {
     }
   }
 
-  /// Whether the sidebar row of `project` stands for `scope`, which can be one of its repositories.
   func shows(_ project: Project, for scope: BoardScope?) -> Bool {
     scope.flatMap(self.project(of:))?.id == project.id
   }
 
-  /// What an empty board says while it shows one project or repository.
   func emptyBoard(of scope: BoardScope?) -> EmptyScope? {
     guard let scope, let name = name(of: scope) else { return nil }
     switch scope {
@@ -161,9 +146,6 @@ extension ProjectIndex {
     }
   }
 
-  /// The choice Next project (`step` 1) or Previous project (`step` -1) moves to: All projects, then the favorites in
-  /// the sidebar's order, wrapping. A repository of a favorite stands at its project's place. Any other choice steps
-  /// to the first favorite or the last.
   func choice(after scope: BoardScope?, step: Int) -> BoardScope? {
     let choices: [BoardScope?] = [nil] + favorites.map { .project(id: $0.id) }
     let position: Int? =
@@ -174,13 +156,10 @@ extension ProjectIndex {
 
   static let sidebarFavoriteLimit = 3
 
-  /// The favorites with a row of their own. More lists the rest, so the session lists below keep their room.
   var sidebarFavorites: [Project] { Array(favorites.prefix(Self.sidebarFavoriteLimit)) }
 
-  /// The projects and repositories that only More lists.
   var moreCount: Int { projects.count - sidebarFavorites.count + looseRepositories.count }
 
-  /// More's row stands for a choice that has no row of its own.
   func moreShows(_ scope: BoardScope?) -> Bool {
     guard let scope else { return false }
     return !sidebarFavorites.contains { shows($0, for: scope) }
@@ -192,7 +171,6 @@ struct EmptyScope: Equatable {
   let body: String
 }
 
-/// The scope chosen for each data folder, kept across launches.
 struct ScopeMemory {
   static let defaultsKey = "boardScopes"
   let defaults: UserDefaults

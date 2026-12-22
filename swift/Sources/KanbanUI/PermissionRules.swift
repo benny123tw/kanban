@@ -1,7 +1,6 @@
 import Foundation
 import KanbanBindings
 
-/// The optional rules in docs/install.md that let an agent write to the board without asking. Kanban only shows them.
 enum PermissionRules {
   private static let commands = ["claim", "new", "note", "block", "unblock", "done"]
 
@@ -25,7 +24,6 @@ enum PermissionRules {
     }
   }
 
-  /// The agent's own settings file, from where its instructions are.
   static func file(for agent: HookAgent, instructions: String) -> String {
     switch agent {
     case .claude: instructions.replacing(/rules\/kanban\.md$/, with: "settings.json")

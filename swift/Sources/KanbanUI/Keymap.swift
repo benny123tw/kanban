@@ -2,14 +2,10 @@ import Foundation
 import Observation
 import SwiftUI
 
-/// Bindings in overlapping scopes can't share a chord.
 public enum KeyScope: Hashable, Sendable {
-  /// A system-wide hot key, which macOS takes before any app sees the key, Kanban included.
   case global
   case app
-  /// The board window's pages: the board, the list pages below it in the sidebar, and a task's or session's detail.
   case board, list, detail
-  /// The command palette's search field, which types bare keys.
   case palette
 
   /// A hot key or a menu command takes its chord before a page or the palette's field sees it.
@@ -29,8 +25,6 @@ public enum KeyScope: Hashable, Sendable {
   }
 }
 
-/// The keymap's table. Every view and menu that shows or handles one of these keys reads it
-/// through `Keymap`.
 public enum KeyAction: String, CaseIterable, Sendable {
   case globalShowBoard = "global.showBoard"
   case globalCommandPalette = "global.commandPalette"
@@ -130,14 +124,12 @@ public enum KeyAction: String, CaseIterable, Sendable {
 
   static let projectKeys: [KeyAction] = [.showAllProjects] + favoriteSlots
 
-  /// Which favorite the action shows, counting from 0 in the sidebar's order.
   var favoriteSlot: Int? { Self.favoriteSlots.firstIndex(of: self) }
 
   public var title: String { entry.title }
   public var scopes: Set<KeyScope> { entry.scopes }
   public var defaultBinding: KeyBinding? { entry.binding }
   public var defaultChord: KeyChord? { defaultBinding?.trigger }
-  /// A fixed action keeps its default, and still blocks its chord for the others.
   public var isFixed: Bool { entry.fixed }
 
   var acceptsRepeat: Bool {
@@ -247,8 +239,6 @@ public enum ChordRefusal: Equatable, Sendable {
   }
 }
 
-/// A board, task detail, or palette key that a global chord would take on the current keyboard
-/// layout, although the two chords type different characters.
 public enum TakenKey: Equatable, Sendable {
   case action(KeyAction)
   case fixed
@@ -262,7 +252,6 @@ public enum TakenKey: Equatable, Sendable {
 }
 
 extension KeyChord {
-  /// Chords that macOS takes before the app sees them, or that keep their system meaning.
   /// People can change macOS shortcuts, so this list can't be complete.
   static let reservedBySystem: Set<KeyChord> = [
     KeyChord("q"), KeyChord("w"), KeyChord("h"), KeyChord("h", [.option, .command]), KeyChord("m"),
@@ -313,7 +302,6 @@ public final class Keymap {
   public static let defaultsKey = "keyBindings"
 
   private var bindings: [KeyAction: KeyBinding]
-  /// Stored entries this version doesn't edit, written back unchanged.
   @ObservationIgnored private var preserved: [String: Any]
   /// Defaults that a stored binding holds the chord of. They are unbound but not cleared, so a write leaves them out
   /// and they come back once the chord is free when the keymap is read again.
@@ -355,7 +343,6 @@ public final class Keymap {
     }
   }
 
-  /// Arrows and Return act wherever their action does, whatever its binding. On a list, ⇧↓ and ⇧↑ extend the selection.
   private static func fixedAlias(_ press: ShortcutPress, in scope: KeyScope) -> KeyAction? {
     let extending = scope == .list && press.modifiers.contains(.shift)
     return switch press.key {
@@ -390,8 +377,6 @@ public final class Keymap {
 
   public var isCustomized: Bool { !KeyAction.allCases.allSatisfy(isDefault) }
 
-  /// `typed` is the character the key types with Shift and no other modifier, when the chord
-  /// comes from a key press.
   public func refusal(for chord: KeyChord, typing typed: Character? = nil, binding action: KeyAction)
     -> ChordRefusal?
   {
@@ -418,8 +403,6 @@ public final class Keymap {
     bind(.chord(chord), to: action, replacing: replacing)
   }
 
-  /// With `replacing`, a chord that an editable action holds moves in the same write that
-  /// clears that action.
   @discardableResult
   func bind(_ binding: KeyBinding, to action: KeyAction, replacing: Bool = false) -> ChordRefusal? {
     precondition(!action.isFixed, "\(action) is fixed")
@@ -449,7 +432,6 @@ public final class Keymap {
     commit(Self.defaultBindings)
   }
 
-  /// `storing` writes even when no binding changes, as when the user clears a displaced default.
   private func commit(_ updated: [KeyAction: KeyBinding], storing: Bool = false) {
     guard updated != bindings || storing else { return }
     bindings = updated
@@ -490,10 +472,8 @@ public final class Keymap {
     }
   }
 
-  /// Stored overrides that break a rule fall back to their defaults. So do stored overrides that
-  /// share a chord, all together, so the result doesn't depend on the order the entries were read
-  /// in. A stored override keeps its chord over a default, which then resolves to unbound: a default
-  /// that a later version adds must not take a chord the user already bound.
+  /// Overrides that share a chord all fall back, so the read order doesn't matter. A default that a later version adds
+  /// must not take a chord the user already bound.
   static func resolve(_ overrides: [KeyAction: KeyChord?]) -> [KeyAction: KeyBinding] {
     var accepted = overrides.filter { action, chord in
       !action.isFixed && chord.map { ruleRefusal($0, for: action) == nil } ?? true
@@ -512,8 +492,6 @@ public final class Keymap {
   }
 }
 
-/// The `keyBindings` value holds overrides only:
-/// `["version": 1, "bindings": [actionID: ["key": "t", "modifiers": ["shift", "command"]] or "none"]]`.
 enum KeyBindingsStorage {
   static let version = 1
   static let cleared = "none"

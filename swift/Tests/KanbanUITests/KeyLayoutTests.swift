@@ -3,7 +3,6 @@ import Testing
 
 @testable import KanbanUI
 
-/// Reads layouts that ship with macOS without selecting them, so the user's input source never changes.
 @MainActor
 @Suite(.needsInstalledLayouts)
 struct KeyLayoutTests {

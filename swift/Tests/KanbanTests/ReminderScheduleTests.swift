@@ -13,7 +13,6 @@ private func reminder(_ taskID: String, dueMs: UInt64, body: String = "Fix the l
   BoardReminder(id: "reminder:\(taskID)", taskId: taskID, dueMs: dueMs, title: "Reminder: \(taskID)", body: body)
 }
 
-/// What macOS keeps for Kanban. Like the system, it drops a request added without permission.
 @MainActor
 private final class FakeRequests: NotificationRequests {
   var status = UNAuthorizationStatus.authorized
@@ -91,7 +90,6 @@ private func question(_ taskID: String) -> UNNotificationRequest {
   #expect(requests.waiting.map(\.identifier).contains("task-blocked:KAN-9"), "other notifications are not its own")
 }
 
-/// macOS may take a removal after a later request of the same ID, and would then drop the new one.
 @MainActor
 @Test func aChangedReminderIsReplacedWithoutRemovingTheOldOne() async {
   @MainActor final class LateRemovals: NotificationRequests {
@@ -129,7 +127,6 @@ private func question(_ taskID: String) -> UNNotificationRequest {
   #expect(requests.shown.isEmpty)
 }
 
-/// The board says that a snooze ended in the moment macOS shows its reminder.
 @MainActor
 @Test func aReminderThatIsDueStaysUntilItsTaskIsDoneOrSnoozedAgain() async {
   let requests = FakeRequests()
@@ -154,7 +151,6 @@ private func question(_ taskID: String) -> UNNotificationRequest {
   #expect(requests.shown.isEmpty, "done")
 }
 
-/// Snoozed again with `kan` while Kanban was not running, and both times have passed.
 @MainActor
 @Test func aReminderOfAnEarlierSnoozeGoes() async {
   let requests = FakeRequests()
@@ -200,7 +196,6 @@ private func question(_ taskID: String) -> UNNotificationRequest {
   #expect(await SystemNotifications.disabled().schedule([reminder("KAN-1", dueMs: .max)]) == .off)
 }
 
-/// macOS calls back on a thread of its own, and at launch there is usually nothing to add.
 @MainActor
 @Test(arguments: [0, 2])
 func macOSConfirmsTheRequestsOffTheMainThread(count: Int) async {

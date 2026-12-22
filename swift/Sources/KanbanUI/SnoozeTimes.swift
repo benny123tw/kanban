@@ -23,7 +23,6 @@ public struct SnoozeTimes: Sendable {
     }
   }
 
-  /// The first 9:00 after today, on Monday when `weekday` is 2.
   private func nextMorning(from now: Date, weekday: Int? = nil) -> Date {
     let nextDay = calendar.date(byAdding: .day, value: 1, to: now) ?? now.addingTimeInterval(86_400)
     let morning = DateComponents(hour: 9, minute: 0, second: 0, weekday: weekday)
@@ -41,7 +40,6 @@ public struct SnoozeTimes: Sendable {
     }
   }
 
-  /// "9:00 AM", "tomorrow 9:00 AM", "Mon 9:00 AM", or the date, for use after “until”.
   public func until(_ untilMs: UInt64, now nowMs: UInt64) -> String {
     let end = Self.date(untilMs)
     let days =

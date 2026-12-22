@@ -3,33 +3,27 @@ import KanbanBindings
 import Observation
 import SwiftUI
 
-/// The sheet that links a task to the issue the user types. It reads the issue first, so the user sees what they link.
 @MainActor @Observable
 final class LinkSheetModel: Identifiable {
   enum Preview {
-    /// Nothing typed, or not yet for long enough to read it
     case empty
     case reading
     case failed(String, needsSettings: Bool)
     case issue(IssuePreview)
   }
 
-  /// How long the text has to stay the same before it is read
   static let pause: Duration = .milliseconds(400)
 
   let taskID: String
   var text = "" {
     didSet { if Self.trimmed(text) != Self.trimmed(oldValue) { textChanged() } }
   }
-  /// An answer from servers that have gone since shows nothing.
   var preview: Preview { shown.servers == servers ? shown.preview : .empty }
   private(set) var linking = false
-  /// Why the link could not be saved
   private(set) var linkError: String?
 
   @ObservationIgnored private let board: BoardModel
   @ObservationIgnored private let sleep: @Sendable (Duration) async throws -> Void
-  /// Counts the texts, so a result that comes after the next one is dropped.
   @ObservationIgnored private var generation = 0
   @ObservationIgnored private var waiting: Task<Void, Never>?
   @ObservationIgnored private var closed = false
@@ -44,12 +38,11 @@ final class LinkSheetModel: Identifiable {
     self.sleep = sleep
   }
 
-  /// The connected servers. A new token gets a new ID too.
+  /// A new token gets a new ID too.
   var servers: [String] { board.projection?.issueServers.map(\.id) ?? [] }
 
   var hasServer: Bool { !servers.isEmpty }
 
-  /// What a link would do to the task's link
   var linkNote: String? {
     guard let linked = board.projection?.task(taskID)?.issue else { return nil }
     if case .issue(let issue) = preview, isLinked(issue) { return "\(taskID) is already linked to \(issue.key)." }
@@ -60,8 +53,6 @@ final class LinkSheetModel: Identifiable {
     if case .issue(let issue) = preview { !linking && !closed && !isLinked(issue) } else { false }
   }
 
-  /// Return links the issue on show. Without one it reads the text now, also again after a failure. True once the task
-  /// is linked.
   func submit() async -> Bool {
     switch preview {
     case .issue: return await link()
@@ -82,10 +73,8 @@ final class LinkSheetModel: Identifiable {
     return linkError == nil
   }
 
-  /// Reads the text again, because what a server answered says nothing about another server or token.
   func serversChanged() { textChanged() }
 
-  /// Drops a read that is still on its way.
   func close() {
     closed = true
     generation += 1
@@ -132,7 +121,6 @@ final class LinkSheetModel: Identifiable {
     shown = (preview, servers ?? self.servers)
   }
 
-  /// A link to it would write nothing.
   private func isLinked(_ issue: IssuePreview) -> Bool {
     guard let linked = board.projection?.task(taskID)?.issue else { return false }
     return linked.system == issue.system && linked.key.caseInsensitiveCompare(issue.key) == .orderedSame

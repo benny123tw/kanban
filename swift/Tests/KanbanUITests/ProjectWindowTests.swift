@@ -18,8 +18,6 @@ extension PaletteWindowTests {
     return hosted
   }
 
-  /// The sidebar's lists keep room for both headers below the Projects section at the smallest window, also with more
-  /// favorites than have rows.
   @Test func theSessionListsKeepRoomUnderTheProjectsSection() async throws {
     let hosted = try await hostProjects()
     defer { hosted.close() }
@@ -36,7 +34,6 @@ extension PaletteWindowTests {
       }, "the lists are \(height) pt tall")
   }
 
-  /// Return on the first result of “api” shows the repository on the board.
   @Test(arguments: [NSAppearance.Name.darkAqua, .aqua])
   func thePalettesRepositoryResultScopesTheBoard(_ appearance: NSAppearance.Name) async throws {
     let hosted = try await host(showing: .palette)
@@ -146,7 +143,6 @@ extension PaletteWindowTests {
 }
 
 extension PaletteWindowTests {
-  /// Either sheet hands the keyboard back to the edit that was open under it.
   @Test(arguments: [false, true])
   func closingASheetGivesTheKeyboardBackToAnOpenEdit(projectSheet: Bool) async throws {
     let hosted = try await host(showing: .board(openTask: "KAN-5"), fromLogs: true)
@@ -180,7 +176,6 @@ extension PaletteWindowTests {
 }
 
 extension PaletteWindowTests {
-  /// The six section keys on ⌥⌘ and the ten project keys read as one keycap each, so the sheet keeps its size.
   @Test func theShortcutsSheetShowsTheNumberKeysAsRanges() {
     let keymap = TemporaryKeymap()
     #expect(
@@ -201,8 +196,6 @@ extension PaletteWindowTests {
   private static let controlShiftTab = TypedKey(
     name: "⌃⇧Tab", characters: "\u{19}", keyCode: 48, modifiers: [.control, .shift])
 
-  /// SwiftUI's focus handling takes ⌃Tab before the board root's key handlers, so the window's key monitor steps the
-  /// project.
   @Test func controlTabStepsTheProjectOnEveryPageButNotUnderThePalette() async throws {
     let hosted = try await hostProjects(scope: nil)
     defer { hosted.close() }
@@ -235,7 +228,6 @@ extension PaletteWindowTests {
     #expect(hosted.model.scope == Acme.acme)
   }
 
-  /// The edit's field keeps ⌃Tab.
   @Test func controlTabLeavesAnOpenEditAlone() async throws {
     let hosted = try await host(showing: .board(openTask: "KAN-5"), fromLogs: true)
     defer { hosted.close() }

@@ -5,7 +5,6 @@ import Testing
 @testable import KanbanUI
 
 private let both: Set<PageDirection> = [.back, .forward]
-/// One move past the 6 pt a gesture travels before it decides. A positive x moves the content toward its leading edge.
 private let towardBack = CGVector(dx: 8, dy: 0)
 private let towardForward = CGVector(dx: -8, dy: 0)
 
@@ -15,7 +14,6 @@ extension ScrollGesture {
       Event(phase: .began), swipeDirections: swipeDirections, swipesEnabled: true, trackerRunning: trackerRunning)
   }
 
-  /// `swipeDirections` is where the content under the reader now lets a swipe start.
   fileprivate mutating func move(
     _ delta: CGVector, swipeDirections: Set<PageDirection> = both, swipesEnabled: Bool = true
   ) -> Response {
@@ -29,7 +27,6 @@ extension ScrollGesture {
   }
 }
 
-/// The responses to a gesture that begins where a swipe may start toward `swipeDirections`, then moves by `moves`.
 private func responses(to moves: [CGVector], from swipeDirections: Set<PageDirection>) -> [ScrollGesture.Response] {
   var gesture = ScrollGesture()
   return [gesture.begin(swipeDirections: swipeDirections)] + moves.map { gesture.move($0) }
@@ -57,8 +54,6 @@ private let scrolls = Array(repeating: ScrollGesture.Response.pass, count: 4)
   #expect(responses(to: [towardForward], from: both) == [.pass, .swipe(both)])
 }
 
-/// The sideways movement in all the moves up to the 6 pt decision picks the direction. AppKit's tracker starts from
-/// the move that decides and can lock onto the way it moves, so a swipe waits for a move the chosen way.
 @Test func aSwipeStartsOnlyFromAMoveTheWayTheGestureWent() {
   let back = CGVector(dx: 5, dy: 0)
   let smallBack = CGVector(dx: 2, dy: 0)
@@ -71,8 +66,6 @@ private let scrolls = Array(repeating: ScrollGesture.Response.pass, count: 4)
     "the net movement turned toward forward")
 }
 
-/// A swipe takes every event after it starts, so the content must not be stretched past its edge before then: it
-/// would never see the gesture end and spring back.
 @Test func atAnEdgeTheMovesBeforeTheDecisionNeverStretchTheContentPastIt() {
   let step = CGVector(dx: 2, dy: 0)
   #expect(responses(to: [step, step, step], from: [.back]) == [.pass, .drop, .drop, .swipe([.back])])
@@ -89,8 +82,6 @@ private let scrolls = Array(repeating: ScrollGesture.Response.pass, count: 4)
   #expect(responses(to: [CGVector(dx: 4, dy: 8), towardBack, towardBack], from: both) == scrolls)
 }
 
-/// The moves before the decision reach the content, so they can bring it to its edge. Only a new gesture swipes from
-/// there.
 @Test func aGestureThatBringsTheContentToItsEdgeKeepsScrolling() {
   var gesture = ScrollGesture()
   let step = CGVector(dx: -2, dy: 0)
@@ -159,7 +150,6 @@ private let scrolls = Array(repeating: ScrollGesture.Response.pass, count: 4)
   #expect(swipe.commit(amount: 0.6, phase: .changed) == nil)
 }
 
-/// The smallest window's board: five 200 pt columns with their gaps and padding in a 728 pt page.
 private func columns(at offset: CGFloat, content: CGFloat = 1_080, visible: CGFloat = 728) -> ScrollGeometry {
   ScrollGeometry(
     contentOffset: CGPoint(x: offset, y: 0), contentSize: CGSize(width: content, height: 400),
@@ -189,9 +179,7 @@ private func columns(at offset: CGFloat, content: CGFloat = 1_080, visible: CGFl
     "an offset history restored before the window grew")
 }
 
-/// Part of the serialized `PaletteWindowTests`, because it hosts the board window.
 extension PaletteWindowTests {
-  /// At the smallest window the five columns are wider than the board, so they scroll sideways.
   @Test func theBoardLetsScrollSwipesStartOnlyAtTheColumnsEdgesAndDiscreteSwipesAnywhere() async throws {
     let hosted = try await host([task("T-1", .idle)], showing: .board())
     defer { hosted.close() }

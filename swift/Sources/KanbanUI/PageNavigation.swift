@@ -4,8 +4,6 @@ import SwiftUI
 public enum PageDirection: Sendable {
   case back, forward
 
-  /// Where a scroll swipe may start over content that scrolls sideways, as in Safari: back once the content is
-  /// scrolled to its leading edge, forward once to its trailing edge, within a point. Content that fits is at both.
   static func scrollSwipes(over geometry: ScrollGeometry) -> Set<PageDirection> {
     let offset = geometry.contentOffset.x
     let leading = -geometry.contentInsets.leading
@@ -20,40 +18,25 @@ public enum PageDirection: Sendable {
   }
 }
 
-/// What the reader reports: a running swipe, or a single step back or forward.
 enum PageNavigationUpdate {
-  /// The swipe follows the fingers: positive amounts reveal the previous page, negative ones the
-  /// next, and 1 means a whole page. Amounts past a page that has no neighbor are dampened.
+  /// Positive amounts reveal the previous page, negative ones the next, and 1 means a whole page.
   case progress(CGFloat)
-  /// The pages finished moving. `committed` is the direction the user swiped through, or nil
-  /// when the swipe fell short and the page slid back.
   case finished(committed: PageDirection?)
   case swipeStep(PageDirection)
   case mouseButton(PageDirection)
 }
 
-/// Turns the system's “Swipe between pages” gestures and the mouse's back and forward buttons
-/// into page navigation for the window of the view it backs. SwiftUI has no API for either.
-///
-/// AppKit delivers the gesture in one of two forms, chosen in System Settings: scroll events that
-/// `trackSwipeEvent` follows (scroll with one finger on a Magic Mouse, or with two on a trackpad),
-/// or discrete swipe events (swipe with two fingers on a Magic Mouse, or with three on a
-/// trackpad). The reader handles both and leaves every other scroll to the views under it.
-/// Swipes start only over the backing view; the mouse buttons work anywhere in the window, as in
-/// Finder.
+/// SwiftUI has no API for page swipes or the mouse's side buttons. AppKit delivers a page swipe in one of two forms,
+/// chosen in System Settings: scroll events that `trackSwipeEvent` follows, or discrete swipe events.
 struct PageNavigationReader: NSViewRepresentable {
   let navigationEnabled: Bool
-  /// Page turns and the overlays that cover the pages take precedence over starting a swipe.
   let swipesEnabled: Bool
-  /// Where a scroll swipe may start, from `PageDirection.scrollSwipes(over:)` when the content under the reader
-  /// scrolls sideways. Discrete swipes never scroll, so they ignore it.
   let scrollSwipeDirections: Set<PageDirection>
   let canGoBack: Bool
   let canGoForward: Bool
   /// Changing it stops a running swipe, so it cannot commit after the page changed under it.
   let cancellation: Int
   let update: (PageNavigationUpdate) -> Void
-  /// Returns true for a key the board took, which then goes no further.
   let keyDown: (NSEvent) -> Bool
   let flagsChanged: (NSEvent) -> Void
   let keyWindowChanged: () -> Void
@@ -156,7 +139,6 @@ struct PageNavigationReader: NSViewRepresentable {
       if gesture.isSwiping { cancelRequested = true }
     }
 
-    /// Mice number the side buttons 3 (back) and 4 (forward), counting the left button as 0.
     private func handleMouseButton(_ event: NSEvent) -> NSEvent? {
       guard let configuration else { return event }
       switch event.buttonNumber {
@@ -232,8 +214,6 @@ struct PageNavigationReader: NSViewRepresentable {
   }
 }
 
-/// One trackpad or Magic Mouse gesture, followed through its scroll events. Its first movement decides whether it
-/// scrolls the views under the reader or swipes between pages.
 struct ScrollGesture {
   struct Event {
     var phase: NSEvent.Phase = []
@@ -244,16 +224,13 @@ struct ScrollGesture {
   }
 
   enum Response: Equatable {
-    /// The event goes on to the views under the reader.
     case pass
     case drop
-    /// The event starts a swipe, which turns the page only toward `directions`.
     case swipe(Set<PageDirection>)
   }
 
   private enum State {
     case idle
-    /// Fingers are down and the first movement decides between a swipe and a scroll.
     case undecided(swipeDirections: Set<PageDirection>, travel: CGSize, sideways: CGFloat)
     case scrolling
     case swiping
@@ -276,7 +253,7 @@ struct ScrollGesture {
   }
 
   /// `swipeDirections` counts only as a gesture begins. The moves before the decision can still scroll the content, so
-  /// a gesture that brings it to its edge keeps scrolling. `swipesEnabled` counts only when a move could start a swipe.
+  /// a gesture that brings it to its edge keeps scrolling.
   mutating func receive(
     _ event: Event, swipeDirections: Set<PageDirection>, swipesEnabled: @autoclosure () -> Bool,
     trackerRunning: @autoclosure () -> Bool
@@ -336,7 +313,6 @@ struct ScrollGesture {
   }
 }
 
-/// A swipe AppKit's tracker runs. It turns the page only toward a direction it started with that has a page.
 struct TrackedSwipe {
   let directions: Set<PageDirection>
 

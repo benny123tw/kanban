@@ -156,8 +156,6 @@ struct AgentsToolsSettingsView: View {
     .id(SettingsRowID.logs)
   }
 
-  // MARK: Text
-
   static func agentLine(_ agent: AgentHealth, now: UInt64) -> String {
     let state =
       switch agent.hookState {

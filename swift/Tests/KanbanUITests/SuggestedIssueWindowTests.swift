@@ -5,8 +5,6 @@ import Testing
 
 @testable import KanbanUI
 
-/// The issue that a branch names, on its card and in the detail. Part of the serialized `PaletteWindowTests`, because
-/// these tests host the board window.
 extension PaletteWindowTests {
   private static func suggesting(_ suggestion: IssueSuggestion) -> TaskView {
     task("KAN-33", .working, updated: 1_000_000_000, suggestion: suggestion)

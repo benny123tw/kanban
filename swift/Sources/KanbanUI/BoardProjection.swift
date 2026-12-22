@@ -49,7 +49,6 @@ enum CursorMove {
 public struct AgentBadge: Hashable, Sendable {
   public let name: String
   public let initial: String
-  /// The agent whose mark to draw; nil for an agent Kanban has no mark for.
   public let mark: HookAgent?
 
   public init(agent: String) {
@@ -75,14 +74,11 @@ public struct TaskCard: Identifiable, Hashable, Sendable {
   public let id: String
   public let title: String
   public let column: BoardColumn
-  /// Idle, Stale, or Open for Waiting-for-next cards.
   public let label: String?
-  /// Shown only on Blocked cards.
   public let blockedReason: String?
   public let agents: [AgentBadge]
   public let sessionCount: Int
   public let branch: String?
-  /// Where the newest session that ran in a known repository ran.
   public let repositoryID: String?
   public let updatedMs: UInt64
   public let note: String?
@@ -91,7 +87,6 @@ public struct TaskCard: Identifiable, Hashable, Sendable {
   public let pinned: Bool
   public let snoozedUntilMs: UInt64?
   public let issue: LinkedIssue?
-  /// The issue that the branch names, until the task has one
   let suggestion: IssueSuggestion?
 
   init(task: TaskView) {
@@ -123,8 +118,7 @@ public struct TaskCard: Identifiable, Hashable, Sendable {
     suggestion = task.suggestion
   }
 
-  /// A done task has no next step to take, so it shows only what it was for. Core already falls
-  /// back from a next step to the newest note, so the source decides the prefix.
+  /// Core already falls back from a next step to the newest note, so the source decides the prefix.
   private static func note(_ task: TaskView) -> String? {
     let intent = task.intent.map(\.text).flatMap(nonEmpty).flatMap { $0 == nonEmpty(task.title) ? nil : $0 }
     guard task.rollup != .done else { return intent }
@@ -150,7 +144,6 @@ public struct TaskCard: Identifiable, Hashable, Sendable {
     }
   }
 
-  /// Board cards show the issue and the last update; the Done list shows when the task finished.
   public func accessibilityLabel(
     now: UInt64, speakingFinish: Bool = false, speakingIssue: Bool = false, times: SnoozeTimes = SnoozeTimes()
   ) -> String {
@@ -189,7 +182,6 @@ public struct TaskGroup: Identifiable, Hashable, Sendable {
   public var id: String { title }
 }
 
-/// A task that asks for you, or one that you snoozed.
 public struct AttentionItem: Identifiable, Hashable, Sendable {
   public let id: String
   public let title: String
@@ -200,7 +192,6 @@ public struct AttentionItem: Identifiable, Hashable, Sendable {
   public let updatedMs: UInt64
   public let pinned: Bool
   public let snoozedUntilMs: UInt64?
-  /// The project or repository the task is from, which the rows under Needs you show.
   public let tag: String?
 
   init(task: TaskView, status: StatusKind, text: String, agent: String?, tag: String?) {
@@ -235,7 +226,6 @@ public struct HalfDoneItem: Identifiable, Hashable, Sendable {
 }
 
 public struct UnassignedItem: Identifiable, Hashable, Sendable {
-  /// The session key passed to `createTaskFromSession`, `assignSession`, and `dismissSessions`.
   public let id: String
   public let title: String
   public let agent: AgentBadge
@@ -248,23 +238,20 @@ public struct UnassignedItem: Identifiable, Hashable, Sendable {
   }
 }
 
-/// Where a session is: in one of the sidebar's two lists, or assigned to a task.
 enum SessionPlace: Hashable, Sendable {
   case unassigned, dismissed
   case task(String)
 }
 
-/// Without the snoozed tasks, as the popover's sections and the groups under Needs you are.
+/// Without the snoozed tasks.
 public struct BoardCounts: Hashable, Sendable {
   public var needsYou = 0
   public var blocked = 0
   public var working = 0
 
-  /// Needs you plus blocked: the menu bar number and the sidebar count.
   public var attention: Int { needsYou + blocked }
 }
 
-/// Everything the board and popover show, computed once per snapshot.
 public struct BoardProjection: Sendable {
   public static let doneLimit = 10
   public static let popoverAttentionLimit = 5
@@ -274,7 +261,6 @@ public struct BoardProjection: Sendable {
   public let nowMs: UInt64
   public let doneOverflow: Int
   public let attention: [AttentionItem]
-  /// Every snoozed task whatever its state, the first to end first.
   public let snoozed: [AttentionItem]
   public let halfDone: [HalfDoneItem]
   public let unassigned: [UnassignedItem]
@@ -283,17 +269,13 @@ public struct BoardProjection: Sendable {
   public let openTaskCount: Int
   public let taskCount: Int
   public let skippedLines: UInt64
-  /// In the order the core found them, empty groups left out.
   public let catchUp: [CatchUpRowGroup]
-  /// Kanban could not read what the user has seen, so nothing can be called new.
   public let catchUpUnavailable: Bool
   public let index: ProjectIndex
   let linkedTasks: [IssueSystem: UInt64]
-  /// The connected servers
   let issueServers: [IssueServer]
-  /// Every done task, newest first. Cards for all of them are built only when asked for, so a
-  /// long Done list slows neither a live publish nor a palette keystroke. The Done column keeps
-  /// only `doneLimit`.
+  /// Cards for all of them are built only when asked for, so a long Done list slows neither a live publish nor a
+  /// palette keystroke.
   let doneTasks: [TaskView]
   let archivedTasks: [TaskView]
   private let tasksByID: [[UInt8]: TaskView]
@@ -359,7 +341,6 @@ public struct BoardProjection: Sendable {
     self.counts = counts
   }
 
-  /// An empty board, shown while the first snapshot loads.
   public static func empty(now: UInt64) -> Self {
     Self(snapshot: BoardSnapshot(nowMs: now, tasks: [], unassigned: [], badEventLines: 0, badTaskLines: 0))
   }
@@ -397,7 +378,6 @@ public struct BoardProjection: Sendable {
     Array(cards(in: .working).filter { $0.snoozedUntilMs == nil }.prefix(Self.popoverWorkingLimit))
   }
 
-  /// The tasks a session can be assigned to: every open task, in board order.
   public var assignableTasks: [TaskCard] {
     BoardColumn.allCases.filter { $0 != .done }.flatMap { cards(in: $0) }
   }
@@ -407,7 +387,6 @@ public struct BoardProjection: Sendable {
   var archivedCount: Int { archivedTasks.count }
   var archivedCards: [TaskCard] { archivedTasks.map(TaskCard.init) }
 
-  /// The order J and K walk: the board's column, except Done, which walks the whole Done list.
   public func navigableCards(in column: BoardColumn) -> [TaskCard] {
     column == .done ? doneCards : cards(in: column)
   }
@@ -417,7 +396,6 @@ public struct BoardProjection: Sendable {
       ?? (doneTasks.contains { $0.id == taskID } ? .done : nil)
   }
 
-  /// Only drawn cards: unlike J and K in the detail, the cursor never reaches the Done overflow.
   func cursorTarget(_ move: CursorMove, from taskID: String?) -> String? {
     let columns = BoardColumn.allCases.map(cards(in:)).filter { !$0.isEmpty }
     guard let column = columns.firstIndex(where: { $0.contains { $0.id == taskID } }),
@@ -450,8 +428,7 @@ public struct BoardProjection: Sendable {
     }
   }
 
-  /// Done tasks by the calendar day they finished, in the given calendar's time zone. `now` is
-  /// the live clock: the snapshot's time stops while nothing changes, even across midnight.
+  /// `now` is the live clock: the snapshot's time stops while nothing changes, even across midnight.
   public func doneGroups(now nowMs: UInt64, calendar: Calendar = .current) -> [TaskGroup] {
     let now = Date(timeIntervalSince1970: TimeInterval(nowMs) / 1000)
     // Each boundary is its own day's start: a day that begins at 01:00 after a DST change must not
@@ -560,8 +537,8 @@ extension SessionState {
 }
 
 extension TaskView {
-  /// None for a done task. A task that needs you takes only the waiting session's command, because
-  /// another session's would resume the wrong conversation.
+  /// A task that needs you takes only the waiting session's command, because another session's would resume the wrong
+  /// conversation.
   var resumeCommand: String? {
     switch rollup {
     case .done: nil
@@ -572,14 +549,12 @@ extension TaskView {
 }
 
 extension Sequence {
-  /// Pinned tasks lead, and both halves keep their order.
   func pinnedFirst(_ pinned: (Element) -> Bool) -> [Element] {
     filter(pinned) + filter { !pinned($0) }
   }
 }
 
 extension [SessionView] {
-  /// Newest activity first; ties keep log order.
   var newestFirst: [SessionView] {
     enumerated().sorted { ($0.element.lastEventMs, $1.offset) > ($1.element.lastEventMs, $0.offset) }
       .map(\.element)
@@ -587,7 +562,6 @@ extension [SessionView] {
 }
 
 extension Date {
-  /// The form that `RelativeTime` and the core use
   var ms: UInt64 { UInt64(max(timeIntervalSince1970, 0) * 1_000) }
 }
 
@@ -604,7 +578,6 @@ public enum RelativeTime {
     }
   }
 
-  /// For labels such as “edited 3m ago”. Past a week it is the date alone.
   public static func ago(_ ms: UInt64, now: UInt64) -> String {
     switch age(ms, now: now) {
     case ..<10: return "just now"

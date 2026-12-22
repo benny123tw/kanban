@@ -2,17 +2,16 @@ import AppKit
 import Testing
 
 extension Trait where Self == TimeLimitTrait {
-  /// For every test that waits. The limit only ends a hang, so it is far above what the slowest runner needs.
+  /// The limit only ends a hang, so it is far above what the slowest runner needs.
   static var endsHangs: Self { .timeLimit(.minutes(3)) }
 }
 
 extension Trait where Self == OpensHolds {
-  /// For every test that uses a `Hold`, beside `.endsHangs`.
   static var opensHolds: Self { Self() }
 }
 
-/// Opens a test's holds once the test ends, fails or reaches its time limit. The limit only cancels the test's task,
-/// which wakes neither a thread that waits at a hold nor a test that awaits what that thread does.
+/// The time limit only cancels the test's task, which wakes neither a thread that waits at a hold nor a test that
+/// awaits what that thread does.
 struct OpensHolds: TestTrait, SuiteTrait, TestScoping {
   @TaskLocal fileprivate static var holds: Holds?
 
@@ -53,8 +52,7 @@ struct OpensHolds: TestTrait, SuiteTrait, TestScoping {
   }
 }
 
-/// Waits until `condition` holds, however long that takes. The test's time limit cancels a wait that hangs, which then
-/// returns false, so every caller needs `.endsHangs`. With a `window`, its views keep updating meanwhile.
+/// The test's time limit cancels a wait that hangs, which then returns false, so every caller needs `.endsHangs`.
 @MainActor
 func eventually(
   in window: NSWindow? = nil, sourceLocation: SourceLocation = #_sourceLocation, _ condition: () async throws -> Bool
@@ -73,11 +71,9 @@ func eventually(
 }
 
 extension NSWindow {
-  /// Applies what has changed in the window's views so far, without waiting for anything that takes time: a read off
-  /// the main actor or an animation needs `eventually`.
-  ///
   /// A change can cause the next one, such as a view that asks for the keyboard once it appears, and a nested run loop
-  /// leaves main queue work alone, so this takes turns with the main actor.
+  /// leaves main queue work alone, so this takes turns with the main actor. A read off the main actor or an animation
+  /// needs `eventually`.
   @MainActor
   func update() async {
     for _ in 0..<4 {
@@ -93,8 +89,7 @@ extension NSWindow {
   }
 }
 
-/// Holds reads or writes off the main actor until the test lets them go on. It holds nothing in a test without
-/// `.endsHangs` and `.opensHolds`, where nothing would end a hang.
+/// Holds nothing in a test without `.endsHangs` and `.opensHolds`, where nothing would end a hang.
 final class Hold: @unchecked Sendable {
   private let condition = NSCondition()
   private let test = Test.current?.name ?? "a test"
@@ -110,7 +105,6 @@ final class Hold: @unchecked Sendable {
     holds?.add(self)
   }
 
-  /// How often something came to wait here.
   var arrivals: Int { condition.withLock { arrived } }
 
   func wait() {
@@ -122,7 +116,6 @@ final class Hold: @unchecked Sendable {
     }
   }
 
-  /// Lets one go on, the next one if none waits yet.
   func release() {
     expectScope()
     condition.withLock {
@@ -131,7 +124,6 @@ final class Hold: @unchecked Sendable {
     }
   }
 
-  /// Lets everything go on, now and later.
   func open() {
     expectScope()
     condition.withLock {

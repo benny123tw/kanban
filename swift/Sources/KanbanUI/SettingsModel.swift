@@ -39,7 +39,6 @@ public final class SettingsModel {
   public private(set) var replaceErrors: [String] = []
   public private(set) var requestingNotifications = false
   private(set) var checkedAt: Date?
-  /// The event log's size on disk, archives included. Nil until read, or when the data folder can't be listed.
   var eventLogBytes: UInt64? { eventLogReading.value ?? nil }
   public let dataDirectory: String
   let workflow: AgentWorkflowModel
@@ -57,7 +56,6 @@ public final class SettingsModel {
     }
   }
 
-  /// Kept with the other settings of the app, because only the app asks the servers.
   public var suggestsIssues: Bool {
     didSet {
       defaults.set(suggestsIssues, forKey: Self.suggestsIssuesKey)
@@ -138,7 +136,6 @@ public final class SettingsModel {
     }
   }
 
-  /// Reads the report and the notification setting; it never asks for notification permission.
   public func refresh() async {
     generation += 1
     let current = generation
@@ -164,14 +161,13 @@ public final class SettingsModel {
     checking = false
   }
 
-  /// Reads only the notification setting, which System Settings changes without telling Kanban.
+  /// System Settings changes it without telling Kanban.
   public func rereadNotifications() async {
     let read = notificationReading.start()
     let authorization = await service.notificationAuthorization()
     notificationReading.show(authorization, from: read)
   }
 
-  /// Reads only the event log's size, which grows while Settings is closed.
   func rereadEventLog() async {
     let read = eventLogReading.start()
     let bytes = await EventLog.bytes(in: dataDirectory)
@@ -223,7 +219,6 @@ struct LatestReading<Value> {
     return started
   }
 
-  /// Returns whether `reading` was the latest one.
   @discardableResult
   mutating func show(_ value: Value, from reading: Int) -> Bool {
     guard reading > shownFrom else { return false }
@@ -233,13 +228,11 @@ struct LatestReading<Value> {
   }
 }
 
-/// What Agents & Tools says about the last health check, in the sidebar and atop its pane.
 enum HealthStatus: Equatable {
   case checking
   case failed(String)
-  /// The installed tools wait for Replace Tools.
   case toolsDiffer
-  /// The report's warnings, never empty.
+  /// Never empty.
   case problems([HealthFinding])
   case healthy(connectedAgents: Int)
 
@@ -277,7 +270,6 @@ enum HealthStatus: Equatable {
 }
 
 enum EventLog {
-  /// Nil when the folder can't be listed.
   static func bytes(in directory: String) async -> UInt64? {
     await runBlocking { KanbanBindings.eventLogBytes(dataDir: directory) }
   }

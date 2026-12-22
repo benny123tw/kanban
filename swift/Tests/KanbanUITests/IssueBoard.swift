@@ -10,7 +10,6 @@ func issueServer(_ system: IssueSystem, id: String? = nil) -> IssueServer {
   return IssueServer(id: id ?? system.name, system: system, address: parsed, trustedCertificate: nil)
 }
 
-/// An issue as the core reports it, with the address that it builds. A key with a `#` is Gitea's.
 func taskIssue(
   _ key: String, title: String = "Login redirect drops the query string", status: String? = "In Progress",
   assignee: String? = "Dana Reyes", readMs: UInt64 = 0, tried: UInt64? = nil, problem: IssueProblem? = nil,
@@ -34,7 +33,6 @@ func issueSuggestion(
   return IssueSuggestion(system: key.contains("#") ? .gitea : .jira, key: key, values: values, branch: branch)
 }
 
-/// Stands in for the servers and the keychain.
 final class FakeIssueService: IssueService, @unchecked Sendable {
   private final class Read: ReadIssue, @unchecked Sendable {
     let issue: TaskIssue
@@ -61,24 +59,18 @@ final class FakeIssueService: IssueService, @unchecked Sendable {
   private let lock = NSLock()
   private var allCalls: [Call] = []
   private var answered = 0
-  /// By the typed text. Another text gives an error as the core does for one that names no issue.
   nonisolated(unsafe) var issues: [String: Result<TaskIssue, IssueReadError>] = [:]
   nonisolated(unsafe) var writeError: BoardError?
   nonisolated(unsafe) var refreshError: BoardError?
-  /// What a refresh returns: whether a server did not answer at all
   nonisolated(unsafe) var unanswered = false
-  /// Changes the board that the model reads, as a write to the logs does.
   nonisolated(unsafe) var onLink: @Sendable (String, TaskIssue?) -> Void = { _, _ in }
-  /// The key when the task got the suggested issue, and nil when it was not this one
   nonisolated(unsafe) var onAnswer: @Sendable (String, String?) -> Void = { _, _ in }
   nonisolated(unsafe) var onRefresh: @Sendable (IssuesToRefresh) -> Void = { _ in }
-  /// Each holds its call before the answer.
   nonisolated(unsafe) var reads: Hold?
   nonisolated(unsafe) var refreshes: Hold?
   nonisolated(unsafe) var stops: Hold?
 
   var calls: [Call] { lock.withLock { allCalls } }
-  /// The refreshes of more than one task's issue
   var rounds: Int {
     calls.count {
       guard case .refresh(let which) = $0 else { return false }
@@ -86,7 +78,6 @@ final class FakeIssueService: IssueService, @unchecked Sendable {
       return true
     }
   }
-  /// How many calls of `readIssue` have an answer
   var readAnswers: Int { lock.withLock { answered } }
 
   private func note(_ call: Call) { lock.withLock { allCalls.append(call) } }
@@ -145,7 +136,6 @@ final class FakeIssueService: IssueService, @unchecked Sendable {
   }
 }
 
-/// Counts calls from any thread
 final class CallCount: @unchecked Sendable {
   private let lock = NSLock()
   private var value = 0
@@ -155,17 +145,14 @@ final class CallCount: @unchecked Sendable {
   func add() { lock.withLock { value += 1 } }
 }
 
-/// A time to wait, which passes only when a test says so
 final class RoundTimer: @unchecked Sendable {
   private let lock = NSLock()
   private var sleepers: [Int: CheckedContinuation<Void, any Error>] = [:]
   private var asked: [Duration] = []
   private var cancelled = 0
 
-  /// The sleeps that are on
   var sleeping: Int { lock.withLock { sleepers.count } }
   var durations: [Duration] { lock.withLock { asked } }
-  /// How many sleeps were cut short
   var cancellations: Int { lock.withLock { cancelled } }
 
   @Sendable func sleep(_ duration: Duration) async throws {
@@ -202,7 +189,6 @@ final class RoundTimer: @unchecked Sendable {
   }
 }
 
-/// A pull-mode board whose tasks a test sets, with the issues, the browser, and the clock replaced.
 @MainActor
 final class IssueBoard {
   private final class Time { var now = ContinuousClock.now }
@@ -213,9 +199,7 @@ final class IssueBoard {
   let copied = CopiedText()
   let directory: TemporaryDirectory
   let model: BoardModel
-  /// The pages the browser was asked to show
   var opened: [String] { browser.pages }
-  /// What VoiceOver was told
   var announced: [String] { voice.texts }
   private let browser: Browser
   private let voice: Voice

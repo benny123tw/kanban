@@ -18,8 +18,7 @@ public enum Theme {
   public static let cardBorder = Color.neutralOverlay(0.07)
   public static let cardBorderStrong = Color.neutralOverlay(0.13)
   public static let cardSelectionRing = Color(nsColor: .controlAccentColor)
-  /// Drawn inside `cardSelectionRing`. It is `inkTertiary` where the accent alone falls under 3:1 on `card`,
-  /// and clear elsewhere.
+  /// The accent alone can fall under 3:1 on `card`.
   public static let cardSelectionRingBacking = Color(nsColor: NSColor(name: nil) { appearance in
     var environment = EnvironmentValues()
     environment.colorScheme = appearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua ? .dark : .light
@@ -27,23 +26,18 @@ public enum Theme {
       accent: cardSelectionRing.resolve(in: environment), on: card.resolve(in: environment))
     return needed ? NSColor(Color(inkTertiary.resolve(in: environment))) : .clear
   })
-  /// The backing of each row in a selection of several rows on Catch Up or in the sidebar's session lists.
   public static let rowMultiSelected = Color(nsColor: NSColor(name: nil) { appearance in
     let dark = appearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
     return NSColor.controlAccentColor.withAlphaComponent(dark ? 0.16 : 0.12)
   })
   public static let field = Color.neutralOverlay(0.04)
   static let tagFill = Color.neutralOverlay(0.06)
-  /// The dashes around an issue that a branch names, which is not the task's yet
   static let suggestionBorder = Color.neutralOverlay(0.20)
   public static let tile = Color(light: 0xEFEFF2, dark: 0x17181B)
   public static let markTile = Color(light: 0xE7E7EC, dark: 0x1F2024)
   public static let tileBorder = Color.neutralOverlay(0.08)
-  /// The task detail's properties column.
   public static let properties = Color(light: 0xF5F5F7, dark: 0x0D0E10)
-  /// Shades the page a swipe reveals, until it is fully uncovered.
   public static let swipeShade = Color(light: 0x000000, dark: 0x000000, lightOpacity: 0.12, darkOpacity: 0.28)
-  /// Shadow on the leading edge of the page a swipe moves over the other.
   public static let swipeShadow = Color(light: 0x000000, dark: 0x000000, lightOpacity: 0.16, darkOpacity: 0.35)
 
   public static let ink = Color(light: 0x191A1F, dark: 0xEDEDEF)
@@ -60,26 +54,19 @@ public enum Theme {
   public static let working = Color(light: 0x2169BD, dark: 0x4EA7FC)
   public static let waiting = Color(light: 0x676972, dark: 0x808189)
   public static let done = Color(light: 0x767781, dark: 0x63646A)
-  /// Something the user asked for worked: setup checks and Copied. It is not a task status.
   public static let success = Color(light: 0x1D944F, dark: 0x2FA866)
 
-  /// Opens a page in the browser. It is not a task status.
   static let link = Color(nsColor: .linkColor)
 
-  /// Setup guide: an agent card that is picked or hovered, and its picked outline.
   public static let pickSelected = Color(light: 0xEBEBF0, dark: 0x17181C)
   public static let pickBorderSelected = Color.neutralOverlay(0.34)
-  /// A card a dragged session would land on.
   public static let dropTarget = working.opacity(0.85)
-  /// Setup progress dots for steps not reached yet.
   public static let progressTodo = Color(light: 0xD9DAE0, dark: 0x2A2B30)
   public static let notificationPreview = Color(
     light: 0xF0F0F4, dark: 0x28292E, lightOpacity: 0.72, darkOpacity: 0.72)
-  /// The intro's lights: a low one under the board, and the one behind the mark with its ring.
   static let introAmbient = Color(light: 0x6E96DC, dark: 0x6E96DC, lightOpacity: 0.16, darkOpacity: 0.16)
   static let introGlow = Color(light: 0x6E96DC, dark: 0xE1E8F5, lightOpacity: 0.20, darkOpacity: 0.20)
   static let introRing = Color(light: 0x6E96DC, dark: 0xE1E8F5)
-  /// Claude's brand clay, used only for its mark.
   public static let claudeMark = Color(light: 0xD97757, dark: 0xD97757)
 
   static let rowDivider = Color.neutralOverlay(0.04)
@@ -131,16 +118,13 @@ public enum Theme {
     public static let popoverRowRadius: CGFloat = 10
     static let snoozePickerWidth: CGFloat = 464
     static let snoozeCalendarWidth: CGFloat = 210
-    /// A day, a common time, and the time field.
     static let snoozeCellHeight: CGFloat = 28
     public static let avatarSize: CGFloat = 18
     public static let avatarMarkSize: CGFloat = 11
     public static let emptyTileSize: CGFloat = 36
     public static let emptyTileRadius: CGFloat = 9
     public static let emptyTextMaxWidth: CGFloat = 380
-    /// 980 pt including the 48 pt side padding.
     public static let detailMainMaxWidth: CGFloat = 884
-    /// A detail's buttons move below the title rather than leave it less than this.
     static let detailTitleMinWidth: CGFloat = 160
     /// The buttons of a suggested issue move below its text rather than leave it less than this.
     static let suggestionMinWidth: CGFloat = 260
@@ -213,17 +197,12 @@ public enum Theme {
     public static let hover = Animation.easeOut(duration: hoverDuration)
     public static let disclosure = Animation.easeInOut(duration: 0.2)
     public static let halfPageScroll = Animation.easeOut(duration: 0.15)
-    /// The palette grows from this scale as it fades in.
     public static let paletteScale: CGFloat = 0.97
-    /// One working-glyph turn.
     public static let workingTurn: Double = 1.2
-    /// One refresh-icon turn, and the shortest a shown spin lasts.
     public static let refreshTurn: Duration = .milliseconds(640)
-    /// Waits shorter than this show no spinner.
     public static let loaderDelay: Duration = .milliseconds(300)
-    /// Dims what a running attempt is about to replace, once it has taken as long as `loaderDelay`.
+    /// The delay is `loaderDelay` in seconds.
     static let stale = Animation.easeOut(duration: hoverDuration).delay(0.3)
-    /// A check's disc grows a little past its edge and settles.
     static let checkFill = Animation.timingCurve(0.34, 1.56, 0.64, 1, duration: 0.36)
     static let checkDraw = Animation.timingCurve(0.65, 0, 0.35, 1, duration: 0.26)
     static let checkLeave = Animation.easeIn(duration: 0.14)

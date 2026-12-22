@@ -145,8 +145,6 @@ private let commandR = KeyChord("r")
   }
 }
 
-/// The board window and the popover bind their buttons through the keymap, so a rebinding must
-/// reach SwiftUI's key equivalents without a relaunch.
 @MainActor
 @Test func popoverButtonsFollowARebindingWithoutRelaunch() async throws {
   let keymap = TemporaryKeymap()
