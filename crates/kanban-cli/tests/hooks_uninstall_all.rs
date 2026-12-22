@@ -57,7 +57,6 @@ impl Setup {
         json
     }
 
-    /// Installs the agent's hooks next to a handler of the user's, and returns the config.
     fn install(&self, agent: &str, directory: &str) -> Config {
         let (variable, file) = match agent {
             "claude" => ("CLAUDE_CONFIG_DIR", "settings.json"),
@@ -89,7 +88,6 @@ impl Config {
         fs::read(&self.path).unwrap() == self.installed && self.backups() == 1
     }
 
-    /// Only the user's own handler is left, and a backup holds the config as it was.
     fn is_removed(&self, report: &Value) -> bool {
         let left: Value = serde_json::from_slice(&fs::read(&self.path).unwrap()).unwrap();
         let backup = report["backup_path"].as_str().unwrap();
@@ -479,7 +477,6 @@ fn a_hook_config_that_cannot_be_read_leaves_the_instructions_alone() {
     assert!(setup.path(".kanban/instructions.json").exists());
 }
 
-/// The words of the command that deletes only Kanban's files from `~/.kanban/bin`.
 fn delete_tools_command(text: &str) -> Vec<&str> {
     let start = text.find("cd ~/.kanban/bin && rm -f ").unwrap();
     let mut words = Vec::new();
@@ -550,7 +547,6 @@ fn uninstall_takes_exactly_one_of_agent_and_all() {
     }
 }
 
-/// Runs the command as the foreground process of a terminal of its own.
 fn run_in_a_terminal(command: &mut Command) -> Output {
     let (mut controller, mut terminal) = (-1, -1);
     let opened = unsafe {

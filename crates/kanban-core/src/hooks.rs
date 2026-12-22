@@ -227,7 +227,6 @@ pub fn status(home: &HookHome, agent: Agent) -> HookReport {
     report(home, agent, Action::Status)
 }
 
-/// Backup names use UTC. If a name exists, use the next available second.
 pub fn plan_install(home: &HookHome, agent: Agent, timestamp_ms: u64) -> HookReport {
     report(home, agent, Action::Plan(timestamp_ms))
 }
@@ -246,10 +245,8 @@ pub struct UninstallAllReport {
     pub instructions: Vec<InstructionsReport>,
 }
 
-/// Uninstalls the hooks from every config either agent can use: the ones that `home` and the login shell
-/// name, and the defaults. Then removes the agent instructions that Kanban has a record of. Reports the
-/// configs that held hooks and every recorded file. Changes nothing if the login shell or the record cannot
-/// be read, or if a file cannot be checked, in which case it reports only those files.
+/// Changes nothing if the login shell or the record cannot be read, or if a file cannot be checked, in which case it
+/// reports only those files.
 pub fn uninstall_all(
     home: &HookHome,
     login_shell: &LoginShell,
@@ -473,7 +470,6 @@ struct Comparison {
 struct HandlerChange {
     event: &'static str,
     handler: Value,
-    /// The group and index of the handler to replace. Without one, the handler gets a group of its own.
     position: Option<(usize, usize)>,
 }
 

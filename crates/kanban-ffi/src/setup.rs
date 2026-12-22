@@ -91,7 +91,6 @@ pub enum ToolInstallState {
     Installed,
     Same,
     MissingSource,
-    /// The guide's Install found a tool already there and changed nothing.
     Kept,
 }
 
@@ -148,7 +147,6 @@ pub fn install_hooks(
         .collect())
 }
 
-/// The app's version and build number, from its `Info.plist`.
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
 pub struct BundleVersion {
     pub version: String,
@@ -211,11 +209,9 @@ pub struct ToolFile {
     pub matches_app: bool,
 }
 
-/// The pair Kanban last installed.
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
 pub struct ToolRecord {
     pub installed: BundleVersion,
-    /// The recorded pair this one replaced at launch.
     pub updated_from: Option<BundleVersion>,
 }
 
@@ -224,7 +220,6 @@ pub struct ToolsAssessment {
     pub state: ToolsState,
     pub files: Vec<ToolFile>,
     pub record: Option<ToolRecord>,
-    /// Both tools are the ones the record names.
     pub record_matches: bool,
 }
 
@@ -274,7 +269,6 @@ pub fn assess_tools(
     Ok(tools::assess(source_dir, home, bundle.map(Into::into).as_ref())?.into())
 }
 
-/// Finishes an interrupted replacement, then replaces the recorded pair if this app is newer.
 #[uniffi::export]
 pub fn update_tools_at_launch(
     source_dir: String,
@@ -294,8 +288,6 @@ pub fn update_tools_at_launch(
     })
 }
 
-/// Installs the app's copies and records the pair. The guide's Install passes `replace: false`, so it changes
-/// nothing once a tool is there; Settings' and the guide's Replace Tools pass `true`.
 #[uniffi::export]
 pub fn install_tools(
     source_dir: String,

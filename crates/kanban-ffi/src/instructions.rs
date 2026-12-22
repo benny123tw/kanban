@@ -33,7 +33,6 @@ impl From<core::InstructionsState> for InstructionsState {
 pub enum InstructionsChangeKind {
     Add,
     Update,
-    /// Records text that is already there. The file stays as it is.
     Adopt,
 }
 
@@ -47,31 +46,24 @@ impl From<core::ChangeKind> for InstructionsChangeKind {
     }
 }
 
-/// One change as the user previews it. `install_instructions` applies exactly this one or nothing.
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
 pub struct InstructionsChange {
     pub kind: InstructionsChangeKind,
-    /// The exact rule file, or the exact block with its markers.
     pub text: String,
-    /// Empty for `Adopt`.
     pub diff: String,
-    /// `None` when there is no file to back up.
     pub backup_path: Option<String>,
     pub token: String,
     pub timestamp_ms: u64,
 }
 
-/// Kanban's unchanged text in the agent's file. `uninstall_instructions` removes exactly this one or nothing.
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
 pub struct InstalledInstructions {
-    /// A newer Kanban can have installed it, so it is not always the text that this one would add.
     pub text: String,
     pub token: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
 pub struct InstructionsWarning {
-    /// Another file keeps the agent from loading the instructions.
     pub not_loaded: bool,
     pub message: String,
 }
@@ -79,17 +71,12 @@ pub struct InstructionsWarning {
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
 pub struct AgentInstructions {
     pub agent: HookAgent,
-    /// Where the agent looks for the file.
     pub file_path: String,
-    /// The file that `file_path` leads to. They differ when a link is on the way.
     pub resolved_path: Option<String>,
     pub state: InstructionsState,
-    /// Why Kanban leaves the text alone or cannot read it, and what the user can do.
     pub message: Option<String>,
     pub warnings: Vec<InstructionsWarning>,
-    /// `None` when the state is neither `Added` nor `UpdateAvailable`.
     pub installed: Option<InstalledInstructions>,
-    /// `None` when there is nothing to change, or nothing that Kanban may change.
     pub change: Option<InstructionsChange>,
 }
 
@@ -147,7 +134,6 @@ impl From<core::InstructionsReport> for InstructionsResult {
     }
 }
 
-/// What each agent has, and the change that Kanban could make. Writes nothing.
 #[uniffi::export]
 pub fn instructions_status(
     home: String,
@@ -165,8 +151,7 @@ pub fn instructions_status(
         .collect())
 }
 
-/// Applies a change that `instructions_status` returned. `token` and `timestamp_ms` are the ones in it. If the file,
-/// its location, or Kanban's record changed since, this writes nothing and the result has an error.
+/// `timestamp_ms` has to be the one of the previewed change, because it names the backup.
 #[uniffi::export]
 pub fn install_instructions(
     home: String,
@@ -180,8 +165,6 @@ pub fn install_instructions(
     Ok(core::install(&home, request(agent.into(), timestamp_ms), &token).into())
 }
 
-/// Removes the text that `instructions_status` returned as `installed`. `token` is the one in it. If the file, its
-/// location, or Kanban's record changed since, this writes nothing and the result has an error.
 #[uniffi::export]
 pub fn uninstall_instructions(
     home: String,

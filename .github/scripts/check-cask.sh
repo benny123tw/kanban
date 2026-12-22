@@ -55,7 +55,6 @@ install_cask() {
     [[ -d "$app" ]] || fail "brew install did not install $app."
 }
 zapped_paths() { sed -nE 's|^ *"~/(.*)",$|\1|p' "$tap/Casks/kanban.rb"; }
-# Adds an empty file or folder for every path in the cask's zap that does not exist yet.
 create_zapped_files() {
     local path
     while IFS= read -r path; do

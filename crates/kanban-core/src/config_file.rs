@@ -1,5 +1,3 @@
-//! Reads and replaces config files that also hold the user's own text.
-
 use std::ffi::OsString;
 use std::fs::{self, Metadata, OpenOptions, Permissions};
 use std::io::{self, Write};
@@ -22,7 +20,6 @@ pub(crate) fn exists(path: &Path) -> Result<bool, BoardError> {
         .map_err(|error| BoardError::io(path, error))
 }
 
-/// What is at `path` itself, without following a link there.
 pub(crate) fn entry_at(path: &Path) -> Result<Option<Metadata>, BoardError> {
     match fs::symlink_metadata(path) {
         Ok(metadata) => Ok(Some(metadata)),
@@ -40,7 +37,6 @@ pub(crate) fn directory_exists(path: &Path) -> Result<bool, BoardError> {
     }
 }
 
-/// The link that keeps a missing path from resolving: the path itself or a directory above it.
 pub(crate) fn dangling_link(path: &Path) -> Result<Option<&Path>, BoardError> {
     // A path that ends in a slash names the link's target. `as_path` drops the slash.
     let path = path.components().as_path();
@@ -88,7 +84,6 @@ pub(crate) fn read_file(path: &Path) -> Result<Option<FileContents>, BoardError>
     }))
 }
 
-/// Reads one of Kanban's own settings files. A missing one is None, and one from a newer version is an error.
 pub(crate) fn read_versioned<T: DeserializeOwned>(
     path: &Path,
     version: u64,
@@ -113,8 +108,7 @@ pub(crate) fn read_versioned<T: DeserializeOwned>(
         .map_err(|e| invalid_config(path, e))
 }
 
-/// Replaces one of Kanban's own files. The caller holds the lock that its writers share, so only a writer that was
-/// killed leaves a staged file.
+/// The caller holds the lock that its writers share, so only a writer that was killed leaves a staged file.
 pub(crate) fn replace_json(path: &Path, value: &impl Serialize) -> Result<(), BoardError> {
     let staged = sidecar(path, STAGED_SUFFIX);
     remove_if_present(&staged)?;
@@ -124,8 +118,8 @@ pub(crate) fn replace_json(path: &Path, value: &impl Serialize) -> Result<(), Bo
     StagedFile::write(staged, &bytes, None)?.rename(path)
 }
 
-/// One change to a config file that can also hold the user's own text. `path` is where the agent looks for the
-/// file and where its backup goes. `target` is the file `resolve` found there, and the one that changes.
+/// `path` is where the agent looks for the file and where its backup goes. `target` is the file `resolve` found there,
+/// and the one that changes.
 pub(crate) struct FileEdit<'a> {
     pub(crate) path: &'a Path,
     pub(crate) target: &'a Path,
@@ -135,8 +129,8 @@ pub(crate) struct FileEdit<'a> {
 }
 
 impl FileEdit<'_> {
-    /// Writes `bytes` to `staged` first, which must be next to `target` and must not exist. Sets `backup_path` as
-    /// soon as the backup exists, so that a later failure can still name it.
+    /// `staged` must be next to `target` and must not exist. Sets `backup_path` as soon as the backup exists, so that a
+    /// later failure can still name it.
     pub(crate) fn write(
         &self,
         staged: PathBuf,

@@ -10,7 +10,6 @@ use tempfile::TempDir;
 
 const AGENTS: [HookAgent; 2] = [HookAgent::Claude, HookAgent::Codex];
 
-/// A home with both agents' config directories and no instructions.
 struct Home(TempDir);
 
 impl Home {

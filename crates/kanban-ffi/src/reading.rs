@@ -11,8 +11,6 @@ use kanban_core::{
 
 use crate::{BoardError, BoardSnapshot, IssuesToRefresh, SessionDetail, TaskDetail};
 
-/// Finds the issues that branches name. Every reading of one board shares it, and so the remotes that Git was asked
-/// for.
 #[derive(Default)]
 pub(crate) struct Suggestions {
     on: AtomicBool,
@@ -28,7 +26,7 @@ impl Suggestions {
         self.on.load(Ordering::SeqCst)
     }
 
-    /// The answers about candidates only while they count. There can be thousands, and reading them takes time.
+    /// There can be thousands of candidates, and reading them takes time.
     pub(crate) fn copies(&self, store: &IssueCopyStore) -> IssueCopies {
         match self.are_on() {
             true => store.load_with_candidates(),
@@ -53,18 +51,15 @@ impl Suggestions {
     }
 }
 
-/// Everything the app shows comes from one of these: one read of the logs, with what the user had seen at the time.
 pub(crate) struct Reading {
     pub(crate) snapshot: core::BoardSnapshot,
     pub(crate) logs: Arc<BoardLogs>,
-    /// None when `seen.json` cannot be read, so that nothing can be called new.
     seen: Option<Seen>,
     catch_up: Option<Vec<CatchUpEntry>>,
     pub(crate) servers: IssueServers,
 }
 
 impl Reading {
-    /// `snapshot` projects `logs`.
     pub(crate) fn new(
         snapshot: core::BoardSnapshot,
         logs: Arc<BoardLogs>,
@@ -104,7 +99,6 @@ impl Reading {
         Ok(Self::new(snapshot, Arc::new(logs), seen, servers))
     }
 
-    /// The entries and the `unseen` of every page follow from this, the board, and the logs.
     pub(crate) fn same_seen(&self, other: &Self) -> bool {
         self.seen == other.seen
     }
@@ -138,7 +132,7 @@ impl Reading {
         }
     }
 
-    /// What the branches name, also the issues that were declined, whose copies say so while a branch names them
+    /// Declined issues belong in it, because a refresh drops the saved copy of a candidate that is not.
     pub(crate) fn candidates(&self) -> Vec<Candidate> {
         let named = self.snapshot.tasks.iter().filter_map(|task| {
             let issues = task.branch_issues.as_ref()?;
@@ -147,7 +141,6 @@ impl Reading {
         named.flatten().collect()
     }
 
-    /// The issue that the task is asked about, by the key that the app shows
     pub(crate) fn suggested(&self, task_id: &str, key: &str) -> Result<IssueValues, BoardError> {
         let task = self.snapshot.tasks.iter().find(|task| task.id == task_id);
         let suggested = task.and_then(|task| task.branch_issues.as_ref()?.suggested());

@@ -1,5 +1,3 @@
-//! Stops a command between two of its steps, then checks that the next command can carry on.
-
 use std::panic::{catch_unwind, AssertUnwindSafe};
 
 use super::*;
@@ -59,7 +57,6 @@ fn staged_record(home: &HookHome) -> PathBuf {
     sidecar(&record::path(&home.home), STAGED_SUFFIX)
 }
 
-/// A crash while a file is staged leaves the staged copy behind. Returns the copy of the agent's file.
 fn leave_staged_files(home: &HookHome) -> PathBuf {
     let staged = record::read(&home.home).unwrap()[0].staged_path().unwrap();
     assert!(staged.extension().is_none_or(|extension| extension != "md"));

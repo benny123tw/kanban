@@ -16,37 +16,27 @@ pub struct BoardSnapshot {
     pub bad_task_lines: u64,
     #[uniffi(default)]
     pub notification_ids: Vec<String>,
-    /// One for each snooze that has not been cleared. A reminder whose time has passed is here until the task is
-    /// done or snoozed again, so its notification may stay.
+    /// A reminder whose time has passed stays until the task is done or snoozed again, so its notification may stay.
     #[uniffi(default)]
     pub reminders: Vec<BoardReminder>,
     #[uniffi(default)]
     pub archived_tasks: Vec<TaskView>,
-    /// Sessions hidden from `unassigned`
     #[uniffi(default)]
     pub dismissed: Vec<SessionView>,
-    /// In the order the Catch Up page shows them
     #[uniffi(default)]
     pub catch_up: Vec<CatchUpEntry>,
-    /// `seen.json` cannot be read, so an empty `catch_up` does not mean that nothing changed.
     #[uniffi(default = false)]
     pub catch_up_unavailable: bool,
-    /// In the order of `projects.json`. Empty when it cannot be read, which the health report says.
     #[uniffi(default)]
     pub projects: Vec<Project>,
-    /// By name
     #[uniffi(default)]
     pub repositories: Vec<Repository>,
-    /// What each project and each repository shows. Needs you, notifications, and reminders stay with every task.
     #[uniffi(default)]
     pub scopes: Vec<ScopeMembers>,
-    /// How many of `tasks` have an issue of each system. A system without one is left out.
     #[uniffi(default)]
     pub linked_tasks: HashMap<IssueSystem, u64>,
-    /// How many of `tasks` have a branch that may name an issue of each connected system, in the same way
     #[uniffi(default)]
     pub candidate_tasks: HashMap<IssueSystem, u64>,
-    /// The connected servers, at most one of each system
     #[uniffi(default)]
     pub issue_servers: Vec<IssueServer>,
 }
@@ -101,7 +91,6 @@ impl BoardSnapshot {
     }
 }
 
-/// How many tasks count for each system. One without any is left out.
 fn by_system(
     tasks: &[core::TaskView],
     counts: impl Fn(&core::TaskView, kanban_core::IssueSystem) -> bool,
@@ -163,16 +152,12 @@ pub struct TaskView {
     pub archived_ms: Option<u64>,
     #[uniffi(default = false)]
     pub pinned: bool,
-    /// Set only until that time
     #[uniffi(default)]
     pub snoozed_until_ms: Option<u64>,
-    /// For the project tag: the projects of the repositories where it was created or claimed, or, while it has
-    /// none, the project it was created in
     #[uniffi(default)]
     pub project_ids: Vec<String>,
     #[uniffi(default)]
     pub issue: Option<TaskIssue>,
-    /// Never set together with `issue`
     #[uniffi(default)]
     pub suggestion: Option<IssueSuggestion>,
 }
@@ -246,7 +231,6 @@ pub struct SessionView {
     pub resume_command: Option<String>,
     pub task_id: Option<String>,
     pub assignment: Assignment,
-    /// `Repository.id`
     #[uniffi(default)]
     pub repo_id: Option<String>,
 }
@@ -268,7 +252,6 @@ impl From<core::SessionView> for SessionView {
             title,
             intent,
             next_step,
-            // The detail's `NextStep.ts_ms` carries it to the app.
             next_step_ms: _,
             next_marker_ms: _,
             blocked_reason,

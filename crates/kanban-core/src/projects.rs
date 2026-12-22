@@ -1,6 +1,3 @@
-//! Named groups of repositories, and the scope that a project or a repository gives the board
-//! (docs/DESIGN.md §5.7). Projects are settings, not history, so they live in `projects.json` and not in the logs.
-
 use std::borrow::Cow;
 use std::collections::{BTreeSet, HashMap};
 use std::fs;
@@ -21,12 +18,11 @@ const VERSION: u64 = 1;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Project {
-    /// Stays through a rename, so the `create` op of a task can name the project.
     pub id: String,
     pub name: String,
     #[serde(default)]
     pub favorite: bool,
-    /// `GitInfo::repo_id` of each repository, in the order they were added. A repository is in one project at most.
+    /// A repository is in one project at most.
     #[serde(default)]
     pub repo_ids: Vec<String>,
     /// Fields from a later version, kept so that this version's writes do not drop them
@@ -44,16 +40,13 @@ struct ProjectsFile {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct Repository {
-    /// `GitInfo::repo_id`
     pub id: String,
-    /// The folder's name, or `parent/name` when another known repository has a folder of the same name
     pub name: String,
     pub folder: String,
     pub project_id: Option<String>,
 }
 
 impl Repository {
-    /// Named by its folder alone, as the board names it while no other repository it knows has a folder of that name.
     pub fn of(id: &str, projects: &[Project]) -> Self {
         let folder = repo_folder(id);
         Self {
@@ -74,32 +67,14 @@ pub enum Scope {
 
 #[derive(Debug, Clone, Copy)]
 pub enum ProjectCommand<'a> {
-    Create {
-        name: &'a str,
-    },
-    Rename {
-        id: &'a str,
-        name: &'a str,
-    },
-    Delete {
-        id: &'a str,
-    },
-    SetFavorite {
-        id: &'a str,
-        favorite: bool,
-    },
-    /// Moves the repository out of the project that had it.
-    AddRepository {
-        id: &'a str,
-        repo_id: &'a str,
-    },
-    RemoveRepository {
-        id: &'a str,
-        repo_id: &'a str,
-    },
+    Create { name: &'a str },
+    Rename { id: &'a str, name: &'a str },
+    Delete { id: &'a str },
+    SetFavorite { id: &'a str, favorite: bool },
+    AddRepository { id: &'a str, repo_id: &'a str },
+    RemoveRepository { id: &'a str, repo_id: &'a str },
 }
 
-/// Reads and replaces `projects.json`. Writers take `projects.lock`.
 #[derive(Debug, Clone)]
 pub struct ProjectStore {
     dir: PathBuf,
@@ -114,7 +89,6 @@ impl ProjectStore {
         self.dir.join(PROJECTS_FILE)
     }
 
-    /// A missing file holds no projects. A file that cannot be read is an error, and so is one from a newer version.
     pub fn load(&self) -> Result<Vec<Project>, BoardError> {
         Ok(self.read()?.projects)
     }
@@ -123,13 +97,10 @@ impl ProjectStore {
         Ok(read_versioned(&self.path(), VERSION)?.unwrap_or_default())
     }
 
-    /// Changes whenever the file is replaced or written, so that a reader can tell when to load it again.
     pub fn fingerprint(&self) -> Result<Option<FileFingerprint>, BoardError> {
         FileFingerprint::read(&self.path(), &[])
     }
 
-    /// Under the lock, applies `command` and writes the whole file if anything changed. Returns the project as the
-    /// command left it, or as it was before `Delete`. A file that cannot be read stays as it is.
     pub fn change(&self, command: ProjectCommand<'_>, now_ms: u64) -> Result<Project, BoardError> {
         fs::create_dir_all(&self.dir).map_err(|source| BoardError::io(&self.dir, source))?;
         let _lock = FileLock::acquire(&self.dir.join(PROJECTS_LOCK_FILE))?;
@@ -233,7 +204,6 @@ fn project_name<'a>(
     Ok(name)
 }
 
-/// The project named `name`, ignoring case.
 pub fn find_by_name<'a>(projects: &'a [Project], name: &str) -> Result<&'a Project, BoardError> {
     let folded = name.trim().to_lowercase();
     projects
@@ -248,8 +218,6 @@ pub fn project_of<'a>(projects: &'a [Project], repo_id: &str) -> Option<&'a Proj
         .find(|project| project.repo_ids.iter().any(|repo| repo == repo_id))
 }
 
-/// The projects a task belongs to: those of the repositories where it was created or claimed, or, when none of them
-/// is in a project, the project it was created in.
 pub(crate) fn task_project_ids(
     projects: &[Project],
     repo_ids: &[String],
@@ -267,9 +235,6 @@ pub(crate) fn task_project_ids(
 }
 
 impl BoardSnapshot {
-    /// Whether Board, Working, Waiting for next, Done, and Catch Up show the task in `scope`. A task that has neither
-    /// a repository nor a project shows everywhere, and one that has only a project shows under each of its
-    /// repositories.
     pub fn shows_task(&self, scope: &Scope, task: &TaskView) -> bool {
         let placed = !task.repo_ids.is_empty() || !task.project_ids.is_empty();
         match scope {
@@ -283,8 +248,6 @@ impl BoardSnapshot {
         }
     }
 
-    /// Whether Unassigned, Dismissed, and Catch Up show the session in `scope`, by the repository it ran in. A session
-    /// outside any repository shows only under `All`.
     pub fn shows_session(&self, scope: &Scope, session: &SessionView) -> bool {
         match (scope, &session.repo_id) {
             (Scope::All, _) => true,
@@ -301,7 +264,6 @@ impl BoardSnapshot {
             .is_some_and(|project| project.repo_ids.iter().any(|r| r == repo))
     }
 
-    /// The board as `scope` shows it. Notifications of the result are those of its tasks.
     pub fn scoped(&self, scope: &Scope) -> BoardSnapshot {
         let tasks = |tasks: &[TaskView]| -> Vec<TaskView> {
             let shown = tasks.iter().filter(|task| self.shows_task(scope, task));
@@ -323,7 +285,6 @@ impl BoardSnapshot {
         }
     }
 
-    /// Every repository that a session ran in, or that a task or a project names, by name.
     pub fn repositories(&self) -> Vec<Repository> {
         let session_repos = self.all_sessions().filter_map(|s| s.repo_id.as_deref());
         let task_repos = self.tasks.iter().chain(&self.archived_tasks);
@@ -370,8 +331,6 @@ impl BoardSnapshot {
     }
 }
 
-/// The folder a repository's sessions work in: the one that holds its `.git`, the working folder that a submodule's
-/// `core.worktree` names, or a bare repository itself.
 pub fn repo_folder(repo_id: &str) -> Cow<'_, Path> {
     let path = Path::new(repo_id);
     match (path.file_name(), path.parent()) {
@@ -395,7 +354,6 @@ fn configured_worktree(git_dir: &Path) -> Option<PathBuf> {
     core_setting(git_dir, "worktree").map(|value| lexically_normal(&git_dir.join(value)))
 }
 
-/// A setting in the `[core]` section of a repository's own `config`.
 fn core_setting(git_dir: &Path, name: &str) -> Option<String> {
     let config = fs::read_to_string(git_dir.join("config")).ok()?;
     let mut in_core = false;
@@ -411,9 +369,7 @@ fn core_setting(git_dir: &Path, name: &str) -> Option<String> {
     None
 }
 
-/// The repository that `path` is in, by the ID that every worktree of it shares (§5.5). `path` can be any folder or
-/// file in a worktree or in its `.git`, also of a repository that no session has run in. Without one there, it is the
-/// repository of `known` whose folder `path` is, such as one that was deleted.
+/// When Git finds no repository there, it is the one of `known` whose folder `path` is, such as one that was deleted.
 pub fn find_repository<'a>(
     path: &Path,
     mut known: impl Iterator<Item = &'a str>,
@@ -444,7 +400,6 @@ fn is_bare(dir: &Path) -> bool {
         && core_setting(dir, "bare").is_some_and(|value| value.eq_ignore_ascii_case("true"))
 }
 
-/// The folder to ask Git about for `path`: the folder that holds a `.git` that `path` is in, or the folder of a file.
 /// Git answers neither inside `.git` nor for a file.
 fn repository_folder(path: &Path) -> PathBuf {
     let path = canonical_as_far_as_it_exists(&lexically_normal(path));
@@ -479,7 +434,6 @@ fn canonical_as_far_as_it_exists(path: &Path) -> PathBuf {
     }
 }
 
-/// The folder as the app shows it, with the home folder as `~`.
 fn with_home_as_tilde(folder: &Path, home: Option<&Path>) -> String {
     let below_home = home
         .filter(|home| home.parent().is_some())
@@ -491,7 +445,6 @@ fn with_home_as_tilde(folder: &Path, home: Option<&Path>) -> String {
     }
 }
 
-/// `path` without `.` and with each `..` taking away the name before it, without asking the file system.
 pub fn lexically_normal(path: &Path) -> PathBuf {
     let mut normal = PathBuf::new();
     for component in path.components() {

@@ -1,6 +1,3 @@
-//! TLS for the requests to one server. macOS decides which certificates to trust, and a connection can trust one more
-//! leaf certificate that macOS refuses (docs/DESIGN.md §5.8).
-
 use std::fmt;
 use std::io::{Read, Write};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -24,34 +21,24 @@ use crate::certificate::{Leaf, RefusedCertificate};
 /// macOS's `errSecCertificateValidityPeriodTooLong`: more than 825 days, for a certificate issued after June 2019
 const TOO_LONG: i64 = -67901;
 
-/// Why macOS refused a certificate, in so far as Kanban can tell
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum RefusalReason {
-    /// It doesn't name the server's host.
     OtherHost {
-        /// The names that it does name
         issued_for: Vec<String>,
         host: String,
     },
     Expired,
     NotValidYet,
-    /// The Mac doesn't trust its issuer.
     UnknownIssuer {
-        /// It is also valid for longer than macOS allows.
         too_long: bool,
     },
-    /// The Mac trusts its issuer, but the certificate is valid for longer than macOS allows. Browsers built on Chromium
-    /// accept it.
     TooLong,
     Other,
 }
 
-/// What came of a certificate that macOS refused
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CertificateRefusal {
     pub reason: RefusalReason,
-    /// Set when the user can trust the certificate for this connection: it names the server's host, and today is within
-    /// its dates.
     pub offer: Option<RefusedCertificate>,
 }
 
@@ -59,7 +46,6 @@ pub struct CertificateRefusal {
 #[derive(Debug)]
 pub(crate) struct Refused {
     pub refusal: CertificateRefusal,
-    /// The connection trusts another certificate.
     pub changed: bool,
 }
 
@@ -71,9 +57,7 @@ impl fmt::Display for Refused {
 
 impl std::error::Error for Refused {}
 
-/// Whether the Mac trusts the issuer of a certificate that it refused
 pub(crate) trait Issuers: fmt::Debug + Send + Sync {
-    /// None when Kanban can't tell
     fn trust(
         &self,
         end_entity: &CertificateDer<'_>,
@@ -81,11 +65,10 @@ pub(crate) trait Issuers: fmt::Debug + Send + Sync {
     ) -> Option<bool>;
 }
 
-/// The Mac's judgement of the chain, by the rules for any certificate. Those for the certificate of a server add the
-/// limit of 825 days, which macOS reports before an issuer that it doesn't trust.
+/// macOS reports the limit of 825 days for a server's certificate before an issuer that it doesn't trust, so this
+/// judges the chain by the rules for any certificate.
 #[derive(Debug, Default)]
 pub(crate) struct PlatformIssuers {
-    /// Trusted beside those that the Mac trusts, as `rustls_platform_verifier::Verifier::new_with_extra_roots` does
     #[cfg_attr(
         not(target_vendor = "apple"),
         expect(dead_code, reason = "only macOS asks about the issuer")
@@ -123,15 +106,12 @@ impl Issuers for PlatformIssuers {
     }
 }
 
-/// Accepts what the platform accepts. Of what macOS refuses, it accepts the leaf certificate whose SHA-256 is the
-/// trusted one, while it names the host and today is within its dates. The handshake still proves that the server
-/// holds that certificate's key.
+/// The handshake still proves that the server holds the trusted certificate's key.
 #[derive(Debug)]
 pub(crate) struct Verifier {
     platform: Arc<dyn ServerCertVerifier>,
     issuers: Arc<dyn Issuers>,
     trusted: Option<Fingerprint>,
-    /// Set once the trusted certificate let through a certificate that macOS refused
     used: Arc<AtomicBool>,
 }
 
@@ -258,8 +238,6 @@ fn apple_code(error: &OtherError) -> Option<i64> {
     text.rsplit_once(": ")?.1.parse().ok()
 }
 
-/// The rustls configuration of one connection, or why the platform has no verifier. `used` is set once the trusted
-/// certificate let a connection through.
 pub(crate) fn config(
     provider: Arc<CryptoProvider>,
     trusted: Option<Fingerprint>,
@@ -277,8 +255,7 @@ pub(crate) fn config(
     Ok(Arc::new(config))
 }
 
-/// Wraps a connection in TLS. ureq's own connector builds its configuration from options that have no place for a
-/// verifier.
+/// ureq's own connector builds its configuration from options that have no place for a verifier.
 #[derive(Debug)]
 pub(crate) struct TlsConnector(pub Result<Arc<ClientConfig>, rustls::Error>);
 

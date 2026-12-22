@@ -58,7 +58,6 @@ use task::TaskLedger;
 
 pub const DAY_MS: u64 = 86_400_000;
 
-/// "2m ago", for text output
 pub fn ago(now_ms: u64, then_ms: u64) -> String {
     let s = now_ms.saturating_sub(then_ms) / 1000;
     match s {
@@ -101,8 +100,7 @@ pub struct BoardLogs {
 }
 
 impl BoardLogs {
-    /// A Codex session ended mid-turn within `window_ms` and its rollout has not confirmed the
-    /// turn yet. Codex can write the rollout after the hook, so a reader should look again.
+    /// Codex can write the rollout after the hook, so a reader should look again.
     pub fn awaits_codex_rollout(&self, now_ms: u64, window_ms: u64) -> bool {
         self.sessions.iter().any(|s| {
             s.ended
@@ -168,21 +166,15 @@ pub enum ClaimTarget {
     New(String),
 }
 
-/// What became of claiming a task by its issue. Only `Claimed` wrote anything.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum IssueClaim {
     Claimed {
         task_id: String,
-        /// The key of the task's link, which is the older one when the issue has moved since
         issue: IssueKey,
-        /// No task had the issue, so the claim created this one.
         created: bool,
     },
-    /// Several open tasks have it, so the caller must name one.
     Shared(Vec<LinkedTask>),
-    /// Only done tasks have it.
     Finished(Vec<LinkedTask>),
-    /// No task has it, and the caller did not say what it is.
     Unlinked,
 }
 
@@ -192,11 +184,10 @@ pub struct LinkedTask {
     pub title: String,
 }
 
-/// Whether filing a session under a task binds the session's feature branch. The other sessions on a bound branch that
-/// have no task join it, and so do later ones.
+/// The other sessions on a bound branch that have no task join it, and so do later ones.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum BranchChoice {
-    /// The user was not asked. Nothing is bound, and nothing is written while others are on the branch.
+    /// Nothing is bound, and nothing is written while others are on the branch.
     Undecided,
     OnlyThisSession,
     /// Counts only for the branch that the user was asked about, because a running session can switch.
@@ -211,7 +202,6 @@ pub enum Filing {
     Filed {
         task_id: String,
     },
-    /// Nothing was written. `others` are the keys of the sessions that binding the branch would add now.
     BranchShared {
         repo_id: String,
         branch: String,
@@ -219,8 +209,7 @@ pub enum Filing {
     },
 }
 
-/// An update to an existing task. Notes and blocks require text. An empty intent or next step clears the
-/// edit and restores the derived value. Only an unfinished task can be pinned or snoozed.
+/// An empty intent or next step clears the edit and restores the derived value.
 #[derive(Debug, Clone, Copy)]
 pub enum TaskCommand<'a> {
     Note(&'a str),
@@ -237,12 +226,9 @@ pub enum TaskCommand<'a> {
     /// Until this time in milliseconds
     Snooze(u64),
     Unsnooze,
-    /// Replaces the issue that the task had
     Link(&'a IssueKey),
-    /// Links an issue that Kanban suggested. Fails when the task got another one meanwhile.
     LinkSuggested(&'a IssueKey),
     Unlink,
-    /// Never suggests the issue for the task again
     Decline(&'a IssueKey),
 }
 
@@ -269,11 +255,8 @@ impl TaskCommand<'_> {
     }
 }
 
-/// Where a claim gets its Git info from.
 struct ClaimGit<'a, F> {
-    /// For the session that is claimed. Fails when its folder does not answer.
     claimed: F,
-    /// For the other sessions on its branch, and for a claimed session that has no branch in any case.
     others: &'a dyn GitResolver,
 }
 
@@ -297,7 +280,6 @@ impl Kanban {
         }
     }
 
-    /// `KANBAN_HOME`, else the platform default.
     pub fn open_default() -> Self {
         Self::open(paths::data_dir())
     }
@@ -331,7 +313,6 @@ impl Kanban {
         IssueCopyStore::new(&self.dir)
     }
 
-    /// Returns the project as the command left it, or as it was before `Delete`.
     pub fn change_project(
         &self,
         command: ProjectCommand<'_>,
@@ -340,7 +321,6 @@ impl Kanban {
         self.project_store().change(command, now_ms)
     }
 
-    /// Uses real git and the Claude transcript probe.
     pub fn snapshot(&self, now_ms: u64) -> Result<BoardSnapshot, BoardError> {
         self.snapshot_with(
             now_ms,
@@ -376,7 +356,6 @@ impl Kanban {
         })
     }
 
-    /// Reads `projects.json` for the board, as having no projects when it cannot be read.
     pub fn project_board(
         &self,
         logs: &BoardLogs,
@@ -391,7 +370,6 @@ impl Kanban {
         self.project_board_with(logs, &projects, &copies, now_ms, git, interrupt_probe)
     }
 
-    /// `project_board` for a caller that keeps `projects.json` and `issues.json` in memory
     pub fn project_board_with(
         &self,
         logs: &BoardLogs,
@@ -421,8 +399,6 @@ impl Kanban {
         snapshot
     }
 
-    /// The detail for one task: its view, resume context, and timeline, from one read of the logs.
-    /// Unknown IDs are `NotFound`. Uses real git and the Claude transcript probe.
     pub fn task_detail(&self, task_id: &str, now_ms: u64) -> Result<TaskDetail, BoardError> {
         self.task_detail_with(
             task_id,
@@ -456,8 +432,6 @@ impl Kanban {
         logs.session_detail(&snapshot, session_key, &self.recaps)
     }
 
-    /// `project` is the ID of the project to create the task in. The task leaves it once a session claims it in a
-    /// repository of another project. A `binding` in a repository of another project is refused.
     pub fn create_task(
         &self,
         title: &str,
@@ -505,9 +479,7 @@ impl Kanban {
             .transact(|ledger| claim_ops(ledger, session_key, &target, git, "agent", now_ms))
     }
 
-    /// Claims the one open task that is linked to `issue`. When no task is, `found` is what the server says about it, and
-    /// the task to claim is created with its title and linked to it, all in one write. The caller asks the server first,
-    /// without the lock, so this looks for a task again.
+    /// The caller asks the server first, without the lock, so this looks for a task again.
     pub fn claim_issue(
         &self,
         session_key: &str,
@@ -597,8 +569,6 @@ impl Kanban {
         self.claim_unassigned_with(session_key, target, choice, clock, git, fingerprint)
     }
 
-    /// Assign a session that is still unassigned to an unfinished task, as the user. An ended
-    /// session is accepted, so finished work can be filed. Returns the task's canonical ID.
     pub fn assign_session(
         &self,
         session_key: &str,
@@ -631,9 +601,8 @@ impl Kanban {
         self.claim_unassigned_with(session_key, target, choice, clock, git, fingerprint)
     }
 
-    /// Claims for the user only while the session is unassigned. Git is resolved outside
-    /// `tasks.lock`, so the event logs are fingerprinted around it and the check retries when they
-    /// move.
+    /// Git is resolved outside `tasks.lock`, so the event logs are fingerprinted around it and the check retries when
+    /// they move.
     fn claim_unassigned_with(
         &self,
         session_key: &str,
@@ -762,7 +731,6 @@ impl Kanban {
         )))
     }
 
-    /// Drop the session's claim (falls back to the branch rule or unassigned).
     pub fn release(&self, session_key: &str, now_ms: u64) -> Result<(), BoardError> {
         self.store().transact(|_| {
             let mut op = TaskOp::new(TaskOpKind::Release, now_ms);
@@ -771,8 +739,6 @@ impl Kanban {
         })
     }
 
-    /// Hide sessions that no task owns from the unassigned list. Returns the keys it hid, in the
-    /// given order. A key that is unknown, already dismissed, or owned by a task is skipped.
     pub fn dismiss_sessions(
         &self,
         session_keys: &[String],
@@ -782,10 +748,8 @@ impl Kanban {
         self.dismiss_sessions_with(session_keys, by, now_ms, &CommandGitResolver::new())
     }
 
-    /// Git is resolved outside `tasks.lock`, then ownership is checked against the locked ledger, so
-    /// a claim that lands first wins. Events are not fingerprinted as a claim needs: the board
-    /// resolves ownership before it looks at a dismissal, so an event this read missed can only
-    /// make the dismissal have no effect.
+    /// Events are not fingerprinted as a claim needs: the board resolves ownership before it looks at a dismissal, so
+    /// an event this read missed can only make the dismissal have no effect.
     pub fn dismiss_sessions_with(
         &self,
         session_keys: &[String],
@@ -796,8 +760,7 @@ impl Kanban {
         self.dismiss_checked(session_keys, by, now_ms, git, false)
     }
 
-    /// `dismiss_sessions` for keys picked because their sessions had ended. A session that resumed
-    /// since then is skipped too: a dismissal would keep it hidden while it works.
+    /// A session that has resumed is skipped, because a dismissal would keep it hidden while it works.
     pub fn dismiss_ended_sessions(
         &self,
         session_keys: &[String],
@@ -878,7 +841,6 @@ impl Kanban {
         Ok(sessions.into_iter().map(|session| session.key).collect())
     }
 
-    /// The keys of the other sessions on a feature branch, whether or not a task has them.
     fn others_on<'a>(
         &self,
         place: (&str, &str),
@@ -913,8 +875,6 @@ impl Kanban {
         session::effective_state_and_ended(session, now_ms, &self.cfg, probe)
     }
 
-    /// Return dismissed sessions to the unassigned list. Returns the keys it restored, in the given
-    /// order. A key that is not dismissed is skipped.
     pub fn undismiss_sessions(
         &self,
         session_keys: &[String],
@@ -933,8 +893,6 @@ impl Kanban {
         Ok(restored.unwrap_or_default())
     }
 
-    /// Update an existing task. Returns its canonical ID. Intent and next-step edits, pins, snoozes, and answers to a
-    /// suggested issue are yours only, so they must come from the user without a session.
     pub fn task_op(
         &self,
         command: TaskCommand<'_>,
@@ -1061,9 +1019,6 @@ impl Kanban {
         })
     }
 
-    /// Archive every eligible task under one ledger lock, or only those of `among` when the board
-    /// shows one project. A caller that showed a confirmation can require the same count before any
-    /// operations are appended.
     pub fn archive_all_done(
         &self,
         now_ms: u64,
@@ -1091,10 +1046,8 @@ impl Kanban {
         })
     }
 
-    /// Archive, under one ledger lock, every done task on the board finished before the cutoff.
-    /// `cutoff` runs once the lock is held, and None archives nothing, so a caller can follow a
-    /// setting that changed while it waited. A task unarchived since it was last finished stays
-    /// until it is finished again. A missing data directory is left missing, with nothing archived.
+    /// `cutoff` runs once the lock is held, and None archives nothing, so a caller can follow a setting that changed
+    /// while it waited.
     pub fn archive_done_before(
         &self,
         cutoff: impl FnOnce() -> Option<u64>,
@@ -1190,7 +1143,6 @@ fn claim_ops(
     Ok((ops, id))
 }
 
-/// The repository and branch that a claim can bind.
 fn feature_branch(git: &GitInfo) -> Option<(&str, &str)> {
     let branch = git.branch.as_deref()?;
     (!git::is_default_branch(branch)).then_some((git.repo_id.as_str(), branch))

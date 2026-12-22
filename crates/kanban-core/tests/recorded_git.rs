@@ -1,5 +1,3 @@
-//! Which repository, worktree, and branch a session shows and is assigned by, once the hook records them.
-
 use kanban_core::board::{build_board, clear_handoffs};
 use kanban_core::resolve::{resolve_session, SessionEnv};
 use kanban_core::schema::Event;
@@ -36,19 +34,16 @@ fn info(branch: Option<&str>) -> GitInfo {
     }
 }
 
-/// An event and the Git line that the hook writes after it.
 fn recorded(session: &str, name: &str, ts: u64, branch: Option<&str>) -> [Event; 2] {
     let event = event(session, name, ts);
     let line = event.git_line(info(branch));
     [event, line]
 }
 
-/// The folder is on `branch` now.
 fn folder_on(branch: &str) -> StaticGitResolver {
     StaticGitResolver::default().with(CWD, REPO, CWD, Some(branch))
 }
 
-/// Fails the test when the board asks Git about a folder.
 struct NoLookup;
 
 impl GitResolver for NoLookup {
@@ -57,7 +52,6 @@ impl GitResolver for NoLookup {
     }
 }
 
-/// KAN-1 is bound to `feature/a` and KAN-2 to `feature/b`.
 fn ledger(repo: &str) -> TaskLedger {
     let bound = |task: &str, branch: &str| {
         let mut op = TaskOp::new(TaskOpKind::Create, T0 - 1);
@@ -91,7 +85,6 @@ fn view(events: &[Event], git: &dyn GitResolver) -> SessionView {
     view_at(events, git, T0 + MIN, false, "claude:s")
 }
 
-/// The branch a session shows and the task it belongs to.
 fn place(view: &SessionView) -> (Option<&str>, Option<&str>) {
     (view.branch.as_deref(), view.task_id.as_deref())
 }
@@ -384,7 +377,6 @@ fn an_idle_session_moves_with_its_next_prompt_not_with_another_sessions_branch()
     assert_eq!(places(&events), ["KAN-2", "KAN-2"]);
 }
 
-/// A repository on `feature/a` whose commands all succeed.
 fn repository() -> (tempfile::TempDir, String) {
     let dir = tempfile::tempdir().unwrap();
     let cwd = dir.path().to_str().unwrap().to_owned();
@@ -401,7 +393,6 @@ fn git(cwd: &str, args: &[&str]) {
     assert!(out.status.success(), "git {args:?}");
 }
 
-/// The branch on the board of the app's worker, which keeps one resolver for 30 seconds.
 fn shown(events: &[Event], resolver: &CommandGitResolver) -> Option<String> {
     let sessions = fold_sessions(events);
     let cfg = StateConfig::default();

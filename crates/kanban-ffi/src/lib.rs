@@ -69,7 +69,7 @@ use reading::{Reading, Suggestions};
 
 uniffi::setup_scaffolding!();
 
-/// Uses the same local logs as `kan`.
+/// Calls that read or write files, run Git, or ask a server block, so make them off the UI thread.
 #[derive(uniffi::Object)]
 pub struct Board {
     kanban: Kanban,
@@ -84,9 +84,7 @@ pub struct Board {
 
 #[uniffi::export]
 impl Board {
-    /// Open an absolute directory. An omitted or empty path uses the core default.
-    /// `environment` is the app's: a detail then follows its `KANBAN_NO_TEXT` and
-    /// `CODEX_HOME` as `kan` does. Without it, the detail reads recaps with no Codex home.
+    /// Without the app's `environment`, a detail ignores its `KANBAN_NO_TEXT` and `CODEX_HOME`.
     #[uniffi::constructor(default(environment))]
     pub fn new(
         data_dir: Option<String>,
@@ -110,40 +108,30 @@ impl Board {
         Ok(Arc::new(Self::with(kanban, explicit_directory, tokens)))
     }
 
-    /// The configured data directory, for display. Non-UTF-8 bytes use replacement characters.
     pub fn data_dir(&self) -> String {
         self.kanban.dir().to_string_lossy().into_owned()
     }
 
-    /// Reads the issue that `text` names, a key or an address, and saves nothing. It waits for the keychain and the
-    /// server, up to 10 seconds for each, and holds no lock. Call off the UI thread.
+    /// Waits for the keychain and the server, up to 10 seconds for each.
     pub fn read_issue(&self, text: String) -> Result<IssuePreview, IssueReadError> {
         issues::preview(&self.issues, &text)
     }
 
-    /// Links the task to an issue that was read, in place of the one it had, and saves what the server said. Returns
-    /// the canonical ID. Call off the UI thread.
     pub fn link_issue(&self, task_id: String, issue: Arc<ReadIssue>) -> Result<String, BoardError> {
         let ReadIssue(values) = &*issue;
         self.link(TaskCommand::Link(&values.key), &task_id, values)
     }
 
-    /// Whether the board suggests the issues that branches name, which is off at first. The next reading of the board
-    /// follows it, and a running `refresh_issues` asks for no more of them.
+    /// Off at first. The board follows a change on its next reading.
     pub fn set_suggests_issues(&self, on: bool) {
         self.suggestions.turn(on);
     }
 
-    /// Links the task to the issue that the board suggests for it, with the values that the board shows. `key` is
-    /// `IssueSuggestion.key`. Fails when the board no longer suggests that issue. Returns the canonical ID. Call off
-    /// the UI thread.
     pub fn link_suggested_issue(&self, task_id: String, key: String) -> Result<String, BoardError> {
         let issue = self.ask(|reading| reading.suggested(&task_id, &key))??;
         self.link(TaskCommand::LinkSuggested(&issue.key), &task_id, &issue)
     }
 
-    /// Never suggests the issue for the task again. It fails as `link_suggested_issue` does. Returns the canonical ID.
-    /// Call off the UI thread.
     pub fn decline_suggested_issue(
         &self,
         task_id: String,
@@ -153,17 +141,12 @@ impl Board {
         self.user_op(TaskCommand::Decline(&issue.key), &task_id)
     }
 
-    /// Returns the canonical ID. Call off the UI thread.
     pub fn unlink_issue(&self, task_id: String) -> Result<String, BoardError> {
         self.user_op(TaskCommand::Unlink, &task_id)
     }
 
-    /// Reads the issues from the connected servers and saves what came of it. While the board suggests issues, `All` and
-    /// `OpenTasks` also ask for those that branches name, each at most once an hour. While the board is live, the
-    /// result is published before the call returns. It can take 20 seconds or more, and holds no lock while it waits.
-    /// Two calls at once would read each issue twice. Call off the UI thread.
-    ///
-    /// True means that a server did not answer at all, so a try with `Unanswered` can go better soon.
+    /// While the board is live, the result is published before the call returns. True means that a server did not
+    /// answer at all. Two calls at once would read each issue twice.
     pub fn refresh_issues(&self, which: IssuesToRefresh) -> Result<bool, BoardError> {
         let asks_candidates = matches!(which, IssuesToRefresh::All | IssuesToRefresh::OpenTasks);
         let (linked, named) = self.ask(|reading| {
@@ -189,18 +172,15 @@ impl Board {
         Ok(unanswered)
     }
 
-    /// Ends `refresh_issues` for good, for an app that quits. Nothing is sent or saved after it returns. It waits for a
-    /// save in progress, and not for a server. Call off the UI thread.
+    /// Refreshes cannot start again afterwards.
     pub fn stop_refreshing_issues(&self) {
         self.issue_refreshes.close();
     }
 
-    /// The Jira and Gitea servers of the same data directory
     pub fn issue_connections(&self) -> Arc<IssueConnections> {
         Arc::new(IssueConnections::new(self.kanban.issue_servers()))
     }
 
-    /// Read on demand or return the current live publication. Call off the UI thread.
     pub fn snapshot(&self) -> Result<BoardSnapshot, BoardError> {
         if let Some(current) = self.live.publication()? {
             return Ok(current.reading.board());
@@ -208,8 +188,6 @@ impl Board {
         Ok(self.read()?.board())
     }
 
-    /// One task's view, resume context, and timeline from one read. Unknown IDs are `NotFound`.
-    /// Call off the UI thread.
     pub fn task_detail(&self, task_id: String) -> Result<TaskDetail, BoardError> {
         if let Some(current) = self.live.publication()? {
             return current.reading.task_detail(&task_id, self.kanban.recaps());
@@ -217,8 +195,6 @@ impl Board {
         self.read()?.task_detail(&task_id, self.kanban.recaps())
     }
 
-    /// One session's view, next step, recap, and own timeline from one read, with or without a task.
-    /// Unknown keys are `NotFound`. Call off the UI thread.
     pub fn session_detail(&self, session_key: String) -> Result<SessionDetail, BoardError> {
         if let Some(current) = self.live.publication()? {
             return current
@@ -238,7 +214,7 @@ impl Board {
         )
     }
 
-    /// Wait for in-flight callbacks and watcher teardown. Call off the UI thread.
+    /// Waits for in-flight callbacks.
     pub fn stop(&self) {
         self.live.stop();
     }
@@ -266,9 +242,8 @@ impl Board {
             .session_detail(&session_key, self.kanban.recaps())
     }
 
-    /// Marks what the user has seen, through the newest change that was on screen: the `marks` of a Catch Up entry
-    /// or the `unseen` of a detail. Returns the revision without it while the board is live, and None when the
-    /// caller has to read the board again. Call off the UI thread.
+    /// Returns the revision without the marks while the board is live, and None when the caller has to read the board
+    /// again.
     pub fn mark_seen(&self, marks: Vec<SeenMark>) -> Result<Option<u64>, BoardError> {
         let marks: Vec<_> = marks.into_iter().map(Into::into).collect();
         let logs = match self.live.publication() {
@@ -279,8 +254,6 @@ impl Board {
         Ok(self.live.reproject().ok())
     }
 
-    /// Create an unassigned task for the user and return its ID. A task created in a project belongs to it until
-    /// a session claims it in a repository. Call off the UI thread.
     #[uniffi::method(default(project_id))]
     pub fn create_task(
         &self,
@@ -293,8 +266,7 @@ impl Board {
             .create_task(&title, "user", None, project, now_ms())?)
     }
 
-    /// Create a project and return its ID. Names are trimmed and unique ignoring case. While the board is live,
-    /// each change to the projects is published before the call returns. Call off the UI thread.
+    /// While the board is live, each change to the projects is published before the call returns.
     pub fn create_project(&self, name: String) -> Result<String, BoardError> {
         Ok(self
             .change_project(ProjectCommand::Create { name: &name })?
@@ -309,19 +281,16 @@ impl Board {
         .map(drop)
     }
 
-    /// Its tasks and repositories stay. A task created in it shows in every project until a session claims it.
     pub fn delete_project(&self, id: String) -> Result<(), BoardError> {
         self.change_project(ProjectCommand::Delete { id: &id })
             .map(drop)
     }
 
-    /// A favorite project has a place in the sidebar.
     pub fn set_project_favorite(&self, id: String, favorite: bool) -> Result<(), BoardError> {
         self.change_project(ProjectCommand::SetFavorite { id: &id, favorite })
             .map(drop)
     }
 
-    /// Moves the repository out of the project that had it.
     pub fn add_repository(&self, project_id: String, repo_id: String) -> Result<(), BoardError> {
         self.change_project(ProjectCommand::AddRepository {
             id: &project_id,
@@ -330,9 +299,7 @@ impl Board {
         .map(drop)
     }
 
-    /// The repository that a folder is in, by the rule of `kan project add-repo`, also one that no session has run in.
-    /// A folder outside Git is `Invalid`, and the message names it with the home folder as `~`. Call off the UI
-    /// thread, because Git can take seconds to answer.
+    /// Git can take seconds to answer.
     pub fn repository_for_folder(&self, path: String) -> Result<Repository, BoardError> {
         let id = find_repository(Path::new(&path), std::iter::empty())?;
         let projects = self.kanban.project_store().load()?;
@@ -347,23 +314,20 @@ impl Board {
         .map(drop)
     }
 
-    /// Replace the task's intent; empty text clears the edit. Returns the canonical ID. Call off the UI thread.
+    /// Empty text clears the edit.
     pub fn set_intent(&self, task_id: String, text: String) -> Result<String, BoardError> {
         self.user_op(TaskCommand::Intent(&text), &task_id)
     }
 
-    /// Replace the task's next step until a later `NEXT:` line; empty text clears the edit. Returns the
-    /// canonical ID. Call off the UI thread.
+    /// Empty text clears the edit, and a later `NEXT:` line replaces it.
     pub fn set_next_step(&self, task_id: String, text: String) -> Result<String, BoardError> {
         self.user_op(TaskCommand::NextStep(&text), &task_id)
     }
 
-    /// Returns the canonical ID. Call off the UI thread.
     pub fn mark_done(&self, task_id: String) -> Result<String, BoardError> {
         self.user_op(TaskCommand::Done, &task_id)
     }
 
-    /// Returns the canonical ID. Call off the UI thread.
     pub fn reopen(&self, task_id: String) -> Result<String, BoardError> {
         self.user_op(TaskCommand::Reopen, &task_id)
     }
@@ -376,7 +340,6 @@ impl Board {
         self.user_op(TaskCommand::Unarchive, &task_id)
     }
 
-    /// Keep an unfinished task at the top of its state. Returns the canonical ID. Call off the UI thread.
     pub fn pin(&self, task_id: String) -> Result<String, BoardError> {
         self.user_op(TaskCommand::Pin, &task_id)
     }
@@ -385,8 +348,6 @@ impl Board {
         self.user_op(TaskCommand::Unpin, &task_id)
     }
 
-    /// Keep an unfinished task from asking for attention until a time in the future. Returns the canonical ID.
-    /// Call off the UI thread.
     pub fn snooze(&self, task_id: String, until_ms: u64) -> Result<String, BoardError> {
         self.user_op(TaskCommand::Snooze(until_ms), &task_id)
     }
@@ -395,7 +356,6 @@ impl Board {
         self.user_op(TaskCommand::Unsnooze, &task_id)
     }
 
-    /// `task_ids` limits it to the done tasks that a project's Done list shows.
     #[uniffi::method(default(task_ids))]
     pub fn archive_all_done(
         &self,
@@ -407,15 +367,12 @@ impl Board {
             .archive_all_done(now_ms(), task_ids.as_deref(), Some(expected_count))?)
     }
 
-    /// The threshold `auto_archive_done` reads once it holds the ledger lock. None turns it off.
+    /// `auto_archive_done` reads it once it holds the ledger lock, so a pass that waited follows a change.
     pub fn set_auto_archive_days(&self, days: Option<u32>) {
         self.auto_archive_days
             .store(days.unwrap_or(0), Ordering::SeqCst);
     }
 
-    /// The app's automatic pass, written as Kanban rather than as the user. A pass that waited
-    /// for the lock follows the threshold set meanwhile. Returns how many tasks it archived.
-    /// Call off the UI thread.
     pub fn auto_archive_done(&self) -> Result<u64, BoardError> {
         let now = now_ms();
         let cutoff = || {
@@ -425,7 +382,6 @@ impl Board {
         Ok(self.kanban.archive_done_before(cutoff, BY_AUTO, now)?)
     }
 
-    /// Create and claim a task for a session that is still unassigned. Call off the UI thread.
     pub fn create_task_from_session(
         &self,
         session_key: String,
@@ -438,7 +394,6 @@ impl Board {
         Ok(filing.into())
     }
 
-    /// Assign an unassigned session, running or ended, to an unfinished task. Call off the UI thread.
     pub fn assign_session(
         &self,
         session_key: String,
@@ -451,16 +406,14 @@ impl Board {
         Ok(filing.into())
     }
 
-    /// Hide sessions that no task owns from the unassigned list. Returns the keys it hid, which undo
-    /// passes to `undismiss_sessions`. Keys it could not hide are skipped. Call off the UI thread.
+    /// Returns only the keys that it hid.
     pub fn dismiss_sessions(&self, session_keys: Vec<String>) -> Result<Vec<String>, BoardError> {
         Ok(self
             .kanban
             .dismiss_sessions(&session_keys, "user", now_ms())?)
     }
 
-    /// `dismiss_sessions` for keys picked because their sessions had ended. It also skips a session
-    /// that has resumed since. Call off the UI thread.
+    /// Skips a session that has resumed since the keys were picked.
     pub fn dismiss_ended_sessions(
         &self,
         session_keys: Vec<String>,
@@ -470,8 +423,7 @@ impl Board {
             .dismiss_ended_sessions(&session_keys, "user", now_ms())?)
     }
 
-    /// Return dismissed sessions to the unassigned list. Returns the keys it restored. Call off the
-    /// UI thread.
+    /// Returns only the keys that it restored.
     pub fn undismiss_sessions(&self, session_keys: Vec<String>) -> Result<Vec<String>, BoardError> {
         Ok(self
             .kanban
@@ -479,7 +431,6 @@ impl Board {
     }
 }
 
-/// Past this age, the next writer removes `tasks.lock` as one that a writer left when it exited.
 #[uniffi::export]
 pub fn lock_stale_after_ms() -> u64 {
     kanban_core::LOCK_STALE_AFTER.as_millis() as u64
@@ -503,7 +454,6 @@ impl Board {
         Reading::on_demand(&self.kanban, &self.seen, &self.suggestions)
     }
 
-    /// Asks the current publication, or a new reading while the board is not live
     fn ask<T>(&self, question: impl FnOnce(&Reading) -> T) -> Result<T, BoardError> {
         Ok(match self.live.publication()? {
             Some(current) => question(&current.reading),
@@ -511,7 +461,6 @@ impl Board {
         })
     }
 
-    /// Links the task to an issue with what the server said about it.
     fn link(
         &self,
         command: TaskCommand<'_>,

@@ -1,5 +1,3 @@
-//! Rotation and archive expiry for the event log.
-
 use std::fs::{self, Metadata};
 use std::io;
 use std::path::Path;
@@ -27,7 +25,6 @@ pub(crate) fn archive_expired(newest_ms: u64, now_ms: u64) -> bool {
     now_ms.saturating_sub(newest_ms) > RETENTION_MS
 }
 
-/// Rotates a full log and expires old archives without waiting for `events.lock`.
 pub fn rotate_events(dir: &Path, max_bytes: u64) -> Result<Maintenance, BoardError> {
     rotate_with(dir, max_bytes, KEEP_ROTATED_FOR, now_ms())
 }
@@ -283,8 +280,6 @@ mod tests {
         assert!(rotate_now(dir.path(), 10));
     }
 
-    /// A hook that opened `events.jsonl` just before a rotation still holds the renamed file.
-    /// Until the grace period passes, the next rotation must not unlink it.
     #[test]
     fn a_recently_rotated_generation_is_kept_for_a_stalled_hook() {
         let dir = tempfile::tempdir().unwrap();

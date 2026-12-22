@@ -10,7 +10,6 @@ use std::net::{TcpListener, TcpStream};
 use std::sync::atomic::AtomicUsize;
 use std::sync::{Arc, Condvar};
 
-/// Has a token of its own for every server, unless it is broken.
 #[derive(Clone, Default)]
 struct Tokens {
     reads: Arc<AtomicUsize>,
@@ -33,7 +32,6 @@ impl TokenStore for Tokens {
     }
 }
 
-/// Opens once, for every thread that waits or will wait
 #[derive(Clone, Default)]
 struct Latch(Arc<(Mutex<bool>, Condvar)>);
 
@@ -100,7 +98,6 @@ impl Fixture {
         issues.refresh(&self.linked(), None, &self.board.issue_copies(), &self.gate)
     }
 
-    /// A task that is bound to `branch` of the repository acme/web
     fn task_on(&self, branch: &str) -> String {
         let git = GitInfo {
             repo_id: "/work/web/.git".into(),
@@ -132,7 +129,6 @@ impl Fixture {
         issues.flat_map(|issues| issues.candidates).collect()
     }
 
-    /// The refresh of a board that suggests issues, until `wanted` says otherwise
     fn refresh_while(&self, wanted: &(dyn Fn() -> bool + Sync)) {
         let issues = Issues::new(self.board.issue_servers(), self.tokens.clone());
         let candidates = Candidates {
@@ -155,7 +151,6 @@ impl Fixture {
         suggested.collect()
     }
 
-    /// As if every saved answer were this much older
     fn age_answers(&self, ms: u64) {
         let file = self.board.dir().join("issues.json");
         let mut saved: Value = serde_json::from_slice(&fs::read(&file).unwrap()).unwrap();
@@ -203,7 +198,6 @@ fn web(number: u64) -> IssueKey {
 
 const CHECK: &str = "/rest/api/2/myself";
 
-/// The number of the issue that a request asks for, or None for the check of the server
 fn asked(path: &str) -> Option<u64> {
     let path = path.strip_prefix("/rest/api/2/issue/AUTH-")?;
     path.split('?').next()?.parse().ok()
@@ -226,7 +220,6 @@ fn jira(status: &'static str) -> Server {
     Server::new(move |path, stream| answer(stream, path, status))
 }
 
-/// The path of each request in order
 fn paths(server: &Server) -> Vec<String> {
     let requests = server.requests().into_iter();
     requests
@@ -429,7 +422,6 @@ fn a_second_failure_ends_the_round_and_the_next_one_starts_with_the_other_issues
     }
 }
 
-/// A Jira that answers as many requests as the test allows, and then says that it is busy
 fn limited_jira() -> (Server, Arc<AtomicUsize>) {
     let budget = Arc::new(AtomicUsize::new(0));
     let left = budget.clone();
@@ -534,7 +526,6 @@ fn what_branches_name_comes_after_every_linked_issue() {
     );
 }
 
-/// An issue of AUTH that was last tried at `last_try`, and read at `read_ms`
 fn tried(number: u64, last_try: Option<u64>, read_ms: Option<u64>) -> TaskIssue {
     TaskIssue {
         key: auth(number),
@@ -665,7 +656,6 @@ fn a_failure_after_the_gate_closed_costs_no_check() {
     assert_eq!(server.requests().len(), 1);
 }
 
-/// Runs a round that waits for its first answer while `meanwhile` runs. That answer is a failure when `fails`.
 fn round_during(f: &Fixture, fails: bool, meanwhile: impl FnOnce()) -> Server {
     let (arrived, latch) = (Latch::default(), Latch::default());
     let server = {
@@ -837,7 +827,6 @@ fn a_token_refused_during_a_round_marks_every_issue_left() {
     );
 }
 
-/// Has the first ten issues of the project AUTH, and none of any other.
 fn jira_with_ten_issues() -> Server {
     Server::new(|path, stream| match asked(path) {
         Some(1..=10) => answer(stream, path, "Open"),
@@ -884,7 +873,6 @@ fn an_answer_about_a_candidate_counts_for_an_hour() {
     f.connect(IssueSystem::Jira, &server.address);
     f.task_on("AUTH-1");
     f.task_on("utf-8-names");
-    // A round whose first answer is a 404 also checks the server.
     let reads = || paths(&server).iter().filter(|path| *path != CHECK).count();
     f.refresh_all();
     assert_eq!(reads(), 2);

@@ -1,5 +1,3 @@
-//! Asks the user's login shell for variables that only its startup files set.
-
 use std::ffi::OsString;
 use std::io;
 use std::path::PathBuf;
@@ -7,16 +5,14 @@ use std::time::Duration;
 
 #[derive(Debug)]
 pub struct LoginShell {
-    /// The value of `KANBAN_LOGIN_SHELL`. It replaces the shell in the account record, so that a test
-    /// or a manual check never runs the real startup files.
+    /// Replaces the shell in the account record, so that a test or a manual check never runs the real startup files.
     pub override_path: Option<PathBuf>,
-    /// How long the startup files may take before the shell is killed.
     pub timeout: Duration,
 }
 
 impl LoginShell {
-    /// The values `names` have in a new login shell, empty when unset. The caller's own values are
-    /// hidden from the shell, because a startup file may set a variable only when it is unset.
+    /// A variable that is unset comes back empty. The caller's own values are hidden from the shell, because a startup
+    /// file may set a variable only when it is unset.
     #[cfg(unix)]
     pub fn variables<const N: usize>(&self, names: [&str; N]) -> io::Result<[OsString; N]> {
         unix::variables(self, names)
@@ -175,8 +171,8 @@ mod unix {
         values.try_into().ok()
     }
 
-    /// A writer and a reader of one file. A background child of a startup file can hold a pipe open,
-    /// and can still write while the reader reads, so each handle has its own offset.
+    /// A background child of a startup file can hold a pipe open, and can still write while the reader reads, so each
+    /// handle has its own offset.
     fn unlinked_file() -> io::Result<(File, File)> {
         static SEQUENCE: AtomicUsize = AtomicUsize::new(0);
         loop {
