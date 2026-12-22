@@ -693,6 +693,7 @@ struct SidebarRowLabel<Glyph: View>: View {
 private struct SessionLists: View {
   let model: BoardModel
   @State private var rowToUncover: String?
+  @State private var openRowIsBuilt = false
   @State private var landingDismissedHeader = false
 
   static let rowGap: CGFloat = 2
@@ -704,6 +705,7 @@ private struct SessionLists: View {
   var body: some View {
     ScrollViewReader { proxy in
       let uncovering = Uncovering(key: rowToUncover) {
+        openRowIsBuilt = true
         proxy.scrollTo(UncoveredRow())
       } finish: {
         rowToUncover = nil
@@ -723,7 +725,12 @@ private struct SessionLists: View {
         .background(alignment: .top) { Color.clear.frame(height: 1).id(ListTop()) }
       }
       .scrollIndicators(.automatic)
-      // The lazy stack measures the rows the scroll brings into view, which can push the header below the view again.
+      // The lazy stack measures the rows the scroll brings into view, which can move the open row out of view before it
+      // is built.
+      .onScrollGeometryChange(for: ScrollGeometry.self, of: { $0 }) { _, _ in
+        if let rowToUncover, !openRowIsBuilt { proxy.scrollTo(rowToUncover) }
+      }
+      // The same measuring can push the Dismissed header below the view again.
       .onScrollGeometryChange(for: ListEnd.self, of: ListEnd.init) { old, new in
         guard landingDismissedHeader else { return }
         if new.inView {
@@ -734,6 +741,7 @@ private struct SessionLists: View {
       }
       .onChange(of: model.openDetail) {
         rowToUncover = nil
+        openRowIsBuilt = false
         landingDismissedHeader = false
         guard case .session(let key) = model.openDetail else { return }
         rowToUncover = key
