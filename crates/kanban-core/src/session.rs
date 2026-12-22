@@ -296,9 +296,7 @@ fn apply_event(s: &mut Session, ev: &Event, event_order: Option<usize>) {
                     s.turn_open = false;
                 }
             }
-            s.ended = false;
-            s.end_reason = None;
-            s.ended_ms = None;
+            reopen(s);
             if s.clear_start.is_none() && ev.detail.source.as_deref() == Some("clear") {
                 s.clear_start = Some(ClearMark::of(s, ev, event_order));
             }
@@ -308,9 +306,7 @@ fn apply_event(s: &mut Session, ev: &Event, event_order: Option<usize>) {
         }
         Kind::Prompt => {
             // A Claude background task or subagent can report back with a synthetic prompt after Stop.
-            s.ended = false;
-            s.end_reason = None;
-            s.ended_ms = None;
+            reopen(s);
             if live_turn.is_none() || live_turn != s.pending_turn.as_deref() {
                 s.raw_state = SessionState::Working;
                 s.blocked_reason = None;
@@ -334,9 +330,7 @@ fn apply_event(s: &mut Session, ev: &Event, event_order: Option<usize>) {
                 s.question = Some(blocked_reason(ev));
             }
             // An identified live turn is evidence of a resume, even before the lifecycle hooks arrive.
-            s.ended = false;
-            s.end_reason = None;
-            s.ended_ms = None;
+            reopen(s);
             if let Some(id) = &pending {
                 s.in_flight_tools.retain(|(tool, _)| tool != id);
             }
@@ -386,12 +380,7 @@ fn apply_event(s: &mut Session, ev: &Event, event_order: Option<usize>) {
                 s.last_turn_ended_with_question = ends_with_question(m);
             }
         }
-        Kind::TurnError => {
-            end_turn(s, turn);
-            s.raw_state = SessionState::Idle;
-            s.blocked_reason = None;
-        }
-        Kind::Interrupted => {
+        Kind::TurnError | Kind::Interrupted => {
             end_turn(s, turn);
             s.raw_state = SessionState::Idle;
             s.blocked_reason = None;
@@ -558,6 +547,12 @@ fn pending_tool_of(s: &Session, ev: &Event) -> Option<String> {
         (Some((id, _)), None) => Some(id.clone()),
         _ => None,
     }
+}
+
+fn reopen(s: &mut Session) {
+    s.ended = false;
+    s.end_reason = None;
+    s.ended_ms = None;
 }
 
 fn end_turn(s: &mut Session, turn: Option<&str>) {
