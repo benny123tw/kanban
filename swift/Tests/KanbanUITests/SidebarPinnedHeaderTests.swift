@@ -320,6 +320,25 @@ extension PaletteWindowTests {
     #expect(list.scroll.documentVisibleRect.minY == 6_000, "the list went back to the open row")
   }
 
+  /// Every jump starts in a new list, because the lazy stack goes by measured heights once it has built the rows.
+  @Test func openingASessionFarAboveTheViewScrollsToItsRow() async throws {
+    for number in [170, 150, 120, 100, 80] {
+      let (hosted, list) = try await hostLists(unassigned: 200, dismissed: 200)
+      defer { hosted.close() }
+      hosted.model.dismissedExpanded = true
+      await list.settle()
+      await list.scroll(to: 6_000)
+
+      await hosted.model.open(.session("codex:d-\(number)"))
+      #expect(
+        await eventually(in: hosted.window) {
+          guard let row = try? list.picture().openRow() else { return false }
+          let height = row.upperBound - row.lowerBound
+          return row.lowerBound >= Theme.Metric.navRowHeight && height > Theme.Metric.navRowHeight
+        }, "d-\(number) is at \(String(describing: try? list.picture().openRow()))")
+    }
+  }
+
   /// A list shorter than a row and a header never finishes going to the open row.
   private func hostAShortList() async throws -> (Hosted, SessionList) {
     let (hosted, list) = try await hostLists(unassigned: 200, dismissed: 40)
