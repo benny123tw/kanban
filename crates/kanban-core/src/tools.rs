@@ -235,7 +235,7 @@ pub fn assess(
     let record = if linked_folder {
         None
     } else {
-        read_json::<ToolRecord>(&bin.join(RECORD_FILE))?
+        read_json::<ToolRecord>(&bin.join(RECORD_FILE))
     };
     let record_matches = record
         .as_ref()
@@ -470,9 +470,7 @@ fn install_locked(
     }
     // Recording the same pair again keeps how it got there.
     let updated_from = updated_from.or_else(|| {
-        let record = read_json::<ToolRecord>(&bin.join(RECORD_FILE))
-            .ok()
-            .flatten()?;
+        let record = read_json::<ToolRecord>(&bin.join(RECORD_FILE))?;
         let same_pair = Some(&record.bundle()) == bundle
             && TOOL_NAMES
                 .iter()
@@ -839,13 +837,11 @@ fn remove_leftovers(bin: &Path) -> Result<(), BoardError> {
 
 /// `None` when the file is missing, not a regular file, unreadable, or does not parse: none of those proves who
 /// installed the pair.
-fn read_json<T: for<'de> Deserialize<'de>>(path: &Path) -> Result<Option<T>, BoardError> {
+fn read_json<T: for<'de> Deserialize<'de>>(path: &Path) -> Option<T> {
     if !fs::symlink_metadata(path).is_ok_and(|metadata| metadata.is_file()) {
-        return Ok(None);
+        return None;
     }
-    Ok(fs::read(path)
-        .ok()
-        .and_then(|bytes| serde_json::from_slice(&bytes).ok()))
+    serde_json::from_slice(&fs::read(path).ok()?).ok()
 }
 
 fn write_json<T: Serialize>(path: &Path, value: &T) -> Result<(), BoardError> {
