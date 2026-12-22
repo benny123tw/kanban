@@ -387,6 +387,97 @@ fn process_config(report: &mut HookReport, action: Action) -> Result<(), BoardEr
         .and_then(Value::as_object)
         .unwrap_or(&empty);
 
+    let Comparison {
+        installed,
+        changes,
+        timing_fixes,
+    } = compare_handlers(hooks, agent);
+
+    report.state = match installed {
+        0 => HookState::NotConnected,
+        _ if changes.is_empty() => HookState::Connected,
+        _ => HookState::Partial,
+    };
+    report.kept_count = hooks
+        .values()
+        .flat_map(|groups| handlers(Some(groups)))
+        .filter(|handler| !agent.owns_handler(handler))
+        .count();
+
+    if let Action::Uninstall(timestamp_ms) = action {
+        if remove_handlers(&mut document, agent) {
+            write_config(report, &target, original.as_ref(), &document, timestamp_ms)?;
+            report.state = HookState::NotConnected;
+        }
+        return Ok(());
+    }
+    if changes.is_empty() {
+        return Ok(());
+    }
+
+    report.events_to_add = changes
+        .iter()
+        .map(|change| change.event.to_owned())
+        .collect();
+    report.events_to_fix = timing_fixes;
+    let mut fragment = Map::new();
+    if agent == Agent::Codex && original.is_none() {
+        fragment.insert("description".into(), json!(CODEX_DESCRIPTION));
+    }
+    fragment.insert(
+        "hooks".into(),
+        Value::Object(
+            changes
+                .iter()
+                .map(|change| (change.event.into(), json!([{"hooks": [change.handler]}])))
+                .collect(),
+        ),
+    );
+    report.json_fragment = Some(Value::Object(fragment));
+
+    match action {
+        Action::Plan(timestamp_ms) if original.is_some() => {
+            report.backup_path = Some(next_backup_path(path, timestamp_ms)?);
+        }
+        Action::Install(timestamp_ms) => {
+            if original.is_none() && agent == Agent::Codex {
+                document.insert("description".into(), json!(CODEX_DESCRIPTION));
+            }
+            let hooks = document
+                .entry("hooks")
+                .or_insert_with(|| Value::Object(Map::new()))
+                .as_object_mut()
+                .unwrap();
+            for change in changes {
+                let groups = hooks
+                    .entry(change.event)
+                    .or_insert_with(|| Value::Array(Vec::new()))
+                    .as_array_mut()
+                    .unwrap();
+                install_handler(groups, agent, change.handler, change.position);
+            }
+            write_config(report, &target, original.as_ref(), &document, timestamp_ms)?;
+            report.state = HookState::Connected;
+        }
+        _ => {}
+    }
+    Ok(())
+}
+
+struct Comparison {
+    installed: usize,
+    changes: Vec<HandlerChange>,
+    timing_fixes: Vec<String>,
+}
+
+struct HandlerChange {
+    event: &'static str,
+    handler: Value,
+    /// The group and index of the handler to replace. Without one, the handler gets a group of its own.
+    position: Option<(usize, usize)>,
+}
+
+fn compare_handlers(hooks: &Map<String, Value>, agent: Agent) -> Comparison {
     let mut installed = 0;
     let mut changes = Vec::new();
     let mut timing_fixes = Vec::new();
@@ -430,78 +521,17 @@ fn process_config(report: &mut HookReport, action: Action) -> Result<(), BoardEr
                 (timing.handler(agent), first_owned)
             }
         };
-        changes.push((event, handler, position));
+        changes.push(HandlerChange {
+            event,
+            handler,
+            position,
+        });
     }
-
-    report.state = match installed {
-        0 => HookState::NotConnected,
-        _ if changes.is_empty() => HookState::Connected,
-        _ => HookState::Partial,
-    };
-    report.kept_count = hooks
-        .values()
-        .flat_map(|groups| handlers(Some(groups)))
-        .filter(|handler| !agent.owns_handler(handler))
-        .count();
-
-    if let Action::Uninstall(timestamp_ms) = action {
-        if remove_handlers(&mut document, agent) {
-            write_config(report, &target, original.as_ref(), &document, timestamp_ms)?;
-            report.state = HookState::NotConnected;
-        }
-        return Ok(());
+    Comparison {
+        installed,
+        changes,
+        timing_fixes,
     }
-    if changes.is_empty() {
-        return Ok(());
-    }
-
-    report.events_to_add = changes
-        .iter()
-        .map(|(event, _, _)| (*event).to_owned())
-        .collect();
-    report.events_to_fix = timing_fixes;
-    let mut fragment = Map::new();
-    if agent == Agent::Codex && original.is_none() {
-        fragment.insert("description".into(), json!(CODEX_DESCRIPTION));
-    }
-    fragment.insert(
-        "hooks".into(),
-        Value::Object(
-            changes
-                .iter()
-                .map(|(event, handler, _)| ((*event).into(), json!([{"hooks": [handler]}])))
-                .collect(),
-        ),
-    );
-    report.json_fragment = Some(Value::Object(fragment));
-
-    match action {
-        Action::Plan(timestamp_ms) if original.is_some() => {
-            report.backup_path = Some(next_backup_path(path, timestamp_ms)?);
-        }
-        Action::Install(timestamp_ms) => {
-            if original.is_none() && agent == Agent::Codex {
-                document.insert("description".into(), json!(CODEX_DESCRIPTION));
-            }
-            let hooks = document
-                .entry("hooks")
-                .or_insert_with(|| Value::Object(Map::new()))
-                .as_object_mut()
-                .unwrap();
-            for (event, handler, position) in changes {
-                let groups = hooks
-                    .entry(event)
-                    .or_insert_with(|| Value::Array(Vec::new()))
-                    .as_array_mut()
-                    .unwrap();
-                install_handler(groups, agent, handler, position);
-            }
-            write_config(report, &target, original.as_ref(), &document, timestamp_ms)?;
-            report.state = HookState::Connected;
-        }
-        _ => {}
-    }
-    Ok(())
 }
 
 fn parse_config(path: &Path, bytes: &[u8]) -> Result<Map<String, Value>, BoardError> {
