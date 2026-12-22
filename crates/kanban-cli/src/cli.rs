@@ -252,30 +252,37 @@ pub(crate) enum ProjectCommand {
     #[command(visible_alias = "ls")]
     List,
     /// Create a project
-    Create { name: String },
+    #[command(override_usage = "kan project create [OPTIONS] <NAME>")]
+    Create { name: Option<String> },
     /// Rename a project
+    #[command(override_usage = "kan project rename [OPTIONS] <NAME> <NEW_NAME>")]
     Rename {
-        name: String,
+        name: Option<String>,
         #[arg(value_name = "NEW_NAME")]
-        new_name: String,
+        new_name: Option<String>,
     },
     /// Delete a project. Its tasks and repositories stay.
-    Delete { name: String },
+    #[command(override_usage = "kan project delete [OPTIONS] <NAME>")]
+    Delete { name: Option<String> },
     /// Add a project to the app's sidebar
-    Star { name: String },
+    #[command(override_usage = "kan project star [OPTIONS] <NAME>")]
+    Star { name: Option<String> },
     /// Take a project out of the app's sidebar
-    Unstar { name: String },
+    #[command(override_usage = "kan project unstar [OPTIONS] <NAME>")]
+    Unstar { name: Option<String> },
     /// Add the repository of a folder to a project, moving it out of any other project
+    #[command(override_usage = "kan project add-repo [OPTIONS] <NAME> <PATH>")]
     AddRepo {
-        name: String,
+        name: Option<String>,
         #[arg(value_name = "PATH")]
-        path: PathBuf,
+        path: Option<PathBuf>,
     },
     /// Take the repository of a folder out of a project
+    #[command(override_usage = "kan project remove-repo [OPTIONS] <NAME> <PATH>")]
     RemoveRepo {
-        name: String,
+        name: Option<String>,
         #[arg(value_name = "PATH")]
-        path: PathBuf,
+        path: Option<PathBuf>,
     },
 }
 

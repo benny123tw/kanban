@@ -258,6 +258,66 @@ fn kan_project_creates_stars_fills_renames_and_deletes_a_project() {
 }
 
 #[test]
+fn a_missing_project_operand_is_a_command_error() {
+    let env = Env::new();
+    let cwd = &env.root;
+    env.json(cwd, &["project", "create", "Acme"]);
+    let name = "missing project name";
+    for (operands, message) in [
+        (vec!["create"], name),
+        (vec!["rename"], name),
+        (vec!["rename", "Acme"], "missing new project name"),
+        (vec!["delete"], name),
+        (vec!["star"], name),
+        (vec!["unstar"], name),
+        (vec!["add-repo"], name),
+        (vec!["add-repo", "Acme"], "missing folder path"),
+        (vec!["remove-repo"], name),
+        (vec!["remove-repo", "Acme"], "missing folder path"),
+    ] {
+        let message = format!("invalid input: {message}");
+        let mut args = vec!["project"];
+        args.extend(operands);
+        let (code, out, err) = env.kan(cwd, &args);
+        assert_eq!((code, out.as_str()), (1, ""), "{args:?}: {err}");
+        assert_eq!(err.trim(), format!("kan: {message}"), "{args:?}");
+
+        args.push("--json");
+        let (code, out, err) = env.kan(cwd, &args);
+        assert_eq!((code, err.as_str()), (1, ""), "{args:?}: {out}");
+        assert_eq!(
+            serde_json::from_str::<Value>(&out).unwrap(),
+            json!({"ok": false, "error": message}),
+            "{args:?}"
+        );
+    }
+    let projects = env.json(cwd, &["project"]);
+    assert_eq!(projects["projects"].as_array().unwrap().len(), 1);
+}
+
+#[test]
+fn project_help_shows_the_operands_as_required() {
+    let env = Env::new();
+    for usage in [
+        "create [OPTIONS] <NAME>",
+        "rename [OPTIONS] <NAME> <NEW_NAME>",
+        "delete [OPTIONS] <NAME>",
+        "star [OPTIONS] <NAME>",
+        "unstar [OPTIONS] <NAME>",
+        "add-repo [OPTIONS] <NAME> <PATH>",
+        "remove-repo [OPTIONS] <NAME> <PATH>",
+    ] {
+        let command = usage.split(' ').next().unwrap();
+        let (code, out, err) = env.kan(&env.root, &["project", command, "--help"]);
+        assert_eq!(code, 0, "{err}");
+        assert!(
+            out.contains(&format!("Usage: kan project {usage}\n")),
+            "{out}"
+        );
+    }
+}
+
+#[test]
 fn kan_list_shows_what_the_app_shows_for_a_project_or_a_repository() {
     let env = Env::new();
     let web = env.repo("acme/web");
