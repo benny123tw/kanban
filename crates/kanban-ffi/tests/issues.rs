@@ -159,7 +159,7 @@ fn connect_saves_nothing_and_says_what_to_change() {
             Address { message } => ("address", message),
             Token { message } => ("token", message),
             Other { message } => ("other", message),
-            certificate => panic!("{certificate:?}"),
+            _ => panic!("a certificate error for status {status}"),
         };
         assert_eq!(found, about, "{error}");
         assert!(message.contains(text), "{message}");

@@ -123,7 +123,8 @@ fn refused(verdict: Result<ServerCertVerified, rustls::Error>) -> (CertificateRe
             let refused = other.0.downcast_ref::<Refused>().unwrap();
             (refused.refusal.clone(), refused.changed)
         }
-        other => panic!("{other:?}"),
+        Ok(_) => panic!("the certificate was accepted"),
+        Err(_) => panic!("the refusal carries no certificate"),
     }
 }
 
@@ -175,7 +176,7 @@ fn too_long_is_the_reason_only_when_the_mac_trusts_the_issuer() {
     let certificate = TestAuthority::new().issue(&["localhost"], Validity::long());
     let unknown = rustls::Error::InvalidCertificate(CertificateError::UnknownIssuer);
     let purpose = rustls::Error::InvalidCertificate(CertificateError::InvalidPurpose);
-    for (verdict, issuers, reason) in [
+    for (case, (verdict, issuers, reason)) in [
         (apple(TOO_LONG), Some(true), RefusalReason::TooLong),
         (
             apple(TOO_LONG),
@@ -195,10 +196,13 @@ fn too_long_is_the_reason_only_when_the_mac_trusts_the_issuer() {
             RefusalReason::UnknownIssuer { too_long: false },
         ),
         (purpose, Some(false), RefusalReason::Other),
-    ] {
+    ]
+    .into_iter()
+    .enumerate()
+    {
         let verifier = faked(verdict.clone(), issuers, None);
         let (refusal, _) = refused(verify(&verifier, &certificate, "localhost"));
-        assert_eq!(refusal.reason, reason, "{verdict:?} {issuers:?}");
+        assert_eq!(refusal.reason, reason, "case {case}");
         assert_eq!(refusal.offer.unwrap().certificate, certificate.trusted());
     }
 }
@@ -240,11 +244,11 @@ fn what_macos_accepts_needs_no_trusted_certificate() {
     let authority = TestAuthority::new();
     let short = authority.issue(&["localhost"], Validity::short());
     let other = authority.issue(&["localhost"], Validity::long());
-    for trusted in [None, Some(other.fingerprint())] {
+    for (case, trusted) in [None, Some(other.fingerprint())].into_iter().enumerate() {
         let verifier = verifier_trusting(&authority, trusted);
         assert!(
             verify(&verifier, &short, "localhost").is_ok(),
-            "{trusted:?}"
+            "case {case}"
         );
         assert!(!verifier.used.load(Ordering::Relaxed));
     }
