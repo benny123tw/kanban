@@ -142,7 +142,7 @@ final class LinkSheetModel: Identifiable {
     switch error as? IssueReadError {
     case .Settings(let message): (message, true)
     case .Typed(let message), .Server(let message): (message, false)
-    case nil: ((error as? DirectoryUnavailable)?.message ?? BoardModel.message(for: error), false)
+    case nil: (BoardModel.message(for: error), false)
     }
   }
 

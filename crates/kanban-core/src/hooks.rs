@@ -8,14 +8,15 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Map, Value};
 
 use crate::config_file::{
-    config_target, dangling_link, invalid_config, next_backup_path, read_file, sidecar,
-    FileContents, FileEdit, STAGED_SUFFIX,
+    config_target, dangling_link, directory_exists, invalid_config, next_backup_path, read_file,
+    sidecar, FileContents, FileEdit, STAGED_SUFFIX,
 };
 use crate::instructions::{InstructionsReport, RecordedInstructions};
 use crate::login_shell::LoginShell;
 use crate::BoardError;
 
 const KANBAN_BIN_PREFIX: &str = "$HOME/.kanban/bin/";
+const CODEX_DESCRIPTION: &str = "kanban event logger";
 
 #[derive(Debug)]
 pub struct HookHome {
@@ -364,24 +365,14 @@ fn process_config(report: &mut HookReport, action: Action) -> Result<(), BoardEr
     let agent = report.agent;
     let path = &report.file_path;
     let directory = path.parent().unwrap();
-    match fs::metadata(directory) {
-        Ok(metadata) if metadata.is_dir() => {}
-        Ok(_) => {
-            return Err(BoardError::io(
-                directory,
-                io::ErrorKind::NotADirectory.into(),
-            ))
-        }
-        Err(error) if error.kind() == io::ErrorKind::NotFound => {
-            report.state = HookState::NotFound;
-            return match action {
-                Action::Install(_) | Action::Uninstall(_) => {
-                    Err(BoardError::NotFound(directory.display().to_string()))
-                }
-                Action::Status | Action::Plan(_) => Ok(()),
-            };
-        }
-        Err(error) => return Err(BoardError::io(directory, error)),
+    if !directory_exists(directory)? {
+        report.state = HookState::NotFound;
+        return match action {
+            Action::Install(_) | Action::Uninstall(_) => {
+                Err(BoardError::NotFound(directory.display().to_string()))
+            }
+            Action::Status | Action::Plan(_) => Ok(()),
+        };
     }
 
     let target = config_target(path)?;
@@ -471,7 +462,7 @@ fn process_config(report: &mut HookReport, action: Action) -> Result<(), BoardEr
     report.events_to_fix = timing_fixes;
     let mut fragment = Map::new();
     if agent == Agent::Codex && original.is_none() {
-        fragment.insert("description".into(), json!("kanban event logger"));
+        fragment.insert("description".into(), json!(CODEX_DESCRIPTION));
     }
     fragment.insert(
         "hooks".into(),
@@ -490,7 +481,7 @@ fn process_config(report: &mut HookReport, action: Action) -> Result<(), BoardEr
         }
         Action::Install(timestamp_ms) => {
             if original.is_none() && agent == Agent::Codex {
-                document.insert("description".into(), json!("kanban event logger"));
+                document.insert("description".into(), json!(CODEX_DESCRIPTION));
             }
             let hooks = document
                 .entry("hooks")

@@ -3,6 +3,7 @@
 
 use std::net::IpAddr;
 
+use kanban_core::days_from_civil;
 use kanban_core::issues::{Fingerprint, TrustedCertificate};
 use rustls::pki_types::{ServerName, UnixTime};
 
@@ -255,18 +256,8 @@ fn time((tag, bytes): (u8, &[u8])) -> Option<u64> {
     if !valid {
         return None;
     }
-    let seconds = days_since_1970(year, month, day) * 86_400 + hour * 3600 + minute * 60 + second;
+    let seconds = days_from_civil(year, month, day) * 86_400 + hour * 3600 + minute * 60 + second;
     Some(u64::try_from(seconds).unwrap_or(0) * 1000)
-}
-
-/// From the civil calendar, as in Howard Hinnant's `days_from_civil`
-fn days_since_1970(year: i64, month: i64, day: i64) -> i64 {
-    let year = if month <= 2 { year - 1 } else { year };
-    let era = year.div_euclid(400);
-    let year_of_era = year - era * 400;
-    let day_of_year = (153 * ((month + 9) % 12) + 2) / 5 + day - 1;
-    let day_of_era = year_of_era * 365 + year_of_era / 4 - year_of_era / 100 + day_of_year;
-    era * 146_097 + day_of_era - 719_468
 }
 
 /// One element at a time of DER, the encoding of certificates
