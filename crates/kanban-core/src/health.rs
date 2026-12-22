@@ -131,104 +131,19 @@ pub fn report(options: &HealthOptions<'_>) -> HealthReport {
         })
         .collect();
 
-    let current_events = data_dir.join(paths::EVENTS_FILE);
-    if let Some(bytes) = fs::metadata(&current_events)
-        .ok()
-        .filter(|meta| meta.is_file())
-        .map(|meta| meta.len())
-        .filter(|&bytes| bytes >= 2 * ROTATE_BYTES)
-    {
-        findings.push(warning(
-            "event_log_not_rotated",
-            format!(
-                "{} holds {} MB, and every board read replays all of it. The app rotates it \
-                 at {} MB while it runs. If Kanban is open and this stays, check that the data \
-                 directory can be written.",
-                current_events.display(),
-                bytes / 1_000_000,
-                ROTATE_BYTES / 1_000_000
-            ),
-        ));
-    }
-
-    let mut events_known = data_dir_state.is_some();
-    let mut last_events = BTreeMap::<&'static str, u64>::new();
-    let mut bad_event_lines = 0;
-    let mut archive_count = 0;
-    let mut archive_bytes = 0;
-    if data_dir_exists {
-        match reader::read_event_logs(&data_dir) {
-            Ok(read) => {
-                for archive in read.fingerprint.committed_archives() {
-                    if let Ok(metadata) = fs::metadata(data_dir.join(&archive.name)) {
-                        if metadata.is_file() {
-                            archive_count += 1;
-                            archive_bytes += metadata.len();
-                        }
-                    }
-                }
-                for event in read.replay.retained_events() {
-                    let last = last_events.entry(event.agent().as_str()).or_default();
-                    *last = (*last).max(event.ts_ms);
-                }
-                bad_event_lines = read.replay.bad_lines;
-                events_known = read.raw_errors.is_empty() && read.archive_errors.is_empty();
-                for error in read.raw_errors {
-                    findings.push(warning("event_log_unreadable", error.to_string()));
-                }
-                for error in read.archive_errors {
-                    findings.push(warning("event_archive_unreadable", error.to_string()));
-                }
-            }
-            Err(error) => {
-                events_known = false;
-                findings.push(warning("event_log_unreadable", error.to_string()));
-            }
+    let events = if data_dir_exists {
+        check_event_logs(&data_dir, &mut findings)
+    } else {
+        EventLogHealth {
+            known: data_dir_state.is_some(),
+            ..EventLogHealth::default()
         }
-    }
-    if bad_event_lines > 0 {
-        findings.push(warning(
-            "bad_event_lines",
-            format!(
-                "{} in the raw event logs could not be parsed and {} skipped.",
-                lines(bad_event_lines),
-                if bad_event_lines == 1 { "was" } else { "were" }
-            ),
-        ));
-    }
-
-    let mut bad_task_lines = 0;
-    if data_dir_exists {
-        let path = data_dir.join(paths::TASKS_FILE);
-        match read_log(&path, |_| TaskStore::new(&data_dir).load_ops()) {
-            Ok((_, bad)) => bad_task_lines = bad,
-            Err(error) => findings.push(warning(
-                "task_log_unreadable",
-                format!("{} could not be read: {error}", path.display()),
-            )),
-        }
-    }
-    if data_dir_exists {
-        if let Err(error) = ProjectStore::new(&data_dir).load() {
-            findings.push(warning(
-                "projects_unreadable",
-                format!(
-                    "{error}. The board shows no projects, and Kanban changes none, until the file can be read."
-                ),
-            ));
-        }
-    }
-    if bad_task_lines > 0 {
-        findings.push(warning(
-            "bad_task_lines",
-            format!(
-                "{} in the task log could not be parsed and {} skipped. \
-                 A torn write or an operation from a newer kan can cause this.",
-                lines(bad_task_lines),
-                if bad_task_lines == 1 { "was" } else { "were" }
-            ),
-        ));
-    }
+    };
+    let bad_task_lines = if data_dir_exists {
+        check_tasks_and_projects(&data_dir, &mut findings)
+    } else {
+        0
+    };
 
     let agents = Agent::ALL
         .into_iter()
@@ -241,9 +156,9 @@ pub fn report(options: &HealthOptions<'_>) -> HealthReport {
                 events_to_add: status.events_to_add,
                 events_to_fix: status.events_to_fix,
                 error: status.error,
-                last_event_ms: last_events.get(agent.as_str()).copied(),
+                last_event_ms: events.last_events.get(agent.as_str()).copied(),
             };
-            agent_findings(&health, events_known, &mut findings);
+            check_agent(&health, events.known, &mut findings);
             health
         })
         .collect();
@@ -291,9 +206,9 @@ pub fn report(options: &HealthOptions<'_>) -> HealthReport {
         data_dir,
         data_dir_exists,
         log_files,
-        archive_count,
-        archive_bytes,
-        bad_event_lines,
+        archive_count: events.archive_count,
+        archive_bytes: events.archive_bytes,
+        bad_event_lines: events.bad_lines,
         bad_task_lines,
         agents,
         tools,
@@ -337,6 +252,111 @@ fn check_data_dir(data_dir: &Path, findings: &mut Vec<Finding>) -> Option<bool> 
     }
 }
 
+#[derive(Default)]
+struct EventLogHealth {
+    /// Every log was read, so an agent without an event here has recorded none.
+    known: bool,
+    last_events: BTreeMap<&'static str, u64>,
+    bad_lines: u64,
+    archive_count: usize,
+    archive_bytes: u64,
+}
+
+fn check_event_logs(data_dir: &Path, findings: &mut Vec<Finding>) -> EventLogHealth {
+    let current_events = data_dir.join(paths::EVENTS_FILE);
+    if let Some(bytes) = fs::metadata(&current_events)
+        .ok()
+        .filter(|meta| meta.is_file())
+        .map(|meta| meta.len())
+        .filter(|&bytes| bytes >= 2 * ROTATE_BYTES)
+    {
+        findings.push(warning(
+            "event_log_not_rotated",
+            format!(
+                "{} holds {} MB, and every board read replays all of it. The app rotates it \
+                 at {} MB while it runs. If Kanban is open and this stays, check that the data \
+                 directory can be written.",
+                current_events.display(),
+                bytes / 1_000_000,
+                ROTATE_BYTES / 1_000_000
+            ),
+        ));
+    }
+
+    let mut health = EventLogHealth::default();
+    match reader::read_event_logs(data_dir) {
+        Ok(read) => {
+            for archive in read.fingerprint.committed_archives() {
+                if let Ok(metadata) = fs::metadata(data_dir.join(&archive.name)) {
+                    if metadata.is_file() {
+                        health.archive_count += 1;
+                        health.archive_bytes += metadata.len();
+                    }
+                }
+            }
+            for event in read.replay.retained_events() {
+                let last = health
+                    .last_events
+                    .entry(event.agent().as_str())
+                    .or_default();
+                *last = (*last).max(event.ts_ms);
+            }
+            health.bad_lines = read.replay.bad_lines;
+            health.known = read.raw_errors.is_empty() && read.archive_errors.is_empty();
+            for error in read.raw_errors {
+                findings.push(warning("event_log_unreadable", error.to_string()));
+            }
+            for error in read.archive_errors {
+                findings.push(warning("event_archive_unreadable", error.to_string()));
+            }
+        }
+        Err(error) => findings.push(warning("event_log_unreadable", error.to_string())),
+    }
+    if health.bad_lines > 0 {
+        findings.push(warning(
+            "bad_event_lines",
+            format!(
+                "{} in the raw event logs could not be parsed and {} skipped.",
+                lines(health.bad_lines),
+                if health.bad_lines == 1 { "was" } else { "were" }
+            ),
+        ));
+    }
+    health
+}
+
+fn check_tasks_and_projects(data_dir: &Path, findings: &mut Vec<Finding>) -> u64 {
+    let mut bad_task_lines = 0;
+    let path = data_dir.join(paths::TASKS_FILE);
+    match read_log(&path, |_| TaskStore::new(data_dir).load_ops()) {
+        Ok((_, bad)) => bad_task_lines = bad,
+        Err(error) => findings.push(warning(
+            "task_log_unreadable",
+            format!("{} could not be read: {error}", path.display()),
+        )),
+    }
+    if let Err(error) = ProjectStore::new(data_dir).load() {
+        findings.push(warning(
+            "projects_unreadable",
+            format!(
+                "{error}. The board shows no projects, and Kanban changes none, until the file can be read."
+            ),
+        ));
+    }
+    if bad_task_lines > 0 {
+        findings.push(warning(
+            "bad_task_lines",
+            format!(
+                "{} in the task log could not be parsed and {} skipped. \
+                 A torn write or an operation from a newer kan can cause this.",
+                lines(bad_task_lines),
+                if bad_task_lines == 1 { "was" } else { "were" }
+            ),
+        ));
+    }
+    bad_task_lines
+}
+
 /// Reads a log only when it is a regular file, so a FIFO or a directory at the path cannot block
 /// or fail the report. A missing log reads as empty.
 fn read_log<T: Default>(
@@ -351,7 +371,7 @@ fn read_log<T: Default>(
     }
 }
 
-fn agent_findings(health: &AgentHealth, events_known: bool, findings: &mut Vec<Finding>) {
+fn check_agent(health: &AgentHealth, events_known: bool, findings: &mut Vec<Finding>) {
     let name = health.agent.display_name();
     let fix = format!("Run `kan hooks install --agent {}`.", health.agent.as_str());
     let needs_repair = || {
