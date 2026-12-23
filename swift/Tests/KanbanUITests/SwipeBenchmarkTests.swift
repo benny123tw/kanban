@@ -5,7 +5,8 @@ import Testing
 
 @testable import KanbanUI
 
-/// Run with `KANBAN_BENCH=1`. `KANBAN_BENCH_SESSIONS` and `KANBAN_BENCH_TIMELINE` set the size of each task's detail.
+/// Run with `KANBAN_BENCH=1`. `KANBAN_BENCH_SESSIONS` and `KANBAN_BENCH_TIMELINE` set the size of each task's detail,
+/// and `KANBAN_BENCH_ROUNDS` the number of times each measurement runs.
 extension PaletteWindowTests {
   @Test(.enabled(if: ProcessInfo.processInfo.environment["KANBAN_BENCH"] != nil))
   func swipeBetweenTaskDetailsBenchmark() async throws {
@@ -13,6 +14,7 @@ extension PaletteWindowTests {
     let environment = ProcessInfo.processInfo.environment
     let sessionCount = Int(environment["KANBAN_BENCH_SESSIONS"] ?? "") ?? 12
     let timelineCount = Int(environment["KANBAN_BENCH_TIMELINE"] ?? "") ?? 300
+    let rounds = Int(environment["KANBAN_BENCH_ROUNDS"] ?? "") ?? 3
     let now: UInt64 = 1_796_378_400_000
     func sessions(of number: Int) -> [SessionView] {
       (0..<sessionCount).map { index in
@@ -68,26 +70,73 @@ extension PaletteWindowTests {
     let reader = try #require(Self.first(PageNavigationReader.ReaderView.self, in: host))
 
     let clock = ContinuousClock()
-    func render(_ update: PageNavigationUpdate) -> Double {
-      let duration = clock.measure {
-        reader.configuration?.update(update)
+    func cpuTime() -> Double { Double(clock_gettime_nsec_np(CLOCK_THREAD_CPUTIME_ID)) / 1e6 }
+    /// Also the main thread's CPU time, which other work on a busy machine inflates less than the wall time.
+    func render(_ change: () -> Void) -> Cost {
+      let cpu = cpuTime()
+      let wall = clock.measure {
+        change()
         host.layoutSubtreeIfNeeded()
         host.displayIfNeeded()
         CATransaction.flush()
       }
-      return Double(duration.components.seconds) * 1e3 + Double(duration.components.attoseconds) / 1e15
+      let milliseconds = Double(wall.components.seconds) * 1e3 + Double(wall.components.attoseconds) / 1e15
+      return Cost(wall: milliseconds, cpu: cpuTime() - cpu)
     }
-    for round in 0..<3 {
-      let frames = (1...60).map { render(.progress(CGFloat($0) / 100)) }
-      let release = render(.finished(committed: nil))
+    func swipe(_ update: PageNavigationUpdate) -> Cost { render { reader.configuration?.update(update) } }
+    func drag(_ direction: PageDirection) -> (first: Cost, moves: [Double]) {
+      let sign: CGFloat = direction == .back ? 1 : -1
+      let frames = (1...60).map { swipe(.progress(sign * CGFloat($0) / 100)) }
+      return (frames[0], frames.dropFirst().map(\.wall).sorted())
+    }
+    /// The read of the detail lands after the page turns, and the page is rendered again to enable its actions. That
+    /// render, and an animated turn, happen while the run loop turns, so this counts only the main thread's CPU time
+    /// until the page settles, which leaves out the wait for the read.
+    func land(on taskID: String) async throws -> Double {
+      let start = cpuTime()
+      try #require(
+        await eventually(in: window) {
+          model.openTaskID == taskID && model.canActOnDetail && model.pageTurn == nil && !model.isRefreshing
+        })
+      for _ in 0..<20 { await window.update() }
+      return cpuTime() - start
+    }
+
+    for round in 0..<rounds {
+      let (first, moves) = drag(.back)
+      let release = swipe(.finished(committed: nil))
       for _ in 0..<5 { await window.update() }
-      let moves = frames.dropFirst().sorted()
       print(
-        String(
-          format: "Swipe round %d: first frame %.1f ms, then median %.2f ms, p90 %.2f ms; release %.1f ms", round,
-          frames[0], moves[moves.count / 2], moves[moves.count * 9 / 10], release))
+        "Swipe round \(round): first frame \(first), then median \(Cost.format(moves[moves.count / 2], digits: 2)),"
+          + " p90 \(Cost.format(moves[moves.count * 9 / 10], digits: 2)); release \(release)")
     }
-    for step in 1...60 { _ = render(.progress(CGFloat(step) / 100)) }
-    print(String(format: "Swipe commit: %.1f ms", render(.finished(committed: .back))))
+    for round in 0..<rounds {
+      for (direction, taskID) in [(PageDirection.back, "KAN-1"), (.forward, "KAN-2")] {
+        let (first, _) = drag(direction)
+        let commit = swipe(.finished(committed: direction))
+        let landing = try await land(on: taskID)
+        print(
+          "Swipe commit round \(round) \(direction): first frame \(first), commit \(commit),"
+            + " landing CPU \(Cost.format(landing))")
+      }
+    }
+    for round in 0..<rounds {
+      for (direction, taskID) in [(PageDirection.back, "KAN-1"), (.forward, "KAN-2")] {
+        let press = render { reader.configuration?.update(.mouseButton(direction)) }
+        let landing = try await land(on: taskID)
+        print("Button round \(round) \(direction): press \(press), landing CPU \(Cost.format(landing))")
+      }
+    }
+  }
+}
+
+private struct Cost: CustomStringConvertible {
+  let wall: Double
+  let cpu: Double
+
+  var description: String { "\(Self.format(wall)) (CPU \(Self.format(cpu)))" }
+
+  static func format(_ milliseconds: Double, digits: Int = 1) -> String {
+    String(format: "%.\(digits)f ms", milliseconds)
   }
 }
