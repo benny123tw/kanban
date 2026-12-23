@@ -1153,6 +1153,9 @@ mod detail_tests;
 mod handoff_tests;
 
 #[cfg(test)]
+mod live_read_bench;
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use serde_json::{json, Value};
