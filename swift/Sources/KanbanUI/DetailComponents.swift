@@ -170,8 +170,8 @@ struct ActivitySection: View {
   var body: some View {
     Hairline().padding(.top, 28)
     DetailHeading("Activity").padding(.top, 20).padding(.bottom, 8)
-    // A swipe moves the whole page every frame, and SwiftUI places every row of an eager stack
-    // again on each move, so the list that grows with the detail stays lazy.
+    // Building a page lays out every row of an eager stack, and a swipe builds the page it reveals,
+    // so the list that grows with the detail stays lazy.
     LazyVStack(alignment: .leading, spacing: 0) {
       if loading {
         Text("Loading activity…")
