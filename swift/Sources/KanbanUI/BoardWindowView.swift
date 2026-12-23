@@ -1240,13 +1240,15 @@ private struct ToolbarView: View {
   private var keyHints: some View {
     HStack(spacing: 0) {
       Spacer(minLength: 0)
-      if showsKeyHints && !swipe.running {
+      if showsKeyHints {
         ViewThatFits(in: .horizontal) {
           PageKeyHints(page: model.page)
             .padding(.trailing, 6)
           Color.clear.frame(width: 0, height: 0)
         }
         .layoutPriority(1)
+        // Hidden rather than removed, so that a swipe does not build them again when it ends.
+        .opacity(swipe.running ? 0 : 1)
       }
     }
   }
