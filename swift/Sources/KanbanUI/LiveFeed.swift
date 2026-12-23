@@ -11,13 +11,22 @@ enum LiveEvent: Sendable {
 /// actor and never reenters the board while it holds the worker's state.
 final class LiveObserver: BoardObserver {
   private let continuation: AsyncStream<LiveEvent>.Continuation
+  private let newestChange = Atomic<UInt64>(0)
 
   init(_ continuation: AsyncStream<LiveEvent>.Continuation) {
     self.continuation = continuation
   }
 
   func onChange(revision: UInt64, snapshot: BoardSnapshot) throws {
+    newestChange.max(revision, ordering: .sequentiallyConsistent)
     continuation.yield(.change(revision: revision, snapshot: snapshot))
+  }
+
+  /// A change with a newer one queued behind it would be replaced before anyone sees it. Notifications and issues are
+  /// never superseded.
+  func isSuperseded(_ event: LiveEvent) -> Bool {
+    guard case .change(let revision, _) = event else { return false }
+    return newestChange.load(ordering: .sequentiallyConsistent) > revision
   }
 
   func onNotification(notification: BoardNotification) throws {

@@ -266,6 +266,33 @@ func stoppedAndObsoleteSubscriptionsCannotChangeTheBoard() async throws {
 
 @MainActor
 @Test(.endsHangs)
+func onlyTheNewestQueuedRevisionIsAppliedAndEveryNotificationIsPosted() async throws {
+  let directory = try LiveFixture.makeDirectory()
+  defer { try? FileManager.default.removeItem(at: directory) }
+  let sink = FakeNotificationSink()
+  let model = BoardModel(dataDirectory: directory.path, loadNow: false, notificationSink: sink)
+  await model.startLive()
+  try #require(await eventually { model.phase == .ready })
+  let observer = try #require(model.liveObserver)
+  let selected = task("KAN-90", .open)
+  model.selectedTaskID = selected.id
+  let blocked = BoardNotification(
+    id: "task-blocked:KAN-90", taskId: "KAN-90", sessionKey: nil, title: "KAN-90 is blocked", body: "Why")
+
+  // Applied, the first revision would clear the selection, because it does not have the task.
+  try observer.onChange(revision: 1_000_000, snapshot: snapshot(tasks: []))
+  try observer.onNotification(notification: blocked)
+  try observer.onChange(revision: 1_000_001, snapshot: snapshot(tasks: [selected]))
+
+  #expect(await eventually { allCardIDs(model) == [selected.id] })
+  #expect(model.selectedTaskID == selected.id)
+  #expect(sink.posts.map(\.id) == [blocked.id])
+
+  await model.stopLive()
+}
+
+@MainActor
+@Test(.endsHangs)
 func aStoppedWorkerFallsBackToReadsAndKeepsTheBoard() async throws {
   let (model, directory) = try await startLiveModel()
   defer { try? FileManager.default.removeItem(at: directory) }
