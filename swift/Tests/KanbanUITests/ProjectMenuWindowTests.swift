@@ -150,17 +150,32 @@ extension PaletteWindowTests {
     let hosted = try await hostFavorites()
     defer { hosted.close() }
     try await withVoiceOver {
-      #expect(await eventually(in: hosted.window) { hosted.window.speaks("Docs, favorite") })
+      #expect(await eventually(in: hosted.window) { hosted.window.speaks("Docs") })
       let menus = hosted.window.spoken.map(\.text).filter { $0.hasSuffix(" menu") }
       #expect(menus == ["Docs menu", "Acme web menu", "Tools menu"])
     }
   }
 
-  private func rowEnd(count: Int, hovering: Bool, badges: Bool, in hosted: Hosted) throws -> NSBitmapImageRep {
+  @Test func theNewProjectButtonAndTheRowMenuButtonsEndAtTheRowsTrailingEdge() async throws {
+    let hosted = try await hostFavorites()
+    defer { hosted.close() }
+    try await withVoiceOver {
+      #expect(await eventually(in: hosted.window) { hosted.window.speaks("Docs menu") })
+      @MainActor func trailingEdge(_ text: String) throws -> CGFloat {
+        let element = try #require(hosted.window.element(text), "no \(text)")
+        return try #require(element.accessibilityFrame?(), "\(text) has no frame").maxX
+      }
+      let row = try trailingEdge("Docs")
+      #expect(try trailingEdge("New Project") == row)
+      #expect(try trailingEdge("Docs menu") == row)
+    }
+  }
+
+  private func rowEnd(hovering: Bool, badges: Bool, in hosted: Hosted) throws -> NSBitmapImageRep {
     let model = hosted.model
     let project = try project("Docs", in: hosted)
     let row = ProjectRow(
-      title: project.name, star: true, count: count, selected: false, keyAction: .showFavorite1,
+      title: project.name, selected: false, keyAction: .showFavorite1,
       menu: ProjectRowMenu(project: project, model: model, window: WindowReference()) {}, hovering: hovering
     ) {}
     let host = NSHostingView(
@@ -180,19 +195,18 @@ extension PaletteWindowTests {
     }
   }
 
-  @Test func aRowUnderThePointerShowsItsMenuButtonInPlaceOfItsCountAndBadge() async throws {
+  @Test func aRowUnderThePointerShowsItsMenuButtonInPlaceOfItsBadge() async throws {
     let hosted = try await hostFavorites()
     defer { hosted.close() }
-    func end(count: Int = 0, hovering: Bool, badges: Bool = false) throws -> NSBitmapImageRep {
-      try rowEnd(count: count, hovering: hovering, badges: badges, in: hosted)
+    func end(hovering: Bool, badges: Bool = false) throws -> NSBitmapImageRep {
+      try rowEnd(hovering: hovering, badges: badges, in: hosted)
     }
-    #expect(try Self.isBlank(end(hovering: false)), "the ··· button is hidden until the pointer comes")
-    #expect(try !Self.isBlank(end(count: 7, hovering: false)))
+    #expect(try Self.isBlank(end(hovering: false)), "a row shows no count, and the ··· button waits for the pointer")
     #expect(try !Self.isBlank(end(hovering: false, badges: true)))
 
     let menuButton = try end(hovering: true)
     #expect(!Self.isBlank(menuButton), "the ··· button")
-    #expect(try end(count: 7, hovering: true, badges: true).tiffRepresentation == menuButton.tiffRepresentation)
+    #expect(try end(hovering: true, badges: true).tiffRepresentation == menuButton.tiffRepresentation)
   }
 
   @Test func removeFromSidebarTakesTheStarAndEditProjectOpensTheSheet() async throws {

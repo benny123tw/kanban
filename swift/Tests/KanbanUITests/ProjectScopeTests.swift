@@ -438,7 +438,6 @@ enum Acme {
     defer { try? FileManager.default.removeItem(at: directory) }
     let index = try #require(model.projection?.index)
     #expect(index.sidebarFavorites.map(\.id) == ["acme"])
-    #expect(index.moreCount == 2)
     #expect(!index.moreShows(nil))
     #expect(!index.moreShows(Acme.acme))
     #expect(!index.moreShows(.repository(id: Acme.api)))
@@ -451,7 +450,6 @@ enum Acme {
     many.scopes += many.projects.map { ScopeMembers(scope: .project(id: $0.id), taskIds: [], sessionKeys: []) }
     let crowded = ProjectIndex(many)
     #expect(crowded.sidebarFavorites.map(\.id) == ["p1", "p2", "p3"])
-    #expect(crowded.moreCount == 4 + crowded.looseRepositories.count)
     #expect(crowded.moreShows(.project(id: "p4")))
     #expect(!crowded.moreShows(.project(id: "p3")))
   }
