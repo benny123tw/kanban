@@ -1,12 +1,15 @@
-//! `TMPDIR=<dir> cargo test --release -p kanban-core live_read_bench -- --ignored --nocapture`
+//! `TMPDIR=<dir> cargo test --release -p kanban-core live_read_bench -- --ignored --nocapture --test-threads=1`
 //!
-//! Times one live pass after an appended event, and one task detail read, on a data directory the size of heavy use.
-//! Git is `NoGit` and the interrupt probe answers false, as in `examples/replay.rs`.
+//! Times one live pass after an appended event, and one task detail read, on a data directory the size of heavy use,
+//! and measures the memory that live passes keep. Git is `NoGit` and the interrupt probe answers false, as in
+//! `examples/replay.rs`.
 
 use std::fs::{self, File, OpenOptions};
 use std::hint::black_box;
 use std::io::{BufWriter, Write};
 use std::path::{Path, PathBuf};
+use std::process::Command;
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use crate::paths::{EVENTS_FILE, EVENTS_ROTATED_FILE, TASKS_FILE};
@@ -395,16 +398,25 @@ fn live_pass_and_detail_read_on_a_large_data_directory() {
     kanban.read_board_logs_with(&mut cache).unwrap();
     let (mut full, mut cached, mut cached_reads) = (vec![], vec![], vec![]);
     let (mut read, mut ops, mut fold, mut project) = (vec![], vec![], vec![], vec![]);
+    let mut late_git = vec![];
     for _ in 0..RUNS {
         let ts = append_event();
         let (elapsed, _, _) = live_pass(&mut || kanban.read_board_logs().unwrap(), ts);
         full.push(elapsed);
 
         let ts = append_event();
-        let read_cached = &mut || kanban.read_board_logs_with(&mut cache).unwrap();
-        let (elapsed, read_time, snapshot) = live_pass(read_cached, ts);
+        let (elapsed, read_time, snapshot) =
+            live_pass(&mut || kanban.read_board_logs_with(&mut cache).unwrap(), ts);
         cached.push(elapsed);
         cached_reads.push(read_time);
+        let full_read = kanban.read_board_logs().unwrap();
+        assert!(snapshot == kanban.project_board(&full_read, ts, &NoGit, &probe));
+
+        let prompt = worker.event("UserPromptSubmit", ts - 1, Detail::default());
+        append(&events, &to_line(&worker.git_line(&prompt)));
+        let (elapsed, _, snapshot) =
+            live_pass(&mut || kanban.read_board_logs_with(&mut cache).unwrap(), ts);
+        late_git.push(elapsed);
         let full_read = kanban.read_board_logs().unwrap();
         assert!(snapshot == kanban.project_board(&full_read, ts, &NoGit, &probe));
 
@@ -430,6 +442,7 @@ fn live_pass_and_detail_read_on_a_large_data_directory() {
     show("  project the board", project);
     show("live pass, cached read", cached);
     show("  read_board_logs_with", cached_reads);
+    show("live pass, a Git line older than its session", late_git);
 
     let recaps = RecapPolicy::default();
     let live_transcript = &data.agents[0].transcript;
@@ -451,4 +464,108 @@ fn live_pass_and_detail_read_on_a_large_data_directory() {
     }
     show("task detail, no recaps kept", cold);
     show("task detail, one transcript changed", warm);
+}
+
+const CHILD_DIR: &str = "KANBAN_BENCH_DIR";
+const CHILD_READ: &str = "KANBAN_BENCH_READ";
+
+/// Each way of reading runs in a fresh process, so that what one leaves on the heap does not count for the other.
+#[test]
+#[ignore = "spawns the test binary; run with --ignored"]
+fn memory_held_after_live_passes() {
+    let data = generate(crate::now_ms());
+    for read in ["full", "cached"] {
+        let output = Command::new("/usr/bin/time")
+            .arg("-l")
+            .arg(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "live_read_bench::live_passes_in_a_child",
+                "--ignored",
+                "--nocapture",
+            ])
+            .env(CHILD_DIR, data.dir())
+            .env(CHILD_READ, read)
+            .output()
+            .unwrap();
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(output.status.success(), "{stdout}\n{stderr}");
+        let kept: Vec<&str> = stdout
+            .lines()
+            .filter_map(|line| line.strip_prefix("FOOTPRINT_MB "))
+            .collect();
+        let peak = |name: &str| -> u64 {
+            let line = stderr.lines().find(|line| line.ends_with(name)).unwrap();
+            line.split_whitespace()
+                .next()
+                .unwrap()
+                .parse::<u64>()
+                .unwrap()
+                / 1_048_576
+        };
+        println!(
+            "{read:<6} reads: footprint MB after each of {} passes {}; peak footprint {} MB, peak resident {} MB",
+            kept.len(),
+            kept.join(" "),
+            peak("peak memory footprint"),
+            peak("maximum resident set size")
+        );
+    }
+}
+
+/// Holds what the live worker holds between passes: the newest logs, their snapshot, and the cache.
+#[test]
+#[ignore = "run by memory_held_after_live_passes"]
+fn live_passes_in_a_child() {
+    let Some(dir) = std::env::var_os(CHILD_DIR).map(PathBuf::from) else {
+        return;
+    };
+    let cached = std::env::var(CHILD_READ).unwrap() == "cached";
+    let kanban = Kanban::open(&dir);
+    let mut cache = EventLogCache::default();
+    let mut held = None;
+    let now = crate::now_ms();
+    for pass in 0..6u64 {
+        if pass > 0 {
+            let probe = Event {
+                v: 1,
+                ts_ms: now + pass,
+                agent: "claude".into(),
+                event: "PreToolUse".into(),
+                session_id: "memory-probe".into(),
+                cwd: "/work/kanban".into(),
+                ..Event::default()
+            };
+            append(&dir.join(EVENTS_FILE), &to_line(&probe));
+        }
+        let logs = Arc::new(match cached {
+            true => kanban.read_board_logs_with(&mut cache).unwrap(),
+            false => kanban.read_board_logs().unwrap(),
+        });
+        let snapshot = kanban.project_board(&logs, now + pass, &NoGit, &|_: &str| false);
+        held = Some((logs, snapshot));
+        println!("FOOTPRINT_MB {:.0}", footprint_mb());
+    }
+    black_box((held, cache));
+}
+
+/// The memory footprint that Activity Monitor shows, in MB. Resident size also counts freed pages that the allocator
+/// has not handed back yet.
+fn footprint_mb() -> f64 {
+    let pid = std::process::id().to_string();
+    let output = Command::new("footprint")
+        .args(["-p", &pid])
+        .output()
+        .unwrap();
+    let text = String::from_utf8(output.stdout).unwrap();
+    let mut words = text.split("Footprint:").nth(1).unwrap().split_whitespace();
+    let amount: f64 = words.next().unwrap().parse().unwrap();
+    match words.next().unwrap() {
+        "B" => amount / 1_048_576.0,
+        "KB" => amount / 1024.0,
+        "MB" => amount,
+        "GB" => amount * 1024.0,
+        unit => panic!("unknown unit {unit}"),
+    }
 }
