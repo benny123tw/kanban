@@ -2,14 +2,17 @@
 //! anything unexpected yields no recap and never an error.
 
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
 use std::ffi::OsString;
 use std::io::{Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
+use std::sync::{Mutex, MutexGuard};
 
 use crate::board::SessionView;
 use crate::days_from_civil;
 use crate::hooks::{self, HookHome};
 use crate::paths;
+use crate::reader::FileFingerprint;
 use crate::schema::Agent;
 use crate::session::Session;
 
@@ -90,7 +93,45 @@ pub(crate) fn session_recap(
     })
 }
 
-fn claude_recap(transcript: &Path) -> Option<(String, Option<u64>)> {
+type Found = Option<(String, Option<u64>)>;
+
+/// The open detail is read again for each new revision, and a task's transcripts other than the working one have not
+/// changed since the last read.
+static FOUND: Mutex<BTreeMap<(PathBuf, String), (FileFingerprint, Found)>> =
+    Mutex::new(BTreeMap::new());
+const FOUND_KEPT: usize = 1024;
+
+fn lock_found() -> MutexGuard<'static, BTreeMap<(PathBuf, String), (FileFingerprint, Found)>> {
+    FOUND
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+}
+
+/// What `find` found in `path` for `query` the last time, while the file is the same.
+fn found_in(path: &Path, query: &str, find: impl FnOnce() -> Found) -> Found {
+    let Ok(Some(file)) = FileFingerprint::read(path, &[]) else {
+        return find();
+    };
+    let key = (path.to_owned(), query.to_owned());
+    if let Some((seen, found)) = lock_found().get(&key) {
+        if *seen == file {
+            return found.clone();
+        }
+    }
+    let found = find();
+    let mut kept = lock_found();
+    if kept.len() >= FOUND_KEPT {
+        kept.clear();
+    }
+    kept.insert(key, (file, found.clone()));
+    found
+}
+
+fn claude_recap(transcript: &Path) -> Found {
+    found_in(transcript, "", || claude_recap_in(transcript))
+}
+
+fn claude_recap_in(transcript: &Path) -> Found {
     let tail = read_tail(transcript, CLAUDE_TAIL_BYTES)?;
     tail.lines()
         .rev()
@@ -117,8 +158,15 @@ fn codex_home_of(rollout: &Path) -> Option<&Path> {
         .parent()
 }
 
-fn codex_thread_title(home: &Path, thread_id: &str) -> Option<(String, Option<u64>)> {
-    let tail = read_tail(&home.join("session_index.jsonl"), CODEX_INDEX_TAIL_BYTES)?;
+fn codex_thread_title(home: &Path, thread_id: &str) -> Found {
+    let index = home.join("session_index.jsonl");
+    found_in(&index, thread_id, || {
+        codex_thread_title_in(&index, thread_id)
+    })
+}
+
+fn codex_thread_title_in(index: &Path, thread_id: &str) -> Found {
+    let tail = read_tail(index, CODEX_INDEX_TAIL_BYTES)?;
     tail.lines()
         .rev()
         .filter(|line| line.contains(thread_id))
@@ -233,6 +281,7 @@ mod tests {
     use super::*;
     use crate::{paths, Kanban, NoGit};
     use serde_json::json;
+    use std::io::Write;
     use std::path::PathBuf;
 
     const MIB: usize = 1024 * 1024;
@@ -520,6 +569,47 @@ mod tests {
         );
         assert_eq!(policy(&[("HOME", "u")]), read(None));
         assert_eq!(policy(&[]), read(None));
+    }
+
+    #[test]
+    fn a_recap_written_after_a_read_shows_on_the_next_read() {
+        let tmp = tempfile::tempdir().unwrap();
+        let transcript = write(&tmp.path().join("t.jsonl"), &(USER.to_owned() + "\n"));
+        let claude = [("claude", "s", 100, Some(transcript.as_path()))];
+        assert_eq!(task_recap(&claude), None);
+        assert_eq!(task_recap(&claude), None);
+        let line = away("Fixed the redirect.", "2026-12-12T08:00:00Z") + "\n";
+        std::fs::OpenOptions::new()
+            .append(true)
+            .open(&transcript)
+            .unwrap()
+            .write_all(line.as_bytes())
+            .unwrap();
+        assert_eq!(
+            task_recap(&claude).map(|recap| recap.text),
+            Some("Fixed the redirect.".into())
+        );
+        write(&transcript, &(USER.to_owned() + "\n"));
+        assert_eq!(task_recap(&claude), None);
+
+        let home = tmp.path().join("codex");
+        let rollout = home.join("sessions/2026/12/12/rollout-thr_1.jsonl");
+        let codex = [("codex", "thr_1", 100, Some(rollout.as_path()))];
+        let index = home.join("session_index.jsonl");
+        let title = |name: &str| json!({"id": "thr_1", "thread_name": name}).to_string() + "\n";
+        write(&index, &title("Add rate limits"));
+        assert_eq!(
+            task_recap(&codex).map(|recap| recap.text),
+            Some("Add rate limits".into())
+        );
+        write(
+            &index,
+            &(title("Add rate limits") + &title("Add per-minute rate limits")),
+        );
+        assert_eq!(
+            task_recap(&codex).map(|recap| recap.text),
+            Some("Add per-minute rate limits".into())
+        );
     }
 
     #[test]
