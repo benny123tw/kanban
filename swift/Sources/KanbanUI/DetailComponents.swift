@@ -85,9 +85,7 @@ struct DetailTitle<Actions: View>: View {
   }
 }
 
-/// Places the actions beside the title while the title keeps its ideal width, and under it otherwise. `ViewThatFits`
-/// chose the same way, but built the actions twice and measured them again for every size asked of it, which more than
-/// doubled the time to build a detail page.
+/// Places the actions beside the title while the title keeps its ideal width, and under it otherwise.
 private struct TitleAndActions: Layout {
   private static let rowSpacing: CGFloat = 16
   private static let columnSpacing: CGFloat = 12

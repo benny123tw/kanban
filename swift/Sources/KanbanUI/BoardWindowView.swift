@@ -377,9 +377,9 @@ private struct PageStack: View {
   }
 }
 
-/// A committed swipe lands on the page it revealed. The revealed page takes the identity of the page it will land on, so
-/// the commit keeps its views instead of building the page again. Other navigation during a swipe also takes the next
-/// navigation number, so only a page that a swipe landed on can take over the revealed page's views and state.
+/// A committed swipe lands on the page it revealed. The revealed page takes the identity of the page it will land on,
+/// so the commit keeps its views instead of building the page again. Other navigation during a swipe also takes the
+/// next navigation number, so only a page that a swipe landed on can take over the revealed page's views and state.
 private struct StackedPage: Identifiable {
   enum ID: Hashable {
     case navigation(Int)
@@ -450,7 +450,6 @@ private final class PageSwipe {
   /// The page that `amount` reveals, which changes far less often than the amount.
   private(set) var direction: PageDirection?
   private(set) var start: SwipeStart?
-  /// The navigation of the page that the last committed swipe landed on.
   private(set) var landing: Int?
 
   /// Untracked, so the root, which reads it only to turn keys away during a swipe, is not rendered again when a swipe
