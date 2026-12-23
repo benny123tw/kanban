@@ -24,15 +24,14 @@ struct ProjectsSection: View {
     VStack(spacing: 1) {
       header
       ProjectRow(
-        title: "All projects", star: false, count: index.map { _ in model.projection?.openTaskCount ?? 0 },
-        selected: onBoard && scope == nil, keyAction: .showAllProjects
+        title: "All projects", selected: onBoard && scope == nil, keyAction: .showAllProjects
       ) {
         model.choose(nil)
       }
       ForEach(Array((index?.sidebarFavorites ?? []).enumerated()), id: \.element.id) { slot, project in
         ProjectRow(
-          title: project.name, star: true, count: index?.openCount(in: .project(id: project.id)),
-          selected: onBoard && index?.shows(project, for: scope) == true, keyAction: KeyAction.favoriteSlots[slot],
+          title: project.name, selected: onBoard && index?.shows(project, for: scope) == true,
+          keyAction: KeyAction.favoriteSlots[slot],
           menu: ProjectRowMenu(project: project, model: model, window: window) { deleting = project }
         ) {
           model.choose(.project(id: project.id))
@@ -63,7 +62,6 @@ struct ProjectsSection: View {
     }
     .foregroundStyle(Theme.inkTertiary)
     .padding(.leading, 8)
-    .padding(.trailing, 4)
     .frame(height: Theme.Metric.navRowHeight)
     .accessibilityElement(children: .contain)
     .accessibilityAddTraits(.isHeader)
@@ -102,7 +100,7 @@ struct ProjectsSection: View {
       Divider()
       Button("Edit Projects…") { editProjects?() }
     } label: {
-      MoreRowLabel(count: index?.moreCount ?? 0, selected: selected)
+      MoreRowLabel(selected: selected)
     }
     .menuStyle(.button)
     .menuIndicator(.hidden)
@@ -115,8 +113,6 @@ struct ProjectsSection: View {
 /// The Go menu holds the keys of these rows, so the favorite keys also reach the favorites that only More lists.
 struct ProjectRow: View {
   let title: String
-  let star: Bool
-  let count: Int?
   let selected: Bool
   let keyAction: KeyAction
   let menu: ProjectRowMenu?
@@ -127,12 +123,10 @@ struct ProjectRow: View {
 
   /// Tests draw a row with `hovering`, because the CI runner's windows take no pointer.
   init(
-    title: String, star: Bool, count: Int?, selected: Bool, keyAction: KeyAction, menu: ProjectRowMenu? = nil,
+    title: String, selected: Bool, keyAction: KeyAction, menu: ProjectRowMenu? = nil,
     hovering: Bool = false, action: @escaping () -> Void
   ) {
     self.title = title
-    self.star = star
-    self.count = count
     self.selected = selected
     self.keyAction = keyAction
     self.menu = menu
@@ -155,19 +149,13 @@ struct ProjectRow: View {
   private func row(showsMenu: Bool) -> some View {
     Button(action: action) {
       SidebarRowLabel(
-        title: title, count: showsMenu ? nil : count, selected: selected, hovering: hovering,
-        keyAction: showsMenu ? nil : keyAction
+        title: title, count: nil, selected: selected, hovering: hovering, keyAction: showsMenu ? nil : keyAction
       ) {
-        Text(star ? "★" : "")
-          .font(.system(size: 11))
-          .foregroundStyle(Theme.inkBody)
-          .frame(width: 10)
-          .accessibilityHidden(true)
+        Color.clear.frame(width: 10)
       }
     }
     .buttonStyle(.plain)
-    .accessibilityLabel(star ? "\(title), favorite" : title)
-    .accessibilityValue(count.map { "\($0) open \($0 == 1 ? "task" : "tasks")" } ?? "")
+    .accessibilityLabel(title)
     .accessibilityAddTraits(selected ? .isSelected : [])
     .help(keymap.help(title, for: keyAction))
   }
@@ -187,7 +175,6 @@ struct ProjectRow: View {
     .fixedSize()
     .focused($menuFocused)
     .opacity(shown ? 1 : 0)
-    .padding(.trailing, 4)
     .help("\(title) actions")
     .accessibilityLabel("\(title) menu")
   }
@@ -254,13 +241,12 @@ extension View {
 }
 
 private struct MoreRowLabel: View {
-  let count: Int
   let selected: Bool
   @State private var hovering = false
 
   var body: some View {
     SidebarRowLabel(
-      title: "More", count: count, titleColor: selected ? nil : Theme.inkTertiary, selected: selected,
+      title: "More", count: nil, titleColor: selected ? nil : Theme.inkTertiary, selected: selected,
       hovering: hovering
     ) {
       Image(systemName: "ellipsis")

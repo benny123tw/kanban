@@ -158,8 +158,6 @@ extension ProjectIndex {
 
   var sidebarFavorites: [Project] { Array(favorites.prefix(Self.sidebarFavoriteLimit)) }
 
-  var moreCount: Int { projects.count - sidebarFavorites.count + looseRepositories.count }
-
   func moreShows(_ scope: BoardScope?) -> Bool {
     guard let scope else { return false }
     return !sidebarFavorites.contains { shows($0, for: scope) }
