@@ -1,7 +1,7 @@
 use crate::git::GitInfo;
 use crate::schema::{Agent, Event, Kind};
 use serde::{Deserialize, Serialize};
-use std::collections::{HashMap, HashSet};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::io::{BufRead, Read, Seek, SeekFrom};
 use std::path::Path;
 
@@ -621,32 +621,273 @@ pub(crate) fn fold_with_positions(
     events: &[Event],
     position: impl Fn(usize) -> (usize, u64),
 ) -> Vec<Session> {
-    let mut order: Vec<_> = events
-        .iter()
-        .enumerate()
-        .filter(|(_, e)| e.is_usable())
-        .collect();
-    order.sort_by_key(|(_, e)| e.ts_ms);
-    let mut map: HashMap<String, Session> = HashMap::new();
-    let mut keys: Vec<String> = Vec::new();
-    for (i, ev) in order {
-        let key = ev.session_key();
-        if ev.is_git_line() {
-            // Expiry can remove the events of a session and leave its last Git line in the next archive.
-            if let (Some(s), Some((kind, info))) = (map.get_mut(&key), ev.recorded_git()) {
-                s.record_git(ev.ts_ms, kind, info);
-            }
-            continue;
+    SessionFold::new(events, position, Keep::NOTHING).sessions
+}
+
+/// What each session keeps to fold again when an older event arrives: its newest `events`, while it has had an event
+/// within `idle_ms` of the newest one in the log.
+#[derive(Debug, Clone, Copy, Default)]
+pub(crate) struct Keep {
+    pub events: usize,
+    pub idle_ms: u64,
+}
+
+impl Keep {
+    const NOTHING: Keep = Keep {
+        events: 0,
+        idle_ms: 0,
+    };
+}
+
+#[derive(Debug, Clone)]
+pub(crate) struct Positioned {
+    pub event: Event,
+    pub position: (usize, u64),
+}
+
+/// The sessions of a log, in the order they started.
+///
+/// Each session folds only its own events, so events appended later fold into their sessions alone. A session keeps
+/// its newest events and its state before them, and folds again from there when an event arrives older than one it
+/// has folded.
+#[derive(Debug, Clone, Default)]
+pub(crate) struct SessionFold {
+    sessions: Vec<Session>,
+    keys: HashMap<String, KeyFold>,
+    newest_start_ms: u64,
+    newest_ms: u64,
+    keep: Keep,
+}
+
+#[derive(Debug, Clone)]
+struct KeyFold {
+    /// Expiry can remove the events of a session and leave its last Git line in the next archive. Such a key has no
+    /// session, and its Git lines are dropped.
+    session: Option<usize>,
+    start_ms: u64,
+    newest_ms: u64,
+    /// The key's newest events in fold order, and its session before them.
+    recent: VecDeque<Positioned>,
+    settled: Option<Session>,
+    /// The newest time folded into `settled`, and `u64::MAX` while the key keeps nothing.
+    settled_ms: u64,
+}
+
+impl Default for KeyFold {
+    fn default() -> Self {
+        KeyFold {
+            session: None,
+            start_ms: 0,
+            newest_ms: 0,
+            recent: VecDeque::new(),
+            settled: None,
+            settled_ms: u64::MAX,
         }
-        let s = map.entry(key.clone()).or_insert_with(|| {
-            keys.push(key.clone());
-            Session::new(ev)
-        });
-        let (event_order, omitted) = position(i);
-        apply_event(s, ev, Some(event_order));
-        s.event_count += omitted;
     }
-    keys.into_iter().filter_map(|k| map.remove(&k)).collect()
+}
+
+impl SessionFold {
+    pub(crate) fn new(
+        events: &[Event],
+        position: impl Fn(usize) -> (usize, u64),
+        keep: Keep,
+    ) -> Self {
+        let mut order: Vec<(usize, &Event, String)> = events
+            .iter()
+            .enumerate()
+            .filter(|(_, e)| e.is_usable())
+            .map(|(i, e)| (i, e, e.session_key()))
+            .collect();
+        order.sort_by_key(|(_, e, _)| e.ts_ms);
+        let newest_ms = order.last().map_or(0, |(_, e, _)| e.ts_ms);
+        let mut left: HashMap<String, (usize, u64)> = HashMap::new();
+        if keep.events > 0 {
+            for (_, ev, key) in &order {
+                match left.get_mut(key) {
+                    Some((count, newest)) => (*count, *newest) = (*count + 1, ev.ts_ms),
+                    None => _ = left.insert(key.clone(), (1, ev.ts_ms)),
+                }
+            }
+            left.retain(|_, (_, newest)| !keep.idle(*newest, newest_ms));
+        }
+        let mut fold = SessionFold {
+            keep,
+            ..Self::default()
+        };
+        for (i, ev, key) in order {
+            let position = position(i);
+            if let Some((left, _)) = left.get_mut(&key) {
+                *left -= 1;
+                if *left < keep.events {
+                    fold.keep(&key, ev.clone(), position);
+                }
+            }
+            fold.apply(key, ev, position);
+        }
+        fold
+    }
+
+    pub(crate) fn sessions(&self) -> &[Session] {
+        &self.sessions
+    }
+
+    /// Folds events appended to the log after the folded ones. Returns false and changes nothing when the whole log
+    /// has to be folded again: an event would start a session before another session's start or its own, or is older
+    /// than the events its session keeps.
+    pub(crate) fn extend(&mut self, events: Vec<Positioned>) -> bool {
+        let mut events: Vec<(String, Positioned)> = events
+            .into_iter()
+            .filter(|p| p.event.is_usable())
+            .map(|p| (p.event.session_key(), p))
+            .collect();
+        events.sort_by_key(|(_, p)| p.event.ts_ms);
+        let mut late = HashSet::new();
+        for (key, p) in &events {
+            let ev = &p.event;
+            let seen = self.keys.get(key);
+            let session = seen.and_then(|seen| seen.session);
+            if !ev.is_git_line() && session.is_none() && ev.ts_ms < self.newest_start_ms {
+                return false;
+            }
+            let Some(seen) = seen.filter(|seen| ev.ts_ms < seen.newest_ms) else {
+                continue;
+            };
+            if session.is_none() && ev.is_git_line() {
+                continue;
+            }
+            if session.is_none()
+                || ev.ts_ms < seen.settled_ms
+                || (!ev.is_git_line() && ev.ts_ms < seen.start_ms)
+            {
+                return false;
+            }
+            late.insert(key.clone());
+        }
+        for (key, p) in events {
+            if late.contains(&key) {
+                if let Some(seen) = self.keys.get_mut(&key) {
+                    seen.recent.push_back(p);
+                }
+            } else {
+                self.keep(&key, p.event.clone(), p.position);
+                self.apply(key, &p.event, p.position);
+            }
+        }
+        for key in &late {
+            self.fold_again(key);
+        }
+        let (keep, newest_ms) = (self.keep, self.newest_ms);
+        for seen in self.keys.values_mut() {
+            seen.settle(keep.events);
+            if keep.idle(seen.newest_ms, newest_ms) {
+                seen.forget();
+            }
+        }
+        true
+    }
+
+    /// Call before `apply`, so that a key's first kept event takes the session as it was before the event.
+    fn keep(&mut self, key: &str, event: Event, position: (usize, u64)) {
+        let seen = key_fold(&mut self.keys, key);
+        if seen.recent.is_empty() {
+            seen.settled = seen.session.map(|at| self.sessions[at].clone());
+            seen.settled_ms = seen.newest_ms;
+        }
+        seen.recent.push_back(Positioned { event, position });
+    }
+
+    fn apply(&mut self, key: String, ev: &Event, position: (usize, u64)) {
+        self.newest_ms = self.newest_ms.max(ev.ts_ms);
+        let seen = self.keys.entry(key).or_default();
+        seen.newest_ms = seen.newest_ms.max(ev.ts_ms);
+        if ev.is_git_line() {
+            if let Some(at) = seen.session {
+                record_git_line(&mut self.sessions[at], ev);
+            }
+            return;
+        }
+        let at = *seen.session.get_or_insert_with(|| {
+            seen.start_ms = ev.ts_ms;
+            self.newest_start_ms = self.newest_start_ms.max(ev.ts_ms);
+            self.sessions.push(Session::new(ev));
+            self.sessions.len() - 1
+        });
+        apply_positioned(&mut self.sessions[at], ev, position);
+    }
+
+    fn fold_again(&mut self, key: &str) {
+        let Some(seen) = self.keys.get_mut(key) else {
+            return;
+        };
+        seen.recent.make_contiguous().sort_by_key(|p| p.event.ts_ms);
+        let mut session = seen.settled.clone();
+        for p in &seen.recent {
+            fold_into(&mut session, &p.event, p.position);
+        }
+        if let Some(newest) = seen.recent.back() {
+            seen.newest_ms = seen.newest_ms.max(newest.event.ts_ms);
+        }
+        self.newest_ms = self.newest_ms.max(seen.newest_ms);
+        if let (Some(at), Some(session)) = (seen.session, session) {
+            self.sessions[at] = session;
+        }
+    }
+}
+
+fn key_fold<'a>(keys: &'a mut HashMap<String, KeyFold>, key: &str) -> &'a mut KeyFold {
+    if !keys.contains_key(key) {
+        keys.insert(key.to_owned(), KeyFold::default());
+    }
+    keys.get_mut(key).expect("inserted above")
+}
+
+impl Keep {
+    fn idle(&self, newest_ms: u64, log_newest_ms: u64) -> bool {
+        newest_ms.saturating_add(self.idle_ms) < log_newest_ms
+    }
+}
+
+impl KeyFold {
+    fn forget(&mut self) {
+        self.recent.clear();
+        self.settled = None;
+        self.settled_ms = u64::MAX;
+    }
+
+    fn settle(&mut self, kept: usize) {
+        while self.recent.len() > kept {
+            let Some(oldest) = self.recent.pop_front() else {
+                return;
+            };
+            fold_into(&mut self.settled, &oldest.event, oldest.position);
+            self.settled_ms = oldest.event.ts_ms;
+        }
+    }
+}
+
+fn fold_into(session: &mut Option<Session>, ev: &Event, position: (usize, u64)) {
+    if ev.is_git_line() {
+        if let Some(s) = session {
+            record_git_line(s, ev);
+        }
+        return;
+    }
+    apply_positioned(
+        session.get_or_insert_with(|| Session::new(ev)),
+        ev,
+        position,
+    );
+}
+
+fn record_git_line(s: &mut Session, ev: &Event) {
+    if let Some((kind, info)) = ev.recorded_git() {
+        s.record_git(ev.ts_ms, kind, info);
+    }
+}
+
+fn apply_positioned(s: &mut Session, ev: &Event, (event_order, omitted): (usize, u64)) {
+    apply_event(s, ev, Some(event_order));
+    s.event_count += omitted;
 }
 
 pub(crate) fn compact_prefix(rows: &[(usize, &Event)], retained: &mut [Option<u64>]) {

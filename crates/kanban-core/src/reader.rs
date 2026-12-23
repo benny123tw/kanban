@@ -12,6 +12,9 @@ use std::os::unix::fs::MetadataExt;
 use std::path::Path;
 use std::time::SystemTime;
 
+mod cache;
+pub use cache::EventLogCache;
+
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct ParseOutcome {
     pub events: Vec<Event>,
@@ -28,17 +31,19 @@ pub struct EventReplay {
 
 impl EventReplay {
     pub fn fold_sessions(&self) -> Vec<Session> {
-        session::fold_with_positions(&self.events, |index| {
-            self.archived_positions
-                .get(index)
-                .copied()
-                .unwrap_or_else(|| {
-                    (
-                        self.archived_rows + index - self.archived_positions.len(),
-                        0,
-                    )
-                })
-        })
+        session::fold_with_positions(&self.events, |index| self.position(index))
+    }
+
+    fn position(&self, index: usize) -> (usize, u64) {
+        self.archived_positions
+            .get(index)
+            .copied()
+            .unwrap_or_else(|| {
+                (
+                    self.archived_rows + index - self.archived_positions.len(),
+                    0,
+                )
+            })
     }
 
     fn append_archive(&mut self, segment: Segment) -> io::Result<()> {
@@ -97,9 +102,17 @@ pub fn parse_events(text: &str) -> ParseOutcome {
 }
 
 pub fn read_events_file(path: &Path) -> Result<ParseOutcome, BoardError> {
+    Ok(parse_bytes(&read_log_bytes(path)?))
+}
+
+fn parse_bytes(bytes: &[u8]) -> ParseOutcome {
+    parse_events(&String::from_utf8_lossy(bytes))
+}
+
+fn read_log_bytes(path: &Path) -> Result<Vec<u8>, BoardError> {
     match std::fs::read(path) {
-        Ok(bytes) => Ok(parse_events(&String::from_utf8_lossy(&bytes))),
-        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(ParseOutcome::default()),
+        Ok(bytes) => Ok(bytes),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(Vec::new()),
         Err(source) => Err(BoardError::io(path, source)),
     }
 }
@@ -109,7 +122,7 @@ pub fn read_all_events(dir: &Path) -> Result<EventReplay, BoardError> {
 }
 
 fn read_all_events_with(dir: &Path, between: impl FnMut()) -> Result<EventReplay, BoardError> {
-    let read = read_event_logs_with(dir, between)?;
+    let read = read_event_logs_with(dir, between, read_raw_log)?;
     match read.raw_errors.into_iter().next() {
         Some(error) => Err(error),
         None => Ok(read.replay),
@@ -124,10 +137,14 @@ pub(crate) struct EventLogRead {
 }
 
 pub(crate) fn read_event_logs(dir: &Path) -> Result<EventLogRead, BoardError> {
-    read_event_logs_with(dir, || {})
+    read_event_logs_with(dir, || {}, read_raw_log)
 }
 
-fn read_event_logs_with(dir: &Path, mut between: impl FnMut()) -> Result<EventLogRead, BoardError> {
+fn read_event_logs_with(
+    dir: &Path,
+    mut between: impl FnMut(),
+    mut read_current: impl FnMut(&Path, &Option<FileFingerprint>) -> Result<ParseOutcome, BoardError>,
+) -> Result<EventLogRead, BoardError> {
     const ATTEMPTS: usize = 3;
     for _ in 0..ATTEMPTS {
         let before = event_log_fingerprint(dir)?;
@@ -148,7 +165,7 @@ fn read_event_logs_with(dir: &Path, mut between: impl FnMut()) -> Result<EventLo
             Err(error) => raw_errors.push(error),
         }
         between();
-        match read_raw_log(&dir.join(EVENTS_FILE), &before.current) {
+        match read_current(&dir.join(EVENTS_FILE), &before.current) {
             Ok(parsed) => replay.append_raw(parsed),
             Err(error) => raw_errors.push(error),
         }
@@ -171,13 +188,17 @@ fn read_event_logs_with(dir: &Path, mut between: impl FnMut()) -> Result<EventLo
 }
 
 fn read_raw_log(path: &Path, file: &Option<FileFingerprint>) -> Result<ParseOutcome, BoardError> {
+    Ok(parse_bytes(&read_raw_bytes(path, file)?))
+}
+
+fn read_raw_bytes(path: &Path, file: &Option<FileFingerprint>) -> Result<Vec<u8>, BoardError> {
     if file.as_ref().is_some_and(|file| file.special) {
         return Err(BoardError::io(
             path,
             io::Error::new(io::ErrorKind::InvalidData, "not a regular log file"),
         ));
     }
-    read_events_file(path)
+    read_log_bytes(path)
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -207,6 +228,16 @@ impl EventLogFingerprint {
 
     pub(crate) fn current_len(&self) -> u64 {
         self.current.as_ref().map_or(0, |file| file.len)
+    }
+
+    fn archive_files(&self, dir: &Path) -> Vec<Option<FileFingerprint>> {
+        self.committed_archives()
+            .map(|archive| {
+                FileFingerprint::read(&dir.join(&archive.name), &[])
+                    .ok()
+                    .flatten()
+            })
+            .collect()
     }
 }
 
@@ -290,14 +321,7 @@ impl LogFingerprint {
 
 pub fn log_fingerprint(dir: &Path) -> Result<LogFingerprint, BoardError> {
     let events = event_log_fingerprint(dir)?;
-    let archive_files = events
-        .committed_archives()
-        .map(|archive| {
-            FileFingerprint::read(&dir.join(&archive.name), &[])
-                .ok()
-                .flatten()
-        })
-        .collect();
+    let archive_files = events.archive_files(dir);
     Ok(LogFingerprint {
         events,
         archive_files,

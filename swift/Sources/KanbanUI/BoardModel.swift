@@ -424,7 +424,7 @@ public final class BoardModel {
     let (stream, continuation) = AsyncStream.makeStream(of: LiveEvent.self, bufferingPolicy: .unbounded)
     let observer = LiveObserver(continuation)
     let consumer = Task { [weak self] in
-      for await event in stream {
+      for await event in stream where !observer.isSuperseded(event) {
         guard let self else { return }
         self.receive(event, from: id)
       }

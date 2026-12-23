@@ -52,7 +52,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use board::{clear_handoffs, AssignmentLookup};
 use issues::{IssueCopies, IssueCopyStore, IssueServerStore};
-use reader::EventLogFingerprint;
+use reader::{EventLogCache, EventLogFingerprint};
 use session::Session;
 use task::TaskLedger;
 
@@ -340,18 +340,32 @@ impl Kanban {
 
     pub fn read_board_logs(&self) -> Result<BoardLogs, BoardError> {
         let parsed = reader::read_all_events(&self.dir)?;
+        self.board_logs(parsed.fold_sessions(), parsed.bad_lines)
+    }
+
+    /// Reads what [`Self::read_board_logs`] reads, parsing and folding only the events that changed since `cache`
+    /// last read this directory.
+    pub fn read_board_logs_with(&self, cache: &mut EventLogCache) -> Result<BoardLogs, BoardError> {
+        let (sessions, bad_lines) = cache.read(&self.dir)?;
+        self.board_logs(sessions, bad_lines)
+    }
+
+    fn board_logs(
+        &self,
+        mut sessions: Vec<Session>,
+        bad_event_lines: u64,
+    ) -> Result<BoardLogs, BoardError> {
         let (ops, bad_lines) = self.store().load_ops()?;
         let ledger = TaskLedger {
             bad_lines,
             ..task::fold_tasks(&ops)
         };
-        let mut sessions = parsed.fold_sessions();
         session::confirm_codex_completions(&mut sessions);
         Ok(BoardLogs {
             sessions,
             ops,
             ledger,
-            bad_event_lines: parsed.bad_lines,
+            bad_event_lines,
         })
     }
 
@@ -1151,6 +1165,9 @@ mod detail_tests;
 
 #[cfg(test)]
 mod handoff_tests;
+
+#[cfg(test)]
+mod live_read_bench;
 
 #[cfg(test)]
 mod tests {

@@ -29,7 +29,7 @@ pub fn rotate_events(dir: &Path, max_bytes: u64) -> Result<Maintenance, BoardErr
     rotate_with(dir, max_bytes, KEEP_ROTATED_FOR, now_ms())
 }
 
-fn rotate_with(
+pub(crate) fn rotate_with(
     dir: &Path,
     max_bytes: u64,
     keep_for: Duration,
