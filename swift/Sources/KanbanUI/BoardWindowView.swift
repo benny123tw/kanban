@@ -1592,7 +1592,7 @@ private struct NeedsYouListView: View {
         .padding(.vertical, 8)
       }
       .remembersScroll(.needsYou, in: scroll)
-      .onChange(of: selection) {
+      .onPageSelectionChange(selection, in: scroll) { selection in
         if case .task(let taskID) = selection { proxy.scrollTo(taskID) }
       }
     }
@@ -1661,7 +1661,7 @@ private struct StatusListView: View {
         .padding(.vertical, 8)
       }
       .remembersScroll(list.scrollKey, in: scroll)
-      .onChange(of: selection) {
+      .onPageSelectionChange(selection, in: scroll) { selection in
         if case .task(let taskID) = selection { proxy.scrollTo(taskID) }
       }
     }

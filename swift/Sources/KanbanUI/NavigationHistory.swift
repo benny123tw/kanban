@@ -263,10 +263,21 @@ extension View {
   func onPageScrollChange<Value: Equatable>(
     in scroll: PageScroll, of transform: @escaping (ScrollGeometry) -> Value, action: @escaping (Value) -> Void
   ) -> some View {
-    onScrollGeometryChange(for: PageScrollValue<Value>.self) {
-      PageScrollValue(value: transform($0), records: scroll.records)
+    onScrollGeometryChange(for: RecordingValue<Value>.self) {
+      RecordingValue(value: transform($0), records: scroll.records)
     } action: { _, new in
       action(new.value)
+    }
+  }
+
+  /// Runs `action` when the selection changes while the page records. A revealed page shows the selection its history
+  /// kept, and the model resolves that selection against the rows drawn now when the swipe commits, so the page a swipe
+  /// lands on sees a change that a page built with the resolved selection does not.
+  func onPageSelectionChange<Selection: Equatable>(
+    _ selection: Selection, in scroll: PageScroll, action: @escaping (Selection) -> Void
+  ) -> some View {
+    onChange(of: RecordingValue(value: selection, records: scroll.records)) { old, new in
+      if old.records && new.records { action(new.value) }
     }
   }
 
@@ -276,7 +287,7 @@ extension View {
   }
 }
 
-private struct PageScrollValue<Value: Equatable>: Equatable {
+private struct RecordingValue<Value: Equatable>: Equatable {
   let value: Value
   let records: Bool
 }

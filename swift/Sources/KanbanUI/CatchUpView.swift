@@ -41,8 +41,8 @@ struct CatchUpView: View {
         .padding(.vertical, 8)
       }
       .remembersScroll(.catchUp, in: scroll)
-      .onChange(of: selection?.target) {
-        if let target = selection?.target { proxy.scrollTo(target) }
+      .onPageSelectionChange(selection?.target, in: scroll) { target in
+        if let target { proxy.scrollTo(target) }
       }
     }
   }
