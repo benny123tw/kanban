@@ -45,7 +45,7 @@ The initial review covered the Claude Code and Codex hooks documentation and the
 3. **Keep a timeline per task.** Notes, blocks, claims and the sessions that touched the task, in time order, kept after the sessions are gone.
 4. **Notify, but only for what matters.** Only a session that belongs to an unfinished task entering `needs_input`, or a task being `block`ed. Casual sessions stay quiet.
 5. **Agent-first writes.** Agents claim tasks, write notes, declare blocked or done. You mostly open tasks and read the board.
-6. **Small and native.** Menu-bar extra plus one window, near-zero CPU when idle, small binaries (Rust + SwiftUI; 🧪 Linux release shim ~400KB, CLI ~650KB; macOS builds not measured).
+6. **Small and native.** Menu-bar extra plus one window, near-zero CPU when idle, small binaries (Rust + SwiftUI; measured sizes in §5.8).
 
 **Non-goals (v1):**
 
@@ -958,7 +958,7 @@ One file under two paths is one entry. If both agents' paths lead to one file, t
 
 ### 7.6 CLI contract (🧪 `kanban-cli`, binary `kan`)
 
-`kan` is the **write interface** for agents (and a terminal convenience for you). Commands should be **short, predictable, and `--json`-able**. The full list is `kan whoami / claim / link / unlink / note / block / unblock / done / reopen / archive / unarchive / pin / unpin / snooze / unsnooze / dismiss / undismiss / intent / next / new / list / show / handoff / release`, plus `kan hooks`, `kan instructions`, and `kan doctor` for setup.
+`kan` is the **write interface** for agents (and a terminal convenience for you). Commands should be **short, predictable, and `--json`-able**. The full list is `kan whoami / claim / link / unlink / note / block / unblock / done / reopen / archive / unarchive / pin / unpin / snooze / unsnooze / dismiss / undismiss / intent / next / new / list / project / show / handoff / release`, plus `kan hooks`, `kan instructions`, and `kan doctor` for setup.
 
 | Command | Who | What it does |
 |---|---|---|
