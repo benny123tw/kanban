@@ -4,13 +4,9 @@ import SwiftUI
 public struct BoardWindowView: View {
   @Bindable var model: BoardModel
   @Environment(Keymap.self) private var keymap
-  @Environment(\.accessibilityReduceMotion) private var reduceMotion
   @FocusState private var keysFocused: Bool
-  /// Positive reveals the previous page, negative the next.
-  @State private var swipe: CGFloat?
-  @State private var swipeStart: SwipeStart?
+  @State private var swipe = PageSwipe()
   @State private var swipeCancellations = 0
-  @State private var pageWidth: CGFloat = 0
   @State private var unassignedTitleOpen = false
   @State private var gPrefix = BoardGPrefix()
   @State private var commandHold = CommandHoldTracker()
@@ -24,7 +20,7 @@ public struct BoardWindowView: View {
         .frame(width: Theme.Metric.sidebarWidth)
       Hairline(axis: .vertical)
       VStack(spacing: 0) {
-        ToolbarView(model: model, showsKeyHints: pageKeyScope != nil)
+        ToolbarView(model: model, showsKeyHints: keyScopeAsideFromSwipe != nil, swipe: swipe)
         Hairline()
         content
           .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -76,7 +72,7 @@ public struct BoardWindowView: View {
     .onChange(of: unassignedTitleOpen) {
       if !unassignedTitleOpen, model.draft == nil { reclaimKeys() }
     }
-    .onChange(of: pageKeyScope) { gPrefix.reset() }
+    .onChange(of: keyScopeAsideFromSwipe) { gPrefix.reset() }
     .onChange(of: keymap.binding(for: .boardFirst)) { gPrefix.reset() }
     // Key repeat is left out: a held Esc would cancel the edit and then close the detail.
     .onKeyPress(.escape, phases: .down) { press in
@@ -126,12 +122,17 @@ public struct BoardWindowView: View {
   private var inFullScreen: Bool { boardWindow.window?.styleMask.contains(.fullScreen) == true }
 
   private var keysTaken: Bool {
-    swipe != nil || model.pagesCovered || unassignedTitleOpen
+    swipe.tracksKeys || model.pagesCovered || unassignedTitleOpen
   }
 
+  /// Read when a key arrives, because the root does not observe a running swipe.
+  private var pageKeyScope: KeyScope? { swipe.tracksKeys ? nil : keyScopeAsideFromSwipe }
+
   /// Key presses in descendant fields also reach the root's handlers.
-  private var pageKeyScope: KeyScope? {
-    guard keysFocused, !keysTaken, model.draft == nil, model.phase == .ready else { return nil }
+  private var keyScopeAsideFromSwipe: KeyScope? {
+    guard keysFocused, !model.pagesCovered, !unassignedTitleOpen, model.draft == nil, model.phase == .ready else {
+      return nil
+    }
     return model.page.keyScope
   }
 
@@ -227,7 +228,7 @@ public struct BoardWindowView: View {
     case .failed(let message):
       FailureView(message: message) { Task { await model.refresh() } }
     case .loading, .ready:
-      pages
+      PageStack(model: model, swipe: swipe)
     }
   }
 
@@ -245,35 +246,71 @@ public struct BoardWindowView: View {
       flagsChanged: observeFlagsChanged, keyWindowChanged: deactivateCommandHold)
   }
 
+  private func dropSwipe() {
+    guard swipe.running else { return }
+    swipe.end()
+    swipeCancellations += 1
+  }
+
+  /// The revealed page is already in place, so the swap must not animate.
+  private func swiped(_ update: PageNavigationUpdate) {
+    switch update {
+    case .progress(let amount):
+      guard model.pageTurn == nil else { return }
+      if !swipe.running {
+        if gPrefix.isPending { gPrefix.reset() }
+        swipe.begin(
+          SwipeStart(
+            navigation: model.navigation, back: model.backHistory.last, forward: model.forwardHistory.last))
+      }
+      swipe.move(to: amount)
+    case .finished(let committed):
+      let startedOn = swipe.start?.navigation
+      var transaction = Transaction()
+      transaction.disablesAnimations = true
+      withTransaction(transaction) {
+        swipe.end()
+        if let committed, startedOn == model.navigation {
+          model.stepHistory(committed, fromSwipe: true)
+        }
+      }
+    case .swipeStep(let direction):
+      model.stepHistory(direction, fromSwipe: true)
+    case .mouseButton(let direction):
+      model.stepHistory(direction, fromSwipe: false)
+    }
+  }
+}
+
+/// A running swipe changes only `PageSwipe.amount`, which only `SwipeMotion` reads, so the pages and the window around
+/// them are not laid out again on every frame.
+private struct PageStack: View {
+  let model: BoardModel
+  let swipe: PageSwipe
+  @Environment(\.accessibilityReduceMotion) private var reduceMotion
+  @State private var pageWidth: CGFloat = 0
+
   /// An interrupted turn keeps its moving layers behind the new destination until the cross-fade covers them.
-  private var pages: some View {
+  var body: some View {
     let pendingTurn = model.pageTurn
     let turn = pageWidth > 0 ? pendingTurn : nil
-    let amount = pendingTurn == nil && swipeStart?.navigation == model.navigation ? swipe ?? 0 : 0
-    let revealed = amount > 0 ? swipeStart?.back : amount < 0 ? swipeStart?.forward : nil
-    let progress = min(abs(amount), 1)
-    let currentOffset = amount < 0 && revealed != nil ? 0 : amount * pageWidth
-    let revealedOffset = amount > 0 ? 0 : pageWidth * (1 - progress)
+    let tracking = pendingTurn == nil && swipe.start?.navigation == model.navigation
+    let direction = tracking ? swipe.direction : nil
+    let revealed = direction.flatMap { swipe.start?.page(toward: $0) }
     let current = PageTurn.Layer(
       id: model.navigation, page: model.page, history: nil, placement: turn?.arrival ?? .resting)
     let layers = (turn?.covered ?? []) + [current]
     return ZStack(alignment: .topLeading) {
-      if let revealed {
+      if let revealed, let direction {
         PageView(model: model, page: revealed.page, revealing: revealed)
           .equatable()
-          .overlay { if amount > 0 { Theme.swipeShade.opacity(1 - progress) } }
-          .overlay(alignment: .leading) {
-            if amount < 0 { SwipeEdgeShadow(edge: revealedOffset, pageWidth: pageWidth) }
-          }
-          .offset(x: revealedOffset)
+          .modifier(SwipeMotion(swipe: swipe, role: .revealed, pageWidth: pageWidth))
           .allowsHitTesting(false)
           .accessibilityHidden(true)
-          .zIndex(amount > 0 ? 0 : 2)
+          .zIndex(direction == .back ? 0 : 2)
       }
       ForEach(layers) { layer in
-        pageLayer(
-          layer, swipeOffset: currentOffset, swipeAmount: amount,
-          swipeShade: revealed == nil ? 0 : progress)
+        pageLayer(layer, swipeRole: tracking && layer.id == current.id ? .current(revealsPage: revealed != nil) : nil)
       }
     }
     .transaction(value: pendingTurn?.id) { transaction in
@@ -301,9 +338,7 @@ public struct BoardWindowView: View {
     }
   }
 
-  private func pageLayer(
-    _ layer: PageTurn.Layer, swipeOffset: CGFloat, swipeAmount: CGFloat, swipeShade: CGFloat
-  ) -> some View {
+  private func pageLayer(_ layer: PageTurn.Layer, swipeRole: SwipeMotion.Role?) -> some View {
     let current = layer.history == nil
     let acceptsInput = current && layer.placement.acceptsInput(reduceMotion: reduceMotion)
     let offset = layer.placement == .departing(.back) && !reduceMotion ? pageWidth : 0
@@ -326,53 +361,85 @@ public struct BoardWindowView: View {
     }
     return PageView(model: model, page: layer.page, revealing: layer.history)
       .equatable()
-      .overlay {
-        if current, swipeAmount < 0 { Theme.swipeShade.opacity(swipeShade) }
-      }
-      .overlay(alignment: .leading) {
-        if current, swipeAmount > 0 { SwipeEdgeShadow(edge: swipeOffset, pageWidth: pageWidth) }
-      }
-      .offset(x: current ? swipeOffset : offset)
-      .allowsHitTesting(acceptsInput && swipe == nil)
+      .modifier(SwipeMotion(swipe: swipe, role: swipeRole, pageWidth: pageWidth))
+      .offset(x: current ? 0 : offset)
+      .allowsHitTesting(acceptsInput && !swipe.running)
       .accessibilityHidden(!acceptsInput)
       .transition(.asymmetric(insertion: insertion, removal: .identity))
       .zIndex(depth)
   }
+}
 
-  private func dropSwipe() {
-    guard swipeStart != nil else { return }
-    swipe = nil
-    swipeStart = nil
-    swipeCancellations += 1
+/// Moves a page with the swipe as a visual effect, which leaves the page's layout alone. An `offset` would place every
+/// view in the page again on each frame.
+private struct SwipeMotion: ViewModifier {
+  enum Role {
+    case current(revealsPage: Bool)
+    case revealed
   }
 
-  /// The revealed page is already in place, so the swap must not animate.
-  private func swiped(_ update: PageNavigationUpdate) {
-    switch update {
-    case .progress(let amount):
-      guard model.pageTurn == nil else { return }
-      if swipeStart == nil {
-        swipeStart = SwipeStart(
-          navigation: model.navigation, back: model.backHistory.last,
-          forward: model.forwardHistory.last)
-      }
-      swipe = amount
-    case .finished(let committed):
-      let startedOn = swipeStart?.navigation
-      var transaction = Transaction()
-      transaction.disablesAnimations = true
-      withTransaction(transaction) {
-        swipe = nil
-        swipeStart = nil
-        if let committed, startedOn == model.navigation {
-          model.stepHistory(committed, fromSwipe: true)
-        }
-      }
-    case .swipeStep(let direction):
-      model.stepHistory(direction, fromSwipe: true)
-    case .mouseButton(let direction):
-      model.stepHistory(direction, fromSwipe: false)
+  let swipe: PageSwipe
+  let role: Role?
+  let pageWidth: CGFloat
+
+  func body(content: Content) -> some View {
+    let amount = role == nil ? 0 : swipe.amount
+    let progress = min(abs(amount), 1)
+    let shift: CGFloat
+    let shade: CGFloat
+    let shadowEdge: CGFloat?
+    switch role {
+    case nil:
+      (shift, shade, shadowEdge) = (0, 0, nil)
+    case .current(let revealsPage):
+      shift = amount < 0 && revealsPage ? 0 : amount * pageWidth
+      shade = amount < 0 && revealsPage ? progress : 0
+      shadowEdge = amount > 0 ? shift : nil
+    case .revealed:
+      shift = amount > 0 ? 0 : pageWidth * (1 - progress)
+      shade = amount > 0 ? 1 - progress : 0
+      shadowEdge = amount < 0 ? shift : nil
     }
+    return
+      content
+      .overlay { if shade > 0 { Theme.swipeShade.opacity(shade) } }
+      .overlay(alignment: .leading) {
+        if let shadowEdge { SwipeEdgeShadow(edge: shadowEdge, pageWidth: pageWidth) }
+      }
+      .visualEffect { content, _ in content.offset(x: shift) }
+  }
+}
+
+@Observable @MainActor
+private final class PageSwipe {
+  /// Positive reveals the previous page, negative the next. Only `SwipeMotion` reads it.
+  private(set) var amount: CGFloat = 0
+  /// The page that `amount` reveals, which changes far less often than the amount.
+  private(set) var direction: PageDirection?
+  private(set) var start: SwipeStart?
+
+  /// Untracked, so the root, which reads it only to turn keys away during a swipe, is not rendered again when a swipe
+  /// starts or ends. The toolbar reads `running` to hide its key hints.
+  @ObservationIgnored private(set) var tracksKeys = false
+
+  var running: Bool { start != nil }
+
+  func begin(_ start: SwipeStart) {
+    self.start = start
+    tracksKeys = true
+    move(to: 0)
+  }
+
+  func move(to amount: CGFloat) {
+    self.amount = amount
+    let direction: PageDirection? = amount > 0 ? .back : amount < 0 ? .forward : nil
+    if direction != self.direction { self.direction = direction }
+  }
+
+  func end() {
+    start = nil
+    tracksKeys = false
+    move(to: 0)
   }
 }
 
@@ -380,6 +447,13 @@ private struct SwipeStart {
   let navigation: Int
   let back: HistoryEntry?
   let forward: HistoryEntry?
+
+  func page(toward direction: PageDirection) -> HistoryEntry? {
+    switch direction {
+    case .back: back
+    case .forward: forward
+    }
+  }
 }
 
 /// SwiftUI does not expose the window that hosts a view.
@@ -414,6 +488,8 @@ final class WindowReference {
 
 struct BoardGPrefix {
   private var deadline: ContinuousClock.Instant?
+
+  var isPending: Bool { deadline != nil }
 
   mutating func press(at time: ContinuousClock.Instant, phase: KeyPress.Phases = .down) -> Bool {
     guard phase == .down else { return false }
@@ -1082,6 +1158,8 @@ private struct HistoryButtons: View {
 private struct ToolbarView: View {
   @Bindable var model: BoardModel
   let showsKeyHints: Bool
+  /// Read here rather than in `showsKeyHints`, so a swipe that starts or ends renders the toolbar but not the root.
+  let swipe: PageSwipe
   @Environment(Keymap.self) private var keymap
   @State private var archiveConfirmation: ArchiveDoneConfirmation?
 
@@ -1123,7 +1201,7 @@ private struct ToolbarView: View {
   private var keyHints: some View {
     HStack(spacing: 0) {
       Spacer(minLength: 0)
-      if showsKeyHints {
+      if showsKeyHints && !swipe.running {
         ViewThatFits(in: .horizontal) {
           PageKeyHints(page: model.page)
             .padding(.trailing, 6)
