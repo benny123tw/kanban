@@ -270,8 +270,9 @@ public struct BoardWindowView: View {
       transaction.disablesAnimations = true
       withTransaction(transaction) {
         swipe.end()
-        if let committed, startedOn == model.navigation {
+        if let committed, let startedOn, startedOn == model.navigation {
           model.stepHistory(committed, fromSwipe: true)
+          if model.navigation != startedOn { swipe.landed(on: model.navigation) }
         }
       }
     case .swipeStep(let direction):
@@ -296,21 +297,25 @@ private struct PageStack: View {
     let turn = pageWidth > 0 ? pendingTurn : nil
     let tracking = pendingTurn == nil && swipe.start?.navigation == model.navigation
     let direction = tracking ? swipe.direction : nil
-    let revealed = direction.flatMap { swipe.start?.page(toward: $0) }
+    let revealed = direction.flatMap { direction in
+      swipe.start?.page(toward: direction).map {
+        StackedPage(revealing: $0, toward: direction, landingOn: model.navigation + 1)
+      }
+    }
     let current = PageTurn.Layer(
       id: model.navigation, page: model.page, history: nil, placement: turn?.arrival ?? .resting)
-    let layers = (turn?.covered ?? []) + [current]
+    let layers = ((turn?.covered ?? []) + [current]).map { StackedPage($0, landedBySwipe: $0.id == swipe.landing) }
     return ZStack(alignment: .topLeading) {
-      if let revealed, let direction {
-        PageView(model: model, page: revealed.page, revealing: revealed)
-          .equatable()
-          .modifier(SwipeMotion(swipe: swipe, role: .revealed, pageWidth: pageWidth))
-          .allowsHitTesting(false)
-          .accessibilityHidden(true)
-          .zIndex(direction == .back ? 0 : 2)
-      }
-      ForEach(layers) { layer in
-        pageLayer(layer, swipeRole: tracking && layer.id == current.id ? .current(revealsPage: revealed != nil) : nil)
+      ForEach((revealed.map { [$0] } ?? []) + layers) { stacked in
+        let swipeRole: SwipeMotion.Role? =
+          if stacked.revealedToward != nil {
+            .revealed
+          } else if tracking && stacked.layer.id == current.id {
+            .current(revealsPage: revealed != nil)
+          } else {
+            nil
+          }
+        pageLayer(stacked, swipeRole: swipeRole)
       }
     }
     .transaction(value: pendingTurn?.id) { transaction in
@@ -338,12 +343,13 @@ private struct PageStack: View {
     }
   }
 
-  private func pageLayer(_ layer: PageTurn.Layer, swipeRole: SwipeMotion.Role?) -> some View {
+  private func pageLayer(_ stacked: StackedPage, swipeRole: SwipeMotion.Role?) -> some View {
+    let layer = stacked.layer
     let current = layer.history == nil
     let acceptsInput = current && layer.placement.acceptsInput(reduceMotion: reduceMotion)
     let offset = layer.placement == .departing(.back) && !reduceMotion ? pageWidth : 0
     let insertion: AnyTransition
-    let depth: Double
+    var depth: Double
     switch layer.placement {
     case .resting:
       (insertion, depth) = (.identity, 1)
@@ -359,6 +365,7 @@ private struct PageStack: View {
     case .crossFade:
       (insertion, depth) = (.opacity, Double(layer.id) + 3)
     }
+    if let revealedToward = stacked.revealedToward { depth = revealedToward == .back ? 0 : 2 }
     return PageView(model: model, page: layer.page, revealing: layer.history)
       .equatable()
       .modifier(SwipeMotion(swipe: swipe, role: swipeRole, pageWidth: pageWidth))
@@ -367,6 +374,32 @@ private struct PageStack: View {
       .accessibilityHidden(!acceptsInput)
       .transition(.asymmetric(insertion: insertion, removal: .identity))
       .zIndex(depth)
+  }
+}
+
+/// A committed swipe lands on the page it revealed. The revealed page takes the identity of the page it will land on,
+/// so the commit keeps its views instead of building the page again. Other navigation during a swipe also takes the
+/// next navigation number, so only a page that a swipe landed on can take over the revealed page's views and state.
+private struct StackedPage: Identifiable {
+  enum ID: Hashable {
+    case navigation(Int)
+    case swipeLanding(Int)
+  }
+
+  let id: ID
+  let layer: PageTurn.Layer
+  let revealedToward: PageDirection?
+
+  init(_ layer: PageTurn.Layer, landedBySwipe: Bool) {
+    id = landedBySwipe ? .swipeLanding(layer.id) : .navigation(layer.id)
+    self.layer = layer
+    revealedToward = nil
+  }
+
+  init(revealing entry: HistoryEntry, toward direction: PageDirection, landingOn navigation: Int) {
+    id = .swipeLanding(navigation)
+    layer = PageTurn.Layer(id: navigation, page: entry.page, history: entry, placement: .resting)
+    revealedToward = direction
   }
 }
 
@@ -417,6 +450,7 @@ private final class PageSwipe {
   /// The page that `amount` reveals, which changes far less often than the amount.
   private(set) var direction: PageDirection?
   private(set) var start: SwipeStart?
+  private(set) var landing: Int?
 
   /// Untracked, so the root, which reads it only to turn keys away during a swipe, is not rendered again when a swipe
   /// starts or ends. The toolbar reads `running` to hide its key hints.
@@ -440,6 +474,10 @@ private final class PageSwipe {
     start = nil
     tracksKeys = false
     move(to: 0)
+  }
+
+  func landed(on navigation: Int) {
+    landing = navigation
   }
 }
 
@@ -1201,13 +1239,15 @@ private struct ToolbarView: View {
   private var keyHints: some View {
     HStack(spacing: 0) {
       Spacer(minLength: 0)
-      if showsKeyHints && !swipe.running {
+      if showsKeyHints {
         ViewThatFits(in: .horizontal) {
           PageKeyHints(page: model.page)
             .padding(.trailing, 6)
           Color.clear.frame(width: 0, height: 0)
         }
         .layoutPriority(1)
+        // Hidden rather than removed, so that a swipe does not build them again when it ends.
+        .opacity(swipe.running ? 0 : 1)
       }
     }
   }
@@ -1397,9 +1437,7 @@ private struct BoardContentView: View {
     }
     .scrollBounceBehavior(.basedOnSize, axes: .horizontal)
     .remembersScroll(.columns, in: scroll)
-    .onScrollGeometryChange(for: Set<PageDirection>.self, of: PageDirection.scrollSwipes(over:)) { _, directions in
-      scroll.recordBoardSwipes?(directions)
-    }
+    .onPageScrollChange(in: scroll, of: PageDirection.scrollSwipes(over:)) { scroll.recordBoardSwipes?($0) }
   }
 }
 
@@ -1554,7 +1592,7 @@ private struct NeedsYouListView: View {
         .padding(.vertical, 8)
       }
       .remembersScroll(.needsYou, in: scroll)
-      .onChange(of: selection) {
+      .onPageSelectionChange(selection, in: scroll) { selection in
         if case .task(let taskID) = selection { proxy.scrollTo(taskID) }
       }
     }
@@ -1623,7 +1661,7 @@ private struct StatusListView: View {
         .padding(.vertical, 8)
       }
       .remembersScroll(list.scrollKey, in: scroll)
-      .onChange(of: selection) {
+      .onPageSelectionChange(selection, in: scroll) { selection in
         if case .task(let taskID) = selection { proxy.scrollTo(taskID) }
       }
     }

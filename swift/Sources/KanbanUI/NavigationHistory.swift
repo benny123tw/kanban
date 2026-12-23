@@ -181,6 +181,8 @@ struct PageScroll {
   static func revealed(_ entry: HistoryEntry) -> PageScroll {
     PageScroll(initial: entry.scroll, record: nil, recordBoardSwipes: nil, halfPagePresses: { nil })
   }
+
+  var records: Bool { record != nil }
 }
 
 /// Not observed, so scrolling does not redraw the scroll view that keeps it.
@@ -256,10 +258,38 @@ final class LazyRowFrames {
 }
 
 extension View {
+  /// Runs `action` as `onScrollGeometryChange` does, and again when the page starts to record. A page records what its
+  /// scroll view shows when it appears, and a revealed page keeps its views when its swipe commits, so it records then.
+  func onPageScrollChange<Value: Equatable>(
+    in scroll: PageScroll, of transform: @escaping (ScrollGeometry) -> Value, action: @escaping (Value) -> Void
+  ) -> some View {
+    onScrollGeometryChange(for: RecordingValue<Value>.self) {
+      RecordingValue(value: transform($0), records: scroll.records)
+    } action: { _, new in
+      action(new.value)
+    }
+  }
+
+  /// Runs `action` when the selection changes while the page records. A revealed page shows the selection its history
+  /// kept, and the model resolves that selection against the rows drawn now when the swipe commits, so the page a swipe
+  /// lands on sees a change that a page built with the resolved selection does not.
+  func onPageSelectionChange<Selection: Equatable>(
+    _ selection: Selection, in scroll: PageScroll, action: @escaping (Selection) -> Void
+  ) -> some View {
+    onChange(of: RecordingValue(value: selection, records: scroll.records)) { old, new in
+      if old.records && new.records { action(new.value) }
+    }
+  }
+
   /// The rows' frames must be read in `LazyRowFrames.space`, set on the scroll view's content.
   func remembersScroll(_ key: ScrollKey, in scroll: PageScroll, rows: LazyRowFrames? = nil) -> some View {
     modifier(RememberedScroll(key: key, scroll: scroll, rows: rows))
   }
+}
+
+private struct RecordingValue<Value: Equatable>: Equatable {
+  let value: Value
+  let records: Bool
 }
 
 private struct RememberedScroll: ViewModifier {
@@ -283,7 +313,7 @@ private struct RememberedScroll: ViewModifier {
   func body(content: Content) -> some View {
     content
       .scrollPosition($position)
-      .onScrollGeometryChange(for: CGPoint.self) { $0.contentOffset } action: { _, offset in
+      .onPageScrollChange(in: scroll, of: \.contentOffset) { offset in
         guard let rows else {
           scroll.record?(key, ScrollSpot(offset: offset))
           return

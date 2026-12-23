@@ -57,15 +57,9 @@ struct DetailTitle<Actions: View>: View {
   @ViewBuilder let actions: Actions
 
   var body: some View {
-    ViewThatFits(in: .horizontal) {
-      HStack(alignment: .firstTextBaseline, spacing: 16) {
-        heading
-        buttons
-      }
-      VStack(alignment: .leading, spacing: 12) {
-        heading
-        buttons
-      }
+    TitleAndActions {
+      heading
+      buttons
     }
     if let error {
       Text(error)
@@ -88,6 +82,67 @@ struct DetailTitle<Actions: View>: View {
     HStack(spacing: 8) { actions }
       .buttonStyle(KanbanButtonStyle(kind: .secondary))
       .fixedSize()
+  }
+}
+
+/// Places the actions beside the title while the title keeps its ideal width, and under it otherwise.
+private struct TitleAndActions: Layout {
+  private static let rowSpacing: CGFloat = 16
+  private static let columnSpacing: CGFloat = 12
+
+  private struct Arrangement {
+    let titleProposal: ProposedViewSize
+    let title: CGSize
+    let actions: CGSize
+    let inRow: Bool
+  }
+
+  func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+    let arrangement = arrange(proposal, subviews)
+    guard arrangement.inRow else {
+      return CGSize(
+        width: max(arrangement.title.width, arrangement.actions.width),
+        height: arrangement.title.height + Self.columnSpacing + arrangement.actions.height)
+    }
+    let (titleTop, actionsTop) = rowTops(arrangement, subviews)
+    return CGSize(
+      width: arrangement.title.width + Self.rowSpacing + arrangement.actions.width,
+      height: max(titleTop + arrangement.title.height, actionsTop + arrangement.actions.height))
+  }
+
+  func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+    let arrangement = arrange(proposal, subviews)
+    let (title, actions) = (subviews[0], subviews[1])
+    guard arrangement.inRow else {
+      title.place(at: bounds.origin, proposal: arrangement.titleProposal)
+      actions.place(
+        at: CGPoint(x: bounds.minX, y: bounds.minY + arrangement.title.height + Self.columnSpacing),
+        proposal: .unspecified)
+      return
+    }
+    let (titleTop, actionsTop) = rowTops(arrangement, subviews)
+    title.place(at: CGPoint(x: bounds.minX, y: bounds.minY + titleTop), proposal: arrangement.titleProposal)
+    actions.place(
+      at: CGPoint(x: bounds.minX + arrangement.title.width + Self.rowSpacing, y: bounds.minY + actionsTop),
+      proposal: .unspecified)
+  }
+
+  private func arrange(_ proposal: ProposedViewSize, _ subviews: Subviews) -> Arrangement {
+    let (title, actions) = (subviews[0], subviews[1])
+    let actionsSize = actions.sizeThatFits(.unspecified)
+    let idealTitleWidth = title.sizeThatFits(ProposedViewSize(width: nil, height: proposal.height)).width
+    let inRow = proposal.width.map { idealTitleWidth + Self.rowSpacing + actionsSize.width <= $0 } ?? true
+    let titleWidth = inRow ? proposal.width.map { $0 - Self.rowSpacing - actionsSize.width } : proposal.width
+    let titleProposal = ProposedViewSize(width: titleWidth, height: proposal.height)
+    return Arrangement(
+      titleProposal: titleProposal, title: title.sizeThatFits(titleProposal), actions: actionsSize, inRow: inRow)
+  }
+
+  private func rowTops(_ arrangement: Arrangement, _ subviews: Subviews) -> (title: CGFloat, actions: CGFloat) {
+    let titleBaseline = subviews[0].dimensions(in: arrangement.titleProposal)[.firstTextBaseline]
+    let actionsBaseline = subviews[1].dimensions(in: .unspecified)[.firstTextBaseline]
+    let baseline = max(titleBaseline, actionsBaseline)
+    return (baseline - titleBaseline, baseline - actionsBaseline)
   }
 }
 
