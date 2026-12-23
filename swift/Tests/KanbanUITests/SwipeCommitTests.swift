@@ -9,6 +9,15 @@ import Testing
 extension PaletteWindowTests {
   @Test(arguments: [ListPage.done, .needsYou, .catchUp])
   func aSwipeBackToAListWhoseSelectedRowLeftLeavesTheListWhereItWas(_ list: ListPage) async throws {
+    let afresh = try await landing(on: list, swiping: false)
+    let swiped = try await landing(on: list, swiping: true)
+    #expect(swiped.moved, "the selection moves to a row the list still has")
+    #expect(
+      abs(swiped.offset - afresh.offset) < 1,
+      "a swipe landed at \(swiped.offset), a page built afresh at \(afresh.offset)")
+  }
+
+  private func landing(on list: ListPage, swiping: Bool) async throws -> (offset: CGFloat, moved: Bool) {
     func board(leaving left: DetailTarget? = nil) -> BoardSnapshot {
       let rows = (1...40).map { (id: "R-\($0)", order: UInt64(100 - $0)) }.filter { left != .task($0.id) }
       let tasks = rows.map { row in
@@ -44,23 +53,25 @@ extension PaletteWindowTests {
       await eventually(in: hosted.window) { offset() > Theme.Metric.windowMinimum.height },
       "⌃D scrolled only to \(offset())")
     for _ in 0..<10 { await hosted.window.update() }
-    let saved = offset()
     try await hosted.press(.returnKey)
     #expect(await eventually(in: hosted.window) { hosted.model.openDetail == selected })
     hosted.board.snapshot = board(leaving: selected)
     await hosted.model.refresh()
 
-    let reader = try #require(Self.first(PageNavigationReader.ReaderView.self, in: hosted.host))
-    for step in 1...20 {
-      reader.configuration?.update(.progress(CGFloat(step) / 20))
-      await hosted.window.update()
+    if swiping {
+      let reader = try #require(Self.first(PageNavigationReader.ReaderView.self, in: hosted.host))
+      for step in 1...20 {
+        reader.configuration?.update(.progress(CGFloat(step) / 20))
+        await hosted.window.update()
+      }
+      reader.configuration?.update(.finished(committed: .back))
+    } else {
+      hosted.model.goBack(animated: false)
     }
-    reader.configuration?.update(.finished(committed: .back))
     #expect(await eventually(in: hosted.window) { hosted.model.page == page })
     for _ in 0..<20 { await hosted.window.update() }
     let resolved = hosted.model.listSelection(on: list)
-    #expect(resolved != nil && resolved != selected, "the selection moves to a row the list still has")
-    #expect(abs(offset() - saved) < 1, "the list scrolled from \(saved) to \(offset())")
+    return (offset(), resolved != nil && resolved != selected)
   }
 
   @Test func aPageThatASwipeLandsOnRecordsWhatAPageBuiltAfreshRecords() async throws {
