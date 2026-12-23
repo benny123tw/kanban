@@ -11,7 +11,7 @@ use std::{
 use kanban_core::{
     issues::{BranchIssues, IssueCopies},
     new_notifications, now_ms,
-    reader::{log_fingerprint, FileFingerprint, LogFingerprint},
+    reader::{log_fingerprint, EventLogCache, FileFingerprint, LogFingerprint},
     rotate::{rotate_events, ROTATE_BYTES},
     session::{claude_transcript_shows_interrupt, SessionState},
     BoardError as CoreError, BoardLogs, BoardSnapshot, CommandGitResolver, IssueServers, Kanban,
@@ -77,6 +77,7 @@ struct Worker<'a> {
     explicit_directory: bool,
     watch: DirectoryWatch,
     replay: Option<Replay>,
+    event_logs: EventLogCache,
     projects: Known<Vec<Project>>,
     issue_servers: Known<IssueServers>,
     issue_copies: Known<IssueCopies>,
@@ -117,6 +118,7 @@ impl<'a> Worker<'a> {
             explicit_directory,
             watch: DirectoryWatch::new(path),
             replay: None,
+            event_logs: EventLogCache::default(),
             projects: Known::default(),
             issue_servers: Known::default(),
             issue_copies: Known::default(),
@@ -311,7 +313,10 @@ impl<'a> Worker<'a> {
         let logs = match &self.replay {
             Some(replay) if !changed && !force && !recovering => replay.logs.clone(),
             _ => {
-                let logs = Arc::new(self.kanban.read_board_logs()?);
+                if force || recovering {
+                    self.event_logs = EventLogCache::default();
+                }
+                let logs = Arc::new(self.kanban.read_board_logs_with(&mut self.event_logs)?);
                 if log_fingerprint(dir)? != fingerprint {
                     return Ok(None);
                 }
