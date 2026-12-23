@@ -369,12 +369,12 @@ mod tests {
         assert_reads_as_in_full(&mut cache, root);
         assert_eq!(cache.full_reads, read_in_full + 1);
 
-        // Moves the start of session c, which every later session has to follow.
         append(
             &log,
             &(event("c", "SessionStart", NOW + 500) + &turn("c", NOW + 501)),
         );
         assert_reads_as_in_full(&mut cache, root);
+        // Moves the start of session c, which every later session has to follow.
         append(&log, &event("c", "UserPromptSubmit", NOW + 400));
         assert_reads_as_in_full(&mut cache, root);
         assert_eq!(cache.full_reads, read_in_full + 2);

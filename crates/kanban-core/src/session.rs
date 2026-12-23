@@ -639,7 +639,6 @@ impl Keep {
     };
 }
 
-/// An event with its place in the log, as `apply_event` and `event_count` need it.
 #[derive(Debug, Clone)]
 pub(crate) struct Positioned {
     pub event: Event,
