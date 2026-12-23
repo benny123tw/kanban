@@ -10,11 +10,11 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use crate::paths::{EVENTS_FILE, EVENTS_ROTATED_FILE, TASKS_FILE};
-use crate::reader::{self, log_fingerprint};
+use crate::reader::{self, log_fingerprint, EventLogCache};
 use crate::rotate::rotate_with;
 use crate::schema::{to_line, Detail, Event, GIT_INFO_EVENT};
 use crate::task::{TaskOp, TaskOpKind};
-use crate::{Kanban, NoGit, RecapPolicy};
+use crate::{BoardLogs, Kanban, NoGit, RecapPolicy};
 
 const SESSIONS: usize = 40;
 const WORKING: usize = 3;
@@ -379,17 +379,34 @@ fn live_pass_and_detail_read_on_a_large_data_directory() {
         appended
     };
 
-    let mut full = Vec::new();
+    let live_pass = |read: &mut dyn FnMut() -> BoardLogs, ts: u64| {
+        let start = Instant::now();
+        let fingerprint = log_fingerprint(&dir).unwrap();
+        let read_start = Instant::now();
+        let logs = read();
+        let read_time = read_start.elapsed();
+        assert!(log_fingerprint(&dir).unwrap() == fingerprint);
+        let snapshot = kanban.project_board(&logs, ts, &NoGit, &probe);
+        let elapsed = start.elapsed();
+        assert_eq!(snapshot.session(&worker.key()).unwrap().last_event_ms, ts);
+        (elapsed, read_time, snapshot)
+    };
+    let mut cache = EventLogCache::default();
+    kanban.read_board_logs_with(&mut cache).unwrap();
+    let (mut full, mut cached, mut cached_reads) = (vec![], vec![], vec![]);
     let (mut read, mut ops, mut fold, mut project) = (vec![], vec![], vec![], vec![]);
     for _ in 0..RUNS {
         let ts = append_event();
-        let start = Instant::now();
-        let fingerprint = log_fingerprint(&dir).unwrap();
-        let logs = kanban.read_board_logs().unwrap();
-        assert!(log_fingerprint(&dir).unwrap() == fingerprint);
-        let snapshot = kanban.project_board(&logs, ts, &NoGit, &probe);
-        full.push(start.elapsed());
-        assert_eq!(snapshot.session(&worker.key()).unwrap().last_event_ms, ts);
+        let (elapsed, _, _) = live_pass(&mut || kanban.read_board_logs().unwrap(), ts);
+        full.push(elapsed);
+
+        let ts = append_event();
+        let read_cached = &mut || kanban.read_board_logs_with(&mut cache).unwrap();
+        let (elapsed, read_time, snapshot) = live_pass(read_cached, ts);
+        cached.push(elapsed);
+        cached_reads.push(read_time);
+        let full_read = kanban.read_board_logs().unwrap();
+        assert!(snapshot == kanban.project_board(&full_read, ts, &NoGit, &probe));
 
         let start = Instant::now();
         let parsed = black_box(reader::read_all_events(&dir).unwrap());
@@ -403,27 +420,35 @@ fn live_pass_and_detail_read_on_a_large_data_directory() {
         fold.push(start.elapsed());
         black_box(sessions);
         let start = Instant::now();
-        black_box(kanban.project_board(&logs, ts, &NoGit, &probe));
+        black_box(kanban.project_board(&full_read, ts, &NoGit, &probe));
         project.push(start.elapsed());
     }
-    show("live pass after one appended event", full);
+    show("live pass, full read", full);
     show("  read and parse the event logs", read);
     show("  read tasks.jsonl", ops);
     show("  fold sessions", fold);
     show("  project the board", project);
+    show("live pass, cached read", cached);
+    show("  read_board_logs_with", cached_reads);
 
     let recaps = RecapPolicy::default();
     let live_transcript = &data.agents[0].transcript;
-    let mut detail = Vec::new();
-    for _ in 0..RUNS {
+    let (mut cold, mut warm) = (vec![], vec![]);
+    let detail = |times: &mut Vec<Duration>| {
         append(
             live_transcript,
             "{\"type\":\"user\",\"message\":{\"content\":\"next\"}}\n",
         );
         let start = Instant::now();
         let read = logs.task_detail(&snapshot, DETAIL_TASK, &recaps).unwrap();
-        detail.push(start.elapsed());
+        times.push(start.elapsed());
         assert_eq!(read.resume.recap, None);
+    };
+    for _ in 0..RUNS {
+        crate::recap::forget_found();
+        detail(&mut cold);
+        detail(&mut warm);
     }
-    show("task detail, 10 Claude transcripts, no recap", detail);
+    show("task detail, no recaps kept", cold);
+    show("task detail, one transcript changed", warm);
 }

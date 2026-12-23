@@ -127,6 +127,11 @@ fn found_in(path: &Path, query: &str, find: impl FnOnce() -> Found) -> Found {
     found
 }
 
+#[cfg(test)]
+pub(crate) fn forget_found() {
+    lock_found().clear();
+}
+
 fn claude_recap(transcript: &Path) -> Found {
     found_in(transcript, "", || claude_recap_in(transcript))
 }
