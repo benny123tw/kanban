@@ -62,4 +62,100 @@ extension PaletteWindowTests {
     #expect(resolved != nil && resolved != selected, "the selection moves to a row the list still has")
     #expect(abs(offset() - saved) < 1, "the list scrolled from \(saved) to \(offset())")
   }
+
+  @Test func aPageThatASwipeLandsOnRecordsWhatAPageBuiltAfreshRecords() async throws {
+    struct Records: Equatable {
+      let boardSwipes: Set<PageDirection>
+      let detailAtLanding: ScrollSpot?
+      let detail: ScrollSpot?
+      let boardSwipesAfterResizing: Set<PageDirection>
+    }
+    func records(swiping: Bool) async throws -> Records {
+      let now: UInt64 = 1_796_378_400_000
+      let tasks = (1...6).map { task("KAN-\($0)", .idle, updated: now - UInt64($0) * 1_000) }
+      let byID = Dictionary(uniqueKeysWithValues: tasks.map { ($0.id, $0) })
+      let kinds: [TimelineEntryKind] = [.sessionWorking, .sessionIdle, .note, .sessionNeedsInput]
+      let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+      try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+      defer { try? FileManager.default.removeItem(at: directory) }
+      let board = Snapshots(snapshot(now: now, tasks: tasks))
+      let model = BoardModel(
+        dataDirectory: directory.path, launchError: nil, loadNow: false, readSnapshot: { _ in board.snapshot },
+        readDetail: taskReads { _, taskID in
+          let view = try #require(byID[taskID])
+          let timeline = (0..<120).map { index in
+            TimelineEntry(
+              tsMs: now - UInt64(index) * 30_000, kind: kinds[index % kinds.count],
+              text: "Entry \(index) of \(taskID), with a prompt or a reply that runs on long enough to wrap onto a"
+                + " second line once the window gets narrower than it starts.",
+              sessionKey: nil, agent: "claude", by: nil)
+          }
+          return detail(view, now: now, timeline: timeline)
+        })
+      await model.refresh()
+      let keymap = TemporaryKeymap()
+      let window = SwitchingWindow(
+        contentRect: NSRect(x: 0, y: 0, width: 1_440, height: 900), styleMask: [.titled, .fullSizeContentView],
+        backing: .buffered, defer: false)
+      window.isReleasedWhenClosed = false
+      defer { window.close() }
+      let host = NSHostingView(rootView: BoardWindowView(model: model).environment(keymap.keymap))
+      host.sizingOptions = []
+      window.contentView = host
+      for _ in 0..<20 { await window.update() }
+      let boardSwipes = model.boardSwipeDirections
+      let reader = try #require(Self.first(PageNavigationReader.ReaderView.self, in: host))
+
+      func open(_ taskID: String) async {
+        await model.open(taskID)
+        #expect(await eventually(in: window) { model.openDetail == .task(taskID) && model.canActOnDetail })
+        for _ in 0..<20 { await window.update() }
+      }
+      func goBack() async {
+        if swiping {
+          for step in 1...20 {
+            reader.configuration?.update(.progress(CGFloat(step) / 20))
+            await window.update()
+          }
+          reader.configuration?.update(.finished(committed: .back))
+        } else {
+          model.goBack(animated: false)
+        }
+        for _ in 0..<20 { await window.update() }
+      }
+      func resize(width: CGFloat) async {
+        window.setContentSize(NSSize(width: width, height: 900))
+        for _ in 0..<20 { await window.update() }
+      }
+
+      await open("KAN-1")
+      let main = try #require(scrollViews(in: host).max { $0.frame.width < $1.frame.width })
+      main.contentView.scroll(to: NSPoint(x: 0, y: 1_300))
+      main.reflectScrolledClipView(main.contentView)
+      #expect(await eventually(in: window) { model.scroll[.detailMain]?.topRow != nil })
+      await open("KAN-2")
+      await goBack()
+      #expect(await eventually(in: window) { model.openDetail == .task("KAN-1") && model.canActOnDetail })
+      let spotAtLanding = model.scroll[.detailMain]
+      await resize(width: 1_000)
+      let spot = model.scroll[.detailMain]
+      await resize(width: Theme.Metric.windowMinimum.width)
+      await goBack()
+      #expect(await eventually(in: window) { model.page == .board })
+      return Records(
+        boardSwipes: boardSwipes, detailAtLanding: spotAtLanding, detail: spot,
+        boardSwipesAfterResizing: model.boardSwipeDirections)
+    }
+
+    let afresh = try await records(swiping: false)
+    #expect(afresh.boardSwipes == [.back, .forward], "the board's columns fit the wide window")
+    #expect(afresh.boardSwipesAfterResizing == [.back], "the board's columns are wider than the narrow window")
+    #expect(afresh.detail?.topRow != nil)
+    let swiped = try await records(swiping: true)
+    #expect(swiped == afresh)
+  }
+}
+
+@MainActor private func scrollViews(in view: NSView) -> [NSScrollView] {
+  [view as? NSScrollView].compactMap(\.self) + view.subviews.flatMap { scrollViews(in: $0) }
 }
