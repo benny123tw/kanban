@@ -95,8 +95,6 @@ pub(crate) fn session_recap(
 
 type Found = Option<(String, Option<u64>)>;
 
-/// The open detail is read again for each new revision, and a task's transcripts other than the working one have not
-/// changed since the last read.
 static FOUND: Mutex<BTreeMap<(PathBuf, String), (FileFingerprint, Found)>> =
     Mutex::new(BTreeMap::new());
 const FOUND_KEPT: usize = 1024;

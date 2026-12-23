@@ -22,8 +22,7 @@ final class LiveObserver: BoardObserver {
     continuation.yield(.change(revision: revision, snapshot: snapshot))
   }
 
-  /// A change with a newer one queued behind it would be replaced before anyone sees it. Notifications and issues are
-  /// never superseded.
+  /// A change with a newer one queued behind it would be replaced before anyone sees it.
   func isSuperseded(_ event: LiveEvent) -> Bool {
     guard case .change(let revision, _) = event else { return false }
     return newestChange.load(ordering: .sequentiallyConsistent) > revision
