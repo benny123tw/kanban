@@ -122,7 +122,7 @@ pub fn read_all_events(dir: &Path) -> Result<EventReplay, BoardError> {
 }
 
 fn read_all_events_with(dir: &Path, between: impl FnMut()) -> Result<EventReplay, BoardError> {
-    let read = read_event_logs_with(dir, between)?;
+    let read = read_event_logs_with(dir, between, read_raw_log)?;
     match read.raw_errors.into_iter().next() {
         Some(error) => Err(error),
         None => Ok(read.replay),
@@ -137,12 +137,15 @@ pub(crate) struct EventLogRead {
 }
 
 pub(crate) fn read_event_logs(dir: &Path) -> Result<EventLogRead, BoardError> {
-    read_event_logs_with(dir, || {})
+    read_event_logs_with(dir, || {}, read_raw_log)
 }
 
-const ATTEMPTS: usize = 3;
-
-fn read_event_logs_with(dir: &Path, mut between: impl FnMut()) -> Result<EventLogRead, BoardError> {
+fn read_event_logs_with(
+    dir: &Path,
+    mut between: impl FnMut(),
+    mut read_current: impl FnMut(&Path, &Option<FileFingerprint>) -> Result<ParseOutcome, BoardError>,
+) -> Result<EventLogRead, BoardError> {
+    const ATTEMPTS: usize = 3;
     for _ in 0..ATTEMPTS {
         let before = event_log_fingerprint(dir)?;
         let mut replay = EventReplay::default();
@@ -162,7 +165,7 @@ fn read_event_logs_with(dir: &Path, mut between: impl FnMut()) -> Result<EventLo
             Err(error) => raw_errors.push(error),
         }
         between();
-        match read_raw_log(&dir.join(EVENTS_FILE), &before.current) {
+        match read_current(&dir.join(EVENTS_FILE), &before.current) {
             Ok(parsed) => replay.append_raw(parsed),
             Err(error) => raw_errors.push(error),
         }
@@ -175,17 +178,13 @@ fn read_event_logs_with(dir: &Path, mut between: impl FnMut()) -> Result<EventLo
             });
         }
     }
-    Err(generations_changed(dir))
-}
-
-fn generations_changed(dir: &Path) -> BoardError {
-    BoardError::io(
+    Err(BoardError::io(
         dir,
         io::Error::new(
             io::ErrorKind::Interrupted,
             "event log generations changed during replay",
         ),
-    )
+    ))
 }
 
 fn read_raw_log(path: &Path, file: &Option<FileFingerprint>) -> Result<ParseOutcome, BoardError> {
@@ -230,9 +229,19 @@ impl EventLogFingerprint {
     pub(crate) fn current_len(&self) -> u64 {
         self.current.as_ref().map_or(0, |file| file.len)
     }
+
+    fn archive_files(&self, dir: &Path) -> Vec<Option<FileFingerprint>> {
+        self.committed_archives()
+            .map(|archive| {
+                FileFingerprint::read(&dir.join(&archive.name), &[])
+                    .ok()
+                    .flatten()
+            })
+            .collect()
+    }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, PartialEq, Eq)]
 pub struct FileFingerprint {
     len: u64,
     modified: Option<SystemTime>,
@@ -312,14 +321,7 @@ impl LogFingerprint {
 
 pub fn log_fingerprint(dir: &Path) -> Result<LogFingerprint, BoardError> {
     let events = event_log_fingerprint(dir)?;
-    let archive_files = events
-        .committed_archives()
-        .map(|archive| {
-            FileFingerprint::read(&dir.join(&archive.name), &[])
-                .ok()
-                .flatten()
-        })
-        .collect();
+    let archive_files = events.archive_files(dir);
     Ok(LogFingerprint {
         events,
         archive_files,

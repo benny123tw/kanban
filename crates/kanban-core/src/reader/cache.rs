@@ -3,243 +3,202 @@ use std::io::{Read, Seek, SeekFrom};
 use std::path::Path;
 
 use super::{
-    event_log_fingerprint, generations_changed, parse_bytes, read_raw_bytes, read_raw_log,
-    EventLogFingerprint, EventReplay, FileFingerprint, ATTEMPTS,
+    event_log_fingerprint, parse_bytes, read_event_logs_with, read_raw_bytes, EventLogFingerprint,
+    EventLogRead, FileFingerprint,
 };
-use crate::archive::Archive;
 use crate::error::BoardError;
-use crate::paths::{EVENTS_FILE, EVENTS_ROTATED_FILE};
+use crate::paths::EVENTS_FILE;
 use crate::schema::Event;
-use crate::session::{Session, SessionFold};
+use crate::session::{Keep, Positioned, Session, SessionFold};
 
 /// How much of what was read from `events.jsonl` the next read compares again, to find a file rewritten in place.
 const CHECKED_BYTES: usize = 4096;
+/// A Git line arrives after the session's next events when its lookup takes longer than they do, and a hook's lookup
+/// ends within seconds.
+const KEEP: Keep = Keep {
+    events: 64,
+    idle_ms: 10 * 60 * 1000,
+};
 
-/// The event logs as the live worker last read them, so that its next read parses and folds only what changed.
-/// Committed archives never change, `events.1.jsonl` changes only when a stalled hook appends to it after a
-/// rotation, and hooks only append to `events.jsonl`. Every read gives what [`super::read_all_events`] and a fold
-/// would give.
+/// The sessions of the event logs as the live worker last read them, so that its next read parses and folds only
+/// the lines appended to `events.jsonl` since. Every read gives what [`super::read_all_events`] and a fold give.
 #[derive(Debug, Default)]
 pub struct EventLogCache {
-    replay: EventReplay,
-    archives: Vec<ReadArchive>,
-    rotated: Option<ReadLog>,
-    current: Option<ReadCurrent>,
-    fold: SessionFold,
-    /// How many leading events of `replay` are still the ones `fold` folded.
-    unchanged: usize,
+    folded: Option<Folded>,
+    #[cfg(test)]
+    full_reads: usize,
 }
 
 #[derive(Debug)]
-struct ReadArchive {
-    name: String,
-    file: Option<FileFingerprint>,
-    events: usize,
-    source_rows: usize,
-}
-
-#[derive(Debug)]
-struct ReadLog {
-    file: Option<FileFingerprint>,
-    events: usize,
-    bad_lines: u64,
-}
-
-/// `events.jsonl` through its last newline. A hook can still be writing the line after it, so that line is parsed
-/// again on each read until it ends.
-#[derive(Debug)]
-struct ReadCurrent {
-    file: Option<FileFingerprint>,
+struct Folded {
+    logs: EventLogFingerprint,
+    archive_files: Vec<Option<FileFingerprint>>,
+    /// `events.jsonl` through its last newline. A hook can still be writing the line after it, so that line is parsed
+    /// again on each read until it ends.
     read: u64,
     read_end: Vec<u8>,
-    events: usize,
+    next_row: usize,
     bad_lines: u64,
+    fold: SessionFold,
+}
+
+#[derive(Default)]
+struct CurrentRead {
+    read: u64,
+    read_end: Vec<u8>,
+    unfinished_events: usize,
     unfinished_bad_lines: u64,
 }
 
 impl EventLogCache {
     /// The sessions and the count of bad event lines.
     pub(crate) fn read(&mut self, dir: &Path) -> Result<(Vec<Session>, u64), BoardError> {
-        self.unchanged = self.replay.events.len();
-        if let Err(error) = self.read_events(dir) {
-            *self = Self::default();
+        if let Some(read) = self
+            .folded
+            .as_mut()
+            .and_then(|folded| folded.read_appended(dir))
+        {
+            return Ok(read);
+        }
+        self.folded = None;
+        #[cfg(test)]
+        {
+            self.full_reads += 1;
+        }
+        self.read_in_full(dir)
+    }
+
+    fn read_in_full(&mut self, dir: &Path) -> Result<(Vec<Session>, u64), BoardError> {
+        let listed = event_log_fingerprint(dir).ok();
+        let archive_files = listed.as_ref().map(|logs| logs.archive_files(dir));
+        let mut current = CurrentRead::default();
+        let read = read_event_logs_with(
+            dir,
+            || {},
+            |path, file| {
+                let bytes = read_raw_bytes(path, file)?;
+                let (lines, unfinished) = split_lines(&bytes);
+                let mut parsed = parse_bytes(lines);
+                let unfinished = parse_bytes(unfinished);
+                current = CurrentRead {
+                    read: lines.len() as u64,
+                    read_end: checked_end(lines).to_vec(),
+                    unfinished_events: unfinished.events.len(),
+                    unfinished_bad_lines: unfinished.bad_lines,
+                };
+                parsed.events.extend(unfinished.events);
+                parsed.bad_lines += unfinished.bad_lines;
+                Ok(parsed)
+            },
+        )?;
+        let EventLogRead {
+            replay,
+            fingerprint,
+            raw_errors,
+            archive_errors,
+        } = read;
+        if let Some(error) = raw_errors.into_iter().next() {
             return Err(error);
         }
-        let replay = &self.replay;
-        if self.unchanged < self.fold.folded()
-            || !self.fold.extend(&replay.events, |i| replay.position(i))
-        {
-            self.fold = SessionFold::default();
-            self.fold.extend(&replay.events, |i| replay.position(i));
-        }
-        Ok((self.fold.sessions().to_vec(), replay.bad_lines))
-    }
-
-    fn read_events(&mut self, dir: &Path) -> Result<(), BoardError> {
-        for _ in 0..ATTEMPTS {
-            let before = event_log_fingerprint(dir)?;
-            let read = self.update(dir, &before);
-            if event_log_fingerprint(dir)?.same_generations(&before) {
-                return read;
-            }
-        }
-        Err(generations_changed(dir))
-    }
-
-    fn update(&mut self, dir: &Path, before: &EventLogFingerprint) -> Result<(), BoardError> {
-        self.update_archives(dir, before);
-        if self
-            .rotated
-            .as_ref()
-            .is_none_or(|log| log.file != before.rotated)
-        {
-            self.drop_raw_logs();
-            let parsed = read_raw_log(&dir.join(EVENTS_ROTATED_FILE), &before.rotated)?;
-            self.rotated = Some(ReadLog {
-                file: before.rotated.clone(),
-                events: parsed.events.len(),
-                bad_lines: parsed.bad_lines,
+        let complete = replay.events.len() - current.unfinished_events;
+        let fold = SessionFold::new(&replay.events[..complete], |i| replay.position(i), KEEP);
+        let sessions = match current.unfinished_events {
+            0 => fold.sessions().to_vec(),
+            _ => replay.fold_sessions(),
+        };
+        let archive_files = archive_files
+            .filter(|_| archive_errors.is_empty())
+            .filter(|_| listed.is_some_and(|listed| listed.archives == fingerprint.archives));
+        if let Some(archive_files) = archive_files {
+            self.folded = Some(Folded {
+                logs: fingerprint,
+                archive_files,
+                read: current.read,
+                read_end: current.read_end,
+                next_row: replay.position(complete).0,
+                bad_lines: replay.bad_lines - current.unfinished_bad_lines,
+                fold,
             });
-            self.replay.events.extend(parsed.events);
         }
-        self.update_current(&dir.join(EVENTS_FILE), &before.current)?;
-        let rotated = self.rotated.as_ref().map_or(0, |log| log.bad_lines);
-        let current = self
-            .current
-            .as_ref()
-            .map_or(0, |log| log.bad_lines + log.unfinished_bad_lines);
-        self.replay.bad_lines = rotated + current;
-        Ok(())
-    }
-
-    /// Expiry removes the oldest archives and rotation adds newer ones. Any other change reads every archive again.
-    fn update_archives(&mut self, dir: &Path, before: &EventLogFingerprint) {
-        let committed: Vec<(&Archive, Option<FileFingerprint>)> = before
-            .committed_archives()
-            .map(|archive| {
-                let file = FileFingerprint::read(&dir.join(&archive.name), &[]);
-                (archive, file.ok().flatten())
-            })
-            .collect();
-        let same = |read: &ReadArchive, (archive, file): &(&Archive, Option<FileFingerprint>)| {
-            read.name == archive.name && read.file == *file
-        };
-        let expired = self
-            .archives
-            .iter()
-            .take_while(|read| committed.first().is_none_or(|first| !same(read, first)))
-            .count();
-        let kept = &self.archives[expired..];
-        if kept.len() > committed.len() || !kept.iter().zip(&committed).all(|(r, c)| same(r, c)) {
-            *self = Self {
-                fold: std::mem::take(&mut self.fold),
-                ..Self::default()
-            };
-        } else if expired > 0 {
-            self.expire(expired);
-        }
-        let kept = self.archives.len();
-        if committed.len() == kept {
-            return;
-        }
-        self.drop_raw_logs();
-        for (archive, file) in committed.into_iter().skip(kept) {
-            // An unreadable segment is skipped, as a full read skips it, and read again next time.
-            let Ok(segment) = archive.read(dir) else {
-                continue;
-            };
-            let (events, source_rows) = (segment.rows.len(), segment.source_rows);
-            if self.replay.append_archive(segment).is_ok() {
-                self.archives.push(ReadArchive {
-                    name: archive.name.clone(),
-                    file,
-                    events,
-                    source_rows,
-                });
-            }
-        }
-    }
-
-    fn expire(&mut self, count: usize) {
-        let expired: Vec<ReadArchive> = self.archives.drain(..count).collect();
-        let events: usize = expired.iter().map(|archive| archive.events).sum();
-        let rows: usize = expired.iter().map(|archive| archive.source_rows).sum();
-        self.replay.events.drain(..events);
-        self.replay.archived_positions.drain(..events);
-        for (position, _) in &mut self.replay.archived_positions {
-            *position -= rows;
-        }
-        self.replay.archived_rows -= rows;
-        self.unchanged = 0;
-    }
-
-    fn drop_raw_logs(&mut self) {
-        self.truncate(self.replay.archived_positions.len());
-        self.rotated = None;
-        self.current = None;
-    }
-
-    fn truncate(&mut self, events: usize) {
-        self.replay.events.truncate(events);
-        self.unchanged = self.unchanged.min(events);
-    }
-
-    fn update_current(
-        &mut self,
-        path: &Path,
-        file: &Option<FileFingerprint>,
-    ) -> Result<(), BoardError> {
-        let start = self.replay.archived_positions.len()
-            + self.rotated.as_ref().map_or(0, |log| log.events);
-        let regular = !file.as_ref().is_some_and(|file| file.special);
-        let same_file = |current: &ReadCurrent| FileFingerprint::same_file(&current.file, file);
-        if let Some(mut current) = self.current.take().filter(|c| regular && same_file(c)) {
-            self.truncate(start + current.events);
-            if let Some(appended) = read_after(path, current.read, &current.read_end) {
-                current.file = file.clone();
-                current.append(&appended, &mut self.replay.events);
-                self.current = Some(current);
-                return Ok(());
-            }
-        }
-        self.truncate(start);
-        let bytes = read_raw_bytes(path, file)?;
-        let mut current = ReadCurrent {
-            file: file.clone(),
-            read: 0,
-            read_end: Vec::new(),
-            events: 0,
-            bad_lines: 0,
-            unfinished_bad_lines: 0,
-        };
-        current.append(&bytes, &mut self.replay.events);
-        self.current = Some(current);
-        Ok(())
+        Ok((sessions, replay.bad_lines))
     }
 }
 
-impl ReadCurrent {
-    /// `events` ends with this file's events from complete lines.
-    fn append(&mut self, bytes: &[u8], events: &mut Vec<Event>) {
-        let complete = bytes
-            .iter()
-            .rposition(|&byte| byte == b'\n')
-            .map_or(0, |newline| newline + 1);
-        let (lines, unfinished) = bytes.split_at(complete);
+impl Folded {
+    /// None when the logs have to be read in full.
+    fn read_appended(&mut self, dir: &Path) -> Option<(Vec<Session>, u64)> {
+        let before = event_log_fingerprint(dir).ok()?;
+        let current = before.current.as_ref();
+        let same_current = match &self.logs.current {
+            None => self.read == 0,
+            Some(_) => FileFingerprint::same_file(&self.logs.current, &before.current),
+        };
+        if before.archives != self.logs.archives
+            || before.rotated != self.logs.rotated
+            || !same_current
+            || current.is_some_and(|file| file.special)
+            || before.archive_files(dir) != self.archive_files
+        {
+            return None;
+        }
+        let appended = match current {
+            Some(_) => read_after(&dir.join(EVENTS_FILE), self.read, &self.read_end)?,
+            None => Vec::new(),
+        };
+        if !event_log_fingerprint(dir).ok()?.same_generations(&before) {
+            return None;
+        }
+        let (lines, unfinished) = split_lines(&appended);
         let parsed = parse_bytes(lines);
-        self.events += parsed.events.len();
+        let rows = parsed.events.len();
+        if !self.fold.extend(positioned(parsed.events, self.next_row)) {
+            return None;
+        }
+        self.logs = before;
+        self.next_row += rows;
         self.bad_lines += parsed.bad_lines;
-        self.read += complete as u64;
-        self.read_end
-            .extend_from_slice(&lines[lines.len().saturating_sub(CHECKED_BYTES)..]);
-        let excess = self.read_end.len().saturating_sub(CHECKED_BYTES);
-        self.read_end.drain(..excess);
-        events.extend(parsed.events);
+        self.read += lines.len() as u64;
+        let mut read_end = std::mem::take(&mut self.read_end);
+        read_end.extend_from_slice(checked_end(lines));
+        self.read_end = checked_end(&read_end).to_vec();
 
         let unfinished = parse_bytes(unfinished);
-        self.unfinished_bad_lines = unfinished.bad_lines;
-        events.extend(unfinished.events);
+        let sessions = match unfinished.events.is_empty() {
+            true => self.fold.sessions().to_vec(),
+            false => {
+                let mut fold = self.fold.clone();
+                if !fold.extend(positioned(unfinished.events, self.next_row)) {
+                    return None;
+                }
+                fold.sessions().to_vec()
+            }
+        };
+        Some((sessions, self.bad_lines + unfinished.bad_lines))
     }
+}
+
+fn positioned(events: Vec<Event>, first_row: usize) -> Vec<Positioned> {
+    events
+        .into_iter()
+        .enumerate()
+        .map(|(row, event)| Positioned {
+            event,
+            position: (first_row + row, 0),
+        })
+        .collect()
+}
+
+/// The complete lines, and the unfinished line after them.
+fn split_lines(bytes: &[u8]) -> (&[u8], &[u8]) {
+    let complete = bytes
+        .iter()
+        .rposition(|&byte| byte == b'\n')
+        .map_or(0, |newline| newline + 1);
+    bytes.split_at(complete)
+}
+
+fn checked_end(bytes: &[u8]) -> &[u8] {
+    &bytes[bytes.len().saturating_sub(CHECKED_BYTES)..]
 }
 
 /// The bytes after the first `read`, or None when the bytes before them are no longer `read_end`.
@@ -260,6 +219,7 @@ fn read_after(path: &Path, read: u64, read_end: &[u8]) -> Option<Vec<u8>> {
 mod tests {
     use super::*;
     use crate::archive;
+    use crate::paths::EVENTS_ROTATED_FILE;
     use crate::reader::read_all_events;
     use crate::rotate::rotate_with;
     use crate::schema::{to_line, Detail, GIT_INFO_EVENT};
@@ -346,11 +306,116 @@ mod tests {
 
     #[track_caller]
     fn assert_reads_as_in_full(cache: &mut EventLogCache, dir: &Path) {
-        let (sessions, bad_lines) = cache.read(dir).unwrap();
-        let full = read_all_events(dir).unwrap();
-        assert_eq!(cache.replay, full);
-        assert_eq!(sessions, full.fold_sessions());
-        assert_eq!(bad_lines, full.bad_lines);
+        let read = cache.read(dir);
+        let full = read_all_events(dir).map(|full| (full.fold_sessions(), full.bad_lines));
+        assert_eq!(read.is_err(), full.is_err());
+        assert_eq!(read.ok(), full.ok());
+    }
+
+    fn clear(session: &str, ts_ms: u64) -> String {
+        to_line(&Event {
+            v: 1,
+            ts_ms,
+            agent: "claude".into(),
+            event: "SessionStart".into(),
+            session_id: session.into(),
+            cwd: "/work".into(),
+            worktree: Some("/work".into()),
+            detail: Detail {
+                source: Some("clear".into()),
+                ..Detail::default()
+            },
+            ..Event::default()
+        })
+    }
+
+    #[test]
+    fn a_late_event_folds_again_from_what_its_session_keeps() {
+        let dir = tempfile::tempdir().unwrap();
+        let (root, log) = (dir.path(), dir.path().join(EVENTS_FILE));
+        let mut cache = EventLogCache::default();
+        append(
+            &log,
+            &(event("a", "SessionStart", NOW)
+                + &turn("a", NOW + 10)
+                + &event("b", "SessionStart", NOW + 11)),
+        );
+        assert_reads_as_in_full(&mut cache, root);
+        let read_in_full = cache.full_reads;
+
+        let late = [
+            // A prompt's Git line comes after the tools that its lookup outlasted.
+            event("a", "UserPromptSubmit", NOW + 20) + &tool("a", "PreToolUse", NOW + 21, "t2"),
+            git("a", "UserPromptSubmit", NOW + 20, "feature"),
+            clear("a", NOW + 30) + &tool("a", "PreToolUse", NOW + 40, "t3"),
+            event("a", "Notification", NOW + 35),
+            git("a", "SessionStart", NOW + 30, "after-clear")
+                + &tool("b", "PreToolUse", NOW + 41, "t4"),
+            // Older than the start of session b, so the fold drops it.
+            git("b", "UserPromptSubmit", NOW + 5, "dropped"),
+        ];
+        for text in late {
+            append(&log, &text);
+            assert_reads_as_in_full(&mut cache, root);
+        }
+        assert_eq!(cache.full_reads, read_in_full);
+
+        let busy: String = (0..KEEP.events as u64)
+            .map(|n| tool("a", "PostToolUse", NOW + 100 + n, &format!("u{n}")))
+            .collect();
+        append(&log, &busy);
+        assert_reads_as_in_full(&mut cache, root);
+        append(&log, &git("a", "UserPromptSubmit", NOW + 25, "too-late"));
+        assert_reads_as_in_full(&mut cache, root);
+        assert_eq!(cache.full_reads, read_in_full + 1);
+
+        // Moves the start of session c, which every later session has to follow.
+        append(
+            &log,
+            &(event("c", "SessionStart", NOW + 500) + &turn("c", NOW + 501)),
+        );
+        assert_reads_as_in_full(&mut cache, root);
+        append(&log, &event("c", "UserPromptSubmit", NOW + 400));
+        assert_reads_as_in_full(&mut cache, root);
+        assert_eq!(cache.full_reads, read_in_full + 2);
+
+        // Sessions idle this long keep nothing, after a full read too.
+        let later = NOW + 1_000 + KEEP.idle_ms;
+        append(&log, &event("d", "SessionStart", later));
+        assert_reads_as_in_full(&mut cache, root);
+        for (ts, branch) in [(NOW + 500, "idle"), (NOW + 502, "still idle")] {
+            append(&log, &git("c", "SessionStart", ts, branch));
+            assert_reads_as_in_full(&mut cache, root);
+        }
+        assert_eq!(cache.full_reads, read_in_full + 4);
+        append(
+            &log,
+            &(tool("d", "PreToolUse", later + 2, "v") + &git("d", "SessionStart", later, "main")),
+        );
+        assert_reads_as_in_full(&mut cache, root);
+        assert_eq!(cache.full_reads, read_in_full + 4);
+    }
+
+    #[test]
+    fn a_late_event_after_a_rotation_folds_with_its_archived_place() {
+        let dir = tempfile::tempdir().unwrap();
+        let (root, log) = (dir.path(), dir.path().join(EVENTS_FILE));
+        let mut cache = EventLogCache::default();
+        append(
+            &log,
+            &(event("a", "SessionStart", NOW) + &clear("a", NOW + 1)),
+        );
+        for generation in 1..=3 {
+            let ts = NOW + generation * DAY;
+            assert!(rotate_with(root, 1, Duration::ZERO, ts).unwrap().rotated);
+            append(&log, &(turn("a", ts) + &clear("a", ts + 10)));
+        }
+        assert_reads_as_in_full(&mut cache, root);
+        let read_in_full = cache.full_reads;
+        append(&log, &tool("a", "PreToolUse", NOW + 3 * DAY + 20, "t"));
+        append(&log, &git("a", "SessionStart", NOW + 3 * DAY + 10, "late"));
+        assert_reads_as_in_full(&mut cache, root);
+        assert_eq!(cache.full_reads, read_in_full);
     }
 
     #[test]
@@ -539,6 +604,11 @@ mod tests {
         let archive = root.join(&archive::list(root).unwrap()[0].name);
         fs::write(&archive, "1\n[0,0,garbage]\n").unwrap();
         assert_reads_as_in_full(&mut cache, root);
+        // A full read tries the archive again each time.
+        let read_in_full = cache.full_reads;
+        append(&log, &turn("a", NOW + 2 * DAY + 10));
+        assert_reads_as_in_full(&mut cache, root);
+        assert_eq!(cache.full_reads, read_in_full + 1);
 
         fs::rename(&log, root.join("aside.jsonl")).unwrap();
         fs::create_dir(&log).unwrap();
