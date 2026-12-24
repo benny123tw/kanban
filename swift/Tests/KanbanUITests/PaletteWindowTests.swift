@@ -23,10 +23,45 @@ import Testing
     case palette, shortcuts
   }
 
+  /// Stands in for AppKit where it plays the alert sound, past the end of a window's responder chain.
+  final class AlertSounds: NSResponder {
+    var count = 0
+    override func keyDown(with event: NSEvent) { count += 1 }
+    override func doCommand(by selector: Selector) { count += 1 }
+
+    /// Ends the chain as the app does when `window` becomes key, which no window of a test run does by itself.
+    func count(pastTheKeysOf window: NSWindow, takenBy unusedKeys: UnusedKeys) {
+      unusedKeys.takeKeys(in: window)
+      unusedKeys.nextResponder = self
+    }
+  }
+
   /// AppKit reports a window as key only while its app is active, and a test run never is.
-  final class SwitchingWindow: NSWindow {
+  final class SwitchingWindow: DismissibleWindow {
     private var key: Bool?
-    fileprivate(set) var alertSounds = 0
+    private let unusedKeys = UnusedKeys()
+    private let sounds = AlertSounds()
+    fileprivate(set) var alertSounds: Int {
+      get { sounds.count }
+      set { sounds.count = newValue }
+    }
+
+    override init(
+      contentRect: NSRect, styleMask: NSWindow.StyleMask, backing: NSWindow.BackingStoreType, defer flag: Bool
+    ) {
+      super.init(contentRect: contentRect, styleMask: styleMask, backing: backing, defer: flag)
+      sounds.count(pastTheKeysOf: self, takenBy: unusedKeys)
+      unusedKeys.currentEvent = { [weak self] in self?.currentKey }
+    }
+
+    /// NSApp has a current event only while its event loop runs, and a test run has none.
+    private var currentKey: NSEvent?
+    override func sendEvent(_ event: NSEvent) {
+      currentKey = event
+      super.sendEvent(event)
+      currentKey = nil
+    }
+
     override var isKeyWindow: Bool { key ?? super.isKeyWindow }
     /// An Esc that no view takes reaches the window's `cancelOperation(_:)`, which passes it on only while the window
     /// is visible, as the app's window always is when it gets keys.
@@ -39,21 +74,12 @@ import Testing
       NotificationCenter.default.post(name: NSWindow.didChangeOcclusionStateNotification, object: self)
     }
 
-    override func noResponder(for eventSelector: Selector) {
-      if eventSelector == #selector(NSResponder.keyDown(with:)) {
-        alertSounds += 1
-      } else {
-        super.noResponder(for: eventSelector)
-      }
-    }
-
-    /// The window passes an Esc that no view takes on as `cancel:`, which makes AppKit leave full screen or else play
-    /// the alert sound.
+    /// The window passes on an Esc that no view takes as `cancel:`, which makes AppKit leave full screen.
     override func doCommand(by selector: Selector) {
       if selector == Selector(("cancel:")), fullScreen {
         fullScreenExits += 1
       } else {
-        alertSounds += 1
+        super.doCommand(by: selector)
       }
     }
 

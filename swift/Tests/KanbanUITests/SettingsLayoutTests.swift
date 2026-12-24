@@ -93,7 +93,7 @@ import Testing
     service.workflow = [FakeSetupService.instructions(.codex, .updateAvailable)]
     let workflow = AgentWorkflowModel(service: service)
     await workflow.read()
-    let window = NSWindow(
+    let window = DismissibleWindow(
       contentRect: NSRect(origin: .zero, size: InstructionsSheet.size), styleMask: [.titled], backing: .buffered,
       defer: false)
     window.isReleasedWhenClosed = false

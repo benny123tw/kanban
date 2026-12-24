@@ -1,4 +1,5 @@
 import AppKit
+import Carbon.HIToolbox
 import SwiftUI
 
 public struct PopoverView: View {
@@ -47,6 +48,7 @@ public struct PopoverView: View {
     .foregroundStyle(Theme.ink)
     .environment(\.snoozeTimes, model.snoozeTimes)
     .background(WindowVisibilityReader { if !$0 { model.popoverClosed() } })
+    .background(UnusedEscapeReader())
   }
 
   /// Room for the menu bar, header, footer, update reminder, and a margin below the popover.
@@ -258,6 +260,20 @@ public struct PopoverView: View {
   private func openBoard(showing detail: DetailTarget? = nil) {
     if let detail { Task { await model.open(detail) } }
     presentBoard()
+  }
+}
+
+/// The menu bar panel answers an Esc by closing, and having no close button, it plays the alert sound instead. A key
+/// equivalent comes before the view with the keyboard, so a field keeps its own Esc while it is edited.
+private struct UnusedEscapeReader: NSViewRepresentable {
+  func makeNSView(context: Context) -> NSView { ReaderView() }
+  func updateNSView(_ view: NSView, context: Context) {}
+
+  private final class ReaderView: NSView {
+    override func performKeyEquivalent(with event: NSEvent) -> Bool {
+      let editing = (window?.firstResponder as? NSText)?.isFieldEditor == true
+      return event.keyCode == UInt16(kVK_Escape) && !event.modifierFlags.contains(.command) && !editing
+    }
   }
 }
 

@@ -34,7 +34,7 @@ extension PaletteWindowTests {
     [view as? View].compactMap(\.self) + view.subviews.flatMap { all(type, in: $0) }
   }
 
-  private static func giveTheKeyboard(to field: NSTextField?, in window: NSWindow) async throws -> NSTextView {
+  static func giveTheKeyboard(to field: NSTextField?, in window: NSWindow) async throws -> NSTextView {
     let field = try #require(field)
     window.makeFirstResponder(field)
     try #require(await eventually(in: window) { window.firstResponder is NSTextView }, "the field never took focus")
@@ -42,7 +42,7 @@ extension PaletteWindowTests {
   }
 
   private static func window(showing view: some View) -> NSWindow {
-    let window = NSWindow(
+    let window = DismissibleWindow(
       contentRect: NSRect(x: 0, y: 0, width: 464, height: 360), styleMask: [.titled], backing: .buffered, defer: false)
     window.isReleasedWhenClosed = false
     window.contentView = NSHostingView(rootView: view)

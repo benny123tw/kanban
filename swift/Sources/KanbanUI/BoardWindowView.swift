@@ -74,9 +74,10 @@ public struct BoardWindowView: View {
     }
     .onChange(of: keyScopeAsideFromSwipe) { gPrefix.reset() }
     .onChange(of: keymap.binding(for: .boardFirst)) { gPrefix.reset() }
-    // Key repeat is left out: a held Esc would cancel the edit and then close the detail.
-    .onKeyPress(.escape, phases: .down) { press in
+    .onKeyPress(.escape, phases: [.down, .repeat]) { press in
       guard !ShortcutPress(press).hasShortcutModifiers else { return .ignored }
+      // A held Esc would cancel the edit and then close the detail.
+      guard press.phase == .down else { return .handled }
       // An overlay handles its own Esc while it holds the keyboard, so Esc under one reaches the root
       // only after focus has left the overlay.
       if model.paletteOpen {
@@ -96,9 +97,10 @@ public struct BoardWindowView: View {
         return .handled
       } else if detailOpen {
         model.closeDetail()
-      } else if !model.clearSelection(), inFullScreen {
-        // AppKit leaves full screen on an Esc that nothing takes.
-        return .ignored
+      } else if !model.clearSelection() {
+        // The window leaves full screen on `cancel:`. An Esc that the root ignores ends at SwiftUI's focused view,
+        // which plays the alert sound instead.
+        boardWindow.window?.doCommand(by: Selector(("cancel:")))
       }
       return .handled
     }
@@ -118,8 +120,6 @@ public struct BoardWindowView: View {
   }
 
   private var detailOpen: Bool { model.openDetail != nil }
-
-  private var inFullScreen: Bool { boardWindow.window?.styleMask.contains(.fullScreen) == true }
 
   private var keysTaken: Bool {
     swipe.tracksKeys || model.pagesCovered || unassignedTitleOpen
@@ -142,7 +142,7 @@ public struct BoardWindowView: View {
       return .handled
     }
     guard let scope = pageKeyScope, let action = keymap.action(for: ShortcutPress(press), in: scope)
-    else { return unboundKey(press) }
+    else { return .ignored }
     switch action {
     case .boardCursorDown: model.moveCursor(.down)
     case .boardCursorUp: model.moveCursor(.up)
@@ -164,20 +164,9 @@ public struct BoardWindowView: View {
     case .listExtendUp: model.extendSelection(.up)
     case .detailNext: Task { await model.openNeighbor(1) }
     case .detailPrevious: Task { await model.openNeighbor(-1) }
-    default: return unboundKey(press)
+    default: return .ignored
     }
     return .handled
-  }
-
-  /// AppKit plays the alert sound for a key no responder takes, so the root takes the keys nothing else did, apart
-  /// from keys with ⌘. A text view inside the root, such as an edit's field or selectable text, sees its keys only
-  /// after the root's handlers, so the root takes none while one holds the keyboard. Tab and Shift-Tab go on to focus
-  /// navigation, and Esc to the root's Esc handler, which may run after this one. AppKit offers keys with ⌘ or ⌃ to
-  /// the menus before any view sees them. It offers a key with ⌥ but neither ⌘ nor ⌃ only after the views pass it on,
-  /// so the root would take a menu item bound to such a key.
-  private func unboundKey(_ press: KeyPress) -> KeyPress.Result {
-    let passesOn = press.modifiers.contains(.command) || [.tab, .backTab, .escape].contains(press.key)
-    return keysFocused && !textViewHoldsKeys && !passesOn ? .handled : .ignored
   }
 
   private var textViewHoldsKeys: Bool { boardWindow.window?.firstResponder is NSText }
@@ -197,6 +186,9 @@ public struct BoardWindowView: View {
     switch keymap.action(for: press, in: scope) {
     case .nextProject: model.chooseNextScope(1)
     case .previousProject: model.chooseNextScope(-1)
+    // AppKit gives ⌃Esc to SwiftUI's focused view before the root's key handlers, and an unused Esc plays the alert
+    // sound there.
+    case nil: return press.key == .escape && press.hasShortcutModifiers && !press.modifiers.contains(.command)
     default: return false
     }
     return true

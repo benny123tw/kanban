@@ -255,7 +255,16 @@ extension PaletteWindowTests {
 extension PaletteWindowTests.Hosted {
   /// The board window's key monitor sees only what NSApp dispatches, as in the app.
   func pressThroughTheApp(_ key: PaletteWindowTests.TypedKey) async throws {
+    let menu = NSApp.mainMenu
+    NSApp.mainMenu = TakesEveryKey()
+    defer { NSApp.mainMenu = menu }
     NSApp.sendEvent(try event(key))
     await window.update()
   }
+}
+
+/// No window of a test run is key. NSApp then offers a key that no monitor took to the main menu alone, and plays the
+/// alert sound when the menu has no use for it.
+private final class TakesEveryKey: NSMenu {
+  override func performKeyEquivalent(with event: NSEvent) -> Bool { true }
 }

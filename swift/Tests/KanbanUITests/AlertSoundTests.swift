@@ -11,6 +11,7 @@ extension PaletteWindowTests {
     let keyCode: UInt16
     var modifiers: NSEvent.ModifierFlags = []
     var ignoringModifiers: String?
+    var isRepeat = false
 
     var testDescription: String { name }
 
@@ -22,6 +23,9 @@ extension PaletteWindowTests {
     static let delete = TypedKey(name: "Delete", characters: "\u{7f}", keyCode: 51)
     static let commandDelete = TypedKey(name: "⌘Delete", characters: "\u{7f}", keyCode: 51, modifiers: .command)
     static let escape = TypedKey(name: "Esc", characters: "\u{1b}", keyCode: 53)
+    static let repeatedEscape = TypedKey(name: "a held Esc", characters: "\u{1b}", keyCode: 53, isRepeat: true)
+    static let optionEscape = TypedKey(name: "⌥Esc", characters: "\u{1b}", keyCode: 53, modifiers: .option)
+    static let controlEscape = TypedKey(name: "⌃Esc", characters: "\u{1b}", keyCode: 53, modifiers: .control)
     static let returnKey = TypedKey(name: "Return", characters: "\r", keyCode: 36)
     static let tab = TypedKey(name: "Tab", characters: "\t", keyCode: 48)
     static let pageDown = function("Page Down", NSPageDownFunctionKey, 121)
@@ -98,6 +102,35 @@ extension PaletteWindowTests {
       #expect(hosted.window.alertSounds == alertSounds, "\(key.name) played the alert sound")
       #expect(hosted.model.page == page, "\(key.name) left the page")
       #expect(!hosted.model.pagesCovered, "\(key.name) opened an overlay")
+    }
+  }
+
+  @Test(arguments: Surface.allCases)
+  func aHeldEscPlaysNoAlertSound(on surface: Surface) async throws {
+    let hosted = try await host(
+      [task("KAN-1", .idle)], showing: .board(openTask: surface == .detail ? "KAN-1" : nil, overlayFade: 0))
+    defer { hosted.close() }
+    if surface.section != .board { hosted.model.section = surface.section }
+    try await hosted.waitForTheBoardToTakeKeys()
+
+    for overlay in [Overlay.palette, .shortcuts] {
+      try await hosted.open(overlay)
+      for key in [TypedKey.escape, .repeatedEscape, .repeatedEscape] { try await hosted.press(key) }
+      #expect(!hosted.model.pagesCovered)
+      #expect((hosted.model.openTaskID != nil) == (surface == .detail), "a held Esc closed more than the overlay")
+    }
+    for key in [TypedKey.escape, .repeatedEscape, .repeatedEscape] { try await hosted.press(key) }
+    #expect(hosted.model.openTaskID == nil)
+    #expect(hosted.window.alertSounds == 0)
+  }
+
+  @Test func keysPlayNoAlertSoundWhileNothingInTheBoardWindowHoldsTheKeyboard() async throws {
+    let hosted = try await host([task("KAN-1", .idle)], showing: .board())
+    defer { hosted.close() }
+    hosted.window.makeFirstResponder(nil)
+    for key in TypedKey.unbound + [.escape, .returnKey, .down] {
+      try hosted.send(key)
+      #expect(hosted.window.alertSounds == 0, "\(key.name) played the alert sound")
     }
   }
 
@@ -197,6 +230,138 @@ extension PaletteWindowTests {
     }
     try await hosted.press(.commandJ)
     #expect(hosted.window.alertSounds == 1)
+  }
+
+  enum Elsewhere: CaseIterable {
+    case settingsSidebar, popover, intro, setupGuide, snoozePicker
+  }
+
+  @Test(arguments: Elsewhere.allCases)
+  func onlyKeysWithCommandPlayTheAlertSound(in place: Elsewhere) async throws {
+    let keymap = TemporaryKeymap()
+    let model = BoardModel(dataDirectory: nil, launchError: "fixture")
+    let window: SwitchingWindow
+    switch place {
+    case .settingsSidebar:
+      window = hostSettings(keymap)
+      try #require(await eventually(in: window) { window.firstResponder is NSOutlineView })
+    case .popover, .intro, .setupGuide, .snoozePicker:
+      let gate = SetupGate(defaults: MemoryDefaults()) { SetupModel(service: FakeSetupService(), finish: $0) }
+      if place == .intro { gate.launch() } else { gate.open() }
+      let view: any View =
+        switch place {
+        case .popover: PopoverView(model: model, presentBoard: {}, presentSettings: {})
+        case .snoozePicker: SnoozeTimePicker(taskID: "KAN-1", model: model)
+        default: SetupRoot(model: model, setup: gate)
+        }
+      window = SwitchingWindow(
+        contentRect: NSRect(origin: .zero, size: Theme.Metric.windowDefault), styleMask: [.titled],
+        backing: .buffered, defer: false)
+      window.isReleasedWhenClosed = false
+      window.contentView = NSHostingView(rootView: AnyView(view).environment(keymap.keymap))
+      await window.update()
+    }
+    defer { window.close() }
+
+    func press(_ key: TypedKey) async throws {
+      window.sendEvent(try key.event(in: window))
+      await window.update()
+    }
+    for key: TypedKey in TypedKey.unbound + [.up, .left] {
+      try await press(key)
+      #expect(window.alertSounds == 0, "\(key.name) played the alert sound")
+    }
+    try await press(.commandJ)
+    #expect(window.alertSounds == 1)
+    try await press(.repeatedEscape)
+    #expect(window.alertSounds == 1)
+  }
+
+  /// Stands in for the menu bar window. A panel answers an Esc that no view takes by closing, and without a close
+  /// button that plays the alert sound.
+  final class MenuBarPanel: NSPanel {
+    private(set) var alertSounds = 0
+    override func performClose(_ sender: Any?) { alertSounds += 1 }
+    override var isVisible: Bool { true }
+    override var canBecomeKey: Bool { true }
+
+    func press(_ key: TypedKey) async throws {
+      let event = try key.event(in: self)
+      if !performKeyEquivalent(with: event) { sendEvent(event) }
+      await update()
+    }
+  }
+
+  private func menuBarPanel(showing content: some View) async -> MenuBarPanel {
+    let panel = MenuBarPanel(
+      contentRect: NSRect(origin: .zero, size: CGSize(width: Theme.Metric.popoverWidth, height: 700)),
+      styleMask: [.titled], backing: .buffered, defer: false)
+    panel.isReleasedWhenClosed = false
+    panel.contentView = NSHostingView(rootView: content)
+    await panel.update()
+    return panel
+  }
+
+  @Test func escPlaysNoAlertSoundInThePopover() async throws {
+    let keymap = TemporaryKeymap()
+    let model = BoardModel(dataDirectory: nil, launchError: "fixture")
+    let panel = await menuBarPanel(
+      showing: PopoverView(model: model, presentBoard: {}, presentSettings: {}).environment(keymap.keymap))
+    defer { panel.close() }
+
+    for key in [TypedKey.escape, .repeatedEscape, .optionEscape, .controlEscape] {
+      try await panel.press(key)
+      #expect(panel.alertSounds == 0, "\(key.name) played the alert sound")
+    }
+  }
+
+  /// The title opens from a menu, which a test can't open, so it stands below the popover instead of in its row.
+  @Test func escCancelsATitleInThePopover() async throws {
+    let keymap = TemporaryKeymap()
+    let model = BoardModel(dataDirectory: nil, launchError: "fixture")
+    var closed = false
+    let panel = await menuBarPanel(
+      showing: VStack {
+        PopoverView(model: model, presentBoard: {}, presentSettings: {}).environment(keymap.keymap)
+        NewTaskTitleField(sessionKey: "codex:s-1", sessionTitle: "Session s-1", model: model, placement: .popover) {
+          closed = true
+        }
+      })
+    defer { panel.close() }
+    let title = Self.first(NSTextField.self, in: try #require(panel.contentView))
+    #expect(try await Self.giveTheKeyboard(to: title, in: panel).string == "Session s-1")
+
+    try await panel.press(.escape)
+    #expect(closed)
+    #expect(panel.alertSounds == 0)
+  }
+
+  @Test func aTextFieldPlaysTheAlertSoundOnlyForAnUnusedKeyWithCommand() async throws {
+    let hosted = try await host()
+    defer { hosted.close() }
+    try await hosted.press(.commandJ)
+    #expect(hosted.window.alertSounds == 1)
+    try await hosted.press(
+      TypedKey(name: "⌃X", characters: "\u{18}", keyCode: 7, modifiers: .control, ignoringModifiers: "x"))
+    #expect(hosted.window.alertSounds == 1)
+    #expect(hosted.model.paletteOpen)
+  }
+
+  @Test func everyWindowThatTakesTheKeyboardKeepsItsUnusedKeysQuiet() throws {
+    let unusedKeys = UnusedKeys()
+    let sounds = AlertSounds()
+    unusedKeys.nextResponder = sounds
+    unusedKeys.takeKeysInEveryWindow()
+    let controller = NSWindowController(window: NSWindow())
+    let window = try #require(controller.window)
+    window.isReleasedWhenClosed = false
+    defer { window.close() }
+
+    for _ in 0..<2 { NotificationCenter.default.post(name: NSWindow.didBecomeKeyNotification, object: window) }
+    window.sendEvent(try TypedKey.letter.event(in: window))
+    #expect(sounds.count == 0)
+    window.sendEvent(try TypedKey.commandJ.event(in: window))
+    #expect(sounds.count == 1)
   }
 
   private func hostSettings(_ keymap: TemporaryKeymap) -> SwitchingWindow {
@@ -369,7 +534,7 @@ extension PaletteWindowTests.TypedKey {
       NSEvent.keyEvent(
         with: .keyDown, location: .zero, modifierFlags: modifiers, timestamp: ProcessInfo.processInfo.systemUptime,
         windowNumber: window.windowNumber, context: nil, characters: characters,
-        charactersIgnoringModifiers: ignoringModifiers ?? characters, isARepeat: false, keyCode: keyCode))
+        charactersIgnoringModifiers: ignoringModifiers ?? characters, isARepeat: isRepeat, keyCode: keyCode))
   }
 }
 
