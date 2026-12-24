@@ -328,7 +328,8 @@ extension PaletteWindowTests {
         }
       })
     defer { panel.close() }
-    try #require(await eventually(in: panel) { (panel.firstResponder as? NSTextView)?.string == "Session s-1" })
+    let title = Self.first(NSTextField.self, in: try #require(panel.contentView))
+    #expect(try await Self.giveTheKeyboard(to: title, in: panel).string == "Session s-1")
 
     try await panel.press(.escape)
     #expect(closed)
