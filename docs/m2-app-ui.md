@@ -1035,13 +1035,13 @@ An armed shortcut recorder takes every key except Tab and plays no sound. It sho
 Two places never pass an unused Esc on to the end of the chain, so they take it themselves:
 
 - SwiftUI's focused view, which holds the keyboard while the board window's root has focus, plays the alert sound itself. The root therefore ignores no Esc while it has focus. AppKit gives ⌃Esc to the focused view before the root's key handlers, so the window's key monitor takes Esc with ⌃ or ⌥.
-- The menu bar window is a panel, which answers an Esc by closing. It has no close button, so AppKit plays the alert sound instead. The popover has a hidden Cancel button that does nothing.
+- The menu bar window is a panel, which answers an Esc by closing. It has no close button, so AppKit plays the alert sound instead. The popover takes Esc as a key equivalent and does nothing with it. AppKit offers a key equivalent before the view with the keyboard gets the key, so the popover leaves Esc alone while a field is edited, and Esc still cancels a new task's title.
 
 A text view hands on a key that it has no use for, such as ⌃X, as the command `noop:`, without the event. `UnusedKeys` then reads the app's current event to tell whether ⌘ was down.
 
 `AlertSoundTests` counts what runs past `UnusedKeys` on the board, a task detail, and list pages, under both overlays, with nothing in the board window holding the keyboard, and in the palette's search field, the Settings sidebar and search field, the popover, the intro, the setup guide, and the snooze time picker. It also checks that a ⌘ key is counted there, that the board claims no key as a key equivalent, that ⌃ and ⌥ chords bound in Settings still act, that Tab reaches an open edit, and that the edit still gets typing, ⌥ characters, and ⌃A. `IssuesSettingsWindowTests` checks the issue server sheet during a save, when Cancel is off.
 
-A test's window does not reproduce the two places above: SwiftUI gives its focused view the keyboard only in the running app, and the menu bar window exists only there. Check changes to Esc in Kanban Dev, on the board, in full screen, and in the popover.
+For the popover, `AlertSoundTests` uses a panel without a close button, as the menu bar window is. A test's window does not reproduce the board: SwiftUI gives its focused view the keyboard only in the running app. Check changes to the board's Esc in Kanban Dev, with and without full screen.
 
 ### 4.10 Shortcut badges
 

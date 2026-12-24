@@ -24,6 +24,8 @@ extension PaletteWindowTests {
     static let commandDelete = TypedKey(name: "⌘Delete", characters: "\u{7f}", keyCode: 51, modifiers: .command)
     static let escape = TypedKey(name: "Esc", characters: "\u{1b}", keyCode: 53)
     static let repeatedEscape = TypedKey(name: "a held Esc", characters: "\u{1b}", keyCode: 53, isRepeat: true)
+    static let optionEscape = TypedKey(name: "⌥Esc", characters: "\u{1b}", keyCode: 53, modifiers: .option)
+    static let controlEscape = TypedKey(name: "⌃Esc", characters: "\u{1b}", keyCode: 53, modifiers: .control)
     static let returnKey = TypedKey(name: "Return", characters: "\r", keyCode: 36)
     static let tab = TypedKey(name: "Tab", characters: "\t", keyCode: 48)
     static let pageDown = function("Page Down", NSPageDownFunctionKey, 121)
@@ -273,6 +275,64 @@ extension PaletteWindowTests {
     #expect(window.alertSounds == 1)
     try await press(.repeatedEscape)
     #expect(window.alertSounds == 1)
+  }
+
+  /// Stands in for the menu bar window. A panel answers an Esc that no view takes by closing, and without a close
+  /// button that plays the alert sound.
+  final class MenuBarPanel: NSPanel {
+    private(set) var alertSounds = 0
+    override func performClose(_ sender: Any?) { alertSounds += 1 }
+    override var isVisible: Bool { true }
+    override var canBecomeKey: Bool { true }
+
+    func press(_ key: TypedKey) async throws {
+      let event = try key.event(in: self)
+      if !performKeyEquivalent(with: event) { sendEvent(event) }
+      await update()
+    }
+  }
+
+  private func menuBarPanel(showing content: some View) async -> MenuBarPanel {
+    let panel = MenuBarPanel(
+      contentRect: NSRect(origin: .zero, size: CGSize(width: Theme.Metric.popoverWidth, height: 700)),
+      styleMask: [.titled], backing: .buffered, defer: false)
+    panel.isReleasedWhenClosed = false
+    panel.contentView = NSHostingView(rootView: content)
+    await panel.update()
+    return panel
+  }
+
+  @Test func escPlaysNoAlertSoundInThePopover() async throws {
+    let keymap = TemporaryKeymap()
+    let model = BoardModel(dataDirectory: nil, launchError: "fixture")
+    let panel = await menuBarPanel(
+      showing: PopoverView(model: model, presentBoard: {}, presentSettings: {}).environment(keymap.keymap))
+    defer { panel.close() }
+
+    for key in [TypedKey.escape, .repeatedEscape, .optionEscape, .controlEscape] {
+      try await panel.press(key)
+      #expect(panel.alertSounds == 0, "\(key.name) played the alert sound")
+    }
+  }
+
+  /// The title opens from a menu, which a test can't open, so it stands below the popover instead of in its row.
+  @Test func escCancelsATitleInThePopover() async throws {
+    let keymap = TemporaryKeymap()
+    let model = BoardModel(dataDirectory: nil, launchError: "fixture")
+    var closed = false
+    let panel = await menuBarPanel(
+      showing: VStack {
+        PopoverView(model: model, presentBoard: {}, presentSettings: {}).environment(keymap.keymap)
+        NewTaskTitleField(sessionKey: "codex:s-1", sessionTitle: "Session s-1", model: model, placement: .popover) {
+          closed = true
+        }
+      })
+    defer { panel.close() }
+    try #require(await eventually(in: panel) { (panel.firstResponder as? NSTextView)?.string == "Session s-1" })
+
+    try await panel.press(.escape)
+    #expect(closed)
+    #expect(panel.alertSounds == 0)
   }
 
   @Test func aTextFieldPlaysTheAlertSoundOnlyForAnUnusedKeyWithCommand() async throws {
