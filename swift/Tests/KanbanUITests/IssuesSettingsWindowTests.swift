@@ -38,7 +38,7 @@ extension PaletteWindowTests {
   }
 
   private static func sheetWindow(_ sheet: IssueServerSheetModel, open: @escaping (URL) -> Void = { _ in }) -> NSWindow {
-    let window = NSWindow(
+    let window = DismissibleWindow(
       contentRect: NSRect(x: 0, y: 0, width: ProjectSheet.width, height: 420), styleMask: [.titled], backing: .buffered,
       defer: false)
     window.isReleasedWhenClosed = false
@@ -490,10 +490,16 @@ extension PaletteWindowTests {
       try await Self.enter([Fixture.jira, Fixture.typed], in: sheet)
       #expect(await eventually(in: sheet) { keychain.arrivals == 1 })
       #expect(await eventually(in: sheet) { sheet.isEnabled("Cancel") == false })
-      let escape = try keyEvent(53, "\u{1b}", [])
-      if !sheet.performKeyEquivalent(with: escape) { sheet.sendEvent(escape) }
+      let unusedKeys = UnusedKeys()
+      let sounds = AlertSounds()
+      sounds.count(pastTheKeysOf: sheet, takenBy: unusedKeys)
+      for key: TypedKey in [.escape, .returnKey, .letter] {
+        let press = try key.event(in: sheet)
+        if !sheet.performKeyEquivalent(with: press) { sheet.sendEvent(press) }
+      }
       for _ in 0..<5 { await window.update() }
       #expect(window.attachedSheet === sheet)
+      #expect(sounds.count == 0)
 
       keychain.open()
       #expect(await eventually(in: window) { window.attachedSheet == nil })

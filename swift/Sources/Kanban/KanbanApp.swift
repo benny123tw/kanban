@@ -229,6 +229,7 @@ private final class AppDelegate: NSObject, NSApplicationDelegate {
   private var notifications: SystemNotifications?
   private var gate: SetupGate?
   private(set) var updater: AppUpdater?
+  private let unusedKeys = UnusedKeys()
   private var terminating = false
 
   func configure(model: BoardModel, notifications: SystemNotifications, gate: SetupGate, updater: AppUpdater?) {
@@ -242,6 +243,7 @@ private final class AppDelegate: NSObject, NSApplicationDelegate {
   }
 
   func applicationWillFinishLaunching(_ notification: Notification) {
+    unusedKeys.takeKeysInEveryWindow()
     notifications?.start(routing: routing)
   }
 

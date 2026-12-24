@@ -42,7 +42,7 @@ extension PaletteWindowTests {
   }
 
   private static func window(showing view: some View) -> NSWindow {
-    let window = NSWindow(
+    let window = DismissibleWindow(
       contentRect: NSRect(x: 0, y: 0, width: 464, height: 360), styleMask: [.titled], backing: .buffered, defer: false)
     window.isReleasedWhenClosed = false
     window.contentView = NSHostingView(rootView: view)

@@ -249,7 +249,7 @@ struct PinSnoozeModelTests {
   /// The fixture's board is read at the real time, so the clock must not run ahead of it.
   private func picker(clock: @escaping @MainActor () -> Date = { .distantPast }) async throws -> Picker {
     let (model, directory) = try await model(clock: clock)
-    let window = NSWindow(
+    let window = DismissibleWindow(
       contentRect: NSRect(x: 0, y: 0, width: 464, height: 360), styleMask: [.titled], backing: .buffered, defer: false)
     window.isReleasedWhenClosed = false
     window.contentView = NSHostingView(rootView: SnoozeTimePicker(taskID: "KAN-2", model: model))

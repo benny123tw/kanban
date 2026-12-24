@@ -47,6 +47,12 @@ public struct PopoverView: View {
     .foregroundStyle(Theme.ink)
     .environment(\.snoozeTimes, model.snoozeTimes)
     .background(WindowVisibilityReader { if !$0 { model.popoverClosed() } })
+    .background {
+      // The menu bar panel answers an Esc by closing, and having no close button, it plays the alert sound instead.
+      Button("") {}
+        .keyboardShortcut(.cancelAction)
+        .hidden()
+    }
   }
 
   /// Room for the menu bar, header, footer, update reminder, and a margin below the popover.
