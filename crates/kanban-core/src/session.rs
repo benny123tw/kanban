@@ -1046,6 +1046,8 @@ pub fn half_done(s: &Session) -> bool {
 #[derive(Debug, Default)]
 pub struct CodexRollouts {
     checked: HashMap<RolloutCheck, CheckedRollout>,
+    #[cfg(test)]
+    reads: usize,
 }
 
 #[derive(Debug, PartialEq, Eq, Hash)]
@@ -1078,13 +1080,19 @@ impl CodexRollouts {
             };
             // Taken before the read, so that a rollout Codex writes during the read is read again on the next pass.
             let file = FileFingerprint::read(Path::new(path), &[]);
-            s.open_turns_completed = match (&file, self.checked.remove(&check)) {
-                (Ok(file), Some(known)) if known.file == *file => known.completed,
-                _ => codex_rollout_completed_turns(Path::new(path), &s.session_id, &check.turns)
-                    .unwrap_or(false),
+            let completed = match (&file, self.checked.remove(&check)) {
+                (Ok(file), Some(known)) if known.file == *file => Ok(known.completed),
+                _ => {
+                    #[cfg(test)]
+                    {
+                        self.reads += 1;
+                    }
+                    codex_rollout_completed_turns(Path::new(path), &s.session_id, &check.turns)
+                }
             };
-            if let Ok(file) = file {
-                let completed = s.open_turns_completed;
+            s.open_turns_completed = *completed.as_ref().unwrap_or(&false);
+            // A read that failed may succeed on the next pass, and an ended run's rollout never changes again.
+            if let (Ok(file), Ok(completed)) = (file, completed) {
                 checked.insert(check, CheckedRollout { file, completed });
             }
         }
@@ -1262,6 +1270,51 @@ fn user_line_is_interrupt(v: &serde_json::Value) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::reader::parse_events;
+
+    #[test]
+    fn a_kept_rollout_check_reads_only_a_rollout_it_has_not_seen() {
+        let dir = tempfile::tempdir().unwrap();
+        let rollout = dir.path().join("rollout.jsonl");
+        let header = |id: &str| {
+            serde_json::json!({"type": "session_meta", "payload": {"id": id}}).to_string() + "\n"
+        };
+        let completion = serde_json::json!(
+            {"type": "event_msg", "payload": {"type": "task_complete", "turn_id": "turn-1"}}
+        );
+        std::fs::write(&rollout, header("exec") + &completion.to_string() + "\n").unwrap();
+        let ended = |session: &str| {
+            let line = |event: &str, ts_ms: u64, turn: Option<&str>| {
+                let mut line = serde_json::json!({
+                    "v": 1, "ts_ms": ts_ms, "agent": "codex", "session_id": session,
+                    "event": event, "cwd": "/tmp", "transcript_path": rollout,
+                    "detail": {"tool_name": "Bash"},
+                });
+                if let Some(turn) = turn {
+                    line["turn_id"] = turn.into();
+                }
+                line.to_string() + "\n"
+            };
+            fold_sessions(
+                &parse_events(
+                    &(line("UserPromptSubmit", 1_000, Some("turn-1"))
+                        + &line("SessionEnd", 2_000, None)),
+                )
+                .events,
+            )
+        };
+        let mut kept = CodexRollouts::default();
+        let mut confirm = |session: &str| {
+            let mut sessions = ended(session);
+            kept.confirm(&mut sessions);
+            sessions[0].open_turns_completed
+        };
+
+        assert!(confirm("exec"));
+        assert!(confirm("exec"));
+        assert!(!confirm("other"), "the header names another session");
+        assert_eq!(kept.reads, 2);
+    }
 
     #[test]
     fn next_step_parsing() {
