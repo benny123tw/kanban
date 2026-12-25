@@ -65,6 +65,21 @@ public struct SnoozeTimes: Sendable {
   }
 }
 
+/// Besides the time, the board's texts read the time zone, the calendar, and the locale with its hour cycle: dates in
+/// `RelativeTime`, snoozes, and the list of agents in a card's label. A view that compares times by their step compares
+/// this key too, so it draws its texts again once one of those settings changes.
+struct FormatKey: Equatable {
+  private let key: [String]
+
+  init(_ times: SnoozeTimes) {
+    let sample = Date(timeIntervalSince1970: 46_800)
+    key = [
+      TimeZone.autoupdatingCurrent.identifier, Locale.autoupdatingCurrent.identifier,
+      sample.formatted(times.style.weekday(.abbreviated).month(.abbreviated).day().hour().minute()),
+    ]
+  }
+}
+
 extension EnvironmentValues {
   @Entry var snoozeTimes = SnoozeTimes()
 }

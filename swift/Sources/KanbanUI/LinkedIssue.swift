@@ -88,6 +88,11 @@ public struct LinkedIssue: Hashable, Sendable {
       + [staleReason.map { "\(age(now: now, RelativeTime.spoken)) \($0)" }].compactMap(\.self)
   }
 
+  /// The texts above read `now` only through `age(now:_:)`.
+  func ageStep(now: UInt64) -> RelativeTime.Step? {
+    values.map { RelativeTime.step($0.readMs, now: now) }
+  }
+
   private func age(now: UInt64, _ text: (UInt64, UInt64) -> String) -> String {
     values.map { "Last read \(text($0.readMs, now))." } ?? "Not read yet."
   }

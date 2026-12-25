@@ -1456,6 +1456,29 @@ A task can be linked to one Jira or Gitea issue ([#246](https://github.com/benny
 
 **In ⌘K** (§4.7), a query finds a task by its issue's key or title, from the saved copy. Typing sends no request.
 
+### 4.16 Live revisions
+
+The live worker sends a whole snapshot for each revision, also when only one session's last event moved, as each tool call of a running agent does. The model builds its projection again, and the snapshot's time becomes `nowMs`, which every page reads. Through 0.13.2 that drew the whole board again for each revision, so the views below skip what a revision does not change on screen.
+
+- **Times are compared by their step.** Every text of a time in §3.7, short, spoken, or with “ago”, depends on the time and `nowMs` only through `RelativeTime.Step`: “now”, the seconds, minutes, hours, or days, or the date. Cards and attention rows compare their values without their update time, then that time's step, the step of a linked issue's last read, and for a snoozed task the text of its snooze, which reads the local calendar. A card updated 3 seconds ago still reads “now” after the next revision, so the card is left as it was.
+- **The settings that texts read are compared too.** Dates, snoozes, and the list of agents in a card's label also read the time zone, the calendar, and the locale with its 12- or 24-hour clock. Each pass of the board and of Needs you takes a `FormatKey`: the time zone, the locale, and one sample date formatted as a snooze is, about 3 µs. Cards, columns, and attention rows compare it, so after a change to one of those settings the next revision draws their texts again.
+- **The columns are skipped as one view.** The columns share one `HStack`, and a change to any card lays out every card in every column again. So `ColumnsRow` holds the five columns and is skipped while no column shows anything new.
+- **A skipped view keeps its closures.** SwiftUI keeps the earlier view when it compares equal, closures included, so the closures given to cards, columns, and attention rows call the model and capture nothing a revision changes.
+- **The open detail is kept when a read changes only its time.** Each revision reads the open task or session again. When the new read differs only in its `nowMs`, and both reads are no later than the model's `nowMs`, the model keeps the detail it has: the page counts from the later of the two times, so it would show the same. Before, every revision drew the detail twice, once for the new `nowMs` and once for the read.
+
+`applyLiveRevisionBenchmark` hosts the board window with 150 tasks, 40 sessions, and three projects, and feeds revisions where one working session's last event moves, with a task moving between columns every seventh revision. It reports the main thread's CPU time and retired instructions per revision. The instruction count does not grow with other work on a busy machine. With a debug build on an M2 Pro:
+
+| Case | Through 0.13.2 | Now |
+| --- | --- | --- |
+| Board, one session's last event | 761 M, 69 ms | 86 M, 8.2 ms |
+| Board, a task changes columns | 1,062 M, 100 ms | 533 M, 52 ms |
+| Board of one project, one session's last event | 331 M, 31 ms | 88 M, 7.9 ms |
+| Task detail, one session's last event | 176 M, 18 ms | 77 M, 6.8 ms |
+
+Each cell is the median per revision: retired instructions, then CPU time. What remains is mostly the projection, about 30 M instructions for the whole board and 18 M more for a chosen project, built on the main actor. A chosen project still needs the whole board's projection, for the project list and for Needs you, which lists every project. The open detail's Activity rows are built again for each new `nowMs`, about 10 M instructions with 300 rows. A move still lays out every column.
+
+The benchmark is skipped unless `KANBAN_BENCH` is set. After `make build-tests`, run `KANBAN_BENCH=1 KANBAN_RUST_PROFILE=debug swift test --skip-build --scratch-path .build/debug-swiftpm --filter applyLiveRevisionBenchmark` in `swift/`. `KANBAN_BENCH_ROUNDS` sets the rounds per case, `KANBAN_BENCH_TIMELINE` the length of the open task's timeline, and `KANBAN_BENCH_CASE` keeps the cases whose name contains it, such as `window, all projects, board`.
+
 ## 12. Deferred to M3
 
 Decided on 2026-12-06.
