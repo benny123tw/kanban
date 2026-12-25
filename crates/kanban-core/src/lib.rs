@@ -53,7 +53,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use board::{clear_handoffs, AssignmentLookup};
 use issues::{IssueCopies, IssueCopyStore, IssueServerStore};
 use reader::{EventLogCache, EventLogFingerprint};
-use session::Session;
+use session::{CodexRollouts, Session};
 use task::TaskLedger;
 
 pub const DAY_MS: u64 = 86_400_000;
@@ -340,27 +340,29 @@ impl Kanban {
 
     pub fn read_board_logs(&self) -> Result<BoardLogs, BoardError> {
         let parsed = reader::read_all_events(&self.dir)?;
-        self.board_logs(parsed.fold_sessions(), parsed.bad_lines)
+        let rollouts = &mut CodexRollouts::default();
+        self.board_logs(parsed.fold_sessions(), parsed.bad_lines, rollouts)
     }
 
     /// Reads what [`Self::read_board_logs`] reads, parsing and folding only the events that changed since `cache`
-    /// last read this directory.
+    /// last read this directory, and reading only the Codex rollouts that changed since.
     pub fn read_board_logs_with(&self, cache: &mut EventLogCache) -> Result<BoardLogs, BoardError> {
         let (sessions, bad_lines) = cache.read(&self.dir)?;
-        self.board_logs(sessions, bad_lines)
+        self.board_logs(sessions, bad_lines, &mut cache.rollouts)
     }
 
     fn board_logs(
         &self,
         mut sessions: Vec<Session>,
         bad_event_lines: u64,
+        rollouts: &mut CodexRollouts,
     ) -> Result<BoardLogs, BoardError> {
         let (ops, bad_lines) = self.store().load_ops()?;
         let ledger = TaskLedger {
             bad_lines,
             ..task::fold_tasks(&ops)
         };
-        session::confirm_codex_completions(&mut sessions);
+        rollouts.confirm(&mut sessions);
         Ok(BoardLogs {
             sessions,
             ops,
