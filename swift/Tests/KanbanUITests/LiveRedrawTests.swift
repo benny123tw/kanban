@@ -131,4 +131,84 @@ extension PaletteWindowTests {
     await model.stopLive()
     window.close()
   }
+
+  @Test func aRevisionThatOnlyMovesTheClockShowsANewSelectionAndRepositoryName() async throws {
+    _ = NSApplication.shared
+    let start = wallMs() + 86_400_000
+    let directory = try TemporaryDirectory().url
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let model = BoardModel(
+      dataDirectory: directory.path, launchError: nil, loadNow: false,
+      readSnapshot: { _ in boardWithRepository(start: start, now: start, repositoryName: "api") },
+      notificationSink: FakeNotificationSink(), defaults: MemoryDefaults())
+    await model.startLive()
+    let observer = try #require(model.liveObserver)
+    let keymap = TemporaryKeymap()
+    func hostedWindow() -> NSWindow {
+      let window = SwitchingWindow(
+        contentRect: NSRect(x: 0, y: 0, width: 1_400, height: 800), styleMask: [.titled, .fullSizeContentView],
+        backing: .buffered, defer: false)
+      window.isReleasedWhenClosed = false
+      window.contentView = NSHostingView(rootView: BoardWindowView(model: model).environment(keymap.keymap))
+      return window
+    }
+    func selectedCards(in window: NSWindow) -> [String] {
+      window.spoken.map(\.text).filter { $0.contains("session") }.compactMap { text in
+        window.element(text)?.isAccessibilitySelected?() == true ? text.components(separatedBy: ",").first : nil
+      }
+    }
+    func picture(of window: NSWindow) throws -> Data {
+      let view = try #require(window.contentView)
+      let bitmap = try #require(view.bitmapImageRepForCachingDisplay(in: view.bounds))
+      view.cacheDisplay(in: view.bounds, to: bitmap)
+      return try #require(bitmap.representation(using: .png, properties: [:]))
+    }
+    let window = hostedWindow()
+    func apply(_ revision: UInt64, movingTheClockBy offset: UInt64, repositoryName: String) async throws {
+      let board = boardWithRepository(start: start, now: start + offset, repositoryName: repositoryName)
+      try observer.onChange(revision: revision, snapshot: board)
+      #expect(await eventually(in: window) { model.projection?.nowMs == start + offset })
+      await window.update()
+    }
+    func drawnAsAFreshWindowDraws(selecting taskID: String) async throws -> Bool {
+      let fresh = hostedWindow()
+      defer { fresh.close() }
+      #expect(await eventually(in: fresh) { selectedCards(in: fresh) == [taskID] })
+      return try picture(of: window) == picture(of: fresh)
+    }
+
+    // Every time on the board stays in its step: KAN-1 reads "now" and KAN-2 "50 seconds ago".
+    try await withVoiceOver {
+      model.select("KAN-1")
+      try await apply(1_000_001, movingTheClockBy: 0, repositoryName: "api")
+      #expect(selectedCards(in: window) == ["KAN-1"])
+
+      model.select("KAN-2")
+      try await apply(1_000_002, movingTheClockBy: 400, repositoryName: "api")
+      #expect(selectedCards(in: window) == ["KAN-2"])
+      #expect(try await drawnAsAFreshWindowDraws(selecting: "KAN-2"))
+
+      let named = try picture(of: window)
+      try await apply(1_000_003, movingTheClockBy: 800, repositoryName: "api-server")
+      #expect(try picture(of: window) != named)
+      #expect(try await drawnAsAFreshWindowDraws(selecting: "KAN-2"))
+    }
+    await model.stopLive()
+    window.close()
+  }
+}
+
+/// KAN-1's session runs in one repository, so the card names it.
+private func boardWithRepository(start: UInt64, now: UInt64, repositoryName: String) -> BoardSnapshot {
+  let repository = "/src/api/.git"
+  var working = session("w1", state: .working, last: start - 3_000)
+  working.repoId = repository
+  var board = snapshot(
+    now: now,
+    tasks: [
+      task("KAN-1", .working, updated: start - 3_000, sessions: [working]),
+      task("KAN-2", .needsYou, updated: start - 50_000),
+    ])
+  board.repositories = [Repository(id: repository, name: repositoryName, folder: "/src/api", projectId: nil)]
+  return board
 }
