@@ -547,12 +547,12 @@ struct RefreshIcon: View {
 struct TaskCardView: View {
   let card: TaskCard
   let now: UInt64
+  let times: SnoozeTimes
   let selected: Bool
   var repository: String?
   var dropSession: ((String) -> Bool)? = nil
   let openIssue: (LinkedIssue) -> Void
   let select: () -> Void
-  @Environment(\.snoozeTimes) private var times
   @State private var hovering = false
   @State private var dropTargeted = false
 
@@ -649,6 +649,27 @@ struct TaskCardView: View {
   }
 }
 
+/// An equal view keeps its closures from an earlier revision, so they must not capture what a revision changes.
+extension TaskCardView: @MainActor Equatable {
+  static func == (lhs: TaskCardView, rhs: TaskCardView) -> Bool {
+    lhs.card.showsSame(as: rhs.card, now: lhs.now, otherNow: rhs.now, times: lhs.times) && lhs.selected == rhs.selected
+      && lhs.repository == rhs.repository && (lhs.dropSession == nil) == (rhs.dropSession == nil)
+  }
+}
+
+extension TaskCard {
+  /// Whether the card shows at `now` what `other` shows at `otherNow`. Its views read `updatedMs` and `now` only
+  /// through `RelativeTime`, the issue's age and the snooze.
+  func showsSame(as other: TaskCard, now: UInt64, otherNow: UInt64, times: SnoozeTimes) -> Bool {
+    var aligned = other
+    aligned.updatedMs = updatedMs
+    return aligned == self
+      && RelativeTime.step(updatedMs, now: now) == RelativeTime.step(other.updatedMs, now: otherNow)
+      && issue?.ageStep(now: now) == other.issue?.ageStep(now: otherNow)
+      && snoozedUntilMs.map { times.until($0, now: now) == times.until($0, now: otherNow) } ?? true
+  }
+}
+
 extension View {
   /// Drawn inside the edge, so no scroll view clips it.
   func selectionRing(_ shown: Bool, cornerRadius: CGFloat) -> some View {
@@ -719,11 +740,11 @@ struct SnoozedUntil: View {
 struct AttentionRow: View {
   let item: AttentionItem
   let model: BoardModel
+  let now: UInt64
   var height: CGFloat = Theme.Metric.attentionRowHeight
   var selected = false
   var tagged = false
   let select: () -> Void
-  @Environment(\.snoozeTimes) private var times
   @State private var hovering = false
   @FocusState private var menuFocused: Bool
 
@@ -754,7 +775,7 @@ struct AttentionRow: View {
         .contentShape(Rectangle())
       }
       .buttonStyle(.plain)
-      .accessibilityLabel(item.accessibilityLabel(now: model.nowMs, times: times, tagged: tagged))
+      .accessibilityLabel(item.accessibilityLabel(now: now, times: times, tagged: tagged))
       .accessibilityAddTraits(selected ? .isSelected : [])
       .accessibilityActions { SnoozeActions(taskID: item.id, snoozed: item.snoozedUntilMs != nil, model: model) }
       ZStack(alignment: .trailing) {
@@ -780,20 +801,41 @@ struct AttentionRow: View {
   }
 
   private var offersSnooze: Bool { hovering || menuFocused }
+  private var times: SnoozeTimes { model.snoozeTimes }
 
   @ViewBuilder private var time: some View {
     if let untilMs = item.snoozedUntilMs {
-      SnoozedUntil(untilMs: untilMs, now: model.nowMs)
+      SnoozedUntil(untilMs: untilMs, now: now)
         .font(Theme.Font.meta)
         .foregroundStyle(Theme.inkTertiary)
         .fixedSize()
     } else {
-      Text(RelativeTime.short(item.updatedMs, now: model.nowMs))
+      Text(RelativeTime.short(item.updatedMs, now: now))
         .font(Theme.Font.meta)
         .monospacedDigit()
         .foregroundStyle(Theme.inkTertiary)
         .frame(width: 30, alignment: .trailing)
     }
+  }
+}
+
+/// An equal view keeps its closures from an earlier revision, so they must not capture what a revision changes.
+extension AttentionRow: @MainActor Equatable {
+  static func == (lhs: AttentionRow, rhs: AttentionRow) -> Bool {
+    lhs.item.showsSame(as: rhs.item, now: lhs.now, otherNow: rhs.now, times: lhs.times) && lhs.model === rhs.model
+      && lhs.height == rhs.height && lhs.selected == rhs.selected && lhs.tagged == rhs.tagged
+  }
+}
+
+extension AttentionItem {
+  /// Whether the row shows at `now` what `other` shows at `otherNow`. Its views read `updatedMs` and `now` only
+  /// through `RelativeTime` and the snooze.
+  func showsSame(as other: AttentionItem, now: UInt64, otherNow: UInt64, times: SnoozeTimes) -> Bool {
+    var aligned = other
+    aligned.updatedMs = updatedMs
+    return aligned == self
+      && RelativeTime.step(updatedMs, now: now) == RelativeTime.step(other.updatedMs, now: otherNow)
+      && snoozedUntilMs.map { times.until($0, now: now) == times.until($0, now: otherNow) } ?? true
   }
 }
 

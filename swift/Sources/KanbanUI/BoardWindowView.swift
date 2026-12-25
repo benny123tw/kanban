@@ -1389,7 +1389,8 @@ private struct BoardContentView: View {
           .padding(.horizontal, 10)
       }
       ForEach(projection.attention) { item in
-        AttentionRow(item: item, model: model) { Task { await model.open(item.id) } }
+        AttentionRow(item: item, model: model, now: model.nowMs) { Task { await model.open(item.id) } }
+          .equatable()
       }
     }
   }
@@ -1406,23 +1407,25 @@ private struct BoardContentView: View {
 
   private var columnScroller: some View {
     ScrollView(.horizontal) {
-      HStack(alignment: .top, spacing: Theme.Metric.columnGap) {
-        ForEach(BoardColumn.allCases) { column in
+      ColumnsRow(
+        columns: BoardColumn.allCases.map { column in
           ColumnView(
             column: column,
             cards: projection.cards(in: column),
             dropSession: column == .done ? nil : { key, taskID in model.dropSession(key, on: taskID) },
             overflow: column == .done ? projection.doneOverflow : 0,
             now: model.nowMs,
+            times: model.snoozeTimes,
             showEmpty: !loading && projection.taskCount > 0,
             dimmed: isEmpty,
             selectedTaskID: selectedTaskID,
             repositories: repositories,
             openIssue: model.openIssue
           ) { id in Task { await model.open(id) } }
-          .frame(width: columnWidth, alignment: .topLeading)
-        }
-      }
+        },
+        width: columnWidth
+      )
+      .equatable()
       .padding(.horizontal, 16)
       .padding(.top, 12)
       .padding(.bottom, isEmpty ? 0 : 20)
@@ -1499,6 +1502,7 @@ private struct ColumnView: View {
   var dropSession: ((String, String) -> Bool)? = nil
   let overflow: Int
   let now: UInt64
+  let times: SnoozeTimes
   let showEmpty: Bool
   let dimmed: Bool
   let selectedTaskID: String?
@@ -1530,11 +1534,12 @@ private struct ColumnView: View {
       }
       ForEach(cards) { card in
         TaskCardView(
-          card: card, now: now, selected: card.id == selectedTaskID,
+          card: card, now: now, times: times, selected: card.id == selectedTaskID,
           repository: card.repositoryID.flatMap { repositories[$0] },
           dropSession: dropSession.map { drop in { key in drop(key, card.id) } },
           openIssue: openIssue
         ) { select(card.id) }
+        .equatable()
         .id(CardScrollID(taskID: card.id))
         .anchorPreference(key: CursorCardBounds.self, value: .bounds) { card.id == selectedTaskID ? $0 : nil }
       }
@@ -1546,6 +1551,32 @@ private struct ColumnView: View {
           .padding(.top, 2)
       }
     }
+  }
+}
+
+/// Any change to a card lays out every column again, so the row is skipped while no column shows anything new.
+private struct ColumnsRow: View, @MainActor Equatable {
+  let columns: [ColumnView]
+  let width: CGFloat
+
+  var body: some View {
+    HStack(alignment: .top, spacing: Theme.Metric.columnGap) {
+      ForEach(columns, id: \.column) { column in
+        column.equatable().frame(width: width, alignment: .topLeading)
+      }
+    }
+  }
+}
+
+/// An equal view keeps its closures from an earlier revision, so they must not capture what a revision changes.
+extension ColumnView: @MainActor Equatable {
+  static func == (lhs: ColumnView, rhs: ColumnView) -> Bool {
+    lhs.column == rhs.column && lhs.overflow == rhs.overflow && lhs.showEmpty == rhs.showEmpty
+      && lhs.dimmed == rhs.dimmed && lhs.selectedTaskID == rhs.selectedTaskID && lhs.repositories == rhs.repositories
+      && (lhs.dropSession == nil) == (rhs.dropSession == nil) && lhs.cards.count == rhs.cards.count
+      && zip(lhs.cards, rhs.cards).allSatisfy {
+        $0.showsSame(as: $1, now: lhs.now, otherNow: rhs.now, times: lhs.times)
+      }
   }
 }
 
@@ -1599,11 +1630,12 @@ private struct NeedsYouListView: View {
         .padding(.top, 8)
       ForEach(items) { item in
         AttentionRow(
-          item: item, model: model, height: Theme.Metric.listRowHeight, selected: .task(item.id) == selection,
-          tagged: true
+          item: item, model: model, now: model.nowMs, height: Theme.Metric.listRowHeight,
+          selected: .task(item.id) == selection, tagged: true
         ) {
           Task { await model.open(item.id) }
         }
+        .equatable()
       }
     }
   }

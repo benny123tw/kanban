@@ -80,7 +80,7 @@ public struct TaskCard: Identifiable, Hashable, Sendable {
   public let sessionCount: Int
   public let branch: String?
   public let repositoryID: String?
-  public let updatedMs: UInt64
+  public internal(set) var updatedMs: UInt64
   public let note: String?
   public let resumeCommand: String?
   public let finishedMs: UInt64?
@@ -189,7 +189,7 @@ public struct AttentionItem: Identifiable, Hashable, Sendable {
   public let text: String
   public let agent: AgentBadge?
   public let resumeCommand: String?
-  public let updatedMs: UInt64
+  public internal(set) var updatedMs: UInt64
   public let pinned: Bool
   public let snoozedUntilMs: UInt64?
   public let tag: String?
@@ -566,43 +566,60 @@ extension Date {
 }
 
 public enum RelativeTime {
-  public static func short(_ ms: UInt64, now: UInt64) -> String {
-    let seconds = age(ms, now: now)
+  /// Every text below depends on the time and `now` only through their step, so a view can compare steps to tell
+  /// whether a new `now` changes what it shows.
+  enum Step: Equatable {
+    case now
+    case seconds(UInt64)
+    case minutes(UInt64)
+    case hours(UInt64)
+    case days(UInt64)
+    case date(UInt64)
+  }
+
+  static func step(_ ms: UInt64, now: UInt64) -> Step {
+    let seconds = now > ms ? (now - ms) / 1_000 : 0
     switch seconds {
-    case ..<10: return "now"
-    case ..<60: return "\(seconds)s"
-    case ..<3_600: return "\(seconds / 60)m"
-    case ..<86_400: return "\(seconds / 3_600)h"
-    case ..<(7 * 86_400): return "\(seconds / 86_400)d"
-    default: return shortDate(ms)
+    case ..<10: return .now
+    case ..<60: return .seconds(seconds)
+    case ..<3_600: return .minutes(seconds / 60)
+    case ..<86_400: return .hours(seconds / 3_600)
+    case ..<(7 * 86_400): return .days(seconds / 86_400)
+    default: return .date(ms)
+    }
+  }
+
+  public static func short(_ ms: UInt64, now: UInt64) -> String {
+    switch step(ms, now: now) {
+    case .now: "now"
+    case .seconds(let seconds): "\(seconds)s"
+    case .minutes(let minutes): "\(minutes)m"
+    case .hours(let hours): "\(hours)h"
+    case .days(let days): "\(days)d"
+    case .date(let ms): shortDate(ms)
     }
   }
 
   public static func ago(_ ms: UInt64, now: UInt64) -> String {
-    switch age(ms, now: now) {
-    case ..<10: return "just now"
-    case ..<(7 * 86_400): return "\(short(ms, now: now)) ago"
-    default: return shortDate(ms)
+    switch step(ms, now: now) {
+    case .now: "just now"
+    case .date(let ms): shortDate(ms)
+    case .seconds, .minutes, .hours, .days: "\(short(ms, now: now)) ago"
     }
   }
 
   public static func spoken(_ ms: UInt64, now: UInt64) -> String {
-    let seconds = age(ms, now: now)
     func unit(_ value: UInt64, _ name: String) -> String {
       "\(value) \(name)\(value == 1 ? "" : "s") ago"
     }
-    switch seconds {
-    case ..<10: return "just now"
-    case ..<60: return unit(seconds, "second")
-    case ..<3_600: return unit(seconds / 60, "minute")
-    case ..<86_400: return unit(seconds / 3_600, "hour")
-    case ..<(7 * 86_400): return unit(seconds / 86_400, "day")
-    default: return "on \(shortDate(ms))"
+    return switch step(ms, now: now) {
+    case .now: "just now"
+    case .seconds(let seconds): unit(seconds, "second")
+    case .minutes(let minutes): unit(minutes, "minute")
+    case .hours(let hours): unit(hours, "hour")
+    case .days(let days): unit(days, "day")
+    case .date(let ms): "on \(shortDate(ms))"
     }
-  }
-
-  private static func age(_ ms: UInt64, now: UInt64) -> UInt64 {
-    now > ms ? (now - ms) / 1_000 : 0
   }
 
   private static func shortDate(_ ms: UInt64) -> String {
