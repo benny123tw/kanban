@@ -69,6 +69,22 @@ private let times: SnoozeTimes = {
   #expect(shown.showsSame(as: item(updated: now - 1_000), now: now, otherNow: now + 49_500, times: times))
 }
 
+@Test func aFormatKeyChangesWithTheTimeZoneTheLocaleOrTheHourCycle() {
+  func key(_ timeZone: String, _ locale: Locale) -> FormatKey {
+    var calendar = Calendar(identifier: .gregorian)
+    calendar.timeZone = TimeZone(identifier: timeZone)!
+    return FormatKey(SnoozeTimes(calendar: calendar, locale: locale))
+  }
+  var twentyFourHours = Locale.Components(identifier: "en_US")
+  twentyFourHours.hourCycle = .zeroToTwentyThree
+
+  let shown = key("UTC", Locale(identifier: "en_US"))
+  #expect(shown == key("UTC", Locale(identifier: "en_US")))
+  #expect(shown != key("America/New_York", Locale(identifier: "en_US")))
+  #expect(shown != key("UTC", Locale(identifier: "fr_FR")))
+  #expect(shown != key("UTC", Locale(components: twentyFourHours)))
+}
+
 @Test func aDetailReadThatOnlyAddsAnEarlierTimeShowsTheSame() {
   let view = task("KAN-1", .working, updated: now)
   let shown = LoadedDetail.task(detail(view, now: now))

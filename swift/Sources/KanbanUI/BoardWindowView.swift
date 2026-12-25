@@ -1330,18 +1330,19 @@ private struct BoardContentView: View {
   @State private var width: CGFloat = 0
 
   var body: some View {
+    let formats = FormatKey(model.snoozeTimes)
     Group {
       if isEmpty {
-        emptyBoard
+        emptyBoard(formats)
       } else {
         ScrollViewReader { proxy in
           ScrollView(.vertical) {
             VStack(alignment: .leading, spacing: 0) {
-              attention
+              attention(formats)
                 .padding(.horizontal, 8)
                 .padding(.top, 8)
                 .padding(.bottom, 4)
-              columnScroller
+              columnScroller(formats)
             }
             .backgroundPreferenceValue(CursorCardBounds.self, alignment: .topLeading) { bounds in
               GeometryReader { geometry in
@@ -1370,15 +1371,15 @@ private struct BoardContentView: View {
   private var isEmpty: Bool { !loading && projection.taskCount == 0 }
 
   // The 960 × 600 window minimum leaves room for this without a vertical scroller.
-  private var emptyBoard: some View {
+  private func emptyBoard(_ formats: FormatKey) -> some View {
     VStack(spacing: 0) {
-      columnScroller
+      columnScroller(formats)
       EmptyBoardBlock(empty: model.projection?.index.emptyBoard(of: model.scope)) { model.requestNewTask() }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
   }
 
-  private var attention: some View {
+  private func attention(_ formats: FormatKey) -> some View {
     VStack(spacing: 0) {
       GroupHeader(status: .needsYou, title: "Needs you", count: projection.attention.count)
       if projection.attention.isEmpty {
@@ -1389,8 +1390,10 @@ private struct BoardContentView: View {
           .padding(.horizontal, 10)
       }
       ForEach(projection.attention) { item in
-        AttentionRow(item: item, model: model, now: model.nowMs) { Task { await model.open(item.id) } }
-          .equatable()
+        AttentionRow(item: item, model: model, now: model.nowMs, formats: formats) {
+          Task { await model.open(item.id) }
+        }
+        .equatable()
       }
     }
   }
@@ -1405,7 +1408,7 @@ private struct BoardContentView: View {
     model.projection?.index.cardRepositories(for: model.scope) ?? [:]
   }
 
-  private var columnScroller: some View {
+  private func columnScroller(_ formats: FormatKey) -> some View {
     ScrollView(.horizontal) {
       ColumnsRow(
         columns: BoardColumn.allCases.map { column in
@@ -1416,6 +1419,7 @@ private struct BoardContentView: View {
             overflow: column == .done ? projection.doneOverflow : 0,
             now: model.nowMs,
             times: model.snoozeTimes,
+            formats: formats,
             showEmpty: !loading && projection.taskCount > 0,
             dimmed: isEmpty,
             selectedTaskID: selectedTaskID,
@@ -1503,6 +1507,7 @@ private struct ColumnView: View {
   let overflow: Int
   let now: UInt64
   let times: SnoozeTimes
+  let formats: FormatKey
   let showEmpty: Bool
   let dimmed: Bool
   let selectedTaskID: String?
@@ -1534,7 +1539,7 @@ private struct ColumnView: View {
       }
       ForEach(cards) { card in
         TaskCardView(
-          card: card, now: now, times: times, selected: card.id == selectedTaskID,
+          card: card, now: now, times: times, formats: formats, selected: card.id == selectedTaskID,
           repository: card.repositoryID.flatMap { repositories[$0] },
           dropSession: dropSession.map { drop in { key in drop(key, card.id) } },
           openIssue: openIssue
@@ -1571,9 +1576,10 @@ private struct ColumnsRow: View, @MainActor Equatable {
 /// An equal view keeps its closures from an earlier revision, so they must not capture what a revision changes.
 extension ColumnView: @MainActor Equatable {
   static func == (lhs: ColumnView, rhs: ColumnView) -> Bool {
-    lhs.column == rhs.column && lhs.overflow == rhs.overflow && lhs.showEmpty == rhs.showEmpty
-      && lhs.dimmed == rhs.dimmed && lhs.selectedTaskID == rhs.selectedTaskID && lhs.repositories == rhs.repositories
-      && (lhs.dropSession == nil) == (rhs.dropSession == nil) && lhs.cards.count == rhs.cards.count
+    lhs.column == rhs.column && lhs.formats == rhs.formats && lhs.overflow == rhs.overflow
+      && lhs.showEmpty == rhs.showEmpty && lhs.dimmed == rhs.dimmed && lhs.selectedTaskID == rhs.selectedTaskID
+      && lhs.repositories == rhs.repositories && (lhs.dropSession == nil) == (rhs.dropSession == nil)
+      && lhs.cards.count == rhs.cards.count
       && zip(lhs.cards, rhs.cards).allSatisfy {
         $0.showsSame(as: $1, now: lhs.now, otherNow: rhs.now, times: lhs.times)
       }
@@ -1587,6 +1593,7 @@ private struct NeedsYouListView: View {
   let scroll: PageScroll
 
   var body: some View {
+    let formats = FormatKey(model.snoozeTimes)
     ScrollViewReader { proxy in
       ScrollView(.vertical) {
         VStack(alignment: .leading, spacing: 0) {
@@ -1598,9 +1605,10 @@ private struct NeedsYouListView: View {
               .padding(.vertical, 14)
           } else {
             group(
-              "Needs input", status: .needsYou, items: projection.needsInput, selection: selection,
+              "Needs input", status: .needsYou, items: projection.needsInput, selection: selection, formats: formats,
               note: model.scope == nil ? nil : "Every project, whatever the board shows")
-            group("Blocked", status: .blocked, items: projection.blockedAttention, selection: selection)
+            group(
+              "Blocked", status: .blocked, items: projection.blockedAttention, selection: selection, formats: formats)
             Text(
               "These are the tasks that send notifications. A row leaves once the agent gets its answer or the task is unblocked."
             )
@@ -1609,7 +1617,7 @@ private struct NeedsYouListView: View {
             .padding(.horizontal, 10)
             .padding(.vertical, 14)
           }
-          group("Snoozed", status: nil, items: projection.snoozed, selection: selection)
+          group("Snoozed", status: nil, items: projection.snoozed, selection: selection, formats: formats)
         }
         .padding(.horizontal, 8)
         .padding(.vertical, 8)
@@ -1623,14 +1631,15 @@ private struct NeedsYouListView: View {
 
   @ViewBuilder
   private func group(
-    _ title: String, status: StatusKind?, items: [AttentionItem], selection: DetailTarget?, note: String? = nil
+    _ title: String, status: StatusKind?, items: [AttentionItem], selection: DetailTarget?, formats: FormatKey,
+    note: String? = nil
   ) -> some View {
     if !items.isEmpty {
       GroupHeader(status: status, title: title, count: items.count, note: note)
         .padding(.top, 8)
       ForEach(items) { item in
         AttentionRow(
-          item: item, model: model, now: model.nowMs, height: Theme.Metric.listRowHeight,
+          item: item, model: model, now: model.nowMs, formats: formats, height: Theme.Metric.listRowHeight,
           selected: .task(item.id) == selection, tagged: true
         ) {
           Task { await model.open(item.id) }
