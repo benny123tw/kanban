@@ -4,8 +4,8 @@ use kanban_core::board::{
 use kanban_core::reader::{parse_events, read_events_file};
 use kanban_core::schema::{normalize, to_line, EnvInfo, Event, NormalizeOptions};
 use kanban_core::session::{
-    claude_transcript_shows_interrupt, effective_state_and_ended, fold_sessions, Session,
-    SessionState, StateConfig,
+    claude_transcript_shows_interrupt, effective_state_and_ended, fold_sessions, CodexRollouts,
+    Session, SessionState, StateConfig,
 };
 use kanban_core::task::{fold_tasks, TaskOp, TaskOpKind, TaskStatus};
 use kanban_core::{ClaimTarget, GitInfo, Kanban, NoGit, StaticGitResolver};
@@ -1995,7 +1995,9 @@ fn claude_notification_alone_triggers_needs_input() {
 
 mod codex_end_without_stop {
     use super::*;
+    use kanban_core::reader::EventLogCache;
     use std::fs;
+    use std::io::Write;
     use std::path::Path;
 
     fn hook_line(
@@ -2026,6 +2028,11 @@ mod codex_end_without_stop {
             + "\n"
     }
 
+    fn append(path: &Path, text: &str) {
+        let mut file = fs::OpenOptions::new().append(true).open(path).unwrap();
+        file.write_all(text.as_bytes()).unwrap();
+    }
+
     fn ended_mid_turn(agent: &str, rollout: Option<&[(&str, &str)]>) -> Session {
         let dir = tempfile::tempdir().unwrap();
         let transcript = dir.path().join("rollout.jsonl");
@@ -2044,7 +2051,7 @@ mod codex_end_without_stop {
             + &hook_line(agent, "PostToolUse", 2, turn, &transcript)
             + &hook_line(agent, "SessionEnd", 3, None, &transcript);
         let mut sessions = fold_sessions(&parse_events(&events).events);
-        kanban_core::session::confirm_codex_completions(&mut sessions);
+        CodexRollouts::default().confirm(&mut sessions);
         assert_eq!(sessions.len(), 1);
         sessions.remove(0)
     }
@@ -2137,7 +2144,7 @@ mod codex_end_without_stop {
         let fold = |rollout: String| {
             fs::write(&transcript, header() + &rollout).unwrap();
             let mut sessions = fold_sessions(&parse_events(&events).events);
-            kanban_core::session::confirm_codex_completions(&mut sessions);
+            CodexRollouts::default().confirm(&mut sessions);
             state(&sessions[0])
         };
 
@@ -2160,7 +2167,7 @@ mod codex_end_without_stop {
         let events = hook_line("codex", "UserPromptSubmit", 1, Some("turn-1"), &transcript)
             + &hook_line("codex", "SessionEnd", 2, None, &transcript);
         let mut sessions = fold_sessions(&parse_events(&events).events);
-        kanban_core::session::confirm_codex_completions(&mut sessions);
+        CodexRollouts::default().confirm(&mut sessions);
         assert_eq!(state(&sessions[0]), (SessionState::Idle, true));
     }
 
@@ -2186,7 +2193,7 @@ mod codex_end_without_stop {
             let events = hook_line("codex", "UserPromptSubmit", 1, Some("turn-1"), transcript)
                 + &hook_line("codex", "SessionEnd", 2, None, transcript);
             let mut sessions = fold_sessions(&parse_events(&events).events);
-            kanban_core::session::confirm_codex_completions(&mut sessions);
+            CodexRollouts::default().confirm(&mut sessions);
             assert_eq!(
                 state(&sessions[0]),
                 (SessionState::Idle, true),
@@ -2208,7 +2215,7 @@ mod codex_end_without_stop {
         let events = hook_line("codex", "UserPromptSubmit", 1, Some("turn-1"), &transcript)
             + &hook_line("codex", "SessionEnd", 2, None, &transcript);
         let mut sessions = fold_sessions(&parse_events(&events).events);
-        kanban_core::session::confirm_codex_completions(&mut sessions);
+        CodexRollouts::default().confirm(&mut sessions);
         assert_eq!(state(&sessions[0]), (SessionState::Idle, true));
     }
 
@@ -2235,5 +2242,60 @@ mod codex_end_without_stop {
             .read_board_logs()
             .unwrap()
             .awaits_codex_rollout(ended + 1_000, 60_000));
+    }
+
+    #[test]
+    fn a_live_reader_sees_a_rollout_written_after_the_end() {
+        let dir = tempfile::tempdir().unwrap();
+        let transcript = dir.path().join("rollout.jsonl");
+        fs::write(&transcript, header()).unwrap();
+        let events = hook_line("codex", "UserPromptSubmit", 1, Some("turn-1"), &transcript)
+            + &hook_line("codex", "SessionEnd", 2, None, &transcript);
+        fs::write(dir.path().join("events.jsonl"), &events).unwrap();
+        let kanban = Kanban::open(dir.path());
+        let mut cache = EventLogCache::default();
+        let mut read = || {
+            let live = kanban.read_board_logs_with(&mut cache).unwrap();
+            assert!(live.same_detail_inputs(&kanban.read_board_logs().unwrap()));
+            live.awaits_codex_rollout(T0 + 3_000, 60_000)
+        };
+
+        assert!(read());
+        assert!(read());
+        append(&transcript, &rollout_line("task_complete", "turn-1"));
+        assert!(!read());
+    }
+
+    #[test]
+    fn a_kept_check_reads_a_rollout_again_once_it_or_the_open_turns_change() {
+        let dir = tempfile::tempdir().unwrap();
+        let transcript = dir.path().join("rollout.jsonl");
+        let ended = hook_line("codex", "UserPromptSubmit", 1, Some("turn-1"), &transcript)
+            + &hook_line("codex", "SessionEnd", 2, None, &transcript);
+        let resumed = ended.clone()
+            + &hook_line("codex", "UserPromptSubmit", 3, Some("turn-2"), &transcript)
+            + &hook_line("codex", "SessionEnd", 4, None, &transcript);
+        let mut kept = CodexRollouts::default();
+        let mut confirm = |events: &str| {
+            let mut sessions = fold_sessions(&parse_events(events).events);
+            kept.confirm(&mut sessions);
+            let mut fresh = fold_sessions(&parse_events(events).events);
+            CodexRollouts::default().confirm(&mut fresh);
+            assert_eq!(sessions, fresh);
+            state(&sessions[0])
+        };
+        let (half_done, completed) = ((SessionState::Idle, true), (SessionState::Completed, false));
+
+        assert_eq!(confirm(&ended), half_done, "no rollout yet");
+        fs::write(&transcript, header()).unwrap();
+        assert_eq!(confirm(&ended), half_done, "only the header");
+        append(&transcript, &rollout_line("task_started", "turn-1"));
+        assert_eq!(confirm(&ended), half_done, "a turn that has not ended");
+        append(&transcript, &rollout_line("task_complete", "turn-1"));
+        assert_eq!(confirm(&ended), completed);
+        assert_eq!(confirm(&ended), completed);
+        assert_eq!(confirm(&resumed), half_done, "a new open turn");
+        append(&transcript, &rollout_line("task_complete", "turn-2"));
+        assert_eq!(confirm(&resumed), completed);
     }
 }

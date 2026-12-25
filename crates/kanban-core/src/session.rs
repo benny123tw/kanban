@@ -1,4 +1,5 @@
 use crate::git::GitInfo;
+use crate::reader::FileFingerprint;
 use crate::schema::{Agent, Event, Kind};
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet, VecDeque};
@@ -47,7 +48,7 @@ pub struct Session {
     pub state_before_end: Option<SessionState>,
     /// A `codex exec` run can end without its `Stop` hook, so its rollout is the only record that these turns finished.
     pub open_turns_at_end: Vec<String>,
-    /// Set by [`confirm_codex_completions`] when the logs are read, never by the fold.
+    /// Set by [`CodexRollouts::confirm`] when the logs are read, never by the fold.
     pub open_turns_completed: bool,
     pub first_prompt: Option<String>,
     pub session_title: Option<String>,
@@ -1040,17 +1041,54 @@ pub fn half_done(s: &Session) -> bool {
         ) && !s.open_turns_completed)
 }
 
-pub fn confirm_codex_completions(sessions: &mut [Session]) {
-    for s in sessions
-        .iter_mut()
-        .filter(|s| s.ended && !s.open_turns_at_end.is_empty())
-    {
-        let Some(path) = &s.transcript_path else {
-            continue;
-        };
-        s.open_turns_completed =
-            codex_rollout_completed_turns(Path::new(path), &s.session_id, &s.open_turns_at_end)
-                .unwrap_or(false);
+/// What the rollout of each Codex session that ended mid-turn confirmed when it was last read, so that a rollout is
+/// read again only after it changes.
+#[derive(Debug, Default)]
+pub struct CodexRollouts {
+    checked: HashMap<RolloutCheck, CheckedRollout>,
+}
+
+#[derive(Debug, PartialEq, Eq, Hash)]
+struct RolloutCheck {
+    path: String,
+    session_id: String,
+    turns: Vec<String>,
+}
+
+#[derive(Debug)]
+struct CheckedRollout {
+    file: Option<FileFingerprint>,
+    completed: bool,
+}
+
+impl CodexRollouts {
+    pub fn confirm(&mut self, sessions: &mut [Session]) {
+        let mut checked = HashMap::new();
+        for s in sessions
+            .iter_mut()
+            .filter(|s| s.ended && !s.open_turns_at_end.is_empty())
+        {
+            let Some(path) = &s.transcript_path else {
+                continue;
+            };
+            let check = RolloutCheck {
+                path: path.clone(),
+                session_id: s.session_id.clone(),
+                turns: s.open_turns_at_end.clone(),
+            };
+            // Taken before the read, so that a rollout Codex writes during the read is read again on the next pass.
+            let file = FileFingerprint::read(Path::new(path), &[]);
+            s.open_turns_completed = match (&file, self.checked.remove(&check)) {
+                (Ok(file), Some(known)) if known.file == *file => known.completed,
+                _ => codex_rollout_completed_turns(Path::new(path), &s.session_id, &check.turns)
+                    .unwrap_or(false),
+            };
+            if let Ok(file) = file {
+                let completed = s.open_turns_completed;
+                checked.insert(check, CheckedRollout { file, completed });
+            }
+        }
+        self.checked = checked;
     }
 }
 

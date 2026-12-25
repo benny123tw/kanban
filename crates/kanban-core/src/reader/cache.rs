@@ -9,7 +9,7 @@ use super::{
 use crate::error::BoardError;
 use crate::paths::EVENTS_FILE;
 use crate::schema::Event;
-use crate::session::{Keep, Positioned, Session, SessionFold};
+use crate::session::{CodexRollouts, Keep, Positioned, Session, SessionFold};
 
 /// How much of what was read from `events.jsonl` the next read compares again, to find a file rewritten in place.
 const CHECKED_BYTES: usize = 4096;
@@ -21,10 +21,12 @@ const KEEP: Keep = Keep {
 };
 
 /// The sessions of the event logs as the live worker last read them, so that its next read parses and folds only
-/// the lines appended to `events.jsonl` since. Every read gives what [`super::read_all_events`] and a fold give.
+/// the lines appended to `events.jsonl` since. Every read gives what [`super::read_all_events`] and a fold give. It
+/// also keeps what the Codex rollouts confirmed, for [`crate::Kanban::read_board_logs_with`].
 #[derive(Debug, Default)]
 pub struct EventLogCache {
     folded: Option<Folded>,
+    pub(crate) rollouts: CodexRollouts,
     #[cfg(test)]
     full_reads: usize,
 }

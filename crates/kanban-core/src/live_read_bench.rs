@@ -16,6 +16,7 @@ use crate::paths::{EVENTS_FILE, EVENTS_ROTATED_FILE, TASKS_FILE};
 use crate::reader::{self, log_fingerprint, EventLogCache};
 use crate::rotate::rotate_with;
 use crate::schema::{to_line, Detail, Event, GIT_INFO_EVENT};
+use crate::session::CodexRollouts;
 use crate::task::{self, TaskLedger, TaskOp, TaskOpKind};
 use crate::{new_notifications, BoardLogs, Kanban, NoGit, RecapPolicy, SeenStore};
 
@@ -529,7 +530,7 @@ fn live_pass_and_detail_read_on_a_large_data_directory() {
             ..task::fold_tasks(&task_ops)
         };
         split(2);
-        crate::session::confirm_codex_completions(&mut sessions);
+        staged_cache.rollouts.confirm(&mut sessions);
         split(3);
         let logs = BoardLogs {
             sessions,
@@ -562,7 +563,7 @@ fn live_pass_and_detail_read_on_a_large_data_directory() {
         ops.push(start.elapsed());
         let start = Instant::now();
         let mut sessions = parsed.fold_sessions();
-        crate::session::confirm_codex_completions(&mut sessions);
+        CodexRollouts::default().confirm(&mut sessions);
         fold.push(start.elapsed());
         black_box(sessions);
         let start = Instant::now();
