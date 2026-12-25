@@ -1,8 +1,8 @@
 //! `TMPDIR=<dir> cargo test --release -p kanban-core live_read_bench -- --ignored --nocapture --test-threads=1`
 //!
-//! Times one live pass after an appended event, and one task detail read, on a data directory the size of heavy use,
-//! and measures the memory that live passes keep. Git is `NoGit` and the interrupt probe answers false, as in
-//! `examples/replay.rs`.
+//! Times one live pass after an appended event, stage by stage, and one task detail read, on a data directory the size
+//! of heavy use, and measures the memory that live passes keep. Git is `NoGit` and the interrupt probe answers false,
+//! as in `examples/replay.rs`.
 
 use std::fs::{self, File, OpenOptions};
 use std::hint::black_box;
@@ -16,10 +16,14 @@ use crate::paths::{EVENTS_FILE, EVENTS_ROTATED_FILE, TASKS_FILE};
 use crate::reader::{self, log_fingerprint, EventLogCache};
 use crate::rotate::rotate_with;
 use crate::schema::{to_line, Detail, Event, GIT_INFO_EVENT};
-use crate::task::{TaskOp, TaskOpKind};
-use crate::{BoardLogs, Kanban, NoGit, RecapPolicy};
+use crate::session::CodexRollouts;
+use crate::task::{self, TaskLedger, TaskOp, TaskOpKind};
+use crate::{new_notifications, BoardLogs, Kanban, NoGit, RecapPolicy, SeenStore};
 
 const SESSIONS: usize = 40;
+/// `codex exec` runs that ended without `Stop`, spread over the retained history. Each has a rollout of 1 to 5 MB.
+const ENDED_CODEX: usize = 30;
+const ROLLOUT_MB: usize = 5;
 const WORKING: usize = 3;
 const DETAIL_TASK: &str = "KAN-1";
 const DETAIL_SESSIONS: usize = 10;
@@ -27,6 +31,14 @@ const GENERATION_BYTES: u64 = 10_000_000;
 const ARCHIVED_GENERATIONS: usize = 10;
 const TRANSCRIPT_BYTES: usize = 3_000_000;
 const RUNS: usize = 9;
+const STAGES: [&str; 6] = [
+    "  fingerprint the logs, twice",
+    "  read the appended events",
+    "  read and fold tasks.jsonl",
+    "  confirm Codex turns",
+    "  project the board",
+    "  catch up, notify, and compare",
+];
 const MINUTE_MS: u64 = 60_000;
 const DAY_MS: u64 = 24 * 60 * MINUTE_MS;
 
@@ -158,6 +170,7 @@ struct Data {
     root: tempfile::TempDir,
     agents: Vec<Agent>,
     raw_bytes: u64,
+    completed_rollouts: usize,
 }
 
 impl Data {
@@ -179,9 +192,9 @@ fn generate(now: u64) -> Data {
         "/work/web-console",
         "/work/notes",
     ];
-    let mut agents: Vec<Agent> = (0..SESSIONS)
+    let mut agents: Vec<Agent> = (0..SESSIONS + ENDED_CODEX)
         .map(|index| {
-            let agent = if index < DETAIL_SESSIONS || index % 3 != 0 {
+            let agent = if index < SESSIONS && (index < DETAIL_SESSIONS || index % 3 != 0) {
                 "claude"
             } else {
                 "codex"
@@ -215,8 +228,20 @@ fn generate(now: u64) -> Data {
         let mut written = 0u64;
         let first = start + generation as u64 * span;
         if generation == 0 {
-            for agent in &agents {
+            for agent in &agents[..SESSIONS] {
                 let line = to_line(&agent.event("SessionStart", first, Detail::default()));
+                written += line.len() as u64;
+                out.write_all(line.as_bytes()).unwrap();
+            }
+        }
+        let ended = agents[SESSIONS..].iter_mut().skip(generation);
+        for agent in ended.step_by(generations) {
+            let mut events = vec![agent.event("SessionStart", first, Detail::default())];
+            events.extend(agent.next(first, &mut rng, true));
+            events.extend(agent.next(first + 1, &mut rng, true));
+            events.push(agent.event("SessionEnd", first + 3, Detail::default()));
+            for event in events {
+                let line = to_line(&event);
                 written += line.len() as u64;
                 out.write_all(line.as_bytes()).unwrap();
             }
@@ -242,10 +267,15 @@ fn generate(now: u64) -> Data {
     for agent in &agents[..DETAIL_SESSIONS] {
         write_transcript(&agent.transcript);
     }
+    let rollouts = agents[SESSIONS..].iter().enumerate();
+    let completed_rollouts = rollouts
+        .filter(|(i, agent)| write_rollout(agent, *i))
+        .count();
     Data {
         root,
         agents,
         raw_bytes,
+        completed_rollouts,
     }
 }
 
@@ -302,6 +332,46 @@ fn write_transcript(path: &Path) {
     fs::write(path, line.repeat(TRANSCRIPT_BYTES / line.len())).unwrap();
 }
 
+/// The first line holds the session's metadata with its base instructions, and the turn's marker sits near the end.
+/// Every sixth run was killed before its turn ended, so its check reads the whole tail window, and every sixth
+/// aborted its turn. True when the rollout confirms the turn.
+fn write_rollout(agent: &Agent, index: usize) -> bool {
+    let header = serde_json::json!({
+        "type": "session_meta",
+        "payload": {"id": agent.session_id, "instructions": "Follow the repository's rules. ".repeat(500)},
+    });
+    let output = "test result: ok. 12 passed; 0 failed\n".repeat(50);
+    let item = serde_json::json!({
+        "type": "response_item",
+        "payload": {"type": "function_call_output", "call_id": "call_0123456789", "output": output},
+    })
+    .to_string()
+        + "\n";
+    let turn = format!("turn-{}-{}", agent.session_id, agent.turn);
+    let marker = |kind: &str| {
+        serde_json::json!({"type": "event_msg", "payload": {"type": kind, "turn_id": turn}})
+            .to_string()
+            + "\n"
+    };
+    let bytes = (1 + index % ROLLOUT_MB) * 1_000_000;
+    let mut text = header.to_string() + "\n" + &item.repeat(bytes / item.len());
+    let completed = match index % 6 {
+        4 => {
+            text += &marker("turn_aborted");
+            false
+        }
+        5 => false,
+        _ => {
+            text += &marker("task_complete");
+            true
+        }
+    };
+    text += &item.repeat(2);
+    fs::create_dir_all(agent.transcript.parent().unwrap()).unwrap();
+    fs::write(&agent.transcript, text).unwrap();
+    completed
+}
+
 fn append(path: &Path, text: &str) {
     let mut file = OpenOptions::new().append(true).open(path).unwrap();
     file.write_all(text.as_bytes()).unwrap();
@@ -356,7 +426,21 @@ fn live_pass_and_detail_read_on_a_large_data_directory() {
     let logs = kanban.read_board_logs().unwrap();
     let snapshot = kanban.project_board(&logs, now, &NoGit, &probe);
     assert_eq!((snapshot.bad_event_lines, snapshot.bad_task_lines), (0, 0));
-    assert_eq!(snapshot.all_sessions().count(), SESSIONS);
+    assert_eq!(snapshot.all_sessions().count(), SESSIONS + ENDED_CODEX);
+    let open = logs
+        .sessions
+        .iter()
+        .filter(|s| !s.open_turns_at_end.is_empty());
+    let confirmed = open.clone().filter(|s| s.open_turns_completed).count();
+    assert_eq!(
+        (open.count(), confirmed),
+        (ENDED_CODEX, data.completed_rollouts)
+    );
+    let rollouts = data.agents[SESSIONS].transcript.parent().unwrap();
+    println!(
+        "{ENDED_CODEX} Codex sessions ended mid-turn, {confirmed} confirmed, rollouts {} MB",
+        bytes(rollouts, |_| true) / 1_000_000
+    );
     let detail_task = snapshot.task(DETAIL_TASK).unwrap();
     assert_eq!(detail_task.sessions.len(), DETAIL_SESSIONS);
     let retained = reader::read_all_events(&dir)
@@ -399,6 +483,13 @@ fn live_pass_and_detail_read_on_a_large_data_directory() {
     let (mut full, mut cached, mut cached_reads) = (vec![], vec![], vec![]);
     let (mut read, mut ops, mut fold, mut project) = (vec![], vec![], vec![], vec![]);
     let mut late_git = vec![];
+    let projects = kanban.project_store().load().unwrap();
+    let copies = kanban.issue_copies().load();
+    let seen = SeenStore::new(&dir);
+    let mut staged_cache = EventLogCache::default();
+    let mut previous_logs = kanban.read_board_logs_with(&mut staged_cache).unwrap();
+    let mut previous = kanban.project_board(&previous_logs, now, &NoGit, &probe);
+    let (mut staged, mut stages): (_, [Vec<Duration>; STAGES.len()]) = (vec![], Default::default());
     for _ in 0..RUNS {
         let ts = append_event();
         let (elapsed, _, _) = live_pass(&mut || kanban.read_board_logs().unwrap(), ts);
@@ -420,6 +511,50 @@ fn live_pass_and_detail_read_on_a_large_data_directory() {
         let full_read = kanban.read_board_logs().unwrap();
         assert!(snapshot == kanban.project_board(&full_read, ts, &NoGit, &probe));
 
+        let ts = append_event();
+        let mut run = [Duration::ZERO; STAGES.len()];
+        let mut lap = Instant::now();
+        let mut split = |stage: usize| {
+            run[stage] += lap.elapsed();
+            lap = Instant::now();
+        };
+        let fingerprint = log_fingerprint(&dir).unwrap();
+        split(0);
+        let (mut sessions, bad_event_lines) = staged_cache.read(&dir).unwrap();
+        split(1);
+        assert!(log_fingerprint(&dir).unwrap() == fingerprint);
+        split(0);
+        let (task_ops, bad_lines) = kanban.store().load_ops().unwrap();
+        let ledger = TaskLedger {
+            bad_lines,
+            ..task::fold_tasks(&task_ops)
+        };
+        split(2);
+        staged_cache.rollouts.confirm(&mut sessions);
+        split(3);
+        let logs = BoardLogs {
+            sessions,
+            ops: task_ops,
+            ledger,
+            bad_event_lines,
+        };
+        let snapshot = kanban.project_board_with(&logs, &projects, &copies, ts, &NoGit, &probe);
+        split(4);
+        let catch_up = logs.catch_up(&snapshot, &seen.read_or_create(ts).unwrap());
+        let notifications = new_notifications(Some(&previous), &snapshot);
+        let same = previous == snapshot && previous_logs.same_detail_inputs(&logs);
+        split(5);
+        black_box((catch_up, notifications, same));
+        staged.push(run.iter().sum());
+        for (times, time) in stages.iter_mut().zip(run) {
+            times.push(time);
+        }
+        assert!(
+            snapshot
+                == kanban.project_board(&kanban.read_board_logs().unwrap(), ts, &NoGit, &probe)
+        );
+        (previous, previous_logs) = (snapshot, logs);
+
         let start = Instant::now();
         let parsed = black_box(reader::read_all_events(&dir).unwrap());
         read.push(start.elapsed());
@@ -428,7 +563,7 @@ fn live_pass_and_detail_read_on_a_large_data_directory() {
         ops.push(start.elapsed());
         let start = Instant::now();
         let mut sessions = parsed.fold_sessions();
-        crate::session::confirm_codex_completions(&mut sessions);
+        CodexRollouts::default().confirm(&mut sessions);
         fold.push(start.elapsed());
         black_box(sessions);
         let start = Instant::now();
@@ -438,11 +573,15 @@ fn live_pass_and_detail_read_on_a_large_data_directory() {
     show("live pass, full read", full);
     show("  read and parse the event logs", read);
     show("  read tasks.jsonl", ops);
-    show("  fold sessions", fold);
+    show("  fold sessions and confirm Codex turns", fold);
     show("  project the board", project);
     show("live pass, cached read", cached);
     show("  read_board_logs_with", cached_reads);
     show("live pass, a Git line older than its session", late_git);
+    show("live pass by stage, cached read", staged);
+    for (stage, times) in STAGES.into_iter().zip(stages) {
+        show(stage, times);
+    }
 
     let recaps = RecapPolicy::default();
     let live_transcript = &data.agents[0].transcript;
