@@ -710,7 +710,7 @@ public final class BoardModel {
     else { return }
     switch result {
     case .success(let loaded):
-      loadedDetail = loaded
+      if loadedDetail?.showsSame(as: loaded, at: nowMs) != true { loadedDetail = loaded }
       detailError = nil
       detailWasRead = true
       loadedKey = key

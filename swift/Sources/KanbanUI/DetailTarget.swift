@@ -37,6 +37,30 @@ public enum LoadedDetail: Equatable, Sendable {
   var sessionDetail: SessionDetail? {
     if case .session(let detail) = self { detail } else { nil }
   }
+
+  /// A page shows a detail at the later of the detail's `nowMs` and the model's, so two reads that differ only in
+  /// times no later than the model's show the same.
+  func showsSame(as other: LoadedDetail, at modelNowMs: UInt64) -> Bool {
+    max(nowMs, other.nowMs) <= modelNowMs && retimed(other.nowMs) == other
+  }
+
+  private var nowMs: UInt64 {
+    switch self {
+    case .task(let detail): detail.nowMs
+    case .session(let detail): detail.nowMs
+    }
+  }
+
+  private func retimed(_ nowMs: UInt64) -> LoadedDetail {
+    switch self {
+    case .task(var detail):
+      detail.nowMs = nowMs
+      return .task(detail)
+    case .session(var detail):
+      detail.nowMs = nowMs
+      return .session(detail)
+    }
+  }
 }
 
 extension SessionDetail {

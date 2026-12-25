@@ -69,6 +69,15 @@ private let times: SnoozeTimes = {
   #expect(shown.showsSame(as: item(updated: now - 1_000), now: now, otherNow: now + 49_500, times: times))
 }
 
+@Test func aDetailReadThatOnlyAddsAnEarlierTimeShowsTheSame() {
+  let view = task("KAN-1", .working, updated: now)
+  let shown = LoadedDetail.task(detail(view, now: now))
+
+  #expect(shown.showsSame(as: .task(detail(view, now: now + 150)), at: now + 150))
+  #expect(!shown.showsSame(as: .task(detail(view, now: now + 150)), at: now + 100))
+  #expect(!shown.showsSame(as: .task(detail(view, now: now + 150, intent: "Ship it")), at: now + 150))
+}
+
 extension PaletteWindowTests {
   @Test func aRevisionThatOnlyMovesTheClockRedrawsTheTimesOnTheBoard() async throws {
     _ = NSApplication.shared
