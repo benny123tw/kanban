@@ -224,7 +224,8 @@ impl PullCopies {
         })
     }
 
-    /// The last try of a round, which says whether the token can read pull requests at all
+    /// The last try of a round, which says whether the token can read pull requests at all and whether the server answered
+    /// the whole round
     pub fn server_try(&self, servers: &IssueServers) -> Option<IssueTry> {
         let saved = self.server.as_ref()?;
         let gitea = servers.gitea.as_ref()?;

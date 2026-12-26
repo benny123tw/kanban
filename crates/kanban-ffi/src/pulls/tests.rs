@@ -47,6 +47,12 @@ struct Gitea {
 
 impl Gitea {
     fn answering(status: &'static str) -> Self {
+        let body = r#"{"message": "token does not have at least one of required scope(s)"}"#;
+        Self::new(move |_| Some((status, body.to_owned())))
+    }
+
+    /// None closes the connection without an answer.
+    fn new(answer: impl Fn(&str) -> Option<(&'static str, String)> + Send + 'static) -> Self {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let address = format!("http://{}", listener.local_addr().unwrap());
         let requests = Arc::new(Mutex::new(Vec::new()));
@@ -59,9 +65,10 @@ impl Gitea {
                 }
                 let head = String::from_utf8(head).unwrap();
                 let path = head.split(' ').nth(1).unwrap_or_default().to_owned();
-                paths.lock().unwrap().push(path);
-                let body =
-                    r#"{"message": "token does not have at least one of required scope(s)"}"#;
+                paths.lock().unwrap().push(path.clone());
+                let Some((status, body)) = answer(&path) else {
+                    continue;
+                };
                 let length = body.len();
                 let _ = write!(
                     stream,
@@ -415,6 +422,54 @@ fn a_server_that_does_not_answer_is_tried_again() {
         "kept for the retry"
     );
     assert!(board.refresh_pulls(PullsToRefresh::Unanswered).unwrap());
+}
+
+/// A bare repository whose `origin` is `acme/web` on `address`, and a task on one of its branches
+fn task_in_repository(dir: &Path, address: &str) -> String {
+    let folder = dir.join("web.git");
+    let folder = folder.to_str().unwrap();
+    let remote = format!("{address}/acme/web.git");
+    for args in [
+        &["init", "-q", "--bare", folder][..],
+        &["-C", folder, "remote", "add", "origin", &remote],
+    ] {
+        let status = std::process::Command::new("git").args(args).status();
+        assert!(status.unwrap().success(), "{args:?}");
+    }
+    let git = GitInfo {
+        repo_id: folder.into(),
+        worktree: "/work/web".into(),
+        branch: Some("fix/AUTH-123-redirect".into()),
+    };
+    let task = ClaimTarget::New("Fix login".into());
+    Kanban::open(dir)
+        .claim("codex:web", task, Some(&git), 1)
+        .unwrap()
+}
+
+const LISTING: &str = "/api/v1/repos/acme/web/pulls?state=open";
+
+#[test]
+fn a_listing_that_gets_no_answer_is_tried_again() {
+    let dir = tempfile::tempdir().unwrap();
+    let (board, _) = board(dir.path());
+    let gitea = Gitea::new(|path| {
+        let checks = path == "/api/v1/repos/search?limit=1";
+        checks.then(|| ("200 OK", r#"{"ok": true, "data": []}"#.to_owned()))
+    });
+    connect(dir.path(), &gitea.address);
+    task_in_repository(dir.path(), &gitea.address);
+    let listings = || {
+        let requests = gitea.requests().into_iter();
+        requests.filter(|path| path.starts_with(LISTING)).count()
+    };
+
+    assert!(board.refresh_pulls(PullsToRefresh::All).unwrap());
+    assert_eq!(listings(), 1);
+    let snapshot = board.snapshot().unwrap();
+    assert_eq!(snapshot.pull_problem, Some(IssueProblem::NoAnswer));
+    assert!(board.refresh_pulls(PullsToRefresh::Unanswered).unwrap());
+    assert_eq!(listings(), 2, "the retry lists again");
 }
 
 fn next(changes: &mpsc::Receiver<(u64, BoardSnapshot)>) -> Option<(u64, BoardSnapshot)> {
