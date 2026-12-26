@@ -7,7 +7,7 @@ Task and session commands accept `--json`. Help and version print plain text. [D
 ```
 kan list [--all] [--archived]  tasks and their sessions (unassigned collapsed; --all expands; --archived lists archived tasks)
 kan list --project <name>   only one project (or --repo <path> for one repository)
-kan show <task>             details, agent recap, resume command, activity
+kan show <task>             details, agent recap, resume command, pull requests, activity
 kan handoff <task>          text that a new agent session can continue the task from
 kan new <title> [--here]    open a task (--here binds the current git branch; --project <name> puts it in a project)
 kan claim <task>            current session claims a task
@@ -42,7 +42,7 @@ Common flags: --json, --session <agent:id>, --task <task>
 
 ## Continue a task in a new session
 
-`kan handoff <task>` prints what the board recorded about a task: its issue, the goal, blockers, the last recap, notes, the next step, and the branch and worktree. Paste it as the first prompt of a new Claude Code or Codex session:
+`kan handoff <task>` prints what the board recorded about a task: its issue, its pull requests, the goal, blockers, the last recap, notes, the next step, and the branch and worktree. Paste it as the first prompt of a new Claude Code or Codex session:
 
 ```
 kan handoff KAN-42 | pbcopy
@@ -78,9 +78,17 @@ An agent in a sandbox without network access gets “didn’t answer” for ever
 
 `kan` trusts the certificate that you trusted for the connection in the app. When the server shows another one, `kan` says “The certificate of jira.example.com changed, so Kanban sent it nothing. Review it in Settings › Issues & Pull Requests.”, and `kan show` says “last try …: the server’s certificate changed”.
 
+## Follow a task's Gitea pull requests
+
+A task has the Gitea pull requests of its branches, and any that you added in the app. Kanban only reads them, so the task and the pull request keep their own statuses.
+
+`kan list` prints the one that most needs you, such as `pull request: acme/web#482 (2 checks failed) +1`. One that has not been read yet says `not read yet`. `kan show` prints each pull request with its title, statuses, and the age of the last read, then its address, state, branches, checks with the failed ones, reviews, and conflicts. When a later try failed, it keeps the last values and says what happened. A token that cannot read pull requests gets “This token can’t read pull requests. Give a new token repository: Read as well as issue: Read.” `kan handoff` names each pull request with its title, statuses, the age of the read, its address, and each failed check with its address.
+
+`kan show`, `kan list`, and `kan handoff` print the values that Kanban last saved. They never ask the server. The app reads the pull requests while it is open. [DESIGN §5.9](DESIGN.md#59-pull-requests--m6-pullsrs-and-crateskanban-issuessrcpullsrs) has the rules.
+
 ## Clear finished tasks
 
-Archive one task with `kan archive <task>`, or every done task with `kan archive --all-done`. `kan archive --done-before 7d` archives the tasks finished more than 7 days ago. The app runs the same archive at launch and once a day, using the number of days in **Settings › General**, 7 by default.
+Archive one task with `kan archive <task>`, or every done task with `kan archive --all-done`. `kan archive --done-before 7d` archives the tasks finished more than 7 days ago. While Gitea is connected, it skips a done task that an open pull request still holds (`PullHolds`), and one whose pull request has never been read. When no pull request of a task is open, the days count from the last merge or close if that came later. The command asks no server. When it cannot read `issue-servers.json` or the board, it archives nothing and says so. Archiving a task by hand, or with `--all-done`, still works while a pull request is open. The app runs the same archive as `--done-before` at launch and once a day, using the number of days in **Settings › General**, 7 by default.
 
 Find archived tasks with `kan list --archived` and restore them to Done with `kan unarchive <task>`.
 

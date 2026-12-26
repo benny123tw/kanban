@@ -2,7 +2,7 @@
 
 > **kanban (CLI: `kan`)** is an agent-first task tracker for one person (Benny), whose purpose is to **retain activity and context** across Claude Code and Codex work.
 > **Agents write** through a small CLI (`kan claim / note / block / done`); **a human reads** through a native macOS menu-bar + window app (board, per-task timeline, "needs you", unassigned list, resume-context view).
-> Rust core (`kanban-core`) + a thin SwiftUI shell, joined with UniFFI. A read-only Jira / Gitea mapping comes later.
+> Rust core (`kanban-core`) + a thin SwiftUI shell, joined with UniFFI. Read-only Jira and Gitea issues, and Gitea pull requests, are in. GitHub comes later.
 > First draft: 2026-12-02 (as "AgentBoard"). Revised 2026-12-03 (task layer, CLI). **Rebranded and repositioned 2026-12-03 (v3: kanban).** Author: Boba (for Benny).
 
 ## 0. How to read this document
@@ -134,7 +134,7 @@ flowchart LR
 - `KANBAN_HOME` wins if set (tests always use a temp dir and never touch real dirs).
 - macOS: `~/Library/Application Support/kanban/` (⚠️ this branch cannot be executed on Linux; it is compile-time only).
 - Linux: `$XDG_DATA_HOME/kanban/`, or `~/.local/share/kanban/` if unset.
-- In the directory: `events.jsonl` (hook), `events.1.jsonl` (the previous raw generation), `events.archive-*.jsonl` (compacted generations, §7.1), `.events.archive.tmp` (rotation scratch file), `tasks.jsonl` (CLI), `tasks.lock` and `events.lock` (ephemeral lock files), `seen.json` (what you have seen, §7.1), `projects.json` (projects and their repositories, §7.1), `issue-servers.json` (the Jira and Gitea servers) and `issues.json` (the last known values of linked issues, §7.1), `projects.lock`, `issue-servers.lock`, and `issues.lock` (ephemeral lock files), `raw-events.jsonl` (M0 shell shim only).
+- In the directory: `events.jsonl` (hook), `events.1.jsonl` (the previous raw generation), `events.archive-*.jsonl` (compacted generations, §7.1), `.events.archive.tmp` (rotation scratch file), `tasks.jsonl` (CLI), `tasks.lock` and `events.lock` (ephemeral lock files), `seen.json` (what you have seen, §7.1), `projects.json` (projects and their repositories, §7.1), `issue-servers.json` (the Jira and Gitea servers), `issues.json` (the last known values of linked issues, §7.1), and `pulls.json` (the last known values of pull requests, §7.1), `projects.lock`, `issue-servers.lock`, `issues.lock`, and `pulls.lock` (ephemeral lock files), `raw-events.jsonl` (M0 shell shim only).
 
 ---
 ## 3. Hook events as documented (verified)
@@ -1223,7 +1223,7 @@ The adapter uses typed records and enums. Use `kan list --json` to inspect the c
 
 [`kanban-ffi`](../crates/kanban-ffi/src/lib.rs) declares the interface with UniFFI 0.33 proc macros. `Board` wraps `kanban_core::Kanban` and exposes snapshots and task creation.
 
-- `new(data_dir: Option<String>) -> Result<Arc<Board>, BoardError>` opens an absolute data path. An omitted or empty value uses `KANBAN_HOME` or the platform default. A relative path returns `BoardError::Invalid`.
+- `new(data_dir: Option<String>, environment: HashMap<String, String>) -> Result<Arc<Board>, BoardError>` opens an absolute data path. An omitted or empty value uses `KANBAN_HOME` or the platform default. A relative path returns `BoardError::Invalid`. `environment` is the app's environment. Without it, a detail ignores `KANBAN_NO_TEXT` and `CODEX_HOME`.
 - `data_dir()` returns the configured path for display.
 - `snapshot() -> Result<BoardSnapshot, BoardError>` reads on demand and includes tasks, sessions, and both bad-line counts. A missing directory yields an empty snapshot. I/O errors carry the failed path and its error message.
 - 🧪 `task_detail(task_id)` and `session_detail(session_key)` read one task or one session for its page (§7.3). While the live board runs, they read its last publication. `task_detail_at(task_id, revision)` and `session_detail_at(session_key, revision)` read only the revision on screen, and return `Superseded` with the current revision once a newer one is published. An unknown task or session is `NotFound`.
@@ -1371,7 +1371,7 @@ The [roadmap](roadmap.md) explains the proposed M4–M8 sequence and the decisio
 | **Release 0.1.0** | Ad-hoc-signed DMG for Benny, one version number, tool replacement after upgrades, idle CPU fix, separate development builds, install and upgrade docs. See the [release plan](release-plan.md). | Released as [v0.1.0](https://github.com/benny123tw/kanban/releases/tag/v0.1.0) on 2026-12-12, after the [release check](release-plan.md#pr-9-results) on `v0.1.0-rc.4`. |
 | **[M4 handoffs, Catch Up and projects](roadmap.md#m4--copy-handoff-catch-up-and-projects)** | Record each session's branch as it was, copy context to another agent, catch up on local activity, pin tasks, snooze reminders, and filter by project or repository | Steps 1 to 5 are done |
 | **[M5 read-only Jira / Gitea mapping](roadmap.md#m5--read-only-jira-and-gitea-issues)** | Link self-hosted issues by external key, suggest links from branches, and refresh title, status and assignee (§13, decisions 2 and 7) | 🧪 All steps are built (§5.8): the core, the servers, `kan`, Settings › Issues & Pull Requests, the card, the detail, ⌘K, the refresh, and the suggestions. The check with real servers is left |
-| **[M6 delivery tracking](roadmap.md#m6--pull-requests-ci-and-review)** | Show pull requests, CI, review and merge status alongside local task progress | 🧪 Steps 1 and 2 are built (§5.9): the core, the Gitea round, `kan`, and the app's card, detail, Settings, and rounds. Catch Up and GitHub are left |
+| **[M6 delivery tracking](roadmap.md#m6--pull-requests-ci-and-review)** | Show pull requests, CI, review and merge status alongside local task progress | 🧪 Steps 1 to 3 are built (§5.9): the core, the Gitea round, `kan`, the app's card, detail, Settings, and rounds, Catch Up, and archiving. GitHub is left |
 | **[M7 parallel work and dependencies](roadmap.md#m7--parallel-work-and-task-dependencies)** | Flag worktree conflicts, and track task dependencies | Proposed |
 | **[M8 optional AI summaries](roadmap.md#m8--optional-ai-summaries-and-prioritization)** | Opt-in summaries and suggested priorities | Only if tasks still lack context after M4 |
 
