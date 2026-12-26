@@ -14,6 +14,7 @@ struct Fixture {
     root: tempfile::TempDir,
     board: Kanban,
     server: IssueServer,
+    task: String,
 }
 
 impl Fixture {
@@ -30,11 +31,12 @@ impl Fixture {
             branch: Some(BRANCH.into()),
         };
         let task = ClaimTarget::New("Fix the login redirect".into());
-        board.claim("codex:a1", task, Some(&git), 1).unwrap();
+        let task = board.claim("codex:a1", task, Some(&git), 1).unwrap();
         Self {
             root,
             board,
             server,
+            task,
         }
     }
 
@@ -84,7 +86,9 @@ impl Fixture {
                 server: self.server.id.clone(),
                 pulls: numbers.iter().map(|n| pull(*n)).collect(),
                 listed_ms: now_ms(),
+                tasks: Vec::new(),
             }],
+            branch_tasks: [((REPO.into(), BRANCH.into()), vec![self.task.clone()])].into(),
             ..PullsFound::default()
         });
     }
@@ -108,6 +112,7 @@ fn check(name: &str, state: CheckState, id: u64) -> PullCheck {
         state,
         url: Some(format!("https://git.acme.test/acme/web/actions/runs/{id}")),
         id,
+        seen_ms: 0,
     }
 }
 
@@ -133,13 +138,16 @@ fn values(number: u64, read_ms: u64) -> PullValues {
                 name: "Lee Park".into(),
                 verdict: Verdict::ChangesRequested,
                 review: Some(3),
+                seen_ms: 0,
             },
             PullReviewer {
                 name: "Sam Ortiz".into(),
                 verdict: Verdict::Waiting,
                 review: None,
+                seen_ms: 0,
             },
         ],
+        closed_ms: None,
         read_ms,
     }
 }

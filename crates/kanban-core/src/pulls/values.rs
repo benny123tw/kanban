@@ -1,4 +1,4 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use serde::{Deserialize, Serialize};
 
@@ -27,8 +27,11 @@ pub struct PullCheck {
     pub state: CheckState,
     /// Always http or https
     pub url: Option<String>,
-    /// The server's ID for this result of the check. A run that starts again gets a new one.
+    /// The server's ID for this result of the check on the head commit. A run that starts again gets a new one.
     pub id: u64,
+    /// When Kanban first saw this result. The copy fills it in.
+    #[serde(default)]
+    pub seen_ms: u64,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -46,6 +49,9 @@ pub struct PullReviewer {
     pub verdict: Verdict,
     /// None for a reviewer who has only been asked
     pub review: Option<u64>,
+    /// When Kanban first saw this verdict from this review. The copy fills it in.
+    #[serde(default)]
+    pub seen_ms: u64,
 }
 
 /// Single lines without control characters
@@ -71,6 +77,9 @@ pub struct PullValues {
     pub checks: Vec<PullCheck>,
     #[serde(default)]
     pub reviewers: Vec<PullReviewer>,
+    /// When the server says that it was merged or closed
+    #[serde(default)]
+    pub closed_ms: Option<u64>,
     pub read_ms: u64,
 }
 
@@ -140,47 +149,66 @@ impl PullValues {
             .filter(|check| check.state == CheckState::Failed)
     }
 
-    /// What makes a status the same one as before. Another failed run of the same checks, or another review, is a new one.
-    fn evidence(&self, status: PullStatus) -> Vec<String> {
+    pub fn is_final(&self) -> bool {
+        self.state != PullState::Open
+    }
+
+    /// What a status holds for. Another failed run of a check, or another review, is another reason.
+    fn reasons(&self, status: PullStatus) -> BTreeSet<String> {
+        let head = || format!("head {}", self.head_sha);
         let checks = |state| {
-            let ids = self.checks.iter().filter(|check| check.state == state);
-            let mut ids: Vec<_> = ids
-                .map(|check| format!("{}\n{}", check.name, check.id))
-                .collect();
-            ids.sort_unstable();
-            ids.insert(0, self.head_sha.clone());
-            ids
+            let checks = self.checks.iter().filter(move |check| check.state == state);
+            checks.map(|check| format!("check {}\n{}", check.name, check.id))
         };
         let reviews = |verdict| {
-            let reviews = self.reviewers.iter().filter(|r| r.verdict == verdict);
-            let mut reviews: Vec<_> = reviews
-                .map(|r| format!("{}\n{:?}", r.name, r.review))
-                .collect();
-            reviews.sort_unstable();
-            reviews
+            let reviews = self.reviewers.iter().filter(move |r| r.verdict == verdict);
+            reviews.map(|r| format!("review {}\n{:?}", r.name, r.review))
         };
         match status {
-            PullStatus::ChecksFailed => checks(CheckState::Failed),
-            PullStatus::ChecksRunning => vec![self.head_sha.clone()],
-            PullStatus::ChangesRequested => reviews(Verdict::ChangesRequested),
-            PullStatus::Approved => reviews(Verdict::Approved),
+            PullStatus::ChecksFailed => checks(CheckState::Failed).chain([head()]).collect(),
+            PullStatus::ChecksRunning => [head()].into(),
+            PullStatus::ChangesRequested => reviews(Verdict::ChangesRequested).collect(),
+            PullStatus::Approved => reviews(Verdict::Approved).collect(),
             PullStatus::Conflicts
             | PullStatus::WaitingForReview
             | PullStatus::Merged
-            | PullStatus::Closed => Vec::new(),
+            | PullStatus::Closed => BTreeSet::new(),
         }
     }
 
-    /// A status keeps its time while it holds for the same reason. Otherwise it is new at this reading.
-    pub(crate) fn since(&self, before: Option<(&Self, &PullSince)>) -> PullSince {
-        let statuses = self.statuses().into_iter();
+    /// Fills in when each check result and each verdict was first seen, and returns when each status was. A status
+    /// keeps its time while it holds for the same reasons or for fewer of them, so a failed check that passes on a
+    /// second run leaves the time of the others alone.
+    pub(crate) fn remember(&mut self, before: Option<(&Self, &PullSince)>) -> PullSince {
+        let read_ms = self.read_ms;
+        let earlier = before.map(|(values, _)| values);
+        let same_head = earlier.filter(|values| values.head_sha == self.head_sha);
+        for check in &mut self.checks {
+            let seen = same_head.and_then(|values| {
+                let mut checks = values.checks.iter();
+                checks.find(|c| c.name == check.name && c.id == check.id && c.state == check.state)
+            });
+            check.seen_ms = seen.map_or(read_ms, |seen| seen.seen_ms);
+        }
+        for reviewer in &mut self.reviewers {
+            let seen = earlier.and_then(|values| {
+                let mut reviewers = values.reviewers.iter();
+                reviewers.find(|r| {
+                    (&r.name, r.verdict, r.review)
+                        == (&reviewer.name, reviewer.verdict, reviewer.review)
+                })
+            });
+            reviewer.seen_ms = seen.map_or(read_ms, |seen| seen.seen_ms);
+        }
         let kept = |status: PullStatus| {
             let (values, since) = before?;
-            let same = values.evidence(status) == self.evidence(status);
-            since.get(&status).copied().filter(|_| same)
+            let fewer = self.reasons(status).is_subset(&values.reasons(status));
+            since.get(&status).copied().filter(|_| fewer)
         };
-        let since = |status| (status, kept(status).unwrap_or(self.read_ms));
-        statuses.map(since).collect()
+        let statuses = self.statuses().into_iter();
+        statuses
+            .map(|status| (status, kept(status).unwrap_or(read_ms)))
+            .collect()
     }
 }
 
@@ -202,6 +230,7 @@ mod tests {
             head_sha: "a1".into(),
             checks: Vec::new(),
             reviewers: Vec::new(),
+            closed_ms: None,
             read_ms: 1_000,
         }
     }
@@ -212,6 +241,7 @@ mod tests {
             state,
             url: None,
             id,
+            seen_ms: 0,
         }
     }
 
@@ -220,6 +250,7 @@ mod tests {
             name: name.into(),
             verdict,
             review,
+            seen_ms: 0,
         }
     }
 
@@ -265,36 +296,80 @@ mod tests {
         assert_eq!(values.statuses(), [S::Closed]);
     }
 
+    fn read(values: &PullValues, read_ms: u64, change: impl FnOnce(&mut PullValues)) -> PullValues {
+        let mut read = PullValues {
+            read_ms,
+            ..values.clone()
+        };
+        change(&mut read);
+        read
+    }
+
     #[test]
     fn a_status_keeps_its_time_until_it_holds_for_another_reason() {
         let mut first = open();
         first.checks = vec![check("build", CheckState::Failed, 3)];
-        let since = first.since(None);
+        let since = first.remember(None);
         assert_eq!(since[&PullStatus::ChecksFailed], 1_000);
+        assert_eq!(first.checks[0].seen_ms, 1_000);
 
-        let mut again = first.clone();
-        again.read_ms = 2_000;
-        assert_eq!(
-            again.since(Some((&first, &since)))[&PullStatus::ChecksFailed],
-            1_000
-        );
+        let mut again = read(&first, 2_000, |_| {});
+        let since = again.remember(Some((&first, &since)));
+        assert_eq!(since[&PullStatus::ChecksFailed], 1_000);
+        assert_eq!(again.checks[0].seen_ms, 1_000);
 
-        let mut rerun = again.clone();
-        rerun.read_ms = 3_000;
-        rerun.checks = vec![check("build", CheckState::Failed, 9)];
-        let after_rerun = rerun.since(Some((&again, &since)));
+        let mut rerun = read(&again, 3_000, |v| {
+            v.checks = vec![check("build", CheckState::Failed, 9)];
+        });
+        let after_rerun = rerun.remember(Some((&again, &since)));
         assert_eq!(after_rerun[&PullStatus::ChecksFailed], 3_000);
+        assert_eq!(rerun.checks[0].seen_ms, 3_000);
 
-        let mut pushed = rerun.clone();
-        pushed.read_ms = 4_000;
-        pushed.head_sha = "b2".into();
+        let mut pushed = read(&rerun, 4_000, |v| v.head_sha = "b2".into());
+        let after_push = pushed.remember(Some((&rerun, &after_rerun)));
+        assert_eq!(after_push[&PullStatus::ChecksFailed], 4_000);
+        assert_eq!(after_push[&PullStatus::WaitingForReview], 1_000);
         assert_eq!(
-            pushed.since(Some((&rerun, &after_rerun)))[&PullStatus::ChecksFailed],
-            4_000
+            pushed.checks[0].seen_ms, 4_000,
+            "an ID counts on one commit only"
         );
+    }
+
+    #[test]
+    fn a_status_that_holds_for_fewer_reasons_keeps_its_time() {
+        let mut first = open();
+        first.checks = vec![
+            check("build", CheckState::Failed, 3),
+            check("lint", CheckState::Failed, 4),
+        ];
+        first.reviewers = vec![
+            reviewer("Lee Park", Verdict::ChangesRequested, Some(7)),
+            reviewer("Kim Wu", Verdict::ChangesRequested, Some(8)),
+        ];
+        let since = first.remember(None);
+
+        let mut fewer = read(&first, 2_000, |v| {
+            v.checks[0] = check("build", CheckState::Passed, 9);
+            v.reviewers[0] = reviewer("Lee Park", Verdict::Approved, Some(10));
+        });
+        let after = fewer.remember(Some((&first, &since)));
+        assert_eq!(after[&PullStatus::ChecksFailed], 1_000);
+        assert_eq!(after[&PullStatus::ChangesRequested], 1_000);
+        assert_eq!(after[&PullStatus::Approved], 2_000);
+        assert_eq!(fewer.checks[1].seen_ms, 1_000);
+        assert_eq!(fewer.reviewers[1].seen_ms, 1_000);
+        assert_eq!(fewer.reviewers[0].seen_ms, 2_000);
+
+        let mut more = read(&fewer, 3_000, |v| {
+            v.checks.push(check("e2e", CheckState::Failed, 11));
+        });
+        let after = more.remember(Some((&fewer, &after)));
         assert_eq!(
-            pushed.since(Some((&rerun, &after_rerun)))[&PullStatus::WaitingForReview],
-            1_000
+            after[&PullStatus::ChecksFailed],
+            3_000,
+            "a new failure is new"
         );
+        assert_eq!(more.checks[1].seen_ms, 1_000);
+        assert_eq!(more.checks[2].seen_ms, 3_000);
     }
 }

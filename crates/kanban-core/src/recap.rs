@@ -211,7 +211,8 @@ fn read_tail(path: &Path, window: u64) -> Option<String> {
     Some(String::from_utf8_lossy(&buf).into_owned())
 }
 
-fn parse_utc_ms(s: &str) -> Option<u64> {
+/// An RFC 3339 time, such as `2026-12-17T10:00:00+08:00`, in milliseconds since the epoch
+pub fn parse_utc_ms(s: &str) -> Option<u64> {
     let b = s.as_bytes();
     let separators = [(4, b'-'), (7, b'-'), (10, b'T'), (13, b':'), (16, b':')];
     if separators.iter().any(|&(i, c)| b.get(i) != Some(&c)) {

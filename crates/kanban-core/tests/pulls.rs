@@ -1,4 +1,4 @@
-use std::collections::HashSet;
+use std::collections::HashMap;
 use std::fs;
 
 use kanban_core::issues::{GitRemote, IssueServer, IssueTry, ServerAddress};
@@ -64,6 +64,17 @@ impl Fixture {
     }
 
     fn listed(&self, branch: &str, pulls: &[u64], listed_ms: u64) {
+        let branch_tasks = self.to_read(true).branch_tasks;
+        self.listed_for(branch, pulls, listed_ms, branch_tasks);
+    }
+
+    fn listed_for(
+        &self,
+        branch: &str,
+        pulls: &[u64],
+        listed_ms: u64,
+        branch_tasks: HashMap<(String, String), Vec<String>>,
+    ) {
         let found = PullsFound {
             server: self.server.id.clone(),
             branches: vec![BranchListing {
@@ -72,11 +83,13 @@ impl Fixture {
                 server: self.server.id.clone(),
                 pulls: pulls.iter().map(|n| pull(*n)).collect(),
                 listed_ms,
+                tasks: Vec::new(),
             }],
             pulls: pulls
                 .iter()
                 .map(|n| (pull(*n), Ok(open(*n, listed_ms))))
                 .collect(),
+            branch_tasks,
             ..PullsFound::default()
         };
         self.board.pull_copies().record(&found).unwrap();
@@ -103,8 +116,13 @@ impl Fixture {
     }
 
     fn to_read(&self, from_branches: bool) -> PullsToRead {
+        self.to_read_at(from_branches, 100_000)
+    }
+
+    fn to_read_at(&self, from_branches: bool, now_ms: u64) -> PullsToRead {
         let logs = self.board.read_board_logs().unwrap();
-        let snapshot = self.snapshot();
+        let git = StaticGitResolver::default();
+        let snapshot = self.board.project_board(&logs, now_ms, &git, &|_| false);
         let copies = self.board.pull_copies().load();
         let servers = self.board.issue_servers().load().unwrap();
         let origin = |repo_id: &str| {
@@ -134,6 +152,7 @@ fn open(number: u64, read_ms: u64) -> PullValues {
         head_sha: "a1b2c3".into(),
         checks: Vec::new(),
         reviewers: Vec::new(),
+        closed_ms: None,
         read_ms,
     }
 }
@@ -145,6 +164,7 @@ fn failed_build(values: PullValues, id: u64) -> PullValues {
             state: CheckState::Failed,
             url: Some(format!("{GITEA}/acme/web/actions/runs/{id}")),
             id,
+            seen_ms: 0,
         }],
         ..values
     }
@@ -388,7 +408,6 @@ fn copies_that_no_task_has_are_dropped() {
     f.listed(BRANCH, &[482], 1_000);
     let added = PullKey::gitea("dana/web", 12).unwrap();
     f.run(&id, TaskCommand::AddPull(&added));
-    let task_branches: HashSet<_> = [(REPO.to_owned(), BRANCH.to_owned())].into();
     let found = PullsFound {
         server: f.server.id.clone(),
         pulls: vec![(
@@ -399,7 +418,6 @@ fn copies_that_no_task_has_are_dropped() {
                 ..open(12, 3_000)
             }),
         )],
-        task_branches: Some(task_branches),
         ..PullsFound::default()
     };
     f.board.pull_copies().record(&found).unwrap();
@@ -462,7 +480,7 @@ fn a_round_lists_the_repositories_of_open_tasks_and_reads_what_can_still_change(
     assert_eq!(to_read.pulls, [pull(12), pull(470)]);
     assert_eq!(to_read.declined, [pull(482)].into());
     assert_eq!(
-        to_read.task_branches.len(),
+        to_read.branch_tasks.len(),
         4,
         "done and archived tasks keep their listings"
     );
@@ -505,11 +523,13 @@ fn the_values_keep_reviewers_and_checks() {
             name: "Lee Park".into(),
             verdict: Verdict::ChangesRequested,
             review: Some(3),
+            seen_ms: 2_000,
         },
         PullReviewer {
             name: "Sam Ortiz".into(),
             verdict: Verdict::Waiting,
             review: None,
+            seen_ms: 2_000,
         },
     ];
     f.read(PullValues {
@@ -543,6 +563,7 @@ fn the_handoff_names_each_pull_request_with_its_state_and_failed_checks() {
         state: CheckState::Failed,
         url: Some("javascript:alert(1)".into()),
         id: 10,
+        seen_ms: 0,
     });
     f.read(values);
     let text = f.board.task_detail(&id, 121_000).unwrap().handoff;
@@ -556,4 +577,59 @@ fn the_handoff_names_each_pull_request_with_its_state_and_failed_checks() {
     ];
     assert!(text.contains(&lines.join("\n")), "{text}");
     assert!(!text.contains("no other record"), "{text}");
+}
+
+#[test]
+fn a_task_keeps_what_was_found_for_it_when_its_branch_leaves_the_logs() {
+    let f = Fixture::new();
+    let id = f.task_on(BRANCH);
+    let branch_tasks: HashMap<_, _> = [(
+        (REPO.to_owned(), "feature/expired".to_owned()),
+        vec![id.clone()],
+    )]
+    .into();
+    f.listed_for("feature/expired", &[470], 1_000, branch_tasks);
+    f.listed(BRANCH, &[482], 2_000);
+    assert_eq!(f.shown(&id), ["acme/web#482", "acme/web#470"]);
+    let file = f.json("pulls.json");
+    assert_eq!(file["branches"].as_array().unwrap().len(), 2);
+    assert!(file["pulls"].get("gitea:acme/web#470").is_some());
+}
+
+#[test]
+fn a_branch_of_the_same_name_brings_no_pull_request_that_closed_before_the_task_began() {
+    let f = Fixture::new();
+    let id = f.task_on(BRANCH);
+    let created_ms = f.task(&id).created_ms;
+    f.run(&id, TaskCommand::AddPull(&pull(300)));
+    f.listed(BRANCH, &[300, 400, 482, 483], 1_000);
+    let closed = |number, closed_ms, state| PullValues {
+        state,
+        closed_ms: Some(closed_ms),
+        ..open(number, 2_000)
+    };
+    f.read(closed(300, created_ms - 1, PullState::Merged));
+    f.read(closed(400, created_ms - 1, PullState::Merged));
+    f.read(closed(482, created_ms + 1, PullState::Merged));
+    f.read(closed(483, created_ms - 1, PullState::Open));
+    assert_eq!(
+        f.shown(&id),
+        ["acme/web#483", "acme/web#482", "acme/web#300"],
+        "one added by hand stays"
+    );
+}
+
+#[test]
+fn a_closed_pull_request_of_an_open_task_is_read_again_after_an_hour_and_last() {
+    let f = Fixture::new();
+    let id = f.task_on(BRANCH);
+    f.run(&id, TaskCommand::AddPull(&pull(12)));
+    f.listed(BRANCH, &[482], 1_000);
+    f.read(PullValues {
+        state: PullState::Closed,
+        ..open(12, 1_000)
+    });
+    assert_eq!(f.to_read(true).pulls, [pull(482)]);
+    let an_hour_on = 1_000 + 60 * 60 * 1000;
+    assert_eq!(f.to_read_at(true, an_hour_on).pulls, [pull(482), pull(12)]);
 }

@@ -107,10 +107,13 @@ fn pull_json(number: u64, branch: &str) -> Value {
         "draft": false,
         "mergeable": true,
         "merged": false,
-        "base": {"ref": "main", "sha": "f0f0f0f0", "repo_id": 1, "repo": {"full_name": "acme/web"}},
-        "head": {"ref": branch, "sha": SHA, "repo_id": 1, "repo": {"full_name": "acme/web"}},
-        "requested_reviewers": [{"login": "sam", "full_name": "Sam Ortiz"}],
-        "requested_reviewers_teams": [],
+        "base": {"label": "main", "ref": "main", "sha": "f0f0f0f0", "repo_id": 1,
+            "repo": {"full_name": "acme/web"}},
+        "head": {"label": branch, "ref": branch, "sha": SHA, "repo_id": 1,
+            "repo": {"full_name": "acme/web"}},
+        "requested_reviewers": [{"login": "kim", "full_name": ""}],
+        "requested_reviewers_teams": [{"name": "web-owners"}],
+        "updated_at": "2026-12-01T10:00:00+08:00",
     })
 }
 
@@ -124,6 +127,14 @@ fn statuses(states: &[(&str, &str, u64)]) -> Value {
 
 fn review(id: u64, login: &str, name: &str, state: &str) -> Value {
     json!({"id": id, "user": {"login": login, "full_name": name}, "state": state, "dismissed": false})
+}
+
+fn merged(pull: &mut Value) {
+    pull["state"] = "closed".into();
+    pull["merged"] = true.into();
+    pull["mergeable"] = false.into();
+    pull["merged_at"] = "2026-12-02T10:00:00+08:00".into();
+    pull["closed_at"] = "2026-12-02T10:00:00+08:00".into();
 }
 
 struct Fixture {
@@ -241,9 +252,10 @@ fn a_round_finds_the_pull_request_of_a_task_branch_with_its_checks_and_reviews()
         &reviews_path(482, 1),
         json!([
             review(1, "lee", "Lee Park", "REQUEST_CHANGES"),
-            review(2, "kim", "", "COMMENT")
+            review(2, "kim", "", "COMMENT"),
+            review(3, "sam", "Sam Ortiz", "REQUEST_REVIEW")
         ]),
-        Some(2),
+        Some(3),
     );
 
     assert!(!f.refresh());
@@ -292,8 +304,10 @@ fn a_round_finds_the_pull_request_of_a_task_branch_with_its_checks_and_reviews()
         reviewers,
         [
             ("Lee Park", Verdict::ChangesRequested),
-            ("Sam Ortiz", Verdict::Waiting)
-        ]
+            ("Sam Ortiz", Verdict::Waiting),
+            ("web-owners", Verdict::Waiting)
+        ],
+        "Gitea names kim among the requested reviewers because kim commented"
     );
     assert_eq!(f.asked(CHECK), 1);
     assert_eq!(
@@ -384,13 +398,11 @@ fn a_merged_pull_request_is_read_once_more_and_then_no_more() {
     f.refresh();
     assert_eq!(f.pulls(&id)[0].statuses, [PullStatus::Approved]);
 
-    let mut merged = pull_json(482, BRANCH);
-    merged["state"] = "closed".into();
-    merged["merged"] = true.into();
-    merged["mergeable"] = false.into();
+    let mut closed = pull_json(482, BRANCH);
+    merged(&mut closed);
     f.gitea
         .answer_counted(&listing("open", 1), json!([]), Some(0));
-    f.gitea.answer("/api/v1/repos/acme/web/pulls/482", merged);
+    f.gitea.answer("/api/v1/repos/acme/web/pulls/482", closed);
     f.refresh();
     assert_eq!(f.pulls(&id)[0].statuses, [PullStatus::Merged]);
     assert_eq!(
@@ -414,17 +426,28 @@ fn a_merged_pull_request_is_read_once_more_and_then_no_more() {
 fn a_pull_request_that_was_opened_and_merged_between_rounds_is_found_among_the_closed() {
     let f = Fixture::new();
     let id = f.task_on(BRANCH);
-    let mut merged = pull_json(482, BRANCH);
-    merged["state"] = "closed".into();
-    merged["merged"] = true.into();
+    let mut closed = pull_json(482, BRANCH);
+    merged(&mut closed);
+    closed["head"]["ref"] = "refs/pull/482/head".into();
     f.gitea
         .answer_counted(&listing("open", 1), json!([]), Some(0));
-    f.gitea.answer(&listing("closed", 1), json!([merged]));
+    f.gitea.answer(&listing("closed", 1), json!([closed]));
     f.gitea.answer(&status_path(SHA), statuses(&[]));
     f.gitea
         .answer_counted(&reviews_path(482, 1), json!([]), Some(0));
     f.refresh();
-    assert_eq!(f.pulls(&id)[0].statuses, [PullStatus::Merged]);
+    let pull = f.pulls(&id).remove(0);
+    assert_eq!(pull.statuses, [PullStatus::Merged]);
+    let values = pull.values.unwrap();
+    assert_eq!(
+        values.source_branch, BRANCH,
+        "Gitea names the deleted branch in label only"
+    );
+    assert_eq!(
+        values.closed_ms,
+        Some(1_796_176_800_000),
+        "2026-12-02T10:00:00+08:00"
+    );
 }
 
 #[test]
@@ -489,7 +512,7 @@ fn the_latest_review_of_each_reviewer_decides_and_the_last_pages_are_read() {
         [
             ("Lee Park", Verdict::Approved),
             ("Kim Wu", Verdict::Waiting),
-            ("Sam Ortiz", Verdict::Waiting)
+            ("web-owners", Verdict::Waiting)
         ]
     );
     assert_eq!(f.asked(&reviews_path(482, 2)), 0, "only the last two pages");
@@ -591,4 +614,121 @@ fn a_second_page_of_reviews_costs_one_request() {
     assert_eq!(f.pulls(&id)[0].statuses, [PullStatus::Approved]);
     assert_eq!(f.asked(&reviews_path(482, 1)), 1);
     assert_eq!(f.asked(&reviews_path(482, 2)), 1);
+}
+
+#[test]
+fn a_page_of_reviews_holds_what_the_server_puts_on_it() {
+    let f = Fixture::new();
+    let id = f.task_on(BRANCH);
+    f.open_pulls(vec![pull_json(482, BRANCH)]);
+    f.gitea.answer(&status_path(SHA), statuses(&[]));
+    let page = |ids: std::ops::RangeInclusive<u64>, state: &str| {
+        let reviews = ids.map(|n| review(n, "lee", "Lee Park", state));
+        json!(reviews.collect::<Vec<_>>())
+    };
+    f.gitea
+        .answer_counted(&reviews_path(482, 1), page(1..=30, "APPROVED"), Some(61));
+    f.gitea
+        .answer_counted(&reviews_path(482, 2), page(31..=60, "APPROVED"), Some(61));
+    f.gitea.answer_counted(
+        &reviews_path(482, 3),
+        page(61..=61, "REQUEST_CHANGES"),
+        Some(61),
+    );
+    f.refresh();
+    assert_eq!(f.pulls(&id)[0].statuses, [PullStatus::ChangesRequested]);
+    assert_eq!(f.asked(&reviews_path(482, 3)), 1);
+}
+
+#[test]
+fn the_order_of_the_server_decides_which_review_is_the_latest() {
+    let f = Fixture::new();
+    let id = f.task_on(BRANCH);
+    f.open_pulls(vec![pull_json(482, BRANCH)]);
+    f.gitea.answer(&status_path(SHA), statuses(&[]));
+    f.gitea.answer_counted(
+        &reviews_path(482, 1),
+        json!([
+            review(20, "lee", "Lee Park", "APPROVED"),
+            review(15, "lee", "Lee Park", "REQUEST_CHANGES")
+        ]),
+        Some(2),
+    );
+    f.refresh();
+    assert_eq!(f.pulls(&id)[0].statuses, [PullStatus::ChangesRequested]);
+}
+
+#[test]
+fn a_round_reads_a_bounded_number_of_pull_requests_and_the_new_ones_first() {
+    let f = Fixture::new();
+    let id = f.task_on(BRANCH);
+    let many = kanban_core::pulls::PULLS_PER_ROUND as u64 + 5;
+    f.open_pulls((1..=many).map(|n| pull_json(n, BRANCH)).collect());
+    f.gitea.answer(&status_path(SHA), statuses(&[]));
+    for n in 1..=many {
+        f.gitea
+            .answer_counted(&reviews_path(n, 1), json!([]), Some(0));
+    }
+    let read = |f: &Fixture| {
+        let pulls = f.pulls(&id).into_iter();
+        pulls.filter(|pull| pull.values.is_some()).count()
+    };
+    f.refresh();
+    assert_eq!(read(&f), kanban_core::pulls::PULLS_PER_ROUND);
+    f.refresh();
+    assert_eq!(read(&f), many as usize, "those left come first");
+    assert_eq!(
+        f.asked(&status_path(SHA)),
+        2 * kanban_core::pulls::PULLS_PER_ROUND
+    );
+}
+
+#[test]
+fn a_closed_pull_request_added_by_hand_is_read_again_after_an_hour() {
+    let f = Fixture::new();
+    let id = f.task_on(BRANCH);
+    let fork = PullKey::gitea("dana/web", 12).unwrap();
+    f.board
+        .task_op(TaskCommand::AddPull(&fork), &id, None, "user", 2)
+        .unwrap();
+    let mut closed = pull_json(12, "fix-redirect");
+    closed["base"]["repo"]["full_name"] = "dana/web".into();
+    closed["head"]["repo_id"] = 9.into();
+    closed["state"] = "closed".into();
+    closed["closed_at"] = "2026-12-02T10:00:00+08:00".into();
+    f.gitea
+        .answer("/api/v1/repos/dana/web/pulls/12", closed.clone());
+    f.gitea.answer(
+        &format!("/api/v1/repos/dana/web/commits/{SHA}/status?limit=50"),
+        statuses(&[]),
+    );
+    f.gitea.answer_counted(
+        "/api/v1/repos/dana/web/pulls/12/reviews?limit=50&page=1",
+        json!([]),
+        Some(0),
+    );
+    let only_the_fork = |f: &Fixture| PullsToRead {
+        repositories: Vec::new(),
+        ..f.to_read()
+    };
+    f.refresh_from(&only_the_fork(&f));
+    assert_eq!(f.pulls(&id)[0].statuses, [PullStatus::Closed]);
+    assert_eq!(only_the_fork(&f).pulls, [], "closed a moment ago");
+
+    let an_hour_later = kanban_core::now_ms() + 60 * 60 * 1000;
+    let logs = f.board.read_board_logs().unwrap();
+    let snapshot = f
+        .board
+        .project_board(&logs, an_hour_later, &NoGit, &|_| false);
+    let servers = f.board.issue_servers().load().unwrap();
+    let copies = f.board.pull_copies().load();
+    let later = logs
+        .pulls_to_read(&snapshot, &copies, &servers, true, |_| None)
+        .unwrap();
+    assert_eq!(later.pulls, [fork]);
+
+    closed["state"] = "open".into();
+    f.gitea.answer("/api/v1/repos/dana/web/pulls/12", closed);
+    f.refresh_from(&later);
+    assert_eq!(f.pulls(&id)[0].statuses, [PullStatus::WaitingForReview]);
 }

@@ -52,8 +52,9 @@ impl PullCopy {
             Ok(read) => match saved_values {
                 Some(saved) if is_newer(saved.read_ms, read.read_ms) => (Some(saved), saved_since),
                 saved => {
-                    let since = read.since(saved.as_ref().map(|saved| (saved, &saved_since)));
-                    (Some(read.clone()), since)
+                    let mut read = read.clone();
+                    let since = read.remember(saved.as_ref().map(|saved| (saved, &saved_since)));
+                    (Some(read), since)
                 }
             },
             Err(_) => (saved_values, saved_since),
@@ -76,6 +77,10 @@ pub struct BranchListing {
     /// Its pull requests from every listing so far, because a listing has only the open and the latest closed ones.
     pub pulls: Vec<PullKey>,
     pub listed_ms: u64,
+    /// Every task that had the branch at a listing. A task keeps what was found for it when its sessions leave the
+    /// logs. The copy fills it in.
+    #[serde(default)]
+    pub tasks: Vec<String>,
 }
 
 impl BranchListing {
@@ -83,22 +88,22 @@ impl BranchListing {
         self.repo_id == repo_id && self.branch == branch
     }
 
-    fn merged(saved: Option<Self>, listed: &Self) -> Self {
+    fn merged(saved: Option<Self>, listed: &Self, tasks: &[String]) -> Self {
+        let mut merged = listed.clone();
+        merged.tasks = tasks.to_vec();
         let Some(saved) = saved.filter(|saved| saved.server == listed.server) else {
-            return listed.clone();
+            return merged;
         };
-        let mut pulls = listed.pulls.clone();
-        pulls.extend(
-            saved
-                .pulls
-                .into_iter()
-                .filter(|key| !listed.pulls.contains(key)),
-        );
-        Self {
-            pulls,
-            listed_ms: saved.listed_ms.max(listed.listed_ms),
-            ..listed.clone()
-        }
+        let older = saved.pulls.into_iter();
+        merged
+            .pulls
+            .extend(older.filter(|key| !listed.pulls.contains(key)));
+        let earlier = saved.tasks.into_iter();
+        merged
+            .tasks
+            .extend(earlier.filter(|task| !tasks.contains(task)));
+        merged.listed_ms = saved.listed_ms.max(listed.listed_ms);
+        merged
     }
 }
 
@@ -190,6 +195,21 @@ impl PullCopies {
         listings.find(|listing| listing.is_of(repo_id, branch) && listing.server == server)
     }
 
+    /// The listings of `server` for a branch that the task has now or had at a listing
+    pub(crate) fn listings_of<'a>(
+        &'a self,
+        task: &'a str,
+        branches: &'a [(String, String)],
+        server: &'a str,
+    ) -> impl Iterator<Item = &'a BranchListing> {
+        self.branches.iter().filter(move |listing| {
+            let has_branch = branches
+                .iter()
+                .any(|(repo_id, branch)| listing.is_of(repo_id, branch));
+            listing.server == server && (has_branch || listing.tasks.iter().any(|t| t == task))
+        })
+    }
+
     /// The last try of a round, which says whether the token can read pull requests at all
     pub fn server_try(&self, servers: &IssueServers) -> Option<IssueTry> {
         let saved = self.server.as_ref()?;
@@ -259,8 +279,8 @@ pub struct PullsFound {
     pub pulls: Vec<(PullKey, Result<PullValues, FailedRead>)>,
     pub branches: Vec<BranchListing>,
     pub server_try: Option<IssueTry>,
-    /// The branches of every task, done and archived ones too. None keeps every listing.
-    pub task_branches: Option<HashSet<(String, String)>>,
+    /// The tasks that have each branch now, done and archived ones too, by repository ID and branch
+    pub branch_tasks: HashMap<(String, String), Vec<String>>,
 }
 
 /// The servers can fill `pulls.json` again, so the board goes on without it.
@@ -309,12 +329,14 @@ impl PullCopyStore {
                 .iter()
                 .position(|saved| saved.is_of(&listed.repo_id, &listed.branch));
             let saved = at.map(|at| copies.branches.remove(at));
-            copies.branches.push(BranchListing::merged(saved, listed));
-        }
-        if let Some(task_branches) = &found.task_branches {
-            copies.branches.retain(|listing| {
-                task_branches.contains(&(listing.repo_id.clone(), listing.branch.clone()))
-            });
+            let branch = (listed.repo_id.clone(), listed.branch.clone());
+            let tasks = found
+                .branch_tasks
+                .get(&branch)
+                .map_or(&[][..], Vec::as_slice);
+            copies
+                .branches
+                .push(BranchListing::merged(saved, listed, tasks));
         }
         if let Some(last_try) = found.server_try {
             let saved = copies.server.take().filter(|saved| {
@@ -329,6 +351,9 @@ impl PullCopyStore {
         }
         // Read under the lock: a writer adds a pull request to its task first and records it after.
         let ledger = TaskStore::new(&self.dir).load()?;
+        copies
+            .branches
+            .retain(|listing| listing.tasks.iter().any(|task| ledger.get(task).is_some()));
         let added = ledger.tasks.iter().flat_map(|task| &task.added_pulls);
         let listed = copies.branches.iter().flat_map(|listing| &listing.pulls);
         let wanted: HashSet<&PullKey> = added.chain(listed).collect();

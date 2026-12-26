@@ -9,10 +9,12 @@ use crate::git::is_default_branch;
 use crate::issues::{GitRemote, IssueServers};
 use crate::task::{TaskLedger, TaskStatus};
 
-/// A round lists the repositories that were listed longest ago first, and reads the pull requests that were read
-/// longest ago first. Each listing costs up to four requests and each pull request up to four.
+/// A round lists the repositories that were listed longest ago first. Each listing costs up to four requests.
 const MAX_REPOSITORIES: usize = 10;
-const MAX_PULLS: usize = 30;
+/// The pull requests that a round reads, those found by its listings included. Each costs up to five requests.
+pub const PULLS_PER_ROUND: usize = 30;
+/// A closed pull request can be opened again. A listing sees that for a branch, but not for one added by hand.
+const CLOSED_AGAIN_MS: u64 = 60 * 60 * 1000;
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct TaskBranch {
@@ -32,11 +34,12 @@ pub struct PullsToRead {
     /// The ID of the Gitea connection
     pub server: String,
     pub repositories: Vec<RepositoryToList>,
-    /// Pull requests that are open, or were never read, as far as Kanban knows
+    /// Pull requests that can still change, the one that most needs a read first
     pub pulls: Vec<PullKey>,
     /// A listing finds them again, and the round reads them no further.
     pub declined: HashSet<PullKey>,
-    pub task_branches: HashSet<(String, String)>,
+    /// The tasks that have each branch, done and archived ones too, by repository ID and branch
+    pub branch_tasks: HashMap<(String, String), Vec<String>>,
 }
 
 /// Every branch counts, from the task's sessions as well as its bindings, except `main`.
@@ -60,6 +63,14 @@ fn task_branches(task: &TaskView) -> Vec<TaskBranch> {
     branches
 }
 
+/// A pull request that a branch found and that was merged or closed before the task began is of another task on a
+/// branch of the same name.
+fn is_of_another_task(pull: &TaskPull, task: &TaskView) -> bool {
+    let values = pull.values.as_ref().filter(|values| values.is_final());
+    let closed_ms = values.and_then(|values| values.closed_ms);
+    !pull.added && closed_ms.is_some_and(|closed_ms| closed_ms < task.created_ms)
+}
+
 /// With `from_branches` off only the pull requests added by hand count.
 pub(crate) fn fill_pulls(
     snapshot: &mut BoardSnapshot,
@@ -78,13 +89,17 @@ pub(crate) fn fill_pulls(
             continue;
         };
         let added = saved.added_pulls.iter().map(|key| (key.clone(), true));
-        let branches = gitea.map(|_| task_branches(task)).unwrap_or_default();
-        let listings = branches
-            .iter()
-            .filter_map(|branch| copies.listing(&branch.repo_id, &branch.branch, &gitea?.id));
+        let branches: Vec<_> = task_branches(task)
+            .into_iter()
+            .map(|branch| (branch.repo_id, branch.branch))
+            .collect();
+        let listings = gitea
+            .into_iter()
+            .flat_map(|gitea| copies.listings_of(&task.id, &branches, &gitea.id));
         let found = listings.flat_map(|listing| &listing.pulls);
         let keys = added.chain(found.map(|key| (key.clone(), false)));
         let mut pulls = copies.task_pulls(keys, &saved.declined_pulls);
+        pulls.retain(|pull| !is_of_another_task(pull, task));
         pulls.sort_by_key(|pull| {
             let status = pull.status();
             (status.is_none(), status, Reverse(pull.key.number()))
@@ -93,14 +108,22 @@ pub(crate) fn fill_pulls(
     }
 }
 
-fn is_open(pull: &TaskPull) -> bool {
-    pull.values
-        .as_ref()
-        .is_none_or(|values| values.state == PullState::Open)
+fn branch_tasks<'a>(
+    tasks: impl Iterator<Item = &'a TaskView>,
+) -> HashMap<(String, String), Vec<String>> {
+    let mut branch_tasks: HashMap<(String, String), Vec<String>> = HashMap::new();
+    for task in tasks {
+        for branch in task_branches(task) {
+            let tasks = branch_tasks.entry((branch.repo_id, branch.branch));
+            tasks.or_default().push(task.id.clone());
+        }
+    }
+    branch_tasks
 }
 
-/// The repository of each open task's branches, and the pull requests that can still change: those of the open tasks,
-/// and those of the done ones that were open when last read. Archived tasks wait until they are restored.
+/// The repository of each open task's branches, and the pull requests that can still change. First come those of the
+/// open tasks, then those of the done tasks that were open when last read, and last the closed ones of open tasks once
+/// an hour. Within each, the one tried longest ago comes first. Archived tasks wait until they are restored.
 pub(crate) fn pulls_to_read(
     snapshot: &BoardSnapshot,
     ledger: &TaskLedger,
@@ -148,27 +171,38 @@ pub(crate) fn pulls_to_read(
     repositories.sort_by_cached_key(listed_ms);
     repositories.truncate(MAX_REPOSITORIES);
 
-    let mut pulls: Vec<&TaskPull> = Vec::new();
+    let tried_ms = |pull: &TaskPull| pull.last_try.map_or(0, |last| last.ts_ms);
+    let rank = |pull: &TaskPull, done: bool| {
+        let state = pull.values.as_ref().map(|values| values.state);
+        match (done, state) {
+            (false, None | Some(PullState::Open)) => Some(0),
+            (true, Some(PullState::Open)) => Some(1),
+            (false, Some(PullState::Closed))
+                if snapshot.now_ms.saturating_sub(tried_ms(pull)) >= CLOSED_AGAIN_MS =>
+            {
+                Some(2)
+            }
+            _ => None,
+        }
+    };
+    let mut pulls: Vec<(u8, &TaskPull)> = Vec::new();
     for task in &snapshot.tasks {
         let done = task.status == TaskStatus::Done;
-        let changing = task.pulls.iter().filter(|pull| match done {
-            true => pull
-                .values
-                .as_ref()
-                .is_some_and(|v| v.state == PullState::Open),
-            false => is_open(pull),
-        });
-        for pull in changing {
-            if !pulls.iter().any(|saved| saved.key == pull.key) {
-                pulls.push(pull);
+        for pull in &task.pulls {
+            let Some(rank) = rank(pull, done) else {
+                continue;
+            };
+            match pulls.iter_mut().find(|(_, saved)| saved.key == pull.key) {
+                Some(saved) => saved.0 = saved.0.min(rank),
+                None => pulls.push((rank, pull)),
             }
         }
     }
-    pulls.sort_by_key(|pull| {
+    pulls.sort_by_key(|(rank, pull)| {
         let read_ms = pull.values.as_ref().map(|values| values.read_ms);
-        (pull.last_try.map(|last| last.ts_ms), read_ms)
+        (*rank, pull.last_try.map(|last| last.ts_ms), read_ms)
     });
-    pulls.truncate(MAX_PULLS);
+    pulls.truncate(PULLS_PER_ROUND);
 
     let wanted: HashSet<&PullKey> = snapshot
         .tasks
@@ -181,15 +215,15 @@ pub(crate) fn pulls_to_read(
     Some(PullsToRead {
         server: gitea.id.clone(),
         repositories,
-        pulls: pulls.into_iter().map(|pull| pull.key.clone()).collect(),
+        pulls: pulls
+            .into_iter()
+            .map(|(_, pull)| pull.key.clone())
+            .collect(),
         declined: declined
             .filter(|key| !wanted.contains(key))
             .cloned()
             .collect(),
-        task_branches: all_tasks
-            .flat_map(task_branches)
-            .map(|branch| (branch.repo_id, branch.branch))
-            .collect(),
+        branch_tasks: branch_tasks(all_tasks),
     })
 }
 

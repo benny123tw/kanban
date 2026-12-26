@@ -2,6 +2,7 @@
 
 use kanban_core::issues::is_web_address;
 use kanban_core::pulls::{CheckState, PullCheck, PullReviewer, Verdict};
+use kanban_core::recap::parse_utc_ms;
 use kanban_core::{now_ms, IssueProblem, IssueSystem, PullKey, PullState, PullValues};
 use serde::de::IgnoredAny;
 use serde::Deserialize;
@@ -12,7 +13,7 @@ use crate::http::Failure;
 
 mod round;
 
-/// Gitea's own maximum unless an admin sets another
+/// Gitea's own maximum. An admin can set a smaller one, so a page can hold fewer.
 pub(crate) const PAGE: u64 = 50;
 /// A pull request with more reviews has its first ones left out, which are the oldest.
 const REVIEW_PAGES: u64 = 2;
@@ -31,10 +32,15 @@ pub(crate) struct GiteaPull {
     merged: bool,
     pub base: Branch,
     pub head: Branch,
-    #[serde(default)]
-    requested_reviewers: Option<Vec<User>>,
+    /// Gitea also counts a reviewer who only commented, so the reviews say who was asked.
     #[serde(default)]
     requested_reviewers_teams: Option<Vec<Team>>,
+    #[serde(default)]
+    updated_at: Option<String>,
+    #[serde(default)]
+    closed_at: Option<String>,
+    #[serde(default)]
+    merged_at: Option<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
@@ -46,8 +52,12 @@ enum State {
 
 #[derive(Debug, Clone, Deserialize)]
 pub(crate) struct Branch {
-    #[serde(rename = "ref")]
-    pub name: String,
+    /// The branch, also once it is deleted. Empty for a pull request pushed with AGit, which has no branch.
+    #[serde(default)]
+    label: String,
+    /// `refs/pull/N/head` once the branch is deleted
+    #[serde(rename = "ref", default)]
+    git_ref: String,
     #[serde(default)]
     sha: String,
     #[serde(default)]
@@ -110,6 +120,15 @@ struct Status {
     context: String,
 }
 
+impl Branch {
+    pub fn name(&self) -> &str {
+        match self.label.as_str() {
+            "" => &self.git_ref,
+            label => label,
+        }
+    }
+}
+
 impl GiteaPull {
     pub fn is_open(&self) -> bool {
         self.state == State::Open && !self.merged
@@ -132,6 +151,16 @@ impl GiteaPull {
         let repository = self.base.repo.as_ref().map(|repo| repo.full_name.as_str());
         let repository = repository.filter(|name| PullKey::is_repository(name));
         PullKey::gitea(repository.unwrap_or(asked), self.number)
+    }
+
+    /// When Gitea last changed it, which a new commit, a review, or a comment does, and a check does not
+    pub fn updated_ms(&self) -> Option<u64> {
+        parse_utc_ms(self.updated_at.as_deref()?)
+    }
+
+    fn closed_ms(&self) -> Option<u64> {
+        let closed = self.merged_at.as_deref().or(self.closed_at.as_deref());
+        parse_utc_ms(closed?).filter(|_| !self.is_open())
     }
 
     /// A SHA, so that it is safe in the path of a request
@@ -195,13 +224,14 @@ impl Connection {
             url: self.client().address().pull_url(key),
             state: pull.state(),
             draft: pull.draft,
-            source_branch: one_line(&pull.head.name),
-            target_branch: one_line(&pull.base.name),
+            source_branch: one_line(pull.head.name()),
+            target_branch: one_line(pull.base.name()),
             from_fork: pull.is_from_fork(),
             conflicts: is_open && !pull.draft && !pull.mergeable,
             head_sha: pull.head_sha().unwrap_or_default().to_owned(),
             checks,
             reviewers,
+            closed_ms: pull.closed_ms(),
             read_ms: now_ms(),
             key: key.clone(),
         })
@@ -220,7 +250,8 @@ impl Connection {
         Ok(statuses.filter_map(check).collect())
     }
 
-    /// The last pages, because Gitea lists the oldest reviews first.
+    /// The last pages, because Gitea lists the oldest reviews first. The first page says how many a page holds. It
+    /// leaves out the pending reviews of others, which can make Kanban ask for a page past the last one.
     fn reviewers(&self, key: &PullKey, pull: &GiteaPull) -> Result<Vec<PullReviewer>, ServerError> {
         let page = |page: u64| {
             let path = format!(
@@ -233,7 +264,11 @@ impl Connection {
                 .map_err(|failure| self.pull_error(failure))
         };
         let (first, count) = page(1)?;
-        let pages = count.map_or(1, |count| count.div_ceil(PAGE));
+        let on_a_page = first.len() as u64;
+        let pages = match count {
+            Some(count) if on_a_page > 0 && count > on_a_page => count.div_ceil(on_a_page),
+            _ => 1,
+        };
         let from = pages.saturating_sub(REVIEW_PAGES - 1).max(1);
         let mut reviews = if from == 1 { first } else { Vec::new() };
         for at in from.max(2)..=pages {
@@ -269,18 +304,16 @@ fn check(status: Status) -> Option<PullCheck> {
         state,
         url,
         id: status.id,
+        seen_ms: 0,
     })
 }
 
 /// Each reviewer's latest review that says something decides, unless it was dismissed. A request to review that came
-/// after it makes the reviewer one that the pull request waits for again.
+/// after it makes the reviewer one that the pull request waits for again. Gitea lists them in the order they were
+/// submitted, which is also `submitted_at`, and a pending review that is submitted later keeps its place and its ID.
 fn reviewers(reviews: Vec<Review>, pull: &GiteaPull) -> Vec<PullReviewer> {
     let mut reviewers = Reviewers::default();
-    let mut reviews: Vec<_> = reviews
-        .into_iter()
-        .filter(|review| !review.dismissed)
-        .collect();
-    reviews.sort_by_key(|review| review.id);
+    let reviews = reviews.into_iter().filter(|review| !review.dismissed);
     for review in reviews {
         let verdict = match review.state.as_str() {
             "APPROVED" => Verdict::Approved,
@@ -295,13 +328,8 @@ fn reviewers(reviews: Vec<Review>, pull: &GiteaPull) -> Vec<PullReviewer> {
         };
         reviewers.decide(who, verdict, Some(review.id));
     }
-    let users = pull
-        .requested_reviewers
-        .iter()
-        .flatten()
-        .map(Reviewers::user);
     let teams = pull.requested_reviewers_teams.iter().flatten();
-    for who in users.chain(teams.map(Reviewers::team)) {
+    for who in teams.map(Reviewers::team) {
         if !reviewers.0.iter().any(|(saved, _)| *saved == who.0) {
             reviewers.decide(who, Verdict::Waiting, None);
         }
@@ -332,6 +360,7 @@ impl Reviewers {
             name,
             verdict,
             review,
+            seen_ms: 0,
         };
         self.0.push((who, reviewer));
     }

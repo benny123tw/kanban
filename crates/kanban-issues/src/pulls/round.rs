@@ -8,6 +8,7 @@ use std::thread;
 use kanban_core::issues::{IssueServer, IssueTry};
 use kanban_core::pulls::{
     BranchListing, PullCopies, PullCopyStore, PullsFound, PullsToRead, RepositoryToList,
+    PULLS_PER_ROUND,
 };
 use kanban_core::{now_ms, BoardError, FailedRead, IssueProblem, IssueSystem, PullKey, PullValues};
 
@@ -31,6 +32,9 @@ enum Found {
 impl<S: TokenStore> Issues<S> {
     /// Asks the connected Gitea server about `to_read` and saves what it answers as it comes. True means that the server
     /// did not answer at all, so another try can go better soon.
+    ///
+    /// Run it after [`Issues::refresh`] and not beside it: each sends up to [`REQUESTS_AT_ONCE_PER_SERVER`] requests at
+    /// once, and together they would send twice as many to one server.
     pub fn refresh_pulls(
         &self,
         to_read: &PullsToRead,
@@ -56,7 +60,7 @@ impl<S: TokenStore> Issues<S> {
             }
             let mut record = PullsFound {
                 server: server.id.clone(),
-                task_branches: Some(to_read.task_branches.clone()),
+                branch_tasks: to_read.branch_tasks.clone(),
                 ..PullsFound::default()
             };
             for found in found {
@@ -197,7 +201,7 @@ impl Round<'_> {
             for branch in &repository.branches {
                 let of_branch = pulls
                     .iter()
-                    .filter(|pull| pull.head.name == branch.branch && !pull.is_from_fork());
+                    .filter(|pull| pull.head.name() == branch.branch && !pull.is_from_fork());
                 let keys = of_branch.filter_map(|pull| pull.key(&repository.repository));
                 let listing = BranchListing {
                     repo_id: branch.repo_id.clone(),
@@ -205,6 +209,7 @@ impl Round<'_> {
                     server: self.server.to_owned(),
                     pulls: keys.collect(),
                     listed_ms,
+                    tasks: Vec::new(),
                 };
                 found.extend(listing.pulls.iter().cloned());
                 let _ = self.send.send(Found::Listing(listing));
@@ -217,9 +222,14 @@ impl Round<'_> {
         }
         let declined = &self.to_read.declined;
         let found = found.into_iter().filter(|key| !declined.contains(key));
+        let changed =
+            found.filter(|key| items.get(key).is_some_and(|pull| self.changed(key, pull)));
         let mut asked = HashSet::new();
         let mut reads = Vec::new();
-        for key in found.chain(self.to_read.pulls.iter().cloned()) {
+        for key in changed.chain(self.to_read.pulls.iter().cloned()) {
+            if reads.len() == PULLS_PER_ROUND {
+                break;
+            }
             if !asked.insert(key.clone()) {
                 continue;
             }
@@ -256,10 +266,20 @@ impl Round<'_> {
         Ok(pulls)
     }
 
-    /// A merged or closed pull request that was read as such needs no more requests.
+    /// A merged or closed pull request that a listing shows as it was read needs no more requests.
     fn changes(&self, key: &PullKey, pull: &GiteaPull) -> bool {
         let saved = self.saved.values(key);
         pull.is_open() || saved.is_none_or(|saved| saved.state != pull.state())
+    }
+
+    /// New, or changed since it was read, so it comes before the others. A check does not change it, which is why
+    /// the others are read too.
+    fn changed(&self, key: &PullKey, pull: &GiteaPull) -> bool {
+        let Some(saved) = self.saved.values(key) else {
+            return true;
+        };
+        let updated = pull.updated_ms().is_some_and(|ms| ms > saved.read_ms);
+        saved.state != pull.state() || (pull.is_open() && updated)
     }
 
     /// A key whose repository moved keeps the values under the key that was asked for, as an issue that moved does.
@@ -271,18 +291,11 @@ impl Round<'_> {
                 (key.unwrap_or_else(|| asked.clone()), pull)
             }),
         };
-        let values = read.and_then(|(key, pull)| match self.changes(&asked, &pull) {
-            true => self.connection.pull_values(&key, &pull).map(Some),
-            false => Ok(None),
+        let values = read.and_then(|(key, pull)| self.connection.pull_values(&key, &pull));
+        let result = values.map_err(|error| {
+            self.judge(&error);
+            error.failed_read()
         });
-        let result = match values {
-            Ok(None) => return,
-            Ok(Some(values)) => Ok(values),
-            Err(error) => {
-                self.judge(&error);
-                Err(error.failed_read())
-            }
-        };
         let _ = self.send.send(Found::Pull(asked, result));
     }
 }
