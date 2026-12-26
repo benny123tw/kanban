@@ -572,3 +572,23 @@ fn a_round_with_nothing_to_read_asks_nothing() {
     assert!(!f.refresh_from(&to_read));
     assert_eq!(f.paths(), Vec::<String>::new());
 }
+
+#[test]
+fn a_second_page_of_reviews_costs_one_request() {
+    let f = Fixture::new();
+    let id = f.task_on(BRANCH);
+    f.open_pulls(vec![pull_json(482, BRANCH)]);
+    f.gitea.answer(&status_path(SHA), statuses(&[]));
+    let first: Vec<_> = (1..=50)
+        .map(|n| review(n, "lee", "Lee Park", "REQUEST_CHANGES"))
+        .collect();
+    let second = vec![review(51, "lee", "Lee Park", "APPROVED")];
+    f.gitea
+        .answer_counted(&reviews_path(482, 1), json!(first), Some(51));
+    f.gitea
+        .answer_counted(&reviews_path(482, 2), json!(second), Some(51));
+    f.refresh();
+    assert_eq!(f.pulls(&id)[0].statuses, [PullStatus::Approved]);
+    assert_eq!(f.asked(&reviews_path(482, 1)), 1);
+    assert_eq!(f.asked(&reviews_path(482, 2)), 1);
+}

@@ -232,13 +232,12 @@ impl Connection {
                 .get_counted::<Vec<Review>>(&path)
                 .map_err(|failure| self.pull_error(failure))
         };
-        let (mut reviews, count) = page(1)?;
+        let (first, count) = page(1)?;
         let pages = count.map_or(1, |count| count.div_ceil(PAGE));
-        if pages > 1 {
-            reviews.clear();
-            for at in pages.saturating_sub(REVIEW_PAGES - 1).max(1)..=pages {
-                reviews.extend(page(at)?.0);
-            }
+        let from = pages.saturating_sub(REVIEW_PAGES - 1).max(1);
+        let mut reviews = if from == 1 { first } else { Vec::new() };
+        for at in from.max(2)..=pages {
+            reviews.extend(page(at)?.0);
         }
         Ok(reviewers(reviews, pull))
     }
