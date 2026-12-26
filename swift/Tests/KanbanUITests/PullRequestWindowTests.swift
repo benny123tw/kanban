@@ -157,3 +157,21 @@ extension PaletteWindowTests {
     #expect(await eventually(in: f.window) { f.board.service.pullRounds.contains(.pull(taskId: "KAN-35", key: "acme/web#490")) })
   }
 }
+
+@MainActor
+private func idealWidth(_ view: some View) -> CGFloat {
+  NSHostingView(rootView: view.fixedSize()).fittingSize.width
+}
+
+@MainActor
+@Test(arguments: [PullStatus.checksFailed, .changesRequested, .checksRunning, .waitingForReview])
+func aPullRequestLineFitsTheNarrowestCardWithoutCuttingAWord(status: PullStatus) {
+  let checks = pullChecks(failed: ["build", "e2e"], running: 1, passed: 6)
+  let pull = PullRequest(taskPull(statuses: [status], checks: checks, tried: 1, problem: .noAnswer))
+  let line = CardPullLine(pull: pull, others: 1, now: 60_000) {}
+  let room = Theme.Metric.columnMinWidth - 2 * Theme.Metric.cardPaddingH - 5 - idealWidth(StaleGlyph())
+  let widths = CardPullLine.Fit.allCases.map { idealWidth(line.content($0)) }
+  #expect(zip(widths, widths.dropFirst()).allSatisfy { $0 > $1 }, "each one is narrower than the one before")
+  #expect(widths[0] > room, "the whole line doesn't fit")
+  #expect(widths[2] <= room, "the short words do")
+}

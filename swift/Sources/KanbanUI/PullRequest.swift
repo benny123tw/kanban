@@ -35,15 +35,20 @@ public struct PullRequest: Hashable, Sendable {
 
   var checksFailed: Bool { !isGone && statuses.first == .checksFailed }
 
-  var tag: String? {
+  var tag: String? { tag(short: false) }
+
+  /// For a card too narrow for `tag`. It keeps the words, so a color never says it alone.
+  var shortTag: String? { tag(short: true) }
+
+  private func tag(short: Bool) -> String? {
     if isGone { return "Not found" }
-    guard let status = statuses.first, let values else { return nil }
+    guard let status = statuses.first, values != nil else { return nil }
     return switch status {
-    case .checksFailed: Self.count(values.checks.count { $0.state == .failed }, "check") + " failed"
-    case .changesRequested: "Changes requested"
+    case .checksFailed: (short ? "\(failedChecks.count)" : Self.count(failedChecks.count, "check")) + " failed"
+    case .changesRequested: short ? "Changes" : "Changes requested"
     case .conflicts: "Conflicts"
-    case .checksRunning: "Checks running"
-    case .waitingForReview: "Waiting for review"
+    case .checksRunning: short ? "Running" : "Checks running"
+    case .waitingForReview: short ? "Waiting" : "Waiting for review"
     case .approved: "Approved"
     case .merged: "Merged"
     case .closed: "Closed"

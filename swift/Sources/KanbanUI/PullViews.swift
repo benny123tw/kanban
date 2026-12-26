@@ -66,6 +66,10 @@ struct PullTag: View {
 }
 
 struct CardPullLine: View {
+  enum Fit: CaseIterable {
+    case full, withoutCount, short
+  }
+
   let pull: PullRequest
   let others: Int
   let now: UInt64
@@ -74,19 +78,10 @@ struct CardPullLine: View {
 
   var body: some View {
     HStack(spacing: 0) {
-      KeyAndStatus(spacing: 7) {
-        if pull.page == nil {
-          key
-        } else {
-          // The card is a button too. The inner one takes the clicks on it.
-          Button(action: open) { key.contentShape(Rectangle().inset(by: -4)) }
-            .buttonStyle(.plain)
-            .pointerStyle(.link)
-            .onHover { hoveringKey = $0 }
-        }
-        if let tag = pull.tag {
-          PullTag(text: tag, failed: pull.checksFailed).help(pull.tagHover(now: now))
-        }
+      ViewThatFits(in: .horizontal) {
+        content(.full)
+        content(.withoutCount)
+        content(.short)
       }
       .layoutPriority(1)
       if let stale = pull.staleHover(now: now) {
@@ -98,6 +93,40 @@ struct CardPullLine: View {
     .accessibilityHidden(true)
   }
 
+  /// `ViewThatFits` shows the last one even when it doesn't fit, so that one shortens its tag as an issue's line does.
+  @ViewBuilder func content(_ fit: Fit) -> some View {
+    switch fit {
+    case .full:
+      HStack(spacing: 7) {
+        keyButton
+        if others > 0 { count }
+        tag(pull.tag)
+      }
+    case .withoutCount:
+      HStack(spacing: 7) {
+        keyButton
+        tag(pull.tag)
+      }
+    case .short:
+      KeyAndStatus(spacing: 7) {
+        keyButton
+        tag(pull.shortTag)
+      }
+    }
+  }
+
+  @ViewBuilder private var keyButton: some View {
+    if pull.page == nil {
+      key
+    } else {
+      // The card is a button too. The inner one takes the clicks on it.
+      Button(action: open) { key.contentShape(Rectangle().inset(by: -4)) }
+        .buttonStyle(.plain)
+        .pointerStyle(.link)
+        .onHover { hoveringKey = $0 }
+    }
+  }
+
   private var key: some View {
     HStack(spacing: 5) {
       PullRequestGlyph(size: 11)
@@ -105,15 +134,22 @@ struct CardPullLine: View {
         .font(Theme.Font.issueKey)
         .underline(hoveringKey)
         .lineLimit(1)
-      if others > 0 {
-        Text("+\(others)")
-          .font(Theme.Font.small)
-          .foregroundStyle(Theme.inkTertiary)
-          .help("\(others) more in the task’s detail")
-      }
     }
     .foregroundStyle(hoveringKey ? Theme.ink : Theme.inkNav)
     .help(pull.hover(now: now))
+  }
+
+  private var count: some View {
+    Text("+\(others)")
+      .font(Theme.Font.small)
+      .foregroundStyle(Theme.inkTertiary)
+      .help("\(others) more in the task’s detail")
+  }
+
+  @ViewBuilder private func tag(_ text: String?) -> some View {
+    if let text {
+      PullTag(text: text, failed: pull.checksFailed).help(pull.tagHover(now: now))
+    }
   }
 }
 

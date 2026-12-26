@@ -30,7 +30,21 @@ struct PullRequestTests {
       taskPull(statuses: [status, .waitingForReview], checks: pullChecks(failed: ["build", "lint"], passed: 7)))
     #expect(pull.tag == tag)
     #expect(pull.checksFailed == (status == .checksFailed), "only a failed check is red")
-    #expect(PullRequest(taskPull(statuses: [])).tag == nil, "an open pull request with nothing to say")
+    #expect(PullRequest(taskPull(read: false)).tag == nil, "not read yet")
+  }
+
+  @Test(
+    arguments: [
+      (.checksFailed, "2 failed"), (.changesRequested, "Changes"), (.conflicts, "Conflicts"),
+      (.checksRunning, "Running"), (.waitingForReview, "Waiting"), (.approved, "Approved"),
+      (.merged, "Merged"), (.closed, "Closed"),
+    ] as [(PullStatus, String)])
+  func aShortTagKeepsTheWords(status: PullStatus, tag: String) {
+    let pull = PullRequest(
+      taskPull(statuses: [status, .waitingForReview], checks: pullChecks(failed: ["build", "lint"], passed: 7)))
+    #expect(pull.shortTag == tag)
+    #expect(PullRequest(taskPull(problem: .notFound)).shortTag == "Not found")
+    #expect(PullRequest(taskPull(read: false)).shortTag == nil)
   }
 
   @Test func oneFailedCheckIsSingular() {
