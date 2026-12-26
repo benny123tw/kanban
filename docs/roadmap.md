@@ -13,7 +13,7 @@ Each step can ship on its own, in this order.
    - Done: the [agent instructions](DESIGN.md#61-agent-instructions-kan-instructions) tell agents to run `kan note` for decisions and their reasons, so a handoff has them to copy.
 2. **Copy Handoff.** Give a fresh Claude Code or Codex session enough context to continue.
    - Done: **Copy handoff** in the task detail and the command palette, and `kan handoff`, give [one text](DESIGN.md#90-what-the-desktop-app-must-show-required) with the goal, blockers, progress, decisions and reasons, next step, branch and worktree. It ends with the first steps for the new session, such as `kan claim`.
-   - The handoff includes the [linked issue](DESIGN.md#58-issue-links--m5-issuesrs-and-crateskanban-issues) (M5). Pull request links follow with M6.
+   - The handoff includes the [linked issue](DESIGN.md#58-issue-links--m5-issuesrs-and-crateskanban-issues) (M5) and the task's [pull requests](DESIGN.md#59-pull-requests--m6-step-1-pullsrs-and-crateskanban-issuessrcpullsrs) (M6).
 3. **Catch Up.** Show what changed since you last looked.
    - Done: the [Catch Up page](DESIGN.md#90-what-the-desktop-app-must-show-required) leads with what needs a response, then shows what finished, what is still running, and other changes. Each row opens the task that explains it, or the session's page when no task has the session. Kanban [remembers what you have seen](DESIGN.md#71-storage) for each task. Opening a task marks it as seen, and **Mark All as Seen** clears the rest. A glance at the menu bar popover changes nothing.
    - Old session activity can [expire after 30 days](DESIGN.md#71-storage). Task notes stay.
@@ -54,9 +54,17 @@ For example, an agent can mark `KAN-42` done with `kan done` while Jira still li
 - When a task has several pull requests, the card shows the one that most needs attention, and the detail lists them all.
 - A done task with an open pull request stays out of [automatic archiving](DESIGN.md#13-decisions-resolved-by-benny-2026-12-03), whatever the chosen number of days. Archiving it by hand still works.
 
+1. **Core, Gitea, and `kan`.**
+   - Done: a task has the [pull requests of its branches](DESIGN.md#59-pull-requests--m6-step-1-pullsrs-and-crateskanban-issuessrcpullsrs), with the checks of their head commit and their reviews, in a copy next to the issues. Pull requests added by hand and hidden ones are ops in `tasks.jsonl`. `kan list`, `kan show`, and the handoff show them, and `kan` never asks the server. The setting that finds them by branch is in the core, on until turned off.
+2. **The app.** The card's line, the detail's section, **Add Pull Request…** and **Not About This Task**, the rounds, and the setting and the token warning in Settings.
+3. **Catch Up and archiving.** A new failed check or new review feedback shows up in Catch Up, and a done task with an open pull request stays out of automatic archiving.
+4. **GitHub.**
+
 **Done when** a failed check on a done task shows up in Catch Up, and the task stays on the board until its pull requests are merged or closed, unless the user archives it.
 
-**Open question.** Should this cover GitHub too? Kanban's own repository is there.
+**Answered: should this cover GitHub too?** Yes, as the last step. Kanban's own repository is there. The core's pull requests name their host, and Kanban's words for states, checks, and reviews are not Gitea's, so GitHub can fill the same fields.
+
+**Answered: which token permission do pull requests need?** Gitea's repository: Read, as well as the issue: Read that M5 asks for. A token with only issue: Read gets 403 for pull requests, reviews, and commit statuses ([DESIGN §5.9](DESIGN.md#59-pull-requests--m6-step-1-pullsrs-and-crateskanban-issuessrcpullsrs) cites Gitea's source). Kanban keeps reading issues with such a token and says what to give. Not yet confirmed on a real server.
 
 ## M7 — Parallel work and task dependencies
 
