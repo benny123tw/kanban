@@ -2,8 +2,39 @@ import KanbanBindings
 import Observation
 import SwiftUI
 
-extension PullRequest {
-  static let symbol = "arrow.triangle.pull"
+/// SF Symbols has no glyph for a pull request, so this draws the one of the M6 mockups on a 16-point grid.
+struct PullRequestGlyph: View {
+  var size: CGFloat = 11
+
+  var body: some View {
+    Outline()
+      .stroke(style: StrokeStyle(lineWidth: 1.3 * size / 13, lineCap: .round, lineJoin: .round))
+      .frame(width: size, height: size)
+      .accessibilityHidden(true)
+  }
+
+  private struct Outline: Shape {
+    func path(in rect: CGRect) -> Path {
+      let scale = rect.width / 16
+      func point(_ x: CGFloat, _ y: CGFloat) -> CGPoint { CGPoint(x: rect.minX + x * scale, y: rect.minY + y * scale) }
+      var path = Path()
+      for (x, y) in [(4.5, 3.5), (4.5, 12.5), (11.5, 12.5)] {
+        path.addEllipse(in: CGRect(x: rect.minX + (x - 1.6) * scale, y: rect.minY + (y - 1.6) * scale,
+                                   width: 3.2 * scale, height: 3.2 * scale))
+      }
+      path.move(to: point(4.5, 5.1))
+      path.addLine(to: point(4.5, 10.9))
+      path.move(to: point(11.5, 10.9))
+      path.addLine(to: point(11.5, 6.5))
+      path.addArc(
+        center: point(9.5, 6.5), radius: 2 * scale, startAngle: .zero, endAngle: .degrees(-90), clockwise: true)
+      path.addLine(to: point(7.5, 4.5))
+      path.move(to: point(8.8, 3.2))
+      path.addLine(to: point(7.5, 4.5))
+      path.addLine(to: point(8.8, 5.8))
+      return path
+    }
+  }
 }
 
 struct FailedCheckMark: View {
@@ -69,7 +100,7 @@ struct CardPullLine: View {
 
   private var key: some View {
     HStack(spacing: 5) {
-      Image(systemName: PullRequest.symbol).font(.system(size: 9.5))
+      PullRequestGlyph(size: 11)
       Text(pull.shortKey)
         .font(Theme.Font.issueKey)
         .underline(hoveringKey)
@@ -107,7 +138,7 @@ struct PullSection: View {
         model.openPull(pull)
       } label: {
         HStack(alignment: .firstTextBaseline, spacing: 6) {
-          Image(systemName: PullRequest.symbol).font(.system(size: 11))
+          PullRequestGlyph(size: 12).alignmentGuide(.firstTextBaseline) { $0[.bottom] - 1 }
           Text(pull.key).font(Theme.Font.title).multilineTextAlignment(.leading)
           if pull.page != nil {
             Image(systemName: "arrow.up.right").font(.system(size: 8.5, weight: .semibold))
