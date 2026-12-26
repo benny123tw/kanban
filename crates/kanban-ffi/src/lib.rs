@@ -8,6 +8,7 @@ mod issues;
 mod live;
 mod observer;
 mod projects;
+mod pulls;
 mod reading;
 mod setup;
 mod snapshot;
@@ -53,6 +54,10 @@ pub use issues::{
 };
 pub use observer::{BoardIssue, BoardNotification, BoardObserver, ObserverError};
 pub use projects::{BoardScope, Project, Repository, ScopeMembers};
+pub use pulls::{
+    CheckState, PullCheck, PullReviewer, PullState, PullStatus, PullValues, PullsToRefresh,
+    TaskPull, Verdict,
+};
 pub use setup::{
     assess_tools, hook_status, install_hooks, install_tools, update_tools_at_launch,
     AgentHookStatus, AgentInstallResult, BundleVersion, HookAgent, HookState, ToolFile,
@@ -162,17 +167,44 @@ impl Board {
         let unanswered = self
             .issues
             .refresh(&linked, candidates.as_ref(), &copies, &self.issue_refreshes)
-            .map_err(|error| match error {
-                IssueError::Settings(error) => error.into(),
-                error => BoardError::Unavailable {
-                    message: error.to_string(),
-                },
-            })?;
+            .map_err(refresh_error)?;
         let _ = self.live.reproject();
         Ok(unanswered)
     }
 
-    /// Refreshes cannot start again afterwards.
+    /// Takes the address of a pull request on the connected Gitea server, also one from a fork, which no branch of the
+    /// task finds. Asks no server, and returns the pull request as Kanban shows it, such as `acme/web#482`.
+    pub fn add_pull(&self, task_id: String, address: String) -> Result<String, BoardError> {
+        let servers = self.kanban.issue_servers().load()?;
+        let key = pulls::pull_at(&servers, &address)
+            .map_err(|message| BoardError::Invalid { message })?;
+        self.user_op(TaskCommand::AddPull(&key), &task_id)?;
+        Ok(key.shown())
+    }
+
+    /// Hides one of the task's pull requests for good, also when a later listing finds it again.
+    pub fn decline_pull(&self, task_id: String, key: String) -> Result<String, BoardError> {
+        let pull = self.ask(|reading| reading.task_pull(&task_id, &key))??;
+        self.user_op(TaskCommand::DeclinePull(&pull), &task_id)
+    }
+
+    /// Run it after `refresh_issues` and not beside it, so that one server gets at most 4 requests at once. While the
+    /// board is live, the result is published before the call returns. True means that the server did not answer at
+    /// all.
+    pub fn refresh_pulls(&self, which: PullsToRefresh) -> Result<bool, BoardError> {
+        let Some(to_read) = self.ask(|reading| reading.pulls_to_refresh(&which))? else {
+            return Ok(false);
+        };
+        let copies = self.kanban.pull_copies();
+        let unanswered = self
+            .issues
+            .refresh_pulls(&to_read, &copies, &self.issue_refreshes)
+            .map_err(refresh_error)?;
+        let _ = self.live.reproject();
+        Ok(unanswered)
+    }
+
+    /// Refreshes of issues and pull requests cannot start again afterwards.
     pub fn stop_refreshing_issues(&self) {
         self.issue_refreshes.close();
     }
@@ -428,6 +460,15 @@ impl Board {
         Ok(self
             .kanban
             .undismiss_sessions(&session_keys, "user", now_ms())?)
+    }
+}
+
+fn refresh_error(error: IssueError) -> BoardError {
+    match error {
+        IssueError::Settings(error) => error.into(),
+        error => BoardError::Unavailable {
+            message: error.to_string(),
+        },
     }
 }
 

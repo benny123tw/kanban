@@ -33,6 +33,28 @@ func issueSuggestion(
   return IssueSuggestion(system: key.contains("#") ? .gitea : .jira, key: key, values: values, branch: branch)
 }
 
+func taskPull(
+  _ number: UInt64 = 482, statuses: [PullStatus] = [.waitingForReview], state: PullState = .open,
+  checks: [PullCheck] = [], reviewers: [PullReviewer] = [PullReviewer(name: "Sam Ortiz", verdict: .waiting)],
+  title: String = "Keep the query string on the login redirect", readMs: UInt64 = 0, sinceMs: UInt64? = nil,
+  tried: UInt64? = nil, problem: IssueProblem? = nil, read: Bool = true, connected: Bool = true, addedByHand: Bool = false
+) -> TaskPull {
+  let server = issueServer(.gitea)
+  let values = PullValues(
+    title: title, state: state, draft: false, sourceBranch: "fix/login-redirect", targetBranch: "main",
+    fromFork: false, checks: checks, reviewers: reviewers, readMs: readMs)
+  return TaskPull(
+    key: "acme/web#\(number)", number: number, addedByHand: addedByHand, values: read ? values : nil,
+    statuses: read ? statuses : [], sinceMs: sinceMs, lastTry: IssueTry(tsMs: tried ?? readMs, problem: problem),
+    url: "\(server.address.url)/acme/web/pulls/\(number)", host: connected ? server.address.host : nil)
+}
+
+func pullChecks(failed: [String] = [], running: Int = 0, passed: Int = 0) -> [PullCheck] {
+  failed.map { PullCheck(name: $0, state: .failed, url: "https://ci.acme.test/\($0)") }
+    + (0..<running).map { PullCheck(name: "running \($0)", state: .running, url: nil) }
+    + (0..<passed).map { PullCheck(name: "check \($0)", state: .passed, url: nil) }
+}
+
 final class FakeIssueService: IssueService, @unchecked Sendable {
   private final class Read: ReadIssue, @unchecked Sendable {
     let issue: TaskIssue
@@ -53,11 +75,14 @@ final class FakeIssueService: IssueService, @unchecked Sendable {
     case decline(task: String, key: String)
     case suggest(Bool)
     case refresh(IssuesToRefresh)
+    case addPull(task: String, address: String)
+    case declinePull(task: String, key: String)
     case stop
   }
 
   private let lock = NSLock()
   private var allCalls: [Call] = []
+  private var pullCalls: [PullsToRefresh] = []
   private var answered = 0
   nonisolated(unsafe) var issues: [String: Result<TaskIssue, IssueReadError>] = [:]
   nonisolated(unsafe) var writeError: BoardError?
@@ -66,11 +91,16 @@ final class FakeIssueService: IssueService, @unchecked Sendable {
   nonisolated(unsafe) var onLink: @Sendable (String, TaskIssue?) -> Void = { _, _ in }
   nonisolated(unsafe) var onAnswer: @Sendable (String, String?) -> Void = { _, _ in }
   nonisolated(unsafe) var onRefresh: @Sendable (IssuesToRefresh) -> Void = { _ in }
+  nonisolated(unsafe) var pullsUnanswered = false
+  nonisolated(unsafe) var pullError: BoardError?
+  nonisolated(unsafe) var onAddPull: @Sendable (String, String) -> Void = { _, _ in }
+  nonisolated(unsafe) var pullRefreshes: Hold?
   nonisolated(unsafe) var reads: Hold?
   nonisolated(unsafe) var refreshes: Hold?
   nonisolated(unsafe) var stops: Hold?
 
   var calls: [Call] { lock.withLock { allCalls } }
+  var pullRounds: [PullsToRefresh] { lock.withLock { pullCalls } }
   var rounds: Int {
     calls.count {
       guard case .refresh(let which) = $0 else { return false }
@@ -128,6 +158,27 @@ final class FakeIssueService: IssueService, @unchecked Sendable {
     if let refreshError { throw refreshError }
     onRefresh(which)
     return unanswered
+  }
+
+  func addPull(taskId: String, address: String) throws -> String {
+    note(.addPull(task: taskId, address: address))
+    if let pullError { throw pullError }
+    let key = "acme/web#" + (address.split(separator: "/").last.map(String.init) ?? "")
+    onAddPull(taskId, key)
+    return key
+  }
+
+  func declinePull(taskId: String, key: String) throws -> String {
+    note(.declinePull(task: taskId, key: key))
+    if let writeError { throw writeError }
+    return taskId
+  }
+
+  func refreshPulls(which: PullsToRefresh) throws -> Bool {
+    lock.withLock { pullCalls.append(which) }
+    pullRefreshes?.wait()
+    if let refreshError { throw refreshError }
+    return pullsUnanswered
   }
 
   func stopRefreshingIssues() {
@@ -216,7 +267,9 @@ final class IssueBoard {
   private final class Browser { var pages: [String] = [] }
   private final class Voice { var texts: [String] = [] }
 
-  init(_ tasks: [TaskView], servers: [IssueSystem] = [.jira, .gitea], now: UInt64 = 1_000_000_000) throws {
+  static let now: UInt64 = 1_000_000_000
+
+  init(_ tasks: [TaskView], servers: [IssueSystem] = [.jira, .gitea], now: UInt64 = IssueBoard.now) throws {
     directory = try TemporaryDirectory()
     let board = PaletteWindowTests.Snapshots(
       snapshot(now: now, tasks: tasks, issueServers: servers.map { issueServer($0) }))
@@ -236,12 +289,21 @@ final class IssueBoard {
       clock: { Date(timeIntervalSince1970: TimeInterval(now) / 1_000) }, defaults: MemoryDefaults())
     service.onLink = { taskID, issue in board.link(taskID, issue) }
     service.onAnswer = { taskID, key in board.link(taskID, key.map { taskIssue($0) }) }
+    service.onAddPull = { taskID, key in
+      let number = UInt64(key.split(separator: "#").last ?? "") ?? 0
+      board.setPulls(taskID, [taskPull(number, read: false, addedByHand: true)])
+    }
   }
 
   func pass(_ duration: Duration) { time.now += duration }
 }
 
 extension PaletteWindowTests.Snapshots {
+  func setPulls(_ taskID: String, _ pulls: [TaskPull]) {
+    guard let index = snapshot.tasks.firstIndex(where: { $0.id == taskID }) else { return }
+    snapshot.tasks[index].pulls = pulls
+  }
+
   func link(_ taskID: String, _ issue: TaskIssue?) {
     var changed = snapshot
     guard let index = changed.tasks.firstIndex(where: { $0.id == taskID }) else { return }

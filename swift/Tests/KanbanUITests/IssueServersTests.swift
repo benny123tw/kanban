@@ -31,6 +31,8 @@ final class FakeIssueConnections: IssueConnectionsProtocol, @unchecked Sendable 
   private var sent: [Sent] = []
   private var disconnects = 0
   private var certificates: [TrustedCertificate] = []
+  private var showsPullsFromBranches = true
+  nonisolated(unsafe) var pullsSettingError: IssueConnectionError?
   nonisolated(unsafe) var readError: IssueConnectionError?
   nonisolated(unsafe) var checkErrors: [IssueSystem: IssueConnectionError] = [:]
   nonisolated(unsafe) var connectError: IssueConnectionError?
@@ -46,6 +48,7 @@ final class FakeIssueConnections: IssueConnectionsProtocol, @unchecked Sendable 
   var checkedSystems: [IssueSystem] { lock.withLock { checked } }
   var sentTokens: [Sent] { lock.withLock { sent } }
   var disconnectCalls: Int { lock.withLock { disconnects } }
+  var savedPullsFromBranches: Bool { lock.withLock { showsPullsFromBranches } }
   var checkedCertificates: [TrustedCertificate] { lock.withLock { certificates } }
   var connectAnswers: Int { lock.withLock { answeredConnects } }
 
@@ -119,6 +122,16 @@ final class FakeIssueConnections: IssueConnectionsProtocol, @unchecked Sendable 
     return server
   }
 
+  func pullsFromBranches() throws -> Bool {
+    if let readError { throw readError }
+    return lock.withLock { showsPullsFromBranches }
+  }
+
+  func setPullsFromBranches(on: Bool) throws {
+    if let pullsSettingError { throw pullsSettingError }
+    lock.withLock { showsPullsFromBranches = on }
+  }
+
   func disconnect(system: IssueSystem) throws {
     lock.withLock { disconnects += 1 }
     disconnections?.wait()
@@ -143,13 +156,17 @@ struct IssueServersFixture {
     fileprivate(set) var texts: [String] = []
   }
 
-  init(tasks: @escaping @Sendable () -> [TaskView] = { [] }, linked: [IssueSystem: UInt64] = [:]) throws {
+  init(
+    tasks: @escaping @Sendable () -> [TaskView] = { [] }, linked: [IssueSystem: UInt64] = [:],
+    pullProblem: IssueProblem? = nil
+  ) throws {
     directory = try TemporaryDirectory()
     board = BoardModel(
       dataDirectory: directory.url.path, launchError: nil, loadNow: false,
       readSnapshot: { _ in
         var board = snapshot(tasks: tasks())
         board.linkedTasks = linked
+        board.pullProblem = pullProblem
         return board
       }, defaults: MemoryDefaults())
     servers = IssueServersModel(connections: fake, board: board) { [announced] in announced.texts.append($0) }
@@ -746,10 +763,13 @@ struct IssueServersFixture {
     }
     #expect(found("jira", issues: nil).isEmpty)
     #expect(found("jira", issues: f.servers).isEmpty, "the settings were not read yet")
-    for query in ["suggest a link", "suggestions", "branch"] {
+    for query in ["suggest a link", "suggestions"] {
       #expect(found(query, issues: nil).isEmpty)
       #expect(found(query, issues: f.servers) == ["Suggest a link from the branch name"], "\(query)")
     }
+    let pulls = "Show pull requests from the task’s branches"
+    #expect(found("branch", issues: f.servers) == ["Suggest a link from the branch name", pulls])
+    #expect(found("pull requests", issues: f.servers) == [pulls])
 
     f.fake.add(.jira, Fixture.jira)
     await f.servers.read()
@@ -766,6 +786,7 @@ struct IssueServersFixture {
     await f.servers.read()
     #expect(found("certificate", issues: f.servers) == ["Gitea"])
     #expect(found("stop trusting", issues: f.servers) == ["Gitea"])
+    #expect(found("pull requests", issues: f.servers) == ["Gitea", pulls])
     for query in ["token", "issues", "server"] {
       #expect(found(query, issues: f.servers).starts(with: ["Jira"]), "\(query)")
     }

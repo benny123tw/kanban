@@ -213,6 +213,7 @@ Sort each column by `updated_ms`, newest first, with pinned tasks before the oth
 | Title | `task.title` |
 | Blocked reason | `task.blocked_reason`, Blocked column only, `blockedText`, at most two lines |
 | Issue | Only for a linked task: the key and the issue's status, below the blocked reason (§4.15) |
+| Pull request | Only for a task with one: the number and one tag for the pull request that most needs you, below the issue, with “+N” for the others (§4.17) |
 | Label | Waiting-for-next only, from §3.1 |
 | Branch | `branch` of the session with the latest `last_event_ms` that has one; otherwise the latest binding’s branch; otherwise hidden |
 | Sessions | “1 session”, “N sessions”, or “No sessions” |
@@ -453,6 +454,7 @@ All Rust calls run off the main actor. Errors surface as text near the control t
 | --- | --- |
 | Refresh (⌘R) | Forces a new read alongside automatic updates. The button is disabled while the read runs. It also reads the linked issues again, and does not wait for their servers (§4.15) |
 | Link Issue…, Unlink, Refresh Issue, Open in Jira or Gitea, Copy Link | §4.15 |
+| Add Pull Request…, Not About This Task, Refresh Pull Request, Open in Gitea, Copy Address | §4.17 |
 | Open a session | Clicking a row in the sidebar's Unassigned or Dismissed list, or in the popover's Unassigned list, shows the session's page (§9.2) over the page on screen. In the sidebar, ⌘-click and ⇧-click select rows instead (§3.6) |
 | Copy resume | Puts the exact `resume_command` string on the pasteboard. The icon turns into a green check and the label into “Copied” for 1.5 s, with the button width locked |
 | Copy handoff | Puts the open task's handoff text on the pasteboard, with the same check and “Copied” as Copy resume. [DESIGN §9.0](DESIGN.md#90-what-the-desktop-app-must-show-required), item 5, has the text's rules |
@@ -794,6 +796,7 @@ The list is at most 389 pt tall: the padding, both headers, and eight and a half
 | Actions | **Copy resume command** | When the palette opens over a task with a resume command: the open detail's task, or the card selected on the board |
 | Actions | **Pin** or **Unpin**, **End snooze** while the task is snoozed, **Snooze for 1 hour**, **Snooze until tomorrow**, **Snooze until next week** | For the same task as **Copy resume command**, when it is unfinished and no edit is open |
 | Actions | **Open AUTH-123 in Jira** and **Unlink AUTH-123 from KAN-35** for a linked task, or **Link KAN-33 to acme/web#52** and **Don’t suggest acme/web#52 for KAN-33** for one whose branch names an issue, then **Link Issue…** | For the same task as **Copy resume command**. While an edit is open, only the first |
+| Actions | **Open acme/web#482 in Gitea** for each of the task's pull requests, the one that most needs you first, then **Add Pull Request…** while Gitea is connected (§4.17) | For the same task as **Copy resume command**. While an edit is open, only the first ones |
 | Actions | **Mark All as Seen** | While Catch Up is on screen and has rows (§4.12) |
 | Actions | **Dismiss Ended Sessions** | While Unassigned has an ended session that no other write holds, the rule of the header menu's item (§3.6) |
 | Actions | **New Task** (⌘N), **Refresh** (⌘R), **Keyboard Shortcuts** | Always |
@@ -835,7 +838,7 @@ Settings is one window laid out like macOS System Settings ([#128](https://githu
 
 Back and forward buttons sit in the toolbar. They move through the panes visited in this window while Kanban runs, and they are disabled at either end. Picking a pane after going back drops the panes ahead. They have no keyboard shortcuts.
 
-**Sidebar.** **Agents & Tools** comes first, as a status item: the app icon, the title, and a line from the last health check. A gap follows, then **General** and **Shortcuts**, each with an SF Symbol (`gearshape` and `command`) on a gray tile, **Projects** with `square.grid.2x2` on an indigo tile (§4.13), and **Issues** with `ticket` on a green tile (§4.14). VoiceOver reads the status item as one element, such as “Agents & Tools, Tools need an update”.
+**Sidebar.** **Agents & Tools** comes first, as a status item: the app icon, the title, and a line from the last health check. A gap follows, then **General** and **Shortcuts**, each with an SF Symbol (`gearshape` and `command`) on a gray tile, **Projects** with `square.grid.2x2` on an indigo tile (§4.13), and **Issues & Pull Requests** with `ticket` on a green tile (§4.14). VoiceOver reads the status item as one element, such as “Agents & Tools, Tools need an update”.
 
 | Last check | Sidebar line | Title of the status card |
 | --- | --- | --- |
@@ -905,7 +908,7 @@ The last card, “Reset all shortcuts”, has **Reset All…**. It asks before i
   The instructions are optional, so no state changes the status card or the sidebar item.
 - **Command-line tools** lists `kan`, `kanban-hook`, PATH, Logs, and Version as a label and a value. A tool that is missing, not executable, or not this app's copy, bad log lines, and a Version that waits for Replace Tools show in `needsYou`.
 
-**Search.** The **Search Settings** field in the sidebar finds setting rows by label and shortcuts by name or key, ignoring case and accents. A query replaces the pane with results grouped by pane in sidebar order, and no sidebar item stays selected. A shortcut result shows its keys. Choosing a result clears the search, opens the pane, and scrolls the row to the middle. With no match, the pane says “No settings match “query”.” Search lists only the rows that a pane shows at that moment. **Replace Tools** appears only while it is offered, agent and tool rows appear only after a report, and **Linked tasks** of a server only while it is connected. Settings reads which servers are connected when it opens, so the search finds their rows before the Issues pane was open. “Agent workflow for Codex” is also found by “instructions” and by its state. The update row is found by its button's words, so it is **Install** while an update waits and **Check for Updates** otherwise. Each ⌘Z in the field takes back one step of typing and ⇧⌘Z puts it back, and the results follow the text the field shows ([DESIGN §9.1](DESIGN.md#91-interface)). Esc clears the query and leaves the keyboard in the field. ↓ moves the keyboard to the sidebar and opens its first pane. Each time Settings opens, the sidebar holds the keyboard.
+**Search.** The **Search Settings** field in the sidebar finds setting rows by label and shortcuts by name or key, ignoring case and accents. A query replaces the pane with results grouped by pane in sidebar order, and no sidebar item stays selected. A shortcut result shows its keys. Choosing a result clears the search, opens the pane, and scrolls the row to the middle. With no match, the pane says “No settings match “query”.” Search lists only the rows that a pane shows at that moment. **Replace Tools** appears only while it is offered, agent and tool rows appear only after a report, and **Linked tasks** of a server only while it is connected. Settings reads which servers are connected when it opens, so the search finds their rows before the Issues & Pull Requests pane was open. “Agent workflow for Codex” is also found by “instructions” and by its state. The update row is found by its button's words, so it is **Install** while an update waits and **Check for Updates** otherwise. Each ⌘Z in the field takes back one step of typing and ⇧⌘Z puts it back, and the results follow the text the field shows ([DESIGN §9.1](DESIGN.md#91-interface)). Esc clears the query and leaves the keyboard in the field. ↓ moves the keyboard to the sidebar and opens its first pane. Each time Settings opens, the sidebar holds the keyboard.
 
 ### 4.9 Keyboard cursor on the board
 
@@ -1350,11 +1353,11 @@ An empty board under a choice reads “No tasks in Acme web yet” with a line o
 
 ⌃Tab and ⌃⇧Tab step the board's choice through **All projects** and then the favorites in the sidebar's order, and wrap. A repository of a favorite counts as its project. From any other choice, a project that isn't a favorite or a repository outside the favorites, ⌃Tab goes to the first favorite and ⌃⇧Tab to the last. They work on the board, the lists, and in a task or session, and choose as a click on the row does, so in a detail they close it. They do nothing while a sheet, the palette, or Keyboard Shortcuts covers the page, and a text view that holds the keyboard keeps its own ⌃Tab. Holding the key doesn't repeat. SwiftUI's focus handling takes ⌃Tab before the board root's key handlers see it, so the board window's key monitor (`PageNavigationReader`) handles both. They are the page actions `board.nextProject` and `board.previousProject`, and since only the monitor sees a Tab chord, only these two can be bound to ⌃Tab or ⌃⇧Tab. Keyboard Shortcuts lists them under Anywhere in the window, next to the other project keys, because a row in Board and lists or Task or session would make the sheet taller than the smallest window.
 
-### 4.14 Settings › Issues (M5)
+### 4.14 Settings › Issues & Pull Requests (M5)
 
 The pane connects at most one Jira and one Gitea server ([#246](https://github.com/benny123tw/kanban/issues/246)). The layout follows the M5 mockups. [DESIGN §5.8](DESIGN.md#58-issue-links--m5-issuesrs-and-crateskanban-issues) has the servers, the tokens, and the FFI.
 
-**Pane.** A grouped `Form` with a **Jira** section and a **Gitea** section. Without a board the pane is left out, because there is no data folder to keep a server in.
+**Pane.** A grouped `Form` with a **Jira** section and a **Gitea** section. Without a board the pane is left out, because there is no data folder to keep a server in. M6 renamed it from **Issues** in the sidebar, the title, the Settings search, and the texts that send you there, because its Gitea token reads pull requests too (§4.17). GitHub gets its row in step 4 of M6.
 
 | Row | Text | Line below | Buttons |
 | --- | --- | --- | --- |
@@ -1368,8 +1371,10 @@ The pane connects at most one Jira and one Gitea server ([#246](https://github.c
 - The whole address is the tooltip of the host. The lines take the full width below the host and the buttons, because a reason can be a long sentence. When the host doesn't fit beside the buttons, such as at the smallest window, the buttons go below the lines.
 - **Trusted certificate**, only for a connection that trusts one and whose certificate didn't change, reads “Valid until 1 Mar 2029 · SHA-256 3F A2 91 … 2A 9C”, with the whole SHA-256 in the tooltip and for VoiceOver, and has **Stop Trusting…** ([DESIGN §5.8](DESIGN.md#58-issue-links--m5-issuesrs-and-crateskanban-issues) has the rules).
 - **Linked tasks**, only for a connected server, counts the tasks with an issue of that system that are not archived. Until the board was read, and while it can't be read, the row is not there, and the search has no result for it.
+- **A Gitea token that can't read pull requests.** When the first request of the last round of pull requests got 403, `BoardSnapshot.pull_problem` is `no_permission`, and a row below the Gitea server has a triangle in `needsYou`, “This token can’t read pull requests”, and “Give a new token repository: Read as well as issue: Read” below. The issues keep working with that token. **Change Token…** is the way out. A new token is a new connection with a new server ID, which no round has tried yet, so the row goes at once. It comes back after the next round only if the new token can't read pull requests either.
 - **Tasks** has the switch **Suggest a link from the branch name**, with “Looks up keys such as AUTH-123 on the server” below. It is on until you turn it off, and the app stores it under `suggestsIssues` in its own defaults domain. It is there without a server too. The Settings search finds it by “branch” and “suggestions”.
-- The footer reads “Kanban only reads issues. It never changes anything in Jira or Gitea. While the app is open it checks linked issues every 5 minutes, when you return to it, and on Refresh. For suggestions it also asks the server about the issue keys in branch names, each at most once an hour. Disconnecting deletes the token and the trusted certificate, and keeps the links with their last known values.”
+- **Tasks** also has **Show pull requests from the task’s branches**, with “Finds them by branch and repository, without asking” below. It is on until you turn it off. It is in `issue-servers.json` and not in the app's defaults, because `kan` follows it too ([DESIGN §5.9](DESIGN.md#59-pull-requests--m6-pullsrs-and-crateskanban-issuessrcpullsrs)). Off, the pull requests added by hand still show. When the change can't be saved, the switch goes back, and “Not changed.” with the reason shows below it in `blockedText`. The search finds it by “pull requests”, “PR”, and “branch”, and the Gitea row by “pull requests”.
+- The footer reads “Kanban only reads. It never comments, approves, merges or runs checks again. While the app is open it checks issues and pull requests every 5 minutes, when you return to it, and on Refresh. For suggestions it also asks the server about the issue keys in branch names, each at most once an hour. Disconnecting deletes the token and the trusted certificate, and keeps the links and pull requests with their last known values.”
 - When `issue-servers.json` can't be read, the pane shows only the error, **Tasks**, and the footer. **Connect…** could not save anything then. The same goes for a data folder that is gone.
 
 **When it checks.** Each time the pane comes on screen, and each time the app becomes active while it is there. A check asks each connected server whether it still takes the token. One server is asked once at a time, and the old result stays until the new one comes. A result belongs to the ID of its connection, which is new each time, so an answer that comes after **Disconnect** or a new connection never shows. **Connect** has just asked the server, so it counts as a check.
@@ -1431,14 +1436,14 @@ A task can be linked to one Jira or Gitea issue ([#246](https://github.com/benny
 | Not linked | “Not linked to an issue.” and **Link Issue…** |
 | Linked | The key in `link` with an arrow, which opens the issue. Then the title, **In Jira** or **In Gitea** with the status, **Assignee**, and **Checked** with the age |
 | Could not be refreshed | The same values with their own age, then the triangle and the reason: “jira.acme.test didn’t answer. These are the last known values.” |
-| A problem that Settings can solve, such as a refused token, a certificate that macOS refuses, or a changed certificate | The reason, and **Open Settings…**, which opens Settings › Issues. A changed certificate reads “The certificate of jira.acme.test changed, so Kanban sent it nothing.” |
+| A problem that Settings can solve, such as a refused token, a certificate that macOS refuses, or a changed certificate | The reason, and **Open Settings…**, which opens Settings › Issues & Pull Requests. A changed certificate reads “The certificate of jira.acme.test changed, so Kanban sent it nothing.” |
 | Not found | The status “Not found”, and “Deleted, or your token can’t see it.” |
 | No connected server | “Kanban isn’t connected to Jira. These are the last known values.” in `inkTertiary`, and **Open Settings…** |
 | Never read | The key, and **Checked** “Not yet” |
 
 - A task with a suggestion is not linked, so the section says so and keeps **Link Issue…** for another issue.
 - The section's `···` menu has **Open in Jira** or **Open in Gitea**, **Copy Link**, **Refresh Issue**, **Link Another Issue…**, and **Unlink**. **Refresh Issue** is off without a connected server and while it runs, when **Checked** reads “Checking…”. The link actions wait for the current detail and a closed editor, as **Mark done** does.
-- 💡 **The card and the detail say only “jira.acme.test didn’t answer.”** The link sheet and Settings › Issues also name the permission for the local network (§4.14). Kanban connected the server itself, so it had the permission then, and the longer text would be on every card of a server that is down.
+- 💡 **The card and the detail say only “jira.acme.test didn’t answer.”** The link sheet and Settings › Issues & Pull Requests also name the permission for the local network (§4.14). Kanban connected the server itself, so it had the permission then, and the longer text would be on every card of a server that is down.
 - VoiceOver hears why **Refresh Issue** brought nothing new, and why a link could not be removed.
 - When the data folder is gone, **Refresh Issue** says so, because the core reads such a folder as one without links.
 - The activity timeline has “linked AUTH-123” and “unlinked AUTH-123”.
@@ -1460,7 +1465,7 @@ A task can be linked to one Jira or Gitea issue ([#246](https://github.com/benny
 
 The live worker sends a whole snapshot for each revision, also when only one session's last event moved, as each tool call of a running agent does. The model builds its projection again, and the snapshot's time becomes `nowMs`, which every page reads. Through 0.13.2 that drew the whole board again for each revision, so the views below skip what a revision does not change on screen.
 
-- **Times are compared by their step.** Every text of a time in §3.7, short, spoken, or with “ago”, depends on the time and `nowMs` only through `RelativeTime.Step`: “now”, the seconds, minutes, hours, or days, or the date. Cards and attention rows compare their values without their update time, then that time's step, the step of a linked issue's last read, and for a snoozed task the text of its snooze, which reads the local calendar. A card updated 3 seconds ago still reads “now” after the next revision, so the card is left as it was.
+- **Times are compared by their step.** Every text of a time in §3.7, short, spoken, or with “ago”, depends on the time and `nowMs` only through `RelativeTime.Step`: “now”, the seconds, minutes, hours, or days, or the date. Cards and attention rows compare their values without their update time, then that time's step, the step of a linked issue's last read, the steps of the card's pull request's last read and of its status's first sight (§4.17), and for a snoozed task the text of its snooze, which reads the local calendar. A card updated 3 seconds ago still reads “now” after the next revision, so the card is left as it was.
 - **The settings that texts read are compared too.** Dates, snoozes, and the list of agents in a card's label also read the time zone, the calendar, and the locale with its 12- or 24-hour clock. Each pass of the board and of Needs you takes a `FormatKey`: the time zone, the locale, and one sample date formatted as a snooze is, about 3 µs. Cards, columns, and attention rows compare it, so after a change to one of those settings the next revision draws their texts again.
 - **The columns are skipped as one view.** The columns share one `HStack`, and a change to any card lays out every card in every column again. So `ColumnsRow` holds the five columns and is skipped while no column shows anything new.
 - **A skipped view keeps its closures.** SwiftUI keeps the earlier view when it compares equal, closures included, so the closures given to cards, columns, and attention rows call the model and capture nothing a revision changes.
@@ -1478,6 +1483,47 @@ The live worker sends a whole snapshot for each revision, also when only one ses
 Each cell is the median per revision: retired instructions, then CPU time. What remains is mostly the projection, about 30 M instructions for the whole board and 18 M more for a chosen project, built on the main actor. A chosen project still needs the whole board's projection, for the project list and for Needs you, which lists every project. The open detail's Activity rows are built again for each new `nowMs`, about 10 M instructions with 300 rows. A move still lays out every column.
 
 The benchmark is skipped unless `KANBAN_BENCH` is set. After `make build-tests`, run `KANBAN_BENCH=1 KANBAN_RUST_PROFILE=debug swift test --skip-build --scratch-path .build/debug-swiftpm --filter applyLiveRevisionBenchmark` in `swift/`. `KANBAN_BENCH_ROUNDS` sets the rounds per case, `KANBAN_BENCH_TIMELINE` the length of the open task's timeline, and `KANBAN_BENCH_CASE` keeps the cases whose name contains it, such as `window, all projects, board`.
+
+### 4.17 Pull requests (M6)
+
+A task shows the Gitea pull requests of its branches and those added by hand ([roadmap M6](roadmap.md#m6--pull-requests-ci-and-review)). The app shows the last values that Kanban read, and never changes a pull request. The layout follows the M6 mockups, option A for the card. [DESIGN §5.9](DESIGN.md#59-pull-requests--m6-pullsrs-and-crateskanban-issuessrcpullsrs) has the rules for which pull requests belong to a task, the requests, and the FFI.
+
+**On a card**, one more line shows the pull request that most needs you, below the issue's line and above the branch. The card grows by this line only. A task without a pull request has no such line.
+
+- The pull request glyph of the mockups and the number, such as `#482`, in `inkNav`. SF Symbols has no such glyph, so the app draws it (`PullRequestGlyph`). A click opens the pull request in the browser and does not open the task. The rest of the line belongs to the card. The number gets an underline and `ink` under the pointer, and its tooltip has the title.
+- “+2” after the number counts the others, in `inkTertiary`, with “2 more in the task’s detail” as its tooltip. It is not part of the link, so a click on it opens the task. The order is that of DESIGN §5.9: checks failed, changes requested, conflicts, checks running, waiting for review, approved, merged, closed.
+- **One gray tag** names the fact that most needs you, in Kanban's words: “2 checks failed”, “1 check failed”, “Changes requested”, “Conflicts”, “Checks running”, “Waiting for review”, “Approved”, “Merged”, or “Closed”. Failed checks add a red ✕ in `blockedText` inside the tag, always with the words. An open pull request always has a status, so only one that was not read yet has no tag. One that the server can't find reads “Not found”.
+- **The tag's tooltip says who and when**: the failed checks by name, those who asked for changes or approved, or everyone the pull request waits for, the checks of the head commit, and “First seen 3h ago.” for the status.
+- **A narrow card drops words in a fixed order**, as the footer does (`ViewThatFits`). First “+2” goes, which VoiceOver and the detail still give. Then the tag uses fewer words: “2 failed” with the ✕, “Changes”, “Waiting”, “Running”, “Conflicts”, “Approved”, “Merged”, “Closed”, or “Not found”. Each version keeps words, so a color never says it alone, and the tooltip and VoiceOver keep the whole words. On the narrowest card, a 200 pt column, the short words fit beside the number and the triangle. If even they don't, the tag gets shorter, as an issue's status does (§4.15). An issue's line is unchanged.
+- A triangle at the right end marks values that could not be refreshed, with the tooltip of an issue's: “Last read 3h ago. git.acme.test didn’t answer.” Without a connected Gitea there is no triangle, and the number's tooltip has the age and “Kanban isn’t connected to Gitea.”
+- A done task with an open pull request shows the line too, dimmed with the card.
+- VoiceOver reads “pull request #482, 2 checks failed, and 1 more pull request” with the card, and the card has the action “Open acme/web#482 in Gitea”.
+
+**In the detail**, a **Pull request** section follows the **Issue** section for each pull request, most urgent first, each after a hairline.
+
+| Row | What it shows |
+| --- | --- |
+| Heading | The key, `acme/web#482`, in `link` with the icon and an arrow, which opens it in Gitea. Then the title |
+| In Gitea | The state as a gray tag, Open, Draft, Merged, Closed, or Not found, and “into main” in `inkTertiary`, or “from a fork into main” |
+| Checks | The ✕ and “2 of 9 failed”, then a link for each failed check, which opens its address. Otherwise “2 of 9 running”, “7 passed, 2 skipped”, “All 9 passed”, or “Passed”. A pull request without checks has no row |
+| Review | A line for each reviewer: who asked for changes first, then who approved, then “Sam Ortiz hasn’t reviewed” in `inkTertiary` |
+| Merge | “Conflicts with main”, only with conflicts |
+| Checked | The age of the read, “Checking…” while **Refresh Pull Request** runs, or “Not yet” |
+
+- Values that could not be refreshed, a problem that Settings can solve, a pull request that is not found, and a lost server read as for an issue (§4.15): “git.acme.test didn’t answer. These are the last known values.”, or the reason and **Open Settings…**. A token without repository: Read gets “This token can’t read pull requests. Give a new token repository: Read as well as issue: Read.”, and the values stay.
+- **A reason of the server or the token shows once**, in the first section that it kept from being read, with **Open Settings…** when Settings can solve it. Each later section with the same reason has only the triangle and “Last read 13 minutes ago.” A pull request that is not found is its own fact, so each such section says so.
+- The section's `···` menu has **Open in Gitea**, **Copy Address**, **Refresh Pull Request**, a divider, **Add Pull Request…**, and **Not About This Task**. **Refresh Pull Request** is off without a connected Gitea and while it runs. The two below the divider wait for the current detail and a closed editor, as **Mark done** does.
+- **Not About This Task** writes `decline_pull`, and a later listing does not bring the pull request back. **Add Pull Request…** with its address shows it again.
+- A task without a pull request has a **Pull request** section with “No pull request.” and **Add Pull Request…** while Gitea is connected, in the place where the **Issue** section offers **Link Issue…**. Without Gitea there is no section.
+- The values are a copy, so the timeline has no row for them. Adding and hiding a pull request have none either (DESIGN §5.9).
+- VoiceOver reads each row with its label. The links of the failed checks are actions of the checks line, such as “Open the log of build”.
+- **The command palette** offers **Open acme/web#482 in Gitea** for each pull request of the selected or open task, and **Add Pull Request…** while Gitea is connected and no edit is open, next to the issue's actions (§4.7).
+
+**The sheet**, “Add a pull request to KAN-35”, is 520 pt wide in the style of the link sheet. It takes the address of a pull request on the connected Gitea, also one from a fork, which no branch of the task finds. **Add** writes `add_pull`, closes the sheet, and reads that pull request at once. An address that names no pull request there fails in the sheet in `blockedText` without a request, such as “That isn’t the address of a pull request on git.acme.test.”
+
+- 💡 **The sheet shows no preview**, unlike the link sheet. The address names exactly one pull request, which the section shows with its values once the read that follows comes back. A wrong one reads “Not found” there, and **Not About This Task** takes it away.
+
+**Rounds.** Each round of issues (§4.15) reads the pull requests after the issues, and not beside them. A task without an issue counts too: while a connected Gitea has pull requests to read (`BoardSnapshot.reads_pulls`), the app starts the rounds, and without any it sends no request, reads no token, and keeps no timer. The first time there are some, a round starts at once. Turning on the switch in Settings reads the board again and starts a round too, also when other pull requests were already being read. A round whose server didn't answer, also for one listing only, is tried again after 15 s. **Refresh Issue** reads no pull request. **Refresh Pull Request** reads one, and so does the read after **Add Pull Request…**. 💡 Each read of pull requests waits for the one before it, so a read of one never runs beside a round. A round sends up to 4 requests at once to the server, and a read of one pull request up to 5 more. After a round, the open detail is read again when it shows a pull request, as for an issue, because a read that changes only its time publishes no revision (§4.16).
 
 ## 12. Deferred to M3
 

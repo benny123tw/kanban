@@ -445,12 +445,14 @@ fn core_text(error: &kanban_core::BoardError) -> String {
 #[derive(uniffi::Object)]
 pub struct IssueConnections {
     issues: Issues<SecurityTool>,
+    store: core::IssueServerStore,
 }
 
 impl IssueConnections {
     pub(crate) fn new(servers: core::IssueServerStore) -> Self {
         Self {
-            issues: Issues::new(servers, SecurityTool::new()),
+            issues: Issues::new(servers.clone(), SecurityTool::new()),
+            store: servers,
         }
     }
 }
@@ -521,6 +523,20 @@ impl IssueConnections {
 
     pub fn disconnect(&self, system: IssueSystem) -> Result<(), IssueConnectionError> {
         Ok(self.issues.disconnect(system.into())?)
+    }
+
+    /// "Show pull requests from the task's branches", on until it is turned off. The board follows a change on its
+    /// next reading.
+    pub fn pulls_from_branches(&self) -> Result<bool, IssueConnectionError> {
+        self.store
+            .pulls_from_branches()
+            .map_err(|error| IssueError::Settings(error).into())
+    }
+
+    pub fn set_pulls_from_branches(&self, on: bool) -> Result<(), IssueConnectionError> {
+        self.store
+            .set_pulls_from_branches(on)
+            .map_err(|error| IssueError::Settings(error).into())
     }
 }
 

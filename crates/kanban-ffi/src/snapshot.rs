@@ -4,8 +4,9 @@ use kanban_core::{board as core, session, task, IssueServers};
 
 use crate::catch_up::CatchUpEntry;
 use crate::detail::{Intent, NextStep};
-use crate::issues::{IssueServer, IssueSuggestion, IssueSystem, TaskIssue};
+use crate::issues::{IssueProblem, IssueServer, IssueSuggestion, IssueSystem, TaskIssue};
 use crate::projects::{scope_members, Project, Repository, ScopeMembers};
+use crate::pulls::TaskPull;
 
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
 pub struct BoardSnapshot {
@@ -39,6 +40,13 @@ pub struct BoardSnapshot {
     pub candidate_tasks: HashMap<IssueSystem, u64>,
     #[uniffi(default)]
     pub issue_servers: Vec<IssueServer>,
+    /// The problem of the last pull request round with the connected Gitea server, such as `NoPermission` for a token
+    /// without repository: Read
+    #[uniffi(default)]
+    pub pull_problem: Option<IssueProblem>,
+    /// A pull request round would read something. The app runs none without it.
+    #[uniffi(default = false)]
+    pub reads_pulls: bool,
 }
 
 impl BoardSnapshot {
@@ -87,6 +95,8 @@ impl BoardSnapshot {
             linked_tasks,
             candidate_tasks,
             issue_servers: IssueServer::all(servers),
+            pull_problem: None,
+            reads_pulls: false,
         }
     }
 }
@@ -160,6 +170,9 @@ pub struct TaskView {
     pub issue: Option<TaskIssue>,
     #[uniffi(default)]
     pub suggestion: Option<IssueSuggestion>,
+    /// The one that the card shows first
+    #[uniffi(default)]
+    pub pulls: Vec<TaskPull>,
 }
 
 impl TaskView {
@@ -186,7 +199,7 @@ impl TaskView {
             snooze_ended_ms: _,
             issue,
             branch_issues,
-            pulls: _,
+            pulls,
         } = view;
         Self {
             id,
@@ -208,6 +221,10 @@ impl TaskView {
             project_ids,
             issue: issue.map(|issue| TaskIssue::new(issue, servers)),
             suggestion: branch_issues.as_ref().and_then(IssueSuggestion::new),
+            pulls: pulls
+                .into_iter()
+                .map(|pull| TaskPull::new(pull, servers))
+                .collect(),
         }
     }
 }

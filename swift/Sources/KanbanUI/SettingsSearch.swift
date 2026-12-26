@@ -6,7 +6,7 @@ enum SettingsRowID: Hashable {
   case shortcut(KeyAction), resetShortcuts
   case healthCheck, replaceTools, agent(HookAgent), setUpAgents, instructions(HookAgent), tool(String), path, logs, toolsVersion
   case newProject, project(String), repository(String), looseRepositories
-  case issueServer(IssueSystem), linkedTasks(IssueSystem), suggestIssues
+  case issueServer(IssueSystem), linkedTasks(IssueSystem), suggestIssues, pullsFromBranches
 }
 
 struct SettingsSearchEntry: Equatable, Identifiable {
@@ -100,21 +100,26 @@ enum SettingsSearch {
   }
 
   @MainActor private static func issueEntries(_ issues: IssueServersModel) -> [SettingsSearchEntry] {
-    let suggestions = SettingsSearchEntry(
-      id: .suggestIssues, pane: .issues, label: "Suggest a link from the branch name",
-      terms: ["Issues", "Suggestions", "Branches"])
-    guard let servers = issues.servers else { return [suggestions] }
+    let tasks = [
+      SettingsSearchEntry(
+        id: .suggestIssues, pane: .issues, label: "Suggest a link from the branch name",
+        terms: ["Issues", "Suggestions", "Branches"]),
+      SettingsSearchEntry(
+        id: .pullsFromBranches, pane: .issues, label: "Show pull requests from the task’s branches",
+        terms: ["Pull requests", "PR", "Branches"]),
+    ]
+    guard let servers = issues.servers else { return tasks }
     return IssueSystem.all.flatMap { system -> [SettingsSearchEntry] in
       let server = SettingsSearchEntry(
         id: .issueServer(system), pane: .issues, label: system.name,
-        terms: ["Issues", "Server", "Tickets"]
+        terms: ["Issues", "Server", "Tickets"] + (system == .gitea ? ["Pull requests"] : [])
           + (servers[system].map { ["Change Token", "Disconnect", $0.address.url] } ?? ["Connect", "Token"])
           + (servers[system]?.trustedCertificate == nil ? [] : ["Trusted certificate", "Stop Trusting"]))
       guard servers[system] != nil, issues.linkedTasks(system) != nil else { return [server] }
       let linked = SettingsSearchEntry(
         id: .linkedTasks(system), pane: .issues, label: "Tasks linked to \(system.name)", terms: ["Linked tasks", "Issues"])
       return [server, linked]
-    } + [suggestions]
+    } + tasks
   }
 
   static func results(_ query: String, in entries: [SettingsSearchEntry]) -> [SettingsSearchGroup] {

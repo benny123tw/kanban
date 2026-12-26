@@ -11,16 +11,17 @@ use std::{
 use kanban_core::{
     issues::{BranchIssues, IssueCopies},
     new_notifications, now_ms,
+    pulls::PullCopies,
     reader::{log_fingerprint, EventLogCache, FileFingerprint, LogFingerprint},
     rotate::{rotate_events, ROTATE_BYTES},
     session::{claude_transcript_shows_interrupt, SessionState},
-    BoardError as CoreError, BoardLogs, BoardSnapshot, CommandGitResolver, IssueServers, Kanban,
-    Project, SeenStore, TaskIssue, TaskView,
+    BoardError as CoreError, BoardLogs, BoardSnapshot, CommandGitResolver, Kanban, Project,
+    SeenStore, TaskIssue, TaskPull, TaskView,
 };
 
 use super::{watch::DirectoryWatch, Publication, Shared};
 use crate::{
-    reading::{Reading, Suggestions},
+    reading::{IssueSettings, Reading, Suggestions},
     BoardError, BoardIssue, BoardNotification, BoardObserver, ObserverError,
 };
 
@@ -79,8 +80,9 @@ struct Worker<'a> {
     replay: Option<Replay>,
     event_logs: EventLogCache,
     projects: Known<Vec<Project>>,
-    issue_servers: Known<IssueServers>,
+    issue_servers: Known<IssueSettings>,
     issue_copies: Known<IssueCopies>,
+    pull_copies: Known<PullCopies>,
     issue: Option<BoardIssue>,
     git: CommandGitResolver,
     git_deadline: Instant,
@@ -122,6 +124,7 @@ impl<'a> Worker<'a> {
             projects: Known::default(),
             issue_servers: Known::default(),
             issue_copies: Known::default(),
+            pull_copies: Known::default(),
             issue: None,
             git: CommandGitResolver::new(),
             git_deadline: Instant::now() + GIT_TTL,
@@ -222,6 +225,7 @@ impl<'a> Worker<'a> {
         let projects = self.kanban.project_store();
         let servers = self.kanban.issue_servers();
         let copies = self.kanban.issue_copies();
+        let pulls = self.kanban.pull_copies();
         let with_candidates = self.suggestions.are_on();
         if with_candidates && !self.issue_copies.value.have_candidates() {
             self.issue_copies.fingerprint = None;
@@ -229,14 +233,20 @@ impl<'a> Worker<'a> {
         let changed = [
             self.projects
                 .reload(projects.fingerprint(), || projects.load()),
-            self.issue_servers
-                .reload(servers.fingerprint(), || servers.load()),
+            self.issue_servers.reload(servers.fingerprint(), || {
+                Ok(IssueSettings {
+                    servers: servers.load()?,
+                    pulls_from_branches: servers.pulls_from_branches()?,
+                })
+            }),
             self.issue_copies.reload(copies.fingerprint(), || {
                 Ok(match with_candidates {
                     true => copies.load_with_candidates(),
                     false => copies.load(),
                 })
             }),
+            self.pull_copies
+                .reload(pulls.fingerprint(), || Ok(pulls.load())),
         ];
         changed.contains(&true)
     }
@@ -338,11 +348,15 @@ impl<'a> Worker<'a> {
             &claude_transcript_shows_interrupt,
         );
 
-        let servers = self.issue_servers.value.clone();
+        let settings = &self.issue_servers.value;
         let copies = &self.issue_copies.value;
         self.suggestions
-            .add_to(&mut snapshot, &logs, &servers, copies);
-        let mut reading = Reading::new(snapshot, logs.clone(), self.seen, servers);
+            .add_to(&mut snapshot, &logs, &settings.servers, copies);
+        let pulls =
+            self.suggestions
+                .add_pulls(&mut snapshot, &logs, settings, &self.pull_copies.value);
+        let servers = settings.servers.clone();
+        let mut reading = Reading::new(snapshot, logs.clone(), self.seen, (servers, pulls));
 
         let unchanged = previous.as_ref().is_some_and(|current| {
             let current = &current.reading;
@@ -350,14 +364,17 @@ impl<'a> Worker<'a> {
                 && (Arc::ptr_eq(&current.logs, &logs) || current.logs.same_detail_inputs(&logs))
                 && current.same_seen(&reading)
                 && current.servers == reading.servers
+                && current.pulls.shown() == reading.pulls.shown()
         });
         let revision = match &previous {
             Some(current) if unchanged && !recovering => {
                 let revision = current.revision;
                 if current.reading.snapshot.tasks != reading.snapshot.tasks
                     || current.reading.snapshot.archived_tasks != reading.snapshot.archived_tasks
+                    || current.reading.pulls != reading.pulls
                 {
-                    // Only the times of the issues are new. The board shows none of them, but a detail reads them.
+                    // Only the times of the issues and pull requests are new, or what a round of pull requests reads. The
+                    // board shows none of them, but a detail and the next round read them.
                     reading.snapshot.now_ms = current.reading.snapshot.now_ms;
                     let publication = Publication { revision, reading };
                     *self.shared.latest.lock().unwrap() = Some(Arc::new(publication));
@@ -439,7 +456,8 @@ fn same_board(left: &BoardSnapshot, right: &BoardSnapshot) -> bool {
         && left.bad_task_lines == right.bad_task_lines
 }
 
-/// A refresh that finds nothing new changes only when each issue was read, and must not draw the board again.
+/// A refresh that finds nothing new changes only when each issue and pull request was read, and must not draw the
+/// board again.
 fn same_tasks(left: &[TaskView], right: &[TaskView]) -> bool {
     fn alike<T>(left: &Option<T>, right: &Option<T>, same: impl Fn(&T, &T) -> bool) -> bool {
         match (left, right) {
@@ -447,6 +465,10 @@ fn same_tasks(left: &[TaskView], right: &[TaskView]) -> bool {
             _ => left.is_none() && right.is_none(),
         }
     }
+    let same_pulls = |left: &[TaskPull], right: &[TaskPull]| {
+        let mut pairs = left.iter().zip(right);
+        left.len() == right.len() && pairs.all(|(left, right)| left.says_the_same(right))
+    };
     let same_but_for_times = |left: &TaskView, right: &TaskView| {
         alike(&left.issue, &right.issue, TaskIssue::says_the_same)
             && alike(
@@ -454,10 +476,12 @@ fn same_tasks(left: &[TaskView], right: &[TaskView]) -> bool {
                 &right.branch_issues,
                 BranchIssues::says_the_same,
             )
+            && same_pulls(&left.pulls, &right.pulls)
             && *left
                 == TaskView {
                     issue: left.issue.clone(),
                     branch_issues: left.branch_issues.clone(),
+                    pulls: left.pulls.clone(),
                     ..right.clone()
                 }
     };

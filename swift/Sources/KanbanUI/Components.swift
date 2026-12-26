@@ -553,6 +553,7 @@ struct TaskCardView: View {
   var repository: String?
   var dropSession: ((String) -> Bool)? = nil
   let openIssue: (LinkedIssue) -> Void
+  let openPull: (PullRequest) -> Void
   let select: () -> Void
   @State private var hovering = false
   @State private var dropTargeted = false
@@ -584,6 +585,9 @@ struct TaskCardView: View {
           CardIssueLine(issue: issue, now: now) { openIssue(issue) }
         } else if let suggestion = card.suggestion {
           CardSuggestionLine(suggestion: suggestion)
+        }
+        if let pull = card.pull {
+          CardPullLine(pull: pull, others: card.otherPulls, now: now) { openPull(pull) }
         }
         if let untilMs = card.snoozedUntilMs {
           SnoozedUntil(untilMs: untilMs, now: now)
@@ -620,6 +624,9 @@ struct TaskCardView: View {
     .accessibilityActions {
       if let issue = card.issue, issue.page != nil {
         Button(issue.openTitle) { openIssue(issue) }
+      }
+      if let pull = card.pull, pull.page != nil {
+        Button(pull.openTitle) { openPull(pull) }
       }
     }
     // After the opacity, so a Done card's ring stays at full strength.
@@ -661,13 +668,14 @@ extension TaskCardView: @MainActor Equatable {
 
 extension TaskCard {
   /// Whether the card shows at `now` what `other` shows at `otherNow`. Its views read `updatedMs` and `now` only
-  /// through `RelativeTime`, the issue's age and the snooze.
+  /// through `RelativeTime`, the ages of the issue and the pull request, and the snooze.
   func showsSame(as other: TaskCard, now: UInt64, otherNow: UInt64, times: SnoozeTimes) -> Bool {
     var aligned = other
     aligned.updatedMs = updatedMs
     return aligned == self
       && RelativeTime.step(updatedMs, now: now) == RelativeTime.step(other.updatedMs, now: otherNow)
       && issue?.ageStep(now: now) == other.issue?.ageStep(now: otherNow)
+      && pull?.ageSteps(now: now) == other.pull?.ageSteps(now: otherNow)
       && snoozedUntilMs.map { times.until($0, now: now) == times.until($0, now: otherNow) } ?? true
   }
 }

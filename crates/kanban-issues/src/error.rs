@@ -70,9 +70,9 @@ impl fmt::Display for IssueError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(&self.statement())?;
         f.write_str(match self {
-            Self::NotConnected(_) => " Connect it in Settings › Issues.",
-            Self::UnknownAddress(_) => " Connect the server in Settings › Issues.",
-            Self::NoToken(..) => " Connect it again in Settings › Issues.",
+            Self::NotConnected(_) => " Connect it in Settings › Issues & Pull Requests.",
+            Self::UnknownAddress(_) => " Connect the server in Settings › Issues & Pull Requests.",
+            Self::NoToken(..) => " Connect it again in Settings › Issues & Pull Requests.",
             Self::Server(error) => error.remedy(),
             Self::Task(_) | Self::Token(_) | Self::Settings(_) => "",
         })
@@ -170,8 +170,8 @@ impl ServerError {
 
     fn remedy(&self) -> &'static str {
         match self.problem {
-            IssueProblem::TokenRefused => " Change it in Settings › Issues.",
-            IssueProblem::CertificateChanged => " Review it in Settings › Issues.",
+            IssueProblem::TokenRefused => " Change it in Settings › Issues & Pull Requests.",
+            IssueProblem::CertificateChanged => " Review it in Settings › Issues & Pull Requests.",
             _ => "",
         }
     }

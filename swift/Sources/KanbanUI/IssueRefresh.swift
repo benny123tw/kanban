@@ -9,10 +9,23 @@ protocol IssueService: Sendable {
   func declineSuggestedIssue(taskId: String, key: String) throws -> String
   func setSuggestsIssues(on: Bool)
   func refreshIssues(which: IssuesToRefresh) throws -> Bool
+  func addPull(taskId: String, address: String) throws -> String
+  func declinePull(taskId: String, key: String) throws -> String
+  func refreshPulls(which: PullsToRefresh) throws -> Bool
   func stopRefreshingIssues()
 }
 
 extension Board: IssueService {}
+
+extension IssuesToRefresh {
+  var pulls: PullsToRefresh? {
+    switch self {
+    case .all, .openTasks: .all
+    case .unanswered: .unanswered
+    case .task: nil
+    }
+  }
+}
 
 @MainActor
 final class IssueRefreshSchedule {
@@ -28,6 +41,7 @@ final class IssueRefreshSchedule {
   private let sleep: @Sendable (Duration) async throws -> Void
   private let now: @MainActor () -> ContinuousClock.Instant
   private var servers: Set<String> = []
+  private var readsPulls = false
   private var hasIssues = false
   private var running: (round: Task<Void, Never>, which: IssuesToRefresh)?
   private var timer: Task<Void, Never>?
@@ -49,13 +63,17 @@ final class IssueRefreshSchedule {
   deinit { timer?.cancel() }
 
   func boardChanged(
-    servers: [IssueServer], linkedTasks: [IssueSystem: UInt64], candidateTasks: [IssueSystem: UInt64] = [:]
+    servers: [IssueServer], linkedTasks: [IssueSystem: UInt64], candidateTasks: [IssueSystem: UInt64] = [:],
+    readsPulls: Bool = false
   ) {
     let withIssues = servers.filter {
       linkedTasks[$0.system, default: 0] + candidateTasks[$0.system, default: 0] > 0
+        || ($0.system == .gitea && readsPulls)
     }
-    let isNew = withIssues.contains { !self.servers.contains($0.id) }
+    let startsReadingPulls = readsPulls && !self.readsPulls && servers.contains { $0.system == .gitea }
+    let isNew = startsReadingPulls || withIssues.contains { !self.servers.contains($0.id) }
     self.servers = Set(servers.map(\.id))
+    self.readsPulls = readsPulls
     hasIssues = !withIssues.isEmpty
     guard hasIssues else {
       timer?.cancel()

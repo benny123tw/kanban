@@ -45,13 +45,21 @@ struct IssuesSettingsView: View {
           Text("Looks up keys such as AUTH-123 on the server")
         }
         .id(SettingsRowID.suggestIssues)
+        Toggle(isOn: Binding(get: { issues.pullsFromBranches }, set: { on in Task { await issues.setPullsFromBranches(on) } })) {
+          Text("Show pull requests from the task’s branches")
+          Text("Finds them by branch and repository, without asking")
+        }
+        .id(SettingsRowID.pullsFromBranches)
+        if let error = issues.pullsSettingError {
+          Text(error).foregroundStyle(Theme.blockedText).font(.subheadline)
+        }
       } header: {
         SettingsHeading("Tasks")
       }
       Section {
       } footer: {
         Text(
-          "Kanban only reads issues. It never changes anything in Jira or Gitea. While the app is open it checks linked issues every 5 minutes, when you return to it, and on Refresh. For suggestions it also asks the server about the issue keys in branch names, each at most once an hour. Disconnecting deletes the token and the trusted certificate, and keeps the links with their last known values."
+          "Kanban only reads. It never comments, approves, merges or runs checks again. While the app is open it checks issues and pull requests every 5 minutes, when you return to it, and on Refresh. For suggestions it also asks the server about the issue keys in branch names, each at most once an hour. Disconnecting deletes the token and the trusted certificate, and keeps the links and pull requests with their last known values."
         )
         .font(.footnote)
         .foregroundStyle(.secondary)
@@ -142,6 +150,19 @@ struct IssuesSettingsView: View {
         stopTrusting = server
       }
       .disabled(issues.disconnecting.contains(system))
+    }
+    if system == .gitea, issues.cannotReadPulls {
+      HStack(alignment: .firstTextBaseline, spacing: 10) {
+        Image(systemName: "exclamationmark.triangle")
+          .foregroundStyle(Theme.needsYou)
+          .frame(width: 18)
+          .accessibilityHidden(true)
+        VStack(alignment: .leading, spacing: 2) {
+          Text("This token can’t read pull requests")
+          Text("Give a new token repository: Read as well as issue: Read").issueServerLine(.secondary)
+        }
+      }
+      .accessibilityElement(children: .combine)
     }
     if let linked = issues.linkedTasks(system) {
       LabeledContent("Linked tasks") { Text("\(linked)") }

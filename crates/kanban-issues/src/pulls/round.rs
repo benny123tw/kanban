@@ -137,7 +137,16 @@ impl<S: TokenStore> Issues<S> {
             unanswered: AtomicBool::new(false),
         };
         round.run();
-        round.unanswered.into_inner()
+        let unanswered = round.unanswered.into_inner();
+        if unanswered {
+            // A listing without an answer leaves no pull request with a try, and the retry looks for one.
+            let problem = Some(IssueProblem::NoAnswer);
+            let _ = send.send(Found::Server(IssueTry {
+                ts_ms: now_ms(),
+                problem,
+            }));
+        }
+        unanswered
     }
 }
 

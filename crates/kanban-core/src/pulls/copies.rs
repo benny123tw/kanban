@@ -149,6 +149,20 @@ impl TaskPull {
         self.statuses.first().copied()
     }
 
+    pub fn says_the_same(&self, other: &Self) -> bool {
+        let without_times = |pull: &Self| {
+            let mut pull = pull.clone();
+            if let Some(values) = &mut pull.values {
+                values.read_ms = 0;
+            }
+            if let Some(last_try) = &mut pull.last_try {
+                last_try.ts_ms = 0;
+            }
+            pull
+        };
+        without_times(self) == without_times(other)
+    }
+
     /// `pulls.json` is not protected, so an address from there counts only when it is http or https.
     pub fn address(&self, servers: &IssueServers) -> Option<String> {
         match &servers.gitea {
@@ -210,7 +224,8 @@ impl PullCopies {
         })
     }
 
-    /// The last try of a round, which says whether the token can read pull requests at all
+    /// The last try of a round, which says whether the token can read pull requests at all and whether the server answered
+    /// the whole round
     pub fn server_try(&self, servers: &IssueServers) -> Option<IssueTry> {
         let saved = self.server.as_ref()?;
         let gitea = servers.gitea.as_ref()?;
