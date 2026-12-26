@@ -116,6 +116,7 @@ public struct BoardWindowView: View {
       ProjectSheet(request: request, model: model)
     }
     .sheet(item: $model.linkSheet) { LinkSheet(sheet: $0) }
+    .sheet(item: $model.addPullSheet) { AddPullSheet(sheet: $0) }
     .modifier(BranchQuestionAlert(model: model))
   }
 
@@ -1424,7 +1425,8 @@ private struct BoardContentView: View {
             dimmed: isEmpty,
             selectedTaskID: selectedTaskID,
             repositories: repositories,
-            openIssue: model.openIssue
+            openIssue: model.openIssue,
+            openPull: model.openPull
           ) { id in Task { await model.open(id) } }
         },
         width: columnWidth
@@ -1513,6 +1515,7 @@ private struct ColumnView: View {
   let selectedTaskID: String?
   var repositories: [String: String] = [:]
   let openIssue: (LinkedIssue) -> Void
+  let openPull: (PullRequest) -> Void
   let select: (String) -> Void
 
   var body: some View {
@@ -1542,7 +1545,7 @@ private struct ColumnView: View {
           card: card, now: now, times: times, formats: formats, selected: card.id == selectedTaskID,
           repository: card.repositoryID.flatMap { repositories[$0] },
           dropSession: dropSession.map { drop in { key in drop(key, card.id) } },
-          openIssue: openIssue
+          openIssue: openIssue, openPull: openPull
         ) { select(card.id) }
         .equatable()
         .id(CardScrollID(taskID: card.id))

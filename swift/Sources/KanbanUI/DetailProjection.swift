@@ -57,6 +57,8 @@ public struct DetailProjection: Sendable {
   let snoozedUntilMs: UInt64?
   let issue: LinkedIssue?
   let suggestion: IssueSuggestion?
+  /// The one that most needs you first
+  let pulls: [PullRequest]
   var archiveButtonTitle: String? { isDone ? (isArchived ? "Unarchive" : "Archive") : nil }
   public let sessions: [SessionRow]
   public let activity: [ActivityRow]
@@ -118,6 +120,7 @@ public struct DetailProjection: Sendable {
     snoozedUntilMs = task.snoozedUntilMs
     issue = card.issue
     suggestion = card.suggestion
+    pulls = task.pulls.map(PullRequest.init)
 
     sessions = resume.sessions.map { session in
       SessionRow(

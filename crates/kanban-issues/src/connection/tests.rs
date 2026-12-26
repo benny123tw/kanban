@@ -711,7 +711,7 @@ fn a_server_without_a_connection_or_a_token_is_not_asked() {
     let error = |f: &Fixture| f.issues().open(IssueSystem::Jira).err().unwrap();
     assert_eq!(
         error(&f).to_string(),
-        "Kanban isn’t connected to Jira. Connect it in Settings › Issues."
+        "Kanban isn’t connected to Jira. Connect it in Settings › Issues & Pull Requests."
     );
     assert_eq!(error(&f).app_message(), "Kanban isn’t connected to Jira.");
     let server = accepting_server();
@@ -724,7 +724,7 @@ fn a_server_without_a_connection_or_a_token_is_not_asked() {
     assert_eq!(error(&f).app_message(), reason);
     assert_eq!(
         error(&f).to_string(),
-        format!("{reason} Connect it again in Settings › Issues.")
+        format!("{reason} Connect it again in Settings › Issues & Pull Requests.")
     );
     assert_eq!(
         server.requests().len(),
@@ -803,7 +803,7 @@ fn another_certificate_than_the_trusted_one_is_a_changed_one() {
     let text = format!("The certificate of {host} changed, so Kanban sent it nothing.");
     assert_eq!(
         error.to_string(),
-        format!("{text} Review it in Settings › Issues.")
+        format!("{text} Review it in Settings › Issues & Pull Requests.")
     );
     assert_eq!(IssueError::from(error).app_message(), text);
     assert!(server.requests().is_empty());

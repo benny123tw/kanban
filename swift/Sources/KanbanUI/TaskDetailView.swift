@@ -305,6 +305,14 @@ private struct PropertiesColumn: View {
   var body: some View {
     VStack(alignment: .leading, spacing: 0) {
       IssueSection(issue: detail.issue, taskID: detail.id, model: model, now: now, interactive: interactive)
+      ForEach(detail.pulls, id: \.key) { pull in
+        Hairline().padding(.vertical, 18)
+        PullSection(pull: pull, taskID: detail.id, model: model, now: now, interactive: interactive)
+      }
+      if detail.pulls.isEmpty, model.connectedToGitea {
+        Hairline().padding(.vertical, 18)
+        NoPullSection(taskID: detail.id, model: model, interactive: interactive)
+      }
       Hairline().padding(.vertical, 18)
       properties
     }

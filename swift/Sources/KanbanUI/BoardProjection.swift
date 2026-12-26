@@ -88,6 +88,9 @@ public struct TaskCard: Identifiable, Hashable, Sendable {
   public let snoozedUntilMs: UInt64?
   public let issue: LinkedIssue?
   let suggestion: IssueSuggestion?
+  /// The one that most needs you
+  let pull: PullRequest?
+  let otherPulls: Int
 
   init(task: TaskView) {
     id = task.id
@@ -116,6 +119,8 @@ public struct TaskCard: Identifiable, Hashable, Sendable {
     snoozedUntilMs = task.snoozedUntilMs
     issue = task.issue.map(LinkedIssue.init)
     suggestion = task.suggestion
+    pull = task.pulls.first.map(PullRequest.init)
+    otherPulls = max(task.pulls.count - 1, 0)
   }
 
   /// Core already falls back from a next step to the newest note, so the source decides the prefix.
@@ -153,6 +158,7 @@ public struct TaskCard: Identifiable, Hashable, Sendable {
     if speakingIssue {
       parts += issue?.spoken(now: now) ?? []
       if let suggestion { parts.append("suggested \(suggestion.system.name) issue \(suggestion.key)") }
+      parts += pull?.spoken(now: now, others: otherPulls) ?? []
     }
     if !agents.isEmpty {
       parts.append(ListFormatter.localizedString(byJoining: agents.map(\.name)))
@@ -274,6 +280,8 @@ public struct BoardProjection: Sendable {
   public let index: ProjectIndex
   let linkedTasks: [IssueSystem: UInt64]
   let issueServers: [IssueServer]
+  /// What the last round of pull requests on Gitea said for all of them
+  let pullProblem: IssueProblem?
   /// Cards for all of them are built only when asked for, so a long Done list slows neither a live publish nor a
   /// palette keystroke.
   let doneTasks: [TaskView]
@@ -297,6 +305,7 @@ public struct BoardProjection: Sendable {
     catchUpUnavailable = snapshot.catchUpUnavailable
     linkedTasks = snapshot.linkedTasks
     issueServers = snapshot.issueServers
+    pullProblem = snapshot.pullProblem
     let index = ProjectIndex(snapshot)
     self.index = index
 

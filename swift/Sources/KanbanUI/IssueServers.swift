@@ -45,6 +45,9 @@ public final class IssueServersModel {
   private(set) var disconnecting: Set<IssueSystem> = []
   private(set) var disconnectErrors: [IssueSystem: String] = [:]
   private(set) var stopTrustingErrors: [IssueSystem: String] = [:]
+  private(set) var pullsFromBranches = true
+  private(set) var pullsSettingError: String?
+  @ObservationIgnored private var pullsSettingWrites = 0
 
   /// By server ID, which is new for each connection, so a late result for a replaced server never shows.
   private var checks: [String: Check] = [:]
@@ -80,6 +83,8 @@ public final class IssueServersModel {
 
   func lastCheck(of server: IssueServer) -> Check? { checks[server.id] }
 
+  var cannotReadPulls: Bool { board.projection?.pullProblem == .noPermission }
+
   func linkedTasks(_ system: IssueSystem) -> UInt64? {
     guard board.phase == .ready else { return nil }
     return board.projection.map { $0.linkedTasks[system] ?? 0 }
@@ -92,6 +97,26 @@ public final class IssueServersModel {
       Dictionary(uniqueKeysWithValues: try connections.servers().map { ($0.system, $0) })
     }
     reading.show(servers, from: read)
+    let writes = pullsSettingWrites
+    let setting = await board.readLedger { try connections.pullsFromBranches() }
+    if case .success(let on) = setting, writes == pullsSettingWrites { pullsFromBranches = on }
+  }
+
+  func setPullsFromBranches(_ on: Bool) async {
+    pullsSettingWrites += 1
+    pullsFromBranches = on
+    pullsSettingError = nil
+    let connections = connections
+    let failure: String? =
+      switch await board.writeLedger({ try connections.setPullsFromBranches(on: on) }) {
+      case .failure(let error): Self.message(for: error)
+      case nil: "Kanban is quitting."
+      case .success: nil
+      }
+    guard let failure else { return }
+    pullsFromBranches = !on
+    pullsSettingError = "Not changed. \(failure)"
+    announce(failure)
   }
 
   func paneOpened() async {

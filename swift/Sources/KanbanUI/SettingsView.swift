@@ -55,7 +55,7 @@ public struct SettingsView: View {
     }
     .frame(minWidth: Theme.Metric.settingsMinimum.width, minHeight: Theme.Metric.settingsMinimum.height)
     .task { await settings.refresh() }
-    // For the search, which can run before the Issues pane was ever open.
+    // For the search, which can run before the Issues & Pull Requests pane was ever open.
     .task { await issues?.read() }
     .background(WindowVisibilityReader { onScreen = $0 })
     // SwiftUI keeps a closed window's views alive, so `.task` above runs once and this reads again

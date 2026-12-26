@@ -182,7 +182,7 @@ extension View {
   }
 }
 
-private struct KeyAndStatus: Layout {
+struct KeyAndStatus: Layout {
   static let keyShare: CGFloat = 0.6
   let spacing: CGFloat
 

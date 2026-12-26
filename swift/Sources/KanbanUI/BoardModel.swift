@@ -100,11 +100,16 @@ public final class BoardModel {
       if oldValue !== linkSheet { oldValue?.close() }
     }
   }
+  var addPullSheet: AddPullSheetModel? {
+    didSet { if addPullSheet != nil { shortcutsOpen = false } }
+  }
   var choosingFolder = false
-  public var sheetOpen: Bool { newTaskRequested || projectSheet != nil || linkSheet != nil || choosingFolder }
+  public var sheetOpen: Bool {
+    newTaskRequested || projectSheet != nil || linkSheet != nil || addPullSheet != nil || choosingFolder
+  }
 
   public func requestNewTask() {
-    guard projectSheet == nil, linkSheet == nil, !choosingFolder else { return }
+    guard projectSheet == nil, linkSheet == nil, addPullSheet == nil, !choosingFolder else { return }
     newTaskRequested = true
   }
   public var paletteOpen = false {
@@ -154,6 +159,8 @@ public final class BoardModel {
   public private(set) var detailActionError: String?
   public private(set) var isSavingDetail = false
   private(set) var refreshingIssues: Set<String> = []
+  /// By `pullID`
+  private(set) var refreshingPulls: Set<String> = []
 
   public private(set) var backHistory: [HistoryEntry] = []
   public private(set) var forwardHistory: [HistoryEntry] = []
@@ -406,7 +413,8 @@ public final class BoardModel {
       resolveSessionSelection()
       attentionNotifier?.reconcile(eligibleIDs: snapshot.notificationIds)
       issueRefresh.boardChanged(
-        servers: snapshot.issueServers, linkedTasks: snapshot.linkedTasks, candidateTasks: snapshot.candidateTasks)
+        servers: snapshot.issueServers, linkedTasks: snapshot.linkedTasks, candidateTasks: snapshot.candidateTasks,
+        readsPulls: snapshot.readsPulls)
       if reminders != snapshot.reminders {
         reminders = snapshot.reminders
         // Immediate, so that quitting right after this already waits for it.
@@ -1282,7 +1290,38 @@ public final class BoardModel {
   /// True when a server did not answer at all. A failure to save says nothing about a server, and the next round tries
   /// again.
   private func roundOfIssues(_ which: IssuesToRefresh) async -> Bool {
-    (try? await refreshIssues(which).get()) ?? false
+    let issues = (try? await refreshIssues(which).get()) ?? false
+    // After the issues and not beside them. Each sends up to 4 requests at once to the same Gitea server.
+    guard let pulls = which.pulls else { return issues }
+    let unanswered = (try? await refreshPulls(pulls).get()) ?? false
+    return issues || unanswered
+  }
+
+  static func pullID(_ key: String, of taskID: String) -> String { "\(taskID) \(key)" }
+
+  func refreshPull(_ key: String, of taskID: String) async {
+    let id = Self.pullID(key, of: taskID)
+    guard refreshingPulls.insert(id).inserted else { return }
+    defer { refreshingPulls.remove(id) }
+    if openTaskID == taskID { detailActionError = nil }
+    let result = await refreshPulls(.pull(taskId: taskID, key: key))
+    guard openTaskID == taskID, !shuttingDown else { return }
+    if case .failure(let error) = result {
+      let message = Self.message(for: error)
+      detailActionError = message
+      announce(message)
+    } else if let note = detail?.task.pulls.first(where: { $0.key == key }).flatMap({ PullRequest($0).note }) {
+      announce(note)
+    }
+  }
+
+  private func refreshPulls(_ which: PullsToRefresh) async -> Result<Bool, any Error> {
+    guard let issueService, !shuttingDown else { return .success(false) }
+    let result = await readLedger { try issueService.refreshPulls(which: which) }
+    guard !shuttingDown else { return .success(false) }
+    let readsOpenTask = if case .pull(let id, _) = which { id == openTaskID } else { true }
+    await showRead(inDetail: readsOpenTask && detail?.task.pulls.isEmpty == false)
+    return result
   }
 
   func refreshIssue(of taskID: String) async {
@@ -1304,14 +1343,18 @@ public final class BoardModel {
     guard let issueService, !shuttingDown else { return .success(false) }
     let result = await readLedger { try issueService.refreshIssues(which: which) }
     guard !shuttingDown else { return .success(false) }
-    // A read that found nothing new publishes no revision, but the detail shows when it was.
     let readsOpenTask = if case .task(let id) = which { id == openTaskID } else { true }
-    if openTaskID != nil, detail?.task.issue != nil, readsOpenTask {
+    await showRead(inDetail: readsOpenTask && detail?.task.issue != nil)
+    return result
+  }
+
+  /// A read that found nothing new publishes no revision, but the detail shows when it was.
+  private func showRead(inDetail: Bool) async {
+    if openTaskID != nil, inDetail {
       if isLive { await ensureLiveDetail(reread: true) } else { await refresh() }
     } else if !isLive {
       await refresh()
     }
-    return result
   }
 
   /// Only the save that a refresh has begun holds the quit. Its requests do not.
@@ -1336,6 +1379,46 @@ public final class BoardModel {
   func requestLink(of taskID: String) {
     guard !sheetOpen else { return }
     linkSheet = LinkSheetModel(taskID: taskID, board: self)
+  }
+
+  var connectedToGitea: Bool { projection?.issueServers.contains { $0.system == .gitea } ?? false }
+
+  func openPull(_ pull: PullRequest) {
+    if let page = pull.page { openInBrowser(page) }
+  }
+
+  func copyAddress(of pull: PullRequest) {
+    if let page = pull.page { copyText(page.absoluteString) }
+  }
+
+  func openCheck(_ log: URL) {
+    openInBrowser(log)
+  }
+
+  func requestAddPull(to taskID: String) {
+    guard !sheetOpen else { return }
+    addPullSheet = AddPullSheetModel(taskID: taskID, board: self)
+  }
+
+  /// Returns why it failed, or nil. The pull request is read at once.
+  func addPull(_ address: String, to taskID: String) async -> String? {
+    guard let issueService else { return "The board is not available." }
+    guard let result = await writeLedger({ try issueService.addPull(taskId: taskID, address: address) }) else {
+      return "Kanban is quitting."
+    }
+    switch result {
+    case .failure(let error):
+      return Self.message(for: error)
+    case .success(let key):
+      await refresh()
+      Task { await refreshPull(key, of: taskID) }
+      return nil
+    }
+  }
+
+  func declinePull(_ key: String, of taskID: String) async {
+    guard let issueService else { return }
+    await updateAnyTask(taskID) { _ in try issueService.declinePull(taskId: taskID, key: key) }
   }
 
   /// Returns why it failed, or nil.

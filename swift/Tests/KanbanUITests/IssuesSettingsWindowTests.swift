@@ -599,4 +599,51 @@ extension PaletteWindowTests {
       #expect(f.fake.server(.gitea) == nil)
     }
   }
+
+  @Test func thePaneIsNamedForPullRequestsTooAndWarnsAboutATokenThatCannotReadThem() async throws {
+    let f = try Fixture(pullProblem: .noPermission)
+    defer { f.directory.remove() }
+    f.fake.add(.jira, Fixture.jira)
+    f.fake.add(.gitea, Fixture.gitea)
+    let keymap = TemporaryKeymap()
+    let (window, _) = Self.settingsWindow(f, keymap: keymap.keymap)
+    defer { window.close() }
+    func warns() -> Bool { window.spoken.contains { $0.text.contains("This token can’t read pull requests") } }
+
+    try await withVoiceOver {
+      #expect(await eventually(in: window) { window.speaks("git.acme.test:3000") })
+      #expect(window.title == "Issues & Pull Requests")
+      #expect(!warns(), "the board was not read yet")
+      await f.board.refresh()
+      #expect(await eventually(in: window) { warns() })
+      #expect(window.spoken.contains { $0.text.contains("Give a new token repository: Read as well as issue: Read") })
+      #expect(window.speaks("Show pull requests from the task’s branches"))
+      #expect(window.spoken.contains { $0.text.hasPrefix("Kanban only reads. It never comments, approves, merges") })
+
+      try f.fake.disconnect(system: .gitea)
+      await f.servers.read()
+      #expect(await eventually(in: window) { !warns() }, "only on the Gitea row")
+    }
+  }
+
+  @Test func theSwitchShowsPullRequestsFromBranchesOrNotAndSaysWhyItDidNotChange() async throws {
+    let f = try Fixture()
+    defer { f.directory.remove() }
+    let keymap = TemporaryKeymap()
+    let (window, _) = Self.settingsWindow(f, keymap: keymap.keymap)
+    defer { window.close() }
+    func switches(in view: NSView) -> [NSSwitch] { [view as? NSSwitch].compactMap(\.self) + view.subviews.flatMap(switches) }
+    func toggle() -> NSSwitch? { window.contentView.flatMap { switches(in: $0).dropFirst().first } }
+    #expect(await eventually(in: window) { toggle()?.state == .on })
+    toggle()?.performClick(nil)
+    #expect(await eventually(in: window) { !f.fake.savedPullsFromBranches && toggle()?.state == .off })
+
+    f.fake.pullsSettingError = .Other(message: "issue-servers.json is locked")
+    toggle()?.performClick(nil)
+    #expect(await eventually(in: window) { f.servers.pullsSettingError != nil })
+    #expect(f.servers.pullsSettingError == "Not changed. issue-servers.json is locked")
+    #expect(f.announced.texts == ["issue-servers.json is locked"])
+    #expect(await eventually(in: window) { toggle()?.state == .off })
+    #expect(!f.fake.savedPullsFromBranches)
+  }
 }

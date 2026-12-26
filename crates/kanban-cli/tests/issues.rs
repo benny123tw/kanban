@@ -202,10 +202,10 @@ fn a_key_for_a_server_that_is_not_connected_names_the_settings() {
     f.create("Fix login");
     f.connect(IssueSystem::Gitea, "https://gitea.acme.test");
     for (args, message) in [
-        (&["claim", "AUTH-123"][..], "Kanban isn’t connected to Jira. Connect it in Settings › Issues. Nothing was created."),
-        (&["claim", "jira:KAN-12"], "Kanban isn’t connected to Jira. Connect it in Settings › Issues. Nothing was created."),
-        (&["link", "AUTH-123", "--task", "KAN-1"], "Kanban isn’t connected to Jira. Connect it in Settings › Issues. Nothing was linked."),
-        (&["claim", "https://jira.acme.test/browse/AUTH-1"], "https://jira.acme.test/browse/AUTH-1 isn’t an issue on a connected server. Connect the server in Settings › Issues."),
+        (&["claim", "AUTH-123"][..], "Kanban isn’t connected to Jira. Connect it in Settings › Issues & Pull Requests. Nothing was created."),
+        (&["claim", "jira:KAN-12"], "Kanban isn’t connected to Jira. Connect it in Settings › Issues & Pull Requests. Nothing was created."),
+        (&["link", "AUTH-123", "--task", "KAN-1"], "Kanban isn’t connected to Jira. Connect it in Settings › Issues & Pull Requests. Nothing was linked."),
+        (&["claim", "https://jira.acme.test/browse/AUTH-1"], "https://jira.acme.test/browse/AUTH-1 isn’t an issue on a connected server. Connect the server in Settings › Issues & Pull Requests."),
     ] {
         f.kan(args).failed(&format!("kan: {message}"));
     }
@@ -215,7 +215,7 @@ fn a_key_for_a_server_that_is_not_connected_names_the_settings() {
     assert!(error["error"]
         .as_str()
         .unwrap()
-        .contains("Settings › Issues"));
+        .contains("Settings › Issues & Pull Requests"));
 }
 
 #[test]
@@ -518,7 +518,7 @@ mod with_a_server {
 
         trust(&f, &"0".repeat(64));
         f.kan(&["link", "AUTH-124", "--task", "KAN-1"]).failed(&format!(
-            "kan: The certificate of {host} changed, so Kanban sent it nothing. Review it in Settings › Issues. Nothing was linked."
+            "kan: The certificate of {host} changed, so Kanban sent it nothing. Review it in Settings › Issues & Pull Requests. Nothing was linked."
         ));
         assert_eq!(server.requests().len(), 1);
     }
@@ -574,7 +574,7 @@ mod with_a_server {
         let text = std::fs::read_to_string(&settings).unwrap();
         std::fs::write(&settings, text.replace(&server.address, &other.address)).unwrap();
         let message = format!(
-            "kan: Kanban has no Jira token for {} in the macOS keychain. Connect it again in Settings › Issues. Nothing was created.",
+            "kan: Kanban has no Jira token for {} in the macOS keychain. Connect it again in Settings › Issues & Pull Requests. Nothing was created.",
             other.address
         );
         f.kan(&["claim", "AUTH-123"]).failed(&message);

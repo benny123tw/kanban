@@ -7,7 +7,7 @@ enum SettingsPane: String, CaseIterable, Sendable {
     case .general: "General"
     case .shortcuts: "Shortcuts"
     case .projects: "Projects"
-    case .issues: "Issues"
+    case .issues: "Issues & Pull Requests"
     }
   }
 }
