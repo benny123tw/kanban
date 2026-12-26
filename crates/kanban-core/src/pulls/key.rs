@@ -47,6 +47,11 @@ impl PullKey {
         })
     }
 
+    /// `owner/name`, which is safe in the path of a request
+    pub fn is_repository(text: &str) -> bool {
+        Self::gitea(text, 1).is_some()
+    }
+
     pub fn host(&self) -> PullHost {
         self.host
     }

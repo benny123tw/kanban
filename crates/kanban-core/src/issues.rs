@@ -12,6 +12,6 @@ pub use copies::{
     CandidateServers, FailedRead, IssueCopies, IssueCopyStore, IssueProblem, IssueTry, IssueValues,
     TaskIssue,
 };
-pub use key::{IssueAddress, IssueKey, IssueSystem, ServerAddress, TypedKey};
+pub use key::{is_web_address, IssueAddress, IssueKey, IssueSystem, ServerAddress, TypedKey};
 pub use remote::{GitRemote, GitRemotes};
 pub use servers::{Fingerprint, IssueServer, IssueServerStore, IssueServers, TrustedCertificate};

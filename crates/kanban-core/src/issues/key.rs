@@ -330,7 +330,7 @@ impl<'de> Deserialize<'de> for ServerAddress {
     }
 }
 
-pub(crate) fn is_web_address(text: &str) -> bool {
+pub fn is_web_address(text: &str) -> bool {
     split_origin(text).is_some()
 }
 

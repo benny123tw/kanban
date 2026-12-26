@@ -120,10 +120,10 @@ pub(crate) fn pulls_to_read(
         let origin = origins
             .entry(branch.repo_id.clone())
             .or_insert_with(|| origin(&branch.repo_id));
-        let Some(repository) = origin
+        let repository = origin
             .as_ref()
-            .and_then(|o| o.repository_on(&gitea.address))
-        else {
+            .and_then(|o| o.repository_on(&gitea.address));
+        let Some(repository) = repository.filter(|r| PullKey::is_repository(r)) else {
             continue;
         };
         let listed = repositories

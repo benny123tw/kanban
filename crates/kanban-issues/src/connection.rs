@@ -221,6 +221,10 @@ impl Connection {
         }
     }
 
+    pub(crate) fn client(&self) -> &Client {
+        &self.client
+    }
+
     pub fn check(&self) -> Result<(), IssueError> {
         let answer = match self.system {
             IssueSystem::Jira => {
