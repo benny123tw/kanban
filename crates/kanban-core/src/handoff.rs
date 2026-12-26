@@ -5,7 +5,9 @@ use crate::board::{SessionView, TaskView};
 use crate::detail::{Intent, IntentSource, NextStepSource};
 use crate::git::is_default_branch;
 use crate::hooks::Agent;
+use crate::issues::key::is_web_address;
 use crate::issues::TaskIssue;
+use crate::pulls::TaskPull;
 use crate::recap::{Recap, RecapSource};
 use crate::schema::PROMPT_CHARS;
 use crate::session::{Session, SessionState};
@@ -287,10 +289,12 @@ pub(crate) fn handoff_text(
     ];
 
     let issue = task.issue.as_ref().map(|issue| issue_lines(issue, now_ms));
+    let pulls = task.pulls.iter().map(|pull| pull_lines(pull, now_ms));
+    let links: Vec<String> = issue.into_iter().chain(pulls).collect();
     let mut blocks = vec![opening];
-    let has_records = issue.is_some() || sections.iter().any(|(_, body)| !body.is_empty());
+    let has_records = !links.is_empty() || sections.iter().any(|(_, body)| !body.is_empty());
     blocks.push(if has_records { RECORDS } else { NO_RECORDS }.to_owned());
-    blocks.extend(issue);
+    blocks.extend(links);
     blocks.extend(finished(task));
     blocks.extend(still_running(task));
     for (heading, body) in sections {
@@ -329,6 +333,34 @@ fn issue_lines(issue: &TaskIssue, now_ms: u64) -> String {
         ago(now_ms, values.read_ms),
         single_line(&values.url)
     )
+}
+
+fn pull_lines(pull: &TaskPull, now_ms: u64) -> String {
+    const INDENT: &str = "              ";
+    let key = single_line(&pull.shown_key);
+    let Some(values) = &pull.values else {
+        return format!("Pull request: {key}");
+    };
+    let statuses: Vec<&str> = pull.statuses.iter().map(|status| status.words()).collect();
+    let mut lines = vec![
+        format!(
+            "Pull request: {key} {} ({}, read {})",
+            single_line(&values.title),
+            statuses.join(", "),
+            ago(now_ms, values.read_ms)
+        ),
+        format!("{INDENT}{}", single_line(&values.url)),
+    ];
+    for check in values.failed_checks() {
+        let url = check.url.as_deref().filter(|url| is_web_address(url));
+        let url = url.map(single_line);
+        let at = url.map(|url| format!(" {url}")).unwrap_or_default();
+        lines.push(format!(
+            "{INDENT}Failed check: {}{at}",
+            single_line(&check.name)
+        ));
+    }
+    lines.join("\n")
 }
 
 /// A session that started from a handoff has the handoff as its first prompt, which states no goal.

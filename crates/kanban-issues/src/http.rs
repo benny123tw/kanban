@@ -17,6 +17,7 @@ use crate::tls::{self, CertificateRefusal, Refused, TlsConnector};
 
 const MAX_BODY_BYTES: u64 = 2 * 1024 * 1024;
 const MAX_REDIRECTS: usize = 3;
+const TOTAL_COUNT: &str = "x-total-count";
 
 #[derive(Debug)]
 pub(crate) struct Failure {
@@ -89,6 +90,14 @@ impl Client {
     }
 
     pub fn get<T: DeserializeOwned>(&self, path: &str) -> Result<T, Failure> {
+        self.get_counted(path).map(|(answer, _)| answer)
+    }
+
+    /// With the number of items in all pages, which Gitea gives as `X-Total-Count`
+    pub fn get_counted<T: DeserializeOwned>(
+        &self,
+        path: &str,
+    ) -> Result<(T, Option<u64>), Failure> {
         let deadline = Instant::now() + self.timeout;
         let mut url = format!("{}{path}", self.address);
         for _ in 0..=MAX_REDIRECTS {
@@ -103,9 +112,13 @@ impl Client {
                 .map_err(|error| failure(&error))?;
             match response.status() {
                 StatusCode::OK => {
+                    let count = response.headers().get(TOTAL_COUNT);
+                    let count = count.and_then(|count| count.to_str().ok()?.trim().parse().ok());
                     let body = response.body_mut().with_config().limit(MAX_BODY_BYTES);
                     let body = body.read_to_vec().map_err(|error| failure(&error))?;
-                    return serde_json::from_slice(&body)
+                    let answer = serde_json::from_slice(&body);
+                    return answer
+                        .map(|answer| (answer, count))
                         .map_err(|_| IssueProblem::UnexpectedAnswer.into());
                 }
                 StatusCode::UNAUTHORIZED => return Err(IssueProblem::TokenRefused.into()),

@@ -47,7 +47,7 @@ impl GitRemote {
 
     /// The port of an SSH address says nothing about the web server, and Gitea leaves its base path out there, so only
     /// the host counts then.
-    pub(super) fn repository_on(&self, server: &ServerAddress) -> Option<&str> {
+    pub(crate) fn repository_on(&self, server: &ServerAddress) -> Option<&str> {
         let (host, base) = if self.is_ssh {
             (without_port(server.host()), "")
         } else {

@@ -14,6 +14,7 @@ mod lock;
 pub mod login_shell;
 pub mod paths;
 pub mod projects;
+pub mod pulls;
 pub mod reader;
 pub mod recap;
 pub mod resolve;
@@ -40,6 +41,7 @@ pub use issues::{
 };
 pub use lock::LOCK_STALE_AFTER;
 pub use projects::{Project, ProjectCommand, ProjectStore, Repository, Scope};
+pub use pulls::{PullKey, PullState, PullStatus, PullValues, TaskPull};
 pub use recap::{Recap, RecapPolicy, RecapSource};
 pub use schema::{Agent, Event, Kind};
 pub use seen::{Seen, SeenMark, SeenSource, SeenStore, SeenSubject};
@@ -51,7 +53,8 @@ use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use board::{clear_handoffs, AssignmentLookup};
-use issues::{IssueCopies, IssueCopyStore, IssueServerStore};
+use issues::{GitRemote, IssueCopies, IssueCopyStore, IssueServerStore};
+use pulls::{PullCopies, PullCopyStore, PullsToRead};
 use reader::{EventLogCache, EventLogFingerprint};
 use session::{CodexRollouts, Session};
 use task::TaskLedger;
@@ -109,6 +112,36 @@ impl BoardLogs {
                 && s.ended_ms
                     .is_some_and(|end| now_ms.saturating_sub(end) < window_ms)
         })
+    }
+
+    /// The pull requests that each task has by hand or, with `from_branches`, on one of its branches
+    pub fn add_pulls(
+        &self,
+        snapshot: &mut BoardSnapshot,
+        copies: &PullCopies,
+        servers: &IssueServers,
+        from_branches: bool,
+    ) {
+        pulls::fill_pulls(snapshot, &self.ledger, copies, servers, from_branches);
+    }
+
+    /// `snapshot` has the pull requests from [`Self::add_pulls`]. `origin` reads the Git remote of a repository ID.
+    pub fn pulls_to_read(
+        &self,
+        snapshot: &BoardSnapshot,
+        copies: &PullCopies,
+        servers: &IssueServers,
+        from_branches: bool,
+        origin: impl FnMut(&str) -> Option<GitRemote>,
+    ) -> Option<PullsToRead> {
+        pulls::pulls_to_read(
+            snapshot,
+            &self.ledger,
+            copies,
+            servers,
+            from_branches,
+            origin,
+        )
     }
 
     /// Logs can change a task's timeline without changing its board card.
@@ -229,6 +262,8 @@ pub enum TaskCommand<'a> {
     LinkSuggested(&'a IssueKey),
     Unlink,
     Decline(&'a IssueKey),
+    AddPull(&'a PullKey),
+    DeclinePull(&'a PullKey),
 }
 
 impl TaskCommand<'_> {
@@ -250,6 +285,8 @@ impl TaskCommand<'_> {
             Self::Link(_) | Self::LinkSuggested(_) => TaskOpKind::Link,
             Self::Unlink => TaskOpKind::Unlink,
             Self::Decline(_) => TaskOpKind::Decline,
+            Self::AddPull(_) => TaskOpKind::AddPull,
+            Self::DeclinePull(_) => TaskOpKind::DeclinePull,
         }
     }
 }
@@ -310,6 +347,10 @@ impl Kanban {
 
     pub fn issue_copies(&self) -> IssueCopyStore {
         IssueCopyStore::new(&self.dir)
+    }
+
+    pub fn pull_copies(&self) -> PullCopyStore {
+        PullCopyStore::new(&self.dir)
     }
 
     pub fn change_project(
@@ -382,7 +423,19 @@ impl Kanban {
         // change to the file fails until it can.
         let projects = self.project_store().load().unwrap_or_default();
         let copies = self.issue_copies().load();
-        self.project_board_with(logs, &projects, &copies, now_ms, git, interrupt_probe)
+        let mut snapshot =
+            self.project_board_with(logs, &projects, &copies, now_ms, git, interrupt_probe);
+        // Settings › Issues & Pull Requests says why the file cannot be read.
+        let servers = self.issue_servers();
+        let from_branches = servers.pulls_from_branches().unwrap_or(true);
+        let servers = servers.load().unwrap_or_default();
+        logs.add_pulls(
+            &mut snapshot,
+            &self.pull_copies().load(),
+            &servers,
+            from_branches,
+        );
+        snapshot
     }
 
     pub fn project_board_with(
@@ -913,6 +966,9 @@ impl Kanban {
             TaskCommand::LinkSuggested(_) | TaskCommand::Decline(_) => {
                 Some("answers to a suggested issue")
             }
+            TaskCommand::AddPull(_) | TaskCommand::DeclinePull(_) => {
+                Some("pull requests that you add or hide")
+            }
             _ => None,
         };
         if let Some(what) = yours.filter(|_| by != "user" || session_key.is_some()) {
@@ -989,6 +1045,12 @@ impl Kanban {
                 TaskCommand::Unlink if t.issue.is_none() => {
                     return Ok((Vec::new(), t.id.clone()));
                 }
+                TaskCommand::AddPull(key) if t.added_pulls.contains(key) => {
+                    return Ok((Vec::new(), t.id.clone()));
+                }
+                TaskCommand::DeclinePull(key) if t.declined_pulls.contains(key) => {
+                    return Ok((Vec::new(), t.id.clone()));
+                }
                 _ => {}
             }
             // Replay keeps the last edit in file order, but resolution compares edit times with NEXT: lines, so
@@ -1014,6 +1076,9 @@ impl Kanban {
                 | TaskCommand::LinkSuggested(key)
                 | TaskCommand::Decline(key) => op.issue = Some(key.clone()),
                 TaskCommand::Unlink => op.issue.clone_from(&t.issue),
+                TaskCommand::AddPull(key) | TaskCommand::DeclinePull(key) => {
+                    op.pull = Some(key.clone());
+                }
                 _ => {}
             }
             op.session = session_key.map(str::to_string);

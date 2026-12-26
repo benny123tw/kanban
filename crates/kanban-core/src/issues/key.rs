@@ -188,7 +188,7 @@ pub struct IssueAddress {
 }
 
 impl IssueAddress {
-    fn parse(text: &str) -> Option<Self> {
+    pub(crate) fn parse(text: &str) -> Option<Self> {
         let (origin, rest) = split_origin(text)?;
         let path = rest.split(['?', '#']).next().unwrap_or_default();
         // A password can have a `/`, `?`, or `#`, and the host of `https://dana:12/x@host` then reads as `dana`.
@@ -196,6 +196,15 @@ impl IssueAddress {
             origin,
             path: path.to_owned(),
         })
+    }
+
+    /// The path under the server's base path, without the slashes around it
+    pub(crate) fn path_on(&self, server: &ServerAddress) -> Option<&str> {
+        if self.origin != server.origin {
+            return None;
+        }
+        let path = self.path.strip_prefix(&server.path)?.strip_prefix('/')?;
+        Some(path.strip_suffix('/').unwrap_or(path))
     }
 }
 
@@ -244,7 +253,7 @@ impl ServerAddress {
         self.origin.split_once("://").map_or("", |(_, host)| host)
     }
 
-    pub(super) fn base_path(&self) -> &str {
+    pub(crate) fn base_path(&self) -> &str {
         &self.path
     }
 
@@ -321,7 +330,7 @@ impl<'de> Deserialize<'de> for ServerAddress {
     }
 }
 
-pub(super) fn is_web_address(text: &str) -> bool {
+pub fn is_web_address(text: &str) -> bool {
     split_origin(text).is_some()
 }
 
@@ -339,19 +348,19 @@ pub(super) fn is_task_id(text: &str) -> bool {
     strip_prefix_ignoring_case(text, TASK_ID_PREFIX).is_some_and(|rest| !rest.contains('#'))
 }
 
-pub(super) fn strip_prefix_ignoring_case<'a>(text: &'a str, prefix: &str) -> Option<&'a str> {
+pub(crate) fn strip_prefix_ignoring_case<'a>(text: &'a str, prefix: &str) -> Option<&'a str> {
     text.get(..prefix.len())
         .filter(|start| start.eq_ignore_ascii_case(prefix))?;
     Some(&text[prefix.len()..])
 }
 
-pub(super) fn issue_number(text: &str) -> Option<u64> {
+pub(crate) fn issue_number(text: &str) -> Option<u64> {
     let digits = text.bytes().all(|b| b.is_ascii_digit()) && !text.starts_with('0');
     digits.then(|| text.parse().ok())?
 }
 
 /// The characters Gitea allows in the name of an owner or a repository. The name becomes part of a request's path.
-fn is_gitea_name(text: &str) -> bool {
+pub(crate) fn is_gitea_name(text: &str) -> bool {
     let valid = |c: char| c.is_ascii_alphanumeric() || "-_.".contains(c);
     !matches!(text, "" | "." | "..") && text.chars().all(valid)
 }

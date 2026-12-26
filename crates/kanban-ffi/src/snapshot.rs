@@ -186,6 +186,7 @@ impl TaskView {
             snooze_ended_ms: _,
             issue,
             branch_issues,
+            pulls: _,
         } = view;
         Self {
             id,
@@ -435,6 +436,8 @@ pub enum TaskOpKind {
     Link,
     Unlink,
     Decline,
+    AddPull,
+    DeclinePull,
 }
 
 impl From<task::TaskOpKind> for TaskOpKind {
@@ -461,6 +464,8 @@ impl From<task::TaskOpKind> for TaskOpKind {
             task::TaskOpKind::Link => Self::Link,
             task::TaskOpKind::Unlink => Self::Unlink,
             task::TaskOpKind::Decline => Self::Decline,
+            task::TaskOpKind::AddPull => Self::AddPull,
+            task::TaskOpKind::DeclinePull => Self::DeclinePull,
         }
     }
 }

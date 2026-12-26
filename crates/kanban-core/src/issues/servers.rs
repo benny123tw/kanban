@@ -142,6 +142,9 @@ struct ServersFile {
     version: u64,
     #[serde(flatten)]
     servers: IssueServers,
+    /// None is on. Only a version that knows the setting writes it, and older ones keep it among `extra`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pulls_from_branches: Option<bool>,
     #[serde(flatten)]
     extra: Map<String, Value>,
 }
@@ -173,6 +176,15 @@ impl IssueServerStore {
         Ok(self.read()?.servers)
     }
 
+    /// Settings › Issues & Pull Requests: "Show pull requests from the task's branches"
+    pub fn pulls_from_branches(&self) -> Result<bool, BoardError> {
+        Ok(self.read()?.pulls_from_branches.unwrap_or(true))
+    }
+
+    pub fn set_pulls_from_branches(&self, on: bool) -> Result<(), BoardError> {
+        self.write(|file| file.pulls_from_branches = (!on).then_some(false))
+    }
+
     pub fn connect(
         &self,
         system: IssueSystem,
@@ -200,12 +212,16 @@ impl IssueServerStore {
     }
 
     fn change<T>(&self, change: impl FnOnce(&mut IssueServers) -> T) -> Result<T, BoardError> {
+        self.write(|file| change(&mut file.servers))
+    }
+
+    fn write<T>(&self, change: impl FnOnce(&mut ServersFile) -> T) -> Result<T, BoardError> {
         fs::create_dir_all(&self.dir).map_err(|source| BoardError::io(&self.dir, source))?;
         let _lock = FileLock::acquire(&self.dir.join(ISSUE_SERVERS_LOCK_FILE))?;
         let mut file = self.read()?;
-        let before = file.servers.clone();
-        let out = change(&mut file.servers);
-        if file.servers != before {
+        let before = (file.servers.clone(), file.pulls_from_branches);
+        let out = change(&mut file);
+        if (file.servers.clone(), file.pulls_from_branches) != before {
             file.version = VERSION;
             replace_json(&self.path(), &file)?;
         }

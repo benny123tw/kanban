@@ -300,7 +300,9 @@ fn task_change(op: &TaskNote) -> Option<CatchUpChange> {
         | TaskOpKind::Unsnooze
         | TaskOpKind::Link
         | TaskOpKind::Unlink
-        | TaskOpKind::Decline => return None,
+        | TaskOpKind::Decline
+        | TaskOpKind::AddPull
+        | TaskOpKind::DeclinePull => return None,
     };
     Some(CatchUpChange {
         ts_ms: op.ts_ms,

@@ -15,7 +15,7 @@ use crate::connection::{Connection, Issues};
 use crate::error::{IssueError, ServerError};
 use crate::token::TokenStore;
 
-const REQUESTS_AT_ONCE_PER_SERVER: usize = 4;
+pub(crate) const REQUESTS_AT_ONCE_PER_SERVER: usize = 4;
 /// Each save replaces `issues.json`, and the board reads it again.
 const SAVE_GAP: Duration = Duration::from_secs(1);
 
@@ -68,11 +68,14 @@ impl RefreshGate {
         drop(lock(&self.saving));
     }
 
-    fn is_closed(&self) -> bool {
+    pub(crate) fn is_closed(&self) -> bool {
         self.closed.load(Ordering::SeqCst)
     }
 
-    fn save(&self, save: impl FnOnce() -> Result<(), BoardError>) -> Result<(), BoardError> {
+    pub(crate) fn save(
+        &self,
+        save: impl FnOnce() -> Result<(), BoardError>,
+    ) -> Result<(), BoardError> {
         let _saving = lock(&self.saving);
         if self.is_closed() {
             return Ok(());
@@ -140,7 +143,7 @@ impl<S: TokenStore> Issues<S> {
         })
     }
 
-    fn is_connected(&self, system: IssueSystem, server: &IssueServer) -> bool {
+    pub(crate) fn is_connected(&self, system: IssueSystem, server: &IssueServer) -> bool {
         let now = self.servers.load();
         now.is_ok_and(|now| now.get(system) == Some(server))
     }
@@ -206,9 +209,9 @@ fn asks_of(
     asks.collect()
 }
 
-fn save_as_they_come(
-    outcomes: &Receiver<Outcome>,
-    save: impl Fn(Vec<Outcome>) -> Result<(), BoardError>,
+pub(crate) fn save_as_they_come<T>(
+    outcomes: &Receiver<T>,
+    save: impl Fn(Vec<T>) -> Result<(), BoardError>,
 ) -> Result<(), BoardError> {
     let mut due = Instant::now();
     while let Ok(first) = outcomes.recv() {
@@ -360,7 +363,7 @@ fn of_the_server(error: &ServerError) -> FailedRead {
     FailedRead { problem, ..failed }
 }
 
-fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+pub(crate) fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }
 

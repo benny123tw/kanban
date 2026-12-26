@@ -5,6 +5,7 @@ mod connection;
 mod error;
 mod http;
 mod keychain;
+mod pulls;
 mod refresh;
 mod tls;
 mod token;

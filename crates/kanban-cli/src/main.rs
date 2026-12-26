@@ -2,6 +2,7 @@ mod cli;
 mod instructions;
 mod issues;
 mod picker;
+mod pulls;
 
 use clap::{error::ErrorKind, CommandFactory, Parser};
 use cli::{Cli, Command, HookAgent, HooksCommand, ProjectCommand};
@@ -801,6 +802,7 @@ fn cmd_list(ctx: &Ctx, snap: &BoardSnapshot, all: bool, archived: bool) {
         if let Some(issue) = &t.issue {
             issues::print_in_list(issue);
         }
+        pulls::print_in_list(&t.pulls);
         if let Some(r) = &t.blocked_reason {
             println!("        ⛔ {r}");
         }
@@ -888,6 +890,12 @@ fn cmd_show(ctx: &Ctx, id: &str) -> Result<(), BoardError> {
     );
     if let Some(issue) = &t.issue {
         issues::print_in_detail(issue, now);
+    }
+    if !t.pulls.is_empty() {
+        // Settings › Issues & Pull Requests says why the file cannot be read.
+        let servers = ctx.board.issue_servers().load().unwrap_or_default();
+        let copies = ctx.board.pull_copies().load();
+        pulls::print_in_detail(&t.pulls, &copies, &servers, now);
     }
     let resume = &detail.resume;
     if let Some(next) = &resume.next_step {
@@ -1285,6 +1293,8 @@ fn task_op_verb(command: TaskCommand<'_>) -> &'static str {
         TaskCommand::Link(_) | TaskCommand::LinkSuggested(_) => "linked",
         TaskCommand::Unlink => "unlinked",
         TaskCommand::Decline(_) => "no longer asked about the issue",
+        TaskCommand::AddPull(_) => "has the pull request",
+        TaskCommand::DeclinePull(_) => "no longer shows the pull request",
     }
 }
 
