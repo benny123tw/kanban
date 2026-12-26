@@ -201,7 +201,10 @@ impl<'a> News<'a> {
         let pull_changes: Vec<_> = view
             .pulls
             .iter()
-            .flat_map(|pull| pull_changes(pull, pulls_through))
+            .flat_map(|pull| {
+                let added_ms = task.pulls_added_ms.get(&pull.key).copied();
+                pull_changes(pull, pulls_through.max(added_ms.unwrap_or_default()))
+            })
             .collect();
         if let Some(through_ms) = pull_changes.iter().map(|change| change.ts_ms).max() {
             marks.push(SeenMark {
@@ -220,7 +223,13 @@ impl<'a> News<'a> {
             CatchUpGroup::NeedsYou if view.snoozed_until_ms.is_some() => CatchUpGroup::Other,
             group => group,
         };
-        entry(SeenSubject::Task(view.id.clone()), group, changes, marks)
+        let says_why = |change: &CatchUpChange| match &change.pull {
+            _ if group == CatchUpGroup::Other => false,
+            Some(pull) => pull.news.group() == group,
+            None => snooze_end.is_some() && change.kind == CatchUpChangeKind::SnoozeEnded,
+        };
+        let subject = SeenSubject::Task(view.id.clone());
+        entry(subject, group, changes, says_why, marks)
     }
 
     fn session(&self, view: &SessionView) -> Option<CatchUpEntry> {
@@ -237,7 +246,7 @@ impl<'a> News<'a> {
         let mark = session_mark(view, &change);
         let group = group(state, &[(view, change.clone())]);
         let subject = SeenSubject::Session(view.key.clone());
-        entry(subject, group, vec![change], vec![mark])
+        entry(subject, group, vec![change], |_| false, vec![mark])
     }
 
     fn is_new(&self, view: &SessionView, change: &CatchUpChange) -> bool {
@@ -283,6 +292,8 @@ impl<'a> News<'a> {
 
 /// A pull request has no history, so its news is what holds now and became so after `through_ms`. What Kanban saw at
 /// its first read is news only when it needs you or the pull request is merged or closed, and what came before is none.
+/// A merge or close is news only when the server's time of it is after `through_ms` too. A conflict is news once a
+/// second read still sees it, because Gitea reports one for a moment while it checks again after a push.
 fn pull_changes(pull: &TaskPull, through_ms: u64) -> Vec<CatchUpChange> {
     let Some(values) = &pull.values else {
         return Vec::new();
@@ -293,10 +304,12 @@ fn pull_changes(pull: &TaskPull, through_ms: u64) -> Vec<CatchUpChange> {
             && (ts_ms > first_read_ms || ts_ms == first_read_ms && group != CatchUpGroup::Other)
     };
     let since = |status| pull.since.get(&status).copied();
+    let closed_since =
+        |status| since(status).filter(|_| values.closed_ms.is_none_or(|ms| ms > through_ms));
     let mut news: Vec<(Option<u64>, PullNews)> = Vec::new();
     match values.state {
-        PullState::Merged => news.push((since(PullStatus::Merged), PullNews::Merged)),
-        PullState::Closed => news.push((since(PullStatus::Closed), PullNews::Closed)),
+        PullState::Merged => news.push((closed_since(PullStatus::Merged), PullNews::Merged)),
+        PullState::Closed => news.push((closed_since(PullStatus::Closed), PullNews::Closed)),
         PullState::Open => {
             let failed: Vec<_> = values
                 .failed_checks()
@@ -314,9 +327,10 @@ fn pull_changes(pull: &TaskPull, through_ms: u64) -> Vec<CatchUpChange> {
                 };
                 news.push((Some(reviewer.seen_ms), said(reviewer.name.clone())));
             }
+            let conflicts = since(PullStatus::Conflicts).filter(|ms| *ms < values.read_ms);
             if pull.statuses.contains(&PullStatus::Conflicts) {
                 let target = values.target_branch.clone();
-                news.push((since(PullStatus::Conflicts), PullNews::Conflicts(target)));
+                news.push((conflicts, PullNews::Conflicts(target)));
             }
             let checks = &values.checks;
             let passed = checks.iter().any(|check| check.state == CheckState::Passed)
@@ -344,10 +358,12 @@ fn pull_changes(pull: &TaskPull, through_ms: u64) -> Vec<CatchUpChange> {
         .collect()
 }
 
+/// The newest changes are shown, and the one that `says_why` the row is in its group always is.
 fn entry(
     subject: SeenSubject,
     group: CatchUpGroup,
     mut changes: Vec<CatchUpChange>,
+    says_why: impl Fn(&CatchUpChange) -> bool,
     marks: Vec<SeenMark>,
 ) -> Option<CatchUpEntry> {
     changes.sort_by_key(|change| Reverse(change.ts_ms));
@@ -355,6 +371,10 @@ fn entry(
     let more_changes = match changes.len().saturating_sub(SHOWN_CHANGES) {
         1 => 0,
         more => {
+            let why = changes.iter().position(says_why);
+            if let Some(why) = why.filter(|why| *why >= SHOWN_CHANGES) {
+                changes.swap(SHOWN_CHANGES - 1, why);
+            }
             changes.truncate(SHOWN_CHANGES);
             more as u64
         }

@@ -160,6 +160,9 @@ pub struct Task {
     /// Each in one of the two at most: the last `add_pull` or `decline_pull` decides.
     pub added_pulls: Vec<PullKey>,
     pub declined_pulls: Vec<PullKey>,
+    /// When each of `added_pulls` was added
+    #[serde(skip)]
+    pub pulls_added_ms: HashMap<PullKey, u64>,
     pub creation: TaskNote,
     pub activity: Vec<TaskNote>,
     pub intent_edit: Option<TaskEdit>,
@@ -217,11 +220,15 @@ impl Task {
             && !self.unarchived_since_done()
     }
 
-    fn answer_pull(&mut self, key: &PullKey, added: bool) {
+    fn answer_pull(&mut self, key: &PullKey, added: bool, ts_ms: u64) {
         self.added_pulls.retain(|added| added != key);
         self.declined_pulls.retain(|declined| declined != key);
+        self.pulls_added_ms.remove(key);
         match added {
-            true => self.added_pulls.push(key.clone()),
+            true => {
+                self.added_pulls.push(key.clone());
+                self.pulls_added_ms.insert(key.clone(), ts_ms);
+            }
             false => self.declined_pulls.push(key.clone()),
         }
     }
@@ -281,6 +288,7 @@ pub fn fold_tasks(ops: &[TaskOp]) -> TaskLedger {
                 declined_issues: Vec::new(),
                 added_pulls: Vec::new(),
                 declined_pulls: Vec::new(),
+                pulls_added_ms: HashMap::new(),
                 creation: TaskNote::of(op),
                 activity: Vec::new(),
                 intent_edit: None,
@@ -348,7 +356,7 @@ pub fn fold_tasks(ops: &[TaskOp]) -> TaskLedger {
             }
             TaskOpKind::AddPull | TaskOpKind::DeclinePull => {
                 if let Some(key) = &op.pull {
-                    task.answer_pull(key, op.op == TaskOpKind::AddPull);
+                    task.answer_pull(key, op.op == TaskOpKind::AddPull, op.ts_ms);
                 }
                 continue;
             }

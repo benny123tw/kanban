@@ -236,7 +236,7 @@ fn a_first_read_lists_only_what_needs_you_or_is_merged_or_closed() {
     let sam = ("Sam Ortiz", Verdict::Approved, 7);
     let passed = checks(485, &[(BUILD, CheckState::Passed, 3)]);
     board.read(2, reviews(passed.clone(), &[sam]));
-    let closed_ms = Some(at(1));
+    let closed_ms = Some(at(2));
     let state = PullState::Merged;
     board.read(
         2,
@@ -251,11 +251,11 @@ fn a_first_read_lists_only_what_needs_you_or_is_merged_or_closed() {
         conflicts: true,
         ..open(482)
     };
-    board.read(2, reviews(conflicts, &[lee]));
+    board.read(2, reviews(conflicts.clone(), &[lee]));
     assert_eq!(
         board.rows(2),
         [
-            format!("NeedsYou {asked}: #482 changes by Lee Park | #482 conflicts with main"),
+            format!("NeedsYou {asked}: #482 changes by Lee Park"),
             format!("Finished {merged}: #476 merged"),
         ],
         "an approval and passed checks from before the first read are no news"
@@ -263,9 +263,97 @@ fn a_first_read_lists_only_what_needs_you_or_is_merged_or_closed() {
 
     let kim = ("Kim Wu", Verdict::Approved, 9);
     board.read(3, reviews(passed, &[sam, kim]));
+    board.read(3, reviews(conflicts, &[lee]));
     assert_eq!(
-        board.rows(3)[2],
-        format!("Other {approved}: #485 approved by Kim Wu")
+        board.rows(3),
+        [
+            format!("NeedsYou {asked}: #482 changes by Lee Park | #482 conflicts with main"),
+            format!("Finished {merged}: #476 merged"),
+            format!("Other {approved}: #485 approved by Kim Wu"),
+        ],
+        "a conflict at the first read that the second still sees"
+    );
+}
+
+#[test]
+fn a_conflict_is_listed_once_a_second_read_still_sees_it() {
+    let board = Board::new();
+    let id = board.task(&[482]);
+    let conflicts = PullValues {
+        conflicts: true,
+        ..open(482)
+    };
+    board.read(2, open(482));
+    board.read(3, conflicts.clone());
+    assert!(board.rows(3).is_empty(), "{:?}", board.rows(3));
+    board.read(4, open(482));
+    assert!(
+        board.rows(4).is_empty(),
+        "Gitea checking again after a push"
+    );
+
+    board.read(5, conflicts.clone());
+    board.read(6, conflicts);
+    let entries = board.at(6).entries();
+    assert_eq!(
+        entries.iter().map(row).collect::<Vec<_>>(),
+        [format!("NeedsYou {id}: #482 conflicts with main")]
+    );
+    assert_eq!(
+        entries[0].changed_ms,
+        at(5),
+        "since the read that first saw it"
+    );
+}
+
+#[test]
+fn a_merge_from_before_you_looked_is_no_news() {
+    let board = Board::new();
+    let id = board.task(&[482]);
+    board.read(2, checks(482, &[(BUILD, CheckState::Failed, 3)]));
+    board.visit(&id, 3);
+    fs::remove_file(board.dir.path().join(PULLS_FILE)).unwrap();
+    let merged = |closed_ms| PullValues {
+        state: PullState::Merged,
+        closed_ms: Some(closed_ms),
+        ..open(482)
+    };
+    board.read(5, merged(at(2)));
+    assert!(
+        board.rows(5).is_empty(),
+        "a first read again, of a merge that the server dates to what you saw"
+    );
+    board.read(6, merged(at(2) + 1));
+    assert_eq!(board.rows(6), [format!("Finished {id}: #482 merged")]);
+}
+
+#[test]
+fn a_pull_request_added_by_hand_counts_from_when_it_was_added() {
+    let board = Board::new();
+    let again = board.task(&[482]);
+    board.read(2, checks(482, &[(BUILD, CheckState::Failed, 3)]));
+    assert_eq!(board.rows(2).len(), 1);
+    board.run(&again, TaskCommand::DeclinePull(&key(482)), "user", 3);
+    board.run(&again, TaskCommand::AddPull(&key(482)), "user", 4);
+    assert!(board.rows(4).is_empty(), "{:?}", board.rows(4));
+    board.read(5, checks(482, &[(BUILD, CheckState::Failed, 9)]));
+    assert_eq!(
+        board.rows(5),
+        [format!("NeedsYou {again}: #482 failed {BUILD}")]
+    );
+
+    let late = board.task(&[]);
+    board.run(&late, TaskCommand::AddPull(&key(476)), "user", 10);
+    let merged = PullValues {
+        state: PullState::Merged,
+        closed_ms: Some(at(9)),
+        ..open(476)
+    };
+    board.read(11, merged);
+    let rows = board.rows(11);
+    assert!(
+        !rows.iter().any(|row| row.contains(&format!(" {late}:"))),
+        "a merge before you added it is yours: {rows:?}"
     );
 }
 
@@ -336,17 +424,32 @@ fn a_row_shows_its_newest_three_lines_with_those_of_the_pull_requests() {
     let asked = reviews(checks(482, &[(BUILD, CheckState::Failed, 3)]), &[lee]);
     board.read(4, asked.clone());
     board.run(&id, TaskCommand::Note("two"), "agent", 5);
-    board.read(
-        6,
-        PullValues {
-            conflicts: true,
-            ..asked
-        },
+    let conflicts = PullValues {
+        conflicts: true,
+        ..asked
+    };
+    board.read(6, conflicts.clone());
+    board.read(7, conflicts);
+    assert_eq!(
+        board.rows(7),
+        [format!(
+            "NeedsYou {id}: #482 conflicts with main | Noted two | #482 changes by Lee Park +2"
+        )]
     );
+}
+
+#[test]
+fn a_row_always_shows_the_line_that_puts_it_in_its_group() {
+    let board = Board::new();
+    let id = board.task(&[482]);
+    board.read(2, checks(482, &[(BUILD, CheckState::Failed, 3)]));
+    for (minute, note) in [(3, "one"), (4, "two"), (5, "three"), (6, "four")] {
+        board.run(&id, TaskCommand::Note(note), "agent", minute);
+    }
     assert_eq!(
         board.rows(6),
         [format!(
-            "NeedsYou {id}: #482 conflicts with main | Noted two | #482 changes by Lee Park +2"
+            "NeedsYou {id}: Noted four | Noted three | #482 failed {BUILD} +2"
         )]
     );
 }
@@ -396,9 +499,10 @@ fn the_news_of_one_read_comes_most_urgent_first() {
         conflicts: true,
         ..open(482)
     };
-    board.read(3, reviews(conflicts, &[sam, lee]));
+    board.read(3, reviews(conflicts.clone(), &[sam, lee]));
+    board.read(4, reviews(conflicts, &[sam, lee]));
     assert_eq!(
-        board.rows(3),
+        board.rows(4),
         [format!(
             "NeedsYou {id}: #482 changes by Lee Park | #482 conflicts with main | #482 approved by Sam Ortiz"
         )]
