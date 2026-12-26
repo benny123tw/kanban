@@ -154,6 +154,19 @@ public struct PullRequest: Hashable, Sendable {
 
   var notConnected: String? { host == nil ? "Kanban isn’t connected to Gitea." : nil }
 
+  /// A reason of the server or the token, the same for each pull request that it kept from being read
+  var sharedReason: String? { notConnected ?? staleReason }
+
+  /// What a section says when one above it gives the same reason in full
+  func repeatedNote(now: UInt64) -> String { age(now: now, RelativeTime.spoken) }
+
+  /// For each one, whether one before it has the same `sharedReason`
+  static func repeatsReason(_ pulls: [PullRequest]) -> [Bool] {
+    pulls.indices.map { index in
+      pulls[index].sharedReason.map { reason in pulls[..<index].contains { $0.sharedReason == reason } } ?? false
+    }
+  }
+
   func hover(now: UInt64) -> String {
     var lines = values.map { [$0.title] } ?? []
     if let notConnected {

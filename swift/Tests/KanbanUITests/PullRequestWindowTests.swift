@@ -105,6 +105,16 @@ extension PaletteWindowTests {
       await show(taskPull(tried: Self.pullNow, problem: .notFound))
       #expect(await eventually(in: f.window) { f.window.speaks("Deleted, or your token can’t see it.") })
       #expect(f.window.speaks("Not found"))
+
+      let old = Self.pullNow - 3 * Self.pullHour
+      f.board.board.setPulls(
+        "KAN-35",
+        [482, 490].map { taskPull($0, readMs: old, tried: Self.pullNow, problem: .noToken) })
+      await f.model.refresh()
+      #expect(await eventually(in: f.window) { f.window.speaks("Last read 3 hours ago.") })
+      let reason = "Kanban couldn’t read the token for git.acme.test from the macOS keychain."
+      #expect(f.window.spoken.count { $0.text == reason } == 1, "once for both")
+      #expect(f.window.spoken.count { $0.text == "Open Settings…" } == 1)
     }
   }
 

@@ -160,6 +160,7 @@ struct PullSection: View {
   let model: BoardModel
   let now: UInt64
   let interactive: Bool
+  var repeatsReason = false
   @Environment(\.openIssueSettings) private var openIssueSettings
 
   var body: some View {
@@ -196,7 +197,7 @@ struct PullSection: View {
           .padding(.top, 5)
       }
       properties.padding(.top, 12)
-      if let note = pull.note {
+      if let note = repeatsReason ? pull.repeatedNote(now: now) : pull.note {
         HStack(alignment: .firstTextBaseline, spacing: 7) {
           if pull.notConnected == nil { StaleGlyph().accessibilityHidden(true) }
           Text(note)
@@ -205,7 +206,7 @@ struct PullSection: View {
             .fixedSize(horizontal: false, vertical: true)
         }
         .padding(.top, 12)
-        if pull.needsSettings, let openIssueSettings {
+        if pull.needsSettings, !repeatsReason, let openIssueSettings {
           Button("Open Settings…", action: openIssueSettings)
             .buttonStyle(KanbanButtonStyle(kind: .secondary, height: Theme.Metric.rowButtonHeight))
             .padding(.top, 9)

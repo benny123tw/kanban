@@ -47,6 +47,21 @@ struct PullRequestTests {
     #expect(PullRequest(taskPull(read: false)).shortTag == nil)
   }
 
+  @Test func aReasonOfTheServerIsGivenOnceAndOneOfAPullRequestEachTime() {
+    let stale = [
+      taskPull(482, readMs: 0, tried: hour, problem: .noToken),
+      taskPull(490, readMs: 0, tried: hour, problem: .noToken),
+      taskPull(491, readMs: 0, tried: hour, problem: .noAnswer),
+      taskPull(492, tried: hour, problem: .notFound),
+      taskPull(493, tried: hour, problem: .notFound),
+      taskPull(494),
+    ].map(PullRequest.init)
+    #expect(PullRequest.repeatsReason(stale) == [false, true, false, false, false, false])
+    #expect(stale[1].repeatedNote(now: 13 * minute) == "Last read 13 minutes ago.")
+    let lost = [taskPull(482, connected: false), taskPull(490, connected: false)].map(PullRequest.init)
+    #expect(PullRequest.repeatsReason(lost) == [false, true])
+  }
+
   @Test func oneFailedCheckIsSingular() {
     let pull = PullRequest(taskPull(statuses: [.checksFailed], checks: pullChecks(failed: ["build"], passed: 1)))
     #expect(pull.tag == "1 check failed")
