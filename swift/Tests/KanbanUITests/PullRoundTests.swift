@@ -96,6 +96,26 @@ import Testing
     #expect(f.model.detailActionError == nil)
   }
 
+  @Test func aReadOfOnePullRequestWaitsForTheRoundThatRuns() async throws {
+    let f = try IssueBoard([withPulls(task("KAN-1", .working), [taskPull()])], servers: [.gitea])
+    defer { f.directory.remove() }
+    let reads = Hold()
+    f.service.pullRefreshes = reads
+    f.board.snapshot.readsPulls = true
+    await f.model.refresh()
+    #expect(await eventually { reads.arrivals == 1 })
+    let one = Task { await f.model.refreshPull("acme/web#482", of: "KAN-1") }
+    let id = BoardModel.PullID(taskID: "KAN-1", key: "acme/web#482")
+    #expect(await eventually { f.model.refreshingPulls.contains(id) })
+    try await Task.sleep(for: .milliseconds(200))
+    #expect(f.service.pullRounds == [.all], "it waits")
+    reads.release()
+    #expect(await eventually { reads.arrivals == 2 })
+    #expect(f.service.pullRounds == [.all, .pull(taskId: "KAN-1", key: "acme/web#482")])
+    reads.open()
+    await one.value
+  }
+
   @Test func aFailedRefreshOfOnePullRequestSaysWhy() async throws {
     let f = try await board([withPulls(task("KAN-1", .working), [taskPull()])], readsPulls: false)
     defer { f.directory.remove() }

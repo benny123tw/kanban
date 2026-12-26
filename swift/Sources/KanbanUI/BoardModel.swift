@@ -160,6 +160,7 @@ public final class BoardModel {
   public private(set) var isSavingDetail = false
   private(set) var refreshingIssues: Set<String> = []
   private(set) var refreshingPulls: Set<PullID> = []
+  @ObservationIgnored private var pullReads: Task<Void, Never>?
 
   public private(set) var backHistory: [HistoryEntry] = []
   public private(set) var forwardHistory: [HistoryEntry] = []
@@ -1317,7 +1318,19 @@ public final class BoardModel {
     }
   }
 
+  /// One read of pull requests at a time, because a round sends up to 4 requests at once to the same Gitea server and a
+  /// read of one pull request up to 5 more.
   private func refreshPulls(_ which: PullsToRefresh) async -> Result<Bool, any Error> {
+    let before = pullReads
+    let read = Task { [weak self] () -> Result<Bool, any Error> in
+      await before?.value
+      return await self?.readPulls(which) ?? .success(false)
+    }
+    pullReads = Task { _ = await read.value }
+    return await read.value
+  }
+
+  private func readPulls(_ which: PullsToRefresh) async -> Result<Bool, any Error> {
     guard let issueService, !shuttingDown else { return .success(false) }
     let result = await readLedger { try issueService.refreshPulls(which: which) }
     guard !shuttingDown else { return .success(false) }
