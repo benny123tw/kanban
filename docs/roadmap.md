@@ -13,7 +13,7 @@ Each step can ship on its own, in this order.
    - Done: the [agent instructions](DESIGN.md#61-agent-instructions-kan-instructions) tell agents to run `kan note` for decisions and their reasons, so a handoff has them to copy.
 2. **Copy Handoff.** Give a fresh Claude Code or Codex session enough context to continue.
    - Done: **Copy handoff** in the task detail and the command palette, and `kan handoff`, give [one text](DESIGN.md#90-what-the-desktop-app-must-show-required) with the goal, blockers, progress, decisions and reasons, next step, branch and worktree. It ends with the first steps for the new session, such as `kan claim`.
-   - The handoff includes the [linked issue](DESIGN.md#58-issue-links--m5-issuesrs-and-crateskanban-issues) (M5) and the task's [pull requests](DESIGN.md#59-pull-requests--m6-step-1-pullsrs-and-crateskanban-issuessrcpullsrs) (M6).
+   - The handoff includes the [linked issue](DESIGN.md#58-issue-links--m5-issuesrs-and-crateskanban-issues) (M5) and the task's [pull requests](DESIGN.md#59-pull-requests--m6-pullsrs-and-crateskanban-issuessrcpullsrs) (M6).
 3. **Catch Up.** Show what changed since you last looked.
    - Done: the [Catch Up page](DESIGN.md#90-what-the-desktop-app-must-show-required) leads with what needs a response, then shows what finished, what is still running, and other changes. Each row opens the task that explains it, or the session's page when no task has the session. Kanban [remembers what you have seen](DESIGN.md#71-storage) for each task. Opening a task marks it as seen, and **Mark All as Seen** clears the rest. A glance at the menu bar popover changes nothing.
    - Old session activity can [expire after 30 days](DESIGN.md#71-storage). Task notes stay.
@@ -32,12 +32,12 @@ Link a local task such as `KAN-42` to an issue on a self-hosted Jira or Gitea in
 
 1. **Core, servers, and `kan`.**
    - Done: the [keys, the links, the copy of issue values, the requests, and the token store](DESIGN.md#58-issue-links--m5-issuesrs-and-crateskanban-issues). `kan claim AUTH-123` claims the open task with the issue, or creates one after it read the issue. When the issue is not found, or the server does not answer, it fails and creates nothing. `kan link` and `kan unlink` change the link by hand, and `kan show`, `kan list`, and the handoff include the issue.
-2. **Settings › Issues.** Connect and disconnect one Jira and one Gitea server.
-   - Done: [the pane and the connect sheet](m2-app-ui.md#414-settings--issues-m5). The pane asks each server whether it still takes its token, and shows how many tasks are linked to it. Kanban Dev and a board with `--data-dir` have their own servers.
+2. **Settings › Issues & Pull Requests.** Connect and disconnect one Jira and one Gitea server.
+   - Done: [the pane and the connect sheet](m2-app-ui.md#414-settings--issues--pull-requests-m5). The pane asks each server whether it still takes its token, and shows how many tasks are linked to it. Kanban Dev and a board with `--data-dir` have their own servers.
 3. **The app.** Show the issue's key and status on the card, next to the task's own status, and open the issue from there. Show its title and assignee in the detail. Refresh the values periodically, and extend ⌘K to find a task by its issue's key or title.
    - Done: [the card's line, the detail's section, the link sheet, and ⌘K](m2-app-ui.md#415-linked-issues-m5). While the app is open, it [reads the linked issues again](DESIGN.md#58-issue-links--m5-issuesrs-and-crateskanban-issues) every 5 minutes, when you return to it, and on **Refresh**.
 4. **Suggestions.** Suggest a link when a branch name contains the key of an issue that exists. Let the user confirm it.
-   - Done: [the card's line, the band in the detail, and the switch in Settings › Issues](m2-app-ui.md#415-linked-issues-m5). Kanban suggests an issue [only when the server confirms it](DESIGN.md#58-issue-links--m5-issuesrs-and-crateskanban-issues), takes the repository of a Gitea issue from the Git remote, and remembers **Not This One** for the task.
+   - Done: [the card's line, the band in the detail, and the switch in Settings › Issues & Pull Requests](m2-app-ui.md#415-linked-issues-m5). Kanban suggests an issue [only when the server confirms it](DESIGN.md#58-issue-links--m5-issuesrs-and-crateskanban-issues), takes the repository of a Gitea issue from the Git remote, and remembers **Not This One** for the task.
 
 **Done when** a linked card shows the issue's key and current status, the detail shows its title and assignee as well, and a lost connection leaves the last known values with their age.
 
@@ -55,8 +55,9 @@ For example, an agent can mark `KAN-42` done with `kan done` while Jira still li
 - A done task with an open pull request stays out of [automatic archiving](DESIGN.md#13-decisions-resolved-by-benny-2026-12-03), whatever the chosen number of days. Archiving it by hand still works.
 
 1. **Core, Gitea, and `kan`.**
-   - Done: a task has the [pull requests of its branches](DESIGN.md#59-pull-requests--m6-step-1-pullsrs-and-crateskanban-issuessrcpullsrs), with the checks of their head commit and their reviews, in a copy next to the issues. Pull requests added by hand and hidden ones are ops in `tasks.jsonl`. `kan list`, `kan show`, and the handoff show them, and `kan` never asks the server. The setting that finds them by branch is in the core, on until turned off.
+   - Done: a task has the [pull requests of its branches](DESIGN.md#59-pull-requests--m6-pullsrs-and-crateskanban-issuessrcpullsrs), with the checks of their head commit and their reviews, in a copy next to the issues. Pull requests added by hand and hidden ones are ops in `tasks.jsonl`. `kan list`, `kan show`, and the handoff show them, and `kan` never asks the server. The setting that finds them by branch is in the core, on until turned off.
 2. **The app.** The card's line, the detail's section, **Add Pull Request…** and **Not About This Task**, the rounds, and the setting and the token warning in Settings.
+   - Done: [the card's line, the detail's section with its menu and the sheet to add one, and Settings › Issues & Pull Requests](m2-app-ui.md#417-pull-requests-m6). While the app is open, it [reads the pull requests](DESIGN.md#59-pull-requests--m6-pullsrs-and-crateskanban-issuessrcpullsrs) after each round of issues, also when no issue is linked. A token without repository: Read gets a warning on the Gitea row, and issues keep working.
 3. **Catch Up and archiving.** A new failed check or new review feedback shows up in Catch Up, and a done task with an open pull request stays out of automatic archiving.
 4. **GitHub.**
 
@@ -64,7 +65,7 @@ For example, an agent can mark `KAN-42` done with `kan done` while Jira still li
 
 **Answered: should this cover GitHub too?** Yes, as the last step. Kanban's own repository is there. The core's pull requests name their host, and Kanban's words for states, checks, and reviews are not Gitea's, so GitHub can fill the same fields.
 
-**Answered: which token permission do pull requests need?** Gitea's repository: Read, as well as the issue: Read that M5 asks for. A token with only issue: Read gets 403 for pull requests, reviews, and commit statuses ([DESIGN §5.9](DESIGN.md#59-pull-requests--m6-step-1-pullsrs-and-crateskanban-issuessrcpullsrs) cites Gitea's source). Kanban keeps reading issues with such a token and says what to give. Not yet confirmed on a real server.
+**Answered: which token permission do pull requests need?** Gitea's repository: Read, as well as the issue: Read that M5 asks for. A token with only issue: Read gets 403 for pull requests, reviews, and commit statuses ([DESIGN §5.9](DESIGN.md#59-pull-requests--m6-pullsrs-and-crateskanban-issuessrcpullsrs) cites Gitea's source). Kanban keeps reading issues with such a token and says what to give. Not yet confirmed on a real server.
 
 ## M7 — Parallel work and task dependencies
 

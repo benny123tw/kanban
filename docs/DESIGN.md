@@ -670,7 +670,7 @@ A branch only has candidates, the keys that it may name.
 
 💡 **Declining is history, like every other decision about a task.** `decline` is an op in `tasks.jsonl`, so it survives the loss of `issues.json` and an app of another version. Only you can decline, with **Not This One** and without a session. Every `unlink` counts as a decline too, also `kan unlink` by an agent, because the branch still names the issue that was taken away. A link that replaces another one does not. Both hold for one task and one issue, with the key that the server uses.
 
-💡 **The setting is one of the app** (Settings › Issues, [M2 app UI §4.14](m2-app-ui.md#414-settings--issues-m5)), in its own defaults, because only the app asks for suggestions. It is on until you turn it off. `Board` starts without suggestions and follows `set_suggests_issues`. Turning it off hides them at once, and a round that is running asks for no more candidates.
+💡 **The setting is one of the app** (Settings › Issues & Pull Requests, [M2 app UI §4.14](m2-app-ui.md#414-settings--issues--pull-requests-m5)), in its own defaults, because only the app asks for suggestions. It is on until you turn it off. `Board` starts without suggestions and follows `set_suggests_issues`. Turning it off hides them at once, and a round that is running asks for no more candidates.
 
 `kan` shows no suggestions and never asks for one, and its JSON has no field for them.
 
@@ -698,14 +698,14 @@ A branch only has candidates, the keys that it may name.
   | Kind | `Kanban issue token` |
   | Name | `Kanban: ` and the host, for people |
 
-  - Reading matches the account and the service. An edited address finds nothing, and the error says to connect again in **Settings › Issues**. The same address in another spelling still works.
+  - Reading matches the account and the service. An edited address finds nothing, and the error says to connect again in **Settings › Issues & Pull Requests**. The same address in another spelling still works.
   - Deleting matches the account and the kind, so a token does not stay behind when its address was edited.
   - ✅ `security` ignores every other attribute, such as the comment or the generic one, when it gets both an account and a service. That is why the address is in the service. Checked on macOS 26.5.1 with a temporary keychain.
 - **The token goes in through standard input**, as hex in a line for `security -i`, because the arguments of a process are public. `security -i` can exit with 0 when the command in it failed, so a write counts only when the token reads back.
 - **A locked keychain is an error, not a dialog.** `security` would open a password dialog and wait for it, so Kanban first asks `SecKeychainGetStatus`, which never does. `security` also has 10 seconds.
 - `Token` prints as `Token(hidden)`, and nothing that `security` prints reaches an error.
 
-**The app connects in Settings › Issues** ([M2 app UI §4.14](m2-app-ui.md#414-settings--issues-m5)). `Board::issue_connections` returns an `IssueConnections` for the data folder of the board, so Kanban Dev and a board with `--data-dir` have their own servers and tokens. It holds no lock of the board, and every call but `servers` can wait 10 seconds or more, so the app makes them off the main actor. `save` and `disconnect` take the path of every other write of the app, which quitting waits for.
+**The app connects in Settings › Issues & Pull Requests** ([M2 app UI §4.14](m2-app-ui.md#414-settings--issues--pull-requests-m5)). `Board::issue_connections` returns an `IssueConnections` for the data folder of the board, so Kanban Dev and a board with `--data-dir` have their own servers and tokens. It holds no lock of the board, and every call but `servers` can wait 10 seconds or more, so the app makes them off the main actor. `save` and `disconnect` take the path of every other write of the app, which quitting waits for.
 
 | Call | What it does |
 |---|---|
@@ -718,7 +718,7 @@ A branch only has candidates, the keys that it may name.
 | `disconnect(system)` | Deletes the token, then the address and the trusted certificate |
 
 - No record, error, or description has a token. `issue_server_address` reads an address while the user types it, without a request.
-- An error is `Address`, `Token`, `Other`, `UntrustedCertificate`, or `CertificateChanged`, with a text to show. The first three say which of the two fields is wrong. A server that didn't answer is `Other`, because the address can be right. The last two carry a certificate that the user can trust, with whom it was issued to and by, its dates, and its SHA-256. A certificate that can't be trusted is `Other`. The texts are those of `kan` without the sentence that points to Settings › Issues, and with the permission below when a server didn't answer.
+- An error is `Address`, `Token`, `Other`, `UntrustedCertificate`, or `CertificateChanged`, with a text to show. The first three say which of the two fields is wrong. A server that didn't answer is `Other`, because the address can be right. The last two carry a certificate that the user can trust, with whom it was issued to and by, its dates, and its SHA-256. A certificate that can't be trusted is `Other`. The texts are those of `kan` without the sentence that points to Settings › Issues & Pull Requests, and with the permission below when a server didn't answer.
 - The app checks that its data folder exists before each call, as the board does before each read. A folder that is gone is therefore an error, not a folder without servers, and no token is sent then.
 - `BoardSnapshot.linked_tasks` counts, for each system, the tasks with an issue that are not archived. `candidate_tasks` counts those whose branch may name an issue of a connected server.
 
@@ -781,11 +781,11 @@ The app checks its data folder before each of these too, so a folder that is gon
 
 - 💡 **ureq's settings have no place for a verifier of Kanban's own**, so `tls.rs` ends ureq's chain of connectors with a TLS step of its own, which is ureq's rustls step with Kanban's verifier. `certificate.rs` reads the names and dates of a certificate with a small DER reader, so no crate was added. `kan` went from 2.86 MB in 0.12.0 to 2.83 MB, because ureq's own TLS step is no longer linked.
 
-### 5.9 Pull requests (🧪 M6 step 1, `pulls.rs` and `crates/kanban-issues/src/pulls.rs`)
+### 5.9 Pull requests (🧪 M6, `pulls.rs` and `crates/kanban-issues/src/pulls.rs`)
 
 A task has the pull requests of its branches, with the checks of their head commit and their reviews ([roadmap M6](roadmap.md)). Gitea comes first. GitHub is the last step of M6, so the types name the host, and nothing else here is Gitea's. Kanban only reads pull requests. It never comments, approves, merges, or runs a check again.
 
-Step 1 is the core, the round in `kanban-issues`, and `kan`. The card, the detail, and Settings are step 2, and the app starts no round before then. Catch Up and archiving are step 3.
+Step 1 is the core, the round in `kanban-issues`, and `kan`. Step 2 is the app: the card, the detail, Settings, and the rounds ([M2 app UI §4.17](m2-app-ui.md#417-pull-requests-m6)). Catch Up and archiving are step 3.
 
 **A pull request belongs to a task when its source branch is one of the task's branches**, in the repository of that branch's `origin` on the connected Gitea server. Kanban asks nothing.
 
@@ -822,7 +822,7 @@ Step 1 is the core, the round in `kanban-issues`, and `kan`. The card, the detai
 **A round** is `Issues::refresh_pulls`. It reads what `BoardLogs::pulls_to_read` chose, which needs the `origin` of each repository, as suggestions do (`pull_remotes_to_read` names them for `GitRemotes`).
 
 - **It reads the pull requests of the open tasks, then those of the done tasks that were open when last read, and last the closed ones of open tasks**, each time the one tried longest ago first. Archived tasks wait until they are restored.
-- **It is to run when the issues do** (§5.8): at launch, every 5 minutes, on a return after 30 seconds, on **Refresh**, and once more after 15 seconds when the server did not answer. The app starts it from step 2 on.
+- **It runs when the issues do** (§5.8): at launch, every 5 minutes, on a return after 30 seconds, on **Refresh**, and once more after 15 seconds when the server did not answer. With nothing to read on a connected Gitea server, there is no round, no timer, no request, and no keychain read.
 - 💡 **It runs after the issue round for the same server, and not beside it.** Each sends up to 4 requests at once, and together they would send 8 to one server.
 - **First, and alone, `GET /api/v1/repos/search?limit=1`.** Only a token with repository: Read may ask it, and it needs no permission on any repository, so a 403 there is the token's (below).
 - **Then each repository of an open task's branches is listed**: `GET /api/v1/repos/{owner}/{repo}/pulls?state=open&sort=recentupdate&limit=50&page=N` while `X-Total-Count` says there are more, up to 3 pages, and one page of `state=closed`. 💡 Gitea's API cannot filter by source branch, so Kanban lists and compares. The closed page finds a pull request that was opened and merged between two rounds, or before the first one.
@@ -854,11 +854,24 @@ Step 1 is the core, the round in `kanban-issues`, and `kan`. The card, the detai
 | v1.22.6 | 296 | 310 / 324 | 1130 (1131) to 1368 | 1276, 1292, 1318 | 1380 (1381) to 1491 |
 
 - The 403 says “token does not have at least one of required scope(s)”. A GET needs the Read level, and a POST, PUT, PATCH, or DELETE the Write level.
-- 💡 **What Kanban records.** A 403 for the first request of a round is saved as the round's last try, `no_permission`, with the connection (`PullCopies::server_try`). Every pull request to read gets the same outcome and keeps its values. Settings is to show “This token can't read pull requests — Give a new token repository: Read as well as issue: Read” (step 2). `kan show` says so under the pull requests.
+- 💡 **What Kanban records.** A 403 for the first request of a round is saved as the round's last try, `no_permission`, with the connection (`PullCopies::server_try`). Every pull request to read gets the same outcome and keeps its values. Settings › Issues & Pull Requests shows “This token can’t read pull requests” with “Give a new token repository: Read as well as issue: Read” below the Gitea row. `kan show` says so under the pull requests.
 - 💡 **Issues keep working with that token**, because their check and their reads need only issue: Read, and their round is a round of its own.
 - **Not run:** a real Gitea server. The 403 and every answer above come from the source and from a server in the tests. Benny confirms them on a real server.
 
-**Not in step 1.** The FFI's `TaskView` has no pull requests yet, and no call of `Board` starts a round. Its `TaskOpKind` has the two new ops, which never reach a timeline.
+**The app (🧪 step 2).** `TaskView.pulls` has the task's pull requests in the order above, each a `TaskPull`: the key as shown, the number, whether it was added by hand, the values (title, state, draft, branches, fork, the checks with name, state, and an `http` or `https` address, the reviewers with their verdicts, and the time of the read), the statuses, `since_ms` of the first status, the last try, and the address and host while Gitea is connected, as `TaskIssue` has them. `TaskOpKind` has the two new ops, which never reach a timeline. [M2 app UI §4.17](m2-app-ui.md#417-pull-requests-m6) has the views.
+
+| Call | What it does |
+|---|---|
+| `Board::add_pull(task_id, address)` | Takes an address on the connected Gitea server, also one of a fork, writes `add_pull`, and returns the key as shown, such as `acme/web#482`. It asks no server. An address of no pull request fails with `Invalid` and Kanban's words |
+| `Board::decline_pull(task_id, key)` | Writes `decline_pull` for a pull request that the task shows, also on an archived task |
+| `Board::refresh_pulls(which)` | A round. `All`; `Unanswered`, which reads again only when the server or a pull request to read got no answer in the last round; or `Pull { task_id, key }` for one. It returns true when the server did not answer. Like `refresh_issues`, it holds no lock of the board while it asks, and the app calls it off the main actor |
+| `IssueConnections::pulls_from_branches()`, `set_pulls_from_branches(on)` | The setting above. The live board reads `issue-servers.json` again when it changes |
+| `BoardSnapshot::pull_problem` | `PullCopies::server_try` for the connected Gitea server: what the round's first request got. `no_permission` makes Settings warn |
+| `BoardSnapshot::reads_pulls` | Whether a round would read anything. The app's schedule counts it as a linked issue of the Gitea server |
+
+- 💡 **The app runs the round of pull requests in the same task of its schedule, after the round of issues.** One schedule keeps the triggers of §5.8 for both, and the order keeps the two rounds from asking one server at the same time. **Refresh Issue** reads no pull request. **Refresh Pull Request** reads one, beside a round, as **Refresh Issue** does.
+- 💡 **A task with no linked issue still starts the rounds** when `reads_pulls` is true, and the first time it becomes true, such as after the setting is turned on, a round starts at once.
+- 💡 **The live board reloads `pulls.json` by its fingerprint**, and a read that changes only the times of a pull request publishes no revision (`TaskPull::says_the_same`), as for an issue ([M2 app UI §4.16](m2-app-ui.md#416-live-revisions)).
 
 ---
 
@@ -1224,7 +1237,7 @@ The desktop app is the human-readable half of the product. These nine views are 
    - **General:** the app version and updates, the appearance, the notification permission, **Archive done tasks**, and the data folder with Show in Finder and the event log's size. **Turn On…** appears only when the permission was never asked; otherwise the button opens System Settings.
    - **Shortcuts:** the keymap editor ([M2 app UI §4.11](m2-app-ui.md#411-customizable-shortcuts)).
    - **Projects:** each project with its repositories, then the repositories in no project ([M2 app UI §4.13](m2-app-ui.md#413-projects-m4)). **New Project** is in the toolbar. The star puts a project in the sidebar. Deleting a project keeps its tasks and repositories.
-   - **Issues** (M5)**:** the Jira and the Gitea server, each with its state, **Connect…**, **Change Token…**, and **Disconnect…** ([M2 app UI §4.14](m2-app-ui.md#414-settings--issues-m5)). It asks the servers only while this pane shows.
+   - **Issues & Pull Requests** (M5, M6)**:** the Jira and the Gitea server, each with its state, **Connect…**, **Change Token…**, and **Disconnect…**, a warning on the Gitea row when its token can't read pull requests, and the switches for suggestions and for pull requests found by branch ([M2 app UI §4.14](m2-app-ui.md#414-settings--issues--pull-requests-m5)). It asks the servers only while this pane shows.
 
    Opening Settings reads the report, the agent instructions, the permission, and the event log's size, off the main actor, and never asks for notification permission. It reads them again on Check Again and whenever the app becomes active. While its window is on screen, it also rereads the permission alone every 2 seconds, because System Settings changes it without telling Kanban, which may stay in the background the whole time. SwiftUI keeps a closed window's views alive, so the poll follows the window's occlusion state, not the view's lifetime: it stops when the window is closed, minimized, or fully covered, and resumes with an immediate reread when the window shows again. Each time the window shows again, Settings also reads the event log's size, which grows while the window is closed. Each check reads `CLAUDE_CONFIG_DIR`, `CODEX_HOME`, and `PATH` from the login shell in one probe, and refreshes the overrides the setup guide uses. Settings gets the data folder from the board's model and shares the setup service, and it never opens a `Board`, so it starts no second live subscription. Readings of the permission count in the order they started, so the latest decides what is shown, and a permission answered in Settings wins over any reading still in flight. The app stays in the Dock while the board or Settings is visible, including after the Window menu reopens one.
 7. 🧪 **(M4) Catch Up.** One page names every task, and every session without one, that changed since you last looked at it. [M2 app UI §4.12](m2-app-ui.md#412-catch-up-m4) has its layout and wording. The core decides the entries, the groups, and the changes, in `catch_up.rs`. The app only words and draws them. The rules:
@@ -1269,7 +1282,7 @@ Menu bar popover: [M2 app UI §5](m2-app-ui.md#5-menu-bar-popover).
 - Tapping a notification opens the window and selects that task (needs `UNUserNotificationCenterDelegate`).
 - **Bundle:** use the permanent ID `io.github.benny123tw.kanban` and ad-hoc signing with `codesign -s -`. `bundle-app.sh` writes `CFBundleShortVersionString` from the workspace version and `CFBundleVersion` from `KANBAN_BUILD_NUMBER`, so `swift/Info.plist` carries no version ([release plan](release-plan.md) PR 1). M2 PR 7 checked permission, delivery, and click-through in the signed bundle, and the [M3 closeout](m3-plan.md#closeout-results-pr-12) checked denial, delivery, and click-through. The earlier report of a bare executable failing or crashing also remains unverified.
 
-**Text fields:** 🧪 Undo and redo change a field's value as typing does, so an action uses the text that the field shows ([#221](https://github.com/benny123tw/kanban/issues/221)). The command palette's results and Return, **Create** for a new task and for a task from a session, the Snooze time, the Intent and Next step edits, and the Settings search results all follow the rule. The secure field for a server's token is the exception: its typing is never an undo step ([M2 app UI §4.14](m2-app-ui.md#414-settings--issues-m5)).
+**Text fields:** 🧪 Undo and redo change a field's value as typing does, so an action uses the text that the field shows ([#221](https://github.com/benny123tw/kanban/issues/221)). The command palette's results and Return, **Create** for a new task and for a task from a session, the Snooze time, the Intent and Next step edits, and the Settings search results all follow the rule. The secure field for a server's token is the exception: its typing is never an undo step ([M2 app UI §4.14](m2-app-ui.md#414-settings--issues--pull-requests-m5)).
 
 - AppKit's field editor posts no text change for an undo or a redo. A SwiftUI text field updates its binding only on a text change. Without help, the binding keeps the text from before the undo until the next keystroke.
 - Each of these fields applies `reportsUndo(while:)`. While the field has the keyboard, the modifier calls `didChangeText()` on the field editor after each undo and redo. The text then reaches the binding the same way typed text does. In these fields, SwiftUI writes nothing back into the field after the call, so the call adds no undo step and redo still works.
@@ -1323,8 +1336,8 @@ The [roadmap](roadmap.md) explains the proposed M4–M8 sequence and the decisio
 | **M3 polish** | Session state transitions in the timeline, manual intent / next-step edits (as ops in `tasks.jsonl`), Done and Reopen in the app, drag-to-assign, a health report behind `kan doctor` and a settings page, sidebar views for Working, Waiting for next, and Done, and rotation of `events.jsonl`. See the [M3 plan](m3-plan.md). The ⌘K palette and light theme moved out (#36, #37). | All PRs merged, and the [closeout](m3-plan.md#closeout-results-pr-12) passed on 2026-12-10. |
 | **Release 0.1.0** | Ad-hoc-signed DMG for Benny, one version number, tool replacement after upgrades, idle CPU fix, separate development builds, install and upgrade docs. See the [release plan](release-plan.md). | Released as [v0.1.0](https://github.com/benny123tw/kanban/releases/tag/v0.1.0) on 2026-12-12, after the [release check](release-plan.md#pr-9-results) on `v0.1.0-rc.4`. |
 | **[M4 handoffs, Catch Up and projects](roadmap.md#m4--copy-handoff-catch-up-and-projects)** | Record each session's branch as it was, copy context to another agent, catch up on local activity, pin tasks, snooze reminders, and filter by project or repository | Steps 1 to 5 are done |
-| **[M5 read-only Jira / Gitea mapping](roadmap.md#m5--read-only-jira-and-gitea-issues)** | Link self-hosted issues by external key, suggest links from branches, and refresh title, status and assignee (§13, decisions 2 and 7) | 🧪 All steps are built (§5.8): the core, the servers, `kan`, Settings › Issues, the card, the detail, ⌘K, the refresh, and the suggestions. The check with real servers is left |
-| **[M6 delivery tracking](roadmap.md#m6--pull-requests-ci-and-review)** | Show pull requests, CI, review and merge status alongside local task progress | 🧪 Step 1 is built (§5.9): the core, the Gitea round, and `kan`. The app, Catch Up, and GitHub are left |
+| **[M5 read-only Jira / Gitea mapping](roadmap.md#m5--read-only-jira-and-gitea-issues)** | Link self-hosted issues by external key, suggest links from branches, and refresh title, status and assignee (§13, decisions 2 and 7) | 🧪 All steps are built (§5.8): the core, the servers, `kan`, Settings › Issues & Pull Requests, the card, the detail, ⌘K, the refresh, and the suggestions. The check with real servers is left |
+| **[M6 delivery tracking](roadmap.md#m6--pull-requests-ci-and-review)** | Show pull requests, CI, review and merge status alongside local task progress | 🧪 Steps 1 and 2 are built (§5.9): the core, the Gitea round, `kan`, and the app's card, detail, Settings, and rounds. Catch Up and GitHub are left |
 | **[M7 parallel work and dependencies](roadmap.md#m7--parallel-work-and-task-dependencies)** | Flag worktree conflicts, and track task dependencies | Proposed |
 | **[M8 optional AI summaries](roadmap.md#m8--optional-ai-summaries-and-prioritization)** | Opt-in summaries and suggested priorities | Only if tasks still lack context after M4 |
 
