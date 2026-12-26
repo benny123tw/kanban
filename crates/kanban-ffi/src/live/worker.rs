@@ -15,13 +15,13 @@ use kanban_core::{
     reader::{log_fingerprint, EventLogCache, FileFingerprint, LogFingerprint},
     rotate::{rotate_events, ROTATE_BYTES},
     session::{claude_transcript_shows_interrupt, SessionState},
-    BoardError as CoreError, BoardLogs, BoardSnapshot, CommandGitResolver, IssueServers, Kanban,
-    Project, SeenStore, TaskIssue, TaskPull, TaskView,
+    BoardError as CoreError, BoardLogs, BoardSnapshot, CommandGitResolver, Kanban, Project,
+    SeenStore, TaskIssue, TaskPull, TaskView,
 };
 
 use super::{watch::DirectoryWatch, Publication, Shared};
 use crate::{
-    reading::{Reading, Suggestions},
+    reading::{IssueSettings, Reading, Suggestions},
     BoardError, BoardIssue, BoardNotification, BoardObserver, ObserverError,
 };
 
@@ -80,8 +80,7 @@ struct Worker<'a> {
     replay: Option<Replay>,
     event_logs: EventLogCache,
     projects: Known<Vec<Project>>,
-    /// With the setting "Show pull requests from the task's branches", which is in the same file
-    issue_servers: Known<(IssueServers, bool)>,
+    issue_servers: Known<IssueSettings>,
     issue_copies: Known<IssueCopies>,
     pull_copies: Known<PullCopies>,
     issue: Option<BoardIssue>,
@@ -235,7 +234,10 @@ impl<'a> Worker<'a> {
             self.projects
                 .reload(projects.fingerprint(), || projects.load()),
             self.issue_servers.reload(servers.fingerprint(), || {
-                Ok((servers.load()?, servers.pulls_from_branches()?))
+                Ok(IssueSettings {
+                    servers: servers.load()?,
+                    pulls_from_branches: servers.pulls_from_branches()?,
+                })
             }),
             self.issue_copies.reload(copies.fingerprint(), || {
                 Ok(match with_candidates {
@@ -346,14 +348,14 @@ impl<'a> Worker<'a> {
             &claude_transcript_shows_interrupt,
         );
 
-        let (servers, from_branches) = self.issue_servers.value.clone();
+        let settings = &self.issue_servers.value;
         let copies = &self.issue_copies.value;
         self.suggestions
-            .add_to(&mut snapshot, &logs, &servers, copies);
-        let settings = (&servers, from_branches);
+            .add_to(&mut snapshot, &logs, &settings.servers, copies);
         let pulls =
             self.suggestions
                 .add_pulls(&mut snapshot, &logs, settings, &self.pull_copies.value);
+        let servers = settings.servers.clone();
         let mut reading = Reading::new(snapshot, logs.clone(), self.seen, (servers, pulls));
 
         let unchanged = previous.as_ref().is_some_and(|current| {

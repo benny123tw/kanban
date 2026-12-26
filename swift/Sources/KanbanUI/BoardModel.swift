@@ -159,8 +159,7 @@ public final class BoardModel {
   public private(set) var detailActionError: String?
   public private(set) var isSavingDetail = false
   private(set) var refreshingIssues: Set<String> = []
-  /// By `pullID`
-  private(set) var refreshingPulls: Set<String> = []
+  private(set) var refreshingPulls: Set<PullID> = []
 
   public private(set) var backHistory: [HistoryEntry] = []
   public private(set) var forwardHistory: [HistoryEntry] = []
@@ -1297,10 +1296,13 @@ public final class BoardModel {
     return issues || unanswered
   }
 
-  static func pullID(_ key: String, of taskID: String) -> String { "\(taskID) \(key)" }
+  struct PullID: Hashable {
+    let taskID: String
+    let key: String
+  }
 
   func refreshPull(_ key: String, of taskID: String) async {
-    let id = Self.pullID(key, of: taskID)
+    let id = PullID(taskID: taskID, key: key)
     guard refreshingPulls.insert(id).inserted else { return }
     defer { refreshingPulls.remove(id) }
     if openTaskID == taskID { detailActionError = nil }
@@ -1400,7 +1402,6 @@ public final class BoardModel {
     addPullSheet = AddPullSheetModel(taskID: taskID, board: self)
   }
 
-  /// Returns why it failed, or nil. The pull request is read at once.
   func addPull(_ address: String, to taskID: String) async -> String? {
     guard let issueService else { return "The board is not available." }
     guard let result = await writeLedger({ try issueService.addPull(taskId: taskID, address: address) }) else {

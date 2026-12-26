@@ -117,7 +117,7 @@ struct PullRequestTests {
   }
 
   @Test func aPullRequestThatWasNeverReadHasNoTag() {
-    let pull = PullRequest(taskPull(read: false, added: true))
+    let pull = PullRequest(taskPull(read: false, addedByHand: true))
     #expect(pull.tag == nil)
     #expect(pull.hover(now: hour) == "Not read yet.")
     #expect(pull.checksLine == nil && pull.reviewLines.isEmpty)

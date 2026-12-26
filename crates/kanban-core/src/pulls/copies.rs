@@ -149,7 +149,6 @@ impl TaskPull {
         self.statuses.first().copied()
     }
 
-    /// The same but for when it was read or tried, as `TaskIssue::says_the_same`
     pub fn says_the_same(&self, other: &Self) -> bool {
         let without_times = |pull: &Self| {
             let mut pull = pull.clone();

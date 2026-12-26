@@ -230,7 +230,7 @@ struct PullSection: View {
   }
 
   private var changesDisabled: Bool { !interactive || !model.canActOnDetail || model.draft != nil }
-  private var refreshing: Bool { model.refreshingPulls.contains(BoardModel.pullID(pull.key, of: taskID)) }
+  private var refreshing: Bool { model.refreshingPulls.contains(BoardModel.PullID(taskID: taskID, key: pull.key)) }
 
   private var checked: String {
     guard !refreshing else { return "Checking…" }
@@ -280,7 +280,6 @@ final class AddPullSheetModel: Identifiable {
     return "\(server ?? "https://gitea.example.com")/acme/web/pulls/482"
   }
 
-  /// True once it is added.
   func add() async -> Bool {
     guard canAdd else { return false }
     adding = true

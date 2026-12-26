@@ -37,14 +37,14 @@ func taskPull(
   _ number: UInt64 = 482, statuses: [PullStatus] = [.waitingForReview], state: PullState = .open,
   checks: [PullCheck] = [], reviewers: [PullReviewer] = [PullReviewer(name: "Sam Ortiz", verdict: .waiting)],
   title: String = "Keep the query string on the login redirect", readMs: UInt64 = 0, sinceMs: UInt64? = nil,
-  tried: UInt64? = nil, problem: IssueProblem? = nil, read: Bool = true, connected: Bool = true, added: Bool = false
+  tried: UInt64? = nil, problem: IssueProblem? = nil, read: Bool = true, connected: Bool = true, addedByHand: Bool = false
 ) -> TaskPull {
   let server = issueServer(.gitea)
   let values = PullValues(
     title: title, state: state, draft: false, sourceBranch: "fix/login-redirect", targetBranch: "main",
     fromFork: false, checks: checks, reviewers: reviewers, readMs: readMs)
   return TaskPull(
-    key: "acme/web#\(number)", number: number, added: added, values: read ? values : nil,
+    key: "acme/web#\(number)", number: number, addedByHand: addedByHand, values: read ? values : nil,
     statuses: read ? statuses : [], sinceMs: sinceMs, lastTry: IssueTry(tsMs: tried ?? readMs, problem: problem),
     url: "\(server.address.url)/acme/web/pulls/\(number)", host: connected ? server.address.host : nil)
 }
@@ -100,7 +100,6 @@ final class FakeIssueService: IssueService, @unchecked Sendable {
   nonisolated(unsafe) var stops: Hold?
 
   var calls: [Call] { lock.withLock { allCalls } }
-  /// Apart from `calls`, which every round would fill with these
   var pullRounds: [PullsToRefresh] { lock.withLock { pullCalls } }
   var rounds: Int {
     calls.count {
@@ -268,7 +267,9 @@ final class IssueBoard {
   private final class Browser { var pages: [String] = [] }
   private final class Voice { var texts: [String] = [] }
 
-  init(_ tasks: [TaskView], servers: [IssueSystem] = [.jira, .gitea], now: UInt64 = 1_000_000_000) throws {
+  static let now: UInt64 = 1_000_000_000
+
+  init(_ tasks: [TaskView], servers: [IssueSystem] = [.jira, .gitea], now: UInt64 = IssueBoard.now) throws {
     directory = try TemporaryDirectory()
     let board = PaletteWindowTests.Snapshots(
       snapshot(now: now, tasks: tasks, issueServers: servers.map { issueServer($0) }))
@@ -290,7 +291,7 @@ final class IssueBoard {
     service.onAnswer = { taskID, key in board.link(taskID, key.map { taskIssue($0) }) }
     service.onAddPull = { taskID, key in
       let number = UInt64(key.split(separator: "#").last ?? "") ?? 0
-      board.setPulls(taskID, [taskPull(number, read: false, added: true)])
+      board.setPulls(taskID, [taskPull(number, read: false, addedByHand: true)])
     }
   }
 

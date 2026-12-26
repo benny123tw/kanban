@@ -88,7 +88,6 @@ public struct TaskCard: Identifiable, Hashable, Sendable {
   public let snoozedUntilMs: UInt64?
   public let issue: LinkedIssue?
   let suggestion: IssueSuggestion?
-  /// The one that most needs you
   let pull: PullRequest?
   let otherPulls: Int
 
@@ -280,7 +279,6 @@ public struct BoardProjection: Sendable {
   public let index: ProjectIndex
   let linkedTasks: [IssueSystem: UInt64]
   let issueServers: [IssueServer]
-  /// What the last round of pull requests on Gitea said for all of them
   let pullProblem: IssueProblem?
   /// Cards for all of them are built only when asked for, so a long Done list slows neither a live publish nor a
   /// palette keystroke.

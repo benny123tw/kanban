@@ -1,7 +1,6 @@
 import Foundation
 import KanbanBindings
 
-/// One of a task's pull requests, with the texts that the card and the detail show
 public struct PullRequest: Hashable, Sendable {
   static let noPermission =
     "This token can’t read pull requests. Give a new token repository: Read as well as issue: Read."
@@ -36,7 +35,6 @@ public struct PullRequest: Hashable, Sendable {
 
   var checksFailed: Bool { !isGone && statuses.first == .checksFailed }
 
-  /// The fact that most needs you, in Kanban's words
   var tag: String? {
     if isGone { return "Not found" }
     guard let status = statuses.first, let values else { return nil }
@@ -52,7 +50,6 @@ public struct PullRequest: Hashable, Sendable {
     }
   }
 
-  /// Who and what the tag is about, and when Kanban first saw it
   func tagHover(now: UInt64) -> String {
     guard !isGone else { return reason ?? "" }
     var lines: [String] = []
@@ -85,7 +82,6 @@ public struct PullRequest: Hashable, Sendable {
     }
   }
 
-  /// Below the state in the detail, such as “into main”
   var stateLine: String {
     guard let values else { return "" }
     let fork = values.fromFork ? "from a fork " : ""

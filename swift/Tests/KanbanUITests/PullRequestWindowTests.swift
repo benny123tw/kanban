@@ -7,8 +7,7 @@ import Testing
 
 extension PaletteWindowTests {
   private static let pullHour: UInt64 = 3_600_000
-  /// The clock of `IssueBoard`
-  private static let pullNow: UInt64 = 1_000_000_000
+  private static let pullNow = IssueBoard.now
 
   private static let urgent = taskPull(
     482, statuses: [.checksFailed, .changesRequested, .conflicts],

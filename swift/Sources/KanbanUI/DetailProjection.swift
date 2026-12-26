@@ -57,7 +57,6 @@ public struct DetailProjection: Sendable {
   let snoozedUntilMs: UInt64?
   let issue: LinkedIssue?
   let suggestion: IssueSuggestion?
-  /// The one that most needs you first
   let pulls: [PullRequest]
   var archiveButtonTitle: String? { isDone ? (isArchived ? "Unarchive" : "Archive") : nil }
   public let sessions: [SessionRow]

@@ -52,17 +52,24 @@ impl Suggestions {
         }
     }
 
-    /// Pull requests take the origins of their repositories from the same cache, whether suggestions are on or not.
     pub(crate) fn add_pulls(
         &self,
         snapshot: &mut core::BoardSnapshot,
         logs: &BoardLogs,
-        settings: (&IssueServers, bool),
+        settings: &IssueSettings,
         copies: &PullCopies,
     ) -> PullReading {
+        let servers = &settings.servers;
+        logs.add_pulls(snapshot, copies, servers, settings.pulls_from_branches);
         let mut remotes = self.remotes.lock().unwrap_or_else(PoisonError::into_inner);
         PullReading::new(snapshot, logs, settings, copies, &mut remotes)
     }
+}
+
+#[derive(Debug, Clone, Default, PartialEq)]
+pub(crate) struct IssueSettings {
+    pub(crate) servers: IssueServers,
+    pub(crate) pulls_from_branches: bool,
 }
 
 pub(crate) struct Reading {
@@ -111,16 +118,14 @@ impl Reading {
         );
         // Settings › Issues & Pull Requests says why the file cannot be read.
         let store = kanban.issue_servers();
-        let servers = store.load().unwrap_or_default();
-        let from_branches = store.pulls_from_branches().unwrap_or(true);
-        suggestions.add_to(&mut snapshot, &logs, &servers, &copies);
+        let settings = IssueSettings {
+            servers: store.load().unwrap_or_default(),
+            pulls_from_branches: store.pulls_from_branches().unwrap_or(true),
+        };
+        suggestions.add_to(&mut snapshot, &logs, &settings.servers, &copies);
         let pull_copies = kanban.pull_copies().load();
-        let pulls = suggestions.add_pulls(
-            &mut snapshot,
-            &logs,
-            (&servers, from_branches),
-            &pull_copies,
-        );
+        let pulls = suggestions.add_pulls(&mut snapshot, &logs, &settings, &pull_copies);
+        let servers = settings.servers;
         Ok(Self::new(snapshot, Arc::new(logs), seen, (servers, pulls)))
     }
 
@@ -187,11 +192,12 @@ impl Reading {
 
     pub(crate) fn board(&self) -> BoardSnapshot {
         let entries = self.catch_up.iter().flatten().cloned();
+        let (pull_problem, reads_pulls) = self.pulls.shown();
         BoardSnapshot {
             catch_up: entries.map(Into::into).collect(),
             catch_up_unavailable: self.catch_up.is_none(),
-            pull_problem: self.pulls.problem(),
-            reads_pulls: self.pulls.reads_anything(),
+            pull_problem,
+            reads_pulls,
             ..BoardSnapshot::new(self.snapshot.clone(), &self.servers)
         }
     }

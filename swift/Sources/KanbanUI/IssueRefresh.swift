@@ -9,7 +9,6 @@ protocol IssueService: Sendable {
   func declineSuggestedIssue(taskId: String, key: String) throws -> String
   func setSuggestsIssues(on: Bool)
   func refreshIssues(which: IssuesToRefresh) throws -> Bool
-  /// Returns the pull request as Kanban shows it.
   func addPull(taskId: String, address: String) throws -> String
   func declinePull(taskId: String, key: String) throws -> String
   func refreshPulls(which: PullsToRefresh) throws -> Bool
@@ -19,7 +18,6 @@ protocol IssueService: Sendable {
 extension Board: IssueService {}
 
 extension IssuesToRefresh {
-  /// A round reads the pull requests after the issues. Refresh Issue reads none.
   var pulls: PullsToRefresh? {
     switch self {
     case .all, .openTasks: .all
@@ -72,7 +70,6 @@ final class IssueRefreshSchedule {
       linkedTasks[$0.system, default: 0] + candidateTasks[$0.system, default: 0] > 0
         || ($0.system == .gitea && readsPulls)
     }
-    // Also when a Gitea server finds pull requests to read the first time, such as after the setting is turned on.
     let startsReadingPulls = readsPulls && !self.readsPulls && servers.contains { $0.system == .gitea }
     let isNew = startsReadingPulls || withIssues.contains { !self.servers.contains($0.id) }
     self.servers = Set(servers.map(\.id))

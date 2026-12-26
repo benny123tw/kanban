@@ -16,7 +16,6 @@ use crate::{
     Board, BoardError, BoardIssue, BoardNotification, BoardObserver, BoardSnapshot, ObserverError,
 };
 
-/// Reading the keychain is what a round must not do without something to read.
 struct Keychain(Mutex<usize>);
 
 impl Keychain {
@@ -41,7 +40,6 @@ impl TokenStore for Keychain {
     }
 }
 
-/// Answers every request alike and counts them
 struct Gitea {
     address: String,
     requests: Arc<Mutex<Vec<String>>>,
@@ -104,7 +102,6 @@ fn board(dir: &Path) -> (Board, Arc<Keychain>) {
     (board, keychain)
 }
 
-/// Returns the ID of the connection.
 fn connect(dir: &Path, address: &str) -> String {
     let server = SavedServer::new(ServerAddress::parse(address).unwrap());
     let id = server.id.clone();
@@ -222,7 +219,7 @@ fn a_pull_request_added_by_its_address_shows_with_its_copy() {
         panic!("one pull request")
     };
     assert_eq!(
-        (&*pull.key, pull.number, pull.added),
+        (&*pull.key, pull.number, pull.added_by_hand),
         ("acme/web#482", 482, true)
     );
     assert_eq!((pull.values.as_ref(), pull.last_try), (None, None));
@@ -325,7 +322,7 @@ fn the_setting_hides_what_a_branch_found_and_keeps_what_was_added() {
     );
     let found = pulls_of(&board, &id);
     assert_eq!(found.len(), 1);
-    assert!(!found[0].added);
+    assert!(!found[0].added_by_hand);
     assert!(board.snapshot().unwrap().reads_pulls);
 
     let connections = board.issue_connections();
@@ -340,7 +337,10 @@ fn the_setting_hides_what_a_branch_found_and_keeps_what_was_added() {
 
     let address = format!("{ADDRESS}/acme/web/pulls/482");
     board.add_pull(id.clone(), address).unwrap();
-    assert!(pulls_of(&board, &id)[0].added, "added by hand still shows");
+    assert!(
+        pulls_of(&board, &id)[0].added_by_hand,
+        "added by hand still shows"
+    );
     connections.set_pulls_from_branches(true).unwrap();
     let text = std::fs::read_to_string(dir.path().join("issue-servers.json")).unwrap();
     assert!(!text.contains("pulls_from_branches"), "on is the default");

@@ -5,6 +5,7 @@ use kanban_core::pulls::{
 use kanban_core::{BoardLogs, IssueProblem as CoreProblem};
 
 use crate::issues::{IssueProblem, IssueTry};
+use crate::reading::IssueSettings;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, uniffi::Enum)]
 pub enum PullState {
@@ -23,7 +24,6 @@ impl From<core::PullState> for PullState {
     }
 }
 
-/// Kanban's own words, in the order of how much each one needs you
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, uniffi::Enum)]
 pub enum PullStatus {
     ChecksFailed,
@@ -141,14 +141,12 @@ impl PullValues {
     }
 }
 
-/// `TaskView.pulls` has the one that most needs you first, which is the one that the card shows.
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
 pub struct TaskPull {
     /// As Kanban shows it, such as `acme/web#482`
     pub key: String,
     pub number: u64,
-    /// Added by hand, and not only found from a branch
-    pub added: bool,
+    pub added_by_hand: bool,
     pub values: Option<PullValues>,
     /// Every status that holds, the one that most needs you first. Empty until it is read.
     pub statuses: Vec<PullStatus>,
@@ -157,7 +155,6 @@ pub struct TaskPull {
     pub last_try: Option<IssueTry>,
     /// Always http or https
     pub url: Option<String>,
-    /// That of the connected server, and empty without one
     pub host: Option<String>,
 }
 
@@ -177,7 +174,7 @@ impl TaskPull {
         Self {
             number: pull.key.number(),
             key: pull.shown_key,
-            added: pull.added,
+            added_by_hand: pull.added,
             values: pull.values.map(PullValues::new),
             statuses: pull.statuses.into_iter().map(PullStatus::from).collect(),
             since_ms,
@@ -199,7 +196,6 @@ pub enum PullsToRefresh {
     Pull { task_id: String, key: String },
 }
 
-/// What a reading found out about the pull requests besides those of each task
 #[derive(Debug, Clone, Default)]
 pub(crate) struct PullReading {
     to_read: Option<PullsToRead>,
@@ -207,15 +203,14 @@ pub(crate) struct PullReading {
 }
 
 impl PullReading {
-    /// Fills in the pull requests of each task, and chooses what a round reads.
     pub(crate) fn new(
-        snapshot: &mut kanban_core::BoardSnapshot,
+        snapshot: &kanban_core::BoardSnapshot,
         logs: &BoardLogs,
-        (servers, from_branches): (&IssueServers, bool),
+        settings: &IssueSettings,
         copies: &PullCopies,
         remotes: &mut GitRemotes,
     ) -> Self {
-        logs.add_pulls(snapshot, copies, servers, from_branches);
+        let (servers, from_branches) = (&settings.servers, settings.pulls_from_branches);
         let repo_ids = pull_remotes_to_read(snapshot, servers, from_branches);
         remotes.start(&repo_ids.iter().map(String::as_str).collect::<Vec<_>>());
         let origin = |repo_id: &str| remotes.origin(repo_id);
@@ -225,19 +220,16 @@ impl PullReading {
         }
     }
 
-    /// The board shows only these, so a round that changes nothing else publishes nothing.
     pub(crate) fn shown(&self) -> (Option<IssueProblem>, bool) {
-        (self.problem(), self.reads_anything())
-    }
-
-    pub(crate) fn problem(&self) -> Option<IssueProblem> {
-        Some(self.server_try?.problem?.into())
-    }
-
-    pub(crate) fn reads_anything(&self) -> bool {
-        self.to_read
+        let problem = self
+            .server_try
+            .and_then(|last| last.problem)
+            .map(Into::into);
+        let reads = self
+            .to_read
             .as_ref()
-            .is_some_and(|to_read| !to_read.repositories.is_empty() || !to_read.pulls.is_empty())
+            .is_some_and(|to_read| !to_read.repositories.is_empty() || !to_read.pulls.is_empty());
+        (problem, reads)
     }
 
     pub(crate) fn to_refresh(
@@ -280,7 +272,6 @@ pub(crate) fn task_pull(
     Some(pull.key.clone())
 }
 
-/// The pull request that an address on the connected Gitea server names, without a request
 pub(crate) fn pull_at(servers: &IssueServers, address: &str) -> Result<PullKey, String> {
     let Some(gitea) = &servers.gitea else {
         return Err("Kanban isn’t connected to a Gitea server.".to_owned());
