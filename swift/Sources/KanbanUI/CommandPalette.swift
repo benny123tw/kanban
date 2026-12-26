@@ -13,6 +13,8 @@ public enum PaletteAction: Hashable, Sendable {
   case openIssue(LinkedIssue)
   case linkIssue(String), unlinkIssue(String)
   case linkSuggestedIssue(String, key: String), declineSuggestedIssue(String, key: String)
+  case openPull(PullRequest)
+  case addPull(String)
   case markAllSeen([SeenMark])
   case dismissEndedSessions([String])
   case showScope(BoardScope?)
@@ -304,6 +306,12 @@ extension BoardModel {
         }
         entries.append(.command("linkIssue", "Link Issue…", .linkIssue(task.id)))
       }
+      for pull in task.pulls.map(PullRequest.init) where pull.page != nil {
+        entries.append(.command("openPull:\(pull.key)", pull.openTitle, .openPull(pull)))
+      }
+      if draft == nil, connectedToGitea {
+        entries.append(.command("addPull", "Add Pull Request…", .addPull(task.id)))
+      }
     }
     if page == .catchUp, let marks = scoped?.catchUpMarks, !marks.isEmpty {
       entries.append(.command("markAllSeen", "Mark All as Seen", .markAllSeen(marks)))
@@ -413,6 +421,8 @@ extension BoardModel {
     case .unlinkIssue(let taskID): await unlinkIssue(of: taskID)
     case .linkSuggestedIssue(let taskID, let key): await linkSuggestedIssue(key, to: taskID)
     case .declineSuggestedIssue(let taskID, let key): await declineSuggestedIssue(key, for: taskID)
+    case .openPull(let pull): openPull(pull)
+    case .addPull(let taskID): requestAddPull(to: taskID)
     case .markAllSeen(let marks): await markSeen(marks)
     case .dismissEndedSessions(let sessionKeys): await dismissEnded(sessions: sessionKeys).value
     case .showScope(let scope): choose(scope)

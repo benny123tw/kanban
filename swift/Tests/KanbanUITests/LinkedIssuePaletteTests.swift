@@ -93,6 +93,43 @@ struct LinkedIssuePaletteTests {
     #expect(actions(on: f) == ["Link Issue…"])
   }
 
+  @Test(.endsHangs) func theSelectedOrOpenTaskOffersItsPullRequestActions() async throws {
+    let pulls = [taskPull(482, statuses: [.checksFailed]), taskPull(490, statuses: [.approved])]
+    let f = try await board([withPulls(task("KAN-40", .working), pulls), task("KAN-123", .open)])
+    defer { f.directory.remove() }
+    let model = f.model
+    func actions() -> [String] {
+      let rows = PaletteResults(query: "", entries: model.paletteEntries).rows.filter { $0.section == .actions }
+      return rows.map(\.title).filter { $0.contains("Pull") || $0.contains("acme/web") }
+    }
+    #expect(actions().isEmpty, "no task is under the palette")
+    model.select("KAN-123")
+    #expect(actions() == ["Add Pull Request…"])
+    model.select("KAN-40")
+    let all = ["Open acme/web#482 in Gitea", "Open acme/web#490 in Gitea", "Add Pull Request…"]
+    #expect(actions() == all)
+    await model.open("KAN-40")
+    #expect(actions() == all)
+    model.beginEditing(.intent)
+    #expect(actions() == Array(all.dropLast()), "an edit is open")
+    model.cancelEditing()
+
+    let pull = PullRequest(pulls[0])
+    await model.perform(.openPull(pull))
+    #expect(f.opened == [pull.page?.absoluteString])
+    await model.perform(.addPull("KAN-40"))
+    #expect(model.addPullSheet?.taskID == "KAN-40")
+  }
+
+  @Test func withoutGiteaNoPullRequestCanBeAdded() async throws {
+    let f = try IssueBoard([task("KAN-123", .open)], servers: [.jira])
+    defer { f.directory.remove() }
+    await f.model.refresh()
+    f.model.select("KAN-123")
+    let titles = PaletteResults(query: "", entries: f.model.paletteEntries).rows.map(\.title)
+    #expect(!titles.contains("Add Pull Request…"))
+  }
+
   @Test func aTaskThatIsOnlySelectedCanBeUnlinkedAndSaysWhyItWasNot() async throws {
     let f = try await board()
     defer { f.directory.remove() }
