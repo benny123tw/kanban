@@ -66,8 +66,8 @@ pub use setup::{
     ToolsRecovery, ToolsState,
 };
 pub use snapshot::{
-    Assignment, BoardReminder, BoardSnapshot, SessionState, SessionView, TaskBinding, TaskNote,
-    TaskOpKind, TaskRollup, TaskStatus, TaskView,
+    Assignment, BoardReminder, BoardSnapshot, KeptByPull, SessionState, SessionView, TaskBinding,
+    TaskNote, TaskOpKind, TaskRollup, TaskStatus, TaskView,
 };
 
 use kanban_issues::{Candidates, IssueError, Issues, RefreshGate, SecurityTool, TokenStore};
@@ -408,7 +408,9 @@ impl Board {
 
     pub fn auto_archive_done(&self) -> Result<u64, BoardError> {
         let now = now_ms();
-        let pulls = self.ask(|reading| PullHolds::of(&reading.snapshot))?;
+        // Not the live board: the pass runs at launch, before its first snapshot.
+        let reading = self.read()?;
+        let pulls = PullHolds::of(&reading.snapshot, &reading.servers, now);
         let cutoff = || {
             let days = self.auto_archive_days.load(Ordering::SeqCst);
             (days > 0).then(|| now.saturating_sub(u64::from(days) * DAY_MS))

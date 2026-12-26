@@ -40,7 +40,7 @@ private struct PullFixture {
   let now = wallMs()
   var tasks: URL { directory.appendingPathComponent("tasks.jsonl") }
 
-  init(_ tasks: [(id: String, done: Bool, pulls: [Pull])]) throws {
+  init(_ tasks: [(id: String, done: Bool, pulls: [Pull])], gitea: Bool = true) throws {
     directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
     try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
     var ops: [String] = []
@@ -58,6 +58,10 @@ private struct PullFixture {
       .write(to: directory.appendingPathComponent("pulls.json"), atomically: true, encoding: .utf8)
     try #"{"version":1,"baseline_ms":0,"tasks":{},"sessions":{}}"#
       .write(to: directory.appendingPathComponent("seen.json"), atomically: true, encoding: .utf8)
+    if gitea {
+      try #"{"version":1,"gitea":{"id":"749b980e0239249fb0125df5d61a1157","address":"https://git.acme.test"}}"#
+        .write(to: directory.appendingPathComponent("issue-servers.json"), atomically: true, encoding: .utf8)
+    }
   }
 
   /// Read twice, an hour and a minute ago, so the failures are news of the second read.
@@ -127,27 +131,26 @@ struct PullCatchUpModelTests {
   }
 }
 
-@MainActor
-@Suite(.endsHangs, .opensHolds)
-struct PullAutoArchiveTests {
-  @Test func aDoneTaskStaysWhileAPullRequestIsOpenAndCanStillBeArchivedByHand() async throws {
-    let fixture = try PullFixture([
+/// The board itself, so that a connected Gitea starts no round
+@Test(arguments: [true, false])
+func aDoneTaskStaysWhileAPullRequestIsOpenAndCanStillBeArchivedByHand(gitea: Bool) throws {
+  let fixture = try PullFixture(
+    [
       ("KAN-1", true, [.init(number: 482, failed: ["build / unit-tests"])]),
       ("KAN-2", true, [.init(number: 483, read: false)]),
       ("KAN-3", true, [.init(number: 476, state: "merged", closedMs: wallMs() - 2 * day)]),
       ("KAN-4", true, [.init(number: 477, state: "closed", closedMs: wallMs() - 9 * day)]),
       ("KAN-5", true, []),
-    ])
-    defer { fixture.remove() }
-    let model = BoardModel(dataDirectory: fixture.directory.path, loadNow: false)
-    model.setAutoArchive(days: 7)
+    ], gitea: gitea)
+  defer { fixture.remove() }
+  let board = try Board(dataDir: fixture.directory.path)
+  board.setAutoArchiveDays(days: 7)
 
-    await model.archiveDone()
-    #expect(try fixture.archived() == ["KAN-4": "auto", "KAN-5": "auto"])
+  _ = try board.autoArchiveDone()
+  let auto: [String: String?] = gitea ? ["KAN-4": "auto", "KAN-5": "auto"] : ["KAN-1": "auto", "KAN-2": "auto", "KAN-3": "auto", "KAN-4": "auto", "KAN-5": "auto"]
+  #expect(try fixture.archived() == auto, "without Gitea no pull request holds a task")
+  guard gitea else { return }
 
-    await model.open("KAN-1")
-    await model.archive(on: "KAN-1")
-    #expect(try fixture.archived() == ["KAN-1": "user", "KAN-4": "auto", "KAN-5": "auto"])
-    await model.shutdown()
-  }
+  _ = try board.archive(taskId: "KAN-1")
+  #expect(try fixture.archived() == ["KAN-1": "user", "KAN-4": "auto", "KAN-5": "auto"])
 }

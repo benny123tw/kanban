@@ -78,9 +78,14 @@ extension PaletteWindowTests {
     }
   }
 
-  @Test func theDetailOfADoneTaskSaysWhichPullRequestKeepsItOnTheBoard() async throws {
+  @Test(arguments: [
+    (nil, "Done, Kept on the board while #482 is open."),
+    (3, "Done, Kept on the board while #482 is open (last checked 3 days ago)."),
+  ] as [(UInt64?, String)])
+  func theDetailOfADoneTaskSaysWhichPullRequestKeepsItOnTheBoard(staleDays: UInt64?, line: String) async throws {
     var done = withPulls(task("KAN-35", .done, updated: Self.pullNow, done: Self.pullNow), [Self.urgent])
-    done.keptByPull = 482
+    let staleReadMs = staleDays.map { Self.pullNow - $0 * 24 * Self.pullHour }
+    done.keptByPull = KeptByPull(number: 482, staleReadMs: staleReadMs)
     let f = try await hostIssues([done], open: "KAN-35")
     defer { f.close() }
     try await withVoiceOver {
@@ -91,7 +96,7 @@ extension PaletteWindowTests {
       }
       #expect(status() == "Done", "with Archive done tasks off, every done task stays")
       f.model.setAutoArchive(days: 7)
-      #expect(await eventually(in: f.window) { status() == "Done, Kept on the board while #482 is open." })
+      #expect(await eventually(in: f.window) { status() == line })
     }
   }
 

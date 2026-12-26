@@ -329,8 +329,8 @@ private struct PropertiesColumn: View {
             StatusGlyph(detail.status)
             Text(detail.statusLabel)
           }
-          if let number = detail.keptByPull, model.archivesDoneTasks {
-            Text("Kept on the board while #\(number) is open.")
+          if let kept = detail.keptByPull, model.archivesDoneTasks {
+            Text(DetailProjection.keptLine(kept, now: now))
               .font(Theme.Font.small)
               .foregroundStyle(Theme.inkTertiary)
           }

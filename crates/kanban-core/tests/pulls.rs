@@ -492,6 +492,43 @@ fn a_round_lists_the_repositories_of_open_tasks_and_reads_what_can_still_change(
 }
 
 #[test]
+fn a_done_task_s_pull_request_is_read_only_while_it_keeps_the_task_on_the_board() {
+    const DAY: u64 = 86_400_000;
+    let f = Fixture::new();
+    let done = f.task_on("feature/done");
+    f.listed("feature/done", &[470], 1_000);
+    f.run(&done, TaskCommand::Done);
+    f.run(&done, TaskCommand::AddPull(&pull(471)));
+    f.run(&done, TaskCommand::AddPull(&pull(472)));
+    let not_found = FailedRead {
+        ts_ms: 2_000,
+        problem: IssueProblem::NotFound,
+    };
+    let found = PullsFound {
+        server: f.server.id.clone(),
+        pulls: vec![(pull(472), Err(not_found))],
+        ..PullsFound::default()
+    };
+    f.board.pull_copies().record(&found).unwrap();
+
+    assert_eq!(
+        f.to_read(true).pulls,
+        [pull(471), pull(470)],
+        "not one that the server could not find"
+    );
+    assert_eq!(
+        f.to_read_at(true, 20 + 30 * DAY + 1).pulls,
+        [pull(470)],
+        "not one still unread 30 days after the task was done"
+    );
+    let late = f.to_read_at(true, 1_000 + 30 * DAY + 1);
+    assert!(
+        late.pulls.is_empty() && late.repositories.is_empty(),
+        "not one last read 30 days ago, so there is no round: {late:?}"
+    );
+}
+
+#[test]
 fn the_server_try_belongs_to_the_connection() {
     let f = Fixture::new();
     let refused = IssueTry {

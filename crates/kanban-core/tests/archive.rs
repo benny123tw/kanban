@@ -390,44 +390,62 @@ fn archive_done_before_asks_for_the_cutoff_under_the_lock_and_none_archives_noth
 
 #[test]
 fn a_done_task_stays_while_a_pull_request_is_open_and_counts_its_days_from_the_last_merge() {
+    use kanban_core::issues::{IssueServer, ServerAddress};
     use kanban_core::pulls::{PullsFound, TaskPull};
-    use kanban_core::{FailedRead, IssueProblem, PullKey, PullState, PullValues};
+    use kanban_core::{
+        FailedRead, IssueProblem, IssueServers, IssueSystem, PullKey, PullState, PullValues, DAY_MS,
+    };
 
+    const NOW: u64 = 1_700_000_000_000;
+    let ago = |days: u64| NOW - days * DAY_MS;
     let dir = tempfile::tempdir().unwrap();
     let board = Kanban::open(dir.path());
+    let gitea = IssueServer::new(ServerAddress::parse("https://git.acme.test").unwrap());
+    let servers = board.issue_servers();
+    servers.connect(IssueSystem::Gitea, gitea).unwrap();
+    let servers = servers.load().unwrap();
     let key = |number| PullKey::gitea("acme/web", number).unwrap();
-    let task = |title: &str, pulls: &[u64]| {
-        let id = board.create_task(title, "user", None, None, 1).unwrap();
+    let task = |title: &str, pulls: &[u64], done_ms: u64| {
+        let id = board
+            .create_task(title, "user", None, None, ago(60))
+            .unwrap();
         for number in pulls {
             let pull = key(*number);
             board
-                .task_op(TaskCommand::AddPull(&pull), &id, None, "user", 2)
+                .task_op(TaskCommand::AddPull(&pull), &id, None, "user", ago(59))
                 .unwrap();
         }
         board
-            .task_op(TaskCommand::Done, &id, None, "user", 10)
+            .task_op(TaskCommand::Done, &id, None, "user", done_ms)
             .unwrap();
         id
     };
-    let open = task("Open", &[482]);
-    let stale = task("Open when last read", &[483]);
-    let unread = task("Never read", &[484]);
-    let not_found = task("Not found", &[485]);
-    let merged_later = task("Merged after it was done", &[486, 487]);
-    let merged_before = task("Merged before it was done", &[488]);
-    let declined = task("Hidden", &[489]);
+    let open = task("Open", &[482], ago(10));
+    let stale = task("Open when last read", &[483], ago(10));
+    let unread = task("Never read", &[484], ago(10));
+    let unread_long = task(
+        "Never read in the 30 days after it was done",
+        &[490],
+        ago(31),
+    );
+    let not_found = task("Not found", &[485], ago(10));
+    let gone = task("Not found after it was read", &[491], ago(10));
+    let read_long_ago = task("Open when last read 31 days ago", &[492], ago(40));
+    let merged_later = task("Merged after it was done", &[486, 487], ago(10));
+    let merged_before = task("Merged before it was done", &[488], ago(10));
+    let declined = task("Hidden", &[489], ago(10));
     board
         .task_op(
             TaskCommand::DeclinePull(&key(489)),
             &declined,
             None,
             "user",
-            11,
+            ago(9),
         )
         .unwrap();
-    let plain = task("No pull request", &[]);
+    let plain = task("No pull request", &[], ago(10));
 
-    let values = |number, state, closed_ms| PullValues {
+    let values = |number, state, closed_ms, read_ms| PullValues {
         key: key(number),
         title: "Keep the query string on the login redirect".into(),
         url: format!("https://git.acme.test/acme/web/pulls/{number}"),
@@ -441,28 +459,56 @@ fn a_done_task_stays_while_a_pull_request_is_open_and_counts_its_days_from_the_l
         checks: Vec::new(),
         reviewers: Vec::new(),
         closed_ms,
-        read_ms: 50,
+        read_ms,
     };
-    let failed = |problem| Err(FailedRead { ts_ms: 60, problem });
+    let open_at = |number, read_ms| Ok(values(number, PullState::Open, None, read_ms));
+    let failed = |problem| {
+        Err(FailedRead {
+            ts_ms: ago(1) + 1,
+            problem,
+        })
+    };
     let found = PullsFound {
         pulls: vec![
-            (key(482), Ok(values(482, PullState::Open, None))),
-            (key(483), Ok(values(483, PullState::Open, None))),
+            (key(482), open_at(482, ago(1))),
+            (key(483), open_at(483, ago(1))),
             (key(483), failed(IssueProblem::NoAnswer)),
             (key(485), failed(IssueProblem::NotFound)),
-            (key(486), Ok(values(486, PullState::Merged, Some(30)))),
-            (key(487), Ok(values(487, PullState::Closed, Some(400)))),
-            (key(488), Ok(values(488, PullState::Merged, Some(5)))),
-            (key(489), Ok(values(489, PullState::Open, None))),
+            (key(491), open_at(491, ago(1))),
+            (key(491), failed(IssueProblem::NotFound)),
+            (key(492), open_at(492, ago(31))),
+            (key(492), failed(IssueProblem::TokenRefused)),
+            (
+                key(486),
+                Ok(values(486, PullState::Merged, Some(ago(12)), ago(1))),
+            ),
+            (
+                key(487),
+                Ok(values(487, PullState::Closed, Some(ago(5)), ago(1))),
+            ),
+            (
+                key(488),
+                Ok(values(488, PullState::Merged, Some(ago(20)), ago(1))),
+            ),
+            (key(489), open_at(489, ago(1))),
         ],
         ..PullsFound::default()
     };
     board.pull_copies().record(&found).unwrap();
     let logs = board.read_board_logs().unwrap();
-    let snapshot = board.project_board(&logs, 1_000, &StaticGitResolver::default(), &|_| false);
+    let snapshot = board.project_board(&logs, NOW, &StaticGitResolver::default(), &|_| false);
     let stale_pull: &TaskPull = &snapshot.task(&stale).unwrap().pulls[0];
     assert!(stale_pull.last_try.unwrap().problem.is_some());
-    let pulls = PullHolds::of(&snapshot);
+    let kept = |id: &str| {
+        let task = snapshot.task(id).unwrap();
+        task.kept_by_pull(&servers, NOW)
+            .map(|pull| pull.key.number())
+    };
+    assert_eq!(
+        [&open, &stale, &unread, &gone, &read_long_ago, &merged_later].map(|id| kept(id)),
+        [Some(482), Some(483), Some(484), None, None, None]
+    );
+    let pulls = PullHolds::of(&snapshot, &servers, NOW);
     let archived = || {
         let ledger = board.store().load().unwrap();
         let tasks = ledger
@@ -471,42 +517,47 @@ fn a_done_task_stays_while_a_pull_request_is_open_and_counts_its_days_from_the_l
             .filter(|task| task.archived_ms.is_some());
         tasks.map(|task| task.id.clone()).collect::<Vec<_>>()
     };
+    let archive = |cutoff_ms: u64, pulls: &PullHolds| {
+        board
+            .archive_done_before(|| Some(cutoff_ms), pulls, "auto", NOW)
+            .unwrap()
+    };
 
+    assert_eq!(archive(ago(7), &pulls), 7);
+    let first = [
+        &unread_long,
+        &not_found,
+        &gone,
+        &read_long_ago,
+        &merged_before,
+        &declined,
+        &plain,
+    ];
+    assert_eq!(archived(), first.map(String::clone));
     assert_eq!(
-        board
-            .archive_done_before(|| Some(100), &pulls, "auto", 1_000)
-            .unwrap(),
-        4
-    );
-    let first = [&not_found, &merged_before, &declined, &plain].map(String::clone);
-    assert_eq!(archived(), first);
-    assert_eq!(
-        board
-            .archive_done_before(|| Some(400), &pulls, "auto", 1_001)
-            .unwrap(),
+        archive(ago(5), &pulls),
         0,
         "the days count from the last close"
     );
-    assert_eq!(
-        board
-            .archive_done_before(|| Some(401), &pulls, "auto", 1_002)
-            .unwrap(),
-        1
-    );
+    assert_eq!(archive(ago(5) + 1, &pulls), 1);
     assert!(archived().contains(&merged_later));
     assert_eq!(
-        board
-            .archive_done_before(|| Some(u64::MAX), &pulls, "auto", 1_003)
-            .unwrap(),
+        archive(u64::MAX, &pulls),
         0,
         "{open}, {stale}, and {unread} stay whatever the number of days"
     );
 
     board
-        .task_op(TaskCommand::Archive, &open, None, "user", 1_004)
+        .task_op(TaskCommand::Archive, &open, None, "user", NOW)
         .unwrap();
     assert!(
         archived().contains(&open),
         "archiving it by hand still works"
+    );
+    let disconnected = PullHolds::of(&snapshot, &IssueServers::default(), NOW);
+    assert_eq!(
+        archive(ago(7), &disconnected),
+        2,
+        "without Gitea {stale} and {unread} go too"
     );
 }
