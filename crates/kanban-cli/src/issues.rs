@@ -205,18 +205,24 @@ pub(crate) fn print_in_detail(issue: &TaskIssue, now: u64) {
     }
     let failed = issue.last_try.and_then(|last| Some((last, last.problem?)));
     if let Some((last, problem)) = failed {
-        let what = match problem {
-            IssueProblem::NoAnswer => "the server didn’t answer",
-            IssueProblem::Unavailable => "the server reported an error or was busy",
-            IssueProblem::UntrustedCertificate => "your Mac doesn’t trust the server’s certificate",
-            IssueProblem::CertificateChanged => "the server’s certificate changed",
-            IssueProblem::TokenRefused => "the server refused the token",
-            IssueProblem::NoPermission => "the token can’t read it",
-            IssueProblem::NotFound => "deleted, or your token can’t see it",
-            IssueProblem::PullRequest => "it is a pull request now",
-            IssueProblem::UnexpectedAnswer => "the answer wasn’t an issue",
-            IssueProblem::NoToken => "the keychain gave no token",
-        };
+        let what = last_try_words(problem, "an issue");
         println!("         last try {}: {what}", ago(now, last.ts_ms));
     }
+}
+
+/// `thing` is what was asked for, as in "an issue".
+pub(crate) fn last_try_words(problem: IssueProblem, thing: &str) -> String {
+    let what = match problem {
+        IssueProblem::NoAnswer => "the server didn’t answer",
+        IssueProblem::Unavailable => "the server reported an error or was busy",
+        IssueProblem::UntrustedCertificate => "your Mac doesn’t trust the server’s certificate",
+        IssueProblem::CertificateChanged => "the server’s certificate changed",
+        IssueProblem::TokenRefused => "the server refused the token",
+        IssueProblem::NoPermission => "the token can’t read it",
+        IssueProblem::NotFound => "deleted, or your token can’t see it",
+        IssueProblem::PullRequest => "it is a pull request now",
+        IssueProblem::UnexpectedAnswer => return format!("the answer wasn’t {thing}"),
+        IssueProblem::NoToken => "the keychain gave no token",
+    };
+    what.to_owned()
 }
