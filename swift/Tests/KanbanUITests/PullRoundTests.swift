@@ -59,6 +59,17 @@ import Testing
     #expect(await eventually { f.service.pullRounds == [.all] && f.timer.sleeping == 1 })
   }
 
+  @Test func turningOnThePullRequestsOfBranchesStartsARoundAtOnce() async throws {
+    let f = try await board([withPulls(task("KAN-1", .working), [taskPull(addedByHand: true)])])
+    defer { f.directory.remove() }
+    #expect(await eventually { f.service.pullRounds == [.all] && f.timer.sleeping == 1 })
+    let servers = IssueServersModel(connections: FakeIssueConnections(), board: f.model) { _ in }
+    await servers.setPullsFromBranches(false)
+    #expect(f.service.pullRounds == [.all], "off reads less")
+    await servers.setPullsFromBranches(true)
+    #expect(await eventually { f.service.pullRounds == [.all, .all] && f.timer.sleeping == 1 })
+  }
+
   @Test func aRetryReadsThePullRequestsAgainOnlyIfTheyHadNoAnswer() async throws {
     let f = try IssueBoard([linked], servers: [.gitea])
     defer { f.directory.remove() }

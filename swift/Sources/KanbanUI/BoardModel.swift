@@ -1449,6 +1449,11 @@ public final class BoardModel {
     }
   }
 
+  func pullsFromBranchesChanged(on: Bool) async {
+    await refresh()
+    if on { issueRefresh.start() }
+  }
+
   func linkSuggestedIssue(_ key: String, to taskID: String) async {
     guard let issueService else { return }
     await updateAnyTask(taskID) { _ in try issueService.linkSuggestedIssue(taskId: taskID, key: key) }

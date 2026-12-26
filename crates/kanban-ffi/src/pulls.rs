@@ -196,7 +196,7 @@ pub enum PullsToRefresh {
     Pull { task_id: String, key: String },
 }
 
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone, Default, PartialEq)]
 pub(crate) struct PullReading {
     to_read: Option<PullsToRead>,
     server_try: Option<CoreTry>,

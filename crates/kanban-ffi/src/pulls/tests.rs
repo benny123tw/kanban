@@ -472,6 +472,40 @@ fn a_listing_that_gets_no_answer_is_tried_again() {
     assert_eq!(listings(), 2, "the retry lists again");
 }
 
+#[test]
+fn the_live_board_reads_what_the_setting_leaves_even_when_the_board_looks_the_same() {
+    let dir = tempfile::tempdir().unwrap();
+    let (board, _) = board(dir.path());
+    let gitea = Gitea::new(|path| match path {
+        "/api/v1/repos/search?limit=1" => Some(("200 OK", r#"{"ok": true, "data": []}"#.into())),
+        _ if path.starts_with("/api/v1/repos/acme/web/pulls?") => Some(("200 OK", "[]".into())),
+        _ => Some(("404 Not Found", r#"{"message": "not found"}"#.into())),
+    });
+    connect(dir.path(), &gitea.address);
+    let id = task_in_repository(dir.path(), &gitea.address);
+    let address = format!("{}/acme/web/pulls/482", gitea.address);
+    board.add_pull(id, address).unwrap();
+    let (send, changes) = mpsc::channel();
+    board.start(Arc::new(Changes(Mutex::new(send)))).unwrap();
+    let (_, snapshot) = next(&changes).unwrap();
+    assert!(snapshot.reads_pulls);
+
+    board
+        .issue_connections()
+        .set_pulls_from_branches(false)
+        .unwrap();
+    board.refresh().unwrap();
+    let snapshot = board.snapshot().unwrap();
+    assert!(snapshot.reads_pulls, "the pull request added by hand");
+    assert!(board.refresh_pulls(PullsToRefresh::All).is_ok());
+    let requests = gitea.requests();
+    assert!(
+        !requests.iter().any(|path| path.starts_with(LISTING)),
+        "{requests:?}"
+    );
+    assert!(requests.contains(&"/api/v1/repos/acme/web/pulls/482".to_owned()));
+}
+
 fn next(changes: &mpsc::Receiver<(u64, BoardSnapshot)>) -> Option<(u64, BoardSnapshot)> {
     changes.recv_timeout(Duration::from_secs(5)).ok()
 }

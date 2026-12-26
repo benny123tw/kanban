@@ -371,9 +371,10 @@ impl<'a> Worker<'a> {
                 let revision = current.revision;
                 if current.reading.snapshot.tasks != reading.snapshot.tasks
                     || current.reading.snapshot.archived_tasks != reading.snapshot.archived_tasks
+                    || current.reading.pulls != reading.pulls
                 {
-                    // Only the times of the issues and pull requests are new. The board shows none of them, but a detail
-                    // reads them.
+                    // Only the times of the issues and pull requests are new, or what a round of pull requests reads. The
+                    // board shows none of them, but a detail and the next round read them.
                     reading.snapshot.now_ms = current.reading.snapshot.now_ms;
                     let publication = Publication { revision, reading };
                     *self.shared.latest.lock().unwrap() = Some(Arc::new(publication));

@@ -113,7 +113,10 @@ public final class IssueServersModel {
       case nil: "Kanban is quitting."
       case .success: nil
       }
-    guard let failure else { return }
+    guard let failure else {
+      await board.pullsFromBranchesChanged(on: on)
+      return
+    }
     pullsFromBranches = !on
     pullsSettingError = "Not changed. \(failure)"
     announce(failure)
