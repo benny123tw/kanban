@@ -149,6 +149,21 @@ impl TaskPull {
         self.statuses.first().copied()
     }
 
+    /// The same but for when it was read or tried, as `TaskIssue::says_the_same`
+    pub fn says_the_same(&self, other: &Self) -> bool {
+        let without_times = |pull: &Self| {
+            let mut pull = pull.clone();
+            if let Some(values) = &mut pull.values {
+                values.read_ms = 0;
+            }
+            if let Some(last_try) = &mut pull.last_try {
+                last_try.ts_ms = 0;
+            }
+            pull
+        };
+        without_times(self) == without_times(other)
+    }
+
     /// `pulls.json` is not protected, so an address from there counts only when it is http or https.
     pub fn address(&self, servers: &IssueServers) -> Option<String> {
         match &servers.gitea {

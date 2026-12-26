@@ -4,11 +4,13 @@ use std::sync::{Arc, Mutex, PoisonError};
 use kanban_core::issues::{
     read_branches, remotes_to_read, Candidate, GitRemotes, IssueCopies, IssueCopyStore,
 };
+use kanban_core::pulls::{PullCopies, PullKey, PullsToRead};
 use kanban_core::{
     self as core, BoardLogs, CatchUpEntry, IssueServers, IssueValues, Kanban, RecapPolicy, Seen,
     SeenMark, SeenStore, SeenSubject, TaskIssue, TaskView,
 };
 
+use crate::pulls::{task_pull, PullReading, PullsToRefresh};
 use crate::{BoardError, BoardSnapshot, IssuesToRefresh, SessionDetail, TaskDetail};
 
 #[derive(Default)]
@@ -49,6 +51,18 @@ impl Suggestions {
             });
         }
     }
+
+    /// Pull requests take the origins of their repositories from the same cache, whether suggestions are on or not.
+    pub(crate) fn add_pulls(
+        &self,
+        snapshot: &mut core::BoardSnapshot,
+        logs: &BoardLogs,
+        settings: (&IssueServers, bool),
+        copies: &PullCopies,
+    ) -> PullReading {
+        let mut remotes = self.remotes.lock().unwrap_or_else(PoisonError::into_inner);
+        PullReading::new(snapshot, logs, settings, copies, &mut remotes)
+    }
 }
 
 pub(crate) struct Reading {
@@ -57,6 +71,7 @@ pub(crate) struct Reading {
     seen: Option<Seen>,
     catch_up: Option<Vec<CatchUpEntry>>,
     pub(crate) servers: IssueServers,
+    pub(crate) pulls: PullReading,
 }
 
 impl Reading {
@@ -64,7 +79,7 @@ impl Reading {
         snapshot: core::BoardSnapshot,
         logs: Arc<BoardLogs>,
         seen: &SeenStore,
-        servers: IssueServers,
+        (servers, pulls): (IssueServers, PullReading),
     ) -> Self {
         let seen = seen.read_or_create(snapshot.now_ms).ok();
         let catch_up = seen.as_ref().map(|seen| logs.catch_up(&snapshot, seen));
@@ -74,6 +89,7 @@ impl Reading {
             seen,
             catch_up,
             servers,
+            pulls,
         }
     }
 
@@ -93,10 +109,19 @@ impl Reading {
             &core::CommandGitResolver::new(),
             &core::session::claude_transcript_shows_interrupt,
         );
-        // Settings › Issues says why the file cannot be read.
-        let servers = kanban.issue_servers().load().unwrap_or_default();
+        // Settings › Issues & Pull Requests says why the file cannot be read.
+        let store = kanban.issue_servers();
+        let servers = store.load().unwrap_or_default();
+        let from_branches = store.pulls_from_branches().unwrap_or(true);
         suggestions.add_to(&mut snapshot, &logs, &servers, &copies);
-        Ok(Self::new(snapshot, Arc::new(logs), seen, servers))
+        let pull_copies = kanban.pull_copies().load();
+        let pulls = suggestions.add_pulls(
+            &mut snapshot,
+            &logs,
+            (&servers, from_branches),
+            &pull_copies,
+        );
+        Ok(Self::new(snapshot, Arc::new(logs), seen, (servers, pulls)))
     }
 
     pub(crate) fn same_seen(&self, other: &Self) -> bool {
@@ -150,11 +175,23 @@ impl Reading {
         })
     }
 
+    pub(crate) fn pulls_to_refresh(&self, which: &PullsToRefresh) -> Option<PullsToRead> {
+        self.pulls.to_refresh(which, &self.snapshot)
+    }
+
+    pub(crate) fn task_pull(&self, task_id: &str, key: &str) -> Result<PullKey, BoardError> {
+        task_pull(&self.snapshot, task_id, key).ok_or_else(|| BoardError::NotFound {
+            message: format!("{task_id} has no pull request {key}"),
+        })
+    }
+
     pub(crate) fn board(&self) -> BoardSnapshot {
         let entries = self.catch_up.iter().flatten().cloned();
         BoardSnapshot {
             catch_up: entries.map(Into::into).collect(),
             catch_up_unavailable: self.catch_up.is_none(),
+            pull_problem: self.pulls.problem(),
+            reads_pulls: self.pulls.reads_anything(),
             ..BoardSnapshot::new(self.snapshot.clone(), &self.servers)
         }
     }
