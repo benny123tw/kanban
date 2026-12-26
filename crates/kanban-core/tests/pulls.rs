@@ -467,6 +467,7 @@ fn a_round_lists_the_repositories_of_open_tasks_and_reads_what_can_still_change(
     f.run(&archived, TaskCommand::Archive);
     f.run(&id, TaskCommand::DeclinePull(&pull(482)));
     f.run(&id, TaskCommand::AddPull(&pull(12)));
+    f.run(&done, TaskCommand::AddPull(&pull(471)));
 
     let to_read = f.to_read(true);
     assert_eq!(to_read.server, f.server.id);
@@ -477,7 +478,11 @@ fn a_round_lists_the_repositories_of_open_tasks_and_reads_what_can_still_change(
         .iter()
         .map(|b| b.branch.as_str());
     assert_eq!(branches.collect::<Vec<_>>(), [BRANCH]);
-    assert_eq!(to_read.pulls, [pull(12), pull(470)]);
+    assert_eq!(
+        to_read.pulls,
+        [pull(12), pull(471), pull(470)],
+        "a done task's pull request that was never read may be open"
+    );
     assert_eq!(to_read.declined, [pull(482)].into());
     assert_eq!(
         to_read.branch_tasks.len(),

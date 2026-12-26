@@ -20,6 +20,7 @@ pub enum SeenSource {
     Task { id: String },
     Session { key: String },
     Snooze { task_id: String },
+    Pulls { task_id: String },
 }
 
 impl From<core::SeenSource> for SeenSource {
@@ -28,6 +29,7 @@ impl From<core::SeenSource> for SeenSource {
             core::SeenSource::Task(id) => Self::Task { id },
             core::SeenSource::Session(key) => Self::Session { key },
             core::SeenSource::Snooze(task_id) => Self::Snooze { task_id },
+            core::SeenSource::Pulls(task_id) => Self::Pulls { task_id },
         }
     }
 }
@@ -38,6 +40,7 @@ impl From<SeenSource> for core::SeenSource {
             SeenSource::Task { id } => Self::Task(id),
             SeenSource::Session { key } => Self::Session(key),
             SeenSource::Snooze { task_id } => Self::Snooze(task_id),
+            SeenSource::Pulls { task_id } => Self::Pulls(task_id),
         }
     }
 }
@@ -100,6 +103,8 @@ pub enum CatchUpChangeKind {
     TurnEnded,
     TurnStopped,
     SnoozeEnded,
+    /// With the change in `pull`
+    Pull,
 }
 
 impl From<core::CatchUpChangeKind> for CatchUpChangeKind {
@@ -117,8 +122,51 @@ impl From<core::CatchUpChangeKind> for CatchUpChangeKind {
             K::TurnEnded => Self::TurnEnded,
             K::TurnStopped => Self::TurnStopped,
             K::SnoozeEnded => Self::SnoozeEnded,
+            K::Pull => Self::Pull,
         }
     }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Enum)]
+pub enum PullNews {
+    /// The checks that failed since you last looked
+    ChecksFailed {
+        checks: Vec<String>,
+    },
+    ChangesRequested {
+        reviewer: String,
+    },
+    Conflicts {
+        target_branch: String,
+    },
+    Merged,
+    Closed,
+    Approved {
+        reviewer: String,
+    },
+    ChecksPassed,
+}
+
+impl From<core::PullNews> for PullNews {
+    fn from(news: core::PullNews) -> Self {
+        use core::PullNews as N;
+        match news {
+            N::ChecksFailed(checks) => Self::ChecksFailed { checks },
+            N::ChangesRequested(reviewer) => Self::ChangesRequested { reviewer },
+            N::Conflicts(target_branch) => Self::Conflicts { target_branch },
+            N::Merged => Self::Merged,
+            N::Closed => Self::Closed,
+            N::Approved(reviewer) => Self::Approved { reviewer },
+            N::ChecksPassed => Self::ChecksPassed,
+        }
+    }
+}
+
+/// What changed on one of the task's pull requests, such as #482
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct PullChange {
+    pub number: u64,
+    pub news: PullNews,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
@@ -126,6 +174,8 @@ pub struct CatchUpChange {
     pub kind: CatchUpChangeKind,
     pub text: Option<String>,
     pub agent: Option<String>,
+    #[uniffi(default)]
+    pub pull: Option<PullChange>,
 }
 
 impl From<core::CatchUpChange> for CatchUpChange {
@@ -135,11 +185,16 @@ impl From<core::CatchUpChange> for CatchUpChange {
             kind,
             text,
             agent,
+            pull,
         } = change;
         Self {
             kind: kind.into(),
             text,
             agent,
+            pull: pull.map(|pull| PullChange {
+                number: pull.number,
+                news: pull.news.into(),
+            }),
         }
     }
 }

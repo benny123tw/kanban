@@ -59,6 +59,7 @@ For example, an agent can mark `KAN-42` done with `kan done` while Jira still li
 2. **The app.** The card's line, the detail's section, **Add Pull Request…** and **Not About This Task**, the rounds, and the setting and the token warning in Settings.
    - Done: [the card's line, the detail's section with its menu and the sheet to add one, and Settings › Issues & Pull Requests](m2-app-ui.md#417-pull-requests-m6). While the app is open, it [reads the pull requests](DESIGN.md#59-pull-requests--m6-pullsrs-and-crateskanban-issuessrcpullsrs) after each round of issues, also when no issue is linked. A token without repository: Read gets a warning on the Gitea row, and issues keep working.
 3. **Catch Up and archiving.** A new failed check or new review feedback shows up in Catch Up, and a done task with an open pull request stays out of automatic archiving.
+   - Done: [Catch Up lists what changed on a task's pull requests](DESIGN.md#59-pull-requests--m6-pullsrs-and-crateskanban-issuessrcpullsrs): failed checks, requests for changes, and conflicts under Needs you, merges and closes under Finished, and approvals and passed checks under Other changes, each failure once. A done task with an open pull request is never archived automatically, and its days count from the last merge or close.
 4. **GitHub.**
 
 **Done when** a failed check on a done task shows up in Catch Up, and the task stays on the board until its pull requests are merged or closed, unless the user archives it.

@@ -138,6 +138,7 @@ public final class BoardModel {
   }
   private var isArchivingDone = false
   private(set) var archiveDoneError: String?
+  private(set) var archivesDoneTasks = false
   /// Rows, menus, and drops share this, so one session never has two writes racing.
   public private(set) var claimingSessions: Set<String> = []
   private var branchQuestion: BranchQuestion?
@@ -1510,6 +1511,7 @@ public final class BoardModel {
   }
 
   func setAutoArchive(days: UInt32?) {
+    archivesDoneTasks = days != nil
     board?.setAutoArchiveDays(days: days)
   }
 

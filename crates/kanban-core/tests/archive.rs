@@ -1,3 +1,4 @@
+use kanban_core::pulls::PullHolds;
 use kanban_core::task::{fold_tasks, parse_task_ops};
 use kanban_core::{
     BoardError, ClaimTarget, GitResolver, Kanban, StaticGitResolver, TaskCommand, TaskOpKind,
@@ -253,7 +254,7 @@ fn archive_done_before_takes_tasks_finished_before_the_cutoff_in_one_append() {
 
     assert_eq!(
         board
-            .archive_done_before(|| Some(100), "auto", 1_000)
+            .archive_done_before(|| Some(100), &PullHolds::default(), "auto", 1_000)
             .unwrap(),
         2
     );
@@ -283,7 +284,7 @@ fn archive_done_before_takes_tasks_finished_before_the_cutoff_in_one_append() {
 
     assert_eq!(
         board
-            .archive_done_before(|| Some(100), "auto", 2_000)
+            .archive_done_before(|| Some(100), &PullHolds::default(), "auto", 2_000)
             .unwrap(),
         0
     );
@@ -306,19 +307,21 @@ fn a_task_unarchived_since_it_was_finished_is_archived_again_only_after_it_is_fi
 
     write(TaskCommand::Done, 10);
     assert_eq!(
-        board.archive_done_before(|| Some(11), "auto", 20).unwrap(),
+        board
+            .archive_done_before(|| Some(11), &PullHolds::default(), "auto", 20)
+            .unwrap(),
         1
     );
     write(TaskCommand::Unarchive, 30);
     assert_eq!(
         board
-            .archive_done_before(|| Some(1_000), "auto", 40)
+            .archive_done_before(|| Some(1_000), &PullHolds::default(), "auto", 40)
             .unwrap(),
         0
     );
     assert_eq!(
         board
-            .archive_done_before(|| Some(1_000), "user", 50)
+            .archive_done_before(|| Some(1_000), &PullHolds::default(), "user", 50)
             .unwrap(),
         0
     );
@@ -326,11 +329,15 @@ fn a_task_unarchived_since_it_was_finished_is_archived_again_only_after_it_is_fi
     write(TaskCommand::Reopen, 60);
     write(TaskCommand::Done, 70);
     assert_eq!(
-        board.archive_done_before(|| Some(70), "user", 80).unwrap(),
+        board
+            .archive_done_before(|| Some(70), &PullHolds::default(), "user", 80)
+            .unwrap(),
         0
     );
     assert_eq!(
-        board.archive_done_before(|| Some(71), "user", 90).unwrap(),
+        board
+            .archive_done_before(|| Some(71), &PullHolds::default(), "user", 90)
+            .unwrap(),
         1
     );
     assert_eq!(
@@ -347,7 +354,7 @@ fn archive_done_before_leaves_a_missing_data_directory_missing() {
 
     assert_eq!(
         board
-            .archive_done_before(|| Some(u64::MAX), "auto", 1)
+            .archive_done_before(|| Some(u64::MAX), &PullHolds::default(), "auto", 1)
             .unwrap(),
         0
     );
@@ -372,6 +379,134 @@ fn archive_done_before_asks_for_the_cutoff_under_the_lock_and_none_archives_noth
         assert!(lock.exists());
         None
     };
-    assert_eq!(board.archive_done_before(cutoff, "auto", 10).unwrap(), 0);
+    assert_eq!(
+        board
+            .archive_done_before(cutoff, &PullHolds::default(), "auto", 10)
+            .unwrap(),
+        0
+    );
     assert_eq!(fs::read(&path).unwrap(), before);
+}
+
+#[test]
+fn a_done_task_stays_while_a_pull_request_is_open_and_counts_its_days_from_the_last_merge() {
+    use kanban_core::pulls::{PullsFound, TaskPull};
+    use kanban_core::{FailedRead, IssueProblem, PullKey, PullState, PullValues};
+
+    let dir = tempfile::tempdir().unwrap();
+    let board = Kanban::open(dir.path());
+    let key = |number| PullKey::gitea("acme/web", number).unwrap();
+    let task = |title: &str, pulls: &[u64]| {
+        let id = board.create_task(title, "user", None, None, 1).unwrap();
+        for number in pulls {
+            let pull = key(*number);
+            board
+                .task_op(TaskCommand::AddPull(&pull), &id, None, "user", 2)
+                .unwrap();
+        }
+        board
+            .task_op(TaskCommand::Done, &id, None, "user", 10)
+            .unwrap();
+        id
+    };
+    let open = task("Open", &[482]);
+    let stale = task("Open when last read", &[483]);
+    let unread = task("Never read", &[484]);
+    let not_found = task("Not found", &[485]);
+    let merged_later = task("Merged after it was done", &[486, 487]);
+    let merged_before = task("Merged before it was done", &[488]);
+    let declined = task("Hidden", &[489]);
+    board
+        .task_op(
+            TaskCommand::DeclinePull(&key(489)),
+            &declined,
+            None,
+            "user",
+            11,
+        )
+        .unwrap();
+    let plain = task("No pull request", &[]);
+
+    let values = |number, state, closed_ms| PullValues {
+        key: key(number),
+        title: "Keep the query string on the login redirect".into(),
+        url: format!("https://git.acme.test/acme/web/pulls/{number}"),
+        state,
+        draft: false,
+        source_branch: "fix/AUTH-123-redirect".into(),
+        target_branch: "main".into(),
+        from_fork: false,
+        conflicts: false,
+        head_sha: "a1".into(),
+        checks: Vec::new(),
+        reviewers: Vec::new(),
+        closed_ms,
+        read_ms: 50,
+    };
+    let failed = |problem| Err(FailedRead { ts_ms: 60, problem });
+    let found = PullsFound {
+        pulls: vec![
+            (key(482), Ok(values(482, PullState::Open, None))),
+            (key(483), Ok(values(483, PullState::Open, None))),
+            (key(483), failed(IssueProblem::NoAnswer)),
+            (key(485), failed(IssueProblem::NotFound)),
+            (key(486), Ok(values(486, PullState::Merged, Some(30)))),
+            (key(487), Ok(values(487, PullState::Closed, Some(400)))),
+            (key(488), Ok(values(488, PullState::Merged, Some(5)))),
+            (key(489), Ok(values(489, PullState::Open, None))),
+        ],
+        ..PullsFound::default()
+    };
+    board.pull_copies().record(&found).unwrap();
+    let logs = board.read_board_logs().unwrap();
+    let snapshot = board.project_board(&logs, 1_000, &StaticGitResolver::default(), &|_| false);
+    let stale_pull: &TaskPull = &snapshot.task(&stale).unwrap().pulls[0];
+    assert!(stale_pull.last_try.unwrap().problem.is_some());
+    let pulls = PullHolds::of(&snapshot);
+    let archived = || {
+        let ledger = board.store().load().unwrap();
+        let tasks = ledger
+            .tasks
+            .iter()
+            .filter(|task| task.archived_ms.is_some());
+        tasks.map(|task| task.id.clone()).collect::<Vec<_>>()
+    };
+
+    assert_eq!(
+        board
+            .archive_done_before(|| Some(100), &pulls, "auto", 1_000)
+            .unwrap(),
+        4
+    );
+    let first = [&not_found, &merged_before, &declined, &plain].map(String::clone);
+    assert_eq!(archived(), first);
+    assert_eq!(
+        board
+            .archive_done_before(|| Some(400), &pulls, "auto", 1_001)
+            .unwrap(),
+        0,
+        "the days count from the last close"
+    );
+    assert_eq!(
+        board
+            .archive_done_before(|| Some(401), &pulls, "auto", 1_002)
+            .unwrap(),
+        1
+    );
+    assert!(archived().contains(&merged_later));
+    assert_eq!(
+        board
+            .archive_done_before(|| Some(u64::MAX), &pulls, "auto", 1_003)
+            .unwrap(),
+        0,
+        "{open}, {stale}, and {unread} stay whatever the number of days"
+    );
+
+    board
+        .task_op(TaskCommand::Archive, &open, None, "user", 1_004)
+        .unwrap();
+    assert!(
+        archived().contains(&open),
+        "archiving it by hand still works"
+    );
 }

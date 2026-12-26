@@ -241,9 +241,13 @@ fn archive_done_before_archives_tasks_finished_longer_ago_and_prints_the_count()
 {{"ts_ms":1,"op":"create","task":"KAN-2","text":"Finished 6 days ago"}}
 {{"ts_ms":{},"op":"done","task":"KAN-2"}}
 {{"ts_ms":1,"op":"create","task":"KAN-3","text":"Open"}}
+{{"ts_ms":1,"op":"create","task":"KAN-4","text":"Finished 8 days ago with a pull request"}}
+{{"ts_ms":2,"op":"add_pull","task":"KAN-4","pull":"gitea:acme/web#482","by":"user"}}
+{{"ts_ms":{},"op":"done","task":"KAN-4"}}
 "#,
             at - 8 * day,
-            at - 6 * day
+            at - 6 * day,
+            at - 8 * day
         ),
     )
     .unwrap();

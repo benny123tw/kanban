@@ -7,7 +7,9 @@ mod key;
 mod values;
 
 pub(crate) use board::{fill_pulls, pulls_to_read};
-pub use board::{pull_remotes_to_read, PullsToRead, RepositoryToList, TaskBranch, PULLS_PER_ROUND};
+pub use board::{
+    pull_remotes_to_read, PullHolds, PullsToRead, RepositoryToList, TaskBranch, PULLS_PER_ROUND,
+};
 pub use copies::{BranchListing, PullCopies, PullCopyStore, PullsFound, TaskPull};
 pub use key::{PullHost, PullKey};
 pub use values::{

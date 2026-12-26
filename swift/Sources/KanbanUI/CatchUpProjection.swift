@@ -92,6 +92,21 @@ extension CatchUpRow {
     case .turnEnded: "\(session) finished its turn"
     case .turnStopped: "\(session) stopped before its turn ended"
     case .snoozeEnded: "Snooze ended"
+    case .pull: change.pull.map(line) ?? ""
+    }
+  }
+
+  static func line(_ change: PullChange) -> String {
+    let pull = "#\(change.number)"
+    return switch change.news {
+    case .checksFailed(let checks):
+      "\(pull): \(checks.count) \(checks.count == 1 ? "check" : "checks") failed: \(checks.joined(separator: ", "))"
+    case .changesRequested(let reviewer): "\(reviewer) asked for changes on \(pull)"
+    case .conflicts(let targetBranch): "\(pull): conflicts with \(targetBranch)"
+    case .merged: "\(pull) was merged"
+    case .closed: "\(pull) was closed"
+    case .approved(let reviewer): "\(reviewer) approved \(pull)"
+    case .checksPassed: "\(pull): every check passed"
     }
   }
 }

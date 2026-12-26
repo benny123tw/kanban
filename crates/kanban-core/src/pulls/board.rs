@@ -6,7 +6,7 @@ use super::key::PullKey;
 use super::values::PullState;
 use crate::board::{BoardSnapshot, TaskView};
 use crate::git::is_default_branch;
-use crate::issues::{GitRemote, IssueServers};
+use crate::issues::{GitRemote, IssueProblem, IssueServers};
 use crate::task::{TaskLedger, TaskStatus};
 
 /// A round lists the repositories that were listed longest ago first. Each listing costs up to four requests.
@@ -108,6 +108,62 @@ pub(crate) fn fill_pulls(
     }
 }
 
+impl TaskView {
+    /// The pull request that keeps a done task out of automatic archiving: the one that most needs you of those that are
+    /// open, or never read unless the server could not find them.
+    pub fn open_pull(&self) -> Option<&TaskPull> {
+        let mut pulls = self.pulls.iter();
+        pulls.find(|pull| match &pull.values {
+            Some(values) => values.state == PullState::Open,
+            None => pull.last_try.and_then(|last| last.problem) != Some(IssueProblem::NotFound),
+        })
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum PullHold {
+    Open,
+    /// When the last one was merged or closed
+    Closed(u64),
+}
+
+/// What the pull requests of the done tasks say about archiving them automatically, by task ID. These are the last known
+/// values, so a pull request that could not be read again still counts as open.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct PullHolds(HashMap<String, PullHold>);
+
+impl PullHolds {
+    pub fn of(snapshot: &BoardSnapshot) -> Self {
+        let done = snapshot
+            .tasks
+            .iter()
+            .filter(|task| task.status == TaskStatus::Done);
+        let hold = |task: &TaskView| {
+            if task.open_pull().is_some() {
+                return Some(PullHold::Open);
+            }
+            let closed = task
+                .pulls
+                .iter()
+                .filter_map(|pull| pull.values.as_ref()?.closed_ms);
+            closed.max().map(PullHold::Closed)
+        };
+        Self(
+            done.filter_map(|task| Some((task.id.clone(), hold(task)?)))
+                .collect(),
+        )
+    }
+
+    /// For a task done before `cutoff_ms`: a merge or close counts as the time it was done when it came later.
+    pub(crate) fn allow(&self, task_id: &str, cutoff_ms: u64) -> bool {
+        match self.0.get(task_id) {
+            None => true,
+            Some(PullHold::Open) => false,
+            Some(PullHold::Closed(closed_ms)) => *closed_ms < cutoff_ms,
+        }
+    }
+}
+
 fn branch_tasks<'a>(
     tasks: impl Iterator<Item = &'a TaskView>,
 ) -> HashMap<(String, String), Vec<String>> {
@@ -122,8 +178,8 @@ fn branch_tasks<'a>(
 }
 
 /// The repository of each open task's branches, and the pull requests that can still change. First come those of the
-/// open tasks, then those of the done tasks that were open when last read, and last the closed ones of open tasks once
-/// an hour. Within each, the one tried longest ago comes first. Archived tasks wait until they are restored.
+/// open tasks, then those of the done tasks that were open when last read or never read, and last the closed ones of
+/// open tasks once an hour. Within each, the one tried longest ago comes first. Archived tasks wait until they are restored.
 pub(crate) fn pulls_to_read(
     snapshot: &BoardSnapshot,
     ledger: &TaskLedger,
@@ -176,7 +232,7 @@ pub(crate) fn pulls_to_read(
         let state = pull.values.as_ref().map(|values| values.state);
         match (done, state) {
             (false, None | Some(PullState::Open)) => Some(0),
-            (true, Some(PullState::Open)) => Some(1),
+            (true, None | Some(PullState::Open)) => Some(1),
             (false, Some(PullState::Closed))
                 if snapshot.now_ms.saturating_sub(tried_ms(pull)) >= CLOSED_AGAIN_MS =>
             {

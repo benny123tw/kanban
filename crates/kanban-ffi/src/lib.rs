@@ -24,12 +24,13 @@ use std::{
 };
 
 use kanban_core::{
-    now_ms, projects::find_repository, task::BY_AUTO, Kanban, ProjectCommand, RecapPolicy,
-    SeenStore, TaskCommand, DAY_MS,
+    now_ms, projects::find_repository, pulls::PullHolds, task::BY_AUTO, Kanban, ProjectCommand,
+    RecapPolicy, SeenStore, TaskCommand, DAY_MS,
 };
 
 pub use catch_up::{
-    CatchUpChange, CatchUpChangeKind, CatchUpEntry, CatchUpGroup, SeenMark, SeenSource, SeenSubject,
+    CatchUpChange, CatchUpChangeKind, CatchUpEntry, CatchUpGroup, PullChange, PullNews, SeenMark,
+    SeenSource, SeenSubject,
 };
 pub use detail::{
     Intent, IntentSource, LatestNote, NextStep, NextStepSource, Recap, RecapSource, ResumeContext,
@@ -407,11 +408,14 @@ impl Board {
 
     pub fn auto_archive_done(&self) -> Result<u64, BoardError> {
         let now = now_ms();
+        let pulls = self.ask(|reading| PullHolds::of(&reading.snapshot))?;
         let cutoff = || {
             let days = self.auto_archive_days.load(Ordering::SeqCst);
             (days > 0).then(|| now.saturating_sub(u64::from(days) * DAY_MS))
         };
-        Ok(self.kanban.archive_done_before(cutoff, BY_AUTO, now)?)
+        Ok(self
+            .kanban
+            .archive_done_before(cutoff, &pulls, BY_AUTO, now)?)
     }
 
     pub fn create_task_from_session(

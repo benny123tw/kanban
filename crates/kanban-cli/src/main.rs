@@ -13,6 +13,7 @@ use kanban_core::login_shell::LoginShell;
 use kanban_core::projects::{
     find_by_name, find_repository, project_of, repo_folder, ProjectCommand as Change,
 };
+use kanban_core::pulls::PullHolds;
 use kanban_core::resolve::{find_session, resolve_session, ResolvedSession, SessionEnv};
 use kanban_core::{
     ago, now_ms, BoardError, BoardSnapshot, ClaimTarget, CommandGitResolver, GitInfo, IntentSource,
@@ -1367,8 +1368,9 @@ fn cmd_archive_done(ctx: &Ctx, older_than_days: Option<u64>) -> Result<(), Board
         None => ctx.board.archive_all_done(ctx.now, None, None)?,
         Some(days) => {
             let cutoff = ctx.now.saturating_sub(days.saturating_mul(DAY_MS));
+            let pulls = PullHolds::of(&ctx.snapshot()?);
             ctx.board
-                .archive_done_before(|| Some(cutoff), "user", ctx.now)?
+                .archive_done_before(|| Some(cutoff), &pulls, "user", ctx.now)?
         }
     };
     if ctx.json {

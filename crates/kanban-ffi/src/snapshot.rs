@@ -173,10 +173,18 @@ pub struct TaskView {
     /// The one that the card shows first
     #[uniffi(default)]
     pub pulls: Vec<TaskPull>,
+    /// The number of the pull request that keeps a done task out of automatic archiving
+    #[uniffi(default)]
+    pub kept_by_pull: Option<u64>,
 }
 
 impl TaskView {
     pub(crate) fn new(view: core::TaskView, servers: &IssueServers) -> Self {
+        let done = view.status == task::TaskStatus::Done && view.archived_ms.is_none();
+        let kept_by_pull = view
+            .open_pull()
+            .filter(|_| done)
+            .map(|pull| pull.key.number());
         let core::TaskView {
             id,
             title,
@@ -225,6 +233,7 @@ impl TaskView {
                 .into_iter()
                 .map(|pull| TaskPull::new(pull, servers))
                 .collect(),
+            kept_by_pull,
         }
     }
 }
