@@ -3,7 +3,7 @@
 
 mod branch;
 mod copies;
-mod key;
+pub(crate) mod key;
 mod remote;
 mod servers;
 

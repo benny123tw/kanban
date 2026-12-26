@@ -15,6 +15,8 @@ pub const ISSUE_SERVERS_FILE: &str = "issue-servers.json";
 pub const ISSUE_SERVERS_LOCK_FILE: &str = "issue-servers.lock";
 pub const ISSUES_FILE: &str = "issues.json";
 pub const ISSUES_LOCK_FILE: &str = "issues.lock";
+pub const PULLS_FILE: &str = "pulls.json";
+pub const PULLS_LOCK_FILE: &str = "pulls.lock";
 
 pub use crate::archive::is_archive_name;
 

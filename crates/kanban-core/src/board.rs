@@ -6,6 +6,7 @@ use crate::detail::{task_intent, task_next_step, Intent, NextStep};
 use crate::git::{GitInfo, GitResolver};
 use crate::issues::{BranchIssues, TaskIssue};
 use crate::projects::{task_project_ids, Project};
+use crate::pulls::TaskPull;
 use crate::schema::trunc_chars;
 use crate::session::{
     effective_state_and_ended, half_done, ClearMark, Session, SessionChangeKind, SessionState,
@@ -93,6 +94,8 @@ pub struct TaskView {
     pub issue: Option<TaskIssue>,
     #[serde(skip)]
     pub branch_issues: Option<BranchIssues>,
+    #[serde(default)]
+    pub pulls: Vec<TaskPull>,
     pub activity: Vec<TaskNote>,
     pub sessions: Vec<SessionView>,
     pub intent: Option<Intent>,
@@ -576,6 +579,7 @@ pub fn build_board(
                 project_ids: task_project_ids(projects, &t.repo_ids, t.project.as_deref()),
                 issue: t.issue.clone().map(TaskIssue::unread),
                 branch_issues: None,
+                pulls: Vec::new(),
                 activity: t.activity.clone(),
                 intent: task_intent(t, &sessions),
                 next_step: task_next_step(t, &sessions),

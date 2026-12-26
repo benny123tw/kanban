@@ -8,6 +8,7 @@ use crate::error::BoardError;
 use crate::issues::IssueKey;
 use crate::lock::FileLock;
 use crate::paths::{TASKS_FILE, TASKS_LOCK_FILE};
+use crate::pulls::PullKey;
 
 const TASK_SCHEMA_VERSION: u32 = 1;
 pub const TASK_ID_PREFIX: &str = "KAN-";
@@ -37,6 +38,8 @@ pub enum TaskOpKind {
     Link,
     Unlink,
     Decline,
+    AddPull,
+    DeclinePull,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -66,6 +69,8 @@ pub struct TaskOp {
     pub project: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub issue: Option<IssueKey>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pull: Option<PullKey>,
 }
 
 impl TaskOp {
@@ -84,6 +89,7 @@ impl TaskOp {
             until_ms: None,
             project: None,
             issue: None,
+            pull: None,
         }
     }
 }
@@ -151,6 +157,9 @@ pub struct Task {
     pub project: Option<String>,
     pub issue: Option<IssueKey>,
     pub declined_issues: Vec<IssueKey>,
+    /// Each in one of the two at most: the last `add_pull` or `decline_pull` decides.
+    pub added_pulls: Vec<PullKey>,
+    pub declined_pulls: Vec<PullKey>,
     pub creation: TaskNote,
     pub activity: Vec<TaskNote>,
     pub intent_edit: Option<TaskEdit>,
@@ -208,6 +217,15 @@ impl Task {
             && !self.unarchived_since_done()
     }
 
+    fn answer_pull(&mut self, key: &PullKey, added: bool) {
+        self.added_pulls.retain(|added| added != key);
+        self.declined_pulls.retain(|declined| declined != key);
+        match added {
+            true => self.added_pulls.push(key.clone()),
+            false => self.declined_pulls.push(key.clone()),
+        }
+    }
+
     fn unarchived_since_done(&self) -> bool {
         self.activity
             .iter()
@@ -261,6 +279,8 @@ pub fn fold_tasks(ops: &[TaskOp]) -> TaskLedger {
                 project: op.project.clone(),
                 issue: None,
                 declined_issues: Vec::new(),
+                added_pulls: Vec::new(),
+                declined_pulls: Vec::new(),
                 creation: TaskNote::of(op),
                 activity: Vec::new(),
                 intent_edit: None,
@@ -324,6 +344,12 @@ pub fn fold_tasks(ops: &[TaskOp]) -> TaskLedger {
             }
             TaskOpKind::Decline => {
                 task.declined_issues.extend(op.issue.clone());
+                continue;
+            }
+            TaskOpKind::AddPull | TaskOpKind::DeclinePull => {
+                if let Some(key) = &op.pull {
+                    task.answer_pull(key, op.op == TaskOpKind::AddPull);
+                }
                 continue;
             }
             TaskOpKind::Claim => {

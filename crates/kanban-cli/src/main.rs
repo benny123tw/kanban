@@ -1285,6 +1285,8 @@ fn task_op_verb(command: TaskCommand<'_>) -> &'static str {
         TaskCommand::Link(_) | TaskCommand::LinkSuggested(_) => "linked",
         TaskCommand::Unlink => "unlinked",
         TaskCommand::Decline(_) => "no longer asked about the issue",
+        TaskCommand::AddPull(_) => "has the pull request",
+        TaskCommand::DeclinePull(_) => "no longer shows the pull request",
     }
 }
 
