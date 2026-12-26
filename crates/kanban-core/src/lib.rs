@@ -29,7 +29,9 @@ pub use board::{
     build_board, new_notifications, Assignment, BoardNotification, BoardReminder, BoardSnapshot,
     NotificationKind, SessionView, TaskRollup, TaskView,
 };
-pub use catch_up::{CatchUpChange, CatchUpChangeKind, CatchUpEntry, CatchUpGroup};
+pub use catch_up::{
+    CatchUpChange, CatchUpChangeKind, CatchUpEntry, CatchUpGroup, PullChange, PullNews,
+};
 pub use detail::{
     Intent, IntentSource, LatestNote, NextStep, NextStepSource, ResumeContext, SessionDetail,
     TaskDetail, TimelineEntry, TimelineEntryKind,
@@ -54,7 +56,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use board::{clear_handoffs, AssignmentLookup};
 use issues::{GitRemote, IssueCopies, IssueCopyStore, IssueServerStore};
-use pulls::{PullCopies, PullCopyStore, PullsToRead};
+use pulls::{PullCopies, PullCopyStore, PullHolds, PullsToRead};
 use reader::{EventLogCache, EventLogFingerprint};
 use session::{CodexRollouts, Session};
 use task::TaskLedger;
@@ -1119,6 +1121,7 @@ impl Kanban {
     pub fn archive_done_before(
         &self,
         cutoff: impl FnOnce() -> Option<u64>,
+        pulls: &PullHolds,
         by: &str,
         now_ms: u64,
     ) -> Result<u64, BoardError> {
@@ -1127,10 +1130,9 @@ impl Kanban {
                 return Ok((Vec::new(), 0));
             };
             let ops = archive_ops(
-                ledger
-                    .tasks
-                    .iter()
-                    .filter(|task| task.finished_before(cutoff_ms)),
+                ledger.tasks.iter().filter(|task| {
+                    task.finished_before(cutoff_ms) && pulls.allow(&task.id, cutoff_ms)
+                }),
                 by,
                 now_ms,
             );

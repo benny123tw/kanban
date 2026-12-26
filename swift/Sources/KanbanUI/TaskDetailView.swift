@@ -324,9 +324,16 @@ private struct PropertiesColumn: View {
   private var properties: some View {
     PropertyGrid {
       PropertyRow("Status") {
-        HStack(spacing: 8) {
-          StatusGlyph(detail.status)
-          Text(detail.statusLabel)
+        VStack(alignment: .leading, spacing: 3) {
+          HStack(spacing: 8) {
+            StatusGlyph(detail.status)
+            Text(detail.statusLabel)
+          }
+          if let kept = detail.keptByPull, model.archivesDoneTasks {
+            Text(DetailProjection.keptLine(kept, now: now))
+              .font(Theme.Font.small)
+              .foregroundStyle(Theme.inkTertiary)
+          }
         }
       }
       if let untilMs = detail.snoozedUntilMs {

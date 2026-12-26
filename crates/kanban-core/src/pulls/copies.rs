@@ -24,10 +24,18 @@ struct PullCopy {
     values: Option<PullValues>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     since: PullSince,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    first_read_ms: Option<u64>,
     last_try: IssueTry,
 }
 
 impl PullCopy {
+    /// A copy that a version without the field saved counts from its last read.
+    fn first_read_ms(&self) -> Option<u64> {
+        let last_read_ms = self.values.as_ref().map(|values| values.read_ms);
+        self.first_read_ms.or(last_read_ms)
+    }
+
     /// Keeps what is newer, as `IssueCopy::updated` does.
     fn updated(saved: Option<Self>, result: &Result<PullValues, FailedRead>, now_ms: u64) -> Self {
         // A saved time that is still to come is from a clock that was wrong, and would win until then.
@@ -44,6 +52,7 @@ impl PullCopy {
         };
         let last_try = saved.as_ref().map(|copy| copy.last_try);
         let last_try = last_try.filter(|saved| is_newer(saved.ts_ms, tried.ts_ms));
+        let first_read_ms = saved.as_ref().and_then(PullCopy::first_read_ms);
         let (saved_values, saved_since) = match saved {
             Some(copy) => (copy.values, copy.since),
             None => (None, PullSince::new()),
@@ -60,6 +69,7 @@ impl PullCopy {
             Err(_) => (saved_values, saved_since),
         };
         Self {
+            first_read_ms: first_read_ms.or(values.as_ref().map(|values| values.read_ms)),
             values,
             since,
             last_try: last_try.unwrap_or(tried),
@@ -125,6 +135,8 @@ pub struct TaskPull {
     /// Empty until it is read
     pub statuses: Vec<PullStatus>,
     pub since: PullSince,
+    /// None until it is read
+    pub first_read_ms: Option<u64>,
     pub last_try: Option<IssueTry>,
 }
 
@@ -141,6 +153,7 @@ impl TaskPull {
                 .unwrap_or_default(),
             values,
             since: copy.map(|copy| copy.since.clone()).unwrap_or_default(),
+            first_read_ms: copy.and_then(PullCopy::first_read_ms),
             last_try: copy.map(|copy| copy.last_try),
         }
     }

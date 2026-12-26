@@ -19,13 +19,15 @@ pub enum SeenSubject {
     Session(String),
 }
 
-/// The times of one source say nothing about another: both logs get a line a moment after the time in it, and a snooze
-/// ends at the time you chose.
+/// The times of one source say nothing about another: both logs get a line a moment after the time in it, a snooze
+/// ends at the time you chose, and a round saves the pull requests it read a moment after it read them.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub enum SeenSource {
     Task(String),
     Session(String),
     Snooze(String),
+    /// The pull requests of the task
+    Pulls(String),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -42,6 +44,8 @@ pub struct Seen {
     sessions: BTreeMap<String, u64>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     snoozes: BTreeMap<String, u64>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pulls: BTreeMap<String, u64>,
 }
 
 impl Seen {
@@ -52,6 +56,7 @@ impl Seen {
             tasks: BTreeMap::new(),
             sessions: BTreeMap::new(),
             snoozes: BTreeMap::new(),
+            pulls: BTreeMap::new(),
         }
     }
 
@@ -65,6 +70,10 @@ impl Seen {
 
     pub(crate) fn snooze_through(&self, task_id: &str) -> u64 {
         self.through(self.snoozes.get(task_id))
+    }
+
+    pub(crate) fn pulls_through(&self, task_id: &str) -> u64 {
+        self.through(self.pulls.get(task_id))
     }
 
     fn through(&self, entry: Option<&u64>) -> u64 {
@@ -84,6 +93,10 @@ impl Seen {
             SeenSource::Snooze(id) => {
                 let through = self.snooze_through(id);
                 (&mut self.snoozes, id, through)
+            }
+            SeenSource::Pulls(id) => {
+                let through = self.pulls_through(id);
+                (&mut self.pulls, id, through)
             }
         };
         let advances = mark.through_ms > through;

@@ -78,6 +78,28 @@ extension PaletteWindowTests {
     }
   }
 
+  @Test(arguments: [
+    (nil, "Done, Kept on the board while #482 is open."),
+    (3, "Done, Kept on the board while #482 is open (last checked 3 days ago)."),
+  ] as [(UInt64?, String)])
+  func theDetailOfADoneTaskSaysWhichPullRequestKeepsItOnTheBoard(staleDays: UInt64?, line: String) async throws {
+    var done = withPulls(task("KAN-35", .done, updated: Self.pullNow, done: Self.pullNow), [Self.urgent])
+    let staleReadMs = staleDays.map { Self.pullNow - $0 * 24 * Self.pullHour }
+    done.keptByPull = KeptByPull(number: 482, staleReadMs: staleReadMs)
+    let f = try await hostIssues([done], open: "KAN-35")
+    defer { f.close() }
+    try await withVoiceOver {
+      #expect(await eventually(in: f.window) { f.window.speaks("Open acme/web#482 in Gitea") })
+      let status = { () -> String? in
+        let texts = f.window.spoken.map(\.text)
+        return texts.firstIndex(of: "Status").flatMap { texts.indices.contains($0 + 1) ? texts[$0 + 1] : nil }
+      }
+      #expect(status() == "Done", "with Archive done tasks off, every done task stays")
+      f.model.setAutoArchive(days: 7)
+      #expect(await eventually(in: f.window) { status() == line })
+    }
+  }
+
   @Test func aStaleOrUnreadablePullRequestSaysWhyInTheDetail() async throws {
     let f = try await hostIssues([Self.withPull("KAN-35", [Self.urgent])], open: "KAN-35")
     defer { f.close() }

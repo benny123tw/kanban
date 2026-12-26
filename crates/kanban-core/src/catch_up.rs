@@ -3,6 +3,7 @@ use std::collections::HashMap;
 use std::iter::once;
 
 use crate::board::{BoardSnapshot, SessionView, TaskRollup, TaskView};
+use crate::pulls::{CheckState, PullState, PullStatus, TaskPull, Verdict};
 use crate::seen::{Seen, SeenMark, SeenSource, SeenSubject};
 use crate::session::{Session, SessionChangeKind, SessionState};
 use crate::task::{Task, TaskNote, TaskOpKind, BY_AUTO};
@@ -32,6 +33,8 @@ pub enum CatchUpChangeKind {
     TurnEnded,
     TurnStopped,
     SnoozeEnded,
+    /// With the change in `pull`
+    Pull,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -40,6 +43,41 @@ pub struct CatchUpChange {
     pub kind: CatchUpChangeKind,
     pub text: Option<String>,
     pub agent: Option<String>,
+    pub pull: Option<PullChange>,
+}
+
+/// What changed on one of the task's pull requests
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PullChange {
+    pub number: u64,
+    pub news: PullNews,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum PullNews {
+    /// The checks that failed since you last looked
+    ChecksFailed(Vec<String>),
+    /// Who asked for changes
+    ChangesRequested(String),
+    /// The branch that the pull request goes into
+    Conflicts(String),
+    Merged,
+    Closed,
+    /// Who approved
+    Approved(String),
+    ChecksPassed,
+}
+
+impl PullNews {
+    pub fn group(&self) -> CatchUpGroup {
+        match self {
+            Self::ChecksFailed(_) | Self::ChangesRequested(_) | Self::Conflicts(_) => {
+                CatchUpGroup::NeedsYou
+            }
+            Self::Merged | Self::Closed => CatchUpGroup::Finished,
+            Self::Approved(_) | Self::ChecksPassed => CatchUpGroup::Other,
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -149,6 +187,7 @@ impl<'a> News<'a> {
                 kind: CatchUpChangeKind::SnoozeEnded,
                 text: None,
                 agent: None,
+                pull: None,
             });
         }
         for (session, change) in &sessions {
@@ -158,12 +197,39 @@ impl<'a> News<'a> {
             }
         }
         changes.reverse();
-        let group = match group(view.rollup, &sessions) {
+        let pulls_through = self.seen.pulls_through(&view.id);
+        let pull_changes: Vec<_> = view
+            .pulls
+            .iter()
+            .flat_map(|pull| {
+                let added_ms = task.pulls_added_ms.get(&pull.key).copied();
+                pull_changes(pull, pulls_through.max(added_ms.unwrap_or_default()))
+            })
+            .collect();
+        if let Some(through_ms) = pull_changes.iter().map(|change| change.ts_ms).max() {
+            marks.push(SeenMark {
+                source: SeenSource::Pulls(view.id.clone()),
+                through_ms,
+            });
+        }
+        let pulls_group = pull_changes
+            .iter()
+            .filter_map(|change| Some(change.pull.as_ref()?.news.group()))
+            .min();
+        changes.extend(pull_changes);
+        let group = group(view.rollup, &sessions);
+        let group = match pulls_group.map_or(group, |pulls| group.min(pulls)) {
             _ if snooze_end.is_some() => CatchUpGroup::NeedsYou,
             CatchUpGroup::NeedsYou if view.snoozed_until_ms.is_some() => CatchUpGroup::Other,
             group => group,
         };
-        entry(SeenSubject::Task(view.id.clone()), group, changes, marks)
+        let says_why = |change: &CatchUpChange| match &change.pull {
+            _ if group == CatchUpGroup::Other => false,
+            Some(pull) => pull.news.group() == group,
+            None => snooze_end.is_some() && change.kind == CatchUpChangeKind::SnoozeEnded,
+        };
+        let subject = SeenSubject::Task(view.id.clone());
+        entry(subject, group, changes, says_why, marks)
     }
 
     fn session(&self, view: &SessionView) -> Option<CatchUpEntry> {
@@ -180,7 +246,7 @@ impl<'a> News<'a> {
         let mark = session_mark(view, &change);
         let group = group(state, &[(view, change.clone())]);
         let subject = SeenSubject::Session(view.key.clone());
-        entry(subject, group, vec![change], vec![mark])
+        entry(subject, group, vec![change], |_| false, vec![mark])
     }
 
     fn is_new(&self, view: &SessionView, change: &CatchUpChange) -> bool {
@@ -219,14 +285,85 @@ impl<'a> News<'a> {
                 .and_then(|reason| reason.split_once(": "))
                 .map(|(_event, what)| what.to_owned()),
             agent: agent_of(&view.key),
+            pull: None,
         })
     }
 }
 
+/// A pull request has no history, so its news is what holds now and became so after `through_ms`. What Kanban saw at
+/// its first read is news only when it needs you or the pull request is merged or closed, and what came before is none.
+/// A merge or close is news only when the server's time of it is after `through_ms` too. A conflict is news once a
+/// second read still sees it, because Gitea reports one for a moment while it checks again after a push.
+fn pull_changes(pull: &TaskPull, through_ms: u64) -> Vec<CatchUpChange> {
+    let Some(values) = &pull.values else {
+        return Vec::new();
+    };
+    let first_read_ms = pull.first_read_ms.unwrap_or_default();
+    let is_news = |ts_ms: u64, group: CatchUpGroup| {
+        ts_ms > through_ms
+            && (ts_ms > first_read_ms || ts_ms == first_read_ms && group != CatchUpGroup::Other)
+    };
+    let since = |status| pull.since.get(&status).copied();
+    let closed_since =
+        |status| since(status).filter(|_| values.closed_ms.is_none_or(|ms| ms > through_ms));
+    let mut news: Vec<(Option<u64>, PullNews)> = Vec::new();
+    match values.state {
+        PullState::Merged => news.push((closed_since(PullStatus::Merged), PullNews::Merged)),
+        PullState::Closed => news.push((closed_since(PullStatus::Closed), PullNews::Closed)),
+        PullState::Open => {
+            let failed: Vec<_> = values
+                .failed_checks()
+                .filter(|check| is_news(check.seen_ms, CatchUpGroup::NeedsYou))
+                .collect();
+            if let Some(seen_ms) = failed.iter().map(|check| check.seen_ms).max() {
+                let names = failed.iter().map(|check| check.name.clone()).collect();
+                news.push((Some(seen_ms), PullNews::ChecksFailed(names)));
+            }
+            for reviewer in &values.reviewers {
+                let said = match reviewer.verdict {
+                    Verdict::ChangesRequested => PullNews::ChangesRequested,
+                    Verdict::Approved => PullNews::Approved,
+                    Verdict::Waiting => continue,
+                };
+                news.push((Some(reviewer.seen_ms), said(reviewer.name.clone())));
+            }
+            let conflicts = since(PullStatus::Conflicts).filter(|ms| *ms < values.read_ms);
+            if pull.statuses.contains(&PullStatus::Conflicts) {
+                let target = values.target_branch.clone();
+                news.push((conflicts, PullNews::Conflicts(target)));
+            }
+            let checks = &values.checks;
+            let passed = checks.iter().any(|check| check.state == CheckState::Passed)
+                && checks
+                    .iter()
+                    .all(|check| matches!(check.state, CheckState::Passed | CheckState::Skipped));
+            if passed {
+                let passed_ms = checks.iter().map(|check| check.seen_ms).max();
+                news.push((passed_ms, PullNews::ChecksPassed));
+            }
+        }
+    }
+    news.sort_by_key(|(_, news)| news.group());
+    let number = pull.key.number();
+    news.into_iter()
+        .filter_map(|(ts_ms, news)| Some((ts_ms?, news)))
+        .filter(|(ts_ms, news)| is_news(*ts_ms, news.group()))
+        .map(|(ts_ms, news)| CatchUpChange {
+            ts_ms,
+            kind: CatchUpChangeKind::Pull,
+            text: None,
+            agent: None,
+            pull: Some(PullChange { number, news }),
+        })
+        .collect()
+}
+
+/// The newest changes are shown, and the one that `says_why` the row is in its group always is.
 fn entry(
     subject: SeenSubject,
     group: CatchUpGroup,
     mut changes: Vec<CatchUpChange>,
+    says_why: impl Fn(&CatchUpChange) -> bool,
     marks: Vec<SeenMark>,
 ) -> Option<CatchUpEntry> {
     changes.sort_by_key(|change| Reverse(change.ts_ms));
@@ -234,6 +371,10 @@ fn entry(
     let more_changes = match changes.len().saturating_sub(SHOWN_CHANGES) {
         1 => 0,
         more => {
+            let why = changes.iter().position(says_why);
+            if let Some(why) = why.filter(|why| *why >= SHOWN_CHANGES) {
+                changes.swap(SHOWN_CHANGES - 1, why);
+            }
             changes.truncate(SHOWN_CHANGES);
             more as u64
         }
@@ -312,6 +453,7 @@ fn task_change(op: &TaskNote) -> Option<CatchUpChange> {
             _ => None,
         },
         agent: op.session.as_deref().and_then(agent_of),
+        pull: None,
     })
 }
 

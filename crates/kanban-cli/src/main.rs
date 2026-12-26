@@ -13,6 +13,7 @@ use kanban_core::login_shell::LoginShell;
 use kanban_core::projects::{
     find_by_name, find_repository, project_of, repo_folder, ProjectCommand as Change,
 };
+use kanban_core::pulls::PullHolds;
 use kanban_core::resolve::{find_session, resolve_session, ResolvedSession, SessionEnv};
 use kanban_core::{
     ago, now_ms, BoardError, BoardSnapshot, ClaimTarget, CommandGitResolver, GitInfo, IntentSource,
@@ -1367,8 +1368,9 @@ fn cmd_archive_done(ctx: &Ctx, older_than_days: Option<u64>) -> Result<(), Board
         None => ctx.board.archive_all_done(ctx.now, None, None)?,
         Some(days) => {
             let cutoff = ctx.now.saturating_sub(days.saturating_mul(DAY_MS));
+            let pulls = pull_holds(ctx)?;
             ctx.board
-                .archive_done_before(|| Some(cutoff), "user", ctx.now)?
+                .archive_done_before(|| Some(cutoff), &pulls, "user", ctx.now)?
         }
     };
     if ctx.json {
@@ -1378,6 +1380,20 @@ fn cmd_archive_done(ctx: &Ctx, older_than_days: Option<u64>) -> Result<(), Board
         println!("Archived {count} done {unit}.");
     }
     Ok(())
+}
+
+/// The app reads the same settings and board for its automatic archive. Without either, `kan` could archive a task
+/// that the app keeps.
+fn pull_holds(ctx: &Ctx) -> Result<PullHolds, BoardError> {
+    let refuse = |what: &str, err: BoardError| {
+        BoardError::Unavailable(format!(
+            "can't read {what}, so kan can't tell which done tasks an open pull request keeps. Nothing was archived. {err}"
+        ))
+    };
+    let servers = ctx.board.issue_servers().load();
+    let servers = servers.map_err(|err| refuse("the issue servers", err))?;
+    let snapshot = ctx.snapshot().map_err(|err| refuse("the board", err))?;
+    Ok(PullHolds::of(&snapshot, &servers, ctx.now))
 }
 
 fn named_sessions(

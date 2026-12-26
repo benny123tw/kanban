@@ -13,7 +13,8 @@ use kanban_issues::{Token, TokenError, TokenStore};
 
 use super::*;
 use crate::{
-    Board, BoardError, BoardIssue, BoardNotification, BoardObserver, BoardSnapshot, ObserverError,
+    Board, BoardError, BoardIssue, BoardNotification, BoardObserver, BoardSnapshot, KeptByPull,
+    ObserverError,
 };
 
 struct Keychain(Mutex<usize>);
@@ -369,6 +370,53 @@ fn a_round_with_nothing_to_read_asks_neither_the_keychain_nor_a_server() {
 }
 
 #[test]
+fn a_done_task_says_which_pull_request_keeps_it_and_when_that_was_last_read() {
+    use kanban_core::{FailedRead, IssueProblem as SavedProblem};
+
+    let dir = tempfile::tempdir().unwrap();
+    let (board, keychain) = board(dir.path());
+    let server = connect(dir.path(), ADDRESS);
+    let id = board.create_task("Fix login".into(), None).unwrap();
+    board
+        .add_pull(id.clone(), format!("{ADDRESS}/acme/web/pulls/482"))
+        .unwrap();
+    board.mark_done(id.clone()).unwrap();
+    let kept = || {
+        let snapshot = board.snapshot().unwrap();
+        let task = snapshot.tasks.into_iter().find(|task| task.id == id);
+        (task.unwrap().kept_by_pull, snapshot.reads_pulls)
+    };
+    let kept_by = |stale_read_ms| {
+        let kept = KeptByPull {
+            number: 482,
+            stale_read_ms,
+        };
+        (Some(kept), true)
+    };
+    assert_eq!(kept(), kept_by(None), "never read");
+
+    let read_ms = now_ms() - 3 * kanban_core::DAY_MS;
+    read(dir.path(), &server, read_ms);
+    assert_eq!(kept(), kept_by(None));
+    let failed = |problem| {
+        let failed = FailedRead {
+            ts_ms: now_ms(),
+            problem,
+        };
+        let found = PullsFound {
+            pulls: vec![(key(), Err(failed))],
+            ..PullsFound::default()
+        };
+        record(dir.path(), &server, found);
+    };
+    failed(SavedProblem::NoAnswer);
+    assert_eq!(kept(), kept_by(Some(read_ms)));
+    failed(SavedProblem::NotFound);
+    assert_eq!(kept(), (None, false), "nothing more to read for it");
+    assert_eq!(keychain.reads(), 0);
+}
+
+#[test]
 fn a_token_without_repository_read_costs_one_request_and_keeps_the_values() {
     let dir = tempfile::tempdir().unwrap();
     let (board, keychain) = board(dir.path());
@@ -504,6 +552,24 @@ fn the_live_board_reads_what_the_setting_leaves_even_when_the_board_looks_the_sa
         "{requests:?}"
     );
     assert!(requests.contains(&"/api/v1/repos/acme/web/pulls/482".to_owned()));
+}
+
+#[test]
+fn the_archive_pass_does_not_wait_for_the_first_live_snapshot() {
+    let dir = tempfile::tempdir().unwrap();
+    let (board, _) = board(dir.path());
+    connect(dir.path(), ADDRESS);
+    let kanban = Kanban::open(dir.path());
+    let done_ms = now_ms() - 8 * kanban_core::DAY_MS;
+    let id = kanban
+        .create_task("Fix login", "user", None, None, done_ms)
+        .unwrap();
+    let done = kanban_core::TaskCommand::Done;
+    kanban.task_op(done, &id, None, "user", done_ms).unwrap();
+    board.set_auto_archive_days(Some(7));
+    let (send, _changes) = mpsc::channel();
+    board.start(Arc::new(Changes(Mutex::new(send)))).unwrap();
+    assert_eq!(board.auto_archive_done(), Ok(1), "as at launch");
 }
 
 fn next(changes: &mpsc::Receiver<(u64, BoardSnapshot)>) -> Option<(u64, BoardSnapshot)> {

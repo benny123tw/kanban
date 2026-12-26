@@ -292,7 +292,7 @@ impl TaskDetail {
         } = detail;
         Self {
             now_ms,
-            task: TaskView::new(task, servers),
+            task: TaskView::new(task, servers, now_ms),
             resume: resume.into(),
             timeline: timeline.into_iter().map(TimelineEntry::from).collect(),
             handoff,

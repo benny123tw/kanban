@@ -241,12 +241,19 @@ fn archive_done_before_archives_tasks_finished_longer_ago_and_prints_the_count()
 {{"ts_ms":1,"op":"create","task":"KAN-2","text":"Finished 6 days ago"}}
 {{"ts_ms":{},"op":"done","task":"KAN-2"}}
 {{"ts_ms":1,"op":"create","task":"KAN-3","text":"Open"}}
+{{"ts_ms":1,"op":"create","task":"KAN-4","text":"Finished 8 days ago with a pull request"}}
+{{"ts_ms":2,"op":"add_pull","task":"KAN-4","pull":"gitea:acme/web#482","by":"user"}}
+{{"ts_ms":{},"op":"done","task":"KAN-4"}}
 "#,
             at - 8 * day,
-            at - 6 * day
+            at - 6 * day,
+            at - 8 * day
         ),
     )
     .unwrap();
+    let servers = env.home.join("issue-servers.json");
+    let gitea = r#"{"version":1,"gitea":{"id":"749b980e0239249fb0125df5d61a1157","address":"https://git.acme.test"}}"#;
+    std::fs::write(&servers, gitea).unwrap();
     let cwd = &env.scratch;
 
     let (code, text, stderr) = ab(&env, cwd, &["archive", "--done-before", "7d"], &[]);
@@ -276,6 +283,29 @@ fn archive_done_before_archives_tasks_finished_longer_ago_and_prints_the_count()
             (Some("KAN-2"), Some("user"), None)
         ]
     );
+
+    std::fs::write(&servers, "{").unwrap();
+    let (code, _, stderr) = ab(&env, cwd, &["archive", "--done-before", "1d"], &[]);
+    assert_ne!(code, 0);
+    assert!(
+        stderr.contains("can't read the issue servers") && stderr.contains("Nothing was archived"),
+        "{stderr}"
+    );
+    std::fs::write(&servers, gitea).unwrap();
+    let events = env.home.join("events.jsonl");
+    std::fs::create_dir_all(&events).unwrap();
+    let (code, _, stderr) = ab(&env, cwd, &["archive", "--done-before", "1d"], &[]);
+    assert_ne!(code, 0);
+    assert!(
+        stderr.contains("can't read the board") && stderr.contains("Nothing was archived"),
+        "{stderr}"
+    );
+    std::fs::remove_dir(&events).unwrap();
+    let (ops, _) = Kanban::open(&env.home).store().load_ops().unwrap();
+    let archives = ops
+        .iter()
+        .filter(|op| op.op == kanban_core::TaskOpKind::Archive);
+    assert_eq!(archives.count(), 2, "KAN-4 stays");
 
     let missing = env.scratch.join("missing");
     let (code, text, _) = ab(

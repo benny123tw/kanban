@@ -74,7 +74,9 @@ impl BoardSnapshot {
             bad_task_lines,
         } = snapshot;
         let views = |tasks: Vec<core::TaskView>| {
-            let views = tasks.into_iter().map(|task| TaskView::new(task, servers));
+            let views = tasks
+                .into_iter()
+                .map(|task| TaskView::new(task, servers, now_ms));
             views.collect()
         };
         Self {
@@ -173,10 +175,27 @@ pub struct TaskView {
     /// The one that the card shows first
     #[uniffi(default)]
     pub pulls: Vec<TaskPull>,
+    /// The pull request that keeps a done task out of automatic archiving
+    #[uniffi(default)]
+    pub kept_by_pull: Option<KeptByPull>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct KeptByPull {
+    pub number: u64,
+    /// When it was last read, if the read after that failed
+    pub stale_read_ms: Option<u64>,
 }
 
 impl TaskView {
-    pub(crate) fn new(view: core::TaskView, servers: &IssueServers) -> Self {
+    pub(crate) fn new(view: core::TaskView, servers: &IssueServers, now_ms: u64) -> Self {
+        let kept_by_pull = view.kept_by_pull(servers, now_ms).map(|pull| {
+            let failed = pull.last_try.is_some_and(|last| last.problem.is_some());
+            KeptByPull {
+                number: pull.key.number(),
+                stale_read_ms: pull.values.as_ref().map(|v| v.read_ms).filter(|_| failed),
+            }
+        });
         let core::TaskView {
             id,
             title,
@@ -225,6 +244,7 @@ impl TaskView {
                 .into_iter()
                 .map(|pull| TaskPull::new(pull, servers))
                 .collect(),
+            kept_by_pull,
         }
     }
 }

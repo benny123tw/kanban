@@ -871,6 +871,7 @@ The rows with a problem (check failed, tools waiting, warnings) show the sidebar
 - On the first launch after an upgrade, the default of 7 days archives every task finished more than 7 days ago in one pass.
 - A pass that fails shows no error. The next pass tries again. A pass never creates the data folder. When the folder is missing, `TaskStore::transact_existing` cannot take `tasks.lock`, and the pass archives nothing.
 - `kan archive --done-before 7d` archives the same tasks from a terminal, with `by: "user"` ([DESIGN §7.6](DESIGN.md#76-cli-contract--kanban-cli-binary-kan)).
+- A done task with an open pull request stays, whatever the number of days, and one whose pull requests are all merged or closed counts its days from the last of them (M6, [DESIGN §5.9](DESIGN.md#59-pull-requests--m6-pullsrs-and-crateskanban-issuessrcpullsrs)). The hold needs a connected Gitea, ends when the server can't find the pull request, and lasts 30 days past the last read, or past the task's done time for one never read. Its detail says so below the status in 11.5 pt `inkTertiary`, as the snooze's notice does: “Kept on the board while #482 is open.” When the read after the last good one failed, it adds that read's age: “Kept on the board while #490 is open (last checked 3 days ago).” The line shows only while the setting has a number of days.
 
 **Shortcuts.** The keymap editor (§4.11) starts with the hint “Click a shortcut to record a new one. Esc cancels, Delete clears.” Each group heading carries a scope note in secondary ink:
 
@@ -1258,10 +1259,10 @@ It sits below Done in the sidebar as ⌥⌘6. The six page keys are ⌥⌘1 to �
 
 | Group | Glyph | Rows |
 | --- | --- | --- |
-| Needs you | Needs you | Tasks and sessions that wait for you, blocked tasks, and tasks whose snooze ended |
-| Finished | Done | Tasks that are done, and tasks and sessions whose last turn ended |
+| Needs you | Needs you | Tasks and sessions that wait for you, blocked tasks, tasks whose snooze ended, and tasks with a failed check, a request for changes, or a conflict on a pull request |
+| Finished | Done | Tasks that are done, tasks and sessions whose last turn ended, and tasks with a pull request that was merged or closed |
 | Still working | Working | Tasks and sessions with a turn in progress |
-| Other changes | None | The rest, such as an open task with a new note, a turn that was stopped, or anything about a snoozed task that would be in Needs you |
+| Other changes | None | The rest, such as an open task with a new note, a turn that was stopped, an approval, every check passed, or anything about a snoozed task that would be in Needs you |
 
 Empty groups are hidden. In each group, tasks come before sessions, and the newest change comes first.
 
@@ -1277,8 +1278,16 @@ Empty groups are hidden. In each group, tasks come before sessions, and the newe
 | Blocked, unblocked | “Claude blocked it: …”, “Claude unblocked it” |
 | Done, reopened, created | “Claude marked it done”, “Claude reopened it”, “Claude created the task” |
 | A snooze ended | “Snooze ended” |
+| Checks of a pull request failed (M6) | “#482: 2 checks failed: build / unit-tests, e2e / login”, or “#471: 1 check failed: e2e / migrate” |
+| A reviewer asked for changes | “Lee Park asked for changes on #482” |
+| A conflict appeared, and the next read still has it | “#482: conflicts with main” |
+| A pull request was merged or closed | “#476 was merged”, “#476 was closed” |
+| A reviewer approved | “Sam Ortiz approved #485” |
+| Every check passed | “#485: every check passed” |
 
 A change of a task without an agent drops the name: “Noted: …”, “Blocked: …”, “Marked done”.
+
+**Pull requests (M6).** A pull request's lines join its task's row, newest first with the others, so the three lines are shared. This is how the page reads “under the agent lines”: in the same row and in the same order of time, not below them. A pull request alone brings its task to the page, and the row takes the most urgent group of its lines. The line that puts a row in Needs you or Finished always shows, in place of the third when it is older, so a row never sits in a group for a reason hidden in “+N”. The failed checks named are those that failed since you last looked. [DESIGN §5.9](DESIGN.md#59-pull-requests--m6-pullsrs-and-crateskanban-issuessrcpullsrs) has the rules: a failure is listed once, a first read lists only what needs you or is merged or closed, a conflict waits for a second read, a merge the server dates before you last looked is no news, one added by hand counts from when you added it, and a hidden pull request never shows. Pull requests send no notification and add nothing to the sidebar's Needs you or the menu bar, but the sidebar's count of Catch Up includes their rows.
 
 **Reading the page.** Clicking a row opens the task, or the session's page (§9.2), and the row leaves the list. The row below then has the selection, so Return, Esc, and Return again walk through the page. J and K in the detail still walk the board column, as from any list (§4.9). A footnote reads “A row leaves once you open its task or session. What you change yourself is not listed.”
 
@@ -1522,6 +1531,8 @@ A task shows the Gitea pull requests of its branches and those added by hand ([r
 **The sheet**, “Add a pull request to KAN-35”, is 520 pt wide in the style of the link sheet. It takes the address of a pull request on the connected Gitea, also one from a fork, which no branch of the task finds. **Add** writes `add_pull`, closes the sheet, and reads that pull request at once. An address that names no pull request there fails in the sheet in `blockedText` without a request, such as “That isn’t the address of a pull request on git.acme.test.”
 
 - 💡 **The sheet shows no preview**, unlike the link sheet. The address names exactly one pull request, which the section shows with its values once the read that follows comes back. A wrong one reads “Not found” there, and **Not About This Task** takes it away.
+
+**Catch Up and archiving** (step 3). A failed check, a request for changes, a conflict, a merge or close, an approval, and every check passed join the task's row in Catch Up (§4.12). A done task with an open pull request stays on the board until its pull requests are merged or closed, unless you archive it, for 30 days past the last read at most, and its detail says “Kept on the board while #482 is open.” below the status while **Archive done tasks** is on, with “(last checked 3 days ago)” when the read after it failed (§4.8). A conflict joins Catch Up once a second read still has it. [DESIGN §5.9](DESIGN.md#59-pull-requests--m6-pullsrs-and-crateskanban-issuessrcpullsrs) has the rules.
 
 **Rounds.** Each round of issues (§4.15) reads the pull requests after the issues, and not beside them. A task without an issue counts too: while a connected Gitea has pull requests to read (`BoardSnapshot.reads_pulls`), the app starts the rounds, and without any it sends no request, reads no token, and keeps no timer. The first time there are some, a round starts at once. Turning on the switch in Settings reads the board again and starts a round too, also when other pull requests were already being read. A round whose server didn't answer, also for one listing only, is tried again after 15 s. **Refresh Issue** reads no pull request. **Refresh Pull Request** reads one, and so does the read after **Add Pull Request…**. 💡 Each read of pull requests waits for the one before it, so a read of one never runs beside a round. A round sends up to 4 requests at once to the server, and a read of one pull request up to 5 more. After a round, the open detail is read again when it shows a pull request, as for an issue, because a read that changes only its time publishes no revision (§4.16).
 
