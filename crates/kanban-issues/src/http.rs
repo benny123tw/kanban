@@ -26,6 +26,8 @@ const RATE_LIMIT_REMAINING: &str = "x-ratelimit-remaining";
 const RATE_LIMIT_RESET: &str = "x-ratelimit-reset";
 /// GitHub asks for at least this long when it says nothing else about a secondary rate limit.
 const RATE_LIMIT_WAIT_MS: u64 = 60 * 1000;
+/// GitHub's limits reset each hour.
+pub(crate) const LONGEST_WAIT_MS: u64 = 60 * 60 * 1000;
 
 #[derive(Debug)]
 pub(crate) struct Failure {
@@ -166,7 +168,12 @@ impl Client {
                         .and_then(|location| self.address.same_origin(location.to_str().ok()?))
                         .ok_or(IssueProblem::UnexpectedAnswer)?;
                 }
-                StatusCode::TOO_MANY_REQUESTS => return Err(busy(retry_at_ms(response.headers()))),
+                StatusCode::TOO_MANY_REQUESTS => {
+                    let retry_at_ms = retry_at_ms(response.headers());
+                    return Err(busy(
+                        retry_at_ms.or_else(|| Some(now_ms() + RATE_LIMIT_WAIT_MS)),
+                    ));
+                }
                 status if status.is_server_error() => return Err(IssueProblem::Unavailable.into()),
                 _ => return Err(IssueProblem::UnexpectedAnswer.into()),
             }
@@ -182,17 +189,20 @@ fn busy(retry_at_ms: Option<u64>) -> Failure {
     }
 }
 
-/// GitHub's `Retry-After` in seconds, or the end of the hour of a token that has no request left
+/// GitHub's `Retry-After` in seconds, or the end of the hour of a token that has no request left. Never more than
+/// [`LONGEST_WAIT_MS`] away, so that a wrong header or clock can't stop the rounds for long.
 fn retry_at_ms(headers: &HeaderMap) -> Option<u64> {
     let number = |name: &str| headers.get(name)?.to_str().ok()?.trim().parse::<u64>().ok();
-    if let Some(seconds) = number(RETRY_AFTER.as_str()) {
-        return Some(now_ms().saturating_add(seconds.saturating_mul(1000)));
-    }
-    if number(RATE_LIMIT_REMAINING) != Some(0) {
+    let now = now_ms();
+    let retry_at = if let Some(seconds) = number(RETRY_AFTER.as_str()) {
+        now.saturating_add(seconds.saturating_mul(1000))
+    } else if number(RATE_LIMIT_REMAINING) == Some(0) {
+        let reset_ms = number(RATE_LIMIT_RESET).map(|seconds| seconds.saturating_mul(1000));
+        reset_ms.unwrap_or(now + RATE_LIMIT_WAIT_MS)
+    } else {
         return None;
-    }
-    let reset_ms = number(RATE_LIMIT_RESET).map(|seconds| seconds.saturating_mul(1000));
-    Some(reset_ms.unwrap_or_else(|| now_ms() + RATE_LIMIT_WAIT_MS))
+    };
+    Some(retry_at.min(now + LONGEST_WAIT_MS))
 }
 
 fn pages(headers: &HeaderMap) -> Pages {

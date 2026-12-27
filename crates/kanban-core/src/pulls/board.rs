@@ -12,6 +12,9 @@ use crate::DAY_MS;
 
 /// A round lists the repositories that were listed longest ago first. Each listing costs up to four requests.
 const MAX_REPOSITORIES: usize = 10;
+/// GitHub lists the pull requests of one branch per request, so a round there lists the branches listed longest ago
+/// first.
+const MAX_GITHUB_BRANCHES: usize = 10;
 /// The pull requests that a round reads, those found by its listings included. Each costs up to five requests.
 pub const PULLS_PER_ROUND: usize = 30;
 /// A closed pull request can be opened again. A listing sees that for a branch, but not for one added by hand.
@@ -290,7 +293,7 @@ pub(crate) fn pulls_to_read(
         .collect()
 }
 
-/// A round lists the repositories that were listed longest ago first.
+/// A round lists the repositories, or on GitHub the branches, that were listed longest ago first.
 fn repositories_to_list(
     branches: &[TaskBranch],
     origins: &HashMap<String, Option<GitRemote>>,
@@ -318,16 +321,56 @@ fn repositories_to_list(
             }),
         }
     }
+    let branch_listed_ms = |branch: &TaskBranch| {
+        let listing = copies.listing(&branch.repo_id, &branch.branch, &server.id);
+        listing.map_or(0, |listing| listing.listed_ms)
+    };
+    for repository in &mut repositories {
+        repository.branches.sort_by_cached_key(branch_listed_ms);
+    }
     let listed_ms = |repository: &RepositoryToList| {
-        let listings = repository.branches.iter().map(|branch| {
-            let listing = copies.listing(&branch.repo_id, &branch.branch, &server.id);
-            listing.map_or(0, |listing| listing.listed_ms)
-        });
+        let listings = repository.branches.iter().map(branch_listed_ms);
         listings.min().unwrap_or_default()
     };
+    if host == PullHost::GitHub {
+        keep_oldest_branches(&mut repositories, branch_listed_ms);
+    }
     repositories.sort_by_cached_key(listed_ms);
     repositories.truncate(MAX_REPOSITORIES);
     repositories
+}
+
+/// Keeps the [`MAX_GITHUB_BRANCHES`] branch names listed longest ago. Clones of one repository can have a branch of the
+/// same name, which one request lists for all of them.
+fn keep_oldest_branches(
+    repositories: &mut Vec<RepositoryToList>,
+    listed_ms: impl Fn(&TaskBranch) -> u64,
+) {
+    let mut names: Vec<(u64, usize, &str)> = Vec::new();
+    for (index, repository) in repositories.iter().enumerate() {
+        for branch in &repository.branches {
+            let ms = listed_ms(branch);
+            let same = names
+                .iter_mut()
+                .find(|(_, of, name)| *of == index && *name == branch.branch);
+            match same {
+                Some(same) => same.0 = same.0.min(ms),
+                None => names.push((ms, index, &branch.branch)),
+            }
+        }
+    }
+    names.sort_by_key(|(ms, _, _)| *ms);
+    names.truncate(MAX_GITHUB_BRANCHES);
+    let kept: HashSet<(usize, String)> = names
+        .into_iter()
+        .map(|(_, index, name)| (index, name.to_owned()))
+        .collect();
+    for (index, repository) in repositories.iter_mut().enumerate() {
+        repository
+            .branches
+            .retain(|branch| kept.contains(&(index, branch.branch.clone())));
+    }
+    repositories.retain(|repository| !repository.branches.is_empty());
 }
 
 /// The pull requests of `host` that can still change, the one that most needs a read first

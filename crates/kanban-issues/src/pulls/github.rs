@@ -5,7 +5,7 @@ use kanban_core::recap::parse_utc_ms;
 use kanban_core::{PullKey, PullState};
 use serde::Deserialize;
 
-use super::{check, closed_ms, sha, Reviewers, ServerPull};
+use super::{check, closed_ms, sha, Listing, Reviewers, ServerPull};
 use crate::connection::{one_line, Connection};
 use crate::error::ServerError;
 
@@ -177,29 +177,33 @@ impl GitHubPull {
 
 impl Connection {
     /// The pull requests whose head is each of `branches` in the repository itself, one request for each branch
-    pub(super) fn list_github_pulls(
+    pub(super) fn list_github_pulls<'a>(
         &self,
         repository: &str,
-        branches: &[&str],
-    ) -> Result<Vec<ServerPull>, ServerError> {
+        branches: &[&'a str],
+    ) -> Listing<'a> {
         let owner = repository
             .split_once('/')
             .map_or(repository, |(owner, _)| owner);
-        let mut pulls = Vec::new();
-        for branch in branches {
+        let mut listing = Listing::of(Ok(Vec::new()), &[]);
+        for &branch in branches {
             let head = query_value(&format!("{owner}:{branch}"));
             let path = format!("/repos/{repository}/pulls?head={head}&state=all&per_page={PAGE}");
-            let listed: Vec<GitHubPull> = self
-                .client()
-                .get(&path)
-                .map_err(|failure| self.pull_error(failure))?;
+            let listed: Vec<GitHubPull> = match self.client().get(&path) {
+                Ok(listed) => listed,
+                Err(failure) => {
+                    listing.error = Some(self.pull_error(failure));
+                    break;
+                }
+            };
             let keyed = listed.into_iter().filter_map(|pull| {
                 let key = pull.key(repository)?;
                 Some(pull.into_server(key, false))
             });
-            pulls.extend(keyed);
+            listing.pulls.extend(keyed);
+            listing.branches.push(branch);
         }
-        Ok(pulls)
+        listing
     }
 
     pub(super) fn github_pull(&self, asked: &PullKey) -> Result<ServerPull, ServerError> {

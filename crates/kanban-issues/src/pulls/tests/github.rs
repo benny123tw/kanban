@@ -526,6 +526,88 @@ fn a_secondary_rate_limit_waits_as_long_as_github_says_or_a_minute() {
     f.github
         .answer_with(&listing(BRANCH), "403 Forbidden", &[], secondary);
     assert!((55_000..=60_000).contains(&after(&f)));
+
+    let f = Fixture::new();
+    f.task_on(BRANCH);
+    let left = [("x-ratelimit-remaining", "4000".to_owned())];
+    f.github
+        .answer_with(&listing(BRANCH), "429 Too Many Requests", &left, "{}");
+    assert!(
+        (55_000..=60_000).contains(&after(&f)),
+        "a 429 waits a minute"
+    );
+}
+
+#[test]
+fn a_branch_that_github_did_not_list_keeps_the_listings_before_it() {
+    let f = Fixture::new();
+    let first = f.task_on(BRANCH);
+    let second = f.task_on("feature/limits");
+    f.open_pull(&github_pull(482, BRANCH));
+    let retry = [("retry-after", "30".to_owned())];
+    f.github.answer_with(
+        &listing("feature/limits"),
+        "429 Too Many Requests",
+        &retry,
+        "{}",
+    );
+
+    f.refresh();
+    let found: Vec<PullKey> = f.pulls(&first).into_iter().map(|pull| pull.key).collect();
+    assert_eq!(found, [web(482)]);
+    assert!(f.pulls(&second).is_empty());
+    let next = f.to_read();
+    let branches = next.repositories[0].branches.iter();
+    let branches: Vec<&str> = branches.map(|branch| branch.branch.as_str()).collect();
+    assert_eq!(
+        branches,
+        ["feature/limits", BRANCH],
+        "the branch that was not listed comes first"
+    );
+}
+
+#[test]
+fn no_wait_is_longer_than_an_hour() {
+    const HOUR_MS: u64 = 60 * 60 * 1000;
+    let day_s = 24 * 60 * 60;
+    let waited = |headers: &[(&str, String)]| {
+        let f = Fixture::new();
+        f.task_on(BRANCH);
+        f.github
+            .answer_with(&listing(BRANCH), "429 Too Many Requests", headers, "{}");
+        f.refresh();
+        let not_before = f.server_try().unwrap().not_before_ms.unwrap();
+        not_before.saturating_sub(kanban_core::now_ms())
+    };
+    assert!(waited(&[("retry-after", day_s.to_string())]) <= HOUR_MS);
+    let reset_s = kanban_core::now_ms() / 1000 + day_s;
+    let spent = [
+        ("x-ratelimit-remaining", "0".to_owned()),
+        ("x-ratelimit-reset", reset_s.to_string()),
+    ];
+    assert!(waited(&spent) <= HOUR_MS);
+
+    let f = Fixture::new();
+    let id = f.task_on(BRANCH);
+    f.open_pull(&github_pull(482, BRANCH));
+    let server = f.board.issue_servers().load().unwrap().github.unwrap().id;
+    let now = kanban_core::now_ms();
+    let tried = ServerTry {
+        server,
+        last_try: kanban_core::issues::IssueTry {
+            ts_ms: now,
+            problem: Some(IssueProblem::Unavailable),
+        },
+        not_before_ms: Some(now + 2 * 24 * HOUR_MS),
+    };
+    let found = kanban_core::pulls::PullsFound {
+        server_tries: vec![tried],
+        ..Default::default()
+    };
+    f.board.pull_copies().record(&found).unwrap();
+    f.refresh();
+    assert!(f.asked(PULL) > 0, "a wait saved for days ahead is no wait");
+    assert!(f.pulls(&id)[0].values.is_some());
 }
 
 #[test]

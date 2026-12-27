@@ -806,6 +806,57 @@ fn a_task_shows_the_pull_requests_of_both_hosts_and_each_host_reads_its_own() {
 }
 
 #[test]
+fn github_lists_the_ten_branches_listed_longest_ago() {
+    use kanban_core::issues::ServerSystem;
+
+    let f = Fixture::new();
+    let github = IssueServer::new(ServerAddress::github());
+    let store = f.board.issue_servers();
+    store.connect(ServerSystem::GitHub, github.clone()).unwrap();
+    let branches: Vec<String> = (0..12).map(|n| format!("feature/b{n:02}")).collect();
+    let tasks: Vec<String> = branches.iter().map(|branch| f.task_on(branch)).collect();
+    let listing = |branch: &str, listed_ms| BranchListing {
+        repo_id: REPO.into(),
+        branch: branch.into(),
+        server: github.id.clone(),
+        pulls: Vec::new(),
+        listed_ms,
+        tasks: Vec::new(),
+    };
+    let mut listings: Vec<BranchListing> = branches[..4]
+        .iter()
+        .map(|branch| listing(branch, 5_000))
+        .collect();
+    listings[3].listed_ms = 1_000;
+    let found = PullsFound {
+        branches: listings,
+        branch_tasks: branches
+            .iter()
+            .zip(&tasks)
+            .map(|(branch, id)| ((REPO.to_owned(), branch.clone()), vec![id.clone()]))
+            .collect(),
+        ..PullsFound::default()
+    };
+    f.board.pull_copies().record(&found).unwrap();
+
+    let logs = f.board.read_board_logs().unwrap();
+    let copies = f.board.pull_copies().load();
+    let servers = store.load().unwrap();
+    let origin = |_: &str| GitRemote::parse("git@github.com:acme/web.git");
+    let to_read = logs.pulls_to_read(&f.snapshot(), &copies, &servers, true, origin);
+    let on_github = to_read.iter().find(|r| r.host == PullHost::GitHub).unwrap();
+    let listed: Vec<&str> = on_github
+        .repositories
+        .iter()
+        .flat_map(|r| &r.branches)
+        .map(|b| b.branch.as_str())
+        .collect();
+    let mut expected: Vec<&str> = branches[4..].iter().map(String::as_str).collect();
+    expected.extend(["feature/b03", "feature/b00"]);
+    assert_eq!(listed, expected, "one request each, so the round lists ten");
+}
+
+#[test]
 fn the_try_that_0_14_saved_for_gitea_is_read() {
     let f = Fixture::new();
     let tried = json!({"server": f.server.id, "ts_ms": 1_000, "problem": "no_permission"});

@@ -44,6 +44,31 @@ impl ServerPull {
     }
 }
 
+/// What a listing of one repository found before it ended
+pub(crate) struct Listing<'a> {
+    pub pulls: Vec<ServerPull>,
+    /// The branches whose pull requests `pulls` holds all of
+    pub branches: Vec<&'a str>,
+    pub error: Option<ServerError>,
+}
+
+impl<'a> Listing<'a> {
+    fn of(result: Result<Vec<ServerPull>, ServerError>, branches: &[&'a str]) -> Self {
+        match result {
+            Ok(pulls) => Self {
+                pulls,
+                branches: branches.to_vec(),
+                error: None,
+            },
+            Err(error) => Self {
+                pulls: Vec::new(),
+                branches: Vec::new(),
+                error: Some(error),
+            },
+        }
+    }
+}
+
 fn sha(text: &str) -> Option<String> {
     let is_sha = (7..=64).contains(&text.len()) && text.bytes().all(|b| b.is_ascii_hexdigit());
     is_sha.then(|| text.to_owned())
@@ -70,15 +95,13 @@ impl Connection {
     }
 
     /// The pull requests of a repository that may come from `branches`: those that fit in a few pages for Gitea,
-    /// which can't filter them by branch, and those of each branch for GitHub
-    pub(crate) fn list_pulls(
-        &self,
-        repository: &str,
-        branches: &[&str],
-    ) -> Result<Vec<ServerPull>, ServerError> {
+    /// which can't filter them by branch, and those of each branch for GitHub, in order until one fails
+    pub(crate) fn list_pulls<'a>(&self, repository: &str, branches: &[&'a str]) -> Listing<'a> {
         match self.system() {
             ServerSystem::GitHub => self.list_github_pulls(repository, branches),
-            ServerSystem::Jira | ServerSystem::Gitea => self.list_gitea_pulls(repository),
+            ServerSystem::Jira | ServerSystem::Gitea => {
+                Listing::of(self.list_gitea_pulls(repository), branches)
+            }
         }
     }
 

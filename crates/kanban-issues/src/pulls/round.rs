@@ -13,9 +13,10 @@ use kanban_core::pulls::{
 };
 use kanban_core::{now_ms, BoardError, FailedRead, IssueProblem, PullKey, PullValues};
 
-use super::{of_the_server, ServerPull};
+use super::{of_the_server, Listing, ServerPull};
 use crate::connection::{Connection, Issues};
 use crate::error::{IssueError, ServerError};
+use crate::http::LONGEST_WAIT_MS;
 use crate::refresh::{lock, save_as_they_come, RefreshGate, REQUESTS_AT_ONCE_PER_SERVER};
 use crate::token::TokenStore;
 
@@ -27,8 +28,9 @@ enum Found {
 
 impl<S: TokenStore> Issues<S> {
     /// Asks each connected host about what `to_read` holds for it, at the same time, and saves what they answer as it
-    /// comes. A host that asked Kanban to wait is not asked until then. True means that a server did not answer at all,
-    /// so another try can go better soon.
+    /// comes. A host that asked Kanban to wait is not asked until then, unless the wait ends more than
+    /// [`LONGEST_WAIT_MS`] away, which only a clock that changed can cause. True means that a server did not answer at
+    /// all, so another try can go better soon.
     ///
     /// Run it after [`Issues::refresh`] and not beside it: each sends up to [`REQUESTS_AT_ONCE_PER_SERVER`] requests at
     /// once, and together they would send twice as many to one server.
@@ -47,7 +49,8 @@ impl<S: TokenStore> Issues<S> {
                 let server = servers.pull_server(to_read.host);
                 let server = server.filter(|server| server.id == to_read.server)?;
                 let tried = saved.server_try(&servers, to_read.host);
-                let waits = tried.and_then(|tried| tried.not_before_ms) > Some(now);
+                let not_before = tried.and_then(|tried| tried.not_before_ms);
+                let waits = not_before.is_some_and(|ms| ms > now && ms <= now + LONGEST_WAIT_MS);
                 let empty = to_read.repositories.is_empty() && to_read.pulls.is_empty();
                 (!waits && !empty).then_some((to_read, server))
             })
@@ -185,7 +188,7 @@ impl<S: TokenStore> Issues<S> {
 
 struct Listed<'a> {
     repository: &'a RepositoryToList,
-    pulls: Vec<ServerPull>,
+    listing: Listing<'a>,
 }
 
 struct Round<'a> {
@@ -251,22 +254,32 @@ impl Round<'_> {
                     branches.push(&branch.branch);
                 }
             }
-            match self
+            let listing = self
                 .connection
-                .list_pulls(&repository.repository, &branches)
-            {
-                Ok(pulls) => Some(Listed { repository, pulls }),
-                Err(error) => {
-                    self.judge(&error, true);
-                    None
-                }
+                .list_pulls(&repository.repository, &branches);
+            if let Some(error) = &listing.error {
+                self.judge(error, true);
             }
+            Some(Listed {
+                repository,
+                listing,
+            })
         });
         let mut items: HashMap<PullKey, ServerPull> = HashMap::new();
         let mut found: Vec<PullKey> = Vec::new();
         let listed_ms = now_ms();
-        for Listed { repository, pulls } in listed.into_iter().flatten() {
-            for branch in &repository.branches {
+        for Listed {
+            repository,
+            listing,
+        } in listed.into_iter().flatten()
+        {
+            let Listing {
+                pulls, branches, ..
+            } = listing;
+            let listed_branches = repository.branches.iter();
+            for branch in
+                listed_branches.filter(|branch| branches.contains(&branch.branch.as_str()))
+            {
                 let of_branch = pulls
                     .iter()
                     .filter(|pull| pull.source_branch == branch.branch && !pull.from_fork);
