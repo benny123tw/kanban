@@ -3,7 +3,7 @@ use std::collections::HashMap;
 use std::iter::once;
 
 use crate::board::{BoardSnapshot, SessionView, TaskRollup, TaskView};
-use crate::pulls::{CheckState, PullState, PullStatus, TaskPull, Verdict};
+use crate::pulls::{CheckState, PullHost, PullState, PullStatus, TaskPull, Verdict};
 use crate::seen::{Seen, SeenMark, SeenSource, SeenSubject};
 use crate::session::{Session, SessionChangeKind, SessionState};
 use crate::task::{Task, TaskNote, TaskOpKind, BY_AUTO};
@@ -50,6 +50,9 @@ pub struct CatchUpChange {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PullChange {
     pub number: u64,
+    pub host: PullHost,
+    /// The task has the same number on the other host too, so the line names the host.
+    pub shares_number: bool,
     pub news: PullNews,
 }
 
@@ -203,7 +206,8 @@ impl<'a> News<'a> {
             .iter()
             .flat_map(|pull| {
                 let added_ms = task.pulls_added_ms.get(&pull.key).copied();
-                pull_changes(pull, pulls_through.max(added_ms.unwrap_or_default()))
+                let through_ms = pulls_through.max(added_ms.unwrap_or_default());
+                pull_changes(pull, pull.shares_number(&view.pulls), through_ms)
             })
             .collect();
         if let Some(through_ms) = pull_changes.iter().map(|change| change.ts_ms).max() {
@@ -294,7 +298,7 @@ impl<'a> News<'a> {
 /// its first read is news only when it needs you or the pull request is merged or closed, and what came before is none.
 /// A merge or close is news only when the server's time of it is after `through_ms` too. A conflict is news once a
 /// second read still sees it, because Gitea reports one for a moment while it checks again after a push.
-fn pull_changes(pull: &TaskPull, through_ms: u64) -> Vec<CatchUpChange> {
+fn pull_changes(pull: &TaskPull, shares_number: bool, through_ms: u64) -> Vec<CatchUpChange> {
     let Some(values) = &pull.values else {
         return Vec::new();
     };
@@ -345,7 +349,7 @@ fn pull_changes(pull: &TaskPull, through_ms: u64) -> Vec<CatchUpChange> {
         }
     }
     news.sort_by_key(|(_, news)| news.group());
-    let number = pull.key.number();
+    let (number, host) = (pull.key.number(), pull.key.host());
     news.into_iter()
         .filter_map(|(ts_ms, news)| Some((ts_ms?, news)))
         .filter(|(ts_ms, news)| is_news(*ts_ms, news.group()))
@@ -354,7 +358,12 @@ fn pull_changes(pull: &TaskPull, through_ms: u64) -> Vec<CatchUpChange> {
             kind: CatchUpChangeKind::Pull,
             text: None,
             agent: None,
-            pull: Some(PullChange { number, news }),
+            pull: Some(PullChange {
+                number,
+                host,
+                shares_number,
+                news,
+            }),
         })
         .collect()
 }

@@ -1,5 +1,7 @@
 use kanban_core as core;
 
+use crate::pulls::PullHost;
+
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Enum)]
 pub enum SeenSubject {
     Task { id: String },
@@ -166,6 +168,9 @@ impl From<core::PullNews> for PullNews {
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
 pub struct PullChange {
     pub number: u64,
+    pub host: PullHost,
+    /// The task has the same number on the other host too, so the line names the host.
+    pub shares_number: bool,
     pub news: PullNews,
 }
 
@@ -193,6 +198,8 @@ impl From<core::CatchUpChange> for CatchUpChange {
             agent,
             pull: pull.map(|pull| PullChange {
                 number: pull.number,
+                host: pull.host.into(),
+                shares_number: pull.shares_number,
                 news: pull.news.into(),
             }),
         }

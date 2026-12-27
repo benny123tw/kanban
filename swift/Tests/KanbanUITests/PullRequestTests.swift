@@ -129,6 +129,13 @@ struct PullRequestTests {
     #expect(PullRequest(taskPull(checks: checks)).checksLine == line)
   }
 
+  @Test func theCardNamesTheHostOnlyOfANumberThatTheTaskHasOnBoth() {
+    #expect(PullRequest(taskPull(482, on: .github)).shortKey == "#482")
+    let shared = PullRequest(taskPull(482, on: .github, sharesNumber: true))
+    #expect(shared.shortKey == "GitHub #482")
+    #expect(shared.spoken(now: 0).first == "pull request GitHub #482")
+  }
+
   @Test func checkRunsThatTheTokenCannotReadAreNamedBesideTheStatuses() {
     let statuses = PullRequest(taskPull(checks: pullChecks(passed: 1), checksUnreadable: true, on: .github))
     #expect(statuses.checksLine == "Passed")

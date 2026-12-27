@@ -44,7 +44,7 @@ func taskPull(
   reviewers: [PullReviewer] = [PullReviewer(name: "Sam Ortiz", verdict: .waiting)],
   title: String = "Keep the query string on the login redirect", readMs: UInt64 = 0, sinceMs: UInt64? = nil,
   tried: UInt64? = nil, problem: IssueProblem? = nil, read: Bool = true, connected: Bool = true,
-  addedByHand: Bool = false, on system: PullHost = .gitea
+  addedByHand: Bool = false, on system: PullHost = .gitea, sharesNumber: Bool = false
 ) -> TaskPull {
   let server = issueServer(system == .github ? .github : .gitea)
   let values = PullValues(
@@ -53,7 +53,7 @@ func taskPull(
   let key = "acme/web#\(number)"
   return TaskPull(
     key: key, id: "\(system == .github ? "github" : "gitea"):\(key)", system: system, number: number,
-    addedByHand: addedByHand, values: read ? values : nil, statuses: read ? statuses : [], sinceMs: sinceMs,
+    sharesNumber: sharesNumber, addedByHand: addedByHand, values: read ? values : nil, statuses: read ? statuses : [], sinceMs: sinceMs,
     lastTry: IssueTry(tsMs: tried ?? readMs, problem: problem),
     url: "\(server.address.url)/acme/web/\(system == .github ? "pull" : "pulls")/\(number)",
     host: connected ? server.address.host : nil)

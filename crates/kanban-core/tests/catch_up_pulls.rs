@@ -1,7 +1,7 @@
 use std::fs;
 
 use kanban_core::paths::{PULLS_FILE, SEEN_FILE};
-use kanban_core::pulls::{CheckState, PullCheck, PullReviewer, PullsFound, Verdict};
+use kanban_core::pulls::{CheckState, PullCheck, PullHost, PullReviewer, PullsFound, Verdict};
 use kanban_core::{
     BoardLogs, BoardSnapshot, CatchUpChange, CatchUpEntry, Kanban, NoGit, PullKey, PullNews,
     PullState, PullValues, Seen, SeenMark, SeenSource, SeenStore, SeenSubject, TaskCommand,
@@ -49,15 +49,18 @@ fn line(change: &CatchUpChange) -> String {
         let text = change.text.as_deref().map(|text| format!(" {text}"));
         return format!("{:?}{}", change.kind, text.unwrap_or_default());
     };
-    let number = pull.number;
+    let number = match pull.shares_number {
+        true => format!("{} #{}", pull.host.name(), pull.number),
+        false => format!("#{}", pull.number),
+    };
     match &pull.news {
-        PullNews::ChecksFailed(checks) => format!("#{number} failed {}", checks.join(", ")),
-        PullNews::ChangesRequested(who) => format!("#{number} changes by {who}"),
-        PullNews::Conflicts(target) => format!("#{number} conflicts with {target}"),
-        PullNews::Merged => format!("#{number} merged"),
-        PullNews::Closed => format!("#{number} closed"),
-        PullNews::Approved(who) => format!("#{number} approved by {who}"),
-        PullNews::ChecksPassed => format!("#{number} passed"),
+        PullNews::ChecksFailed(checks) => format!("{number} failed {}", checks.join(", ")),
+        PullNews::ChangesRequested(who) => format!("{number} changes by {who}"),
+        PullNews::Conflicts(target) => format!("{number} conflicts with {target}"),
+        PullNews::Merged => format!("{number} merged"),
+        PullNews::Closed => format!("{number} closed"),
+        PullNews::Approved(who) => format!("{number} approved by {who}"),
+        PullNews::ChecksPassed => format!("{number} passed"),
     }
 }
 
@@ -226,6 +229,45 @@ fn a_failure_that_passes_on_a_second_run_lists_nothing_until_every_check_passed(
     let all_passed = [(BUILD, Passed, 9), (E2E, Passed, 10), ("docs", Skipped, 5)];
     board.read(4, checks(482, &all_passed));
     assert_eq!(board.rows(4), [format!("Other {id}: #482 passed")]);
+}
+
+#[test]
+fn a_number_that_the_task_has_on_both_hosts_is_named_with_its_host() {
+    let board = Board::new();
+    let both = board.task(&[482]);
+    let on_github = |number| PullKey::github("acme/web", number).unwrap();
+    board.run(&both, TaskCommand::AddPull(&on_github(482)), "user", 1);
+    let alone = board.task(&[]);
+    board.run(&alone, TaskCommand::AddPull(&on_github(7)), "user", 1);
+    let merged = |key: PullKey| {
+        let number = key.number();
+        PullValues {
+            key,
+            state: PullState::Merged,
+            closed_ms: Some(at(2)),
+            ..open(number)
+        }
+    };
+    board.read(2, merged(key(482)));
+    board.read(2, merged(on_github(482)));
+    board.read(2, merged(on_github(7)));
+    let mut rows = board.rows(3);
+    rows.sort();
+    let mut expected = [
+        format!("Finished {both}: Gitea #482 merged | GitHub #482 merged"),
+        format!("Finished {alone}: #7 merged"),
+    ];
+    expected.sort();
+    assert_eq!(rows, expected);
+    let change = board
+        .at(3)
+        .entries()
+        .into_iter()
+        .flat_map(|entry| entry.changes);
+    let hosts: Vec<_> = change
+        .filter_map(|change| Some(change.pull?.host))
+        .collect();
+    assert!(hosts.contains(&PullHost::Gitea) && hosts.contains(&PullHost::GitHub));
 }
 
 #[test]

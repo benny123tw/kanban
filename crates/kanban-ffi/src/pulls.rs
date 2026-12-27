@@ -167,6 +167,8 @@ pub struct TaskPull {
     pub id: String,
     pub system: PullHost,
     pub number: u64,
+    /// Another pull request of the task has the same number on the other host, so the number alone doesn't say which.
+    pub shares_number: bool,
     pub added_by_hand: bool,
     pub values: Option<PullValues>,
     /// Every status that holds, the one that most needs you first. Empty until it is read.
@@ -180,7 +182,7 @@ pub struct TaskPull {
 }
 
 impl TaskPull {
-    pub(crate) fn new(pull: core::TaskPull, servers: &IssueServers) -> Self {
+    pub(crate) fn new(pull: core::TaskPull, shares_number: bool, servers: &IssueServers) -> Self {
         let url = pull.address(servers);
         let host = pull.key.host();
         let server = servers.pull_server(host);
@@ -194,6 +196,7 @@ impl TaskPull {
         });
         Self {
             number: pull.key.number(),
+            shares_number,
             id: pull.key.stored(),
             system: host.into(),
             key: pull.shown_key,

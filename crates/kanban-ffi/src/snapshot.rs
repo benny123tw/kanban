@@ -220,6 +220,11 @@ impl TaskView {
             branch_issues,
             pulls,
         } = view;
+        let shared: Vec<bool> = pulls.iter().map(|p| p.shares_number(&pulls)).collect();
+        let pulls = pulls.into_iter().zip(shared);
+        let pulls = pulls
+            .map(|(pull, shared)| TaskPull::new(pull, shared, servers))
+            .collect();
         Self {
             id,
             title,
@@ -240,10 +245,7 @@ impl TaskView {
             project_ids,
             issue: issue.map(|issue| TaskIssue::new(issue, servers)),
             suggestion: branch_issues.as_ref().and_then(IssueSuggestion::new),
-            pulls: pulls
-                .into_iter()
-                .map(|pull| TaskPull::new(pull, servers))
-                .collect(),
+            pulls,
             kept_by_pull,
         }
     }

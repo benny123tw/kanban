@@ -8,6 +8,8 @@ public struct PullRequest: Hashable, Sendable {
   let id: String
   let system: PullHost
   let number: UInt64
+  /// The task has the same number on the other host too.
+  let sharesNumber: Bool
   let values: PullValues?
   let statuses: [PullStatus]
   private let sinceMs: UInt64?
@@ -20,6 +22,7 @@ public struct PullRequest: Hashable, Sendable {
     id = pull.id
     system = pull.system
     number = pull.number
+    sharesNumber = pull.sharesNumber
     values = pull.values
     statuses = pull.statuses
     sinceMs = pull.sinceMs
@@ -30,7 +33,11 @@ public struct PullRequest: Hashable, Sendable {
 
   var page: URL? { address.flatMap(LinkedIssue.webPage) }
 
-  var shortKey: String { "#\(number)" }
+  var shortKey: String { Self.shortKey(number, on: system, sharesNumber: sharesNumber) }
+
+  static func shortKey(_ number: UInt64, on host: PullHost, sharesNumber: Bool) -> String {
+    sharesNumber ? "\(host.name) #\(number)" : "#\(number)"
+  }
 
   var openTitle: String { "Open \(key) in \(system.name)" }
 

@@ -167,6 +167,14 @@ impl TaskPull {
         self.statuses.first().copied()
     }
 
+    /// One of `pulls` has the same number on the other host, so a number alone doesn't say which of them this is.
+    pub fn shares_number(&self, pulls: &[TaskPull]) -> bool {
+        let (number, host) = (self.key.number(), self.key.host());
+        pulls
+            .iter()
+            .any(|other| other.key.number() == number && other.key.host() != host)
+    }
+
     pub fn says_the_same(&self, other: &Self) -> bool {
         let without_times = |pull: &Self| {
             let mut pull = pull.clone();

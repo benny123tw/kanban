@@ -481,6 +481,7 @@ fn a_github_pull_request_is_added_by_its_address_and_told_from_a_gitea_one() {
         ]
     );
     assert!(board.snapshot().unwrap().reads_pulls);
+    assert!(pulls.iter().all(|pull| pull.shares_number));
 
     board
         .decline_pull(id.clone(), "github:acme/web#482".into())
@@ -488,6 +489,7 @@ fn a_github_pull_request_is_added_by_its_address_and_told_from_a_gitea_one() {
     let left = pulls_of(&board, &id);
     assert_eq!(left.len(), 1);
     assert_eq!(left[0].system, PullHost::Gitea);
+    assert!(!left[0].shares_number, "#482 says which one again");
     assert_eq!(keychain.reads(), 0, "the board asks no server");
 }
 

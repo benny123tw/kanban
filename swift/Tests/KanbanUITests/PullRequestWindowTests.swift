@@ -148,13 +148,17 @@ extension PaletteWindowTests {
 
   @Test func aGitHubPullRequestOpensInGitHubBesideAGiteaOneOfTheSameNumber() async throws {
     let github = taskPull(482, statuses: [.approved], title: "Move the buttons to the new tokens", on: .github)
+    var (onGitea, onGitHub) = (Self.urgent, github)
+    (onGitea.sharesNumber, onGitHub.sharesNumber) = (true, true)
     let f = try await hostIssues(
-      [Self.withPull("KAN-35", [Self.urgent, github]), Self.withPull("KAN-36", [github])], servers: [.gitea, .github])
+      [Self.withPull("KAN-35", [onGitea, onGitHub]), Self.withPull("KAN-36", [github])], servers: [.gitea, .github])
     defer { f.close() }
     try await withVoiceOver {
-      let card = { f.window.spoken.first { $0.text.hasPrefix("KAN-36, Task KAN-36") }?.text }
-      #expect(await eventually(in: f.window) { card() != nil })
-      let label = try #require(card())
+      let card = { (id: String) in f.window.spoken.first { $0.text.hasPrefix("\(id), Task \(id)") }?.text }
+      #expect(await eventually(in: f.window) { card("KAN-36") != nil })
+      let label = try #require(card("KAN-36"))
+      #expect(label.contains("pull request #482, Approved"))
+      #expect(try #require(card("KAN-35")).contains("pull request Gitea #482, 2 checks failed"))
       #expect(f.window.actions(of: label) == ["Open acme/web#482 in GitHub"])
       try f.window.perform("Open acme/web#482 in GitHub", of: label)
       #expect(f.board.opened == ["https://github.com/acme/web/pull/482"])
