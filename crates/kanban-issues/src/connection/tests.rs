@@ -580,6 +580,38 @@ fn github_is_always_github_com_and_its_token_page_makes_a_classic_token() {
 }
 
 #[test]
+fn github_never_uses_a_certificate_trusted_in_kanban() {
+    let f = Fixture::new();
+    let authority = TestAuthority::new();
+    let posing = authority.issue(&["localhost"], Validity::long());
+    let api = posing.serve(r#"{"login": "kim", "id": 1}"#);
+    let at = ServerAddress::parse(&api.address).unwrap();
+    let github = IssueServer {
+        trusted_certificate: Some(posing.trusted()),
+        ..IssueServer::new(ServerAddress::github())
+    };
+    let store = f.board.issue_servers();
+    store.connect(ServerSystem::GitHub, github.clone()).unwrap();
+    f.tokens.write(&github, &token()).unwrap();
+
+    let round = f.issues().with_github_api(at.clone());
+    let error = round.open(ServerSystem::GitHub).unwrap().check();
+    let Err(IssueError::Server(error)) = error else {
+        panic!("{error:?}")
+    };
+    assert_eq!(error.problem, IssueProblem::UntrustedCertificate);
+    let checked = CheckedServer::check_at(
+        ServerSystem::GitHub,
+        ServerAddress::github(),
+        at,
+        token(),
+        Some(posing.trusted()),
+    );
+    assert!(checked.is_err());
+    assert!(api.requests().is_empty(), "the token never left");
+}
+
+#[test]
 fn a_connection_that_does_not_work_changes_nothing() {
     let f = Fixture::new();
     let saved = f.connect(IssueSystem::Gitea, &accepting_server()).unwrap();

@@ -186,9 +186,9 @@ impl CheckedServer {
         token: Token,
         trusted: Option<TrustedCertificate>,
     ) -> Result<Self, IssueError> {
-        let (address, trusted) = match system {
-            ServerSystem::GitHub => (ServerAddress::github(), None),
-            ServerSystem::Jira | ServerSystem::Gitea => (address, trusted),
+        let address = match system {
+            ServerSystem::GitHub => ServerAddress::github(),
+            ServerSystem::Jira | ServerSystem::Gitea => address,
         };
         let fingerprint = trusted.as_ref().map(|certificate| certificate.sha256);
         let connection = Connection::new(system, address.clone(), api, &token, fingerprint);
@@ -289,6 +289,8 @@ impl Connection {
                 ),
             ],
         };
+        // macOS trusts github.com's certificate, so one trusted in Kanban could only be someone else's.
+        let trusted = trusted.filter(|_| system != ServerSystem::GitHub);
         Self {
             system,
             address,
