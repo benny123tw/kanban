@@ -76,6 +76,7 @@ public struct PullRequest: Hashable, Sendable {
         lines.append(stateLine)
       }
       if let checks = checksLine, status != .checksFailed { lines.append("Checks: \(checks)") }
+      if let checksNote { lines.append(checksNote) }
     }
     if let sinceMs { lines.append("First seen \(RelativeTime.ago(sinceMs, now: now)).") }
     return lines.joined(separator: "\n")
@@ -104,6 +105,12 @@ public struct PullRequest: Hashable, Sendable {
     if running > 0 { return "\(running) of \(checks.count) running" }
     if skipped > 0 { return "\(checks.count - skipped) passed, \(skipped) skipped" }
     return checks.count == 1 ? "Passed" : "All \(checks.count) passed"
+  }
+
+  /// GitHub doesn't let a fine-grained token read check runs, and the checks are then only the statuses.
+  var checksNote: String? {
+    guard values?.checksUnreadable == true else { return nil }
+    return "This token can’t read check runs. Use a classic token with the repo scope."
   }
 
   var failedChecks: [PullCheck] { values?.checks.filter { $0.state == .failed } ?? [] }

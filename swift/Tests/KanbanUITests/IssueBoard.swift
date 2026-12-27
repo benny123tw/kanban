@@ -40,7 +40,8 @@ func issueSuggestion(
 
 func taskPull(
   _ number: UInt64 = 482, statuses: [PullStatus] = [.waitingForReview], state: PullState = .open,
-  checks: [PullCheck] = [], reviewers: [PullReviewer] = [PullReviewer(name: "Sam Ortiz", verdict: .waiting)],
+  checks: [PullCheck] = [], checksUnreadable: Bool = false,
+  reviewers: [PullReviewer] = [PullReviewer(name: "Sam Ortiz", verdict: .waiting)],
   title: String = "Keep the query string on the login redirect", readMs: UInt64 = 0, sinceMs: UInt64? = nil,
   tried: UInt64? = nil, problem: IssueProblem? = nil, read: Bool = true, connected: Bool = true,
   addedByHand: Bool = false, on system: PullHost = .gitea
@@ -48,7 +49,7 @@ func taskPull(
   let server = issueServer(system == .github ? .github : .gitea)
   let values = PullValues(
     title: title, state: state, draft: false, sourceBranch: "fix/login-redirect", targetBranch: "main",
-    fromFork: false, checks: checks, reviewers: reviewers, readMs: readMs)
+    fromFork: false, checks: checks, checksUnreadable: checksUnreadable, reviewers: reviewers, readMs: readMs)
   let key = "acme/web#\(number)"
   return TaskPull(
     key: key, id: "\(system == .github ? "github" : "gitea"):\(key)", system: system, number: number,

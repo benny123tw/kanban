@@ -624,25 +624,49 @@ fn a_repository_that_the_token_cannot_see_warns_on_the_github_row() {
 }
 
 #[test]
-fn a_token_that_cannot_read_checks_keeps_the_values_and_warns() {
+fn a_token_that_cannot_read_check_runs_reads_the_rest_and_warns() {
     let f = Fixture::new();
     let id = f.task_on(BRANCH);
     f.open_pull(&github_pull(482, BRANCH));
+    f.github.answer(
+        RUNS,
+        runs(vec![run(11, "build", "completed", Some("failure"))]),
+    );
     f.refresh();
     assert_eq!(f.server_try().unwrap().last_try.problem, None);
-    let before = f.pulls(&id).remove(0);
+    let before = f.pulls(&id).remove(0).values.unwrap();
+    assert!(!before.checks_unreadable);
+    assert_eq!(before.checks.len(), 1);
 
     let refused = r#"{"message": "Resource not accessible by personal access token"}"#;
     f.github.answer_with(RUNS, "403 Forbidden", &[], refused);
+    f.github.answer(
+        STATUS,
+        json!({"state": "success", "statuses": [
+            {"id": 21, "state": "success", "context": "ci/legacy", "target_url": null}]}),
+    );
+    f.github
+        .answer(REVIEWS, json!([github_review(1, "lee", "APPROVED")]));
     f.refresh();
     let pull = f.pulls(&id).remove(0);
-    assert_eq!(pull.values, before.values);
-    assert_eq!(
-        pull.last_try.unwrap().problem,
-        Some(IssueProblem::NoPermission)
-    );
+    assert_eq!(pull.last_try.unwrap().problem, None);
+    let values = pull.values.unwrap();
+    assert!(values.checks_unreadable);
+    let checks: Vec<(&str, CheckState)> = values
+        .checks
+        .iter()
+        .map(|check| (check.name.as_str(), check.state))
+        .collect();
+    assert_eq!(checks, [("ci/legacy", CheckState::Passed)]);
+    assert_eq!(values.reviewers[0].verdict, Verdict::Approved);
+    assert_eq!(pull.statuses, [PullStatus::Approved]);
     let tried = f.server_try().unwrap();
     assert_eq!(tried.last_try.problem, Some(IssueProblem::NoPermission));
+
+    f.github.answer(RUNS, runs(Vec::new()));
+    f.refresh();
+    assert!(!f.pulls(&id)[0].values.as_ref().unwrap().checks_unreadable);
+    assert_eq!(f.server_try().unwrap().last_try.problem, None);
 }
 
 #[test]

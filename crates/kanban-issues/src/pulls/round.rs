@@ -350,6 +350,9 @@ impl Round<'_> {
             None => self.connection.pull(&asked),
         };
         let values = read.and_then(|pull| self.connection.pull_values(&pull));
+        if values.as_ref().is_ok_and(|values| values.checks_unreadable) {
+            self.cannot_read.store(true, Ordering::SeqCst);
+        }
         let result = values.map_err(|error| {
             self.judge(&error, false);
             error.failed_read()

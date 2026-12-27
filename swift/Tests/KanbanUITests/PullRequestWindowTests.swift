@@ -124,6 +124,12 @@ extension PaletteWindowTests {
       try f.window.press("Open Settings…")
       #expect(f.settings.opened == 1)
 
+      await show(taskPull(checksUnreadable: true, readMs: Self.pullNow, on: .github))
+      #expect(
+        await eventually(in: f.window) {
+          f.window.speaks("This token can’t read check runs. Use a classic token with the repo scope.")
+        })
+
       await show(taskPull(tried: Self.pullNow, problem: .notFound))
       #expect(await eventually(in: f.window) { f.window.speaks("Deleted, or your token can’t see it.") })
       #expect(f.window.speaks("Not found"))

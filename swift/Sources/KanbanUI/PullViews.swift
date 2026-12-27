@@ -228,15 +228,20 @@ struct PullSection: View {
           }
         }
       }
-      if let checks = pull.checksLine {
+      if pull.checksLine != nil || pull.checksNote != nil {
         PropertyRow("Checks") {
           VStack(alignment: .leading, spacing: 3) {
-            HStack(spacing: 6) {
-              if !pull.failedChecks.isEmpty { FailedCheckMark(size: 9) }
-              Text(checks)
+            if let checks = pull.checksLine {
+              HStack(spacing: 6) {
+                if !pull.failedChecks.isEmpty { FailedCheckMark(size: 9) }
+                Text(checks)
+              }
             }
             ForEach(Array(pull.failedChecks.enumerated()), id: \.offset) { _, check in
               failedCheck(check).padding(.leading, 15)
+            }
+            if let note = pull.checksNote {
+              Text(note).foregroundStyle(Theme.inkTertiary).fixedSize(horizontal: false, vertical: true)
             }
           }
         }

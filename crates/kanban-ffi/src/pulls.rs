@@ -127,6 +127,8 @@ pub struct PullValues {
     pub from_fork: bool,
     /// Those of the head commit
     pub checks: Vec<PullCheck>,
+    /// GitHub refused the token its check runs, so `checks` holds only the statuses.
+    pub checks_unreadable: bool,
     pub reviewers: Vec<PullReviewer>,
     pub read_ms: u64,
 }
@@ -150,6 +152,7 @@ impl PullValues {
             target_branch: values.target_branch,
             from_fork: values.from_fork,
             checks: checks.collect(),
+            checks_unreadable: values.checks_unreadable,
             reviewers: reviewers.collect(),
             read_ms: values.read_ms,
         }

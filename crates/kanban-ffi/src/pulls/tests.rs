@@ -150,6 +150,7 @@ fn values(read_ms: u64) -> kanban_core::PullValues {
             ),
             check("lint", SavedCheckState::Passed, "javascript:alert(1)"),
         ],
+        checks_unreadable: false,
         reviewers: vec![
             SavedReviewer {
                 name: "Lee Park".into(),

@@ -82,6 +82,7 @@ fn open(number: u64) -> PullValues {
         conflicts: false,
         head_sha: "a1".into(),
         checks: Vec::new(),
+        checks_unreadable: false,
         reviewers: Vec::new(),
         closed_ms: None,
         read_ms: 0,
@@ -225,6 +226,21 @@ fn a_failure_that_passes_on_a_second_run_lists_nothing_until_every_check_passed(
     let all_passed = [(BUILD, Passed, 9), (E2E, Passed, 10), ("docs", Skipped, 5)];
     board.read(4, checks(482, &all_passed));
     assert_eq!(board.rows(4), [format!("Other {id}: #482 passed")]);
+}
+
+#[test]
+fn checks_are_not_said_to_pass_while_the_check_runs_are_unreadable() {
+    let board = Board::new();
+    let id = board.task(&[482]);
+    use CheckState::{Failed, Passed};
+    board.read(2, checks(482, &[(BUILD, Failed, 3)]));
+    board.visit(&id, 2);
+    let statuses_only = PullValues {
+        checks_unreadable: true,
+        ..checks(482, &[("ci/legacy", Passed, 21)])
+    };
+    board.read(3, statuses_only);
+    assert!(board.rows(3).is_empty(), "{:?}", board.rows(3));
 }
 
 #[test]

@@ -333,7 +333,8 @@ fn pull_changes(pull: &TaskPull, through_ms: u64) -> Vec<CatchUpChange> {
                 news.push((conflicts, PullNews::Conflicts(target)));
             }
             let checks = &values.checks;
-            let passed = checks.iter().any(|check| check.state == CheckState::Passed)
+            let passed = !values.checks_unreadable
+                && checks.iter().any(|check| check.state == CheckState::Passed)
                 && checks
                     .iter()
                     .all(|check| matches!(check.state, CheckState::Passed | CheckState::Skipped));

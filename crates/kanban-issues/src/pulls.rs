@@ -124,20 +124,20 @@ impl Connection {
             _ => pull,
         };
         let key = &pull.key;
-        let (checks, reviews) = match self.system() {
+        let (checks, checks_unreadable, reviews) = match self.system() {
             ServerSystem::GitHub => {
-                let checks = match &pull.head_sha {
+                let (checks, unreadable) = match &pull.head_sha {
                     Some(sha) => self.github_checks(key, sha)?,
-                    None => Vec::new(),
+                    None => (Vec::new(), false),
                 };
-                (checks, self.github_reviewers(pull)?)
+                (checks, unreadable, self.github_reviewers(pull)?)
             }
             ServerSystem::Jira | ServerSystem::Gitea => {
                 let checks = match &pull.head_sha {
                     Some(sha) => self.gitea_checks(key, sha)?,
                     None => Vec::new(),
                 };
-                (checks, self.gitea_reviewers(pull)?)
+                (checks, false, self.gitea_reviewers(pull)?)
             }
         };
         let title = match one_line(&pull.title) {
@@ -156,6 +156,7 @@ impl Connection {
             conflicts: pull.is_open() && !pull.draft && pull.conflicts == Some(true),
             head_sha: pull.head_sha.clone().unwrap_or_default(),
             checks,
+            checks_unreadable,
             reviewers: reviews,
             closed_ms: pull.closed_ms,
             read_ms: now_ms(),

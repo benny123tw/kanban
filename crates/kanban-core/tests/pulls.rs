@@ -153,6 +153,7 @@ fn open(number: u64, read_ms: u64) -> PullValues {
         conflicts: false,
         head_sha: "a1b2c3".into(),
         checks: Vec::new(),
+        checks_unreadable: false,
         reviewers: Vec::new(),
         closed_ms: None,
         read_ms,

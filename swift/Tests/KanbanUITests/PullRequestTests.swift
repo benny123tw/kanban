@@ -129,6 +129,17 @@ struct PullRequestTests {
     #expect(PullRequest(taskPull(checks: checks)).checksLine == line)
   }
 
+  @Test func checkRunsThatTheTokenCannotReadAreNamedBesideTheStatuses() {
+    let statuses = PullRequest(taskPull(checks: pullChecks(passed: 1), checksUnreadable: true, on: .github))
+    #expect(statuses.checksLine == "Passed")
+    let note = "This token can’t read check runs. Use a classic token with the repo scope."
+    #expect(statuses.checksNote == note)
+    #expect(statuses.tagHover(now: 0).hasSuffix("Checks: Passed\n\(note)"))
+    let none = PullRequest(taskPull(checksUnreadable: true, on: .github))
+    #expect(none.checksLine == nil && none.checksNote == note)
+    #expect(PullRequest(taskPull(on: .github)).checksNote == nil)
+  }
+
   @Test func valuesThatCouldNotBeRefreshedSayTheirAgeAndWhy() {
     let pull = PullRequest(
       taskPull(statuses: [.changesRequested], readMs: hour, tried: 3 * hour, problem: .noAnswer))

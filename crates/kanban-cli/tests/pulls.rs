@@ -133,6 +133,7 @@ fn values(number: u64, read_ms: u64) -> PullValues {
             check("e2e / login", CheckState::Failed, 12),
             check("lint", CheckState::Passed, 13),
         ],
+        checks_unreadable: false,
         reviewers: vec![
             PullReviewer {
                 name: "Lee Park".into(),

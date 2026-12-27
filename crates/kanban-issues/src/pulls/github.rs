@@ -2,7 +2,7 @@ use std::fmt::Write;
 
 use kanban_core::pulls::{CheckState, PullCheck, PullReviewer, Verdict};
 use kanban_core::recap::parse_utc_ms;
-use kanban_core::{PullKey, PullState};
+use kanban_core::{IssueProblem, PullKey, PullState};
 use serde::Deserialize;
 
 use super::{check, closed_ms, sha, Listing, Reviewers, ServerPull};
@@ -216,21 +216,30 @@ impl Connection {
         Ok(pull.into_server(key.unwrap_or_else(|| asked.clone()), true))
     }
 
-    /// The latest check run of each name, then the statuses that tools outside GitHub Actions set
+    /// The latest check run of each name, then the statuses that tools outside GitHub Actions set. True when GitHub
+    /// refused the token the check runs, as it does a fine-grained one, and the checks are only the statuses.
     pub(super) fn github_checks(
         &self,
         key: &PullKey,
         sha: &str,
-    ) -> Result<Vec<PullCheck>, ServerError> {
+    ) -> Result<(Vec<PullCheck>, bool), ServerError> {
         let repository = key.repository();
         let mut checks = Vec::new();
+        let mut unreadable = false;
         for page in 1..=CHECK_RUN_PAGES {
             let path =
                 format!("/repos/{repository}/commits/{sha}/check-runs?per_page={PAGE}&page={page}");
-            let runs: CheckRuns = self
-                .client()
-                .get(&path)
-                .map_err(|failure| self.pull_error(failure))?;
+            let runs: CheckRuns = match self.client().get(&path) {
+                Ok(runs) => runs,
+                Err(failure) => match self.pull_error(failure) {
+                    refused if refused.problem == IssueProblem::NoPermission => {
+                        checks.clear();
+                        unreadable = true;
+                        break;
+                    }
+                    error => return Err(error),
+                },
+            };
             let read = runs.check_runs.len() as u64;
             checks.extend(runs.check_runs.into_iter().filter_map(run_check));
             if read < PAGE || page * PAGE >= runs.total_count {
@@ -243,7 +252,7 @@ impl Connection {
             .get(&path)
             .map_err(|failure| self.pull_error(failure))?;
         checks.extend(combined.statuses.into_iter().filter_map(status_check));
-        Ok(checks)
+        Ok((checks, unreadable))
     }
 
     /// The last pages, because GitHub lists the oldest reviews first. Its `Link` header names the last page.
