@@ -72,7 +72,7 @@ kan unlink --task KAN-42
 
 `kan show`, `kan list`, and `kan handoff` print the values that Kanban last read, with their age in `show` and `handoff`. They never ask the server.
 
-The servers are in **Settings › Issues & Pull Requests** of the app, at most one Jira and one Gitea. Their tokens are in your macOS keychain, where any program that runs as you can read them. [DESIGN §5.8](DESIGN.md#58-issue-links--m5-issuesrs-and-crateskanban-issues) has the rules.
+The servers are in **Settings › Issues & Pull Requests** of the app, at most one Jira and one Gitea, and GitHub for pull requests. Their tokens are in your macOS keychain, where any program that runs as you can read them. [DESIGN §5.8](DESIGN.md#58-issue-links--m5-issuesrs-and-crateskanban-issues) has the rules.
 
 An agent in a sandbox without network access gets “didn’t answer” for every new issue. `kan` uses the proxy that `HTTPS_PROXY` and the other usual variables name.
 
