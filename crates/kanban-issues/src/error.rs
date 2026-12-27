@@ -1,7 +1,8 @@
 use std::fmt;
+use std::num::NonZeroU64;
 
-use kanban_core::issues::{IssueAddress, ServerAddress};
-use kanban_core::{BoardError, FailedRead, IssueKey, IssueProblem, IssueSystem};
+use kanban_core::issues::{IssueAddress, ServerAddress, ServerSystem};
+use kanban_core::{BoardError, FailedRead, IssueKey, IssueProblem};
 
 use crate::tls::{CertificateRefusal, RefusalReason};
 use crate::token::TokenError;
@@ -9,9 +10,9 @@ use crate::token::TokenError;
 #[derive(Debug)]
 pub enum IssueError {
     Task(String),
-    NotConnected(IssueSystem),
+    NotConnected(ServerSystem),
     UnknownAddress(IssueAddress),
-    NoToken(IssueSystem, ServerAddress),
+    NoToken(ServerSystem, ServerAddress),
     Token(TokenError),
     Server(ServerError),
     Settings(BoardError),
@@ -19,12 +20,14 @@ pub enum IssueError {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ServerError {
-    pub system: IssueSystem,
+    pub system: ServerSystem,
     pub address: ServerAddress,
     pub key: Option<IssueKey>,
     pub problem: IssueProblem,
     pub ts_ms: u64,
     pub refusal: Option<Box<CertificateRefusal>>,
+    /// When a server that limits how often a token may ask takes requests again
+    pub retry_at_ms: Option<NonZeroU64>,
 }
 
 impl ServerError {
@@ -113,17 +116,19 @@ impl ServerError {
                 format!("The certificate of {host} changed, so Kanban sent it nothing.")
             }
             (IssueProblem::TokenRefused, _) => format!("{system} refused the token."),
-            (IssueProblem::NoPermission, None) => {
-                let hint = match self.system {
-                    IssueSystem::Jira => "",
-                    IssueSystem::Gitea => " Give it the issue permission set to Read.",
-                };
-                format!("{system} accepted the token, but it can’t read issues.{hint}")
-            }
+            (IssueProblem::NoPermission, None) => match self.system {
+                ServerSystem::Jira => format!("{system} accepted the token, but it can’t read issues."),
+                ServerSystem::Gitea => format!(
+                    "{system} accepted the token, but it can’t read issues. Give it the issue permission set to Read."
+                ),
+                ServerSystem::GitHub => format!(
+                    "{system} accepted the token, but it can’t read pull requests and checks. Use a classic token with the repo scope."
+                ),
+            },
             (IssueProblem::NoPermission, Some(key)) => {
                 let hint = match self.system {
-                    IssueSystem::Jira => "",
-                    IssueSystem::Gitea => " It needs the issue permission set to Read.",
+                    ServerSystem::Jira | ServerSystem::GitHub => "",
+                    ServerSystem::Gitea => " It needs the issue permission set to Read.",
                 };
                 format!(
                     "{system} accepted the token, but it can’t read {}.{hint}",

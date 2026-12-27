@@ -5,12 +5,12 @@ use std::path::PathBuf;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use super::key::PullKey;
+use super::key::{PullHost, PullKey};
 use super::values::{PullSince, PullStatus, PullValues};
 use crate::config_file::{read_versioned, replace_json};
 use crate::error::BoardError;
 use crate::issues::key::is_web_address;
-use crate::issues::{FailedRead, IssueServers, IssueTry};
+use crate::issues::{FailedRead, IssueServerStore, IssueServers, IssueTry};
 use crate::lock::FileLock;
 use crate::now_ms;
 use crate::paths::{PULLS_FILE, PULLS_LOCK_FILE};
@@ -82,7 +82,7 @@ impl PullCopy {
 pub struct BranchListing {
     pub repo_id: String,
     pub branch: String,
-    /// The ID of the Gitea connection. Another server, or another token, can give another answer.
+    /// The ID of the connection that listed it. Another server, or another token, can give another answer.
     pub server: String,
     /// Its pull requests from every listing so far, because a listing has only the open and the latest closed ones.
     pub pulls: Vec<PullKey>,
@@ -117,11 +117,16 @@ impl BranchListing {
     }
 }
 
+/// The last try of a round with one connection
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-struct ServerTry {
-    server: String,
+pub struct ServerTry {
+    /// The ID of the connection
+    pub server: String,
     #[serde(flatten)]
-    last_try: IssueTry,
+    pub last_try: IssueTry,
+    /// The server asked Kanban to wait until then, because it limits how often a token may ask.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub not_before_ms: Option<u64>,
 }
 
 /// One pull request of a task, the one that most needs you first
@@ -178,8 +183,9 @@ impl TaskPull {
 
     /// `pulls.json` is not protected, so an address from there counts only when it is http or https.
     pub fn address(&self, servers: &IssueServers) -> Option<String> {
-        match &servers.gitea {
-            Some(server) => Some(server.address.pull_url(&self.key)),
+        let host = self.key.host();
+        match servers.pull_server(host) {
+            Some(server) => Some(server.pull_address(host).pull_url(&self.key)),
             None => {
                 let url = &self.values.as_ref()?.url;
                 is_web_address(url).then(|| url.clone())
@@ -192,7 +198,7 @@ impl TaskPull {
 pub struct PullCopies {
     pulls: HashMap<PullKey, PullCopy>,
     branches: Vec<BranchListing>,
-    server: Option<ServerTry>,
+    servers: Vec<ServerTry>,
 }
 
 impl PullCopies {
@@ -237,12 +243,13 @@ impl PullCopies {
         })
     }
 
-    /// The last try of a round, which says whether the token can read pull requests at all and whether the server answered
-    /// the whole round
-    pub fn server_try(&self, servers: &IssueServers) -> Option<IssueTry> {
-        let saved = self.server.as_ref()?;
-        let gitea = servers.gitea.as_ref()?;
-        (saved.server == gitea.id).then_some(saved.last_try)
+    /// The last try of a round with the connected host, which says whether the token can read pull requests and whether
+    /// the server answered the whole round
+    pub fn server_try(&self, servers: &IssueServers, host: PullHost) -> Option<&ServerTry> {
+        let connected = servers.pull_server(host)?;
+        self.servers
+            .iter()
+            .find(|saved| saved.server == connected.id)
     }
 
     pub fn values(&self, key: &PullKey) -> Option<&PullValues> {
@@ -258,8 +265,11 @@ struct PullsFile {
     pulls: BTreeMap<String, Value>,
     #[serde(default)]
     branches: Vec<Value>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    /// 0.14 kept one, for Gitea.
+    #[serde(default, skip_serializing)]
     server: Option<Value>,
+    #[serde(default)]
+    servers: Vec<Value>,
 }
 
 impl PullsFile {
@@ -274,9 +284,12 @@ impl PullsFile {
             branches: branches
                 .filter_map(|listing| serde_json::from_value(listing).ok())
                 .collect(),
-            server: self
-                .server
-                .and_then(|server| serde_json::from_value(server).ok()),
+            servers: self
+                .servers
+                .into_iter()
+                .chain(self.server)
+                .filter_map(|server| serde_json::from_value(server).ok())
+                .collect(),
         }
     }
 
@@ -285,16 +298,13 @@ impl PullsFile {
         let pulls = copies.pulls.iter();
         let pulls = pulls.map(|(key, copy)| Ok((key.stored(), serde_json::to_value(copy)?)));
         let branches = copies.branches.iter().map(serde_json::to_value);
+        let servers = copies.servers.iter().map(serde_json::to_value);
         Ok(Self {
             version: VERSION,
             pulls: pulls.collect::<Result<_, _>>().map_err(invalid)?,
             branches: branches.collect::<Result<_, _>>().map_err(invalid)?,
-            server: copies
-                .server
-                .as_ref()
-                .map(serde_json::to_value)
-                .transpose()
-                .map_err(invalid)?,
+            server: None,
+            servers: servers.collect::<Result<_, _>>().map_err(invalid)?,
         })
     }
 }
@@ -302,11 +312,9 @@ impl PullsFile {
 /// What a round found, saved as it comes
 #[derive(Debug, Clone, Default)]
 pub struct PullsFound {
-    /// The ID of the Gitea connection that the round asked
-    pub server: String,
     pub pulls: Vec<(PullKey, Result<PullValues, FailedRead>)>,
     pub branches: Vec<BranchListing>,
-    pub server_try: Option<IssueTry>,
+    pub server_tries: Vec<ServerTry>,
     /// The tasks that have each branch now, done and archived ones too, by repository ID and branch
     pub branch_tasks: HashMap<(String, String), Vec<String>>,
 }
@@ -366,16 +374,26 @@ impl PullCopyStore {
                 .branches
                 .push(BranchListing::merged(saved, listed, tasks));
         }
-        if let Some(last_try) = found.server_try {
-            let saved = copies.server.take().filter(|saved| {
-                saved.server == found.server
-                    && saved.last_try.ts_ms > last_try.ts_ms
-                    && saved.last_try.ts_ms <= now
+        for tried in &found.server_tries {
+            let at = copies
+                .servers
+                .iter()
+                .position(|saved| saved.server == tried.server);
+            let saved = at.map(|at| copies.servers.remove(at));
+            let saved = saved.filter(|saved| {
+                saved.last_try.ts_ms > tried.last_try.ts_ms && saved.last_try.ts_ms <= now
             });
-            copies.server = saved.or(Some(ServerTry {
-                server: found.server.clone(),
-                last_try,
-            }));
+            copies.servers.push(saved.unwrap_or_else(|| tried.clone()));
+        }
+        if let Ok(servers) = IssueServerStore::new(&self.dir).load() {
+            let connected = |id: &str| {
+                PullHost::ALL.iter().any(|host| {
+                    servers
+                        .pull_server(*host)
+                        .is_some_and(|server| server.id == id)
+                })
+            };
+            copies.servers.retain(|saved| connected(&saved.server));
         }
         // Read under the lock: a writer adds a pull request to its task first and records it after.
         let ledger = TaskStore::new(&self.dir).load()?;

@@ -4,31 +4,42 @@ use std::hash::{Hash, Hasher};
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
 use crate::issues::key::{is_gitea_name, issue_number, strip_prefix_ignoring_case};
-use crate::issues::{IssueAddress, IssueServers, ServerAddress};
+use crate::issues::{IssueAddress, IssueServer, IssueServers, ServerAddress};
 
-/// Only Gitea for now. GitHub is the last step of M6.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum PullHost {
     Gitea,
+    #[serde(rename = "github")]
+    GitHub,
 }
 
 impl PullHost {
+    pub const ALL: [Self; 2] = [Self::Gitea, Self::GitHub];
+
     pub fn name(self) -> &'static str {
         match self {
             Self::Gitea => "Gitea",
+            Self::GitHub => "GitHub",
         }
     }
 
     fn prefix(self) -> &'static str {
         match self {
             Self::Gitea => "gitea:",
+            Self::GitHub => "github:",
         }
     }
 }
 
-/// Gitea takes `Acme/Web` and `acme/web` for one repository, so two keys that differ only in the case of the name are
-/// equal.
+impl IssueServers {
+    pub fn pull_server(&self, host: PullHost) -> Option<&IssueServer> {
+        self.get(host)
+    }
+}
+
+/// Gitea and GitHub take `Acme/Web` and `acme/web` for one repository, so two keys that differ only in the case of the
+/// name are equal.
 #[derive(Clone)]
 pub struct PullKey {
     host: PullHost,
@@ -37,14 +48,23 @@ pub struct PullKey {
 }
 
 impl PullKey {
-    pub fn gitea(repository: &str, number: u64) -> Option<Self> {
+    /// `repository` is `owner/name`, with the characters that both hosts allow there, so it is safe in a path.
+    pub fn new(host: PullHost, repository: &str, number: u64) -> Option<Self> {
         let (owner, name) = repository.split_once('/')?;
         let valid = is_gitea_name(owner) && is_gitea_name(name) && number > 0;
         valid.then(|| Self {
-            host: PullHost::Gitea,
+            host,
             repository: repository.to_owned(),
             number,
         })
+    }
+
+    pub fn gitea(repository: &str, number: u64) -> Option<Self> {
+        Self::new(PullHost::Gitea, repository, number)
+    }
+
+    pub fn github(repository: &str, number: u64) -> Option<Self> {
+        Self::new(PullHost::GitHub, repository, number)
     }
 
     /// `owner/name`, which is safe in the path of a request
@@ -77,9 +97,11 @@ impl PullKey {
     }
 
     fn parse_stored(text: &str) -> Option<Self> {
-        let shown = strip_prefix_ignoring_case(text, PullHost::Gitea.prefix())?;
-        let (repository, number) = shown.split_once('#')?;
-        Self::gitea(repository, issue_number(number)?)
+        PullHost::ALL.into_iter().find_map(|host| {
+            let shown = strip_prefix_ignoring_case(text, host.prefix())?;
+            let (repository, number) = shown.split_once('#')?;
+            Self::new(host, repository, issue_number(number)?)
+        })
     }
 }
 
@@ -122,23 +144,50 @@ impl<'de> Deserialize<'de> for PullKey {
 }
 
 impl ServerAddress {
+    /// `key` is of this server's host.
     pub fn pull_url(&self, key: &PullKey) -> String {
-        format!("{self}/{}/pulls/{}", key.repository, key.number)
+        let pulls = match key.host {
+            PullHost::Gitea => "pulls",
+            PullHost::GitHub => "pull",
+        };
+        format!("{self}/{}/{pulls}/{}", key.repository, key.number)
     }
 
-    fn pull_at(&self, address: &IssueAddress) -> Option<PullKey> {
+    fn pull_at(&self, host: PullHost, address: &IssueAddress) -> Option<PullKey> {
         let path = address.path_on(self)?;
-        let (repository, number) = path.rsplit_once("/pulls/")?;
-        PullKey::gitea(repository, issue_number(number)?)
+        let (repository, number) = match host {
+            PullHost::Gitea => path.rsplit_once("/pulls/")?,
+            PullHost::GitHub => {
+                let (repository, number) = path.rsplit_once("/pull/")?;
+                let tab = ["/files", "/commits", "/checks"]
+                    .into_iter()
+                    .find_map(|tab| number.strip_suffix(tab));
+                (repository, tab.unwrap_or(number))
+            }
+        };
+        PullKey::new(host, repository, issue_number(number)?)
     }
 }
 
 impl IssueServers {
-    /// The pull request at an address on the connected Gitea server, with or without a query, a fragment, or a slash at
-    /// the end
+    /// The pull request at an address on a connected server, with or without a query, a fragment, or a slash at the
+    /// end. A GitHub address can also end in the tab of the files, the commits, or the checks.
     pub fn pull_at(&self, address: &str) -> Option<PullKey> {
         let address = IssueAddress::parse(address.trim())?;
-        self.gitea.as_ref()?.address.pull_at(&address)
+        PullHost::ALL.into_iter().find_map(|host| {
+            let server = self.pull_server(host)?;
+            server.pull_address(host).pull_at(host, &address)
+        })
+    }
+}
+
+impl IssueServer {
+    /// The settings file can be edited, so GitHub's address is never read from there.
+    pub fn pull_address(&self, host: PullHost) -> ServerAddress {
+        match host {
+            PullHost::Gitea => self.address.clone(),
+            PullHost::GitHub => ServerAddress::github(),
+        }
     }
 }
 
@@ -187,12 +236,68 @@ mod tests {
     }
 
     #[test]
+    fn a_github_pull_request_is_found_at_its_address_on_github_com_only() {
+        let mut servers = gitea("https://git.acme.test/git");
+        let edited = ServerAddress::parse("https://github.example.test").unwrap();
+        servers.github = Some(IssueServer::new(edited));
+        for address in [
+            "https://github.com/acme/web/pull/482",
+            "https://GitHub.com/acme/web/pull/482/",
+            "https://github.com/acme/web/pull/482?w=1#discussion_r1",
+            "https://github.com/acme/web/pull/482/files",
+            "https://github.com/acme/web/pull/482/commits/",
+            "https://github.com/acme/web/pull/482/checks?check_run_id=7",
+        ] {
+            let key = servers.pull_at(address).unwrap();
+            assert_eq!(key.stored(), "github:acme/web#482", "{address}");
+            let server = servers.github.as_ref().unwrap();
+            let url = server.pull_address(PullHost::GitHub).pull_url(&key);
+            assert_eq!(url, "https://github.com/acme/web/pull/482");
+        }
+        let key = servers
+            .pull_at("https://github.com/acme/pull/pull/7")
+            .unwrap();
+        assert_eq!(key.shown(), "acme/pull#7");
+        for address in [
+            "https://github.example.test/acme/web/pull/482",
+            "http://github.com/acme/web/pull/482",
+            "https://github.com/acme/web/pulls/482",
+            "https://github.com/acme/web/issues/482",
+            "https://github.com/acme/web/pull/482/blame",
+            "https://github.com/acme/pull/482",
+            "https://github.com/acme/web/tree/main/pull/482",
+            "https://dana@github.com/acme/web/pull/482",
+        ] {
+            assert_eq!(servers.pull_at(address), None, "{address}");
+        }
+        servers.github = None;
+        assert_eq!(
+            servers.pull_at("https://github.com/acme/web/pull/482"),
+            None
+        );
+        assert_eq!(
+            servers
+                .pull_at("https://git.acme.test/git/acme/web/pulls/482")
+                .map(|key| key.host()),
+            Some(PullHost::Gitea)
+        );
+    }
+
+    #[test]
     fn a_key_is_stored_with_its_host_and_compares_without_the_case_of_the_repository() {
         let key: PullKey = serde_json::from_value("gitea:Acme/Web#482".into()).unwrap();
         assert_eq!(key.shown(), "Acme/Web#482");
         assert_eq!(serde_json::to_value(&key).unwrap(), "gitea:Acme/Web#482");
         assert_eq!(key, PullKey::gitea("acme/web", 482).unwrap());
         assert_ne!(key, PullKey::gitea("acme/web", 483).unwrap());
+        let github: PullKey = serde_json::from_value("GitHub:Acme/Web#482".into()).unwrap();
+        assert_eq!(github.host(), PullHost::GitHub);
+        assert_eq!(github.stored(), "github:Acme/Web#482");
+        assert_eq!(github, PullKey::github("acme/web", 482).unwrap());
+        assert_ne!(
+            github, key,
+            "the same number on another host is another pull request"
+        );
         for text in [
             "acme/web#482",
             "jira:AUTH-1",

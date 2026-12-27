@@ -1,0 +1,49 @@
+{
+  "url": "https://api.github.com/repos/acme/web/pulls/284",
+  "id": 6069510988,
+  "html_url": "https://github.com/acme/web/pull/284",
+  "number": 284,
+  "state": "closed",
+  "locked": false,
+  "title": "docs: sync user and contributor docs with M6 pull requests",
+  "created_at": "2026-12-26T20:38:05Z",
+  "updated_at": "2026-12-27T07:28:20Z",
+  "closed_at": "2026-12-27T07:28:18Z",
+  "merged_at": "2026-12-27T07:28:18Z",
+  "requested_reviewers": [],
+  "requested_teams": [],
+  "draft": false,
+  "merged": true,
+  "mergeable": null,
+  "rebaseable": null,
+  "mergeable_state": "unknown",
+  "user": {
+    "login": "acme",
+    "id": 1,
+    "type": "User"
+  },
+  "head": {
+    "label": "acme:cursor/sync-m6-pr-docs-f854",
+    "ref": "cursor/sync-m6-pr-docs-f854",
+    "sha": "276f6af5c074049714dabc1fab16c85883c521c9",
+    "repo": {
+      "id": 1482076677,
+      "name": "web",
+      "full_name": "acme/web",
+      "private": false,
+      "html_url": "https://github.com/acme/web"
+    }
+  },
+  "base": {
+    "label": "acme:main",
+    "ref": "main",
+    "sha": "1806ac5e2ec6df27c0d36657603632b1f77394d3",
+    "repo": {
+      "id": 1482076677,
+      "name": "web",
+      "full_name": "acme/web",
+      "private": false,
+      "html_url": "https://github.com/acme/web"
+    }
+  }
+}

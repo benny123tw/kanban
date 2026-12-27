@@ -1,0 +1,61 @@
+{
+  "total_count": 4,
+  "check_runs": [
+    {
+      "id": 161017330846,
+      "head_sha": "276f6af5c074049714dabc1fab16c85883c521c9",
+      "html_url": "https://github.com/acme/web/runs/161017330846",
+      "details_url": "https://github.com/acme/web/runs/161017330846",
+      "status": "completed",
+      "conclusion": "success",
+      "started_at": "2026-12-27T07:24:08Z",
+      "completed_at": "2026-12-27T07:24:09Z",
+      "name": "CodeQL",
+      "app": {
+        "slug": "github-advanced-security"
+      }
+    },
+    {
+      "id": 161017222323,
+      "head_sha": "276f6af5c074049714dabc1fab16c85883c521c9",
+      "html_url": "https://github.com/acme/web/actions/runs/52074665143/job/161017222323",
+      "details_url": "https://github.com/acme/web/actions/runs/52074665143/job/161017222323",
+      "status": "completed",
+      "conclusion": "skipped",
+      "started_at": "2026-12-27T07:23:48Z",
+      "completed_at": "2026-12-27T07:23:47Z",
+      "name": "Mac build and test",
+      "app": {
+        "slug": "github-actions"
+      }
+    },
+    {
+      "id": 161017221877,
+      "head_sha": "276f6af5c074049714dabc1fab16c85883c521c9",
+      "html_url": "https://github.com/acme/web/actions/runs/52074665143/job/161017221877",
+      "details_url": "https://github.com/acme/web/actions/runs/52074665143/job/161017221877",
+      "status": "completed",
+      "conclusion": "skipped",
+      "started_at": "2026-12-27T07:23:48Z",
+      "completed_at": "2026-12-27T07:23:47Z",
+      "name": "Mac app and cask",
+      "app": {
+        "slug": "github-actions"
+      }
+    },
+    {
+      "id": 161017221871,
+      "head_sha": "276f6af5c074049714dabc1fab16c85883c521c9",
+      "html_url": "https://github.com/acme/web/actions/runs/52074665143/job/161017221871",
+      "details_url": "https://github.com/acme/web/actions/runs/52074665143/job/161017221871",
+      "status": "completed",
+      "conclusion": "skipped",
+      "started_at": "2026-12-27T07:23:48Z",
+      "completed_at": "2026-12-27T07:23:47Z",
+      "name": "Cask style",
+      "app": {
+        "slug": "github-actions"
+      }
+    }
+  ]
+}

@@ -13,6 +13,7 @@ use crate::config_file::{read_versioned, replace_json};
 use crate::error::BoardError;
 use crate::lock::FileLock;
 use crate::paths::{ISSUE_SERVERS_FILE, ISSUE_SERVERS_LOCK_FILE};
+use crate::pulls::PullHost;
 use crate::reader::FileFingerprint;
 
 const VERSION: u64 = 1;
@@ -107,26 +108,69 @@ impl<'de> Deserialize<'de> for Fingerprint {
     }
 }
 
+/// What a connected server is. Jira and Gitea have issues, and Gitea and GitHub have pull requests.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum ServerSystem {
+    Jira,
+    Gitea,
+    GitHub,
+}
+
+impl ServerSystem {
+    pub const ALL: [Self; 3] = [Self::Jira, Self::Gitea, Self::GitHub];
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Jira => "Jira",
+            Self::Gitea => "Gitea",
+            Self::GitHub => "GitHub",
+        }
+    }
+}
+
+impl From<IssueSystem> for ServerSystem {
+    fn from(system: IssueSystem) -> Self {
+        match system {
+            IssueSystem::Jira => Self::Jira,
+            IssueSystem::Gitea => Self::Gitea,
+        }
+    }
+}
+
+impl From<PullHost> for ServerSystem {
+    fn from(host: PullHost) -> Self {
+        match host {
+            PullHost::Gitea => Self::Gitea,
+            PullHost::GitHub => Self::GitHub,
+        }
+    }
+}
+
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct IssueServers {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub jira: Option<IssueServer>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub gitea: Option<IssueServer>,
+    /// Always at `https://github.com`. A version without it keeps it among the fields that it does not know.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub github: Option<IssueServer>,
 }
 
 impl IssueServers {
-    pub fn get(&self, system: IssueSystem) -> Option<&IssueServer> {
-        match system {
-            IssueSystem::Jira => self.jira.as_ref(),
-            IssueSystem::Gitea => self.gitea.as_ref(),
+    pub fn get(&self, system: impl Into<ServerSystem>) -> Option<&IssueServer> {
+        match system.into() {
+            ServerSystem::Jira => self.jira.as_ref(),
+            ServerSystem::Gitea => self.gitea.as_ref(),
+            ServerSystem::GitHub => self.github.as_ref(),
         }
     }
 
-    fn slot(&mut self, system: IssueSystem) -> &mut Option<IssueServer> {
+    fn slot(&mut self, system: ServerSystem) -> &mut Option<IssueServer> {
         match system {
-            IssueSystem::Jira => &mut self.jira,
-            IssueSystem::Gitea => &mut self.gitea,
+            ServerSystem::Jira => &mut self.jira,
+            ServerSystem::Gitea => &mut self.gitea,
+            ServerSystem::GitHub => &mut self.github,
         }
     }
 
@@ -187,22 +231,28 @@ impl IssueServerStore {
 
     pub fn connect(
         &self,
-        system: IssueSystem,
+        system: impl Into<ServerSystem>,
         server: IssueServer,
     ) -> Result<Option<IssueServer>, BoardError> {
-        self.change(|servers| servers.slot(system).replace(server))
+        self.change(|servers| servers.slot(system.into()).replace(server))
     }
 
-    pub fn disconnect(&self, system: IssueSystem, id: &str) -> Result<(), BoardError> {
+    pub fn disconnect(&self, system: impl Into<ServerSystem>, id: &str) -> Result<(), BoardError> {
         self.change(|servers| {
-            servers.slot(system).take_if(|server| server.id == id);
+            servers
+                .slot(system.into())
+                .take_if(|server| server.id == id);
         })
     }
 
-    pub fn stop_trusting(&self, system: IssueSystem, id: &str) -> Result<(), BoardError> {
+    pub fn stop_trusting(
+        &self,
+        system: impl Into<ServerSystem>,
+        id: &str,
+    ) -> Result<(), BoardError> {
         self.change(|servers| {
             if let Some(server) = servers
-                .slot(system)
+                .slot(system.into())
                 .as_mut()
                 .filter(|server| server.id == id)
             {

@@ -305,7 +305,7 @@ fn a_refresh_publishes_only_what_changed_on_the_board() {
     let (send, changes) = mpsc::channel();
     board.start(Arc::new(Changes(Mutex::new(send)))).unwrap();
     let (first, snapshot) = next(&changes).unwrap();
-    assert_eq!(snapshot.issue_servers[0].system, IssueSystem::Jira);
+    assert_eq!(snapshot.issue_servers[0].system, ServerSystem::Jira);
     let before = snapshot.tasks[0].issue.clone().unwrap();
 
     thread::sleep(Duration::from_millis(2));

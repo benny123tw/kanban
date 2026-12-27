@@ -1,11 +1,14 @@
+use std::num::NonZeroU64;
 use std::time::Duration;
 
 use kanban_core::issues::{
-    Fingerprint, IssueServer, IssueServerStore, IssueServers, ServerAddress, TrustedCertificate,
+    Fingerprint, IssueServer, IssueServerStore, IssueServers, ServerAddress, ServerSystem,
+    TrustedCertificate,
 };
 use kanban_core::{now_ms, BoardError, IssueKey, IssueProblem, IssueSystem, IssueValues, TypedKey};
 use serde::de::IgnoredAny;
 use serde::Deserialize;
+use ureq::http::header::{HeaderName, ACCEPT};
 use ureq::http::HeaderValue;
 use ureq::Proxy;
 
@@ -20,11 +23,21 @@ const MAX_TEXT_CHARS: usize = 300;
 pub struct Issues<S> {
     pub(crate) servers: IssueServerStore,
     tokens: S,
+    github_api: ServerAddress,
 }
 
 impl<S: TokenStore> Issues<S> {
     pub fn new(servers: IssueServerStore, tokens: S) -> Self {
-        Self { servers, tokens }
+        Self {
+            servers,
+            tokens,
+            github_api: ServerAddress::github_api(),
+        }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn with_github_api(self, github_api: ServerAddress) -> Self {
+        Self { github_api, ..self }
     }
 
     pub fn servers(&self) -> Result<IssueServers, IssueError> {
@@ -64,10 +77,11 @@ impl<S: TokenStore> Issues<S> {
     /// and saves nothing. [`Issues::save`] then makes it a new connection.
     pub fn check_certificate(
         &self,
-        system: IssueSystem,
+        system: impl Into<ServerSystem>,
         reviewed_server_id: &str,
         certificate: TrustedCertificate,
     ) -> Result<CheckedServer, IssueError> {
+        let system = system.into();
         let servers = self.servers()?;
         let server = servers
             .get(system)
@@ -83,14 +97,16 @@ impl<S: TokenStore> Issues<S> {
         CheckedServer::check(system, server.address.clone(), token, Some(certificate))
     }
 
-    pub fn stop_trusting(&self, system: IssueSystem) -> Result<(), IssueError> {
+    pub fn stop_trusting(&self, system: impl Into<ServerSystem>) -> Result<(), IssueError> {
+        let system = system.into();
         if let Some(server) = self.servers()?.get(system) {
             self.servers.stop_trusting(system, &server.id)?;
         }
         Ok(())
     }
 
-    pub fn disconnect(&self, system: IssueSystem) -> Result<(), IssueError> {
+    pub fn disconnect(&self, system: impl Into<ServerSystem>) -> Result<(), IssueError> {
+        let system = system.into();
         if let Some(server) = self.servers()?.get(system) {
             self.tokens.delete(server)?;
             self.servers.disconnect(system, &server.id)?;
@@ -109,7 +125,8 @@ impl<S: TokenStore> Issues<S> {
         }
     }
 
-    pub fn open(&self, system: IssueSystem) -> Result<Connection, IssueError> {
+    pub fn open(&self, system: impl Into<ServerSystem>) -> Result<Connection, IssueError> {
+        let system = system.into();
         let servers = self.servers()?;
         let server = servers
             .get(system)
@@ -119,42 +136,62 @@ impl<S: TokenStore> Issues<S> {
 
     pub(crate) fn open_server(
         &self,
-        system: IssueSystem,
+        system: ServerSystem,
         server: &IssueServer,
     ) -> Result<Connection, IssueError> {
         let token = self.token(system, server)?;
         let trusted = server.trusted_certificate.as_ref();
         let trusted = trusted.map(|certificate| certificate.sha256);
-        Ok(Connection::new(
-            system,
-            server.address.clone(),
-            &token,
-            trusted,
-        ))
+        let api = match system {
+            ServerSystem::GitHub => self.github_api.clone(),
+            ServerSystem::Jira | ServerSystem::Gitea => server.address.clone(),
+        };
+        let address = server.address.clone();
+        Ok(Connection::new(system, address, api, &token, trusted))
     }
 
-    fn token(&self, system: IssueSystem, server: &IssueServer) -> Result<Token, IssueError> {
+    fn token(&self, system: ServerSystem, server: &IssueServer) -> Result<Token, IssueError> {
         let token = self.tokens.read(server)?;
         token.ok_or_else(|| IssueError::NoToken(system, server.address.clone()))
     }
 }
 
 pub struct CheckedServer {
-    system: IssueSystem,
+    system: ServerSystem,
     address: ServerAddress,
     token: Token,
     trusted: Option<TrustedCertificate>,
 }
 
 impl CheckedServer {
+    /// GitHub is always at `https://github.com`, whatever `address` says, and has a certificate that macOS trusts.
     pub fn check(
-        system: IssueSystem,
+        system: impl Into<ServerSystem>,
         address: ServerAddress,
         token: Token,
         trusted: Option<TrustedCertificate>,
     ) -> Result<Self, IssueError> {
+        let system = system.into();
+        let api = match system {
+            ServerSystem::GitHub => ServerAddress::github_api(),
+            ServerSystem::Jira | ServerSystem::Gitea => address.clone(),
+        };
+        Self::check_at(system, address, api, token, trusted)
+    }
+
+    pub(crate) fn check_at(
+        system: ServerSystem,
+        address: ServerAddress,
+        api: ServerAddress,
+        token: Token,
+        trusted: Option<TrustedCertificate>,
+    ) -> Result<Self, IssueError> {
+        let (address, trusted) = match system {
+            ServerSystem::GitHub => (ServerAddress::github(), None),
+            ServerSystem::Jira | ServerSystem::Gitea => (address, trusted),
+        };
         let fingerprint = trusted.as_ref().map(|certificate| certificate.sha256);
-        let connection = Connection::new(system, address.clone(), &token, fingerprint);
+        let connection = Connection::new(system, address.clone(), api, &token, fingerprint);
         connection.check()?;
         Ok(Self {
             system,
@@ -164,70 +201,116 @@ impl CheckedServer {
         })
     }
 
-    pub fn system(&self) -> IssueSystem {
+    pub fn system(&self) -> ServerSystem {
         self.system
     }
 }
 
-pub fn token_page(system: IssueSystem, address: &ServerAddress) -> String {
-    let path = match system {
-        IssueSystem::Jira => {
+pub fn token_page(system: impl Into<ServerSystem>, address: &ServerAddress) -> String {
+    let path = match system.into() {
+        ServerSystem::Jira => {
             "/secure/ViewProfile.jspa?selectedTab=com.atlassian.pats.pats-plugin:jira-user-personal-access-tokens"
         }
-        IssueSystem::Gitea => "/user/settings/applications",
+        ServerSystem::Gitea => "/user/settings/applications",
+        // A classic token, because GitHub doesn't let a fine-grained one read checks.
+        ServerSystem::GitHub => {
+            return format!("{}/settings/tokens/new?description=Kanban&scopes=repo", ServerAddress::github())
+        }
     };
     format!("{address}{path}")
 }
 
 pub struct Connection {
-    system: IssueSystem,
+    system: ServerSystem,
+    /// The address of the server, which GitHub's API is not at
+    address: ServerAddress,
     client: Client,
 }
 
 impl Connection {
     fn new(
-        system: IssueSystem,
+        system: ServerSystem,
         address: ServerAddress,
+        api: ServerAddress,
         token: &Token,
         trusted: Option<Fingerprint>,
     ) -> Self {
-        Self::with(
-            system,
-            address,
-            token,
-            trusted,
-            Proxy::try_from_env(),
-            TIMEOUT,
-        )
+        let proxy = Proxy::try_from_env();
+        Self::at(system, address, api, token, trusted, proxy, TIMEOUT)
     }
 
-    fn with(
-        system: IssueSystem,
+    #[cfg(test)]
+    pub(crate) fn with(
+        system: impl Into<ServerSystem>,
         address: ServerAddress,
         token: &Token,
         trusted: Option<Fingerprint>,
         proxy: Option<Proxy>,
         timeout: Duration,
     ) -> Self {
+        let system = system.into();
+        Self::at(
+            system,
+            address.clone(),
+            address,
+            token,
+            trusted,
+            proxy,
+            timeout,
+        )
+    }
+
+    /// `api` is where the requests go, which is `address` but for GitHub.
+    pub(crate) fn at(
+        system: ServerSystem,
+        address: ServerAddress,
+        api: ServerAddress,
+        token: &Token,
+        trusted: Option<Fingerprint>,
+        proxy: Option<Proxy>,
+        timeout: Duration,
+    ) -> Self {
         let scheme = match system {
-            IssueSystem::Jira => "Bearer",
-            IssueSystem::Gitea => "token",
+            ServerSystem::Jira | ServerSystem::GitHub => "Bearer",
+            ServerSystem::Gitea => "token",
         };
         let authorization = HeaderValue::from_str(&format!("{scheme} {}", token.secret()))
             .expect("a token is visible ASCII");
+        let headers = match system {
+            ServerSystem::Jira | ServerSystem::Gitea => Vec::new(),
+            ServerSystem::GitHub => vec![
+                (
+                    ACCEPT,
+                    HeaderValue::from_static("application/vnd.github+json"),
+                ),
+                (
+                    HeaderName::from_static("x-github-api-version"),
+                    HeaderValue::from_static("2022-11-28"),
+                ),
+            ],
+        };
         Self {
             system,
-            client: Client::new(address, authorization, trusted, proxy, timeout),
+            address,
+            client: Client::new(api, authorization, headers, trusted, proxy, timeout),
         }
+    }
+
+    pub(crate) fn system(&self) -> ServerSystem {
+        self.system
     }
 
     pub(crate) fn client(&self) -> &Client {
         &self.client
     }
 
+    pub(crate) fn address(&self) -> &ServerAddress {
+        &self.address
+    }
+
     pub fn check(&self) -> Result<(), IssueError> {
         let answer = match self.system {
-            IssueSystem::Jira => {
+            ServerSystem::Jira => {
                 #[derive(Deserialize)]
                 struct Myself {
                     #[serde(rename = "displayName")]
@@ -236,10 +319,19 @@ impl Connection {
                 self.client.get("/rest/api/2/myself").map(|_: Myself| ())
             }
             // It needs the issue permission alone. The other endpoints that take a token need more.
-            IssueSystem::Gitea => self
+            ServerSystem::Gitea => self
                 .client
                 .get("/api/v1/repos/issues/search?limit=1")
                 .map(|_: Vec<IgnoredAny>| ()),
+            // Any token that GitHub takes may ask it.
+            ServerSystem::GitHub => {
+                #[derive(Deserialize)]
+                struct User {
+                    #[serde(rename = "login")]
+                    _login: String,
+                }
+                self.client.get("/user").map(|_: User| ())
+            }
         };
         answer.map_err(|failure| self.error(None, failure).into())
     }
@@ -253,14 +345,20 @@ impl Connection {
         answer.map_err(|failure| self.error(Some(key), failure))
     }
 
-    fn error(&self, key: Option<&IssueKey>, failure: Failure) -> ServerError {
+    pub(crate) fn error(&self, key: Option<&IssueKey>, failure: Failure) -> ServerError {
+        let mut refusal = failure.refusal;
+        if self.system == ServerSystem::GitHub {
+            // github.com has a certificate that macOS trusts, so one that it refuses is never offered.
+            refusal.iter_mut().for_each(|refusal| refusal.offer = None);
+        }
         ServerError {
             system: self.system,
-            address: self.client.address().clone(),
+            address: self.address.clone(),
             key: key.cloned(),
             problem: failure.problem,
             ts_ms: now_ms(),
-            refusal: failure.refusal,
+            refusal,
+            retry_at_ms: failure.retry_at_ms.and_then(NonZeroU64::new),
         }
     }
 
@@ -365,7 +463,7 @@ impl Connection {
                 .map(|name| one_line(&name))
                 .filter(|name| !name.is_empty()),
             // Built from the configured address, because the answer could name any other one.
-            url: self.client.address().issue_url(&key),
+            url: self.address.issue_url(&key),
             key,
             read_ms: now_ms(),
         }

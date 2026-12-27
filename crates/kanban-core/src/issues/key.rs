@@ -243,6 +243,21 @@ impl ServerAddress {
             })
     }
 
+    /// GitHub is always at this address, which names its token in the keychain. Its API is at another one.
+    pub fn github() -> Self {
+        Self {
+            origin: "https://github.com".to_owned(),
+            path: String::new(),
+        }
+    }
+
+    pub fn github_api() -> Self {
+        Self {
+            origin: "https://api.github.com".to_owned(),
+            path: String::new(),
+        }
+    }
+
     /// A token goes to no other origin.
     pub fn origin(&self) -> &str {
         &self.origin

@@ -43,7 +43,7 @@ pub use issues::{
 };
 pub use lock::LOCK_STALE_AFTER;
 pub use projects::{Project, ProjectCommand, ProjectStore, Repository, Scope};
-pub use pulls::{PullKey, PullState, PullStatus, PullValues, TaskPull};
+pub use pulls::{PullHost, PullKey, PullState, PullStatus, PullValues, TaskPull};
 pub use recap::{Recap, RecapPolicy, RecapSource};
 pub use schema::{Agent, Event, Kind};
 pub use seen::{Seen, SeenMark, SeenSource, SeenStore, SeenSubject};
@@ -127,7 +127,8 @@ impl BoardLogs {
         pulls::fill_pulls(snapshot, &self.ledger, copies, servers, from_branches);
     }
 
-    /// `snapshot` has the pull requests from [`Self::add_pulls`]. `origin` reads the Git remote of a repository ID.
+    /// `snapshot` has the pull requests from [`Self::add_pulls`]. `origin` reads the Git remote of a repository ID. One
+    /// for each connected host.
     pub fn pulls_to_read(
         &self,
         snapshot: &BoardSnapshot,
@@ -135,7 +136,7 @@ impl BoardLogs {
         servers: &IssueServers,
         from_branches: bool,
         origin: impl FnMut(&str) -> Option<GitRemote>,
-    ) -> Option<PullsToRead> {
+    ) -> Vec<PullsToRead> {
         pulls::pulls_to_read(
             snapshot,
             &self.ledger,

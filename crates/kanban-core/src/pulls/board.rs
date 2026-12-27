@@ -6,7 +6,7 @@ use super::key::{PullHost, PullKey};
 use super::values::PullState;
 use crate::board::{BoardSnapshot, TaskView};
 use crate::git::is_default_branch;
-use crate::issues::{GitRemote, IssueProblem, IssueServers};
+use crate::issues::{GitRemote, IssueProblem, IssueServer, IssueServers};
 use crate::task::{TaskLedger, TaskStatus};
 use crate::DAY_MS;
 
@@ -33,9 +33,10 @@ pub struct RepositoryToList {
     pub branches: Vec<TaskBranch>,
 }
 
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PullsToRead {
-    /// The ID of the Gitea connection
+    pub host: PullHost,
+    /// The ID of the connection to the host
     pub server: String,
     pub repositories: Vec<RepositoryToList>,
     /// Pull requests that can still change, the one that most needs a read first
@@ -75,6 +76,14 @@ fn is_of_another_task(pull: &TaskPull, task: &TaskView) -> bool {
     !pull.added && closed_ms.is_some_and(|closed_ms| closed_ms < task.created_ms)
 }
 
+/// The connections whose listings count
+fn listing_servers(servers: &IssueServers, from_branches: bool) -> Vec<(PullHost, &IssueServer)> {
+    let connected = PullHost::ALL.into_iter().filter(|_| from_branches);
+    connected
+        .filter_map(|host| Some((host, servers.pull_server(host)?)))
+        .collect()
+}
+
 /// With `from_branches` off only the pull requests added by hand count.
 pub(crate) fn fill_pulls(
     snapshot: &mut BoardSnapshot,
@@ -83,7 +92,7 @@ pub(crate) fn fill_pulls(
     servers: &IssueServers,
     from_branches: bool,
 ) {
-    let gitea = servers.gitea.as_ref().filter(|_| from_branches);
+    let listing_servers = listing_servers(servers, from_branches);
     let tasks = snapshot
         .tasks
         .iter_mut()
@@ -97,9 +106,9 @@ pub(crate) fn fill_pulls(
             .into_iter()
             .map(|branch| (branch.repo_id, branch.branch))
             .collect();
-        let listings = gitea
-            .into_iter()
-            .flat_map(|gitea| copies.listings_of(&task.id, &branches, &gitea.id));
+        let listings = listing_servers
+            .iter()
+            .flat_map(|(_, server)| copies.listings_of(&task.id, &branches, &server.id));
         let found = listings.flat_map(|listing| &listing.pulls);
         let keys = added.chain(found.map(|key| (key.clone(), false)));
         let mut pulls = copies.task_pulls(keys, &saved.declined_pulls);
@@ -125,9 +134,7 @@ impl TaskPull {
     /// Only what Kanban can still learn more about holds: a pull request of a connected server that it did not fail to
     /// find, read in the last 30 days, or never read and the task done in the last 30 days.
     fn hold(&self, servers: &IssueServers, done_ms: u64, now_ms: u64) -> Option<PullHold> {
-        let connected = match self.key.host() {
-            PullHost::Gitea => servers.gitea.is_some(),
-        };
+        let connected = servers.pull_server(self.key.host()).is_some();
         let not_found = self.last_try.and_then(|last| last.problem) == Some(IssueProblem::NotFound);
         if !connected || not_found {
             return None;
@@ -208,9 +215,20 @@ fn branch_tasks<'a>(
     branch_tasks
 }
 
-/// The repository of each open task's branches, and the pull requests that can still change. First come those of the
-/// open tasks, then those that keep a done task out of automatic archiving, and last the closed ones of open tasks once
-/// an hour. Within each, the one tried longest ago comes first. Archived tasks wait until they are restored.
+impl GitRemote {
+    fn repository_for(&self, host: PullHost, server: &IssueServer) -> Option<&str> {
+        let repository = match host {
+            PullHost::Gitea => self.repository_on(&server.address),
+            PullHost::GitHub => self.repository_on_github(),
+        };
+        repository.filter(|repository| PullKey::is_repository(repository))
+    }
+}
+
+/// For each connected host, the repository of each open task's branches there, and the pull requests that can still
+/// change. First come those of the open tasks, then those that keep a done task out of automatic archiving, and last
+/// the closed ones of open tasks once an hour. Within each, the one tried longest ago comes first. Archived tasks wait
+/// until they are restored.
 pub(crate) fn pulls_to_read(
     snapshot: &BoardSnapshot,
     ledger: &TaskLedger,
@@ -218,46 +236,106 @@ pub(crate) fn pulls_to_read(
     servers: &IssueServers,
     from_branches: bool,
     mut origin: impl FnMut(&str) -> Option<GitRemote>,
-) -> Option<PullsToRead> {
-    let gitea = servers.gitea.as_ref()?;
+) -> Vec<PullsToRead> {
     let open_tasks = snapshot
         .tasks
         .iter()
         .filter(|task| task.status != TaskStatus::Done);
-    let mut repositories: Vec<RepositoryToList> = Vec::new();
+    let branches: Vec<TaskBranch> = open_tasks
+        .flat_map(task_branches)
+        .filter(|_| from_branches)
+        .collect();
     let mut origins: HashMap<String, Option<GitRemote>> = HashMap::new();
-    for branch in open_tasks.flat_map(task_branches).filter(|_| from_branches) {
-        let origin = origins
-            .entry(branch.repo_id.clone())
-            .or_insert_with(|| origin(&branch.repo_id));
-        let repository = origin
-            .as_ref()
-            .and_then(|o| o.repository_on(&gitea.address));
-        let Some(repository) = repository.filter(|r| PullKey::is_repository(r)) else {
+    for branch in &branches {
+        if !origins.contains_key(&branch.repo_id) {
+            origins.insert(branch.repo_id.clone(), origin(&branch.repo_id));
+        }
+    }
+    let host_reads = PullHost::ALL.into_iter().filter_map(|host| {
+        let server = servers.pull_server(host)?;
+        let repositories = repositories_to_list(&branches, &origins, copies, host, server);
+        Some((host, server, repositories))
+    });
+    let host_reads: Vec<_> = host_reads.collect();
+    if host_reads.is_empty() {
+        return Vec::new();
+    }
+    let wanted: HashSet<&PullKey> = snapshot
+        .tasks
+        .iter()
+        .flat_map(|t| &t.pulls)
+        .map(|p| &p.key)
+        .collect();
+    let declined = ledger.tasks.iter().flat_map(|task| &task.declined_pulls);
+    let declined: HashSet<PullKey> = declined
+        .filter(|key| !wanted.contains(key))
+        .cloned()
+        .collect();
+    let all_tasks = snapshot.tasks.iter().chain(&snapshot.archived_tasks);
+    let branch_tasks = branch_tasks(all_tasks);
+    host_reads
+        .into_iter()
+        .map(|(host, server, repositories)| PullsToRead {
+            host,
+            server: server.id.clone(),
+            repositories,
+            pulls: changeable_pulls(snapshot, servers, host),
+            declined: declined
+                .iter()
+                .filter(|key| key.host() == host)
+                .cloned()
+                .collect(),
+            branch_tasks: branch_tasks.clone(),
+        })
+        .collect()
+}
+
+/// A round lists the repositories that were listed longest ago first.
+fn repositories_to_list(
+    branches: &[TaskBranch],
+    origins: &HashMap<String, Option<GitRemote>>,
+    copies: &PullCopies,
+    host: PullHost,
+    server: &IssueServer,
+) -> Vec<RepositoryToList> {
+    let mut repositories: Vec<RepositoryToList> = Vec::new();
+    for branch in branches {
+        let origin = origins.get(&branch.repo_id).and_then(Option::as_ref);
+        let Some(repository) = origin.and_then(|o| o.repository_for(host, server)) else {
             continue;
         };
         let listed = repositories
             .iter_mut()
             .find(|r| r.repository.eq_ignore_ascii_case(repository));
         match listed {
-            Some(listed) if !listed.branches.contains(&branch) => listed.branches.push(branch),
+            Some(listed) if !listed.branches.contains(branch) => {
+                listed.branches.push(branch.clone())
+            }
             Some(_) => {}
             None => repositories.push(RepositoryToList {
                 repository: repository.to_owned(),
-                branches: vec![branch],
+                branches: vec![branch.clone()],
             }),
         }
     }
     let listed_ms = |repository: &RepositoryToList| {
         let listings = repository.branches.iter().map(|branch| {
-            let listing = copies.listing(&branch.repo_id, &branch.branch, &gitea.id);
+            let listing = copies.listing(&branch.repo_id, &branch.branch, &server.id);
             listing.map_or(0, |listing| listing.listed_ms)
         });
         listings.min().unwrap_or_default()
     };
     repositories.sort_by_cached_key(listed_ms);
     repositories.truncate(MAX_REPOSITORIES);
+    repositories
+}
 
+/// The pull requests of `host` that can still change, the one that most needs a read first
+fn changeable_pulls(
+    snapshot: &BoardSnapshot,
+    servers: &IssueServers,
+    host: PullHost,
+) -> Vec<PullKey> {
     let tried_ms = |pull: &TaskPull| pull.last_try.map_or(0, |last| last.ts_ms);
     let rank = |pull: &TaskPull, done_ms: Option<u64>| {
         let state = pull.values.as_ref().map(|values| values.state);
@@ -281,7 +359,7 @@ pub(crate) fn pulls_to_read(
             TaskStatus::Done => Some(task.done_ms.unwrap_or_default()),
             _ => None,
         };
-        for pull in &task.pulls {
+        for pull in task.pulls.iter().filter(|pull| pull.key.host() == host) {
             let Some(rank) = rank(pull, done_ms) else {
                 continue;
             };
@@ -296,28 +374,10 @@ pub(crate) fn pulls_to_read(
         (*rank, pull.last_try.map(|last| last.ts_ms), read_ms)
     });
     pulls.truncate(PULLS_PER_ROUND);
-
-    let wanted: HashSet<&PullKey> = snapshot
-        .tasks
-        .iter()
-        .flat_map(|t| &t.pulls)
-        .map(|p| &p.key)
-        .collect();
-    let declined = ledger.tasks.iter().flat_map(|task| &task.declined_pulls);
-    let all_tasks = snapshot.tasks.iter().chain(&snapshot.archived_tasks);
-    Some(PullsToRead {
-        server: gitea.id.clone(),
-        repositories,
-        pulls: pulls
-            .into_iter()
-            .map(|(_, pull)| pull.key.clone())
-            .collect(),
-        declined: declined
-            .filter(|key| !wanted.contains(key))
-            .cloned()
-            .collect(),
-        branch_tasks: branch_tasks(all_tasks),
-    })
+    pulls
+        .into_iter()
+        .map(|(_, pull)| pull.key.clone())
+        .collect()
 }
 
 /// The Git directories whose `origin` [`pulls_to_read`] asks for
@@ -326,7 +386,7 @@ pub fn pull_remotes_to_read(
     servers: &IssueServers,
     from_branches: bool,
 ) -> Vec<String> {
-    if servers.gitea.is_none() || !from_branches {
+    if listing_servers(servers, from_branches).is_empty() {
         return Vec::new();
     }
     let open_tasks = snapshot

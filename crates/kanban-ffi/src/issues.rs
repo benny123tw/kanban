@@ -30,6 +30,40 @@ impl From<core::IssueSystem> for IssueSystem {
     }
 }
 
+/// What Kanban connects to: the servers of issues, and GitHub, which it reads pull requests from
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, uniffi::Enum)]
+pub enum ServerSystem {
+    Jira,
+    Gitea,
+    Github,
+}
+
+impl From<ServerSystem> for core::ServerSystem {
+    fn from(system: ServerSystem) -> Self {
+        match system {
+            ServerSystem::Jira => Self::Jira,
+            ServerSystem::Gitea => Self::Gitea,
+            ServerSystem::Github => Self::GitHub,
+        }
+    }
+}
+
+impl From<core::ServerSystem> for ServerSystem {
+    fn from(system: core::ServerSystem) -> Self {
+        match system {
+            core::ServerSystem::Jira => Self::Jira,
+            core::ServerSystem::Gitea => Self::Gitea,
+            core::ServerSystem::GitHub => Self::Github,
+        }
+    }
+}
+
+impl From<IssueSystem> for ServerSystem {
+    fn from(system: IssueSystem) -> Self {
+        core::ServerSystem::from(core::IssueSystem::from(system)).into()
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
 pub struct IssueServerAddress {
     pub url: String,
@@ -40,7 +74,7 @@ pub struct IssueServerAddress {
 }
 
 impl IssueServerAddress {
-    fn new(system: core::IssueSystem, address: &core::ServerAddress) -> Self {
+    fn new(system: core::ServerSystem, address: &core::ServerAddress) -> Self {
         Self {
             url: address.to_string(),
             host: address.host().to_owned(),
@@ -50,22 +84,26 @@ impl IssueServerAddress {
     }
 }
 
+/// GitHub's is always `https://github.com`, whatever `text` says.
 #[uniffi::export]
-pub fn issue_server_address(system: IssueSystem, text: String) -> Option<IssueServerAddress> {
-    let address = core::ServerAddress::parse(&text).ok()?;
+pub fn issue_server_address(system: ServerSystem, text: String) -> Option<IssueServerAddress> {
+    let address = match system {
+        ServerSystem::Github => core::ServerAddress::github(),
+        ServerSystem::Jira | ServerSystem::Gitea => core::ServerAddress::parse(&text).ok()?,
+    };
     Some(IssueServerAddress::new(system.into(), &address))
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
 pub struct IssueServer {
     pub id: String,
-    pub system: IssueSystem,
+    pub system: ServerSystem,
     pub address: IssueServerAddress,
     pub trusted_certificate: Option<TrustedCertificate>,
 }
 
 impl IssueServer {
-    fn new(system: core::IssueSystem, server: &core::IssueServer) -> Self {
+    fn new(system: core::ServerSystem, server: &core::IssueServer) -> Self {
         Self {
             id: server.id.clone(),
             system: system.into(),
@@ -75,7 +113,7 @@ impl IssueServer {
     }
 
     pub(crate) fn all(servers: &core::IssueServers) -> Vec<Self> {
-        core::IssueSystem::ALL
+        core::ServerSystem::ALL
             .into_iter()
             .filter_map(|system| Some(Self::new(system, servers.get(system)?)))
             .collect()
@@ -463,26 +501,31 @@ impl IssueConnections {
         Ok(IssueServer::all(&self.issues.servers()?))
     }
 
-    pub fn check(&self, system: IssueSystem) -> Result<(), IssueConnectionError> {
-        Ok(self.issues.open(system.into())?.check()?)
+    pub fn check(&self, system: ServerSystem) -> Result<(), IssueConnectionError> {
+        Ok(self
+            .issues
+            .open(core::ServerSystem::from(system))?
+            .check()?)
     }
 
-    /// Saves nothing until `save`.
+    /// Saves nothing until `save`. GitHub takes no address and no certificate to trust.
     pub fn connect(
         &self,
-        system: IssueSystem,
+        system: ServerSystem,
         address: String,
         token: String,
         trusted: Option<TrustedCertificate>,
     ) -> Result<Arc<CheckedIssueServer>, IssueConnectionError> {
-        let address = core::ServerAddress::parse(&address).map_err(|error| {
-            IssueConnectionError::Address {
-                message: format!(
-                    "{} Use one such as https://{}.example.com, without a user name or a query.",
-                    sentence(&error),
-                    core::IssueSystem::from(system).name().to_lowercase()
-                ),
-            }
+        let address = match system {
+            ServerSystem::Github => Ok(core::ServerAddress::github()),
+            ServerSystem::Jira | ServerSystem::Gitea => core::ServerAddress::parse(&address),
+        };
+        let address = address.map_err(|error| IssueConnectionError::Address {
+            message: format!(
+                "{} Use one such as https://{}.example.com, without a user name or a query.",
+                sentence(&error),
+                core::ServerSystem::from(system).name().to_lowercase()
+            ),
         })?;
         let token = Token::parse(&token).map_err(|error| IssueConnectionError::Token {
             message: sentence(&error),
@@ -490,7 +533,8 @@ impl IssueConnections {
         let trusted = trusted
             .map(core::TrustedCertificate::try_from)
             .transpose()?;
-        let checked = CheckedServer::check(system.into(), address, token, trusted)?;
+        let checked =
+            CheckedServer::check(core::ServerSystem::from(system), address, token, trusted)?;
         Ok(Arc::new(CheckedIssueServer(checked)))
     }
 
@@ -498,19 +542,23 @@ impl IssueConnections {
     /// trusts, and saves nothing. `save` then makes it a new connection.
     pub fn check_certificate(
         &self,
-        system: IssueSystem,
+        system: ServerSystem,
         reviewed_server_id: String,
         certificate: TrustedCertificate,
     ) -> Result<Arc<CheckedIssueServer>, IssueConnectionError> {
         let certificate = certificate.try_into()?;
-        let checked =
-            self.issues
-                .check_certificate(system.into(), &reviewed_server_id, certificate)?;
+        let checked = self.issues.check_certificate(
+            core::ServerSystem::from(system),
+            &reviewed_server_id,
+            certificate,
+        )?;
         Ok(Arc::new(CheckedIssueServer(checked)))
     }
 
-    pub fn stop_trusting(&self, system: IssueSystem) -> Result<(), IssueConnectionError> {
-        Ok(self.issues.stop_trusting(system.into())?)
+    pub fn stop_trusting(&self, system: ServerSystem) -> Result<(), IssueConnectionError> {
+        Ok(self
+            .issues
+            .stop_trusting(core::ServerSystem::from(system))?)
     }
 
     pub fn save(
@@ -521,8 +569,8 @@ impl IssueConnections {
         Ok(IssueServer::new(checked.0.system(), &server))
     }
 
-    pub fn disconnect(&self, system: IssueSystem) -> Result<(), IssueConnectionError> {
-        Ok(self.issues.disconnect(system.into())?)
+    pub fn disconnect(&self, system: ServerSystem) -> Result<(), IssueConnectionError> {
+        Ok(self.issues.disconnect(core::ServerSystem::from(system))?)
     }
 
     /// "Show pull requests from the task's branches", on until it is turned off. The board follows a change on its
