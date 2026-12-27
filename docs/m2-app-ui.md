@@ -1468,7 +1468,7 @@ A task can be linked to one Jira or Gitea issue ([#246](https://github.com/benny
 - 💡 **A late answer never replaces a newer one.** A request can't be stopped, so each change of the text drops the answer to the one before, and closing the sheet drops them all. Return links only the issue on show, and reads again after a failure.
 - 💡 **An answer goes when the connected servers change**: a disconnect, another server, or a new token. The sheet reads the text again, so it never links an issue that it no longer shows, and a new token clears “Jira refused the token.”
 - For a task that has an issue, the sheet adds “The link replaces AUTH-7.” When the box shows that same issue, the line says “KAN-36 is already linked to AUTH-7.” instead, VoiceOver hears it with the issue, and **Link** stays off, because the link would write nothing.
-- Without a connected server the box says “Kanban isn’t connected to a Jira or Gitea server.” and has **Open Settings…**. The field gets the keyboard once a server is connected.
+- Without a connected Jira or Gitea server the box says “Kanban isn’t connected to a Jira or Gitea server.” and has **Open Settings…**, also while GitHub is connected, which has no issues. The field gets the keyboard once a server is connected.
 
 **In ⌘K** (§4.7), a query finds a task by its issue's key or title, from the saved copy. Typing sends no request.
 
@@ -1501,7 +1501,7 @@ A task shows the pull requests of its branches on Gitea and on github.com, and t
 
 **On a card**, one more line shows the pull request that most needs you, below the issue's line and above the branch. The card grows by this line only. A task without a pull request has no such line.
 
-- The pull request glyph of the mockups and the number, such as `#482`, in `inkNav`. SF Symbols has no such glyph, so the app draws it (`PullRequestGlyph`). A click opens the pull request in the browser and does not open the task. The rest of the line belongs to the card. The number gets an underline and `ink` under the pointer, and its tooltip has the title.
+- The pull request glyph of the mockups and the number, such as `#482`, in `inkNav`. A number that the task has on both hosts names the host, “GitHub #482”, and so do its Catch Up lines. SF Symbols has no such glyph, so the app draws it (`PullRequestGlyph`). A click opens the pull request in the browser and does not open the task. The rest of the line belongs to the card. The number gets an underline and `ink` under the pointer, and its tooltip has the title.
 - “+2” after the number counts the others, in `inkTertiary`, with “2 more in the task’s detail” as its tooltip. It is not part of the link, so a click on it opens the task. The order is that of DESIGN §5.9: checks failed, changes requested, conflicts, checks running, waiting for review, approved, merged, closed.
 - **One gray tag** names the fact that most needs you, in Kanban's words: “2 checks failed”, “1 check failed”, “Changes requested”, “Conflicts”, “Checks running”, “Waiting for review”, “Approved”, “Merged”, or “Closed”. Failed checks add a red ✕ in `blockedText` inside the tag, always with the words. An open pull request always has a status, so only one that was not read yet has no tag. One that the server can't find reads “Not found”.
 - **The tag's tooltip says who and when**: the failed checks by name, those who asked for changes or approved, or everyone the pull request waits for, the checks of the head commit, and “First seen 3h ago.” for the status.
@@ -1516,7 +1516,7 @@ A task shows the pull requests of its branches on Gitea and on github.com, and t
 | --- | --- |
 | Heading | The key, `acme/web#482`, in `link` with the icon and an arrow, which opens it in Gitea or GitHub. Then the title |
 | In Gitea, or In GitHub | The state as a gray tag, Open, Draft, Merged, Closed, or Not found, and “into main” in `inkTertiary`, or “from a fork into main” |
-| Checks | The ✕ and “2 of 9 failed”, then a link for each failed check, which opens its address. Otherwise “2 of 9 running”, “7 passed, 2 skipped”, “All 9 passed”, or “Passed”. A pull request without checks has no row |
+| Checks | The ✕ and “2 of 9 failed”, then a link for each failed check, which opens its address. Otherwise “2 of 9 running”, “7 passed, 2 skipped”, “All 9 passed”, or “Passed”. When GitHub refused the token the check runs, “This token can’t read check runs. Use a classic token with the repo scope.” in `inkTertiary` follows, and the tag's tooltip has it too. A pull request without checks and without that line has no row |
 | Review | A line for each reviewer: who asked for changes first, then who approved, then “Sam Ortiz hasn’t reviewed” in `inkTertiary` |
 | Merge | “Conflicts with main”, only with conflicts |
 | Checked | The age of the read, “Checking…” while **Refresh Pull Request** runs, or “Not yet” |
