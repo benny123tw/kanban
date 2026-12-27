@@ -294,8 +294,9 @@ extension PaletteWindowTests {
     #expect(f.model.projection?.task("KAN-35")?.issue?.key == "acme/web#45")
   }
 
-  @Test func theSheetClosesOnCancelAndAsksForAServer() async throws {
-    let f = try await hostIssues([Self.working("KAN-35", nil)], servers: [])
+  @Test(arguments: [[], [ServerSystem.github]])
+  func theSheetClosesOnCancelAndAsksForAServer(servers: [ServerSystem]) async throws {
+    let f = try await hostIssues([Self.working("KAN-35", nil)], servers: servers)
     defer { f.close() }
     let sheet = try await sheetWindow(of: f)
     try await withVoiceOver {

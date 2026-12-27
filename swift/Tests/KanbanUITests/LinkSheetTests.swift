@@ -143,6 +143,25 @@ import Testing
     #expect(await eventually { f.shown == "AUTH-123" })
   }
 
+  @Test func gitHubAloneIsNoServerForIssuesAndItsChangesKeepThePreview() async throws {
+    let f = try await fixture(servers: [.github])
+    defer { f.board.directory.remove() }
+    #expect(!f.sheet.hasServer, "GitHub has no issues")
+    f.sheet.text = "AUTH-123"
+    #expect(await f.sheet.submit() == false)
+    #expect(f.service.calls.isEmpty)
+
+    f.board.board.snapshot.issueServers = [issueServer(.jira), issueServer(.github)]
+    await f.board.model.refresh()
+    f.sheet.serversChanged()
+    #expect(await eventually { f.pause.sleeping == 1 })
+    f.pause.pass()
+    #expect(await eventually { f.shown == "AUTH-123" })
+    f.board.board.snapshot.issueServers = [issueServer(.jira), issueServer(.github, id: "new token")]
+    await f.board.model.refresh()
+    #expect(f.shown == "AUTH-123", "a new GitHub token changes nothing for issues")
+  }
+
   @Test func aDataFolderThatIsGoneIsNamed() async throws {
     let f = try await fixture()
     f.board.directory.remove()
