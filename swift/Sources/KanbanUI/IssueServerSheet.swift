@@ -144,7 +144,7 @@ extension IssueSystem {
   fileprivate var tokenHelp: String {
     switch self {
     case .jira: "In Jira, open your profile, then Personal Access Tokens."
-    case .gitea: "In Gitea, open Settings, then Applications. The token needs only issue: Read."
+    case .gitea: "In Gitea, open Settings, then Applications. The token needs issue: Read and repository: Read."
     }
   }
 
