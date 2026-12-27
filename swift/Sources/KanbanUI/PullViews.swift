@@ -219,7 +219,7 @@ struct PullSection: View {
   private var properties: some View {
     PropertyGrid {
       if pull.values != nil || pull.isGone {
-        PropertyRow("In Gitea") {
+        PropertyRow("In \(pull.system.name)") {
           HStack(alignment: .firstTextBaseline, spacing: 8) {
             IssueStatusTag(pull.isGone ? "Not found" : pull.stateWord)
             if !pull.isGone {
@@ -228,15 +228,20 @@ struct PullSection: View {
           }
         }
       }
-      if let checks = pull.checksLine {
+      if pull.checksLine != nil || pull.checksNote != nil {
         PropertyRow("Checks") {
           VStack(alignment: .leading, spacing: 3) {
-            HStack(spacing: 6) {
-              if !pull.failedChecks.isEmpty { FailedCheckMark(size: 9) }
-              Text(checks)
+            if let checks = pull.checksLine {
+              HStack(spacing: 6) {
+                if !pull.failedChecks.isEmpty { FailedCheckMark(size: 9) }
+                Text(checks)
+              }
             }
             ForEach(Array(pull.failedChecks.enumerated()), id: \.offset) { _, check in
               failedCheck(check).padding(.leading, 15)
+            }
+            if let note = pull.checksNote {
+              Text(note).foregroundStyle(Theme.inkTertiary).fixedSize(horizontal: false, vertical: true)
             }
           }
         }
@@ -272,15 +277,15 @@ struct PullSection: View {
   private var menu: some View {
     Menu {
       if pull.page != nil {
-        Button("Open in Gitea") { model.openPull(pull) }
+        Button("Open in \(pull.system.name)") { model.openPull(pull) }
         Button("Copy Address") { model.copyAddress(of: pull) }
       }
-      Button("Refresh Pull Request") { Task { await model.refreshPull(pull.key, of: taskID) } }
+      Button("Refresh Pull Request") { Task { await model.refreshPull(pull.id, of: taskID) } }
         .disabled(pull.host == nil || refreshing)
       Divider()
       Group {
         Button("Add Pull Request…") { model.requestAddPull(to: taskID) }
-        Button("Not About This Task") { Task { await model.declinePull(pull.key, of: taskID) } }
+        Button("Not About This Task") { Task { await model.declinePull(pull.id, of: taskID) } }
       }
       .disabled(changesDisabled)
     } label: {
@@ -298,7 +303,7 @@ struct PullSection: View {
   }
 
   private var changesDisabled: Bool { !interactive || !model.canActOnDetail || model.draft != nil }
-  private var refreshing: Bool { model.refreshingPulls.contains(BoardModel.PullID(taskID: taskID, key: pull.key)) }
+  private var refreshing: Bool { model.refreshingPulls.contains(BoardModel.PullID(taskID: taskID, id: pull.id)) }
 
   private var checked: String {
     guard !refreshing else { return "Checking…" }
@@ -343,10 +348,18 @@ final class AddPullSheetModel: Identifiable {
 
   var canAdd: Bool { !adding && !address.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
 
-  var example: String {
-    let server = board.projection?.issueServers.first { $0.system == .gitea }?.address.url
-    return "\(server ?? "https://gitea.example.com")/acme/web/pulls/482"
+  private var hosts: [IssueServer] {
+    let servers = board.projection?.issueServers ?? []
+    return [ServerSystem.gitea, .github].compactMap { system in servers.first { $0.system == system } }
   }
+
+  var example: String {
+    guard let server = hosts.first else { return "https://gitea.example.com/acme/web/pulls/482" }
+    let path = server.system == .github ? "pull" : "pulls"
+    return "\(server.address.url)/acme/web/\(path)/482"
+  }
+
+  var source: String { hosts.isEmpty ? "Gitea" : hosts.map(\.system.name).joined(separator: " or ") }
 
   func add() async -> Bool {
     guard canAdd else { return false }
@@ -378,7 +391,7 @@ struct AddPullSheet: View {
         .onSubmit(submit)
         .accessibilityLabel("Pull request address")
       note(
-        "Copy it from Gitea. A pull request from a fork works too, which the task’s branches don’t find.",
+        "Copy it from \(sheet.source). A pull request from a fork works too, which the task’s branches don’t find.",
         Theme.inkTertiary)
       if let error = sheet.error {
         note(error, Theme.blockedText)

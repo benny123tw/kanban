@@ -38,8 +38,10 @@ final class LinkSheetModel: Identifiable {
     self.sleep = sleep
   }
 
-  /// A new token gets a new ID too.
-  var servers: [String] { board.projection?.issueServers.map(\.id) ?? [] }
+  /// Those of issues only, because GitHub has none. A new token gets a new ID too.
+  var servers: [String] {
+    board.projection?.issueServers.filter { $0.system.issueSystem != nil }.map(\.id) ?? []
+  }
 
   var hasServer: Bool { !servers.isEmpty }
 

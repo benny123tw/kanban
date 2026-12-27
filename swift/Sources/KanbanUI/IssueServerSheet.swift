@@ -19,18 +19,20 @@ struct IssueServerSheet: View {
       Text("Connect to \(system.name)")
         .font(Theme.Font.heading)
         .padding(.bottom, 6)
-      SheetFieldLabel("Server address")
-      TextField("https://\(system.name.lowercased()).example.com", text: $sheet.address)
-        .sheetFieldStyle()
-        .focused($focus, equals: .address)
-        .reportsUndo(while: focus == .address)
-        .disabled(sheet.pending)
-        .onSubmit(submit)
-        .accessibilityLabel("Server address")
-      if address?.isExposed == true {
-        note("This address isn’t encrypted. Anyone on the network could read the token.", Theme.needsYou)
+      if system != .github {
+        SheetFieldLabel("Server address")
+        TextField("https://\(system.name.lowercased()).example.com", text: $sheet.address)
+          .sheetFieldStyle()
+          .focused($focus, equals: .address)
+          .reportsUndo(while: focus == .address)
+          .disabled(sheet.pending)
+          .onSubmit(submit)
+          .accessibilityLabel("Server address")
+        if address?.isExposed == true {
+          note("This address isn’t encrypted. Anyone on the network could read the token.", Theme.needsYou)
+        }
       }
-      SheetFieldLabel(system.tokenName).padding(.top, 6)
+      SheetFieldLabel(system.tokenName).padding(.top, system == .github ? 0 : 6)
       SecureField("", text: $sheet.token)
         .sheetFieldStyle()
         .focused($focus, equals: .token)
@@ -133,10 +135,10 @@ struct IssueServerSheet: View {
   }
 }
 
-extension IssueSystem {
+extension ServerSystem {
   fileprivate var tokenName: String {
     switch self {
-    case .jira: "Personal access token"
+    case .jira, .github: "Personal access token"
     case .gitea: "Access token"
     }
   }
@@ -145,6 +147,8 @@ extension IssueSystem {
     switch self {
     case .jira: "In Jira, open your profile, then Personal Access Tokens."
     case .gitea: "In Gitea, open Settings, then Applications. The token needs issue: Read and repository: Read."
+    case .github:
+      "Create a classic token with the repo scope, or with no scope for public repositories only. GitHub doesn’t let a fine-grained token read checks."
     }
   }
 
@@ -154,6 +158,8 @@ extension IssueSystem {
     return switch self {
     case .jira: "A Jira token has all of your own permissions. Kanban only sends requests that read. \(kept)"
     case .gitea: kept
+    case .github:
+      "A token with the repo scope can also change your repositories. Kanban only sends requests that read. \(kept)"
     }
   }
 }

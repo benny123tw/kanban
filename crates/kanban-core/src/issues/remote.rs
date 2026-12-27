@@ -56,6 +56,12 @@ impl GitRemote {
         let path = self.path.strip_prefix(base)?.strip_prefix('/')?;
         (host == self.host).then_some(path)
     }
+
+    /// GitHub also takes SSH at `ssh.github.com`, on port 443, for networks that block port 22.
+    pub(crate) fn repository_on_github(&self) -> Option<&str> {
+        let on_github = self.host == "github.com" || (self.is_ssh && self.host == "ssh.github.com");
+        on_github.then(|| self.path.strip_prefix('/'))?
+    }
 }
 
 fn without_port(host: &str) -> &str {
@@ -152,6 +158,26 @@ mod tests {
         let mut git = Command::new("git");
         let git = git.arg("-C").arg(repository).args(config);
         assert!(git.status().unwrap().success());
+    }
+
+    #[test]
+    fn a_github_remote_names_its_repository_over_https_and_ssh() {
+        for (address, repository) in [
+            ("git@github.com:acme/web.git", Some("acme/web")),
+            ("ssh://git@GitHub.com/Acme/Web", Some("Acme/Web")),
+            ("https://github.com/acme/web.git", Some("acme/web")),
+            ("https://github.com:443/acme/web/", Some("acme/web")),
+            (
+                "ssh://git@ssh.github.com:443/acme/web.git",
+                Some("acme/web"),
+            ),
+            ("https://ssh.github.com/acme/web", None),
+            ("https://gist.github.com/acme/web", None),
+            ("git@git.acme.test:acme/web.git", None),
+        ] {
+            let remote = GitRemote::parse(address).unwrap();
+            assert_eq!(remote.repository_on_github(), repository, "{address}");
+        }
     }
 
     #[test]

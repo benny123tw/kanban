@@ -6,8 +6,11 @@ import Testing
 
 private let day: UInt64 = 86_400_000
 
-private func pullChange(_ number: UInt64, _ news: PullNews) -> CatchUpChange {
-  CatchUpChange(kind: .pull, text: nil, agent: nil, pull: PullChange(number: number, news: news))
+private func pullChange(
+  _ number: UInt64, _ news: PullNews, on host: PullHost = .gitea, sharesNumber: Bool = false
+) -> CatchUpChange {
+  let pull = PullChange(number: number, host: host, sharesNumber: sharesNumber, news: news)
+  return CatchUpChange(kind: .pull, text: nil, agent: nil, pull: pull)
 }
 
 @Test func eachPullRequestChangeSaysWhatHappenedToWhichOne() {
@@ -24,6 +27,13 @@ private func pullChange(_ number: UInt64, _ news: PullNews) -> CatchUpChange {
   for (news, line) in wordings {
     #expect(CatchUpRow.line(pullChange(482, news)) == line)
   }
+}
+
+@Test func aNumberThatTheTaskHasOnBothHostsIsNamedWithItsHost() {
+  #expect(CatchUpRow.line(pullChange(482, .merged, on: .github)) == "#482 was merged")
+  #expect(CatchUpRow.line(pullChange(482, .merged, on: .github, sharesNumber: true)) == "GitHub #482 was merged")
+  let approved = pullChange(482, .approved(reviewer: "Sam Ortiz"), sharesNumber: true)
+  #expect(CatchUpRow.line(approved) == "Sam Ortiz approved Gitea #482")
 }
 
 /// A data folder whose tasks have pull requests added by hand, and the done ones were finished 8 days ago

@@ -306,13 +306,13 @@ private struct PropertiesColumn: View {
     VStack(alignment: .leading, spacing: 0) {
       IssueSection(issue: detail.issue, taskID: detail.id, model: model, now: now, interactive: interactive)
       let repeats = PullRequest.repeatsReason(detail.pulls)
-      ForEach(Array(detail.pulls.enumerated()), id: \.element.key) { index, pull in
+      ForEach(Array(detail.pulls.enumerated()), id: \.element.id) { index, pull in
         Hairline().padding(.vertical, 18)
         PullSection(
           pull: pull, taskID: detail.id, model: model, now: now, interactive: interactive,
           repeatsReason: repeats[index])
       }
-      if detail.pulls.isEmpty, model.connectedToGitea {
+      if detail.pulls.isEmpty, model.connectedToPullHost {
         Hairline().padding(.vertical, 18)
         NoPullSection(taskID: detail.id, model: model, interactive: interactive)
       }

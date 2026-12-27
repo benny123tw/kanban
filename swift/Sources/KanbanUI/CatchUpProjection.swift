@@ -97,7 +97,7 @@ extension CatchUpRow {
   }
 
   static func line(_ change: PullChange) -> String {
-    let pull = "#\(change.number)"
+    let pull = PullRequest.shortKey(change.number, on: change.host, sharesNumber: change.sharesNumber)
     return switch change.news {
     case .checksFailed(let checks):
       "\(pull): \(checks.count) \(checks.count == 1 ? "check" : "checks") failed: \(checks.joined(separator: ", "))"

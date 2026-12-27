@@ -91,7 +91,7 @@ extension PaletteWindowTests {
 
     try await withVoiceOver {
       #expect(await eventually(in: window) { window.isEnabled("Connect Jira…") == true })
-      #expect(window.spoken.filter { $0.text == "Not connected" }.count == 2)
+      #expect(window.spoken.filter { $0.text == "Not connected" }.count == 3)
       #expect(window.speaks("Show issues from your Gitea server on their tasks"))
       #expect(!window.speaks("Linked tasks"))
 
@@ -601,7 +601,7 @@ extension PaletteWindowTests {
   }
 
   @Test func thePaneIsNamedForPullRequestsTooAndWarnsAboutATokenThatCannotReadThem() async throws {
-    let f = try Fixture(pullProblem: .noPermission)
+    let f = try Fixture(pullProblems: [.gitea: .noPermission])
     defer { f.directory.remove() }
     f.fake.add(.jira, Fixture.jira)
     f.fake.add(.gitea, Fixture.gitea)
@@ -623,6 +623,66 @@ extension PaletteWindowTests {
       try f.fake.disconnect(system: .gitea)
       await f.servers.read()
       #expect(await eventually(in: window) { !warns() }, "only on the Gitea row")
+    }
+  }
+
+  @Test func theGitHubRowOffersPullRequestsAndChecksAndWarnsAboutItsOwnToken() async throws {
+    let f = try Fixture(pullProblems: [.github: .noPermission])
+    defer { f.directory.remove() }
+    f.fake.add(.gitea, Fixture.gitea)
+    let keymap = TemporaryKeymap()
+    let (window, _) = Self.settingsWindow(f, keymap: keymap.keymap)
+    defer { window.close() }
+    let problem = "This token can’t read some pull requests or their checks"
+    let remedy =
+      "Use a classic token with the repo scope, and authorize it for single sign-on if the organization asks for it"
+
+    try await withVoiceOver {
+      #expect(await eventually(in: window) { window.isEnabled("Connect GitHub…") == true })
+      #expect(window.speaks("Show pull requests and checks from github.com"))
+      #expect(window.speaks("GitHub"))
+
+      f.fake.add(.github, "https://github.com")
+      await f.servers.read()
+      await f.board.refresh()
+      #expect(await eventually(in: window) { window.speaks("github.com") })
+      #expect(!window.speaks("Show pull requests and checks from github.com"))
+      #expect(await eventually(in: window) { window.spoken.contains { $0.text.contains(problem) } })
+      #expect(window.spoken.contains { $0.text.contains(remedy) })
+      #expect(!window.spoken.contains { $0.text.contains("This token can’t read pull requests") }, "not on Gitea")
+      #expect(!window.speaks("Tasks linked to GitHub"))
+
+      try window.press("Disconnect GitHub…")
+      #expect(await eventually(in: window) { window.attachedSheet != nil })
+      let alert = try #require(window.attachedSheet?.contentView)
+      #expect(Self.texts(in: alert).contains("Disconnect GitHub?"))
+      let message =
+        "Kanban deletes the token for github.com from your macOS keychain. The pull requests stay with their last known values."
+      #expect(Self.texts(in: alert).contains(message))
+      try #require(Self.buttons(in: alert).first { $0.title == "Cancel" }).performClick(nil)
+      #expect(await eventually(in: window) { window.attachedSheet == nil })
+    }
+  }
+
+  @Test func theGitHubSheetAsksOnlyForATokenAndOpensThePageForAClassicOne() async throws {
+    let f = try Fixture()
+    defer { f.directory.remove() }
+    let sheet = IssueServerSheetModel(.github, servers: f.servers)
+    var opened: [URL] = []
+    let window = Self.sheetWindow(sheet) { opened.append($0) }
+    defer { window.close() }
+
+    try await withVoiceOver {
+      #expect(await eventually(in: window) { window.speaks("Connect to GitHub") })
+      #expect(!window.speaks("Server address"))
+      #expect(window.speaks("Personal access token"))
+      #expect(window.spoken.contains { $0.text.contains("GitHub doesn’t let a fine-grained token read checks.") })
+      #expect(window.spoken.contains { $0.text.hasPrefix("A token with the repo scope can also change your repositories.") })
+      #expect(window.isEnabled("Connect") == false)
+      try window.press("Open that page")
+      #expect(opened.map(\.absoluteString) == ["https://github.com/settings/tokens/new?description=Kanban&scopes=repo"])
+      sheet.token = Fixture.typed
+      #expect(await eventually(in: window) { window.isEnabled("Connect") == true })
     }
   }
 

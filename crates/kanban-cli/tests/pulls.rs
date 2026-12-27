@@ -1,5 +1,7 @@
-use kanban_core::issues::{IssueServer, IssueTry, ServerAddress};
-use kanban_core::pulls::{BranchListing, CheckState, PullCheck, PullReviewer, PullsFound, Verdict};
+use kanban_core::issues::{IssueServer, IssueTry, ServerAddress, ServerSystem};
+use kanban_core::pulls::{
+    BranchListing, CheckState, PullCheck, PullReviewer, PullsFound, ServerTry, Verdict,
+};
 use kanban_core::{
     now_ms, ClaimTarget, FailedRead, GitInfo, IssueProblem, IssueSystem, Kanban, PullKey,
     PullState, PullValues, TaskCommand,
@@ -79,7 +81,6 @@ impl Fixture {
 
     fn listed(&self, numbers: &[u64]) {
         self.record(PullsFound {
-            server: self.server.id.clone(),
             branches: vec![BranchListing {
                 repo_id: REPO.into(),
                 branch: BRANCH.into(),
@@ -95,7 +96,6 @@ impl Fixture {
 
     fn read(&self, values: PullValues) {
         self.record(PullsFound {
-            server: self.server.id.clone(),
             pulls: vec![(values.key.clone(), Ok(values))],
             ..PullsFound::default()
         });
@@ -133,6 +133,7 @@ fn values(number: u64, read_ms: u64) -> PullValues {
             check("e2e / login", CheckState::Failed, 12),
             check("lint", CheckState::Passed, 13),
         ],
+        checks_unreadable: false,
         reviewers: vec![
             PullReviewer {
                 name: "Lee Park".into(),
@@ -237,7 +238,6 @@ fn show_says_why_a_pull_request_was_not_read() {
         problem: IssueProblem::NoAnswer,
     };
     f.record(PullsFound {
-        server: f.server.id.clone(),
         pulls: vec![(pull(482), Err(failed))],
         ..PullsFound::default()
     });
@@ -251,9 +251,13 @@ fn show_says_why_a_pull_request_was_not_read() {
         ts_ms: now_ms(),
         problem: Some(IssueProblem::NoPermission),
     };
+    let tried = |server: &IssueServer| ServerTry {
+        server: server.id.clone(),
+        last_try: refused,
+        not_before_ms: None,
+    };
     f.record(PullsFound {
-        server: f.server.id.clone(),
-        server_try: Some(refused),
+        server_tries: vec![tried(&f.server)],
         ..PullsFound::default()
     });
     let show = f.kan(&["show", "KAN-1"]);
@@ -282,4 +286,53 @@ fn a_hidden_pull_request_is_not_shown_and_one_added_by_hand_is() {
         f.json(&["show", "KAN-1"])["task"]["pulls"][0]["added"],
         true
     );
+}
+
+#[test]
+fn a_github_pull_request_is_shown_like_a_gitea_one_with_its_own_advice() {
+    let f = Fixture::new();
+    let github = IssueServer::new(ServerAddress::github());
+    let store = f.board.issue_servers();
+    store.connect(ServerSystem::GitHub, github.clone()).unwrap();
+    f.listed(&[482]);
+    f.read(values(482, now_ms() - 60_000));
+    let on_github = PullKey::github("acme/api", 7).unwrap();
+    let run = |command| f.board.task_op(command, "KAN-1", None, "user", 5).unwrap();
+    run(TaskCommand::AddPull(&on_github));
+    let mut read = values(7, now_ms() - 60_000);
+    read.key = on_github.clone();
+    read.url = "https://github.com/acme/api/pull/7".into();
+    read.conflicts = false;
+    f.read(read);
+
+    let show = f.kan(&["show", "KAN-1"]);
+    assert!(show.contains("\n  pull request: acme/api#7  Keep the query string on the login redirect  (2 checks failed, changes requested, read 1m ago)\n"), "{show}");
+    assert!(
+        show.contains("\n                https://github.com/acme/api/pull/7\n"),
+        "{show}"
+    );
+    let shown = f.json(&["show", "KAN-1"]);
+    let pulls = shown["task"]["pulls"].as_array().unwrap();
+    let keys: Vec<_> = pulls
+        .iter()
+        .map(|pull| pull["key"].as_str().unwrap())
+        .collect();
+    assert_eq!(keys, ["gitea:acme/web#482", "github:acme/api#7"]);
+
+    let refused = IssueTry {
+        ts_ms: now_ms(),
+        problem: Some(IssueProblem::NoPermission),
+    };
+    let tried = ServerTry {
+        server: github.id.clone(),
+        last_try: refused,
+        not_before_ms: None,
+    };
+    f.record(PullsFound {
+        server_tries: vec![tried],
+        ..PullsFound::default()
+    });
+    let show = f.kan(&["show", "KAN-1"]);
+    assert!(show.contains("\n  The GitHub token can’t read some pull requests or their checks. Use a classic token with the repo scope, and authorize it for single sign-on if the organization asks for it.\n"), "{show}");
+    assert!(!show.contains("Give a new token repository"), "{show}");
 }

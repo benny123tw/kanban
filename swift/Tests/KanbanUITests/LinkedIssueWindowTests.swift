@@ -96,7 +96,7 @@ extension PaletteWindowTests {
   }
 
   func hostIssues(
-    _ tasks: [TaskView], servers: [IssueSystem] = [.jira, .gitea], open: String? = nil, onScreen: Bool = false
+    _ tasks: [TaskView], servers: [ServerSystem] = [.jira, .gitea], open: String? = nil, onScreen: Bool = false
   ) async throws -> IssueWindow {
     let board = try IssueBoard(tasks, servers: servers)
     await board.model.refresh()
@@ -294,8 +294,9 @@ extension PaletteWindowTests {
     #expect(f.model.projection?.task("KAN-35")?.issue?.key == "acme/web#45")
   }
 
-  @Test func theSheetClosesOnCancelAndAsksForAServer() async throws {
-    let f = try await hostIssues([Self.working("KAN-35", nil)], servers: [])
+  @Test(arguments: [[], [ServerSystem.github]])
+  func theSheetClosesOnCancelAndAsksForAServer(servers: [ServerSystem]) async throws {
+    let f = try await hostIssues([Self.working("KAN-35", nil)], servers: servers)
     defer { f.close() }
     let sheet = try await sheetWindow(of: f)
     try await withVoiceOver {

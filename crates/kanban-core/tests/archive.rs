@@ -457,6 +457,7 @@ fn a_done_task_stays_while_a_pull_request_is_open_and_counts_its_days_from_the_l
         conflicts: false,
         head_sha: "a1".into(),
         checks: Vec::new(),
+        checks_unreadable: false,
         reviewers: Vec::new(),
         closed_ms,
         read_ms,
@@ -560,4 +561,70 @@ fn a_done_task_stays_while_a_pull_request_is_open_and_counts_its_days_from_the_l
         2,
         "without Gitea {stale} and {unread} go too"
     );
+}
+
+#[test]
+fn a_github_pull_request_holds_its_done_task_only_while_github_is_connected() {
+    use kanban_core::issues::{IssueServer, ServerAddress, ServerSystem};
+    use kanban_core::pulls::PullsFound;
+    use kanban_core::{IssueSystem, PullKey, PullState, PullValues, DAY_MS};
+
+    const NOW: u64 = 1_700_000_000_000;
+    let dir = tempfile::tempdir().unwrap();
+    let board = Kanban::open(dir.path());
+    let id = board
+        .create_task("Rate limits", "user", None, None, NOW - 60 * DAY_MS)
+        .unwrap();
+    let key = PullKey::github("acme/web", 482).unwrap();
+    for command in [TaskCommand::AddPull(&key), TaskCommand::Done] {
+        let at = NOW - 10 * DAY_MS;
+        board.task_op(command, &id, None, "user", at).unwrap();
+    }
+    let values = PullValues {
+        key: key.clone(),
+        title: "Respect Retry-After".into(),
+        url: "https://github.com/acme/web/pull/482".into(),
+        state: PullState::Open,
+        draft: false,
+        source_branch: "feature/limits".into(),
+        target_branch: "main".into(),
+        from_fork: false,
+        conflicts: false,
+        head_sha: "a1".into(),
+        checks: Vec::new(),
+        checks_unreadable: false,
+        reviewers: Vec::new(),
+        closed_ms: None,
+        read_ms: NOW - DAY_MS,
+    };
+    let found = PullsFound {
+        pulls: vec![(key, Ok(values))],
+        ..PullsFound::default()
+    };
+    board.pull_copies().record(&found).unwrap();
+    let store = board.issue_servers();
+    let gitea = IssueServer::new(ServerAddress::parse("https://git.acme.test").unwrap());
+    store.connect(IssueSystem::Gitea, gitea).unwrap();
+    let holds = || {
+        let logs = board.read_board_logs().unwrap();
+        let git = StaticGitResolver::default();
+        let snapshot = board.project_board(&logs, NOW, &git, &|_| false);
+        PullHolds::of(&snapshot, &store.load().unwrap(), NOW)
+    };
+    let gitea_only = holds();
+    store
+        .connect(
+            ServerSystem::GitHub,
+            IssueServer::new(ServerAddress::github()),
+        )
+        .unwrap();
+    let both = holds();
+    let archive = |pulls: &PullHolds| {
+        let cutoff = NOW - 7 * DAY_MS;
+        board
+            .archive_done_before(|| Some(cutoff), pulls, "auto", NOW)
+            .unwrap()
+    };
+    assert_eq!(archive(&both), 0, "GitHub can still say that it was merged");
+    assert_eq!(archive(&gitea_only), 1, "nothing reads it without GitHub");
 }

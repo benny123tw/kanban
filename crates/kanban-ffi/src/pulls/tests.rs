@@ -1,3 +1,4 @@
+use std::collections::HashMap;
 use std::io::{Read, Write};
 use std::net::TcpListener;
 use std::path::Path;
@@ -5,7 +6,7 @@ use std::sync::{mpsc, Arc, Mutex};
 use std::thread;
 use std::time::Duration;
 
-use kanban_core::issues::{IssueServer as SavedServer, IssueSystem, ServerAddress};
+use kanban_core::issues::{IssueServer as SavedServer, IssueSystem, ServerAddress, ServerSystem};
 use kanban_core::pulls::{BranchListing, PullCheck as SavedCheck, PullReviewer as SavedReviewer};
 use kanban_core::pulls::{CheckState as SavedCheckState, PullsFound, Verdict as SavedVerdict};
 use kanban_core::{now_ms, ClaimTarget, GitInfo, Kanban, PullKey, PullState as SavedState};
@@ -149,6 +150,7 @@ fn values(read_ms: u64) -> kanban_core::PullValues {
             ),
             check("lint", SavedCheckState::Passed, "javascript:alert(1)"),
         ],
+        checks_unreadable: false,
         reviewers: vec![
             SavedReviewer {
                 name: "Lee Park".into(),
@@ -168,19 +170,14 @@ fn values(read_ms: u64) -> kanban_core::PullValues {
     }
 }
 
-fn record(dir: &Path, server: &str, found: PullsFound) {
-    let found = PullsFound {
-        server: server.into(),
-        ..found
-    };
+fn record(dir: &Path, found: PullsFound) {
     Kanban::open(dir).pull_copies().record(&found).unwrap();
 }
 
-fn read(dir: &Path, server: &str, read_ms: u64) {
+fn read(dir: &Path, read_ms: u64) {
     let pulls = vec![(key(), Ok(values(read_ms)))];
     record(
         dir,
-        server,
         PullsFound {
             pulls,
             ..PullsFound::default()
@@ -205,7 +202,7 @@ fn a_pull_request_added_by_its_address_shows_with_its_copy() {
         .unwrap();
     let address = format!("{ADDRESS}/acme/web/pulls/482");
     let error = board.add_pull(id.clone(), address.clone()).unwrap_err();
-    let not_connected = "Kanban isn’t connected to a Gitea server.";
+    let not_connected = "Kanban isn’t connected to Gitea or GitHub.";
     assert_eq!(
         error,
         BoardError::Invalid {
@@ -213,7 +210,7 @@ fn a_pull_request_added_by_its_address_shows_with_its_copy() {
         }
     );
 
-    let server = connect(dir.path(), ADDRESS);
+    connect(dir.path(), ADDRESS);
     let not_a_pull = format!("{ADDRESS}/acme/web/issues/482");
     let message = "That isn’t the address of a pull request on git.acme.test.";
     let invalid = BoardError::Invalid {
@@ -222,7 +219,7 @@ fn a_pull_request_added_by_its_address_shows_with_its_copy() {
     let added = board.add_pull(id.clone(), not_a_pull);
     assert_eq!(added.unwrap_err(), invalid);
     let added = board.add_pull(id.clone(), format!(" {address}#top "));
-    assert_eq!(added.unwrap(), "acme/web#482");
+    assert_eq!(added.unwrap(), "gitea:acme/web#482");
     let [pull] = &pulls_of(&board, &id)[..] else {
         panic!("one pull request")
     };
@@ -238,7 +235,7 @@ fn a_pull_request_added_by_its_address_shows_with_its_copy() {
     );
     assert_eq!(pull.host.as_deref(), Some("git.acme.test"));
 
-    read(dir.path(), &server, 1_000);
+    read(dir.path(), 1_000);
     let pull = pulls_of(&board, &id).remove(0);
     let statuses = [
         PullStatus::ChecksFailed,
@@ -281,10 +278,10 @@ fn a_pull_request_added_by_its_address_shows_with_its_copy() {
     assert_eq!(keychain.reads(), 0, "the board asks no server");
 
     board
-        .decline_pull(id.clone(), "acme/web#482".into())
+        .decline_pull(id.clone(), "gitea:acme/web#482".into())
         .unwrap();
     assert!(pulls_of(&board, &id).is_empty());
-    let unknown = board.decline_pull(id.clone(), "acme/web#1".into());
+    let unknown = board.decline_pull(id.clone(), "gitea:acme/web#1".into());
     assert!(matches!(unknown, Err(BoardError::NotFound { .. })));
 }
 
@@ -320,7 +317,6 @@ fn the_setting_hides_what_a_branch_found_and_keeps_what_was_added() {
     branch_tasks.insert((REPO.to_owned(), listing.branch.clone()), vec![id.clone()]);
     record(
         dir.path(),
-        &server,
         PullsFound {
             pulls: vec![(key(), Ok(values(now_ms())))],
             branches: vec![listing],
@@ -375,7 +371,7 @@ fn a_done_task_says_which_pull_request_keeps_it_and_when_that_was_last_read() {
 
     let dir = tempfile::tempdir().unwrap();
     let (board, keychain) = board(dir.path());
-    let server = connect(dir.path(), ADDRESS);
+    connect(dir.path(), ADDRESS);
     let id = board.create_task("Fix login".into(), None).unwrap();
     board
         .add_pull(id.clone(), format!("{ADDRESS}/acme/web/pulls/482"))
@@ -396,7 +392,7 @@ fn a_done_task_says_which_pull_request_keeps_it_and_when_that_was_last_read() {
     assert_eq!(kept(), kept_by(None), "never read");
 
     let read_ms = now_ms() - 3 * kanban_core::DAY_MS;
-    read(dir.path(), &server, read_ms);
+    read(dir.path(), read_ms);
     assert_eq!(kept(), kept_by(None));
     let failed = |problem| {
         let failed = FailedRead {
@@ -407,7 +403,7 @@ fn a_done_task_says_which_pull_request_keeps_it_and_when_that_was_last_read() {
             pulls: vec![(key(), Err(failed))],
             ..PullsFound::default()
         };
-        record(dir.path(), &server, found);
+        record(dir.path(), found);
     };
     failed(SavedProblem::NoAnswer);
     assert_eq!(kept(), kept_by(Some(read_ms)));
@@ -416,24 +412,107 @@ fn a_done_task_says_which_pull_request_keeps_it_and_when_that_was_last_read() {
     assert_eq!(keychain.reads(), 0);
 }
 
+fn connect_github(dir: &Path) -> String {
+    let server = SavedServer::new(ServerAddress::github());
+    let id = server.id.clone();
+    let servers = Kanban::open(dir).issue_servers();
+    servers.connect(ServerSystem::GitHub, server).unwrap();
+    id
+}
+
+#[test]
+fn a_github_pull_request_is_added_by_its_address_and_told_from_a_gitea_one() {
+    let dir = tempfile::tempdir().unwrap();
+    let (board, keychain) = board(dir.path());
+    let id = board.create_task("Rate limits".into(), None).unwrap();
+    let on_github = "https://github.com/acme/web/pull/482/files?w=1";
+    connect(dir.path(), ADDRESS);
+    let invalid = |message: &str| BoardError::Invalid {
+        message: message.into(),
+    };
+    let added = board.add_pull(id.clone(), on_github.into());
+    let only_gitea = "That isn’t the address of a pull request on git.acme.test.";
+    assert_eq!(added.unwrap_err(), invalid(only_gitea));
+
+    connect_github(dir.path());
+    let added = board.add_pull(id.clone(), "https://github.com/acme/web/issues/482".into());
+    let both = "That isn’t the address of a pull request on git.acme.test or github.com.";
+    assert_eq!(added.unwrap_err(), invalid(both));
+    assert_eq!(
+        board.add_pull(id.clone(), on_github.into()).unwrap(),
+        "github:acme/web#482"
+    );
+    let on_gitea = format!("{ADDRESS}/acme/web/pulls/482");
+    assert_eq!(
+        board.add_pull(id.clone(), on_gitea).unwrap(),
+        "gitea:acme/web#482"
+    );
+    let pulls = pulls_of(&board, &id);
+    let shown = pulls.iter();
+    let shown: Vec<_> = shown
+        .map(|pull| {
+            let url = pull.url.as_deref().unwrap();
+            (
+                pull.system,
+                &*pull.id,
+                &*pull.key,
+                url,
+                pull.host.as_deref().unwrap(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        shown,
+        [
+            (
+                PullHost::Github,
+                "github:acme/web#482",
+                "acme/web#482",
+                "https://github.com/acme/web/pull/482",
+                "github.com"
+            ),
+            (
+                PullHost::Gitea,
+                "gitea:acme/web#482",
+                "acme/web#482",
+                "https://git.acme.test/acme/web/pulls/482",
+                "git.acme.test"
+            ),
+        ]
+    );
+    assert!(board.snapshot().unwrap().reads_pulls);
+    assert!(pulls.iter().all(|pull| pull.shares_number));
+
+    board
+        .decline_pull(id.clone(), "github:acme/web#482".into())
+        .unwrap();
+    let left = pulls_of(&board, &id);
+    assert_eq!(left.len(), 1);
+    assert_eq!(left[0].system, PullHost::Gitea);
+    assert!(!left[0].shares_number, "#482 says which one again");
+    assert_eq!(keychain.reads(), 0, "the board asks no server");
+}
+
 #[test]
 fn a_token_without_repository_read_costs_one_request_and_keeps_the_values() {
     let dir = tempfile::tempdir().unwrap();
     let (board, keychain) = board(dir.path());
     let gitea = Gitea::answering("403 Forbidden");
-    let server = connect(dir.path(), &gitea.address);
+    connect(dir.path(), &gitea.address);
     let id = board.create_task("Fix login".into(), None).unwrap();
     let address = format!("{}/acme/web/pulls/482", gitea.address);
     board.add_pull(id.clone(), address).unwrap();
-    read(dir.path(), &server, 1_000);
+    read(dir.path(), 1_000);
     assert!(board.snapshot().unwrap().reads_pulls);
-    assert_eq!(board.snapshot().unwrap().pull_problem, None);
+    assert_eq!(board.snapshot().unwrap().pull_problems, HashMap::new());
 
     assert!(!board.refresh_pulls(PullsToRefresh::All).unwrap());
     assert_eq!(gitea.requests(), ["/api/v1/repos/search?limit=1"]);
     assert_eq!(keychain.reads(), 1);
     let snapshot = board.snapshot().unwrap();
-    assert_eq!(snapshot.pull_problem, Some(IssueProblem::NoPermission));
+    let gitea_problem =
+        |snapshot: &BoardSnapshot| snapshot.pull_problems.get(&PullHost::Gitea).copied();
+    assert_eq!(gitea_problem(&snapshot), Some(IssueProblem::NoPermission));
     let pull = pulls_of(&board, &id).remove(0);
     assert_eq!(pull.values.unwrap().read_ms, 1_000, "the last values stay");
     let problem = pull.last_try.unwrap().problem;
@@ -443,7 +522,7 @@ fn a_token_without_repository_read_costs_one_request_and_keeps_the_values() {
     assert_eq!(gitea.requests().len(), 1, "the server answered");
     let one = PullsToRefresh::Pull {
         task_id: id.clone(),
-        key: "acme/web#482".into(),
+        id: "gitea:acme/web#482".into(),
     };
     board.refresh_pulls(one).unwrap();
     assert_eq!(gitea.requests().len(), 2, "Refresh Pull Request asks again");
@@ -463,7 +542,8 @@ fn a_server_that_does_not_answer_is_tried_again() {
         .unwrap();
     assert!(board.refresh_pulls(PullsToRefresh::All).unwrap());
     let snapshot = board.snapshot().unwrap();
-    assert_eq!(snapshot.pull_problem, Some(IssueProblem::NoAnswer));
+    let problem = snapshot.pull_problems.get(&PullHost::Gitea).copied();
+    assert_eq!(problem, Some(IssueProblem::NoAnswer));
     assert_eq!(
         pulls_of(&board, &id)[0].last_try,
         None,
@@ -515,7 +595,8 @@ fn a_listing_that_gets_no_answer_is_tried_again() {
     assert!(board.refresh_pulls(PullsToRefresh::All).unwrap());
     assert_eq!(listings(), 1);
     let snapshot = board.snapshot().unwrap();
-    assert_eq!(snapshot.pull_problem, Some(IssueProblem::NoAnswer));
+    let problem = snapshot.pull_problems.get(&PullHost::Gitea).copied();
+    assert_eq!(problem, Some(IssueProblem::NoAnswer));
     assert!(board.refresh_pulls(PullsToRefresh::Unanswered).unwrap());
     assert_eq!(listings(), 2, "the retry lists again");
 }
@@ -580,20 +661,20 @@ fn next(changes: &mpsc::Receiver<(u64, BoardSnapshot)>) -> Option<(u64, BoardSna
 fn a_read_that_changes_only_its_time_publishes_no_revision() {
     let dir = tempfile::tempdir().unwrap();
     let (board, _) = board(dir.path());
-    let server = connect(dir.path(), ADDRESS);
+    connect(dir.path(), ADDRESS);
     let id = board.create_task("Fix login".into(), None).unwrap();
     board
         .add_pull(id.clone(), format!("{ADDRESS}/acme/web/pulls/482"))
         .unwrap();
     let now = now_ms();
-    read(dir.path(), &server, now - 2_000);
+    read(dir.path(), now - 2_000);
     let (send, changes) = mpsc::channel();
     board.start(Arc::new(Changes(Mutex::new(send)))).unwrap();
     let (first, snapshot) = next(&changes).unwrap();
     let statuses = &snapshot.tasks[0].pulls[0].statuses;
     assert_eq!(statuses[0], PullStatus::ChecksFailed);
 
-    read(dir.path(), &server, now - 1_000);
+    read(dir.path(), now - 1_000);
     assert_eq!(
         board.refresh().unwrap(),
         first,
@@ -609,7 +690,6 @@ fn a_read_that_changes_only_its_time_publishes_no_revision() {
         .retain(|check| check.state != SavedCheckState::Failed);
     record(
         dir.path(),
-        &server,
         PullsFound {
             pulls: vec![(key(), Ok(passed))],
             ..PullsFound::default()

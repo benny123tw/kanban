@@ -61,12 +61,15 @@ For example, an agent can mark `KAN-42` done with `kan done` while Jira still li
 3. **Catch Up and archiving.** A new failed check or new review feedback shows up in Catch Up, and a done task with an open pull request stays out of automatic archiving.
    - Done: [Catch Up lists what changed on a task's pull requests](DESIGN.md#59-pull-requests--m6-pullsrs-and-crateskanban-issuessrcpullsrs): failed checks, requests for changes, and conflicts under Needs you, merges and closes under Finished, and approvals and passed checks under Other changes, each failure once. A done task with an open pull request is not archived automatically while Kanban can still read it, for 30 days past the last read at most, and its days count from the last merge or close.
 4. **GitHub.**
+   - Done: [github.com beside Gitea](DESIGN.md#59-pull-requests--m6-pullsrs-and-crateskanban-issuessrcpullsrs), with a GitHub row in [Settings › Issues & Pull Requests](m2-app-ui.md#414-settings--issues--pull-requests-m5) that asks only for a token. The card, the detail, ⌘K, **Add Pull Request…**, Catch Up, archiving, and `kan` treat both hosts alike, and one task can have pull requests on both. A classic token with the `repo` scope reads checks, which a fine-grained token can't. A rate limit makes Kanban wait as GitHub asks.
+
+**Built** 🧪. **Not run:** a real Gitea server and a real GitHub token in the app.
 
 **Done when** a failed check on a done task shows up in Catch Up, and the task stays on the board until its pull requests are merged or closed, unless the user archives it.
 
-**Answered: should this cover GitHub too?** Yes, as the last step. Kanban's own repository is there. The core's pull requests name their host, and Kanban's words for states, checks, and reviews are not Gitea's, so GitHub can fill the same fields.
+**Answered: should this cover GitHub too?** Yes, as the last step, github.com only. Kanban's own repository is there. The core's pull requests name their host, and Kanban's words for states, checks, and reviews are not Gitea's, so GitHub fills the same fields.
 
-**Answered: which token permission do pull requests need?** Gitea's repository: Read, as well as the issue: Read that M5 asks for. A token with only issue: Read gets 403 for pull requests, reviews, and commit statuses ([DESIGN §5.9](DESIGN.md#59-pull-requests--m6-pullsrs-and-crateskanban-issuessrcpullsrs) cites Gitea's source). Kanban keeps reading issues with such a token and says what to give. Not yet confirmed on a real server.
+**Answered: which token permission do pull requests need?** Gitea's repository: Read, as well as the issue: Read that M5 asks for. A token with only issue: Read gets 403 for pull requests, reviews, and commit statuses ([DESIGN §5.9](DESIGN.md#59-pull-requests--m6-pullsrs-and-crateskanban-issuessrcpullsrs) cites Gitea's source). Kanban keeps reading issues with such a token and says what to give. Not yet confirmed on a real server. GitHub needs a classic token with `repo` for private repositories, because a fine-grained token can't read checks.
 
 ## M7 — Parallel work and task dependencies
 

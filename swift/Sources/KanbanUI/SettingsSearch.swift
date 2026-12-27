@@ -6,7 +6,7 @@ enum SettingsRowID: Hashable {
   case shortcut(KeyAction), resetShortcuts
   case healthCheck, replaceTools, agent(HookAgent), setUpAgents, instructions(HookAgent), tool(String), path, logs, toolsVersion
   case newProject, project(String), repository(String), looseRepositories
-  case issueServer(IssueSystem), linkedTasks(IssueSystem), suggestIssues, pullsFromBranches
+  case issueServer(ServerSystem), linkedTasks(ServerSystem), suggestIssues, pullsFromBranches
 }
 
 struct SettingsSearchEntry: Equatable, Identifiable {
@@ -109,10 +109,12 @@ enum SettingsSearch {
         terms: ["Pull requests", "PR", "Branches"]),
     ]
     guard let servers = issues.servers else { return tasks }
-    return IssueSystem.all.flatMap { system -> [SettingsSearchEntry] in
+    return ServerSystem.all.flatMap { system -> [SettingsSearchEntry] in
       let server = SettingsSearchEntry(
         id: .issueServer(system), pane: .issues, label: system.name,
-        terms: ["Issues", "Server", "Tickets"] + (system == .gitea ? ["Pull requests"] : [])
+        terms: (system.issueSystem == nil ? ["Server"] : ["Issues", "Server", "Tickets"])
+          + (system.pullHost == nil ? [] : ["Pull requests", "PR"])
+          + (system == .github ? ["Checks", "github.com"] : [])
           + (servers[system].map { ["Change Token", "Disconnect", $0.address.url] } ?? ["Connect", "Token"])
           + (servers[system]?.trustedCertificate == nil ? [] : ["Trusted certificate", "Stop Trusting"]))
       guard servers[system] != nil, issues.linkedTasks(system) != nil else { return [server] }

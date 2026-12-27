@@ -279,7 +279,7 @@ public struct BoardProjection: Sendable {
   public let index: ProjectIndex
   let linkedTasks: [IssueSystem: UInt64]
   let issueServers: [IssueServer]
-  let pullProblem: IssueProblem?
+  let pullProblems: [PullHost: IssueProblem]
   /// Cards for all of them are built only when asked for, so a long Done list slows neither a live publish nor a
   /// palette keystroke.
   let doneTasks: [TaskView]
@@ -303,7 +303,7 @@ public struct BoardProjection: Sendable {
     catchUpUnavailable = snapshot.catchUpUnavailable
     linkedTasks = snapshot.linkedTasks
     issueServers = snapshot.issueServers
-    pullProblem = snapshot.pullProblem
+    pullProblems = snapshot.pullProblems
     let index = ProjectIndex(snapshot)
     self.index = index
 

@@ -50,14 +50,14 @@ pub use instructions::{
 pub use issues::{
     issue_server_address, CheckedIssueServer, IssueConnectionError, IssueConnections, IssuePreview,
     IssueProblem, IssueReadError, IssueServer, IssueServerAddress, IssueSuggestion, IssueSystem,
-    IssueTry, IssueValues, IssuesToRefresh, ReadIssue, RefusedCertificate, TaskIssue,
+    IssueTry, IssueValues, IssuesToRefresh, ReadIssue, RefusedCertificate, ServerSystem, TaskIssue,
     TrustedCertificate,
 };
 pub use observer::{BoardIssue, BoardNotification, BoardObserver, ObserverError};
 pub use projects::{BoardScope, Project, Repository, ScopeMembers};
 pub use pulls::{
-    CheckState, PullCheck, PullReviewer, PullState, PullStatus, PullValues, PullsToRefresh,
-    TaskPull, Verdict,
+    CheckState, PullCheck, PullHost, PullReviewer, PullState, PullStatus, PullValues,
+    PullsToRefresh, TaskPull, Verdict,
 };
 pub use setup::{
     assess_tools, hook_status, install_hooks, install_tools, update_tools_at_launch,
@@ -173,25 +173,25 @@ impl Board {
         Ok(unanswered)
     }
 
-    /// Takes the address of a pull request on the connected Gitea server, also one from a fork, which no branch of the
-    /// task finds. Asks no server, and returns the pull request as Kanban shows it, such as `acme/web#482`.
+    /// Takes the address of a pull request on the connected Gitea server or on GitHub, also one from a fork, which no
+    /// branch of the task finds. Asks no server, and returns the pull request's `id`, such as `github:acme/web#482`.
     pub fn add_pull(&self, task_id: String, address: String) -> Result<String, BoardError> {
         let servers = self.kanban.issue_servers().load()?;
         let key = pulls::pull_at(&servers, &address)
             .map_err(|message| BoardError::Invalid { message })?;
         self.user_op(TaskCommand::AddPull(&key), &task_id)?;
-        Ok(key.shown())
+        Ok(key.stored())
     }
 
-    /// Hides one of the task's pull requests for good, also when a later listing finds it again.
-    pub fn decline_pull(&self, task_id: String, key: String) -> Result<String, BoardError> {
-        let pull = self.ask(|reading| reading.task_pull(&task_id, &key))??;
+    /// Hides one of the task's pull requests for good, also when a later listing finds it again. `id` is the pull
+    /// request's.
+    pub fn decline_pull(&self, task_id: String, id: String) -> Result<String, BoardError> {
+        let pull = self.ask(|reading| reading.task_pull(&task_id, &id))??;
         self.user_op(TaskCommand::DeclinePull(&pull), &task_id)
     }
 
     /// Run it after `refresh_issues` and not beside it, so that one server gets at most 4 requests at once. While the
-    /// board is live, the result is published before the call returns. True means that the server did not answer at
-    /// all.
+    /// board is live, the result is published before the call returns. True means that a host did not answer at all.
     pub fn refresh_pulls(&self, which: PullsToRefresh) -> Result<bool, BoardError> {
         let Some(to_read) = self.ask(|reading| reading.pulls_to_refresh(&which))? else {
             return Ok(false);

@@ -1292,7 +1292,7 @@ public final class BoardModel {
   /// again.
   private func roundOfIssues(_ which: IssuesToRefresh) async -> Bool {
     let issues = (try? await refreshIssues(which).get()) ?? false
-    // After the issues and not beside them. Each sends up to 4 requests at once to the same Gitea server.
+    // After the issues and not beside them. Each sends up to 4 requests at once to the same server.
     guard let pulls = which.pulls else { return issues }
     let unanswered = (try? await refreshPulls(pulls).get()) ?? false
     return issues || unanswered
@@ -1300,27 +1300,28 @@ public final class BoardModel {
 
   struct PullID: Hashable {
     let taskID: String
-    let key: String
+    let id: String
   }
 
-  func refreshPull(_ key: String, of taskID: String) async {
-    let id = PullID(taskID: taskID, key: key)
-    guard refreshingPulls.insert(id).inserted else { return }
-    defer { refreshingPulls.remove(id) }
+  /// `id` is the pull request's, which tells it from one of the same number on the other host.
+  func refreshPull(_ id: String, of taskID: String) async {
+    let refreshing = PullID(taskID: taskID, id: id)
+    guard refreshingPulls.insert(refreshing).inserted else { return }
+    defer { refreshingPulls.remove(refreshing) }
     if openTaskID == taskID { detailActionError = nil }
-    let result = await refreshPulls(.pull(taskId: taskID, key: key))
+    let result = await refreshPulls(.pull(taskId: taskID, id: id))
     guard openTaskID == taskID, !shuttingDown else { return }
     if case .failure(let error) = result {
       let message = Self.message(for: error)
       detailActionError = message
       announce(message)
-    } else if let note = detail?.task.pulls.first(where: { $0.key == key }).flatMap({ PullRequest($0).note }) {
+    } else if let note = detail?.task.pulls.first(where: { $0.id == id }).flatMap({ PullRequest($0).note }) {
       announce(note)
     }
   }
 
-  /// One read of pull requests at a time, because a round sends up to 4 requests at once to the same Gitea server and a
-  /// read of one pull request up to 5 more.
+  /// One read of pull requests at a time, because a round sends up to 4 requests at once to the same server and a read
+  /// of one pull request up to 8 more.
   private func refreshPulls(_ which: PullsToRefresh) async -> Result<Bool, any Error> {
     let before = pullReads
     let read = Task { [weak self] () -> Result<Bool, any Error> in
@@ -1397,7 +1398,7 @@ public final class BoardModel {
     linkSheet = LinkSheetModel(taskID: taskID, board: self)
   }
 
-  var connectedToGitea: Bool { projection?.issueServers.contains { $0.system == .gitea } ?? false }
+  var connectedToPullHost: Bool { projection?.issueServers.contains { $0.system.pullHost != nil } ?? false }
 
   func openPull(_ pull: PullRequest) {
     if let page = pull.page { openInBrowser(page) }
@@ -1424,16 +1425,16 @@ public final class BoardModel {
     switch result {
     case .failure(let error):
       return Self.message(for: error)
-    case .success(let key):
+    case .success(let id):
       await refresh()
-      Task { await refreshPull(key, of: taskID) }
+      Task { await refreshPull(id, of: taskID) }
       return nil
     }
   }
 
-  func declinePull(_ key: String, of taskID: String) async {
+  func declinePull(_ id: String, of taskID: String) async {
     guard let issueService else { return }
-    await updateAnyTask(taskID) { _ in try issueService.declinePull(taskId: taskID, key: key) }
+    await updateAnyTask(taskID) { _ in try issueService.declinePull(taskId: taskID, id: id) }
   }
 
   /// Returns why it failed, or nil.

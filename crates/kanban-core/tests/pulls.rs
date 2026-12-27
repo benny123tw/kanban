@@ -3,7 +3,8 @@ use std::fs;
 
 use kanban_core::issues::{GitRemote, IssueServer, IssueTry, ServerAddress};
 use kanban_core::pulls::{
-    BranchListing, CheckState, PullCheck, PullReviewer, PullsFound, PullsToRead, Verdict,
+    BranchListing, CheckState, PullCheck, PullHost, PullReviewer, PullsFound, PullsToRead,
+    ServerTry, Verdict,
 };
 use kanban_core::{
     ClaimTarget, FailedRead, GitInfo, IssueProblem, IssueSystem, Kanban, PullKey, PullState,
@@ -76,7 +77,6 @@ impl Fixture {
         branch_tasks: HashMap<(String, String), Vec<String>>,
     ) {
         let found = PullsFound {
-            server: self.server.id.clone(),
             branches: vec![BranchListing {
                 repo_id: REPO.into(),
                 branch: branch.into(),
@@ -97,7 +97,6 @@ impl Fixture {
 
     fn read(&self, values: PullValues) {
         let found = PullsFound {
-            server: self.server.id.clone(),
             pulls: vec![(values.key.clone(), Ok(values))],
             ..PullsFound::default()
         };
@@ -129,7 +128,10 @@ impl Fixture {
             assert_eq!(repo_id, REPO);
             GitRemote::parse("git@git.acme.test:acme/web.git")
         };
-        logs.pulls_to_read(&snapshot, &copies, &servers, from_branches, origin)
+        let to_read = logs.pulls_to_read(&snapshot, &copies, &servers, from_branches, origin);
+        let mut to_read = to_read.into_iter();
+        to_read
+            .find(|to_read| to_read.host == PullHost::Gitea)
             .unwrap()
     }
 }
@@ -151,6 +153,7 @@ fn open(number: u64, read_ms: u64) -> PullValues {
         conflicts: false,
         head_sha: "a1b2c3".into(),
         checks: Vec::new(),
+        checks_unreadable: false,
         reviewers: Vec::new(),
         closed_ms: None,
         read_ms,
@@ -362,7 +365,6 @@ fn a_failed_try_keeps_the_last_values_and_a_newer_read_keeps_the_time_a_status_b
         problem: IssueProblem::NoAnswer,
     });
     let found = PullsFound {
-        server: f.server.id.clone(),
         pulls: vec![(pull(482), failed)],
         ..PullsFound::default()
     };
@@ -409,7 +411,6 @@ fn copies_that_no_task_has_are_dropped() {
     let added = PullKey::gitea("dana/web", 12).unwrap();
     f.run(&id, TaskCommand::AddPull(&added));
     let found = PullsFound {
-        server: f.server.id.clone(),
         pulls: vec![(
             added.clone(),
             Ok(PullValues {
@@ -505,7 +506,6 @@ fn a_done_task_s_pull_request_is_read_only_while_it_keeps_the_task_on_the_board(
         problem: IssueProblem::NotFound,
     };
     let found = PullsFound {
-        server: f.server.id.clone(),
         pulls: vec![(pull(472), Err(not_found))],
         ..PullsFound::default()
     };
@@ -536,23 +536,29 @@ fn the_server_try_belongs_to_the_connection() {
         problem: Some(IssueProblem::NoPermission),
     };
     let found = PullsFound {
-        server: f.server.id.clone(),
-        server_try: Some(refused),
+        server_tries: vec![ServerTry {
+            server: f.server.id.clone(),
+            last_try: refused,
+            not_before_ms: None,
+        }],
         ..PullsFound::default()
     };
     f.board.pull_copies().record(&found).unwrap();
     let servers = f.board.issue_servers().load().unwrap();
-    assert_eq!(
-        f.board.pull_copies().load().server_try(&servers),
-        Some(refused)
-    );
+    let server_try = |servers| {
+        let copies = f.board.pull_copies().load();
+        copies
+            .server_try(servers, PullHost::Gitea)
+            .map(|tried| tried.last_try)
+    };
+    assert_eq!(server_try(&servers), Some(refused));
     let again = IssueServer::new(ServerAddress::parse(GITEA).unwrap());
     f.board
         .issue_servers()
         .connect(IssueSystem::Gitea, again)
         .unwrap();
     let servers = f.board.issue_servers().load().unwrap();
-    assert_eq!(f.board.pull_copies().load().server_try(&servers), None);
+    assert_eq!(server_try(&servers), None);
 }
 
 #[test]
@@ -674,4 +680,191 @@ fn a_closed_pull_request_of_an_open_task_is_read_again_after_an_hour_and_last() 
     assert_eq!(f.to_read(true).pulls, [pull(482)]);
     let an_hour_on = 1_000 + 60 * 60 * 1000;
     assert_eq!(f.to_read_at(true, an_hour_on).pulls, [pull(482), pull(12)]);
+}
+
+#[test]
+fn a_task_shows_the_pull_requests_of_both_hosts_and_each_host_reads_its_own() {
+    use kanban_core::issues::ServerSystem;
+
+    const API_REPO: &str = "/work/api/.git";
+    let f = Fixture::new();
+    let github = IssueServer::new(ServerAddress::github());
+    let store = f.board.issue_servers();
+    store.connect(ServerSystem::GitHub, github.clone()).unwrap();
+    let id = f.task_on(BRANCH);
+    f.listed(BRANCH, &[482], 1_000);
+    let on = GitInfo {
+        repo_id: API_REPO.into(),
+        worktree: "/work/api".into(),
+        branch: Some("feature/limits".into()),
+    };
+    let claim = ClaimTarget::Existing(id.clone());
+    f.board.claim("claude:api", claim, Some(&on), 30).unwrap();
+    let on_github = PullKey::github("Acme/API", 7).unwrap();
+    let listing = BranchListing {
+        repo_id: API_REPO.into(),
+        branch: "feature/limits".into(),
+        server: github.id.clone(),
+        pulls: vec![on_github.clone()],
+        listed_ms: 1_000,
+        tasks: Vec::new(),
+    };
+    let tried = |server: &IssueServer, problem| ServerTry {
+        server: server.id.clone(),
+        last_try: IssueTry {
+            ts_ms: 1_000,
+            problem,
+        },
+        not_before_ms: None,
+    };
+    let found = PullsFound {
+        branches: vec![listing],
+        server_tries: vec![
+            tried(&f.server, None),
+            tried(&github, Some(IssueProblem::NoPermission)),
+        ],
+        branch_tasks: [(
+            (API_REPO.to_owned(), "feature/limits".to_owned()),
+            vec![id.clone()],
+        )]
+        .into(),
+        ..PullsFound::default()
+    };
+    f.board.pull_copies().record(&found).unwrap();
+    assert_eq!(f.shown(&id), ["acme/web#482", "Acme/API#7"]);
+    let pulls = f.task(&id).pulls;
+    let servers = store.load().unwrap();
+    assert_eq!(
+        pulls[1].address(&servers).as_deref(),
+        Some("https://github.com/Acme/API/pull/7")
+    );
+
+    let logs = f.board.read_board_logs().unwrap();
+    let snapshot = f.snapshot();
+    let copies = f.board.pull_copies().load();
+    let origin = |repo_id: &str| match repo_id {
+        API_REPO => GitRemote::parse("git@github.com:Acme/API.git"),
+        _ => GitRemote::parse("git@git.acme.test:acme/web.git"),
+    };
+    let to_read = logs.pulls_to_read(&snapshot, &copies, &servers, true, origin);
+    let summary: Vec<_> = to_read
+        .iter()
+        .map(|to_read| {
+            let repositories = to_read.repositories.iter();
+            let repositories = repositories
+                .map(|r| r.repository.as_str())
+                .collect::<Vec<_>>();
+            (
+                to_read.host,
+                to_read.server.as_str(),
+                repositories,
+                to_read.pulls.clone(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        summary,
+        [
+            (
+                PullHost::Gitea,
+                f.server.id.as_str(),
+                vec!["acme/web"],
+                vec![pull(482)]
+            ),
+            (
+                PullHost::GitHub,
+                github.id.as_str(),
+                vec!["Acme/API"],
+                vec![on_github]
+            ),
+        ]
+    );
+    let server_try = |host| {
+        copies
+            .server_try(&servers, host)
+            .map(|t| t.last_try.problem)
+    };
+    assert_eq!(server_try(PullHost::Gitea), Some(None));
+    assert_eq!(
+        server_try(PullHost::GitHub),
+        Some(Some(IssueProblem::NoPermission))
+    );
+
+    store.disconnect(ServerSystem::GitHub, &github.id).unwrap();
+    assert_eq!(
+        f.shown(&id),
+        ["acme/web#482"],
+        "disconnecting hides what was found by branch"
+    );
+    f.read(open(482, 2_000));
+    let file = f.json("pulls.json");
+    assert_eq!(
+        file["servers"].as_array().unwrap().len(),
+        1,
+        "the try of a connection that is gone goes at the next write"
+    );
+    assert_eq!(file.get("server"), None);
+}
+
+#[test]
+fn github_lists_the_ten_branches_listed_longest_ago() {
+    use kanban_core::issues::ServerSystem;
+
+    let f = Fixture::new();
+    let github = IssueServer::new(ServerAddress::github());
+    let store = f.board.issue_servers();
+    store.connect(ServerSystem::GitHub, github.clone()).unwrap();
+    let branches: Vec<String> = (0..12).map(|n| format!("feature/b{n:02}")).collect();
+    let tasks: Vec<String> = branches.iter().map(|branch| f.task_on(branch)).collect();
+    let listing = |branch: &str, listed_ms| BranchListing {
+        repo_id: REPO.into(),
+        branch: branch.into(),
+        server: github.id.clone(),
+        pulls: Vec::new(),
+        listed_ms,
+        tasks: Vec::new(),
+    };
+    let mut listings: Vec<BranchListing> = branches[..4]
+        .iter()
+        .map(|branch| listing(branch, 5_000))
+        .collect();
+    listings[3].listed_ms = 1_000;
+    let found = PullsFound {
+        branches: listings,
+        branch_tasks: branches
+            .iter()
+            .zip(&tasks)
+            .map(|(branch, id)| ((REPO.to_owned(), branch.clone()), vec![id.clone()]))
+            .collect(),
+        ..PullsFound::default()
+    };
+    f.board.pull_copies().record(&found).unwrap();
+
+    let logs = f.board.read_board_logs().unwrap();
+    let copies = f.board.pull_copies().load();
+    let servers = store.load().unwrap();
+    let origin = |_: &str| GitRemote::parse("git@github.com:acme/web.git");
+    let to_read = logs.pulls_to_read(&f.snapshot(), &copies, &servers, true, origin);
+    let on_github = to_read.iter().find(|r| r.host == PullHost::GitHub).unwrap();
+    let listed: Vec<&str> = on_github
+        .repositories
+        .iter()
+        .flat_map(|r| &r.branches)
+        .map(|b| b.branch.as_str())
+        .collect();
+    let mut expected: Vec<&str> = branches[4..].iter().map(String::as_str).collect();
+    expected.extend(["feature/b03", "feature/b00"]);
+    assert_eq!(listed, expected, "one request each, so the round lists ten");
+}
+
+#[test]
+fn the_try_that_0_14_saved_for_gitea_is_read() {
+    let f = Fixture::new();
+    let tried = json!({"server": f.server.id, "ts_ms": 1_000, "problem": "no_permission"});
+    let file = json!({"version": 1, "pulls": {}, "branches": [], "server": tried});
+    fs::write(f.dir.path().join("pulls.json"), file.to_string()).unwrap();
+    let servers = f.board.issue_servers().load().unwrap();
+    let copies = f.board.pull_copies().load();
+    let tried = copies.server_try(&servers, PullHost::Gitea).unwrap();
+    assert_eq!(tried.last_try.problem, Some(IssueProblem::NoPermission));
 }

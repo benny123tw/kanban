@@ -28,14 +28,14 @@ fn server(address: &str) -> IssueServer {
 fn jira_only() -> IssueServers {
     IssueServers {
         jira: Some(server(JIRA)),
-        gitea: None,
+        ..IssueServers::default()
     }
 }
 
 fn gitea_only(address: &str) -> IssueServers {
     IssueServers {
-        jira: None,
         gitea: Some(server(address)),
+        ..IssueServers::default()
     }
 }
 
@@ -288,6 +288,7 @@ impl Fixture {
             servers: IssueServers {
                 jira: Some(server(JIRA)),
                 gitea: Some(server(GITEA)),
+                ..IssueServers::default()
             },
             folders: StaticGitResolver::default(),
             clock: Cell::new(1_000),

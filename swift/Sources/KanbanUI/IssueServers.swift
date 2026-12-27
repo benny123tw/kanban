@@ -4,12 +4,62 @@ import Observation
 import SwiftUI
 
 extension IssueSystem {
-  static let all: [Self] = [.jira, .gitea]
+  var name: String { ServerSystem(self).name }
+}
+
+extension ServerSystem {
+  static let all: [Self] = [.jira, .gitea, .github]
+
+  init(_ system: IssueSystem) {
+    self =
+      switch system {
+      case .jira: .jira
+      case .gitea: .gitea
+      }
+  }
 
   var name: String {
     switch self {
     case .jira: "Jira"
     case .gitea: "Gitea"
+    case .github: "GitHub"
+    }
+  }
+
+  /// GitHub has pull requests only.
+  var issueSystem: IssueSystem? {
+    switch self {
+    case .jira: .jira
+    case .gitea: .gitea
+    case .github: nil
+    }
+  }
+
+  var pullHost: PullHost? {
+    switch self {
+    case .jira: nil
+    case .gitea: .gitea
+    case .github: .github
+    }
+  }
+}
+
+extension PullHost {
+  var name: String {
+    switch self {
+    case .gitea: "Gitea"
+    case .github: "GitHub"
+    }
+  }
+
+  var noPermission: (problem: String, remedy: String) {
+    switch self {
+    case .gitea: ("This token can’t read pull requests", "Give a new token repository: Read as well as issue: Read")
+    case .github:
+      (
+        "This token can’t read some pull requests or their checks",
+        "Use a classic token with the repo scope, and authorize it for single sign-on if the organization asks for it"
+      )
     }
   }
 }
@@ -40,11 +90,11 @@ public final class IssueServersModel {
     var certificateChanged = false
   }
 
-  var servers: [IssueSystem: IssueServer]? { try? reading.value?.get() }
+  var servers: [ServerSystem: IssueServer]? { try? reading.value?.get() }
   var readError: String? { reading.value?.failure.map(Self.message) }
-  private(set) var disconnecting: Set<IssueSystem> = []
-  private(set) var disconnectErrors: [IssueSystem: String] = [:]
-  private(set) var stopTrustingErrors: [IssueSystem: String] = [:]
+  private(set) var disconnecting: Set<ServerSystem> = []
+  private(set) var disconnectErrors: [ServerSystem: String] = [:]
+  private(set) var stopTrustingErrors: [ServerSystem: String] = [:]
   private(set) var pullsFromBranches = true
   private(set) var pullsSettingError: String?
   @ObservationIgnored private var pullsSettingWrites = 0
@@ -53,7 +103,7 @@ public final class IssueServersModel {
   private var checks: [String: Check] = [:]
   private var checking: Set<String> = []
   private var outdated: Set<String> = []
-  private var reading = LatestReading<Result<[IssueSystem: IssueServer], any Error>>()
+  private var reading = LatestReading<Result<[ServerSystem: IssueServer], any Error>>()
   @ObservationIgnored private let connections: any IssueConnectionsProtocol
   @ObservationIgnored private let board: BoardModel
   @ObservationIgnored let announce: @MainActor (String) -> Void
@@ -83,10 +133,13 @@ public final class IssueServersModel {
 
   func lastCheck(of server: IssueServer) -> Check? { checks[server.id] }
 
-  var cannotReadPulls: Bool { board.projection?.pullProblem == .noPermission }
+  func cannotReadPulls(_ system: ServerSystem) -> Bool {
+    guard let host = system.pullHost else { return false }
+    return board.projection?.pullProblems[host] == .noPermission
+  }
 
-  func linkedTasks(_ system: IssueSystem) -> UInt64? {
-    guard board.phase == .ready else { return nil }
+  func linkedTasks(_ system: ServerSystem) -> UInt64? {
+    guard board.phase == .ready, let system = system.issueSystem else { return nil }
     return board.projection.map { $0.linkedTasks[system] ?? 0 }
   }
 
@@ -154,7 +207,7 @@ public final class IssueServersModel {
   }
 
   func connect(
-    _ system: IssueSystem, address: String, token: String, trusting trusted: TrustedCertificate?
+    _ system: ServerSystem, address: String, token: String, trusting trusted: TrustedCertificate?
   ) async -> Result<CheckedIssueServer, IssueConnectionError> {
     let connections = connections
     return await board.readLedger {
@@ -175,7 +228,7 @@ public final class IssueServersModel {
     }
   }
 
-  func stopTrusting(_ system: IssueSystem) async {
+  func stopTrusting(_ system: ServerSystem) async {
     stopTrustingErrors[system] = nil
     let connections = connections
     let result = await board.writeLedger { try connections.stopTrusting(system: system) }
@@ -211,7 +264,7 @@ public final class IssueServersModel {
     }
   }
 
-  func disconnect(_ system: IssueSystem) async {
+  func disconnect(_ system: ServerSystem) async {
     guard disconnecting.insert(system).inserted else { return }
     disconnectErrors[system] = nil
     let connections = connections
@@ -247,7 +300,7 @@ final class IssueServerSheetModel {
   enum Field { case address, token }
   private enum Work { case checking, saving }
 
-  let system: IssueSystem
+  let system: ServerSystem
   var address: String
   var token = ""
   private(set) var error: String?
@@ -259,10 +312,12 @@ final class IssueServerSheetModel {
   @ObservationIgnored private let kept: (address: String, certificate: TrustedCertificate)?
   @ObservationIgnored private let servers: IssueServersModel
 
+  /// GitHub is always at the same address, so its sheet asks only for a token.
   init(
-    _ system: IssueSystem, address: String = "", trusted: TrustedCertificate? = nil, servers: IssueServersModel
+    _ system: ServerSystem, address: String = "", trusted: TrustedCertificate? = nil, servers: IssueServersModel
   ) {
     self.system = system
+    let address = system == .github ? (issueServerAddress(system: system, text: "")?.url ?? address) : address
     self.address = address
     self.servers = servers
     pause = TrustPause(servers.trustDelay)

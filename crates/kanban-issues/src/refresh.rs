@@ -6,7 +6,9 @@ use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use kanban_core::issues::{Candidate, CandidateServers, IssueCopyStore, IssueServer, TaskIssue};
+use kanban_core::issues::{
+    Candidate, CandidateServers, IssueCopyStore, IssueServer, ServerSystem, TaskIssue,
+};
 use kanban_core::{
     now_ms, BoardError, FailedRead, IssueKey, IssueProblem, IssueServers, IssueSystem, IssueValues,
 };
@@ -143,7 +145,11 @@ impl<S: TokenStore> Issues<S> {
         })
     }
 
-    pub(crate) fn is_connected(&self, system: IssueSystem, server: &IssueServer) -> bool {
+    pub(crate) fn is_connected(
+        &self,
+        system: impl Into<ServerSystem>,
+        server: &IssueServer,
+    ) -> bool {
         let now = self.servers.load();
         now.is_ok_and(|now| now.get(system) == Some(server))
     }
@@ -159,7 +165,7 @@ impl<S: TokenStore> Issues<S> {
         if ended() {
             return false;
         }
-        match self.open_server(system, server) {
+        match self.open_server(system.into(), server) {
             Ok(connection) => Round::new(&connection, asks, wants_candidates).run(send, ended),
             Err(_) => {
                 let failed = FailedRead {

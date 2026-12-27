@@ -1,0 +1,14 @@
+[
+  {
+    "id": 6456338670,
+    "state": "COMMENTED",
+    "submitted_at": "2026-12-22T08:52:06Z",
+    "commit_id": "b4a2184669e2077e2f64be1df7bb4a95c558c69f",
+    "html_url": "https://github.com/acme/web/pull/256#pullrequestreview-6456338670",
+    "user": {
+      "login": "github-advanced-security[bot]",
+      "id": 62310815,
+      "type": "Bot"
+    }
+  }
+]

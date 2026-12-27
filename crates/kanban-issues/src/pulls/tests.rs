@@ -6,8 +6,8 @@ use std::sync::{Arc, Mutex};
 use kanban_core::issues::{GitRemote, IssueServer, ServerAddress};
 use kanban_core::pulls::{CheckState, PullsToRead};
 use kanban_core::{
-    ClaimTarget, GitInfo, IssueProblem, IssueSystem, Kanban, NoGit, PullKey, PullState, PullStatus,
-    TaskCommand, TaskPull,
+    ClaimTarget, GitInfo, IssueProblem, IssueSystem, Kanban, NoGit, PullHost, PullKey, PullState,
+    PullStatus, TaskCommand, TaskPull,
 };
 use serde_json::{json, Value};
 
@@ -187,8 +187,11 @@ impl Fixture {
         let copies = self.board.pull_copies().load();
         let address = self.server.address.clone();
         let origin = |_: &str| GitRemote::parse(&format!("{address}/acme/web.git"));
-        logs.pulls_to_read(&snapshot, &copies, &servers, true, origin)
-            .unwrap()
+        let to_read = logs.pulls_to_read(&snapshot, &copies, &servers, true, origin);
+        let gitea = to_read
+            .into_iter()
+            .find(|to_read| to_read.host == PullHost::Gitea);
+        gitea.unwrap()
     }
 
     fn refresh(&self) -> bool {
@@ -198,6 +201,7 @@ impl Fixture {
     fn refresh_from(&self, to_read: &PullsToRead) -> bool {
         let issues = Issues::new(self.board.issue_servers(), Tokens);
         let copies = self.board.pull_copies();
+        let to_read = std::slice::from_ref(to_read);
         issues.refresh_pulls(to_read, &copies, &self.gate).unwrap()
     }
 
@@ -338,8 +342,9 @@ fn a_token_without_the_repository_permission_costs_one_request_and_keeps_the_val
     assert!(!f.refresh());
     assert_eq!(f.paths().len(), asked + 1);
     let servers = f.board.issue_servers().load().unwrap();
-    let last = f.board.pull_copies().load().server_try(&servers).unwrap();
-    assert_eq!(last.problem, Some(IssueProblem::NoPermission));
+    let copies = f.board.pull_copies().load();
+    let last = copies.server_try(&servers, PullHost::Gitea).unwrap();
+    assert_eq!(last.last_try.problem, Some(IssueProblem::NoPermission));
     let pull = f.pulls(&id).remove(0);
     assert_eq!(pull.values.unwrap(), before);
     assert_eq!(
@@ -378,8 +383,9 @@ fn a_server_that_does_not_answer_leaves_the_pull_requests_as_they_were() {
         .unwrap();
     assert!(f.refresh(), "no answer");
     let servers = f.board.issue_servers().load().unwrap();
-    let last = f.board.pull_copies().load().server_try(&servers).unwrap();
-    assert_eq!(last.problem, Some(IssueProblem::NoAnswer));
+    let copies = f.board.pull_copies().load();
+    let last = copies.server_try(&servers, PullHost::Gitea).unwrap();
+    assert_eq!(last.last_try.problem, Some(IssueProblem::NoAnswer));
     assert_eq!(f.pulls(&id).remove(0), before);
 }
 
@@ -724,7 +730,7 @@ fn a_closed_pull_request_added_by_hand_is_read_again_after_an_hour() {
     let copies = f.board.pull_copies().load();
     let later = logs
         .pulls_to_read(&snapshot, &copies, &servers, true, |_| None)
-        .unwrap();
+        .remove(0);
     assert_eq!(later.pulls, [fork]);
 
     closed["state"] = "open".into();
@@ -732,3 +738,4 @@ fn a_closed_pull_request_added_by_hand_is_read_again_after_an_hour() {
     f.refresh_from(&later);
     assert_eq!(f.pulls(&id)[0].statuses, [PullStatus::WaitingForReview]);
 }
+mod github;

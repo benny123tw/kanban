@@ -7,7 +7,7 @@ use kanban_core::issues::{IssueServer as SavedServer, IssueServerStore, ServerAd
 use kanban_core::{IssueKey, IssueSystem as CoreSystem, Kanban, TaskCommand};
 use kanban_ffi::{
     issue_server_address, Board, IssueConnectionError, IssueConnections, IssueServerAddress,
-    IssueSystem, TrustedCertificate,
+    IssueSystem, ServerSystem, TrustedCertificate,
 };
 
 #[path = "../../kanban-issues/src/connection/tests/server.rs"]
@@ -53,7 +53,7 @@ impl Fixture {
     ) -> Option<IssueConnectionError> {
         let connections = self.connections();
         let (address, token) = (address.into(), token.into());
-        let result = connections.connect(IssueSystem::Gitea, address, token, trusted);
+        let result = connections.connect(ServerSystem::Gitea, address, token, trusted);
         assert!(
             !self.dir.path().join("issue-servers.json").exists(),
             "connect saves nothing"
@@ -89,7 +89,7 @@ fn the_connections_are_those_of_the_data_directory() {
     let [jira] = &servers[..] else {
         panic!("{servers:?}")
     };
-    assert_eq!((&jira.id, jira.system), (&id, IssueSystem::Jira));
+    assert_eq!((&jira.id, jira.system), (&id, ServerSystem::Jira));
     let page = "https://jira.acme.test/tracker/secure/ViewProfile.jspa?selectedTab=com.atlassian.pats.pats-plugin:jira-user-personal-access-tokens";
     assert_eq!(
         jira.address,
@@ -111,7 +111,7 @@ fn the_connections_are_those_of_the_data_directory() {
 
 #[test]
 fn an_address_is_read_while_it_is_typed() {
-    let read = |text: &str| issue_server_address(IssueSystem::Gitea, text.into());
+    let read = |text: &str| issue_server_address(ServerSystem::Gitea, text.into());
     for text in ["", "http://", "two words", "https://dana@git.acme.test"] {
         assert_eq!(read(text), None, "{text}");
     }
@@ -170,7 +170,7 @@ fn connect_saves_nothing_and_says_what_to_change() {
 #[test]
 fn what_was_typed_is_checked_before_any_request() {
     let f = Fixture::new();
-    for (system, name) in [(IssueSystem::Jira, "jira"), (IssueSystem::Gitea, "gitea")] {
+    for (system, name) in [(ServerSystem::Jira, "jira"), (ServerSystem::Gitea, "gitea")] {
         let result = f
             .connections()
             .connect(system, "two words".into(), TOKEN.into(), None);
@@ -205,9 +205,9 @@ fn a_settings_file_that_cannot_be_read_says_so() {
 #[test]
 fn a_system_without_a_connection_needs_no_keychain() {
     let f = Fixture::new();
-    let error = f.connections().check(IssueSystem::Jira).unwrap_err();
+    let error = f.connections().check(ServerSystem::Jira).unwrap_err();
     assert_eq!(error.to_string(), "Kanban isn’t connected to Jira.");
-    f.connections().disconnect(IssueSystem::Jira).unwrap();
+    f.connections().disconnect(ServerSystem::Jira).unwrap();
 }
 
 #[test]
@@ -336,11 +336,11 @@ fn the_settings_show_the_trusted_certificate_until_it_is_no_longer_trusted() {
         not_after_ms: 2,
     };
     assert_eq!(shown[0].trusted_certificate, Some(expected));
-    connections.stop_trusting(IssueSystem::Gitea).unwrap();
+    connections.stop_trusting(ServerSystem::Gitea).unwrap();
     assert!(connections.servers().unwrap()[0]
         .trusted_certificate
         .is_some());
-    connections.stop_trusting(IssueSystem::Jira).unwrap();
+    connections.stop_trusting(ServerSystem::Jira).unwrap();
     let shown = connections.servers().unwrap();
     assert_eq!(
         (shown[0].id.as_str(), &shown[0].trusted_certificate),

@@ -180,23 +180,23 @@ impl Reading {
         })
     }
 
-    pub(crate) fn pulls_to_refresh(&self, which: &PullsToRefresh) -> Option<PullsToRead> {
+    pub(crate) fn pulls_to_refresh(&self, which: &PullsToRefresh) -> Option<Vec<PullsToRead>> {
         self.pulls.to_refresh(which, &self.snapshot)
     }
 
-    pub(crate) fn task_pull(&self, task_id: &str, key: &str) -> Result<PullKey, BoardError> {
-        task_pull(&self.snapshot, task_id, key).ok_or_else(|| BoardError::NotFound {
-            message: format!("{task_id} has no pull request {key}"),
+    pub(crate) fn task_pull(&self, task_id: &str, id: &str) -> Result<PullKey, BoardError> {
+        task_pull(&self.snapshot, task_id, id).ok_or_else(|| BoardError::NotFound {
+            message: format!("{task_id} has no pull request {id}"),
         })
     }
 
     pub(crate) fn board(&self) -> BoardSnapshot {
         let entries = self.catch_up.iter().flatten().cloned();
-        let (pull_problem, reads_pulls) = self.pulls.shown();
+        let (pull_problems, reads_pulls) = self.pulls.shown();
         BoardSnapshot {
             catch_up: entries.map(Into::into).collect(),
             catch_up_unavailable: self.catch_up.is_none(),
-            pull_problem,
+            pull_problems,
             reads_pulls,
             ..BoardSnapshot::new(self.snapshot.clone(), &self.servers)
         }

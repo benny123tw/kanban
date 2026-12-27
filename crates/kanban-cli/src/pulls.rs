@@ -1,6 +1,8 @@
 use kanban_core::issues::is_web_address;
 use kanban_core::pulls::{CheckState, PullCopies, Verdict};
-use kanban_core::{ago, IssueProblem, IssueServers, PullState, PullStatus, PullValues, TaskPull};
+use kanban_core::{
+    ago, IssueProblem, IssueServers, PullHost, PullState, PullStatus, PullValues, TaskPull,
+};
 
 use crate::issues::last_try_words;
 use crate::terminal_line;
@@ -35,11 +37,24 @@ pub(crate) fn print_in_detail(
     for pull in pulls {
         print_one(pull, now);
     }
-    let server_try = copies.server_try(servers).and_then(|last| last.problem);
-    if !pulls.is_empty() && server_try == Some(IssueProblem::NoPermission) {
-        println!(
-            "  This token can’t read pull requests. Give a new token repository: Read as well as issue: Read."
-        );
+    for host in PullHost::ALL {
+        let tried = copies.server_try(servers, host);
+        let refused =
+            tried.and_then(|tried| tried.last_try.problem) == Some(IssueProblem::NoPermission);
+        if refused && pulls.iter().any(|pull| pull.key.host() == host) {
+            println!("  {}", no_permission_advice(host));
+        }
+    }
+}
+
+fn no_permission_advice(host: PullHost) -> &'static str {
+    match host {
+        PullHost::Gitea => {
+            "This token can’t read pull requests. Give a new token repository: Read as well as issue: Read."
+        }
+        PullHost::GitHub => {
+            "The GitHub token can’t read some pull requests or their checks. Use a classic token with the repo scope, and authorize it for single sign-on if the organization asks for it."
+        }
     }
 }
 

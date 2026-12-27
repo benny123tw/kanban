@@ -121,6 +121,16 @@ struct LinkedIssuePaletteTests {
     #expect(model.addPullSheet?.taskID == "KAN-40")
   }
 
+  @Test func aGitHubPullRequestOpensInGitHubFromThePalette() async throws {
+    let f = try IssueBoard([withPulls(task("KAN-40", .working), [taskPull(on: .github)])], servers: [.github])
+    defer { f.directory.remove() }
+    await f.model.refresh()
+    f.model.select("KAN-40")
+    let titles = PaletteResults(query: "", entries: f.model.paletteEntries).rows.filter { $0.section == .actions }
+      .map(\.title).filter { $0.contains("Pull") || $0.contains("acme/web") }
+    #expect(titles == ["Open acme/web#482 in GitHub", "Add Pull Request…"])
+  }
+
   @Test func withoutGiteaNoPullRequestCanBeAdded() async throws {
     let f = try IssueBoard([task("KAN-123", .open)], servers: [.jira])
     defer { f.directory.remove() }

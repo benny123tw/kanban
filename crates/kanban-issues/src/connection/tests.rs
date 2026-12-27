@@ -538,6 +538,80 @@ fn the_page_for_a_token_is_under_the_address_of_the_server() {
 }
 
 #[test]
+fn github_is_always_github_com_and_its_token_page_makes_a_classic_token() {
+    let f = Fixture::new();
+    let api = Server::new(|path, stream| match path {
+        "/user" => respond(stream, "200 OK", r#"{"login": "kim", "id": 1}"#),
+        _ => respond(stream, "404 Not Found", "{}"),
+    });
+    let elsewhere = ServerAddress::parse("https://git.acme.test").unwrap();
+    let at = ServerAddress::parse(&api.address).unwrap();
+    let checked = CheckedServer::check_at(ServerSystem::GitHub, elsewhere, at, token(), None);
+    let github = f.issues().save(&checked.unwrap()).unwrap();
+    assert_eq!(github.address, ServerAddress::github());
+    assert_eq!(f.servers().github, Some(github));
+    assert_eq!(f.servers().gitea, None);
+    let head = api.requests().remove(0).to_ascii_lowercase();
+    assert!(head.starts_with("get /user "), "{head}");
+    assert!(
+        head.contains(&format!("authorization: bearer {TOKEN}")),
+        "{head}"
+    );
+
+    let refusing = Server::new(|_, stream| respond(stream, "401 Unauthorized", "{}"));
+    let at = ServerAddress::parse(&refusing.address).unwrap();
+    let refused = CheckedServer::check_at(
+        ServerSystem::GitHub,
+        ServerAddress::github(),
+        at,
+        token(),
+        None,
+    );
+    let message = refused.err().unwrap().to_string();
+    assert_eq!(
+        message,
+        "GitHub refused the token. Change it in Settings › Issues & Pull Requests."
+    );
+
+    assert_eq!(
+        token_page(ServerSystem::GitHub, &ServerAddress::github()),
+        "https://github.com/settings/tokens/new?description=Kanban&scopes=repo"
+    );
+}
+
+#[test]
+fn github_never_uses_a_certificate_trusted_in_kanban() {
+    let f = Fixture::new();
+    let authority = TestAuthority::new();
+    let posing = authority.issue(&["localhost"], Validity::long());
+    let api = posing.serve(r#"{"login": "kim", "id": 1}"#);
+    let at = ServerAddress::parse(&api.address).unwrap();
+    let github = IssueServer {
+        trusted_certificate: Some(posing.trusted()),
+        ..IssueServer::new(ServerAddress::github())
+    };
+    let store = f.board.issue_servers();
+    store.connect(ServerSystem::GitHub, github.clone()).unwrap();
+    f.tokens.write(&github, &token()).unwrap();
+
+    let round = f.issues().with_github_api(at.clone());
+    let error = round.open(ServerSystem::GitHub).unwrap().check();
+    let Err(IssueError::Server(error)) = error else {
+        panic!("{error:?}")
+    };
+    assert_eq!(error.problem, IssueProblem::UntrustedCertificate);
+    let checked = CheckedServer::check_at(
+        ServerSystem::GitHub,
+        ServerAddress::github(),
+        at,
+        token(),
+        Some(posing.trusted()),
+    );
+    assert!(checked.is_err());
+    assert!(api.requests().is_empty(), "the token never left");
+}
+
+#[test]
 fn a_connection_that_does_not_work_changes_nothing() {
     let f = Fixture::new();
     let saved = f.connect(IssueSystem::Gitea, &accepting_server()).unwrap();
@@ -575,12 +649,13 @@ fn a_connection_that_does_not_work_changes_nothing() {
 fn only_the_app_names_the_permission_for_the_local_network() {
     let error = |address: &str, problem| {
         IssueError::from(ServerError {
-            system: IssueSystem::Gitea,
+            system: ServerSystem::Gitea,
             address: ServerAddress::parse(address).unwrap(),
             key: None,
             problem,
             ts_ms: 1,
             refusal: None,
+            retry_at_ms: None,
         })
     };
     let silent = error("http://gitea.local:3000", IssueProblem::NoAnswer);
@@ -607,10 +682,11 @@ fn no_permission_for_one_issue_says_nothing_about_the_others() {
             problem,
             ts_ms: 1,
             refusal: None,
+            retry_at_ms: None,
         };
         IssueError::from(error).app_message()
     };
-    let (jira, gitea) = (IssueSystem::Jira, IssueSystem::Gitea);
+    let (jira, gitea) = (ServerSystem::Jira, ServerSystem::Gitea);
     assert_eq!(
         error(jira, IssueKey::jira("AUTH-123")),
         "Jira accepted the token, but it can’t read AUTH-123."
@@ -697,7 +773,7 @@ fn an_address_that_was_edited_gets_no_token() {
     std::fs::write(&settings, edited).unwrap();
     let error = f.issues().open(IssueSystem::Jira).err().unwrap();
     assert!(
-        matches!(&error, IssueError::NoToken(IssueSystem::Jira, at) if at.to_string() == other.address)
+        matches!(&error, IssueError::NoToken(ServerSystem::Jira, at) if at.to_string() == other.address)
     );
     assert!(other.requests().is_empty());
 
@@ -1055,6 +1131,6 @@ fn a_new_certificate_is_checked_before_the_connection_trusts_it() {
         .check_certificate(IssueSystem::Jira, &trusted.id, new.trusted());
     assert!(matches!(
         error,
-        Err(IssueError::NotConnected(IssueSystem::Jira))
+        Err(IssueError::NotConnected(ServerSystem::Jira))
     ));
 }

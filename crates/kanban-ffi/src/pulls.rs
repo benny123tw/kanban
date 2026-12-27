@@ -1,11 +1,26 @@
+use std::collections::HashMap;
+
 use kanban_core::issues::{is_web_address, GitRemotes, IssueServers, IssueTry as CoreTry};
-use kanban_core::pulls::{
-    self as core, pull_remotes_to_read, PullCopies, PullHost, PullKey, PullsToRead,
-};
+use kanban_core::pulls::{self as core, pull_remotes_to_read, PullCopies, PullKey, PullsToRead};
 use kanban_core::{BoardLogs, IssueProblem as CoreProblem};
 
 use crate::issues::{IssueProblem, IssueTry};
 use crate::reading::IssueSettings;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, uniffi::Enum)]
+pub enum PullHost {
+    Gitea,
+    Github,
+}
+
+impl From<core::PullHost> for PullHost {
+    fn from(host: core::PullHost) -> Self {
+        match host {
+            core::PullHost::Gitea => Self::Gitea,
+            core::PullHost::GitHub => Self::Github,
+        }
+    }
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, uniffi::Enum)]
 pub enum PullState {
@@ -112,6 +127,8 @@ pub struct PullValues {
     pub from_fork: bool,
     /// Those of the head commit
     pub checks: Vec<PullCheck>,
+    /// GitHub refused the token its check runs, so `checks` holds only the statuses.
+    pub checks_unreadable: bool,
     pub reviewers: Vec<PullReviewer>,
     pub read_ms: u64,
 }
@@ -135,6 +152,7 @@ impl PullValues {
             target_branch: values.target_branch,
             from_fork: values.from_fork,
             checks: checks.collect(),
+            checks_unreadable: values.checks_unreadable,
             reviewers: reviewers.collect(),
             read_ms: values.read_ms,
         }
@@ -143,9 +161,14 @@ impl PullValues {
 
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
 pub struct TaskPull {
-    /// As Kanban shows it, such as `acme/web#482`
+    /// As Kanban shows it, such as `acme/web#482`, which a pull request on the other host can share
     pub key: String,
+    /// What tells it from all others, such as `github:acme/web#482`
+    pub id: String,
+    pub system: PullHost,
     pub number: u64,
+    /// Another pull request of the task has the same number on the other host, so the number alone doesn't say which.
+    pub shares_number: bool,
     pub added_by_hand: bool,
     pub values: Option<PullValues>,
     /// Every status that holds, the one that most needs you first. Empty until it is read.
@@ -159,11 +182,11 @@ pub struct TaskPull {
 }
 
 impl TaskPull {
-    pub(crate) fn new(pull: core::TaskPull, servers: &IssueServers) -> Self {
+    pub(crate) fn new(pull: core::TaskPull, shares_number: bool, servers: &IssueServers) -> Self {
         let url = pull.address(servers);
-        let server = match pull.key.host() {
-            PullHost::Gitea => servers.gitea.as_ref(),
-        };
+        let host = pull.key.host();
+        let server = servers.pull_server(host);
+        let shown_host = server.map(|server| server.pull_address(host).host().to_owned());
         let since_ms = pull
             .status()
             .and_then(|status| pull.since.get(&status).copied());
@@ -173,6 +196,9 @@ impl TaskPull {
         });
         Self {
             number: pull.key.number(),
+            shares_number,
+            id: pull.key.stored(),
+            system: host.into(),
             key: pull.shown_key,
             added_by_hand: pull.added,
             values: pull.values.map(PullValues::new),
@@ -180,7 +206,7 @@ impl TaskPull {
             since_ms,
             last_try,
             url,
-            host: server.map(|server| server.address.host().to_owned()),
+            host: shown_host,
         }
     }
 }
@@ -190,16 +216,17 @@ pub enum PullsToRefresh {
     /// Those of the open tasks, of the done tasks that were open when last read, and once an hour the closed ones of
     /// open tasks
     All,
-    /// All of them again, only when the server did not answer the last round
+    /// All of them again of each host that did not answer the last round
     Unanswered,
-    /// One pull request of a task, also of a done or archived one
-    Pull { task_id: String, key: String },
+    /// One pull request of a task, also of a done or archived one, by its `id`
+    Pull { task_id: String, id: String },
 }
 
 #[derive(Debug, Clone, Default, PartialEq)]
 pub(crate) struct PullReading {
-    to_read: Option<PullsToRead>,
-    server_try: Option<CoreTry>,
+    /// One for each connected host
+    to_read: Vec<PullsToRead>,
+    server_tries: Vec<(core::PullHost, CoreTry)>,
 }
 
 impl PullReading {
@@ -214,71 +241,102 @@ impl PullReading {
         let repo_ids = pull_remotes_to_read(snapshot, servers, from_branches);
         remotes.start(&repo_ids.iter().map(String::as_str).collect::<Vec<_>>());
         let origin = |repo_id: &str| remotes.origin(repo_id);
+        let server_tries = core::PullHost::ALL.into_iter().filter_map(|host| {
+            let tried = copies.server_try(servers, host)?;
+            Some((host, tried.last_try))
+        });
         Self {
             to_read: logs.pulls_to_read(snapshot, copies, servers, from_branches, origin),
-            server_try: copies.server_try(servers),
+            server_tries: server_tries.collect(),
         }
     }
 
-    pub(crate) fn shown(&self) -> (Option<IssueProblem>, bool) {
-        let problem = self
-            .server_try
-            .and_then(|last| last.problem)
-            .map(Into::into);
+    pub(crate) fn shown(&self) -> (HashMap<PullHost, IssueProblem>, bool) {
+        let problems = self
+            .server_tries
+            .iter()
+            .filter_map(|(host, tried)| Some(((*host).into(), tried.problem?.into())));
         let reads = self
             .to_read
-            .as_ref()
-            .is_some_and(|to_read| !to_read.repositories.is_empty() || !to_read.pulls.is_empty());
-        (problem, reads)
+            .iter()
+            .any(|to_read| !to_read.repositories.is_empty() || !to_read.pulls.is_empty());
+        (problems.collect(), reads)
+    }
+
+    fn server_try(&self, host: core::PullHost) -> Option<CoreTry> {
+        let tried = self.server_tries.iter().find(|(tried, _)| *tried == host);
+        tried.map(|(_, tried)| *tried)
     }
 
     pub(crate) fn to_refresh(
         &self,
         which: &PullsToRefresh,
         snapshot: &kanban_core::BoardSnapshot,
-    ) -> Option<PullsToRead> {
-        let to_read = self.to_read.as_ref()?;
+    ) -> Option<Vec<PullsToRead>> {
         let unanswered = |last: Option<CoreTry>| {
             last.and_then(|last| last.problem) == Some(CoreProblem::NoAnswer)
         };
-        match which {
-            PullsToRefresh::All => Some(to_read.clone()),
+        let to_read: Vec<PullsToRead> = match which {
+            PullsToRefresh::All => self.to_read.clone(),
             PullsToRefresh::Unanswered => {
-                let pulls = snapshot.tasks.iter().flat_map(|task| &task.pulls);
-                let mut to_try = pulls.filter(|pull| to_read.pulls.contains(&pull.key));
-                let any_unanswered = to_try.any(|pull| unanswered(pull.last_try));
-                (unanswered(self.server_try) || any_unanswered).then(|| to_read.clone())
+                let did_not_answer = |to_read: &&PullsToRead| {
+                    let pulls = snapshot.tasks.iter().flat_map(|task| &task.pulls);
+                    let mut to_try = pulls.filter(|pull| to_read.pulls.contains(&pull.key));
+                    let any_unanswered = to_try.any(|pull| unanswered(pull.last_try));
+                    unanswered(self.server_try(to_read.host)) || any_unanswered
+                };
+                self.to_read
+                    .iter()
+                    .filter(did_not_answer)
+                    .cloned()
+                    .collect()
             }
-            PullsToRefresh::Pull { task_id, key } => {
-                let pull = task_pull(snapshot, task_id, key)?;
-                Some(PullsToRead {
-                    server: to_read.server.clone(),
+            PullsToRefresh::Pull { task_id, id } => {
+                let pull = task_pull(snapshot, task_id, id)?;
+                let host = self
+                    .to_read
+                    .iter()
+                    .find(|to_read| to_read.host == pull.host())?;
+                vec![PullsToRead {
+                    host: host.host,
+                    server: host.server.clone(),
+                    repositories: Vec::new(),
                     pulls: vec![pull],
-                    ..PullsToRead::default()
-                })
+                    declined: Default::default(),
+                    branch_tasks: Default::default(),
+                }]
             }
-        }
+        };
+        (!to_read.is_empty()).then_some(to_read)
     }
 }
 
 pub(crate) fn task_pull(
     snapshot: &kanban_core::BoardSnapshot,
     task_id: &str,
-    key: &str,
+    id: &str,
 ) -> Option<PullKey> {
     let mut tasks = snapshot.tasks.iter().chain(&snapshot.archived_tasks);
     let task = tasks.find(|task| task.id == task_id)?;
-    let pull = task.pulls.iter().find(|pull| pull.shown_key == key)?;
+    let pull = task.pulls.iter().find(|pull| pull.key.stored() == id)?;
     Some(pull.key.clone())
 }
 
+/// The message names the hosts that the address can be on.
 pub(crate) fn pull_at(servers: &IssueServers, address: &str) -> Result<PullKey, String> {
-    let Some(gitea) = &servers.gitea else {
-        return Err("Kanban isn’t connected to a Gitea server.".to_owned());
-    };
+    let hosts = core::PullHost::ALL.into_iter().filter_map(|host| {
+        let server = servers.pull_server(host)?;
+        Some(server.pull_address(host).host().to_owned())
+    });
+    let hosts: Vec<String> = hosts.collect();
+    if hosts.is_empty() {
+        return Err("Kanban isn’t connected to Gitea or GitHub.".to_owned());
+    }
     servers.pull_at(address.trim()).ok_or_else(|| {
-        let host = gitea.address.host();
-        format!("That isn’t the address of a pull request on {host}.")
+        format!(
+            "That isn’t the address of a pull request on {}.",
+            hosts.join(" or ")
+        )
     })
 }
 

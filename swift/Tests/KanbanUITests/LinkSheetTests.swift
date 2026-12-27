@@ -20,7 +20,7 @@ import Testing
     var isReading: Bool { if case .reading = sheet.preview { true } else { false } }
   }
 
-  private func fixture(_ issue: TaskIssue? = nil, servers: [IssueSystem] = [.jira, .gitea]) async throws -> Fixture {
+  private func fixture(_ issue: TaskIssue? = nil, servers: [ServerSystem] = [.jira, .gitea]) async throws -> Fixture {
     let board = try IssueBoard([task("KAN-36", .working, issue: issue)], servers: servers)
     await board.model.refresh()
     board.service.issues = [
@@ -143,6 +143,25 @@ import Testing
     #expect(await eventually { f.shown == "AUTH-123" })
   }
 
+  @Test func gitHubAloneIsNoServerForIssuesAndItsChangesKeepThePreview() async throws {
+    let f = try await fixture(servers: [.github])
+    defer { f.board.directory.remove() }
+    #expect(!f.sheet.hasServer, "GitHub has no issues")
+    f.sheet.text = "AUTH-123"
+    #expect(await f.sheet.submit() == false)
+    #expect(f.service.calls.isEmpty)
+
+    f.board.board.snapshot.issueServers = [issueServer(.jira), issueServer(.github)]
+    await f.board.model.refresh()
+    f.sheet.serversChanged()
+    #expect(await eventually { f.pause.sleeping == 1 })
+    f.pause.pass()
+    #expect(await eventually { f.shown == "AUTH-123" })
+    f.board.board.snapshot.issueServers = [issueServer(.jira), issueServer(.github, id: "new token")]
+    await f.board.model.refresh()
+    #expect(f.shown == "AUTH-123", "a new GitHub token changes nothing for issues")
+  }
+
   @Test func aDataFolderThatIsGoneIsNamed() async throws {
     let f = try await fixture()
     f.board.directory.remove()
@@ -169,8 +188,8 @@ import Testing
     #expect(await f.sheet.submit())
   }
 
-  @Test(arguments: [[], [IssueSystem.gitea]])
-  func anIssueOfAServerThatWentIsDropped(servers: [IssueSystem]) async throws {
+  @Test(arguments: [[], [ServerSystem.gitea]])
+  func anIssueOfAServerThatWentIsDropped(servers: [ServerSystem]) async throws {
     let f = try await fixture()
     defer { f.board.directory.remove() }
     f.sheet.text = "AUTH-123"

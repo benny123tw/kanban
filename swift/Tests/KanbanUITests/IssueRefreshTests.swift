@@ -9,7 +9,7 @@ import Testing
 @Suite(.endsHangs, .opensHolds) struct IssueRefreshTests {
   private let linked = task("KAN-1", .working, issue: taskIssue("AUTH-123"))
 
-  private func refreshed(_ tasks: [TaskView], servers: [IssueSystem] = [.jira]) async throws -> IssueBoard {
+  private func refreshed(_ tasks: [TaskView], servers: [ServerSystem] = [.jira]) async throws -> IssueBoard {
     let board = try IssueBoard(tasks, servers: servers)
     await board.model.refresh()
     return board

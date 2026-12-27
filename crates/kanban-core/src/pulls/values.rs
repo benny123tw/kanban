@@ -75,6 +75,9 @@ pub struct PullValues {
     /// Those of the head commit
     #[serde(default)]
     pub checks: Vec<PullCheck>,
+    /// GitHub refused the token its check runs, as it does a fine-grained one, so `checks` holds only the statuses.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub checks_unreadable: bool,
     #[serde(default)]
     pub reviewers: Vec<PullReviewer>,
     /// When the server says that it was merged or closed
@@ -229,6 +232,7 @@ mod tests {
             conflicts: false,
             head_sha: "a1".into(),
             checks: Vec::new(),
+            checks_unreadable: false,
             reviewers: Vec::new(),
             closed_ms: None,
             read_ms: 1_000,
