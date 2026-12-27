@@ -14,7 +14,7 @@ struct IssuesSettingsView: View {
 
   private struct SheetRequest: Identifiable {
     let id = UUID()
-    let system: IssueSystem
+    let system: ServerSystem
     var address = ""
     var trusted: TrustedCertificate?
   }
@@ -27,7 +27,7 @@ struct IssuesSettingsView: View {
         }
       }
       if let servers = issues.servers {
-        ForEach(IssueSystem.all, id: \.self) { system in
+        ForEach(ServerSystem.all, id: \.self) { system in
           Section {
             if let server = servers[system] {
               connected(server)
@@ -99,14 +99,14 @@ struct IssuesSettingsView: View {
       Button("Disconnect", role: .destructive) { Task { await issues.disconnect(server.system) } }
     } message: { server in
       Text(
-        "Kanban deletes the token for \(server.address.host) from your macOS keychain. The links and their last known values stay."
+        "Kanban deletes the token for \(server.address.host) from your macOS keychain. \(server.system.keptOnDisconnect)"
       )
     }
   }
 
-  private func notConnected(_ system: IssueSystem) -> some View {
+  private func notConnected(_ system: ServerSystem) -> some View {
     IssueServerRow(system: system, title: "Not connected") {
-      Text("Show issues from your \(system.name) server on their tasks").issueServerLine(.secondary)
+      Text(system.offer).issueServerLine(.secondary)
     } buttons: {
       Button("Connect…") { sheet = SheetRequest(system: system) }
         .accessibilityLabel("Connect \(system.name)…")
@@ -151,15 +151,15 @@ struct IssuesSettingsView: View {
       }
       .disabled(issues.disconnecting.contains(system))
     }
-    if system == .gitea, issues.cannotReadPulls {
+    if let host = system.pullHost, issues.cannotReadPulls(system) {
       HStack(alignment: .firstTextBaseline, spacing: 10) {
         Image(systemName: "exclamationmark.triangle")
           .foregroundStyle(Theme.needsYou)
           .frame(width: 18)
           .accessibilityHidden(true)
         VStack(alignment: .leading, spacing: 2) {
-          Text("This token can’t read pull requests")
-          Text("Give a new token repository: Read as well as issue: Read").issueServerLine(.secondary)
+          Text(host.noPermission.problem)
+          Text(host.noPermission.remedy).issueServerLine(.secondary)
         }
       }
       .accessibilityElement(children: .combine)
@@ -172,7 +172,7 @@ struct IssuesSettingsView: View {
 }
 
 private struct IssueServerRow<Lines: View, Buttons: View>: View {
-  let system: IssueSystem
+  let system: ServerSystem
   let title: String
   var help = ""
   @ViewBuilder let lines: Lines
@@ -180,10 +180,16 @@ private struct IssueServerRow<Lines: View, Buttons: View>: View {
 
   var body: some View {
     HStack(alignment: .firstTextBaseline, spacing: 10) {
-      Image(systemName: system.symbol)
-        .foregroundStyle(.secondary)
-        .frame(width: 18)
-        .accessibilityHidden(true)
+      Group {
+        if let issues = system.issueSystem {
+          Image(systemName: issues.symbol)
+        } else {
+          PullRequestGlyph(size: 13)
+        }
+      }
+      .foregroundStyle(.secondary)
+      .frame(width: 18)
+      .accessibilityHidden(true)
       ViewThatFits(in: .horizontal) {
         VStack(alignment: .leading, spacing: 2) {
           HStack(alignment: .firstTextBaseline, spacing: 10) {
@@ -221,7 +227,7 @@ private struct IssueServerRow<Lines: View, Buttons: View>: View {
 }
 
 private struct TrustedCertificateRow: View {
-  let system: IssueSystem
+  let system: ServerSystem
   let certificate: TrustedCertificate
   let error: String?
   let stopTrusting: () -> Void
@@ -271,6 +277,22 @@ private struct IssueServerState: View {
     let connected = server.address.isExposed ? "Connected without encryption" : "Connected"
     let trusted = server.trustedCertificate == nil ? "" : " · certificate trusted in Kanban only"
     return "\(connected)\(trusted) · checked \(age)"
+  }
+}
+
+extension ServerSystem {
+  fileprivate var keptOnDisconnect: String {
+    switch self {
+    case .jira, .gitea: "The links and their last known values stay."
+    case .github: "The pull requests stay with their last known values."
+    }
+  }
+
+  fileprivate var offer: String {
+    switch self {
+    case .jira, .gitea: "Show issues from your \(name) server on their tasks"
+    case .github: "Show pull requests and checks from github.com"
+    }
   }
 }
 

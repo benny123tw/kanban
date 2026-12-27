@@ -140,10 +140,33 @@ extension PaletteWindowTests {
     }
   }
 
-  @Test(arguments: [true, false])
-  func aTaskWithoutAPullRequestOffersOneOnlyWithGitea(connected: Bool) async throws {
+  @Test func aGitHubPullRequestOpensInGitHubBesideAGiteaOneOfTheSameNumber() async throws {
+    let github = taskPull(482, statuses: [.approved], title: "Move the buttons to the new tokens", on: .github)
     let f = try await hostIssues(
-      [Self.withPull("KAN-35", [])], servers: connected ? [.jira, .gitea] : [.jira], open: "KAN-35")
+      [Self.withPull("KAN-35", [Self.urgent, github]), Self.withPull("KAN-36", [github])], servers: [.gitea, .github])
+    defer { f.close() }
+    try await withVoiceOver {
+      let card = { f.window.spoken.first { $0.text.hasPrefix("KAN-36, Task KAN-36") }?.text }
+      #expect(await eventually(in: f.window) { card() != nil })
+      let label = try #require(card())
+      #expect(f.window.actions(of: label) == ["Open acme/web#482 in GitHub"])
+      try f.window.perform("Open acme/web#482 in GitHub", of: label)
+      #expect(f.board.opened == ["https://github.com/acme/web/pull/482"])
+
+      await f.model.open("KAN-35")
+      #expect(await eventually(in: f.window) { f.window.speaks("Open acme/web#482 in GitHub") })
+      #expect(f.window.speaks("Open acme/web#482 in Gitea"))
+      #expect(f.window.speaks("In Gitea") && f.window.speaks("In GitHub"))
+      #expect(f.window.spoken.filter { $0.text == "Actions for acme/web#482" }.count == 2)
+      try f.window.press("Open acme/web#482 in Gitea")
+      #expect(f.board.opened.last == "https://git.acme.test/acme/web/pulls/482")
+    }
+  }
+
+  @Test(arguments: [[ServerSystem.jira, .gitea], [.jira, .github], [.jira]])
+  func aTaskWithoutAPullRequestOffersOneOnlyWithAPullRequestHost(servers: [ServerSystem]) async throws {
+    let connected = servers.count > 1
+    let f = try await hostIssues([Self.withPull("KAN-35", [])], servers: servers, open: "KAN-35")
     defer { f.close() }
     try await withVoiceOver {
       #expect(await eventually(in: f.window) { f.window.speaks("Not linked to an issue.") })
@@ -153,6 +176,32 @@ extension PaletteWindowTests {
       #expect(f.model.addPullSheet?.taskID == "KAN-35")
       f.model.addPullSheet = nil
     }
+  }
+
+  @Test func theAddSheetTakesAGitHubAddressAndNamesTheConnectedHosts() async throws {
+    let f = try await hostIssues([Self.withPull("KAN-35", [])], servers: [.jira, .github], open: "KAN-35")
+    defer { f.close() }
+    f.model.requestAddPull(to: "KAN-35")
+    #expect(await eventually(in: f.window) { f.window.attachedSheet != nil })
+    let sheet = try #require(f.window.attachedSheet)
+    let model = try #require(f.model.addPullSheet)
+    #expect(model.example == "https://github.com/acme/web/pull/482")
+    #expect(model.source == "GitHub")
+    try await withVoiceOver {
+      #expect(await eventually(in: sheet) { sheet.firstResponder is NSTextView })
+      #expect(sheet.spoken.contains { $0.text.hasPrefix("Copy it from GitHub.") })
+      let field = try #require(sheet.firstResponder as? NSTextView)
+      field.insertText("https://github.com/acme/web/pull/490", replacementRange: NSRange(location: 0, length: 0))
+      #expect(await eventually(in: sheet) { sheet.isEnabled("Add") == true })
+      try sheet.press("Add")
+      #expect(await eventually(in: f.window) { f.window.attachedSheet == nil })
+    }
+    #expect(f.model.projection?.task("KAN-35")?.pulls.map(\.id) == ["github:acme/web#490"])
+    #expect(await eventually(in: f.window) { f.board.service.pullRounds.contains(.pull(taskId: "KAN-35", id: "github:acme/web#490")) })
+    f.board.board.snapshot.issueServers = [issueServer(.gitea), issueServer(.github)]
+    await f.model.refresh()
+    #expect(model.example == "https://git.acme.test/acme/web/pulls/482")
+    #expect(model.source == "Gitea or GitHub")
   }
 
   @Test func theAddSheetWritesTheAddressAndSaysWhyItWasRefused() async throws {
@@ -186,7 +235,7 @@ extension PaletteWindowTests {
     }
     #expect(f.model.addPullSheet == nil)
     #expect(f.model.projection?.task("KAN-35")?.pulls.map(\.key) == ["acme/web#490"])
-    #expect(await eventually(in: f.window) { f.board.service.pullRounds.contains(.pull(taskId: "KAN-35", key: "acme/web#490")) })
+    #expect(await eventually(in: f.window) { f.board.service.pullRounds.contains(.pull(taskId: "KAN-35", id: "gitea:acme/web#490")) })
   }
 }
 

@@ -307,9 +307,9 @@ extension BoardModel {
         entries.append(.command("linkIssue", "Link Issue…", .linkIssue(task.id)))
       }
       for pull in task.pulls.map(PullRequest.init) where pull.page != nil {
-        entries.append(.command("openPull:\(pull.key)", pull.openTitle, .openPull(pull)))
+        entries.append(.command("openPull:\(pull.id)", pull.openTitle, .openPull(pull)))
       }
-      if draft == nil, connectedToGitea {
+      if draft == nil, connectedToPullHost {
         entries.append(.command("addPull", "Add Pull Request…", .addPull(task.id)))
       }
     }

@@ -9,7 +9,7 @@ import Testing
   private static let suggested = task(
     "KAN-33", .working, suggestion: issueSuggestion("acme/web#52", branch: "52-new-tokens"))
 
-  private func refreshed(_ tasks: [TaskView] = [suggested], servers: [IssueSystem] = [.gitea]) async throws -> IssueBoard
+  private func refreshed(_ tasks: [TaskView] = [suggested], servers: [ServerSystem] = [.gitea]) async throws -> IssueBoard
   {
     let board = try IssueBoard(tasks, servers: servers)
     await board.model.refresh()

@@ -20,7 +20,7 @@ import Testing
     var isReading: Bool { if case .reading = sheet.preview { true } else { false } }
   }
 
-  private func fixture(_ issue: TaskIssue? = nil, servers: [IssueSystem] = [.jira, .gitea]) async throws -> Fixture {
+  private func fixture(_ issue: TaskIssue? = nil, servers: [ServerSystem] = [.jira, .gitea]) async throws -> Fixture {
     let board = try IssueBoard([task("KAN-36", .working, issue: issue)], servers: servers)
     await board.model.refresh()
     board.service.issues = [
@@ -169,8 +169,8 @@ import Testing
     #expect(await f.sheet.submit())
   }
 
-  @Test(arguments: [[], [IssueSystem.gitea]])
-  func anIssueOfAServerThatWentIsDropped(servers: [IssueSystem]) async throws {
+  @Test(arguments: [[], [ServerSystem.gitea]])
+  func anIssueOfAServerThatWentIsDropped(servers: [ServerSystem]) async throws {
     let f = try await fixture()
     defer { f.board.directory.remove() }
     f.sheet.text = "AUTH-123"

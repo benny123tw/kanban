@@ -2,10 +2,11 @@ import Foundation
 import KanbanBindings
 
 public struct PullRequest: Hashable, Sendable {
-  static let noPermission =
-    "This token can’t read pull requests. Give a new token repository: Read as well as issue: Read."
-
+  /// As Kanban shows it, which a pull request on the other host can share
   let key: String
+  /// What tells it from all others
+  let id: String
+  let system: PullHost
   let number: UInt64
   let values: PullValues?
   let statuses: [PullStatus]
@@ -16,6 +17,8 @@ public struct PullRequest: Hashable, Sendable {
 
   init(_ pull: TaskPull) {
     key = pull.key
+    id = pull.id
+    system = pull.system
     number = pull.number
     values = pull.values
     statuses = pull.statuses
@@ -29,7 +32,7 @@ public struct PullRequest: Hashable, Sendable {
 
   var shortKey: String { "#\(number)" }
 
-  var openTitle: String { "Open \(key) in Gitea" }
+  var openTitle: String { "Open \(key) in \(system.name)" }
 
   var isGone: Bool { problem == .notFound }
 
@@ -129,11 +132,14 @@ public struct PullRequest: Hashable, Sendable {
     case .unavailable: "\(host) can’t answer right now. It may be restarting or busy."
     case .untrustedCertificate: "Your Mac doesn’t trust the certificate of \(host), so Kanban sent it nothing."
     case .certificateChanged: "The certificate of \(host) changed, so Kanban sent it nothing."
-    case .tokenRefused: "Gitea refused the token."
-    case .noPermission: Self.noPermission
+    case .tokenRefused: "\(system.name) refused the token."
+    case .noPermission: "\(system.noPermission.problem). \(system.noPermission.remedy)."
     case .notFound: "Deleted, or your token can’t see it."
     case .pullRequest, .unexpectedAnswer:
-      "\(host) didn’t answer like a Gitea server. It may ask for a sign-in first."
+      switch system {
+      case .gitea: "\(host) didn’t answer like a Gitea server. It may ask for a sign-in first."
+      case .github: "\(host) gave an answer that Kanban doesn’t know."
+      }
     case .noToken: "Kanban couldn’t read the token for \(host) from the macOS keychain."
     }
   }
@@ -152,7 +158,7 @@ public struct PullRequest: Hashable, Sendable {
     }
   }
 
-  var notConnected: String? { host == nil ? "Kanban isn’t connected to Gitea." : nil }
+  var notConnected: String? { host == nil ? "Kanban isn’t connected to \(system.name)." : nil }
 
   /// A reason of the server or the token, the same for each pull request that it kept from being read
   var sharedReason: String? { notConnected ?? staleReason }

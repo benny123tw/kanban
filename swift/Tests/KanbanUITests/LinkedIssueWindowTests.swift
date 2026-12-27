@@ -96,7 +96,7 @@ extension PaletteWindowTests {
   }
 
   func hostIssues(
-    _ tasks: [TaskView], servers: [IssueSystem] = [.jira, .gitea], open: String? = nil, onScreen: Bool = false
+    _ tasks: [TaskView], servers: [ServerSystem] = [.jira, .gitea], open: String? = nil, onScreen: Bool = false
   ) async throws -> IssueWindow {
     let board = try IssueBoard(tasks, servers: servers)
     await board.model.refresh()

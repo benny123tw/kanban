@@ -62,6 +62,24 @@ struct PullRequestTests {
     #expect(PullRequest.repeatsReason(lost) == [false, true])
   }
 
+  @Test func aGitHubPullRequestNamesGitHub() {
+    let pull = PullRequest(taskPull(on: .github))
+    #expect(pull.id == "github:acme/web#482")
+    #expect(pull.page?.absoluteString == "https://github.com/acme/web/pull/482")
+    #expect(pull.openTitle == "Open acme/web#482 in GitHub")
+    #expect(PullRequest(taskPull(connected: false, on: .github)).notConnected == "Kanban isn’t connected to GitHub.")
+    #expect(PullRequest(taskPull(problem: .tokenRefused, on: .github)).reason == "GitHub refused the token.")
+    #expect(
+      PullRequest(taskPull(problem: .noPermission, on: .github)).reason
+        == "This token can’t read some pull requests or their checks. Use a classic token with the repo scope, and authorize it for single sign-on if the organization asks for it."
+    )
+    let gitea = PullRequest(taskPull(problem: .noPermission))
+    #expect(
+      gitea.reason == "This token can’t read pull requests. Give a new token repository: Read as well as issue: Read.")
+    let both = [taskPull(problem: .tokenRefused), taskPull(problem: .tokenRefused, on: .github)].map(PullRequest.init)
+    #expect(PullRequest.repeatsReason(both) == [false, false], "each host refused its own token")
+  }
+
   @Test func oneFailedCheckIsSingular() {
     let pull = PullRequest(taskPull(statuses: [.checksFailed], checks: pullChecks(failed: ["build"], passed: 1)))
     #expect(pull.tag == "1 check failed")

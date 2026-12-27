@@ -17,16 +17,16 @@ final class FakeIssueConnections: IssueConnectionsProtocol, @unchecked Sendable 
   }
 
   struct Sent: Equatable {
-    let system: IssueSystem
+    let system: ServerSystem
     let address: String
     let token: String
     var trusted: TrustedCertificate?
   }
 
   private let lock = NSLock()
-  private var saved: [IssueSystem: IssueServer] = [:]
+  private var saved: [ServerSystem: IssueServer] = [:]
   private var nextID = 0
-  private var checked: [IssueSystem] = []
+  private var checked: [ServerSystem] = []
   private var answeredConnects = 0
   private var sent: [Sent] = []
   private var disconnects = 0
@@ -34,7 +34,7 @@ final class FakeIssueConnections: IssueConnectionsProtocol, @unchecked Sendable 
   private var showsPullsFromBranches = true
   nonisolated(unsafe) var pullsSettingError: IssueConnectionError?
   nonisolated(unsafe) var readError: IssueConnectionError?
-  nonisolated(unsafe) var checkErrors: [IssueSystem: IssueConnectionError] = [:]
+  nonisolated(unsafe) var checkErrors: [ServerSystem: IssueConnectionError] = [:]
   nonisolated(unsafe) var connectError: IssueConnectionError?
   nonisolated(unsafe) var saveError: IssueConnectionError?
   nonisolated(unsafe) var disconnectError: IssueConnectionError?
@@ -45,17 +45,17 @@ final class FakeIssueConnections: IssueConnectionsProtocol, @unchecked Sendable 
   nonisolated(unsafe) var saves: Hold?
   nonisolated(unsafe) var disconnections: Hold?
 
-  var checkedSystems: [IssueSystem] { lock.withLock { checked } }
+  var checkedSystems: [ServerSystem] { lock.withLock { checked } }
   var sentTokens: [Sent] { lock.withLock { sent } }
   var disconnectCalls: Int { lock.withLock { disconnects } }
   var savedPullsFromBranches: Bool { lock.withLock { showsPullsFromBranches } }
   var checkedCertificates: [TrustedCertificate] { lock.withLock { certificates } }
   var connectAnswers: Int { lock.withLock { answeredConnects } }
 
-  func server(_ system: IssueSystem) -> IssueServer? { lock.withLock { saved[system] } }
+  func server(_ system: ServerSystem) -> IssueServer? { lock.withLock { saved[system] } }
 
   @discardableResult
-  func add(_ system: IssueSystem, _ address: String, trusting trusted: TrustedCertificate? = nil) -> IssueServer {
+  func add(_ system: ServerSystem, _ address: String, trusting trusted: TrustedCertificate? = nil) -> IssueServer {
     lock.withLock {
       let server = newServer(system, address, trusted)
       saved[system] = server
@@ -63,7 +63,7 @@ final class FakeIssueConnections: IssueConnectionsProtocol, @unchecked Sendable 
     }
   }
 
-  private func newServer(_ system: IssueSystem, _ address: String, _ trusted: TrustedCertificate?) -> IssueServer {
+  private func newServer(_ system: ServerSystem, _ address: String, _ trusted: TrustedCertificate?) -> IssueServer {
     guard let address = issueServerAddress(system: system, text: address) else { fatalError("no address: \(address)") }
     nextID += 1
     return IssueServer(id: "\(nextID)", system: system, address: address, trustedCertificate: trusted)
@@ -74,7 +74,7 @@ final class FakeIssueConnections: IssueConnectionsProtocol, @unchecked Sendable 
     return lock.withLock { Array(saved.values) }
   }
 
-  func check(system: IssueSystem) throws {
+  func check(system: ServerSystem) throws {
     let error = lock.withLock {
       checked.append(system)
       return checkErrors[system]
@@ -84,7 +84,7 @@ final class FakeIssueConnections: IssueConnectionsProtocol, @unchecked Sendable 
   }
 
   func connect(
-    system: IssueSystem, address: String, token: String, trusted: TrustedCertificate?
+    system: ServerSystem, address: String, token: String, trusted: TrustedCertificate?
   ) throws -> CheckedIssueServer {
     lock.withLock { sent.append(Sent(system: system, address: address, token: token, trusted: trusted)) }
     connects?.wait()
@@ -94,7 +94,7 @@ final class FakeIssueConnections: IssueConnectionsProtocol, @unchecked Sendable 
   }
 
   func checkCertificate(
-    system: IssueSystem, reviewedServerId id: String, certificate: TrustedCertificate
+    system: ServerSystem, reviewedServerId id: String, certificate: TrustedCertificate
   ) throws -> CheckedIssueServer {
     let server = lock.withLock {
       certificates.append(certificate)
@@ -109,7 +109,7 @@ final class FakeIssueConnections: IssueConnectionsProtocol, @unchecked Sendable 
     return Checked(lock.withLock { newServer(system, server.address.url, certificate) })
   }
 
-  func stopTrusting(system: IssueSystem) throws {
+  func stopTrusting(system: ServerSystem) throws {
     if let stopTrustingError { throw stopTrustingError }
     lock.withLock { saved[system]?.trustedCertificate = nil }
   }
@@ -132,7 +132,7 @@ final class FakeIssueConnections: IssueConnectionsProtocol, @unchecked Sendable 
     lock.withLock { showsPullsFromBranches = on }
   }
 
-  func disconnect(system: IssueSystem) throws {
+  func disconnect(system: ServerSystem) throws {
     lock.withLock { disconnects += 1 }
     disconnections?.wait()
     if let disconnectError { throw disconnectError }
@@ -158,7 +158,7 @@ struct IssueServersFixture {
 
   init(
     tasks: @escaping @Sendable () -> [TaskView] = { [] }, linked: [IssueSystem: UInt64] = [:],
-    pullProblem: IssueProblem? = nil
+    pullProblems: [PullHost: IssueProblem] = [:]
   ) throws {
     directory = try TemporaryDirectory()
     board = BoardModel(
@@ -166,21 +166,21 @@ struct IssueServersFixture {
       readSnapshot: { _ in
         var board = snapshot(tasks: tasks())
         board.linkedTasks = linked
-        board.pullProblem = pullProblem
+        board.pullProblems = pullProblems
         return board
       }, defaults: MemoryDefaults())
     servers = IssueServersModel(connections: fake, board: board) { [announced] in announced.texts.append($0) }
     servers.trustDelay = .zero
   }
 
-  func filledSheet(_ system: IssueSystem, _ address: String) -> IssueServerSheetModel {
+  func filledSheet(_ system: ServerSystem, _ address: String) -> IssueServerSheetModel {
     let sheet = IssueServerSheetModel(system, servers: servers)
     sheet.address = address
     sheet.token = Self.typed
     return sheet
   }
 
-  func problem(_ system: IssueSystem) -> String? {
+  func problem(_ system: ServerSystem) -> String? {
     servers.servers?[system].flatMap(servers.lastCheck(of:))?.problem
   }
 
@@ -407,8 +407,28 @@ struct IssueServersFixture {
     #expect(f.servers.linkedTasks(.jira) == nil)
   }
 
-  @Test(arguments: IssueSystem.all)
-  func connectSavesTheServerItCheckedAndForgetsTheToken(system: IssueSystem) async throws {
+  @Test func gitHubAsksOnlyForATokenAndIsAlwaysGitHubCom() async throws {
+    let f = try Fixture(pullProblems: [.gitea: .noPermission])
+    defer { f.directory.remove() }
+    let sheet = IssueServerSheetModel(.github, servers: f.servers)
+    #expect(sheet.neededField == .token)
+    #expect(sheet.emptyField == .token)
+    #expect(sheet.parsedAddress?.url == "https://github.com")
+    #expect(sheet.parsedAddress?.tokenPage == "https://github.com/settings/tokens/new?description=Kanban&scopes=repo")
+    sheet.token = Fixture.typed
+    #expect(await sheet.connect())
+    #expect(f.fake.sentTokens == [.init(system: .github, address: "https://github.com", token: Fixture.typed)])
+    #expect(f.servers.servers?[.github]?.address.host == "github.com")
+
+    await f.board.refresh()
+    #expect(f.servers.linkedTasks(.github) == nil, "GitHub links no issues")
+    #expect(f.servers.cannotReadPulls(.gitea))
+    #expect(!f.servers.cannotReadPulls(.github), "each host has its own warning")
+    #expect(!f.servers.cannotReadPulls(.jira))
+  }
+
+  @Test(arguments: [ServerSystem.jira, .gitea])
+  func connectSavesTheServerItCheckedAndForgetsTheToken(system: ServerSystem) async throws {
     let f = try Fixture()
     defer { f.directory.remove() }
     let sheet = IssueServerSheetModel(system, servers: f.servers)
@@ -786,10 +806,18 @@ struct IssueServersFixture {
     await f.servers.read()
     #expect(found("certificate", issues: f.servers) == ["Gitea"])
     #expect(found("stop trusting", issues: f.servers) == ["Gitea"])
-    #expect(found("pull requests", issues: f.servers) == ["Gitea", pulls])
+    #expect(found("pull requests", issues: f.servers) == ["Gitea", "GitHub", pulls])
     for query in ["token", "issues", "server"] {
       #expect(found(query, issues: f.servers).starts(with: ["Jira"]), "\(query)")
     }
+    #expect(found("github", issues: f.servers) == ["GitHub"])
+    #expect(found("checks", issues: f.servers) == ["GitHub"])
+    #expect(!found("issues", issues: f.servers).contains("GitHub"), "GitHub shows pull requests only")
+    f.fake.add(.github, "https://github.com")
+    await f.servers.read()
+    #expect(found("github.com", issues: f.servers) == ["GitHub"])
+    #expect(found("disconnect", issues: f.servers) == ["Jira", "Gitea", "GitHub"])
+    #expect(!found("linked", issues: f.servers).contains("Tasks linked to GitHub"))
   }
 
   @Test func eachDataFolderHasItsOwnServers() async throws {

@@ -10,7 +10,7 @@ protocol IssueService: Sendable {
   func setSuggestsIssues(on: Bool)
   func refreshIssues(which: IssuesToRefresh) throws -> Bool
   func addPull(taskId: String, address: String) throws -> String
-  func declinePull(taskId: String, key: String) throws -> String
+  func declinePull(taskId: String, id: String) throws -> String
   func refreshPulls(which: PullsToRefresh) throws -> Bool
   func stopRefreshingIssues()
 }
@@ -66,11 +66,11 @@ final class IssueRefreshSchedule {
     servers: [IssueServer], linkedTasks: [IssueSystem: UInt64], candidateTasks: [IssueSystem: UInt64] = [:],
     readsPulls: Bool = false
   ) {
-    let withIssues = servers.filter {
-      linkedTasks[$0.system, default: 0] + candidateTasks[$0.system, default: 0] > 0
-        || ($0.system == .gitea && readsPulls)
+    let withIssues = servers.filter { server in
+      let issues = server.system.issueSystem.map { linkedTasks[$0, default: 0] + candidateTasks[$0, default: 0] }
+      return (issues ?? 0) > 0 || (server.system.pullHost != nil && readsPulls)
     }
-    let startsReadingPulls = readsPulls && !self.readsPulls && servers.contains { $0.system == .gitea }
+    let startsReadingPulls = readsPulls && !self.readsPulls && servers.contains { $0.system.pullHost != nil }
     let isNew = startsReadingPulls || withIssues.contains { !self.servers.contains($0.id) }
     self.servers = Set(servers.map(\.id))
     self.readsPulls = readsPulls
