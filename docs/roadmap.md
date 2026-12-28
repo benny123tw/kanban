@@ -47,7 +47,7 @@ Link a local task such as `KAN-42` to an issue on a self-hosted Jira or Gitea in
 
 ## M6 — Pull requests, CI and review
 
-Follow a linked change through Gitea review and merge. Show the pull request, CI results, review requests, requested changes, approvals and merge status on the task. Surface new failures and review feedback in Catch Up.
+Follow a linked change through Gitea or GitHub review and merge. Show the pull request, CI results, review requests, requested changes, approvals and merge status on the task. Surface new failures and review feedback in Catch Up.
 
 For example, an agent can mark `KAN-42` done with `kan done` while Jira still lists `AUTH-123` as in progress and Gitea PR `#482` has two failing checks. Keep all three facts visible and link directly to the failed checks. Jira and Gitea supply their own status independently of the local task.
 

@@ -297,7 +297,7 @@ CODEX_HOME=/path/to/codex ~/.kanban/bin/kan hooks uninstall --agent codex
 
 ## Data directory
 
-Kanban keeps two logs. The hook writes `events.jsonl`, and `kan` and the app write `tasks.jsonl`. Both are append-only, so you can `tail -f` them. The app also keeps `seen.json`, which records what you have seen for **Catch Up**. Without that file, Catch Up starts over from the current time. Projects live in `projects.json`, written under `projects.lock`. Without that file, the board has no projects. The connected Jira and Gitea servers live in `issue-servers.json`, written under `issue-servers.lock`. Without that file, no server is connected. The last values of linked issues live in `issues.json`, written under `issues.lock`. The last values of pull requests live in `pulls.json`, written under `pulls.lock`. Without those copies, the issues and pull requests have not been read yet.
+Kanban keeps two logs. The hook writes `events.jsonl`, and `kan` and the app write `tasks.jsonl`. Both are append-only, so you can `tail -f` them. The app also keeps `seen.json`, which records what you have seen for **Catch Up**. Without that file, Catch Up starts over from the current time. Projects live in `projects.json`, written under `projects.lock`. Without that file, the board has no projects. The connected Jira and Gitea servers, and GitHub, live in `issue-servers.json`, written under `issue-servers.lock`. Without that file, no server is connected. The last values of linked issues live in `issues.json`, written under `issues.lock`. The last values of pull requests live in `pulls.json`, written under `pulls.lock`. Without those copies, the issues and pull requests have not been read yet.
 
 | Where | Directory |
 |---|---|
