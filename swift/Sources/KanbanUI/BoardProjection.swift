@@ -475,8 +475,8 @@ public struct BoardProjection: Sendable {
     let rows = Dictionary(grouping: snapshot.catchUp, by: \.group).mapValues { entries in
       entries.compactMap { entry in
         switch entry.subject {
-        case .task(let id): tasksByID[taskKey(id)].map { CatchUpRow(entry, task: $0) }
-        case .session(let key): sessions[key].map { CatchUpRow(entry, session: $0) }
+        case .task(let id): tasksByID[taskKey(id)].map { CatchUpRow(entry, task: $0, now: snapshot.nowMs) }
+        case .session(let key): sessions[key].map { CatchUpRow(entry, session: $0, now: snapshot.nowMs) }
         }
       }
     }

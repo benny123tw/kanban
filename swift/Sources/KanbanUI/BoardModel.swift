@@ -165,6 +165,8 @@ public final class BoardModel {
   public var draft: DetailDraft?
   public private(set) var detailActionError: String?
   public private(set) var isSavingDetail = false
+  /// The task whose Done check runs. Only that task's detail waits for it.
+  private(set) var checkingDone: String?
   private(set) var refreshingIssues: Set<String> = []
   private(set) var refreshingPulls: Set<PullID> = []
   @ObservationIgnored private var pullReads: Task<Void, Never>?
@@ -944,7 +946,7 @@ public final class BoardModel {
   }
 
   public var canActOnDetail: Bool {
-    openTaskID != nil && detailWasRead && !isSavingDetail
+    openTaskID != nil && detailWasRead && !isSavingDetail && checkingDone != openTaskID
   }
 
   var handoff: String? { canActOnDetail ? detailReadThisVisit?.handoff : nil }
@@ -1226,13 +1228,13 @@ public final class BoardModel {
     }
   }
 
-  /// The check runs `git status` and can take seconds, so the detail's actions wait for it as they do for a write.
+  /// The check runs `git status` and can take seconds, so the task's detail waits for it as for a write.
   public func markDone(on clicked: String? = nil) async {
-    guard let taskID = actionTarget(clicked), let board, !isSavingDetail else { return }
-    isSavingDetail = true
+    guard let taskID = actionTarget(clicked), let board, checkingDone == nil else { return }
+    checkingDone = taskID
     detailActionError = nil
     let found = await readLedger { try board.uncommittedChanges(taskId: taskID) }
-    isSavingDetail = false
+    checkingDone = nil
     switch found {
     case .success(let found) where found.isEmpty:
       await updateOpenTask(taskID) { board, taskID in try board.markDone(taskId: taskID, uncommitted: []) }

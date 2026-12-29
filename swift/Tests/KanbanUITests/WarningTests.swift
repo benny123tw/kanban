@@ -27,7 +27,7 @@ private func shared(
 private func branchChanged(_ key: String = "codex:b", to: String? = "main", since: UInt64 = 0) -> TaskWarning {
   .branchChanged(
     worktree: folder("web-2"), sessionKey: key, agent: String(key.prefix { $0 != ":" }),
-    from: "fix/AUTH-123-redirect", to: to, sinceMs: since)
+    from: "fix/AUTH-123-redirect", to: to, sinceMs: since, changedMs: since)
 }
 
 private func changed(_ count: Int) -> [ChangedFile] {
@@ -193,7 +193,7 @@ private func projection(_ warnings: [TaskWarning], sessions: [SessionView], work
   #expect(
     box.body.plain
       == "The task was marked done at 13:10 with changes on feat/audit-paging that are still not committed. This "
-      + "clears when the folder is clean, on another branch, or gone.")
+      + "clears when the folder is clean, on another branch or gone, after a commit, or once a turn starts there.")
   #expect(box.files?.lines.map(\.marker) == ["M", "M", "?", "D", "M"])
   #expect(box.files?.more == "and 2 more")
   #expect(listed.worktrees == [.init(path: "~/src/acme/api", notes: ["7 uncommitted files"])])
@@ -230,6 +230,9 @@ private func projection(_ warnings: [TaskWarning], sessions: [SessionView], work
   #expect(question.footnote == "The task’s card will say so until those folders are clean.")
   let one = DoneQuestion(taskID: "KAN-31", found: [web])
   #expect(one.footnote == "The task’s card will say so until that folder is clean.")
+  let main = UncommittedWorktree(worktree: folder("web"), branch: "main", files: changed(2))
+  #expect(DoneQuestion(taskID: "KAN-31", found: [api, main]).footnote == "The task’s card will say so until that folder is clean.")
+  #expect(DoneQuestion(taskID: "KAN-31", found: [main]).footnote == nil, "the card doesn't watch the default branch")
   #expect(ChangedFileList(changed(5)).more == nil)
 }
 
@@ -253,56 +256,61 @@ private func news(_ news: WarningNews, agent: String? = nil) -> CatchUpChange {
   let working = turn("claude:a", task: "KAN-35")
   let change = news(.sharedWorktree(worktree: folder("web"), started: started, working: working))
   #expect(
-    CatchUpRow.line(change, task: "KAN-35") == "Codex on KAN-36 started working in the same worktree, ~/src/acme/web")
+    CatchUpRow.line(change, task: "KAN-35", now: today(14, 45)) == "Codex on KAN-36 started working in the same worktree, ~/src/acme/web")
   #expect(
-    CatchUpRow.line(change, task: "KAN-36")
+    CatchUpRow.line(change, task: "KAN-36", now: today(14, 45))
       == "Codex started working where KAN-35’s Claude is working, ~/src/acme/web")
 
   let loose = news(.sharedWorktree(worktree: folder("web"), started: turn("codex:z", task: nil), working: working))
   #expect(
-    CatchUpRow.line(loose, task: "KAN-35")
+    CatchUpRow.line(loose, task: "KAN-35", now: today(14, 45))
       == "An unassigned Codex session started working in the same worktree, ~/src/acme/web")
   let own = news(.sharedWorktree(worktree: folder("web"), started: turn("codex:b", task: "KAN-35"), working: working))
-  #expect(CatchUpRow.line(own, task: "KAN-35") == "Codex started working where Claude is working, ~/src/acme/web")
+  #expect(CatchUpRow.line(own, task: "KAN-35", now: today(14, 45)) == "Codex started working where Claude is working, ~/src/acme/web")
   let beside = news(
     .sharedWorktree(
       worktree: folder("web"), started: turn("codex:b", task: "KAN-35"), working: turn("claude:z", task: nil)))
   #expect(
-    CatchUpRow.line(beside, task: "KAN-35")
+    CatchUpRow.line(beside, task: "KAN-35", now: today(14, 45))
       == "Codex started working where an unassigned Claude session is working, ~/src/acme/web")
 
   let entry = catchUpEntry(.task(id: "KAN-36"), .needsYou, [change])
-  #expect(CatchUpRow(entry, task: warned("KAN-36", [])).lines == [
+  #expect(CatchUpRow(entry, task: warned("KAN-36", []), now: today(14, 45)).lines == [
     "Codex started working where KAN-35’s Claude is working, ~/src/acme/web"
   ])
 }
 
 @Test func theOtherWarningsReadInTheWordsOfTheMockup() {
-  func overlap(_ agent: String, _ otherAgent: String) -> CatchUpChange {
+  func overlap(_ agent: String, _ otherAgent: String, from start: UInt64 = today(13, 5)) -> CatchUpChange {
     news(
       .sharedWorktreeEnded(
-        worktree: folder("ui"), agent: agent, otherAgent: otherAgent, startMs: today(13, 5), endMs: today(13, 12)))
+        worktree: folder("ui"), agent: agent, otherAgent: otherAgent, startMs: start, endMs: start + 7 * 60_000))
   }
   let ended = overlap("claude", "codex")
-  #expect(CatchUpRow.line(ended) == "Claude and Codex worked in ~/src/acme/ui at the same time, 13:05–13:12")
+  #expect(CatchUpRow.line(ended, now: today(14, 45)) == "Claude and Codex worked in ~/src/acme/ui at the same time, 13:05–13:12")
+  let earlier = Calendar.current.date(byAdding: .day, value: -10, to: Date(timeIntervalSince1970: Double(today(13, 5)) / 1000))!
+  let day = earlier.formatted(Date.FormatStyle().month(.abbreviated).day().locale(Locale(identifier: "en_US_POSIX")))
+  #expect(
+    CatchUpRow.line(overlap("claude", "codex", from: earlier.ms), now: today(14, 45))
+      == "Claude and Codex worked in ~/src/acme/ui at the same time, \(day) 13:05–13:12")
   let twins = overlap("claude", "claude")
-  #expect(CatchUpRow.line(twins) == "Two Claude sessions worked in ~/src/acme/ui at the same time, 13:05–13:12")
+  #expect(CatchUpRow.line(twins, now: today(14, 45)) == "Two Claude sessions worked in ~/src/acme/ui at the same time, 13:05–13:12")
 
   let branch = news(
     .branchChanged(worktree: folder("web-2"), agent: "claude", from: "fix/AUTH-123-redirect", to: "main"))
   #expect(
-    CatchUpRow.line(branch)
+    CatchUpRow.line(branch, now: today(14, 45))
       == "The branch in ~/src/acme/web-2 changed from fix/AUTH-123-redirect to main during Claude’s turn")
   let detached = news(.branchChanged(worktree: folder("web-2"), agent: "codex", from: "52-new-tokens", to: nil))
   #expect(
-    CatchUpRow.line(detached)
+    CatchUpRow.line(detached, now: today(14, 45))
       == "The branch in ~/src/acme/web-2 changed from 52-new-tokens to a detached HEAD during Codex’s turn")
 
   let done = news(.doneUncommitted(worktree: folder("api"), files: 3, moreWorktrees: 0), agent: "claude")
-  #expect(CatchUpRow.line(done) == "Claude marked it done with 3 uncommitted files in ~/src/acme/api")
+  #expect(CatchUpRow.line(done, now: today(14, 45)) == "Claude marked it done with 3 uncommitted files in ~/src/acme/api")
   let byNoAgent = news(.doneUncommitted(worktree: folder("api"), files: 1, moreWorktrees: 2))
   #expect(
-    CatchUpRow.line(byNoAgent)
+    CatchUpRow.line(byNoAgent, now: today(14, 45))
       == "Marked done with 1 uncommitted file in ~/src/acme/api, and more in 2 other worktrees")
 }
 
@@ -344,8 +352,17 @@ private struct GitFixture {
       {"ts_ms":4,"op":"claim","task":"KAN-36","session":"codex:x"}
 
       """.write(to: data.appendingPathComponent("tasks.jsonl"), atomically: true, encoding: .utf8)
-    try #"{"version":1,"baseline_ms":0,"tasks":{},"sessions":{}}"#
+    try #"{"version":1,"baseline_ms":0,"tasks":{},"sessions":{},"warnings_since_ms":0}"#
       .write(to: data.appendingPathComponent("seen.json"), atomically: true, encoding: .utf8)
+  }
+
+  /// `git status` asks this hook first, and it answers later than Kanban waits.
+  func slowDownStatus() throws {
+    let hook = root.appendingPathComponent("slow-fsmonitor")
+    try "#!/bin/sh\nsleep 5\nexit 1\n".write(to: hook, atomically: true, encoding: .utf8)
+    try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: hook.path)
+    try git("add", ".")
+    try git("config", "core.fsmonitor", hook.path)
   }
 
   /// Without the user's Git settings, so a template or hook of theirs changes nothing here
@@ -382,6 +399,24 @@ struct WarningModelTests {
     #expect(model.detail?.task.status == .done)
     let ops = try fixture.doneOps()
     #expect(ops.count == 1 && !ops[0].contains("uncommitted"))
+  }
+
+  @Test func anotherTaskOpenedDuringTheDoneCheckDoesNotWaitForIt() async throws {
+    let fixture = try GitFixture(files: ["list.rs"])
+    defer { fixture.remove() }
+    try fixture.slowDownStatus()
+    let (model, _) = try await makeModel(in: fixture.data)
+    await model.open("KAN-35")
+
+    let check = Task { await model.markDone() }
+    #expect(await eventually { model.checkingDone == "KAN-35" })
+    #expect(!model.canActOnDetail)
+    await model.open("KAN-36")
+    #expect(model.canActOnDetail, "only KAN-35's detail waits for its check")
+    await check.value
+    #expect(model.checkingDone == nil)
+    let question = try #require(model.doneQuestion)
+    #expect(question.taskID == "KAN-35" && question.found.map(\.files) == [nil], "the folder didn't answer in time")
   }
 
   @Test func uncommittedChangesAskFirstAndMarkDoneAnywayRecordsThem() async throws {

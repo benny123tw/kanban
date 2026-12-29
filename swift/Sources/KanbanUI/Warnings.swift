@@ -108,7 +108,7 @@ enum WarningWords {
 extension TaskWarning {
   var sinceMs: UInt64 {
     switch self {
-    case .sharedWorktree(_, _, _, let sinceMs), .branchChanged(_, _, _, _, _, let sinceMs),
+    case .sharedWorktree(_, _, _, let sinceMs), .branchChanged(_, _, _, _, _, let sinceMs, _),
       .uncommitted(_, _, _, _, let sinceMs):
       sinceMs
     }
@@ -116,7 +116,7 @@ extension TaskWarning {
 
   var worktree: String {
     switch self {
-    case .sharedWorktree(let worktree, _, _, _), .branchChanged(let worktree, _, _, _, _, _),
+    case .sharedWorktree(let worktree, _, _, _), .branchChanged(let worktree, _, _, _, _, _, _),
       .uncommitted(let worktree, _, _, _, _):
       worktree
     }
@@ -138,7 +138,7 @@ extension TaskWarning {
         return "\(together.subject) \(together.pair ? "both " : "")working in \(folder)"
       }
       return "\(W.sentence(other.taskId ?? W.session(other))) is also working in \(folder)"
-    case .branchChanged(_, _, let agent, _, let to, _):
+    case .branchChanged(_, _, let agent, _, let to, _, _):
       return "\(W.agent(agent))’s folder is now on \(W.branch(to))"
     case .uncommitted(let worktree, _, let files, let recorded, _):
       return "\(W.files(files, recorded: recorded)) in \(W.folder(worktree))"
@@ -154,7 +154,7 @@ extension TaskWarning {
       let clears = count == 2 ? "one finishes its turn" : "all but one finish their turns"
       return "\(W.turns(count).open) are open in \(W.path(worktree)), so they may change the same files.\n"
         + "Since \(at) · clears when \(clears)"
-    case .branchChanged(let worktree, _, let agent, let from, let to, _):
+    case .branchChanged(let worktree, _, let agent, let from, let to, _, _):
       return "The branch in \(W.path(worktree)) changed from \(from) to \(W.branch(to)) during "
         + "\(W.agent(agent))’s turn.\nAt \(at) · Kanban can’t tell who switched it"
     case .uncommitted(let worktree, let branch, let files, let recorded, _):
@@ -177,7 +177,7 @@ extension TaskWarning {
         return "\(together.subject) \(together.pair ? "both " : "")working"
       }
       return other.taskId.map { "also \($0), \(W.agent(other.agent)) working" } ?? "also \(W.session(other))"
-    case .branchChanged(_, _, _, _, let to, _):
+    case .branchChanged(_, _, _, _, let to, _, _):
       return "now on \(W.branch(to))"
     case .uncommitted(_, _, let files, let recorded, _):
       return W.files(files, recorded: recorded) + (files == nil ? ", not checked again" : "")
@@ -231,7 +231,7 @@ extension DetailProjection {
           This clears when \(turns.clears).
           """
         return WarningBox(id: index, title: title, body: body, files: nil, openTask: warning.otherTask)
-      case .branchChanged(_, let key, let agent, let from, let to, _):
+      case .branchChanged(_, let key, let agent, let from, let to, _, _):
         let title: CodeText =
           to.map { "The branch in \(code: path) changed to \(code: $0)" }
           ?? "The branch in \(code: path) changed to a detached HEAD"
@@ -249,7 +249,8 @@ extension DetailProjection {
             """
           : """
             The task was marked done at \(at) with changes on \(code: branch) that are still not committed. \
-            This clears when the folder is clean, on another branch, or gone.
+            This clears when the folder is clean, on another branch or gone, after a commit, or once a turn starts \
+            there.
             """
         return WarningBox(
           id: index, title: "\(W.files(files, recorded: recorded)) in \(code: path)", body: body,
@@ -298,7 +299,7 @@ extension DetailProjection {
           }
           tags[session.key, default: []].appendOnce("Shares the folder with \(with)")
         }
-      case .branchChanged(_, let key, _, _, let to, _):
+      case .branchChanged(_, let key, _, _, let to, _, _):
         tags[key, default: []].appendOnce("Folder now on \(W.branch(to))")
       case .uncommitted:
         break
@@ -343,9 +344,9 @@ struct DoneQuestion: Identifiable, Hashable, Sendable {
     }
   }
 
-  /// Only folders with files are recorded, so only they keep a line on the card.
+  /// Only folders with files are recorded, and the card watches only those on a branch other than the default.
   var footnote: String? {
-    switch found.count(where: { $0.files != nil }) {
+    switch found.count(where: { $0.files != nil && !isDefaultBranch(branch: $0.branch) }) {
     case 0: nil
     case 1: "The task’s card will say so until that folder is clean."
     default: "The task’s card will say so until those folders are clean."

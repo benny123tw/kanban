@@ -25,15 +25,15 @@ private func pullChange(
     (.checksPassed, "#482: every check passed"),
   ]
   for (news, line) in wordings {
-    #expect(CatchUpRow.line(pullChange(482, news)) == line)
+    #expect(CatchUpRow.line(pullChange(482, news), now: wallMs()) == line)
   }
 }
 
 @Test func aNumberThatTheTaskHasOnBothHostsIsNamedWithItsHost() {
-  #expect(CatchUpRow.line(pullChange(482, .merged, on: .github)) == "#482 was merged")
-  #expect(CatchUpRow.line(pullChange(482, .merged, on: .github, sharesNumber: true)) == "GitHub #482 was merged")
+  #expect(CatchUpRow.line(pullChange(482, .merged, on: .github), now: wallMs()) == "#482 was merged")
+  #expect(CatchUpRow.line(pullChange(482, .merged, on: .github, sharesNumber: true), now: wallMs()) == "GitHub #482 was merged")
   let approved = pullChange(482, .approved(reviewer: "Sam Ortiz"), sharesNumber: true)
-  #expect(CatchUpRow.line(approved) == "Sam Ortiz approved Gitea #482")
+  #expect(CatchUpRow.line(approved, now: wallMs()) == "Sam Ortiz approved Gitea #482")
 }
 
 /// A data folder whose tasks have pull requests added by hand, and the done ones were finished 8 days ago
