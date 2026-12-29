@@ -85,8 +85,9 @@ impl TaskWarning {
                     session_words(other, true)
                 ),
                 None => format!(
-                    "{} are all working in {worktree}",
-                    agent_list(sessions.iter().map(|s| s.agent.as_str()))
+                    "{} are {} working in {worktree}",
+                    agent_list(sessions.iter().map(|s| s.agent.as_str())),
+                    if sessions.len() == 2 { "both" } else { "all" }
                 ),
             },
             Self::BranchChanged {
