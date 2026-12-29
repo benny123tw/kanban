@@ -475,10 +475,17 @@ const OVERLAP_GAP_MS: u64 = 30 * 60_000;
 
 /// Each turn, with its worktree, that ended after a time
 pub(crate) struct TurnIndex<'a> {
-    /// Each worktree's turns, the first to begin first
-    by_worktree: HashMap<&'a str, Vec<Turn<'a>>>,
+    by_worktree: HashMap<&'a str, WorktreeTurns<'a>>,
     /// Where each session's turns are in `by_worktree`
     by_session: HashMap<&'a str, Vec<(&'a str, usize)>>,
+}
+
+struct WorktreeTurns<'a> {
+    /// The first to begin first
+    turns: Vec<Turn<'a>>,
+    /// The latest end among `turns` up to each one, an open turn's being `u64::MAX`, so that a search skips the turns
+    /// that had all ended before a time
+    ended_by: Vec<u64>,
 }
 
 /// The overlaps of one pair of sessions in one worktree, before they merge into stretches
@@ -533,6 +540,19 @@ impl<'a> TurnIndex<'a> {
                     .push((*worktree, index));
             }
         }
+        let by_worktree = by_worktree
+            .into_iter()
+            .map(|(worktree, turns)| {
+                let ended_by = turns
+                    .iter()
+                    .scan(0, |latest, turn| {
+                        *latest = turn.end_ms.unwrap_or(u64::MAX).max(*latest);
+                        Some(*latest)
+                    })
+                    .collect();
+                (worktree, WorktreeTurns { turns, ended_by })
+            })
+            .collect();
         Self {
             by_worktree,
             by_session,
@@ -546,14 +566,15 @@ impl<'a> TurnIndex<'a> {
         let mut pairs: BTreeMap<(&str, &str, &str), PairSpans> = BTreeMap::new();
         for key in &own {
             for (worktree, index) in self.by_session.get(key).into_iter().flatten() {
-                let turns = &self.by_worktree[worktree];
+                let WorktreeTurns { turns, ended_by } = &self.by_worktree[worktree];
                 let mine = &turns[*index];
                 if mine.end_ms.is_some_and(|end| end <= after_ms) {
                     continue;
                 }
+                let from = ended_by.partition_point(|end| *end <= mine.start_ms);
                 let reach =
                     turns.partition_point(|turn| mine.end_ms.is_none_or(|end| turn.start_ms < end));
-                for other in &turns[..reach] {
+                for other in turns.get(from..reach).into_iter().flatten() {
                     if other.key == mine.key || own.contains(other.key) && other.key < mine.key {
                         continue;
                     }

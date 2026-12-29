@@ -371,3 +371,28 @@ fn a_done_line_needs_you_only_while_its_own_worktree_has_the_changes() {
         ["Finished KAN-31: Some(\"claude\") done with 3 in /src/acme/api +1"]
     );
 }
+
+#[test]
+fn a_long_turn_that_began_after_shorter_ones_ended_still_overlaps_a_later_turn() {
+    let mut board = Board::new();
+    board.task("KAN-35", &["claude:c"]);
+    board.task("KAN-36", &["codex:x"]);
+    board.task("KAN-37", &["claude:y"]);
+    board.git = StaticGitResolver::default().with(UI, REPO, UI, Some("fix/login"));
+    for start in [1, 5] {
+        board.event(start, "claude:y", "UserPromptSubmit", UI, "fix/login");
+        board.event(start + 2, "claude:y", "Stop", UI, "fix/login");
+    }
+    board.event(10, "codex:x", "UserPromptSubmit", UI, "fix/login");
+    board.event(50, "claude:c", "UserPromptSubmit", UI, "fix/login");
+    board.event(60, "claude:c", "Stop", UI, "fix/login");
+    board.event(100, "codex:x", "Stop", UI, "fix/login");
+
+    let rows = board.rows(110);
+    let kan_35 = rows.iter().find(|row| row.contains(" KAN-35:"));
+    assert_eq!(
+        kan_35.map(String::as_str),
+        Some("Finished KAN-35: claude and codex worked in /src/acme/ui at the same time, 50–60"),
+        "{rows:?}"
+    );
+}

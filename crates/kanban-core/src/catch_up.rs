@@ -7,7 +7,7 @@ use crate::pulls::{CheckState, PullHost, PullState, PullStatus, TaskPull, Verdic
 use crate::seen::{Seen, SeenMark, SeenSource, SeenSubject};
 use crate::session::{Session, SessionChangeKind, SessionState};
 use crate::task::{Task, TaskNote, TaskOpKind, BY_AUTO};
-use crate::warnings::{Overlap, TaskWarning, TurnIndex, WarningSession};
+use crate::warnings::{has_open_turn, Overlap, TaskWarning, TurnIndex, WarningSession};
 use crate::BoardLogs;
 
 /// One change more is shown too, because a count of one takes as much room as the change.
@@ -128,7 +128,9 @@ impl BoardLogs {
             .tasks
             .iter()
             .chain(&snapshot.archived_tasks)
-            .map(|task| seen.warnings_through(&task.id))
+            .map(|task| (task, seen.warnings_through(&task.id)))
+            .filter(|(task, through_ms)| worked_since(task, *through_ms))
+            .map(|(_, through_ms)| through_ms)
             .min()
             .unwrap_or(u64::MAX);
         let news = News::new(self, snapshot, seen, warnings_after_ms);
@@ -444,6 +446,13 @@ fn who_started(
 }
 
 /// A marking done with changes needs you while the worktree still has some, and is only finished once it has none.
+/// A turn ends by its session's last event, so a task whose sessions were quiet since `through_ms` has no new overlap.
+fn worked_since(task: &TaskView, through_ms: u64) -> bool {
+    task.sessions
+        .iter()
+        .any(|session| has_open_turn(session) || session.last_event_ms > through_ms)
+}
+
 fn warning_group(view: &TaskView, news: &WarningNews) -> CatchUpGroup {
     match news {
         WarningNews::SharedWorktree { .. } | WarningNews::BranchChanged { .. } => {
