@@ -75,7 +75,6 @@ fn run(exits_at: Instant) {
         enforce_line_cap(&mut ev, MAX_LINE_BYTES);
     }
 
-    // Exporting KANBAN_SESSION via CLAUDE_ENV_FILE would make nested agents target the parent session.
     let dir = paths::data_dir();
     if std::fs::create_dir_all(&dir).is_err() {
         return;

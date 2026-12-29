@@ -1,7 +1,6 @@
 import Foundation
 import KanbanBindings
 
-/// Words with paths and branch names in them, which the detail and the Done sheet set in a monospaced font
 struct CodeText: Hashable, Sendable, ExpressibleByStringInterpolation {
   enum Part: Hashable, Sendable {
     case words(String)
@@ -84,7 +83,6 @@ enum WarningWords {
     session.taskId.map { "\(agent(session.agent)) on \($0)" } ?? "an unassigned \(agent(session.agent)) session"
   }
 
-  /// The other session that the card and the aside name, one of a task before one of none
   static func named(_ others: [WarningSession]) -> WarningSession? {
     others.first { $0.taskId != nil } ?? others.first
   }
@@ -122,7 +120,6 @@ extension TaskWarning {
     }
   }
 
-  /// The task of the other session that shares the folder, which the card's line and the detail's button open
   var otherTask: String? {
     guard case .sharedWorktree(_, _, let others, _) = self else { return nil }
     return WarningWords.named(others)?.taskId
