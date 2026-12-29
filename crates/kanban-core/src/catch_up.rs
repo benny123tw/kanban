@@ -7,6 +7,7 @@ use crate::pulls::{CheckState, PullHost, PullState, PullStatus, TaskPull, Verdic
 use crate::seen::{Seen, SeenMark, SeenSource, SeenSubject};
 use crate::session::{Session, SessionChangeKind, SessionState};
 use crate::task::{Task, TaskNote, TaskOpKind, BY_AUTO};
+use crate::warnings::{Overlap, TaskWarning, TurnIndex, WarningSession};
 use crate::BoardLogs;
 
 /// One change more is shown too, because a count of one takes as much room as the change.
@@ -35,6 +36,8 @@ pub enum CatchUpChangeKind {
     SnoozeEnded,
     /// With the change in `pull`
     Pull,
+    /// With the change in `warning`
+    Warning,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -44,6 +47,32 @@ pub struct CatchUpChange {
     pub text: Option<String>,
     pub agent: Option<String>,
     pub pull: Option<PullChange>,
+    pub warning: Option<WarningNews>,
+}
+
+/// A warning that started, or an overlap of two turns that is over
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum WarningNews {
+    /// `started` began its turn in `worktree` while `working` had one open there.
+    SharedWorktree {
+        worktree: String,
+        started: WarningSession,
+        working: WarningSession,
+    },
+    SharedWorktreeEnded(Overlap),
+    BranchChanged {
+        worktree: String,
+        agent: String,
+        from: String,
+        to: Option<String>,
+    },
+    /// The `agent` of the change marked the task done with `files` uncommitted in `worktree`, and some in
+    /// `more_worktrees` others.
+    DoneUncommitted {
+        worktree: String,
+        files: u32,
+        more_worktrees: u32,
+    },
 }
 
 /// What changed on one of the task's pull requests
@@ -95,7 +124,7 @@ pub struct CatchUpEntry {
 
 impl BoardLogs {
     pub fn catch_up(&self, snapshot: &BoardSnapshot, seen: &Seen) -> Vec<CatchUpEntry> {
-        let news = News::new(self, seen);
+        let news = News::new(self, snapshot, seen);
         let mut entries: Vec<_> = snapshot
             .tasks
             .iter()
@@ -117,7 +146,7 @@ impl BoardLogs {
         seen: &Seen,
         subject: &SeenSubject,
     ) -> Vec<SeenMark> {
-        let news = News::new(self, seen);
+        let news = News::new(self, snapshot, seen);
         let entry = match subject {
             SeenSubject::Task(id) => snapshot.task(id).and_then(|task| news.task(task)),
             SeenSubject::Session(key) => snapshot.session(key).and_then(|s| news.session(s)),
@@ -130,12 +159,14 @@ struct News<'a> {
     seen: &'a Seen,
     tasks: HashMap<&'a str, &'a Task>,
     sessions: HashMap<&'a str, &'a Session>,
+    turns: TurnIndex<'a>,
 }
 
 impl<'a> News<'a> {
-    fn new(logs: &'a BoardLogs, seen: &'a Seen) -> Self {
+    fn new(logs: &'a BoardLogs, snapshot: &BoardSnapshot, seen: &'a Seen) -> Self {
         Self {
             seen,
+            turns: TurnIndex::new(&logs.sessions, snapshot.all_sessions(), seen.baseline_ms()),
             tasks: logs
                 .ledger
                 .tasks
@@ -191,6 +222,7 @@ impl<'a> News<'a> {
                 text: None,
                 agent: None,
                 pull: None,
+                warning: None,
             });
         }
         for (session, change) in &sessions {
@@ -221,8 +253,22 @@ impl<'a> News<'a> {
             .filter_map(|change| Some(change.pull.as_ref()?.news.group()))
             .min();
         changes.extend(pull_changes);
+        let warning_changes = self.warning_changes(view);
+        if let Some(through_ms) = warning_changes.iter().map(|change| change.ts_ms).max() {
+            marks.push(SeenMark {
+                source: SeenSource::Warnings(view.id.clone()),
+                through_ms,
+            });
+        }
+        changes.extend(warning_changes);
+        let group_of = |change: &CatchUpChange| Some(warning_group(view, change.warning.as_ref()?));
+        let warnings_group = changes.iter().filter_map(group_of).min();
         let group = group(view.rollup, &sessions);
-        let group = match pulls_group.map_or(group, |pulls| group.min(pulls)) {
+        let group = [pulls_group, warnings_group]
+            .into_iter()
+            .flatten()
+            .fold(group, CatchUpGroup::min);
+        let group = match group {
             _ if snooze_end.is_some() => CatchUpGroup::NeedsYou,
             CatchUpGroup::NeedsYou if view.snoozed_until_ms.is_some() => CatchUpGroup::Other,
             group => group,
@@ -230,10 +276,68 @@ impl<'a> News<'a> {
         let says_why = |change: &CatchUpChange| match &change.pull {
             _ if group == CatchUpGroup::Other => false,
             Some(pull) => pull.news.group() == group,
+            None if change.warning.is_some() => group_of(change) == Some(group),
             None => snooze_end.is_some() && change.kind == CatchUpChangeKind::SnoozeEnded,
         };
         let subject = SeenSubject::Task(view.id.clone());
         entry(subject, group, changes, says_why, marks)
+    }
+
+    /// A warning is news once, when it starts. An overlap that is over is news until you look, with its times.
+    fn warning_changes(&self, view: &TaskView) -> Vec<CatchUpChange> {
+        let through_ms = self.seen.warnings_through(&view.id);
+        let started = view
+            .warnings
+            .iter()
+            .filter(|warning| warning.since_ms() > through_ms)
+            .filter_map(|warning| {
+                let news = match warning {
+                    TaskWarning::SharedWorktree {
+                        worktree,
+                        sessions,
+                        others,
+                        ..
+                    } => {
+                        let (started, working) = who_started(sessions, others)?;
+                        WarningNews::SharedWorktree {
+                            worktree: worktree.clone(),
+                            started,
+                            working,
+                        }
+                    }
+                    TaskWarning::BranchChanged {
+                        worktree,
+                        agent,
+                        from,
+                        to,
+                        ..
+                    } => WarningNews::BranchChanged {
+                        worktree: worktree.clone(),
+                        agent: agent.clone(),
+                        from: from.clone(),
+                        to: to.clone(),
+                    },
+                    TaskWarning::Uncommitted { .. } => return None,
+                };
+                Some((warning.since_ms(), news))
+            });
+        let own: Vec<&str> = view.sessions.iter().map(|s| s.key.as_str()).collect();
+        let ended = self
+            .turns
+            .overlaps(&own, through_ms)
+            .into_iter()
+            .map(|overlap| (overlap.end_ms, WarningNews::SharedWorktreeEnded(overlap)));
+        started
+            .chain(ended)
+            .map(|(ts_ms, news)| CatchUpChange {
+                ts_ms,
+                kind: CatchUpChangeKind::Warning,
+                text: None,
+                agent: None,
+                pull: None,
+                warning: Some(news),
+            })
+            .collect()
     }
 
     fn session(&self, view: &SessionView) -> Option<CatchUpEntry> {
@@ -290,7 +394,50 @@ impl<'a> News<'a> {
                 .map(|(_event, what)| what.to_owned()),
             agent: agent_of(&view.key),
             pull: None,
+            warning: None,
         })
+    }
+}
+
+/// The session whose turn began last, and one that was working there already: of another task if it started, or else
+/// any other.
+fn who_started(
+    sessions: &[WarningSession],
+    others: &[WarningSession],
+) -> Option<(WarningSession, WarningSession)> {
+    let all = || sessions.iter().chain(others);
+    let started = all().max_by_key(|session| session.turn_started_ms)?;
+    let mine = sessions.iter().any(|session| session.key == started.key);
+    let rest = |list: &[WarningSession]| {
+        list.iter()
+            .filter(|session| session.key != started.key)
+            .min_by_key(|session| session.turn_started_ms)
+            .cloned()
+    };
+    let working = match mine {
+        true => rest(others).or_else(|| rest(sessions)),
+        false => rest(sessions),
+    }?;
+    Some((started.clone(), working))
+}
+
+/// A marking done with changes needs you while the worktree still has some, and is only finished once it has none.
+fn warning_group(view: &TaskView, news: &WarningNews) -> CatchUpGroup {
+    match news {
+        WarningNews::SharedWorktree { .. } | WarningNews::BranchChanged { .. } => {
+            CatchUpGroup::NeedsYou
+        }
+        WarningNews::SharedWorktreeEnded(_) => CatchUpGroup::Other,
+        WarningNews::DoneUncommitted { .. } => {
+            let holds = view
+                .warnings
+                .iter()
+                .any(|warning| matches!(warning, TaskWarning::Uncommitted { .. }));
+            match holds {
+                true => CatchUpGroup::NeedsYou,
+                false => CatchUpGroup::Finished,
+            }
+        }
     }
 }
 
@@ -364,6 +511,7 @@ fn pull_changes(pull: &TaskPull, shares_number: bool, through_ms: u64) -> Vec<Ca
                 shares_number,
                 news,
             }),
+            warning: None,
         })
         .collect()
 }
@@ -455,15 +603,27 @@ fn task_change(op: &TaskNote) -> Option<CatchUpChange> {
         | TaskOpKind::AddPull
         | TaskOpKind::DeclinePull => return None,
     };
+    let warning = op
+        .uncommitted
+        .split_first()
+        .map(|(first, more)| WarningNews::DoneUncommitted {
+            worktree: first.worktree.clone(),
+            files: first.files,
+            more_worktrees: more.len() as u32,
+        });
     Some(CatchUpChange {
         ts_ms: op.ts_ms,
-        kind,
+        kind: match warning {
+            Some(_) if kind == CatchUpChangeKind::Done => CatchUpChangeKind::Warning,
+            _ => kind,
+        },
         text: match kind {
             CatchUpChangeKind::Noted | CatchUpChangeKind::Blocked => op.text.clone(),
             _ => None,
         },
         agent: op.session.as_deref().and_then(agent_of),
         pull: None,
+        warning: warning.filter(|_| kind == CatchUpChangeKind::Done),
     })
 }
 

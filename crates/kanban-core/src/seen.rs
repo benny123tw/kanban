@@ -28,6 +28,8 @@ pub enum SeenSource {
     Snooze(String),
     /// The pull requests of the task
     Pulls(String),
+    /// The task's warnings, from the times in the logs that start and end them
+    Warnings(String),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -46,6 +48,8 @@ pub struct Seen {
     snoozes: BTreeMap<String, u64>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pulls: BTreeMap<String, u64>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    warnings: BTreeMap<String, u64>,
 }
 
 impl Seen {
@@ -57,7 +61,12 @@ impl Seen {
             sessions: BTreeMap::new(),
             snoozes: BTreeMap::new(),
             pulls: BTreeMap::new(),
+            warnings: BTreeMap::new(),
         }
+    }
+
+    pub(crate) fn baseline_ms(&self) -> u64 {
+        self.baseline_ms
     }
 
     pub(crate) fn task_through(&self, id: &str) -> u64 {
@@ -74,6 +83,10 @@ impl Seen {
 
     pub(crate) fn pulls_through(&self, task_id: &str) -> u64 {
         self.through(self.pulls.get(task_id))
+    }
+
+    pub(crate) fn warnings_through(&self, task_id: &str) -> u64 {
+        self.through(self.warnings.get(task_id))
     }
 
     fn through(&self, entry: Option<&u64>) -> u64 {
@@ -97,6 +110,10 @@ impl Seen {
             SeenSource::Pulls(id) => {
                 let through = self.pulls_through(id);
                 (&mut self.pulls, id, through)
+            }
+            SeenSource::Warnings(id) => {
+                let through = self.warnings_through(id);
+                (&mut self.warnings, id, through)
             }
         };
         let advances = mark.through_ms > through;

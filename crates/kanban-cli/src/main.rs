@@ -237,7 +237,7 @@ fn run(cli: Cli) -> Result<ExitCode, Failure> {
             TaskCommand::Block(&required_text(&reason, "block reason")?),
         ),
         Command::Unblock => cmd_task_op(&ctx, TaskCommand::Unblock),
-        Command::Done => cmd_task_op(&ctx, TaskCommand::Done),
+        Command::Done => cmd_task_op(&ctx, TaskCommand::Done(&[])),
         Command::Reopen { task_id } => {
             cmd_task_op_as_user(&ctx, TaskCommand::Reopen, task_id.as_deref())
         }
@@ -1281,7 +1281,7 @@ fn task_op_verb(command: TaskCommand<'_>) -> &'static str {
         TaskCommand::Note(_) => "noted",
         TaskCommand::Block(_) => "marked blocked",
         TaskCommand::Unblock => "unblocked",
-        TaskCommand::Done => "marked done",
+        TaskCommand::Done(_) => "marked done",
         TaskCommand::Reopen => "reopened",
         TaskCommand::Archive => "archived",
         TaskCommand::Unarchive => "unarchived",

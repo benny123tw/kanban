@@ -375,8 +375,8 @@ fn only_an_open_task_without_an_issue_has_a_candidate() {
     );
     let without = f.board.create_task("Idea", "user", None, None, 10).unwrap();
     f.run(&linked, TaskCommand::Link(&key("WEB-9")));
-    f.run(&done, TaskCommand::Done);
-    f.run(&archived, TaskCommand::Done);
+    f.run(&done, TaskCommand::Done(&[]));
+    f.run(&archived, TaskCommand::Done(&[]));
     f.run(&archived, TaskCommand::Archive);
     assert_eq!(f.open(&open), ["AUTH-1"]);
     for id in [&linked, &done, &without] {
@@ -470,7 +470,7 @@ fn a_declined_or_unlinked_issue_is_never_suggested_for_that_task_again() {
     }
     assert_eq!(f.suggested(&other).as_deref(), Some("AUTH-1"));
 
-    f.run(&declined, TaskCommand::Done);
+    f.run(&declined, TaskCommand::Done(&[]));
     f.run(&declined, TaskCommand::Reopen);
     assert_eq!(f.suggested(&declined), None);
     f.run(&declined, TaskCommand::Link(&key("AUTH-1")));
@@ -595,7 +595,7 @@ fn copies_of_candidates_live_as_long_as_a_branch_names_them() {
     assert_eq!(kept("issues"), ["jira:AUTH-1"]);
     assert_eq!(kept("candidates"), ["jira:AUTH-1", "jira:AUTH-2"]);
 
-    f.run(&second, TaskCommand::Done);
+    f.run(&second, TaskCommand::Done(&[]));
     f.answered(&key("AUTH-1"), Ok(values("AUTH-1")));
     assert!(kept("candidates").is_empty());
     assert_eq!(kept("issues"), ["jira:AUTH-1"]);
@@ -748,7 +748,7 @@ fn git_reads_only_the_remotes_of_branches_with_a_number() {
     f.task_on("52-new-tokens");
     f.task_on("AUTH-1");
     let done = f.task_on("53-old");
-    f.run(&done, TaskCommand::Done);
+    f.run(&done, TaskCommand::Done(&[]));
     let linked = f.task_on("54-linked");
     f.run(&linked, TaskCommand::Link(&key("AUTH-2")));
     let logs = f.board.read_board_logs().unwrap();

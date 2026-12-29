@@ -12,6 +12,7 @@ mod pulls;
 mod reading;
 mod setup;
 mod snapshot;
+mod warnings;
 
 use std::{
     collections::HashMap,
@@ -68,6 +69,9 @@ pub use setup::{
 pub use snapshot::{
     Assignment, BoardReminder, BoardSnapshot, KeptByPull, SessionState, SessionView, TaskBinding,
     TaskNote, TaskOpKind, TaskRollup, TaskStatus, TaskView,
+};
+pub use warnings::{
+    ChangedFile, FileChange, TaskWarning, UncommittedWorktree, WarningNews, WarningSession,
 };
 
 use kanban_issues::{Candidates, IssueError, Issues, RefreshGate, SecurityTool, TokenStore};
@@ -357,8 +361,32 @@ impl Board {
         self.user_op(TaskCommand::NextStep(&text), &task_id)
     }
 
-    pub fn mark_done(&self, task_id: String) -> Result<String, BoardError> {
-        self.user_op(TaskCommand::Done, &task_id)
+    /// `uncommitted` is what [`Self::uncommitted_changes`] found, which the `done` op records.
+    #[uniffi::method(default(uncommitted = []))]
+    pub fn mark_done(
+        &self,
+        task_id: String,
+        uncommitted: Vec<UncommittedWorktree>,
+    ) -> Result<String, BoardError> {
+        let uncommitted: Vec<kanban_core::UncommittedWorktree> =
+            uncommitted.into_iter().map(Into::into).collect();
+        self.user_op(TaskCommand::Done(&uncommitted), &task_id)
+    }
+
+    /// Runs `git status` once in each worktree that a session of the task last used, and leaves out the clean ones. A
+    /// folder gets 3 seconds, and every other one 0.3 seconds once one did not answer.
+    pub fn uncommitted_changes(
+        &self,
+        task_id: String,
+    ) -> Result<Vec<UncommittedWorktree>, BoardError> {
+        let task = self
+            .ask(|reading| reading.snapshot.task(&task_id).cloned())?
+            .ok_or_else(|| BoardError::NotFound {
+                message: format!("task {task_id}"),
+            })?;
+        let git = kanban_core::CommandGitResolver::new();
+        let found = kanban_core::uncommitted_changes(&task, &git);
+        Ok(found.into_iter().map(Into::into).collect())
     }
 
     pub fn reopen(&self, task_id: String) -> Result<String, BoardError> {

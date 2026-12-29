@@ -354,7 +354,7 @@ fn archived_tasks_are_refreshed_only_when_asked_for() {
     let id = board.create_task("Fix login".into(), None).unwrap();
     let read = board.read_issue("AUTH-123".into()).unwrap().read;
     board.link_issue(id.clone(), read).unwrap();
-    board.mark_done(id.clone()).unwrap();
+    board.mark_done(id.clone(), Vec::new()).unwrap();
     board.archive(id.clone()).unwrap();
     for which in [
         IssuesToRefresh::All,
@@ -399,7 +399,7 @@ fn a_return_reads_the_issues_of_open_tasks_and_a_retry_those_without_an_answer()
     let ids: Vec<_> = ["Open", "Blocked", "Done", "Also open"]
         .map(|title| board.create_task(title.into(), None).unwrap())
         .into();
-    board.mark_done(ids[2].clone()).unwrap();
+    board.mark_done(ids[2].clone(), Vec::new()).unwrap();
     let ids: Vec<_> = ids.iter().map(String::as_str).collect();
     link_each(&board, &ids);
     let kanban = Kanban::open(dir.path());

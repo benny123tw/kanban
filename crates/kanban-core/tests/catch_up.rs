@@ -754,7 +754,13 @@ fn a_session_you_saw_on_its_task_stays_seen_when_the_task_is_done() {
     board.mark(&read(4).marks(&task("KAN-1")), 4);
 
     kanban
-        .task_op(TaskCommand::Done, "KAN-1", None, "user", START + 5 * MIN)
+        .task_op(
+            TaskCommand::Done(&[]),
+            "KAN-1",
+            None,
+            "user",
+            START + 5 * MIN,
+        )
         .unwrap();
     let after = read(6);
     assert_eq!(after.snapshot.unassigned.len(), 1);

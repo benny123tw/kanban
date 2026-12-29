@@ -1,6 +1,7 @@
 use kanban_core as core;
 
 use crate::pulls::PullHost;
+use crate::warnings::WarningNews;
 
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Enum)]
 pub enum SeenSubject {
@@ -23,6 +24,7 @@ pub enum SeenSource {
     Session { key: String },
     Snooze { task_id: String },
     Pulls { task_id: String },
+    Warnings { task_id: String },
 }
 
 impl From<core::SeenSource> for SeenSource {
@@ -32,6 +34,7 @@ impl From<core::SeenSource> for SeenSource {
             core::SeenSource::Session(key) => Self::Session { key },
             core::SeenSource::Snooze(task_id) => Self::Snooze { task_id },
             core::SeenSource::Pulls(task_id) => Self::Pulls { task_id },
+            core::SeenSource::Warnings(task_id) => Self::Warnings { task_id },
         }
     }
 }
@@ -43,6 +46,7 @@ impl From<SeenSource> for core::SeenSource {
             SeenSource::Session { key } => Self::Session(key),
             SeenSource::Snooze { task_id } => Self::Snooze(task_id),
             SeenSource::Pulls { task_id } => Self::Pulls(task_id),
+            SeenSource::Warnings { task_id } => Self::Warnings(task_id),
         }
     }
 }
@@ -107,6 +111,8 @@ pub enum CatchUpChangeKind {
     SnoozeEnded,
     /// With the change in `pull`
     Pull,
+    /// With the change in `warning`
+    Warning,
 }
 
 impl From<core::CatchUpChangeKind> for CatchUpChangeKind {
@@ -125,6 +131,7 @@ impl From<core::CatchUpChangeKind> for CatchUpChangeKind {
             K::TurnStopped => Self::TurnStopped,
             K::SnoozeEnded => Self::SnoozeEnded,
             K::Pull => Self::Pull,
+            K::Warning => Self::Warning,
         }
     }
 }
@@ -181,6 +188,8 @@ pub struct CatchUpChange {
     pub agent: Option<String>,
     #[uniffi(default)]
     pub pull: Option<PullChange>,
+    #[uniffi(default)]
+    pub warning: Option<WarningNews>,
 }
 
 impl From<core::CatchUpChange> for CatchUpChange {
@@ -191,6 +200,7 @@ impl From<core::CatchUpChange> for CatchUpChange {
             text,
             agent,
             pull,
+            warning,
         } = change;
         Self {
             kind: kind.into(),
@@ -202,6 +212,7 @@ impl From<core::CatchUpChange> for CatchUpChange {
                 shares_number: pull.shares_number,
                 news: pull.news.into(),
             }),
+            warning: warning.map(WarningNews::from),
         }
     }
 }

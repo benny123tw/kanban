@@ -71,6 +71,16 @@ pub struct TaskOp {
     pub issue: Option<IssueKey>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pull: Option<PullKey>,
+    /// On `done`: each worktree that had changes that were not committed
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub uncommitted: Vec<UncommittedRecord>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct UncommittedRecord {
+    pub worktree: String,
+    pub branch: String,
+    pub files: u32,
 }
 
 impl TaskOp {
@@ -90,6 +100,7 @@ impl TaskOp {
             project: None,
             issue: None,
             pull: None,
+            uncommitted: Vec::new(),
         }
     }
 }
@@ -117,6 +128,8 @@ pub struct TaskNote {
     pub session: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub issue: Option<IssueKey>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub uncommitted: Vec<UncommittedRecord>,
     #[serde(skip)]
     pub by: Option<String>,
 }
@@ -129,6 +142,7 @@ impl TaskNote {
             text: op.text.clone(),
             session: op.session.clone(),
             issue: op.issue.clone(),
+            uncommitted: op.uncommitted.clone(),
             by: op.by.clone(),
         }
     }
@@ -170,6 +184,8 @@ pub struct Task {
     pub pinned: bool,
     /// Stays set after that time has passed.
     pub snooze_until_ms: Option<u64>,
+    /// What the last `done` recorded, until the task is reopened
+    pub uncommitted: Vec<UncommittedRecord>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -295,6 +311,7 @@ pub fn fold_tasks(ops: &[TaskOp]) -> TaskLedger {
                 next_step_edit: None,
                 pinned: false,
                 snooze_until_ms: None,
+                uncommitted: Vec::new(),
             };
             record_git(&mut task, op);
             index.insert(k, ledger.tasks.len());
@@ -392,10 +409,12 @@ pub fn fold_tasks(ops: &[TaskOp]) -> TaskLedger {
                 task.done_ms = Some(op.ts_ms);
                 task.pinned = false;
                 task.snooze_until_ms = None;
+                task.uncommitted.clone_from(&op.uncommitted);
             }
             TaskOpKind::Reopen => {
                 task.status = TaskStatus::Open;
                 task.done_ms = None;
+                task.uncommitted.clear();
                 task.archived_ms = None;
                 task.archived_by = None;
             }

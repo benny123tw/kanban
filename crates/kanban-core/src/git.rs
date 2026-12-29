@@ -10,6 +10,10 @@ use std::sync::{mpsc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
 
+mod status;
+
+pub use status::{ChangedFile, FileChange, WorktreeStatus};
+
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct GitInfo {
     /// Absolute path from `git rev-parse --git-common-dir`: shared by every worktree of the same repo
@@ -45,6 +49,12 @@ pub trait GitResolver {
     fn resolve_over(&self, cwd: &str, _recorded_ms: Option<u64>) -> Option<GitInfo> {
         self.resolve(cwd)
     }
+
+    /// What `git status` lists in `worktree`, with its branch. None when the folder did not answer in time, so its
+    /// changes are not known.
+    fn status(&self, _worktree: &str) -> Option<WorktreeStatus> {
+        None
+    }
 }
 
 pub(crate) fn unanswered_error(cwd: &str) -> BoardError {
@@ -56,6 +66,7 @@ pub(crate) fn unanswered_error(cwd: &str) -> BoardError {
 #[derive(Debug, Default, Clone)]
 pub struct StaticGitResolver {
     pub map: HashMap<String, GitInfo>,
+    pub statuses: HashMap<String, WorktreeStatus>,
 }
 
 impl StaticGitResolver {
@@ -70,11 +81,20 @@ impl StaticGitResolver {
         );
         self
     }
+
+    pub fn with_status(mut self, worktree: &str, status: WorktreeStatus) -> Self {
+        self.statuses.insert(worktree.to_string(), status);
+        self
+    }
 }
 
 impl GitResolver for StaticGitResolver {
     fn resolve(&self, cwd: &str) -> Option<GitInfo> {
         self.map.get(cwd).cloned()
+    }
+
+    fn status(&self, worktree: &str) -> Option<WorktreeStatus> {
+        self.statuses.get(worktree).cloned()
     }
 }
 
@@ -263,6 +283,8 @@ pub(crate) fn resolve_links(path: &Path) -> PathBuf {
 
 pub struct CommandGitResolver {
     cache: RefCell<HashMap<String, (u64, Found)>>,
+    /// Also when the folder did not answer, so that a folder is asked once in each round.
+    statuses: RefCell<HashMap<String, Option<WorktreeStatus>>>,
     /// Kept out of `cache`, so that a late answer counts soon.
     unanswered: RefCell<HashSet<String>>,
     /// A lookup that takes longer leaves `MIN_WAIT` for each of the others, because the folders of one volume that does
@@ -369,6 +391,7 @@ impl CommandGitResolver {
     pub fn new() -> Self {
         Self {
             cache: RefCell::default(),
+            statuses: RefCell::default(),
             unanswered: RefCell::default(),
             patience: Cell::new(BOARD_PATIENCE),
         }
@@ -577,6 +600,22 @@ impl GitResolver for CommandGitResolver {
             .borrow_mut()
             .insert(cwd.to_string(), (at_ms, found));
         info
+    }
+
+    fn status(&self, worktree: &str) -> Option<WorktreeStatus> {
+        if let Some(known) = self.statuses.borrow().get(worktree) {
+            return known.clone();
+        }
+        let patience = self.patience.get();
+        let asked = Instant::now();
+        let answer = status::status_within(worktree, patience);
+        if asked.elapsed() >= patience {
+            self.patience.set(MIN_WAIT);
+        }
+        self.statuses
+            .borrow_mut()
+            .insert(worktree.to_string(), answer.clone());
+        answer
     }
 }
 
@@ -918,5 +957,86 @@ mod tests {
             "{filing:?}"
         );
         assert!(asked.elapsed() < BOARD_PATIENCE, "it waited again");
+    }
+
+    #[test]
+    fn status_lists_the_changes_and_the_branch_of_a_worktree() {
+        let root = tempfile::tempdir().unwrap();
+        let repository = root.path().join("api");
+        fs::create_dir(&repository).unwrap();
+        git_in(&repository, &["init", "-q", "-b", "feat/audit-paging"]);
+        fs::write(repository.join("list.rs"), "fn list() {}\n").unwrap();
+        fs::write(repository.join("old.rs"), "\n").unwrap();
+        git_in(&repository, &["add", "."]);
+        git_in(
+            &repository,
+            &[
+                "-c",
+                "user.name=t",
+                "-c",
+                "user.email=t@t",
+                "commit",
+                "-qm",
+                "first",
+            ],
+        );
+        fs::write(repository.join("list.rs"), "fn list(page: u32) {}\n").unwrap();
+        fs::remove_file(repository.join("old.rs")).unwrap();
+        fs::create_dir(repository.join("docs")).unwrap();
+        fs::write(repository.join("docs/audit-paging.md"), "# Paging\n").unwrap();
+        let worktree = repository.to_str().unwrap();
+
+        let status = CommandGitResolver::new().status(worktree);
+
+        let file = |change, path: &str| ChangedFile {
+            change,
+            path: path.into(),
+        };
+        assert_eq!(
+            status,
+            Some(WorktreeStatus::Listed {
+                branch: Some("feat/audit-paging".into()),
+                files: vec![
+                    file(FileChange::Changed, "list.rs"),
+                    file(FileChange::Deleted, "old.rs"),
+                    file(FileChange::New, "docs/"),
+                ],
+            })
+        );
+        let gone = root.path().join("removed");
+        assert_eq!(
+            CommandGitResolver::new().status(gone.to_str().unwrap()),
+            Some(WorktreeStatus::Gone)
+        );
+        let outside = root.path().join("plain");
+        fs::create_dir(&outside).unwrap();
+        assert_eq!(
+            CommandGitResolver::new().status(outside.to_str().unwrap()),
+            Some(WorktreeStatus::Gone)
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_status_that_does_not_answer_is_unknown_and_shortens_the_wait_for_the_next() {
+        let slow = SlowRepository::new();
+        let also_slow = SlowRepository::new();
+        let git = CommandGitResolver::new();
+
+        let asked = Instant::now();
+        assert_eq!(git.status(slow.cwd()), None);
+        assert!(asked.elapsed() >= BOARD_PATIENCE);
+        let asked = Instant::now();
+        assert_eq!(git.status(also_slow.cwd()), None);
+        assert!(
+            asked.elapsed() < BOARD_PATIENCE,
+            "the second folder waited as long"
+        );
+        let asked = Instant::now();
+        assert_eq!(git.status(slow.cwd()), None);
+        assert!(
+            asked.elapsed() < MIN_WAIT,
+            "the same round asked the folder again"
+        );
     }
 }

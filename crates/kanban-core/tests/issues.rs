@@ -371,7 +371,7 @@ fn claiming_an_issue_takes_the_open_task_that_has_it() {
     let auth = key("AUTH-123");
     assert_eq!(f.claim(&auth, None), IssueClaim::Unlinked);
     let finished = f.linked("First try", &auth);
-    f.run(&finished, TaskCommand::Done, 3);
+    f.run(&finished, TaskCommand::Done(&[]), 3);
     let id = f.linked("Second try", &auth);
     let before = f.ops().len();
     assert_eq!(f.claim(&auth, None), claimed(&id, "AUTH-123", false));
@@ -426,8 +426,8 @@ fn a_shared_or_finished_issue_is_listed_and_nothing_is_written() {
     assert_eq!(f.claim(&auth, Some(&found)), shared);
     assert_eq!(f.ops().len(), before);
 
-    f.run("KAN-1", TaskCommand::Done, 5);
-    f.run("KAN-2", TaskCommand::Done, 5);
+    f.run("KAN-1", TaskCommand::Done(&[]), 5);
+    f.run("KAN-2", TaskCommand::Done(&[]), 5);
     f.run("KAN-2", TaskCommand::Archive, 6);
     let before = f.ops().len();
     let finished = IssueClaim::Finished(vec![listed("KAN-1", "One"), listed("KAN-2", "Two")]);

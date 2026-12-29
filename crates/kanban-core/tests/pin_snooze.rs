@@ -200,7 +200,7 @@ fn only_an_unfinished_task_is_pinned_or_snoozed_and_reopening_brings_neither_bac
     let id = board.task("Title");
     board.write(TaskCommand::Pin, &id, 2).unwrap();
     board.write(snooze(END * MIN), &id, 2).unwrap();
-    board.write(TaskCommand::Done, &id, 3).unwrap();
+    board.write(TaskCommand::Done(&[]), &id, 3).unwrap();
     let log = board.log();
     for command in [TaskCommand::Pin, snooze(END * MIN)] {
         assert!(
@@ -458,7 +458,7 @@ fn a_reminder_stays_due_after_its_time_until_the_task_is_done_or_snoozed_again()
     assert!(board.at(300).reminders().is_empty());
 
     board.write(snooze(400 * MIN), &quiet, 300).unwrap();
-    board.write(TaskCommand::Done, &quiet, 401).unwrap();
+    board.write(TaskCommand::Done(&[]), &quiet, 401).unwrap();
     assert!(board.at(402).reminders().is_empty());
 }
 

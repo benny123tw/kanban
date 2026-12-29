@@ -376,7 +376,7 @@ fn a_done_task_says_which_pull_request_keeps_it_and_when_that_was_last_read() {
     board
         .add_pull(id.clone(), format!("{ADDRESS}/acme/web/pulls/482"))
         .unwrap();
-    board.mark_done(id.clone()).unwrap();
+    board.mark_done(id.clone(), Vec::new()).unwrap();
     let kept = || {
         let snapshot = board.snapshot().unwrap();
         let task = snapshot.tasks.into_iter().find(|task| task.id == id);
@@ -645,7 +645,7 @@ fn the_archive_pass_does_not_wait_for_the_first_live_snapshot() {
     let id = kanban
         .create_task("Fix login", "user", None, None, done_ms)
         .unwrap();
-    let done = kanban_core::TaskCommand::Done;
+    let done = kanban_core::TaskCommand::Done(&[]);
     kanban.task_op(done, &id, None, "user", done_ms).unwrap();
     board.set_auto_archive_days(Some(7));
     let (send, _changes) = mpsc::channel();

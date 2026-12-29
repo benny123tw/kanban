@@ -13,6 +13,7 @@ use crate::session::{
     StateConfig,
 };
 use crate::task::{Binding, Task, TaskLedger, TaskNote, TaskOpKind, TaskStatus};
+use crate::warnings::{task_warnings, OpenTurns, TaskWarning};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -107,6 +108,9 @@ pub struct TaskView {
     pub snoozed_until_ms: Option<u64>,
     #[serde(skip)]
     pub snooze_ended_ms: Option<u64>,
+    /// Newest first
+    #[serde(default)]
+    pub warnings: Vec<TaskWarning>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -553,12 +557,20 @@ pub fn build_board(
         }
     }
 
+    let by_key: HashMap<&str, &Session> = sessions.iter().map(|s| (s.key.as_str(), s)).collect();
+    let views = per_task
+        .iter()
+        .flatten()
+        .chain(&unassigned)
+        .chain(&dismissed);
+    let open_turns = OpenTurns::new(views, &by_key);
     let (mut tasks, mut archived_tasks): (Vec<_>, Vec<_>) = ledger
         .tasks
         .iter()
-        .zip(per_task)
+        .zip(per_task.iter().cloned())
         .map(|(t, mut sessions)| {
             sessions.sort_by_key(|session| std::cmp::Reverse(session.last_event_ms));
+            let warnings = task_warnings(t, &sessions, &open_turns, &by_key, git);
             let rollup = rollup(t, &sessions);
             let updated_ms = sessions
                 .iter()
@@ -587,6 +599,7 @@ pub fn build_board(
                 snoozed_until_ms: t.snoozed_until(now_ms),
                 snooze_ended_ms: t.snooze_ended(now_ms),
                 sessions,
+                warnings,
             }
         })
         .partition(|task| task.archived_ms.is_none());

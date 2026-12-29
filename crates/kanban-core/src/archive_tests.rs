@@ -586,13 +586,7 @@ fn compaction_keeps_git_lines_and_still_drops_the_tools_between_them() {
     let sessions = reader::read_all_events(root).unwrap().fold_sessions();
     for id in ["spanning", "new"] {
         let session = sessions.iter().find(|s| s.session_id == id).unwrap();
-        let branch = session
-            .recorded_git
-            .as_ref()
-            .unwrap()
-            .info
-            .branch
-            .as_deref();
+        let branch = session.recorded_git().unwrap().info.branch.as_deref();
         assert_eq!(branch, Some("feature/b"), "{id}");
     }
 }

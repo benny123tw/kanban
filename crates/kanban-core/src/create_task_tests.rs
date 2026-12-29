@@ -135,6 +135,7 @@ fn create_and_claim_records_the_user_and_binds_only_a_feature_branch() {
                 .map(|info| (CWD.into(), info))
                 .into_iter()
                 .collect(),
+            ..StaticGitResolver::default()
         };
         let snapshot = board.snapshot_with(51, &git_resolver, &|_| false).unwrap();
         let task = &snapshot.tasks[0];
@@ -186,7 +187,7 @@ fn an_explicit_claim_to_a_done_task_is_still_an_assignment() {
         .claim(SESSION, ClaimTarget::New("Existing task".into()), None, 20)
         .unwrap();
     board
-        .task_op(TaskCommand::Done, &id, None, "agent", 30)
+        .task_op(TaskCommand::Done(&[]), &id, None, "agent", 30)
         .unwrap();
     let before = fs::read(board.store().path()).unwrap();
 
@@ -264,7 +265,7 @@ fn equal_branch_binding_times_prefer_the_later_task_and_skip_done_tasks() {
 
     for id in [&first, &second] {
         board
-            .task_op(TaskCommand::Done, id, None, "user", 30)
+            .task_op(TaskCommand::Done(&[]), id, None, "user", 30)
             .unwrap();
     }
     assert_eq!(create(&board, SESSION, Some(&git)).unwrap(), "KAN-3");
@@ -552,6 +553,7 @@ fn assigning_claims_an_open_task_as_the_user_and_binds_a_feature_branch() {
     );
     let resolver = StaticGitResolver {
         map: [(CWD.into(), git.clone())].into_iter().collect(),
+        ..StaticGitResolver::default()
     };
     let snapshot = board.snapshot_with(51, &resolver, &|_| false).unwrap();
     assert!(snapshot.unassigned.is_empty());
@@ -578,7 +580,7 @@ fn assigning_refuses_a_claimed_session_and_a_missing_or_done_task_but_files_an_e
     let open = board.create_task("Open", "user", None, None, 20).unwrap();
     let done = board.create_task("Done", "user", None, None, 21).unwrap();
     board
-        .task_op(TaskCommand::Done, &done, None, "user", 22)
+        .task_op(TaskCommand::Done(&[]), &done, None, "user", 22)
         .unwrap();
     let claimed = board
         .claim(SESSION, ClaimTarget::New("Claimed by kan".into()), None, 23)

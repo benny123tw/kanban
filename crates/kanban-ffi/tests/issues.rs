@@ -228,7 +228,7 @@ fn the_snapshot_counts_the_linked_tasks_that_are_not_archived() {
     }
     for id in &ids[..2] {
         kanban
-            .task_op(TaskCommand::Done, id, None, "user", 3)
+            .task_op(TaskCommand::Done(&[]), id, None, "user", 3)
             .unwrap();
     }
     kanban

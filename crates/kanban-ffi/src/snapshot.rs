@@ -7,6 +7,7 @@ use crate::detail::{Intent, NextStep};
 use crate::issues::{IssueProblem, IssueServer, IssueSuggestion, IssueSystem, TaskIssue};
 use crate::projects::{scope_members, Project, Repository, ScopeMembers};
 use crate::pulls::{PullHost, TaskPull};
+use crate::warnings::TaskWarning;
 
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
 pub struct BoardSnapshot {
@@ -178,6 +179,9 @@ pub struct TaskView {
     /// The pull request that keeps a done task out of automatic archiving
     #[uniffi(default)]
     pub kept_by_pull: Option<KeptByPull>,
+    /// Newest first
+    #[uniffi(default)]
+    pub warnings: Vec<TaskWarning>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
@@ -219,6 +223,7 @@ impl TaskView {
             issue,
             branch_issues,
             pulls,
+            warnings,
         } = view;
         let shared: Vec<bool> = pulls.iter().map(|p| p.shares_number(&pulls)).collect();
         let pulls = pulls.into_iter().zip(shared);
@@ -247,6 +252,7 @@ impl TaskView {
             suggestion: branch_issues.as_ref().and_then(IssueSuggestion::new),
             pulls,
             kept_by_pull,
+            warnings: warnings.into_iter().map(TaskWarning::from).collect(),
         }
     }
 }
@@ -360,6 +366,7 @@ impl From<task::TaskNote> for TaskNote {
             text,
             session,
             issue: _,
+            uncommitted: _,
             by: _,
         } = note;
         Self {
