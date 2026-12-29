@@ -1874,3 +1874,121 @@ fn snooze_explains_a_missing_or_bad_duration_and_a_done_task() {
         );
     }
 }
+
+#[test]
+fn done_lists_uncommitted_files_on_stderr_and_the_task_keeps_a_warning_until_they_are_committed() {
+    let env = setup();
+    seed(&env);
+    ab_json(&env, &env.repo, &["new", "login page redirect"]);
+    ab_json(&env, &env.wt, &["claim", "KAN-1"]);
+    std::fs::write(env.wt.join("README"), "changed").unwrap();
+    std::fs::write(env.wt.join("notes.md"), "todo").unwrap();
+    let wt = env.wt.to_str().unwrap();
+
+    let (code, out, err) = ab(&env, &env.wt, &["done"], &[]);
+    assert_eq!((code, out.as_str()), (0, "KAN-1 marked done\n"), "{err}");
+    assert_eq!(
+        err,
+        format!(
+            "kan: KAN-1 was marked done with 2 uncommitted files in {wt} on feature/login:\n  M README\n  ? notes.md\n"
+        )
+    );
+    let ledger = std::fs::read_to_string(env.home.join("tasks.jsonl")).unwrap();
+    let done: Value = serde_json::from_str(ledger.lines().last().unwrap()).unwrap();
+    let head = captured(Command::new("git").args(["-C", wt, "rev-parse", "HEAD"]));
+    let head = String::from_utf8_lossy(&head.stdout).trim().to_owned();
+    assert_eq!(
+        done["uncommitted"],
+        json!([{"worktree": wt, "branch": "feature/login", "files": 2, "head": head}])
+    );
+
+    let listed = ab_json(&env, &env.repo, &["list", "--all"]);
+    let warning = &listed["tasks"][0]["warnings"][0];
+    assert_eq!(warning["kind"], "uncommitted");
+    assert_eq!(
+        warning["files"][1],
+        json!({"change": "new", "path": "notes.md"})
+    );
+    let words = format!("2 uncommitted files in {wt} on feature/login");
+    let (_, text, _) = ab(&env, &env.repo, &["list", "--all"], &[]);
+    assert!(text.contains(&format!("        ⚠ {words}\n")), "{text}");
+    let (_, shown, _) = ab(&env, &env.repo, &["show", "KAN-1"], &[]);
+    assert!(
+        shown.contains(&format!("  warning: {words}  ("))
+            && shown.contains("           ? notes.md\n"),
+        "{shown}"
+    );
+    let (_, handoff, _) = ab(&env, &env.repo, &["handoff", "KAN-1"], &[]);
+    assert!(handoff.contains(&format!("Warning: {words}.")), "{handoff}");
+
+    git(&env.wt, &["add", "."]);
+    git(&env.wt, &["commit", "-qm", "notes"]);
+    let listed = ab_json(&env, &env.repo, &["list", "--all"]);
+    assert_eq!(listed["tasks"][0]["warnings"], json!([]));
+}
+
+#[test]
+fn done_in_a_clean_worktree_records_nothing_and_prints_nothing_on_stderr() {
+    let env = setup();
+    seed(&env);
+    ab_json(&env, &env.repo, &["new", "login page redirect"]);
+    ab_json(&env, &env.wt, &["claim", "KAN-1"]);
+
+    let done = ab_json(&env, &env.wt, &["done"]);
+    assert_eq!(done["uncommitted"], json!([]));
+    let (code, _, err) = ab(&env, &env.wt, &["done"], &[]);
+    assert_eq!((code, err.as_str()), (0, ""));
+    let ledger = std::fs::read_to_string(env.home.join("tasks.jsonl")).unwrap();
+    assert!(!ledger.contains("uncommitted"), "{ledger}");
+}
+
+#[test]
+fn two_open_turns_in_one_worktree_show_in_list_show_and_the_handoff() {
+    let env = setup();
+    seed(&env);
+    ab_json(&env, &env.repo, &["new", "login page redirect"]);
+    ab_json(&env, &env.wt, &["claim", "KAN-1"]);
+    std::fs::create_dir(env.wt.join("src")).unwrap();
+    hook(
+        &env,
+        "codex",
+        json!({"session_id":"s4","cwd":env.wt.join("src").to_str().unwrap(),"hook_event_name":"UserPromptSubmit","prompt":"tidy the docs"}),
+        now() - 30_000,
+    );
+    ab_json(&env, &env.repo, &["new", "tidy the docs"]);
+    let (code, _, err) = ab(
+        &env,
+        &env.repo,
+        &["claim", "KAN-2", "--session", "codex:s4"],
+        &[],
+    );
+    assert_eq!(code, 0, "{err}");
+    let wt = env.wt.to_str().unwrap();
+
+    let listed = ab_json(&env, &env.repo, &["list"]);
+    let task = |id: &str| {
+        listed["tasks"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|task| task["id"] == id)
+            .unwrap()
+            .clone()
+    };
+    let warning = &task("KAN-1")["warnings"][0];
+    assert_eq!(warning["kind"], "shared_worktree");
+    assert_eq!(warning["worktree"], wt);
+    assert_eq!(warning["others"][0]["task_id"], "KAN-2");
+    let words = format!("Codex on KAN-2 is also working in {wt}");
+    let (_, text, _) = ab(&env, &env.repo, &["list"], &[]);
+    assert!(text.contains(&format!("        ⚠ {words}\n")), "{text}");
+    let (_, handoff, _) = ab(&env, &env.repo, &["handoff", "KAN-1"], &[]);
+    assert!(handoff.contains(&format!("Warning: {words}.")), "{handoff}");
+    let (_, shown, _) = ab(&env, &env.repo, &["show", "KAN-2"], &[]);
+    assert!(
+        shown.contains(&format!(
+            "  warning: Claude on KAN-1 is also working in {wt}  ("
+        )),
+        "{shown}"
+    );
+}

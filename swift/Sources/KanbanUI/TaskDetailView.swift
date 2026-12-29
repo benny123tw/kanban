@@ -68,10 +68,19 @@ private struct MainColumn: View {
         }
       }
 
+      if !detail.warnings.isEmpty {
+        VStack(spacing: 8) {
+          ForEach(detail.warnings) { box in
+            WarningBoxView(box: box, openTask: interactive ? { task in Task { await model.open(task) } } : nil)
+          }
+        }
+        .padding(.top, 20)
+      }
+
       if let suggestion = detail.suggestion {
         SuggestionBand(suggestion: suggestion, taskID: detail.id, model: model)
           .disabled(actionsDisabled)
-          .padding(.top, 22)
+          .padding(.top, detail.warnings.isEmpty ? 22 : 16)
       }
 
       NextStepPanel(detail: detail, model: model, interactive: interactive)
@@ -269,6 +278,9 @@ private struct SessionRowView: View {
         .frame(width: 78, alignment: .leading)
       Text(row.lastActive).font(Theme.Font.meta).foregroundStyle(Theme.inkTertiary)
         .frame(width: 104, alignment: .leading)
+      ForEach(row.tags, id: \.self) { tag in
+        IssueStatusTag(tag).fixedSize()
+      }
       Text(row.resumeCommand ?? "No resume command")
         .font(.system(size: 11.5, design: .monospaced))
         .foregroundStyle(row.resumeCommand == nil ? Theme.inkTertiary : Theme.inkSecondary)
@@ -354,8 +366,19 @@ private struct PropertiesColumn: View {
       if let branch = detail.branch {
         PropertyRow("Branch") { Text(branch).font(Theme.Font.propertyMono) }
       }
-      if let worktree = detail.worktree {
-        PropertyRow("Worktree") { Text(worktree).font(Theme.Font.propertyMono) }
+      if !detail.worktrees.isEmpty {
+        PropertyRow(detail.worktrees.count == 1 ? "Worktree" : "Worktrees") {
+          VStack(alignment: .leading, spacing: 8) {
+            ForEach(detail.worktrees, id: \.path) { line in
+              VStack(alignment: .leading, spacing: 2) {
+                Text(line.path).font(Theme.Font.propertyMono)
+                ForEach(line.notes, id: \.self) { note in
+                  Text(note).font(Theme.Font.meta).foregroundStyle(Theme.inkTertiary)
+                }
+              }
+            }
+          }
+        }
       }
       if let agents = detail.agents {
         PropertyRow("Agents") { Text(agents) }

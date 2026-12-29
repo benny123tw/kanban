@@ -301,7 +301,7 @@ fn a_task_shows_a_dismissed_session_once_it_owns_its_branch_and_adds_no_activity
     assert!(detail.timeline.iter().all(|row| row.ts_ms != 20));
 
     board
-        .task_op(TaskCommand::Done, &id, None, "user", 40)
+        .task_op(TaskCommand::Done(&[]), &id, None, "user", 40)
         .unwrap();
     assert_eq!(listed(&snapshot(&board, &git).dismissed), ["codex:branch"]);
 }

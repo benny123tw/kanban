@@ -3,6 +3,7 @@ mod instructions;
 mod issues;
 mod picker;
 mod pulls;
+mod warnings;
 
 use clap::{error::ErrorKind, CommandFactory, Parser};
 use cli::{Cli, Command, HookAgent, HooksCommand, ProjectCommand};
@@ -16,10 +17,10 @@ use kanban_core::projects::{
 use kanban_core::pulls::PullHolds;
 use kanban_core::resolve::{find_session, resolve_session, ResolvedSession, SessionEnv};
 use kanban_core::{
-    ago, now_ms, BoardError, BoardSnapshot, ClaimTarget, CommandGitResolver, GitInfo, IntentSource,
-    Kanban, NextStepSource, Project, RecapPolicy, RecapSource, Repository, Scope, SessionState,
-    SessionView, TaskCommand, TaskRollup, TaskStatus, TaskView, TimelineEntry, TimelineEntryKind,
-    TypedKey, DAY_MS,
+    ago, now_ms, uncommitted_changes, BoardError, BoardSnapshot, ClaimTarget, CommandGitResolver,
+    GitInfo, IntentSource, Kanban, NextStepSource, Project, RecapPolicy, RecapSource, Repository,
+    Scope, SessionState, SessionView, TaskCommand, TaskRollup, TaskStatus, TaskView, TimelineEntry,
+    TimelineEntryKind, TypedKey, DAY_MS,
 };
 use kanban_issues::IssueError;
 use serde_json::{json, Value};
@@ -237,7 +238,7 @@ fn run(cli: Cli) -> Result<ExitCode, Failure> {
             TaskCommand::Block(&required_text(&reason, "block reason")?),
         ),
         Command::Unblock => cmd_task_op(&ctx, TaskCommand::Unblock),
-        Command::Done => cmd_task_op(&ctx, TaskCommand::Done),
+        Command::Done => cmd_done(&ctx),
         Command::Reopen { task_id } => {
             cmd_task_op_as_user(&ctx, TaskCommand::Reopen, task_id.as_deref())
         }
@@ -804,6 +805,7 @@ fn cmd_list(ctx: &Ctx, snap: &BoardSnapshot, all: bool, archived: bool) {
             issues::print_in_list(issue);
         }
         pulls::print_in_list(&t.pulls);
+        warnings::print_in_list(&t.warnings);
         if let Some(r) = &t.blocked_reason {
             println!("        ⛔ {r}");
         }
@@ -898,6 +900,7 @@ fn cmd_show(ctx: &Ctx, id: &str) -> Result<(), BoardError> {
         let copies = ctx.board.pull_copies().load();
         pulls::print_in_detail(&t.pulls, &copies, &servers, now);
     }
+    warnings::print_in_detail(&t.warnings, now);
     let resume = &detail.resume;
     if let Some(next) = &resume.next_step {
         let source = match next.source {
@@ -1276,12 +1279,40 @@ fn cmd_task_op(ctx: &Ctx, command: TaskCommand<'_>) -> Result<(), BoardError> {
     Ok(())
 }
 
+/// Done at once, also with changes that are not committed, which the op records and stderr lists.
+fn cmd_done(ctx: &Ctx) -> Result<(), BoardError> {
+    let snap = ctx.snapshot()?;
+    let OpTarget {
+        task_id,
+        session_key,
+        by,
+    } = op_target(ctx, &snap)?;
+    let found = snap
+        .task(&task_id)
+        .map(|task| uncommitted_changes(task, &ctx.git))
+        .unwrap_or_default();
+    let command = TaskCommand::Done(&found);
+    let id = ctx
+        .board
+        .task_op(command, &task_id, session_key.as_deref(), by, ctx.now)?;
+    if ctx.json {
+        println!(
+            "{}",
+            json!({"ok": true, "task": id, "op": command.kind(), "session": session_key, "uncommitted": found})
+        );
+    } else {
+        println!("{id} {}", task_op_verb(command));
+    }
+    warnings::print_uncommitted(&id, &found);
+    Ok(())
+}
+
 fn task_op_verb(command: TaskCommand<'_>) -> &'static str {
     match command {
         TaskCommand::Note(_) => "noted",
         TaskCommand::Block(_) => "marked blocked",
         TaskCommand::Unblock => "unblocked",
-        TaskCommand::Done => "marked done",
+        TaskCommand::Done(_) => "marked done",
         TaskCommand::Reopen => "reopened",
         TaskCommand::Archive => "archived",
         TaskCommand::Unarchive => "unarchived",

@@ -35,7 +35,9 @@ pub struct Session {
     pub agent: Agent,
     pub session_id: String,
     pub cwd: String,
-    pub recorded_git: Option<RecordedGit>,
+    /// One entry for each run of Git records with the same repository, worktree, and branch, oldest first, so that a
+    /// branch the folder left stays known.
+    pub git_records: Vec<RecordedGit>,
     pub turn_end_unrecorded: bool,
     pub transcript_path: Option<String>,
     pub started_ms: u64,
@@ -100,6 +102,9 @@ pub enum SessionChangeKind {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RecordedGit {
+    /// The first record of the run
+    pub since_ms: u64,
+    /// The last one
     pub ts_ms: u64,
     pub info: GitInfo,
 }
@@ -140,7 +145,7 @@ impl Session {
             agent: ev.agent(),
             session_id: ev.session_id.clone(),
             cwd: ev.cwd.clone(),
-            recorded_git: None,
+            git_records: Vec::new(),
             turn_end_unrecorded: false,
             transcript_path: None,
             started_ms: ev.ts_ms,
@@ -178,13 +183,56 @@ impl Session {
 
     fn record_git(&mut self, ts_ms: u64, kind: Kind, info: GitInfo) {
         let fallback = kind == Kind::SessionEnd;
-        if fallback && !self.turn_end_unrecorded && self.recorded_git.is_some() {
+        if fallback && !self.turn_end_unrecorded && !self.git_records.is_empty() {
             return;
         }
         if fallback || matches!(kind, Kind::TurnEnd | Kind::TurnError | Kind::Interrupted) {
             self.turn_end_unrecorded = false;
         }
-        self.recorded_git = Some(RecordedGit { ts_ms, info });
+        match self.git_records.last_mut() {
+            Some(last) if last.info == info => last.ts_ms = ts_ms,
+            _ => self.git_records.push(RecordedGit {
+                since_ms: ts_ms,
+                ts_ms,
+                info,
+            }),
+        }
+    }
+
+    pub fn recorded_git(&self) -> Option<&RecordedGit> {
+        self.git_records.last()
+    }
+
+    /// When the turn that is open now began, from the state changes of the fold.
+    pub(crate) fn turn_started_ms(&self) -> Option<u64> {
+        self.transitions
+            .iter()
+            .rev()
+            .take_while(|change| change.state != SessionState::Idle)
+            .last()
+            .map(|change| change.ts_ms)
+    }
+
+    /// The start and end of each turn, oldest first. The last one has no end while `open` says that it goes on, and
+    /// otherwise ends at the session's end or its last event, as a turn that lost its end does.
+    pub(crate) fn turns(&self, open: bool) -> Vec<(u64, Option<u64>)> {
+        let mut turns: Vec<(u64, Option<u64>)> = Vec::new();
+        for change in &self.transitions {
+            let in_turn = turns.last().is_some_and(|(_, end)| end.is_none());
+            match (change.state == SessionState::Idle, in_turn) {
+                (false, false) => turns.push((change.ts_ms, None)),
+                (true, true) => {
+                    if let Some(last) = turns.last_mut() {
+                        last.1 = Some(change.ts_ms);
+                    }
+                }
+                _ => {}
+            }
+        }
+        if let Some(last) = turns.last_mut().filter(|(_, end)| end.is_none() && !open) {
+            last.1 = Some(self.ended_ms.unwrap_or(self.last_event_ms));
+        }
+        turns
     }
 
     /// `state` and `ended` are the effective ones. `resolve` has the contract of [`crate::GitResolver::resolve_over`].
@@ -194,7 +242,7 @@ impl Session {
         ended: bool,
         resolve: impl FnOnce(&str, Option<u64>) -> Option<GitInfo>,
     ) -> Option<GitInfo> {
-        let Some(recorded) = &self.recorded_git else {
+        let Some(recorded) = self.recorded_git() else {
             let branch_unknown = self.branch_unknown(state, ended);
             return resolve(&self.cwd, None).map(|folder| GitInfo {
                 branch: folder.branch.filter(|_| !branch_unknown),
@@ -213,7 +261,7 @@ impl Session {
     }
 
     pub(crate) fn branch_unknown(&self, state: SessionState, ended: bool) -> bool {
-        self.recorded_git.is_none() && (ended || state == SessionState::Stale)
+        self.git_records.is_empty() && (ended || state == SessionState::Stale)
     }
 
     pub fn resume_command(&self) -> Option<String> {

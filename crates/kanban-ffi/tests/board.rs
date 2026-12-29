@@ -420,7 +420,7 @@ fn edits_done_and_reopen_write_user_ops_and_show_on_the_task() {
     assert_eq!(board.set_next_step(id.clone(), "  ".into()), Ok(id.clone()));
     assert_eq!(board.task_detail(id.clone()).unwrap().task.next_step, None);
 
-    assert_eq!(board.mark_done(id.clone()), Ok(id.clone()));
+    assert_eq!(board.mark_done(id.clone(), Vec::new()), Ok(id.clone()));
     assert_eq!(
         board.task_detail(id.clone()).unwrap().task.status,
         TaskStatus::Done
@@ -439,7 +439,7 @@ fn edits_done_and_reopen_write_user_ops_and_show_on_the_task() {
         );
     }
     assert!(matches!(
-        board.mark_done("KAN-9".into()),
+        board.mark_done("KAN-9".into(), Vec::new()),
         Err(BoardError::NotFound { .. })
     ));
 }
@@ -801,4 +801,82 @@ fn a_folder_gives_its_repository_with_the_project_that_has_it() {
         message.ends_with("/notes is not in a Git repository."),
         "{message}"
     );
+}
+
+#[test]
+fn mark_done_records_the_uncommitted_changes_that_the_check_found_and_the_card_keeps_them() {
+    use kanban_ffi::{ChangedFile, FileChange, TaskWarning, UncommittedWorktree};
+    use std::process::Command;
+
+    let tmp = tempfile::tempdir().unwrap();
+    let data = tmp.path().join("data");
+    let api = tmp.path().join("api");
+    fs::create_dir_all(&data).unwrap();
+    fs::create_dir_all(&api).unwrap();
+    let git = |args: &[&str]| {
+        let done = Command::new("git").arg("-C").arg(&api).args(args).status();
+        assert!(done.unwrap().success(), "git {args:?}");
+    };
+    git(&["init", "-q", "-b", "feat/audit-paging"]);
+    fs::write(api.join("list.rs"), "fn list() {}\n").unwrap();
+    let worktree = api.to_str().unwrap();
+    let now = kanban_core::now_ms();
+    let events: String = [("UserPromptSubmit", now - 2_000), ("Stop", now - 1_000)]
+        .iter()
+        .map(|(event, ts_ms)| {
+            let session = format!(r#""ts_ms":{ts_ms},"agent":"claude","session_id":"c","cwd":"{worktree}""#);
+            format!(
+                "{{{session},\"event\":\"{event}\"}}\n{{{session},\"event\":\"KanbanGitInfo\",\"for_event\":\"{event}\",\"repo_id\":\"{worktree}/.git\",\"worktree\":\"{worktree}\",\"branch\":\"feat/audit-paging\"}}\n"
+            )
+        })
+        .collect();
+    fs::write(data.join(paths::EVENTS_FILE), events).unwrap();
+    let board = Board::new(Some(data.to_str().unwrap().into()), Default::default()).unwrap();
+    let id = board.create_task("Add paging".into(), None).unwrap();
+    Kanban::open(&data)
+        .claim(
+            "claude:c",
+            kanban_core::ClaimTarget::Existing(id.clone()),
+            None,
+            now,
+        )
+        .unwrap();
+
+    let found = board.uncommitted_changes(id.clone()).unwrap();
+    let new_file = ChangedFile {
+        change: FileChange::New,
+        path: "list.rs".into(),
+    };
+    assert_eq!(
+        found,
+        [UncommittedWorktree {
+            worktree: worktree.into(),
+            branch: "feat/audit-paging".into(),
+            head: None,
+            files: Some(vec![new_file.clone()]),
+        }]
+    );
+    board.mark_done(id.clone(), found).unwrap();
+
+    let snapshot = board.snapshot().unwrap();
+    let task = snapshot.tasks.iter().find(|task| task.id == id).unwrap();
+    assert!(matches!(
+        &task.warnings[..],
+        [TaskWarning::Uncommitted { worktree: w, recorded: 1, files: Some(files), .. }]
+            if w == worktree && files == std::slice::from_ref(&new_file)
+    ));
+
+    git(&["add", "."]);
+    git(&[
+        "-c",
+        "user.name=t",
+        "-c",
+        "user.email=t@t",
+        "commit",
+        "-qm",
+        "paging",
+    ]);
+    let snapshot = board.snapshot().unwrap();
+    let task = snapshot.tasks.iter().find(|task| task.id == id).unwrap();
+    assert_eq!(task.warnings, []);
 }

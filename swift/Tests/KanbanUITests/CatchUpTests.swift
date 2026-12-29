@@ -50,8 +50,8 @@ import Testing
   for wording in wordings {
     var alone = wording.change
     alone.agent = nil
-    #expect(CatchUpRow.line(wording.change) == wording.byAgent)
-    #expect(CatchUpRow.line(alone) == wording.alone)
+    #expect(CatchUpRow.line(wording.change, now: wallMs()) == wording.byAgent)
+    #expect(CatchUpRow.line(alone, now: wallMs()) == wording.alone)
   }
 }
 

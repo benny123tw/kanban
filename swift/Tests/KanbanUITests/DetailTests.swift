@@ -52,7 +52,7 @@ private func detail(
   #expect(projection.sessions.map(\.lastActive) == ["12 seconds ago", "6 minutes ago"])
   #expect(projection.sessions.map(\.resumeCommand) == ["claude --resume 7f3a", nil])
   #expect(projection.branch == "feat/core-timeline")
-  #expect(projection.worktree == "~/src/kanban")
+  #expect(projection.worktrees == [.init(path: "~/src/kanban", notes: [])])
   #expect(projection.agents == "Claude and Codex")
   #expect(projection.updated == "12 seconds ago")
 }

@@ -651,7 +651,7 @@ fn a_scope_also_filters_archived_tasks() {
     let web = f.claimed("Fix login", "login", "/src/acme/web-login");
     let dots = f.claimed("Lint scripts", "dots", "/src/dotfiles");
     for id in [&web, &dots] {
-        for command in [TaskCommand::Done, TaskCommand::Archive] {
+        for command in [TaskCommand::Done(&[]), TaskCommand::Archive] {
             f.board.task_op(command, id, None, "user", 40).unwrap();
         }
     }

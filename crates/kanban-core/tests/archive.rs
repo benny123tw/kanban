@@ -25,7 +25,7 @@ fn archive_is_only_available_for_done_tasks_and_reopen_clears_it() {
     assert_eq!(fs::read(&ledger_path).unwrap(), original);
     write(TaskCommand::Block("waiting"), 3).unwrap();
     assert!(write(TaskCommand::Archive, 4).is_err());
-    write(TaskCommand::Done, 5).unwrap();
+    write(TaskCommand::Done(&[]), 5).unwrap();
     write(TaskCommand::Archive, 6).unwrap();
     write(TaskCommand::Archive, 7).unwrap();
     assert_eq!(task().status, TaskStatus::Done);
@@ -44,7 +44,7 @@ fn archive_is_only_available_for_done_tasks_and_reopen_clears_it() {
     assert_eq!(task().status, TaskStatus::Open);
     assert_eq!(task().archived_ms, None);
     assert_eq!(task().archived_by, None);
-    write(TaskCommand::Done, 12).unwrap();
+    write(TaskCommand::Done(&[]), 12).unwrap();
     assert_eq!(task().status, TaskStatus::Done);
     assert_eq!(task().done_ms, Some(12));
     assert_eq!(task().archived_ms, None);
@@ -94,7 +94,7 @@ fn board_omits_archived_tasks_but_detail_keeps_them_and_their_timeline() {
         .claim("codex:work", ClaimTarget::Existing(id.clone()), None, 2)
         .unwrap();
     board
-        .task_op(TaskCommand::Done, &id, None, "user", 3)
+        .task_op(TaskCommand::Done(&[]), &id, None, "user", 3)
         .unwrap();
     board
         .task_op(TaskCommand::Archive, &id, None, "user", 4)
@@ -153,7 +153,7 @@ fn bulk_archive_checks_the_count_and_appends_only_eligible_tasks() {
         .collect();
     for id in &ids[..3] {
         board
-            .task_op(TaskCommand::Done, id, None, "user", 2)
+            .task_op(TaskCommand::Done(&[]), id, None, "user", 2)
             .unwrap();
     }
     board
@@ -192,7 +192,7 @@ fn bulk_archive_among_listed_tasks_leaves_the_others_and_counts_only_the_listed(
                 .create_task(&format!("Task {i}"), "user", None, None, 1)
                 .unwrap();
             board
-                .task_op(TaskCommand::Done, &id, None, "user", 2)
+                .task_op(TaskCommand::Done(&[]), &id, None, "user", 2)
                 .unwrap();
             id
         })
@@ -227,26 +227,26 @@ fn archive_done_before_takes_tasks_finished_before_the_cutoff_in_one_append() {
         }
         id
     };
-    let at_cutoff = task("Finished at the cutoff", &[(TaskCommand::Done, 100)]);
-    let before_cutoff = task("Finished 1 ms earlier", &[(TaskCommand::Done, 99)]);
+    let at_cutoff = task("Finished at the cutoff", &[(TaskCommand::Done(&[]), 100)]);
+    let before_cutoff = task("Finished 1 ms earlier", &[(TaskCommand::Done(&[]), 99)]);
     task("Open", &[]);
     task("Blocked", &[(TaskCommand::Block("waiting"), 10)]);
     task(
         "Reopened",
-        &[(TaskCommand::Done, 10), (TaskCommand::Reopen, 20)],
+        &[(TaskCommand::Done(&[]), 10), (TaskCommand::Reopen, 20)],
     );
     task(
         "Already archived",
-        &[(TaskCommand::Done, 10), (TaskCommand::Archive, 20)],
+        &[(TaskCommand::Done(&[]), 10), (TaskCommand::Archive, 20)],
     );
     let refinished = task(
         "Reopened and finished again",
         &[
-            (TaskCommand::Done, 10),
+            (TaskCommand::Done(&[]), 10),
             (TaskCommand::Archive, 20),
             (TaskCommand::Unarchive, 30),
             (TaskCommand::Reopen, 40),
-            (TaskCommand::Done, 50),
+            (TaskCommand::Done(&[]), 50),
         ],
     );
     let path = board.store().path();
@@ -305,7 +305,7 @@ fn a_task_unarchived_since_it_was_finished_is_archived_again_only_after_it_is_fi
             .collect::<Vec<_>>()
     };
 
-    write(TaskCommand::Done, 10);
+    write(TaskCommand::Done(&[]), 10);
     assert_eq!(
         board
             .archive_done_before(|| Some(11), &PullHolds::default(), "auto", 20)
@@ -327,7 +327,7 @@ fn a_task_unarchived_since_it_was_finished_is_archived_again_only_after_it_is_fi
     );
 
     write(TaskCommand::Reopen, 60);
-    write(TaskCommand::Done, 70);
+    write(TaskCommand::Done(&[]), 70);
     assert_eq!(
         board
             .archive_done_before(|| Some(70), &PullHolds::default(), "user", 80)
@@ -369,7 +369,7 @@ fn archive_done_before_asks_for_the_cutoff_under_the_lock_and_none_archives_noth
         .create_task("Finished long ago", "user", None, None, 1)
         .unwrap();
     board
-        .task_op(TaskCommand::Done, &id, None, "user", 2)
+        .task_op(TaskCommand::Done(&[]), &id, None, "user", 2)
         .unwrap();
     let path = board.store().path();
     let before = fs::read(&path).unwrap();
@@ -416,7 +416,7 @@ fn a_done_task_stays_while_a_pull_request_is_open_and_counts_its_days_from_the_l
                 .unwrap();
         }
         board
-            .task_op(TaskCommand::Done, &id, None, "user", done_ms)
+            .task_op(TaskCommand::Done(&[]), &id, None, "user", done_ms)
             .unwrap();
         id
     };
@@ -576,7 +576,7 @@ fn a_github_pull_request_holds_its_done_task_only_while_github_is_connected() {
         .create_task("Rate limits", "user", None, None, NOW - 60 * DAY_MS)
         .unwrap();
     let key = PullKey::github("acme/web", 482).unwrap();
-    for command in [TaskCommand::AddPull(&key), TaskCommand::Done] {
+    for command in [TaskCommand::AddPull(&key), TaskCommand::Done(&[])] {
         let at = NOW - 10 * DAY_MS;
         board.task_op(command, &id, None, "user", at).unwrap();
     }

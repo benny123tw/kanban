@@ -517,7 +517,7 @@ fn a_git_line_changes_nothing_but_the_git_info() {
     assert_eq!(clear_handoffs(&sessions), clear_handoffs(&expected));
     assert_eq!(clear_handoffs(&sessions).len(), 1);
     for (session, expected) in sessions.iter_mut().zip(&expected) {
-        assert!(session.recorded_git.take().is_some());
+        assert!(!std::mem::take(&mut session.git_records).is_empty());
         session.turn_end_unrecorded = expected.turn_end_unrecorded;
     }
     assert_eq!(sessions, expected);

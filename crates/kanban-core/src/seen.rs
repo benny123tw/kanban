@@ -28,6 +28,8 @@ pub enum SeenSource {
     Snooze(String),
     /// The pull requests of the task
     Pulls(String),
+    /// The task's warnings, from the times in the logs that start and end them
+    Warnings(String),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -46,6 +48,11 @@ pub struct Seen {
     snoozes: BTreeMap<String, u64>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pulls: BTreeMap<String, u64>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    warnings: BTreeMap<String, u64>,
+    /// Nothing about warnings before it is new. A version without warnings drops it with `warnings`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    warnings_since_ms: Option<u64>,
 }
 
 impl Seen {
@@ -57,7 +64,19 @@ impl Seen {
             sessions: BTreeMap::new(),
             snoozes: BTreeMap::new(),
             pulls: BTreeMap::new(),
+            warnings: BTreeMap::new(),
+            warnings_since_ms: Some(baseline_ms),
         }
+    }
+
+    /// The logs hold 30 days of turns, so without this time every overlap in them would be new.
+    fn start_warnings(&mut self, now_ms: u64) -> bool {
+        let missing = self.warnings_since_ms.is_none();
+        if missing {
+            self.warnings.clear();
+            self.warnings_since_ms = Some(now_ms);
+        }
+        missing
     }
 
     pub(crate) fn task_through(&self, id: &str) -> u64 {
@@ -74,6 +93,11 @@ impl Seen {
 
     pub(crate) fn pulls_through(&self, task_id: &str) -> u64 {
         self.through(self.pulls.get(task_id))
+    }
+
+    pub(crate) fn warnings_through(&self, task_id: &str) -> u64 {
+        let since_ms = self.warnings_since_ms.unwrap_or(u64::MAX);
+        self.through(self.warnings.get(task_id)).max(since_ms)
     }
 
     fn through(&self, entry: Option<&u64>) -> u64 {
@@ -97,6 +121,10 @@ impl Seen {
             SeenSource::Pulls(id) => {
                 let through = self.pulls_through(id);
                 (&mut self.pulls, id, through)
+            }
+            SeenSource::Warnings(id) => {
+                let through = self.warnings_through(id);
+                (&mut self.warnings, id, through)
             }
         };
         let advances = mark.through_ms > through;
@@ -124,7 +152,11 @@ impl SeenStore {
     /// Nothing is new while the data directory is missing, and it is left missing.
     pub fn read_or_create(&self, now_ms: u64) -> Result<Seen, BoardError> {
         let _turn = self.turn.lock().unwrap();
-        if let Some(seen) = self.read()? {
+        if let Some(mut seen) = self.read()? {
+            if seen.start_warnings(now_ms) {
+                // If the write fails, the next read starts warnings again from its own time.
+                let _ = self.write(&seen);
+            }
             return Ok(seen);
         }
         let seen = Seen::since(now_ms);
@@ -144,7 +176,7 @@ impl SeenStore {
     ) -> Result<(), BoardError> {
         let _turn = self.turn.lock().unwrap();
         let mut seen = self.read()?.unwrap_or_else(|| Seen::since(now_ms));
-        let mut advanced = false;
+        let mut advanced = seen.start_warnings(now_ms);
         for mark in marks {
             advanced |= seen.advance(mark);
         }

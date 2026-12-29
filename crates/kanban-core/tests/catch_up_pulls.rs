@@ -440,7 +440,7 @@ fn a_copy_without_its_first_read_counts_from_its_last_read() {
 fn a_row_takes_the_most_urgent_group_of_its_lines() {
     let board = Board::new();
     let done = board.task(&[482]);
-    board.run(&done, TaskCommand::Done, "agent", 2);
+    board.run(&done, TaskCommand::Done(&[]), "agent", 2);
     let merged = board.task(&[476]);
     let approved = board.task(&[485]);
     let snoozed = board.task(&[490]);

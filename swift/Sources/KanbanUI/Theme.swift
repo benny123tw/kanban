@@ -55,6 +55,7 @@ public enum Theme {
   public static let waiting = Color(light: 0x676972, dark: 0x808189)
   public static let done = Color(light: 0x767781, dark: 0x63646A)
   public static let success = Color(light: 0x1D944F, dark: 0x2FA866)
+  public static let warning = Color(light: 0x9A6700, dark: 0xE8B04B)
 
   static let link = Color(nsColor: .linkColor)
 

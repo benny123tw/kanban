@@ -754,7 +754,13 @@ fn a_session_you_saw_on_its_task_stays_seen_when_the_task_is_done() {
     board.mark(&read(4).marks(&task("KAN-1")), 4);
 
     kanban
-        .task_op(TaskCommand::Done, "KAN-1", None, "user", START + 5 * MIN)
+        .task_op(
+            TaskCommand::Done(&[]),
+            "KAN-1",
+            None,
+            "user",
+            START + 5 * MIN,
+        )
         .unwrap();
     let after = read(6);
     assert_eq!(after.snapshot.unassigned.len(), 1);
@@ -833,7 +839,7 @@ fn seeing_the_end_of_a_snooze_hides_no_change_that_the_log_gets_later() {
         board.seen_file(),
         json!({
             "version": 1, "baseline_ms": START, "tasks": {}, "sessions": {},
-            "snoozes": { "KAN-1": START + 10 * MIN },
+            "snoozes": { "KAN-1": START + 10 * MIN }, "warnings_since_ms": START,
         })
     );
     for minute in [9, 10] {
@@ -881,7 +887,7 @@ fn seen_times_only_grow_and_nothing_new_writes_nothing() {
         written,
         json!({
             "version": 1, "baseline_ms": START, "tasks": { "KAN-1": START + 2 * MIN },
-            "sessions": { "codex:a": START + 3 * MIN },
+            "sessions": { "codex:a": START + 3 * MIN }, "warnings_since_ms": START,
         })
     );
 

@@ -117,6 +117,7 @@ public struct BoardWindowView: View {
     }
     .sheet(item: $model.linkSheet) { LinkSheet(sheet: $0) }
     .sheet(item: $model.addPullSheet) { AddPullSheet(sheet: $0) }
+    .sheet(item: $model.doneQuestion) { DoneSheet(question: $0, model: model) }
     .modifier(BranchQuestionAlert(model: model))
   }
 
@@ -1545,7 +1546,7 @@ private struct ColumnView: View {
           card: card, now: now, times: times, formats: formats, selected: card.id == selectedTaskID,
           repository: card.repositoryID.flatMap { repositories[$0] },
           dropSession: dropSession.map { drop in { key in drop(key, card.id) } },
-          openIssue: openIssue, openPull: openPull
+          openIssue: openIssue, openPull: openPull, openTask: select
         ) { select(card.id) }
         .equatable()
         .id(CardScrollID(taskID: card.id))

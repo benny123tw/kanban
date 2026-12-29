@@ -19,6 +19,7 @@ public struct DetailProjection: Sendable {
     public let state: String
     public let lastActive: String
     public let resumeCommand: String?
+    public let tags: [String]
   }
 
   public enum Marker: Hashable, Sendable {
@@ -59,12 +60,13 @@ public struct DetailProjection: Sendable {
   let suggestion: IssueSuggestion?
   let pulls: [PullRequest]
   let keptByPull: KeptByPull?
+  public let warnings: [WarningBox]
   var archiveButtonTitle: String? { isDone ? (isArchived ? "Unarchive" : "Archive") : nil }
   public let sessions: [SessionRow]
   public let activity: [ActivityRow]
   public let isLoadingActivity: Bool
   public let branch: String?
-  public let worktree: String?
+  public let worktrees: [WorktreeLine]
   public let agents: String?
   public let latestNote: String?
   public let latestNoteSource: String?
@@ -123,6 +125,9 @@ public struct DetailProjection: Sendable {
     pulls = task.pulls.map(PullRequest.init)
     keptByPull = task.keptByPull
 
+    let dates = AbsoluteTime.Formatter(now: now, timeZone: timeZone)
+    warnings = Self.warningBoxes(task.warnings, sessions: task.sessions, dates: dates)
+    let tags = Self.sessionTags(task.warnings)
     sessions = resume.sessions.map { session in
       SessionRow(
         id: session.key,
@@ -130,17 +135,17 @@ public struct DetailProjection: Sendable {
         agent: AgentBadge(agent: session.agent).name,
         state: session.state.word,
         lastActive: RelativeTime.spoken(session.lastEventMs, now: now),
-        resumeCommand: session.resumeCommand
+        resumeCommand: session.resumeCommand,
+        tags: tags[session.key] ?? []
       )
     }
 
-    let dates = AbsoluteTime.Formatter(now: now, timeZone: timeZone)
     isLoadingActivity = timeline == nil
     let timeline = timeline ?? []
     activity = Self.activity(timeline, agentNames: agentNames, dates: dates)
 
     branch = resume.branch
-    worktree = resume.worktree.map(Self.abbreviatingHome)
+    worktrees = Self.worktreeLines(resume: resume.worktree, warnings: task.warnings)
     agents = card.agents.isEmpty ? nil : ListFormatter.localizedString(byJoining: card.agents.map(\.name))
     latestNote = resume.latestNote?.text
     latestNoteSource = resume.latestNote.map { note in
@@ -312,6 +317,13 @@ public enum AbsoluteTime {
     Formatter(now: now, timeZone: timeZone).withTime(ms)
   }
 
+  /// "13:05–13:12" today, and with the day before it on another day
+  static func span(_ startMs: UInt64, _ endMs: UInt64, now: UInt64, timeZone: TimeZone = .current) -> String {
+    let dates = Formatter(now: now, timeZone: timeZone)
+    let end = dates.sameDay(startMs, endMs) ? dates.clock(endMs) : dates.withTime(endMs)
+    return "\(dates.withTime(startMs))–\(end)"
+  }
+
   struct Formatter {
     private let calendar: Calendar
     private let now: Date
@@ -341,6 +353,12 @@ public enum AbsoluteTime {
       return calendar.isDate(date, inSameDayAs: now) ? time : "\(dayLabel(date)) \(time)"
     }
 
+    func clock(_ ms: UInt64) -> String { clock.string(from: Self.date(ms)) }
+
+    func sameDay(_ first: UInt64, _ second: UInt64) -> Bool {
+      calendar.isDate(Self.date(first), inSameDayAs: Self.date(second))
+    }
+
     private func dayLabel(_ date: Date) -> String {
       if let days = calendar.dateComponents([.day], from: date, to: now).day, days < 7, days >= 0 {
         return weekday.string(from: date)
@@ -348,16 +366,34 @@ public enum AbsoluteTime {
       return monthDay.string(from: date)
     }
 
-    private static func date(_ ms: UInt64) -> Date {
+    fileprivate static func date(_ ms: UInt64) -> Date {
       Date(timeIntervalSince1970: Double(ms) / 1_000)
     }
 
-    private static func formatter(_ pattern: String, timeZone: TimeZone) -> DateFormatter {
-      let formatter = DateFormatter()
-      formatter.locale = Locale(identifier: "en_US_POSIX")
-      formatter.timeZone = timeZone
-      formatter.dateFormat = pattern
-      return formatter
+    private static let made = Formatters()
+
+    fileprivate static func formatter(_ pattern: String, timeZone: TimeZone) -> DateFormatter {
+      made.formatter(pattern, timeZone: timeZone)
+    }
+  }
+
+  /// Cards ask for their times each time SwiftUI compares them, and a DateFormatter is slow to make. One is shared
+  /// across threads, which DateFormatter allows on macOS.
+  private final class Formatters: @unchecked Sendable {
+    private let lock = NSLock()
+    private var made: [String: DateFormatter] = [:]
+
+    func formatter(_ pattern: String, timeZone: TimeZone) -> DateFormatter {
+      lock.withLock {
+        let key = "\(pattern) \(timeZone.identifier)"
+        if let formatter = made[key] { return formatter }
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.timeZone = timeZone
+        formatter.dateFormat = pattern
+        made[key] = formatter
+        return formatter
+      }
     }
   }
 }

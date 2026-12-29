@@ -583,6 +583,41 @@ fn live_pass_and_detail_read_on_a_large_data_directory() {
         show(stage, times);
     }
 
+    let month_ago = now - 30 * crate::DAY_MS;
+    let catch_up_since = |name: &str, others_seen_ms: Option<u64>| {
+        let seen_at = |keys: Vec<&str>| -> serde_json::Map<String, serde_json::Value> {
+            let seen_ms = others_seen_ms.into_iter();
+            keys.into_iter()
+                .flat_map(|key| seen_ms.clone().map(move |ms| (key.to_owned(), ms.into())))
+                .collect()
+        };
+        let tasks = snapshot.tasks.iter().chain(&snapshot.archived_tasks);
+        let seen = serde_json::json!({
+            "version": 1, "baseline_ms": month_ago, "warnings_since_ms": month_ago,
+            "tasks": seen_at(tasks.map(|task| task.id.as_str()).collect()),
+            "sessions": seen_at(snapshot.all_sessions().map(|s| s.key.as_str()).collect()),
+        });
+        let seen_dir = dir.join(name);
+        fs::create_dir_all(&seen_dir).unwrap();
+        fs::write(seen_dir.join(crate::paths::SEEN_FILE), seen.to_string()).unwrap();
+        let seen = SeenStore::new(&seen_dir).read_or_create(now).unwrap();
+        let mut times = vec![];
+        for _ in 0..RUNS {
+            let start = Instant::now();
+            black_box(logs.catch_up(&snapshot, &seen));
+            times.push(start.elapsed());
+        }
+        times
+    };
+    show(
+        "Catch Up with the warnings of 30 days new",
+        catch_up_since("seen-warnings-a-month-ago", Some(now)),
+    );
+    show(
+        "Catch Up with everything of 30 days new",
+        catch_up_since("seen-a-month-ago", None),
+    );
+
     let recaps = RecapPolicy::default();
     let live_transcript = &data.agents[0].transcript;
     let (mut cold, mut warm) = (vec![], vec![]);

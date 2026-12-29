@@ -188,7 +188,7 @@ fn an_issue_that_several_open_tasks_share_needs_the_task() {
 fn an_issue_that_only_done_tasks_have_creates_nothing() {
     let f = Fixture::new();
     f.linked("Fix login", "AUTH-123");
-    f.run("KAN-1", TaskCommand::Done);
+    f.run("KAN-1", TaskCommand::Done(&[]));
     let before = f.ops();
     f.kan(&["claim", "AUTH-123"]).failed(
         "kan: only done tasks have AUTH-123. Nothing was created. Run kan reopen on the one to continue, then claim it:\n  - KAN-1  Fix login",

@@ -24,6 +24,7 @@ pub mod seen;
 pub mod session;
 pub mod task;
 pub mod tools;
+pub mod warnings;
 
 pub use board::{
     build_board, new_notifications, Assignment, BoardNotification, BoardReminder, BoardSnapshot,
@@ -37,7 +38,10 @@ pub use detail::{
     TaskDetail, TimelineEntry, TimelineEntryKind,
 };
 pub use error::BoardError;
-pub use git::{CommandGitResolver, GitInfo, GitResolver, NoGit, StaticGitResolver};
+pub use git::{
+    ChangedFile, CleanWorktrees, CommandGitResolver, FileChange, GitInfo, GitResolver, NoGit,
+    StaticGitResolver, WorktreeStatus,
+};
 pub use issues::{
     FailedRead, IssueKey, IssueProblem, IssueServers, IssueSystem, IssueValues, TaskIssue, TypedKey,
 };
@@ -48,7 +52,8 @@ pub use recap::{Recap, RecapPolicy, RecapSource};
 pub use schema::{Agent, Event, Kind};
 pub use seen::{Seen, SeenMark, SeenSource, SeenStore, SeenSubject};
 pub use session::{SessionState, StateConfig};
-pub use task::{Task, TaskEdit, TaskOp, TaskOpKind, TaskStatus, TaskStore};
+pub use task::{Task, TaskEdit, TaskOp, TaskOpKind, TaskStatus, TaskStore, UncommittedRecord};
+pub use warnings::{uncommitted_changes, TaskWarning, UncommittedWorktree, WarningSession};
 
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
@@ -251,7 +256,8 @@ pub enum TaskCommand<'a> {
     Note(&'a str),
     Block(&'a str),
     Unblock,
-    Done,
+    /// With the worktrees that had changes that were not committed, which the op records
+    Done(&'a [UncommittedWorktree]),
     Reopen,
     Archive,
     Unarchive,
@@ -259,7 +265,9 @@ pub enum TaskCommand<'a> {
     NextStep(&'a str),
     Pin,
     Unpin,
-    Snooze { until_ms: u64 },
+    Snooze {
+        until_ms: u64,
+    },
     Unsnooze,
     Link(&'a IssueKey),
     LinkSuggested(&'a IssueKey),
@@ -275,7 +283,7 @@ impl TaskCommand<'_> {
             Self::Note(_) => TaskOpKind::Note,
             Self::Block(_) => TaskOpKind::Block,
             Self::Unblock => TaskOpKind::Unblock,
-            Self::Done => TaskOpKind::Done,
+            Self::Done(_) => TaskOpKind::Done,
             Self::Reopen => TaskOpKind::Reopen,
             Self::Archive => TaskOpKind::Archive,
             Self::Unarchive => TaskOpKind::Unarchive,
@@ -1082,6 +1090,9 @@ impl Kanban {
                 TaskCommand::AddPull(key) | TaskCommand::DeclinePull(key) => {
                     op.pull = Some(key.clone());
                 }
+                TaskCommand::Done(uncommitted) => {
+                    op.uncommitted = uncommitted.iter().filter_map(|w| w.record()).collect();
+                }
                 _ => {}
             }
             op.session = session_key.map(str::to_string);
@@ -1261,7 +1272,7 @@ mod tests {
             (TaskCommand::Note("  a note  "), "note", Some("a note")),
             (TaskCommand::Block(" reason "), "block", Some("reason")),
             (TaskCommand::Unblock, "unblock", None),
-            (TaskCommand::Done, "done", None),
+            (TaskCommand::Done(&[]), "done", None),
             (TaskCommand::Reopen, "reopen", None),
         ];
         let mut expected = Vec::new();

@@ -12,6 +12,7 @@ use crate::recap::{Recap, RecapSource};
 use crate::schema::PROMPT_CHARS;
 use crate::session::{Session, SessionState};
 use crate::task::{Binding, TaskNote, TaskOpKind, TaskStatus};
+use crate::warnings::TaskWarning;
 
 const MAX_NOTES: usize = 30;
 const NOT_A_CHECKOUT: &str = "An entry that is the Git directory itself is not a checkout.";
@@ -297,6 +298,7 @@ pub(crate) fn handoff_text(
     blocks.extend(links);
     blocks.extend(finished(task));
     blocks.extend(still_running(task));
+    blocks.extend(task.warnings.iter().map(warning_line));
     for (heading, body) in sections {
         if !body.is_empty() {
             blocks.push(format!("## {heading}"));
@@ -507,6 +509,24 @@ fn still_running(task: &TaskView) -> Option<String> {
         "Warning: the task still had {what} ({}) when this text was made. Another session may edit the same worktree, so ask the user before you change files there.",
         agents.join(", ")
     ))
+}
+
+fn warning_line(warning: &TaskWarning) -> String {
+    let advice = match warning {
+        TaskWarning::SharedWorktree {
+            sessions, others, ..
+        } => match sessions.len() + others.len() {
+            2 => "Both turns are open, so they may change the same files. Ask the user before you change files there.",
+            _ => "All of their turns are open, so they may change the same files. Ask the user before you change files there.",
+        },
+        TaskWarning::BranchChanged { .. } => {
+            "Kanban can't tell who switched it. Ask the user before you work there."
+        }
+        TaskWarning::Uncommitted { .. } => {
+            "The task was marked done with them. Commit them, or ask the user what to do with them."
+        }
+    };
+    format!("Warning: {}. {advice}", single_line(&warning.words()))
 }
 
 fn start_steps(task: &TaskView, place: Option<&Place<'_>>, continues_from: &str) -> String {

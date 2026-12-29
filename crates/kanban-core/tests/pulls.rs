@@ -463,7 +463,7 @@ fn a_round_lists_the_repositories_of_open_tasks_and_reads_what_can_still_change(
         ..open(460, 2_000)
     });
     for task in [&done, &merged, &archived] {
-        f.run(task, TaskCommand::Done);
+        f.run(task, TaskCommand::Done(&[]));
     }
     f.run(&archived, TaskCommand::Archive);
     f.run(&id, TaskCommand::DeclinePull(&pull(482)));
@@ -498,7 +498,7 @@ fn a_done_task_s_pull_request_is_read_only_while_it_keeps_the_task_on_the_board(
     let f = Fixture::new();
     let done = f.task_on("feature/done");
     f.listed("feature/done", &[470], 1_000);
-    f.run(&done, TaskCommand::Done);
+    f.run(&done, TaskCommand::Done(&[]));
     f.run(&done, TaskCommand::AddPull(&pull(471)));
     f.run(&done, TaskCommand::AddPull(&pull(472)));
     let not_found = FailedRead {
