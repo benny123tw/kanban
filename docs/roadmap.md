@@ -73,10 +73,15 @@ For example, an agent can mark `KAN-42` done with `kan done` while Jira still li
 
 ## M7 — Parallel work and task dependencies
 
-- Flag active sessions sharing a worktree, branch changes during a session, and uncommitted changes when a task is marked done. Start with signals Git can verify. File-level warnings depend on reliable attribution of edits to sessions.
-- Record when one task depends on another. If both frontend work and end-to-end tests depend on a backend change, show both as ready to revisit when that dependency clears.
-- Let the user ask for a reminder when dependencies clear.
-- Send a macOS notification only for a reminder the user set. Everything else here appears in Catch Up alone. The [existing notifications](DESIGN.md#56-notifications-and-the-unassigned-list-) stay as they are.
+1. **Parallel-work warnings.** Flag active sessions sharing a worktree, branch changes during a session, and uncommitted changes when a task is marked done. Start with signals Git can verify. File-level warnings depend on reliable attribution of edits to sessions.
+   - Done: [three warnings](DESIGN.md#510-parallel-work-warnings--m7-step-1-warningsrs) that the board derives from the logs and Git. Two sessions with a turn open in one worktree warn every task among them until one turn ends. A session's folder that leaves a branch other than `main` warns until it is back or the session ends, and the words never say who switched it. Mark Done in the app first runs `git status` in the task's worktrees and asks when one has changes, and `kan done` prints them to stderr. The `done` op records them, and the task warns until the folder is clean.
+   - The app shows them on the card, in the detail, and in [Catch Up](m2-app-ui.md#418-parallel-work-warnings-m7). `kan list`, `kan show`, and the handoff name them. No macOS notification.
+2. **Task dependencies.**
+   - Record when one task depends on another. If both frontend work and end-to-end tests depend on a backend change, show both as ready to revisit when that dependency clears.
+   - Let the user ask for a reminder when dependencies clear.
+   - Send a macOS notification only for a reminder the user set. Everything else here appears in Catch Up alone. The [existing notifications](DESIGN.md#56-notifications-and-the-unassigned-list-) stay as they are.
+
+**Step 1 is built** 🧪. **Not run:** the app's warnings checked by eye with real agents.
 
 **Done when** two sessions in one worktree are flagged while both run, and finishing a task lists the tasks that waited for it.
 

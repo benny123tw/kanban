@@ -18,7 +18,7 @@ kan unlink                  take the link away
 kan release                 drop the claim
 kan note <text>             add a note on the current task
 kan block <reason>          mark the task blocked (notifies)
-kan unblock / done          unblock / complete
+kan unblock / done          unblock / complete (done lists uncommitted files on stderr)
 kan reopen <task>           reopen
 kan intent / next <text>    replace a task's intent or next step, or --clear the edit (needs --task)
 kan archive <task>          clear a done task from the board
@@ -85,6 +85,23 @@ A task has the pull requests of its branches on the connected Gitea server and o
 `kan list` prints the one that most needs you, such as `pull request: acme/web#482 (2 checks failed) +1`. One that has not been read yet says `not read yet`. `kan show` prints each pull request with its title, statuses, and the age of the last read, then its address, state, branches, checks with the failed ones, reviews, and conflicts. When a later try failed, it keeps the last values and says what happened. A Gitea token that cannot read pull requests gets “This token can’t read pull requests. Give a new token repository: Read as well as issue: Read.” A GitHub token that cannot read some of them or their checks gets “The GitHub token can’t read some pull requests or their checks. Use a classic token with the repo scope, and authorize it for single sign-on if the organization asks for it.” `kan handoff` names each pull request with its title, statuses, the age of the read, its address, and each failed check with its address.
 
 `kan show`, `kan list`, and `kan handoff` print the values that Kanban last saved. They never ask the server. The app reads the pull requests while it is open. [DESIGN §5.9](DESIGN.md#59-pull-requests--m6-pullsrs-and-crateskanban-issuessrcpullsrs) has the rules.
+
+## Warnings about parallel work
+
+A task warns when two sessions have a turn open in one worktree, when the branch of a session's folder changed during the session, and when it was marked done with changes that are not committed. `kan list` prints the newest on a line of its own, `⚠ Codex on KAN-36 is also working in /src/acme/ui +1`. `kan show` prints each with its age, and the handoff names them, so the next agent knows. `kan list --json` and `kan show --json` have them as `warnings`.
+
+`kan done` marks the task done at once. When a worktree that the task's sessions used still has changes on the same branch, `kan` lists them on stderr, so that the agent sees them and can commit. The exit code stays 0:
+
+```
+$ kan done
+KAN-31 marked done
+kan: KAN-31 was marked done with 3 uncommitted files in /src/acme/api on feat/audit-paging:
+  M src/audit/list.rs
+  ? docs/audit-paging.md
+  D src/audit/old.rs
+```
+
+`M` is changed, `?` new, and `D` deleted. A folder where Git doesn't answer in time is named as not checked. The task warns until the folder is clean, on another branch, or gone. [DESIGN §5.10](DESIGN.md#510-parallel-work-warnings--m7-step-1-warningsrs) has the rules.
 
 ## Clear finished tasks
 
