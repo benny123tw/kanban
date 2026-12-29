@@ -756,3 +756,27 @@ fn a_title_stays_on_the_first_line_and_a_path_stays_code() {
         Some("- Branch: ``` fix``it ```\n- Repository: `` /a `b` ``")
     );
 }
+
+#[test]
+fn a_worktree_shared_by_three_open_turns_is_not_called_both() {
+    let web = "/src/acme/web";
+    let events: Vec<Value> = [("claude", "a", 10), ("codex", "b", 20), ("claude", "c", 30)]
+        .into_iter()
+        .map(|(agent, id, ts_ms)| event(agent, id, ts_ms, "UserPromptSubmit", json!({"cwd": web})))
+        .collect();
+    let claims = [claim("claude:a"), claim("codex:b"), claim("claude:c")];
+    let git = StaticGitResolver::default().with(
+        web,
+        "/src/acme/web/.git",
+        web,
+        Some("fix/webhook-retry"),
+    );
+
+    let text = handoff(&events, &claims, &git);
+
+    assert!(
+        text.contains("All of their turns are open, so they may change the same files."),
+        "{text}"
+    );
+    assert!(!text.contains("Both turns"), "{text}");
+}

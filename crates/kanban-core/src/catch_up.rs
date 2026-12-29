@@ -124,7 +124,14 @@ pub struct CatchUpEntry {
 
 impl BoardLogs {
     pub fn catch_up(&self, snapshot: &BoardSnapshot, seen: &Seen) -> Vec<CatchUpEntry> {
-        let news = News::new(self, snapshot, seen);
+        let warnings_after_ms = snapshot
+            .tasks
+            .iter()
+            .chain(&snapshot.archived_tasks)
+            .map(|task| seen.warnings_through(&task.id))
+            .min()
+            .unwrap_or(u64::MAX);
+        let news = News::new(self, snapshot, seen, warnings_after_ms);
         let mut entries: Vec<_> = snapshot
             .tasks
             .iter()
@@ -146,7 +153,11 @@ impl BoardLogs {
         seen: &Seen,
         subject: &SeenSubject,
     ) -> Vec<SeenMark> {
-        let news = News::new(self, snapshot, seen);
+        let warnings_after_ms = match subject {
+            SeenSubject::Task(id) => seen.warnings_through(id),
+            SeenSubject::Session(_) => u64::MAX,
+        };
+        let news = News::new(self, snapshot, seen, warnings_after_ms);
         let entry = match subject {
             SeenSubject::Task(id) => snapshot.task(id).and_then(|task| news.task(task)),
             SeenSubject::Session(key) => snapshot.session(key).and_then(|s| news.session(s)),
@@ -163,10 +174,16 @@ struct News<'a> {
 }
 
 impl<'a> News<'a> {
-    fn new(logs: &'a BoardLogs, snapshot: &BoardSnapshot, seen: &'a Seen) -> Self {
+    /// The turns that ended before `warnings_after_ms` say nothing new about any task.
+    fn new(
+        logs: &'a BoardLogs,
+        snapshot: &BoardSnapshot,
+        seen: &'a Seen,
+        warnings_after_ms: u64,
+    ) -> Self {
         Self {
             seen,
-            turns: TurnIndex::new(&logs.sessions, snapshot.all_sessions(), seen.baseline_ms()),
+            turns: TurnIndex::new(&logs.sessions, snapshot.all_sessions(), warnings_after_ms),
             tasks: logs
                 .ledger
                 .tasks
@@ -263,11 +280,16 @@ impl<'a> News<'a> {
         changes.extend(warning_changes);
         let group_of = |change: &CatchUpChange| Some(warning_group(view, change.warning.as_ref()?));
         let warnings_group = changes.iter().filter_map(group_of).min();
-        let group = group(view.rollup, &sessions);
-        let group = [pulls_group, warnings_group]
-            .into_iter()
-            .flatten()
-            .fold(group, CatchUpGroup::min);
+        let only_other_warnings = changes
+            .iter()
+            .all(|change| group_of(change) == Some(CatchUpGroup::Other));
+        let group = match only_other_warnings {
+            true => CatchUpGroup::Other,
+            false => [pulls_group, warnings_group]
+                .into_iter()
+                .flatten()
+                .fold(group(view.rollup, &sessions), CatchUpGroup::min),
+        };
         let group = match group {
             _ if snooze_end.is_some() => CatchUpGroup::NeedsYou,
             CatchUpGroup::NeedsYou if view.snoozed_until_ms.is_some() => CatchUpGroup::Other,
@@ -289,7 +311,7 @@ impl<'a> News<'a> {
         let started = view
             .warnings
             .iter()
-            .filter(|warning| warning.since_ms() > through_ms)
+            .filter(|warning| warning.news_ms() > through_ms)
             .filter_map(|warning| {
                 let news = match warning {
                     TaskWarning::SharedWorktree {
@@ -319,7 +341,7 @@ impl<'a> News<'a> {
                     },
                     TaskWarning::Uncommitted { .. } => return None,
                 };
-                Some((warning.since_ms(), news))
+                Some((warning.news_ms(), news))
             });
         let own: Vec<&str> = view.sessions.iter().map(|s| s.key.as_str()).collect();
         let ended = self
@@ -428,11 +450,10 @@ fn warning_group(view: &TaskView, news: &WarningNews) -> CatchUpGroup {
             CatchUpGroup::NeedsYou
         }
         WarningNews::SharedWorktreeEnded(_) => CatchUpGroup::Other,
-        WarningNews::DoneUncommitted { .. } => {
-            let holds = view
-                .warnings
-                .iter()
-                .any(|warning| matches!(warning, TaskWarning::Uncommitted { .. }));
+        WarningNews::DoneUncommitted { worktree, .. } => {
+            let holds = view.warnings.iter().any(|warning| {
+                matches!(warning, TaskWarning::Uncommitted { .. }) && warning.worktree() == worktree
+            });
             match holds {
                 true => CatchUpGroup::NeedsYou,
                 false => CatchUpGroup::Finished,

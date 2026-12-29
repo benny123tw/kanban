@@ -1895,9 +1895,11 @@ fn done_lists_uncommitted_files_on_stderr_and_the_task_keeps_a_warning_until_the
     );
     let ledger = std::fs::read_to_string(env.home.join("tasks.jsonl")).unwrap();
     let done: Value = serde_json::from_str(ledger.lines().last().unwrap()).unwrap();
+    let head = captured(Command::new("git").args(["-C", wt, "rev-parse", "HEAD"]));
+    let head = String::from_utf8_lossy(&head.stdout).trim().to_owned();
     assert_eq!(
         done["uncommitted"],
-        json!([{"worktree": wt, "branch": "feature/login", "files": 2}])
+        json!([{"worktree": wt, "branch": "feature/login", "files": 2, "head": head}])
     );
 
     let listed = ab_json(&env, &env.repo, &["list", "--all"]);

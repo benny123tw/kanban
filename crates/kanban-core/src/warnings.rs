@@ -1,3 +1,4 @@
+use std::cmp::Reverse;
 use std::collections::{BTreeMap, HashMap, HashSet};
 
 use serde::{Deserialize, Serialize};
@@ -40,6 +41,9 @@ pub enum TaskWarning {
         to: Option<String>,
         /// The last Git record that had `from`
         since_ms: u64,
+        /// The start of the turn in which the new branch first showed, which stays when the turn's live lookup gives
+        /// way to its record
+        changed_ms: u64,
     },
     /// The task was marked done with changes that were not committed, and the worktree still has some on that branch.
     Uncommitted {
@@ -60,6 +64,14 @@ impl TaskWarning {
             Self::SharedWorktree { since_ms, .. }
             | Self::BranchChanged { since_ms, .. }
             | Self::Uncommitted { since_ms, .. } => *since_ms,
+        }
+    }
+
+    /// When Catch Up can first know of it
+    pub fn news_ms(&self) -> u64 {
+        match self {
+            Self::BranchChanged { changed_ms, .. } => *changed_ms,
+            warning => warning.since_ms(),
         }
     }
 
@@ -154,6 +166,9 @@ fn file_count(files: u32) -> String {
 pub struct UncommittedWorktree {
     pub worktree: String,
     pub branch: String,
+    /// The commit that HEAD named
+    #[serde(default)]
+    pub head: Option<String>,
     /// None when the folder did not answer in time, so its changes are not known
     pub files: Option<Vec<ChangedFile>>,
 }
@@ -165,38 +180,48 @@ impl UncommittedWorktree {
             worktree: self.worktree.clone(),
             branch: self.branch.clone(),
             files: files.len() as u32,
+            head: self.head.clone(),
         })
     }
 }
 
-/// Runs `git status` once in each worktree that a session of the task last used, while the folder is on the branch
-/// that the session had there. Changes on another branch belong to other work. A clean or missing folder is left out,
-/// and one that did not answer is in without files.
+/// Runs `git status` once in each worktree that a session of the task last used, by its last Git record, while the
+/// folder is on the branch of that record. Changes on another branch belong to other work, except that an open turn
+/// that began on a default branch can have made the branch of its work. A clean or missing folder is left out, and one
+/// that did not answer is in without files.
 pub fn uncommitted_changes(task: &TaskView, git: &dyn GitResolver) -> Vec<UncommittedWorktree> {
     let mut asked = HashSet::new();
     let mut found = Vec::new();
-    // The newest session in a folder decides its branch.
     let mut sessions: Vec<&SessionView> = task.sessions.iter().collect();
-    sessions.sort_by_key(|session| std::cmp::Reverse(session.last_event_ms));
+    sessions.sort_by_key(|session| Reverse(session.last_event_ms));
     for session in sessions {
-        let (Some(worktree), Some(branch)) = (&session.worktree, &session.branch) else {
+        let Some(recorded) = session.recorded_git.clone().or_else(|| session.git_info()) else {
             continue;
         };
-        if !asked.insert(worktree.as_str()) {
+        let Some(branch) = recorded.branch else {
+            continue;
+        };
+        if !asked.insert(recorded.worktree.clone()) {
             continue;
         }
-        let files = match git.status(worktree) {
-            None => None,
-            Some(WorktreeStatus::Listed { branch: now, files })
-                if now.as_ref() == Some(branch) && !files.is_empty() =>
-            {
-                Some(files)
+        let made_from_default = has_open_turn(session)
+            && is_default_branch(&branch)
+            && session.worktree.as_ref() == Some(&recorded.worktree);
+        let (files, head, branch) = match git.status(&recorded.worktree) {
+            None => (None, None, branch),
+            Some(WorktreeStatus::Listed {
+                branch: Some(now),
+                head,
+                files,
+            }) if (now == branch || made_from_default) && !files.is_empty() => {
+                (Some(files), head, now)
             }
             Some(_) => continue,
         };
         found.push(UncommittedWorktree {
-            worktree: worktree.clone(),
-            branch: branch.clone(),
+            worktree: recorded.worktree,
+            branch,
+            head,
             files,
         });
     }
@@ -204,18 +229,18 @@ pub fn uncommitted_changes(task: &TaskView, git: &dyn GitResolver) -> Vec<Uncomm
 }
 
 /// The sessions whose turn is open now, by worktree, the first to begin first
-pub(crate) struct OpenTurns<'a> {
-    by_worktree: BTreeMap<&'a str, Vec<WarningSession>>,
+pub(crate) struct OpenTurns {
+    by_worktree: BTreeMap<String, Vec<WarningSession>>,
 }
 
-impl<'a> OpenTurns<'a> {
-    pub(crate) fn new(
+impl OpenTurns {
+    pub(crate) fn new<'a>(
         views: impl Iterator<Item = &'a SessionView>,
         sessions: &HashMap<&str, &Session>,
     ) -> Self {
-        let mut by_worktree: BTreeMap<&str, Vec<WarningSession>> = BTreeMap::new();
+        let mut by_worktree: BTreeMap<String, Vec<WarningSession>> = BTreeMap::new();
         for view in views.filter(|view| has_open_turn(view)) {
-            let Some(worktree) = view.worktree.as_deref() else {
+            let Some(worktree) = &view.worktree else {
                 continue;
             };
             let started = sessions
@@ -223,7 +248,7 @@ impl<'a> OpenTurns<'a> {
                 .and_then(|session| session.turn_started_ms())
                 .unwrap_or(view.started_ms);
             by_worktree
-                .entry(worktree)
+                .entry(worktree.clone())
                 .or_default()
                 .push(WarningSession {
                     key: view.key.clone(),
@@ -250,9 +275,10 @@ pub(crate) fn has_open_turn(view: &SessionView) -> bool {
 pub(crate) fn task_warnings(
     task: &Task,
     views: &[SessionView],
-    open: &OpenTurns<'_>,
+    open: &OpenTurns,
     sessions: &HashMap<&str, &Session>,
     git: &dyn GitResolver,
+    now_ms: u64,
 ) -> Vec<TaskWarning> {
     if task.archived_ms.is_some() {
         return Vec::new();
@@ -269,7 +295,7 @@ pub(crate) fn task_warnings(
         let mut starts: Vec<u64> = turns.iter().map(|turn| turn.turn_started_ms).collect();
         starts.sort_unstable();
         warnings.push(TaskWarning::SharedWorktree {
-            worktree: (*worktree).to_owned(),
+            worktree: worktree.clone(),
             sessions: mine,
             others,
             since_ms: starts[1],
@@ -288,28 +314,24 @@ pub(crate) fn task_warnings(
         let bound = task.bindings.iter().any(|binding| {
             binding.repo_id == now.repo_id && Some(&binding.branch) == now.branch.as_ref()
         });
-        if !bound {
-            warnings.push(TaskWarning::BranchChanged {
-                worktree: now.worktree,
-                session: view.key.clone(),
-                agent: view.agent.clone(),
-                from: left.from,
-                to: now.branch,
-                since_ms: left.since_ms,
-            });
+        if bound || now.branch.is_none() && git.rebasing_or_bisecting(&now.worktree) {
+            continue;
         }
+        warnings.push(TaskWarning::BranchChanged {
+            changed_ms: changed_ms(session, &left),
+            worktree: now.worktree,
+            session: view.key.clone(),
+            agent: view.agent.clone(),
+            from: left.from,
+            to: now.branch,
+            since_ms: left.since_ms,
+        });
     }
     if task.status == TaskStatus::Done {
         let done_ms = task.done_ms.unwrap_or(task.updated_ms);
         for record in &task.uncommitted {
-            let files = match git.status(&record.worktree) {
-                None => None,
-                Some(WorktreeStatus::Listed { branch, files })
-                    if branch.as_ref() == Some(&record.branch) && !files.is_empty() =>
-                {
-                    Some(files)
-                }
-                Some(_) => continue,
+            let Some(files) = uncommitted_now(record, done_ms, sessions, git, now_ms) else {
+                continue;
             };
             warnings.push(TaskWarning::Uncommitted {
                 worktree: record.worktree.clone(),
@@ -320,13 +342,73 @@ pub(crate) fn task_warnings(
             });
         }
     }
-    warnings.sort_by_key(|warning| std::cmp::Reverse(warning.since_ms()));
+    warnings.sort_by_key(|warning| Reverse(warning.since_ms()));
     warnings
+}
+
+/// None once the warning is over for good: the worktree had no changes at a check, a turn began there, its HEAD moved,
+/// or it is on another branch or gone. A default branch is not checked again after the `done`. Some(None) when the
+/// folder did not answer this round.
+fn uncommitted_now(
+    record: &UncommittedRecord,
+    done_ms: u64,
+    sessions: &HashMap<&str, &Session>,
+    git: &dyn GitResolver,
+    now_ms: u64,
+) -> Option<Option<Vec<ChangedFile>>> {
+    if record.worktree.is_empty() || is_default_branch(&record.branch) {
+        return None;
+    }
+    if git
+        .clean_at(&record.worktree)
+        .is_some_and(|clean_ms| clean_ms >= done_ms)
+    {
+        return None;
+    }
+    if worked_in_since(sessions, &record.worktree, done_ms) {
+        return None;
+    }
+    match git.status(&record.worktree) {
+        None => Some(None),
+        Some(WorktreeStatus::Listed {
+            branch: Some(branch),
+            head,
+            files,
+        }) if branch == record.branch => {
+            if record.head.is_some() && head != record.head {
+                return None;
+            }
+            if files.is_empty() {
+                git.note_clean(&record.worktree, now_ms);
+                return None;
+            }
+            Some(Some(files))
+        }
+        Some(_) => None,
+    }
+}
+
+/// Whether a turn of any session began in `worktree` after `since_ms`. The turn that marked a task done began before.
+fn worked_in_since(sessions: &HashMap<&str, &Session>, worktree: &str, since_ms: u64) -> bool {
+    sessions
+        .values()
+        .filter(|session| session.last_event_ms > since_ms)
+        .any(|session| {
+            session
+                .turns(true)
+                .into_iter()
+                .filter(|(start_ms, _)| *start_ms > since_ms)
+                .any(|(start_ms, end_ms)| {
+                    worktree_at(&session.git_records, start_ms, end_ms) == Some(worktree)
+                })
+        })
 }
 
 struct Left {
     from: String,
     since_ms: u64,
+    /// The first record after `from`, or None when only the open turn's live lookup differs
+    seen_ms: Option<u64>,
 }
 
 /// The branch other than `main` that the folder left last, while it has not come back to it. `now` is where the
@@ -335,11 +417,11 @@ fn left_branch(records: &[RecordedGit], now: &GitInfo) -> Option<Left> {
     let live = records.last().is_none_or(|last| &last.info != now);
     let steps = records
         .iter()
-        .map(|record| (record.ts_ms, &record.info))
-        .chain(live.then_some((u64::MAX, now)));
+        .map(|record| (Some(record.since_ms), record.ts_ms, &record.info))
+        .chain(live.then_some((None, u64::MAX, now)));
     let mut left: Option<Left> = None;
     let mut previous: Option<(u64, &GitInfo)> = None;
-    for (ts_ms, info) in steps {
+    for (first_ms, ts_ms, info) in steps {
         if let Some((last_ms, last)) = previous {
             if last.worktree != info.worktree {
                 left = None;
@@ -348,6 +430,7 @@ fn left_branch(records: &[RecordedGit], now: &GitInfo) -> Option<Left> {
                     left = Some(Left {
                         from: from.to_owned(),
                         since_ms: last_ms,
+                        seen_ms: first_ms,
                     });
                 }
                 if left
@@ -363,6 +446,20 @@ fn left_branch(records: &[RecordedGit], now: &GitInfo) -> Option<Left> {
     left
 }
 
+/// The start of the turn that the first record after the change belongs to, or of the open turn when only its live
+/// lookup shows the change. A record between turns counts by its own time.
+fn changed_ms(session: &Session, left: &Left) -> u64 {
+    let Some(seen_ms) = left.seen_ms else {
+        return session.turn_started_ms().unwrap_or(left.since_ms);
+    };
+    session
+        .turns(true)
+        .into_iter()
+        .rev()
+        .find(|(start_ms, end_ms)| *start_ms <= seen_ms && end_ms.is_none_or(|end| seen_ms <= end))
+        .map_or(seen_ms, |(start_ms, _)| start_ms)
+}
+
 /// Two turns in one worktree at the same time that are over
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Overlap {
@@ -373,9 +470,21 @@ pub struct Overlap {
     pub end_ms: u64,
 }
 
+/// Overlaps of one pair of sessions in one worktree less than this apart are one stretch of parallel work.
+const OVERLAP_GAP_MS: u64 = 30 * 60_000;
+
 /// Each turn, with its worktree, that ended after a time
 pub(crate) struct TurnIndex<'a> {
+    /// Each worktree's turns, the first to begin first
     by_worktree: HashMap<&'a str, Vec<Turn<'a>>>,
+    /// Where each session's turns are in `by_worktree`
+    by_session: HashMap<&'a str, Vec<(&'a str, usize)>>,
+}
+
+/// The overlaps of one pair of sessions in one worktree, before they merge into stretches
+struct PairSpans<'a> {
+    agents: (&'a str, &'a str),
+    spans: Vec<(u64, u64)>,
 }
 
 struct Turn<'a> {
@@ -414,17 +523,38 @@ impl<'a> TurnIndex<'a> {
                 });
             }
         }
-        Self { by_worktree }
+        let mut by_session: HashMap<&str, Vec<(&str, usize)>> = HashMap::new();
+        for (worktree, turns) in &mut by_worktree {
+            turns.sort_by_key(|turn| turn.start_ms);
+            for (index, turn) in turns.iter().enumerate() {
+                by_session
+                    .entry(turn.key)
+                    .or_default()
+                    .push((*worktree, index));
+            }
+        }
+        Self {
+            by_worktree,
+            by_session,
+        }
     }
 
-    /// The overlaps of the task's sessions with any other session that ended after `after_ms`. Two of the task's own
-    /// sessions count once.
+    /// The overlaps of the task's sessions with any other session that ended after `after_ms`, one for each stretch of
+    /// one pair of sessions in one worktree. Two of the task's own sessions count once.
     pub(crate) fn overlaps(&self, own: &[&str], after_ms: u64) -> Vec<Overlap> {
-        let mut found = Vec::new();
-        for (worktree, turns) in &self.by_worktree {
-            for mine in turns.iter().filter(|turn| own.contains(&turn.key)) {
-                for other in turns.iter().filter(|turn| turn.key != mine.key) {
-                    if own.contains(&other.key) && other.key < mine.key {
+        let own: HashSet<&str> = own.iter().copied().collect();
+        let mut pairs: BTreeMap<(&str, &str, &str), PairSpans> = BTreeMap::new();
+        for key in &own {
+            for (worktree, index) in self.by_session.get(key).into_iter().flatten() {
+                let turns = &self.by_worktree[worktree];
+                let mine = &turns[*index];
+                if mine.end_ms.is_some_and(|end| end <= after_ms) {
+                    continue;
+                }
+                let reach =
+                    turns.partition_point(|turn| mine.end_ms.is_none_or(|end| turn.start_ms < end));
+                for other in &turns[..reach] {
+                    if other.key == mine.key || own.contains(other.key) && other.key < mine.key {
                         continue;
                     }
                     let start_ms = mine.start_ms.max(other.start_ms);
@@ -434,15 +564,36 @@ impl<'a> TurnIndex<'a> {
                         (None, None) => continue,
                     };
                     if end_ms > start_ms && end_ms > after_ms {
-                        found.push(Overlap {
-                            worktree: (*worktree).to_owned(),
-                            agents: (mine.agent.to_owned(), other.agent.to_owned()),
-                            start_ms,
-                            end_ms,
-                        });
+                        pairs
+                            .entry((*worktree, mine.key, other.key))
+                            .or_insert_with(|| PairSpans {
+                                agents: (mine.agent, other.agent),
+                                spans: Vec::new(),
+                            })
+                            .spans
+                            .push((start_ms, end_ms));
                     }
                 }
             }
+        }
+        let mut found = Vec::new();
+        for ((worktree, _, _), PairSpans { agents, mut spans }) in pairs {
+            spans.sort_unstable();
+            let mut merged: Vec<(u64, u64)> = Vec::new();
+            for (start_ms, end_ms) in spans {
+                match merged.last_mut() {
+                    Some(last) if start_ms <= last.1.saturating_add(OVERLAP_GAP_MS) => {
+                        last.1 = last.1.max(end_ms);
+                    }
+                    _ => merged.push((start_ms, end_ms)),
+                }
+            }
+            found.extend(merged.into_iter().map(|(start_ms, end_ms)| Overlap {
+                worktree: worktree.to_owned(),
+                agents: (agents.0.to_owned(), agents.1.to_owned()),
+                start_ms,
+                end_ms,
+            }));
         }
         found
     }

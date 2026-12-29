@@ -50,6 +50,9 @@ pub struct Seen {
     pulls: BTreeMap<String, u64>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     warnings: BTreeMap<String, u64>,
+    /// Nothing about warnings before it is new. A version without warnings drops it with `warnings`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    warnings_since_ms: Option<u64>,
 }
 
 impl Seen {
@@ -62,11 +65,18 @@ impl Seen {
             snoozes: BTreeMap::new(),
             pulls: BTreeMap::new(),
             warnings: BTreeMap::new(),
+            warnings_since_ms: Some(baseline_ms),
         }
     }
 
-    pub(crate) fn baseline_ms(&self) -> u64 {
-        self.baseline_ms
+    /// The logs hold 30 days of turns, so without this time every overlap in them would be new.
+    fn start_warnings(&mut self, now_ms: u64) -> bool {
+        let missing = self.warnings_since_ms.is_none();
+        if missing {
+            self.warnings.clear();
+            self.warnings_since_ms = Some(now_ms);
+        }
+        missing
     }
 
     pub(crate) fn task_through(&self, id: &str) -> u64 {
@@ -86,7 +96,8 @@ impl Seen {
     }
 
     pub(crate) fn warnings_through(&self, task_id: &str) -> u64 {
-        self.through(self.warnings.get(task_id))
+        let since_ms = self.warnings_since_ms.unwrap_or(u64::MAX);
+        self.through(self.warnings.get(task_id)).max(since_ms)
     }
 
     fn through(&self, entry: Option<&u64>) -> u64 {
@@ -141,7 +152,11 @@ impl SeenStore {
     /// Nothing is new while the data directory is missing, and it is left missing.
     pub fn read_or_create(&self, now_ms: u64) -> Result<Seen, BoardError> {
         let _turn = self.turn.lock().unwrap();
-        if let Some(seen) = self.read()? {
+        if let Some(mut seen) = self.read()? {
+            if seen.start_warnings(now_ms) {
+                // If the write fails, the next read starts warnings again from its own time.
+                let _ = self.write(&seen);
+            }
             return Ok(seen);
         }
         let seen = Seen::since(now_ms);
@@ -161,7 +176,7 @@ impl SeenStore {
     ) -> Result<(), BoardError> {
         let _turn = self.turn.lock().unwrap();
         let mut seen = self.read()?.unwrap_or_else(|| Seen::since(now_ms));
-        let mut advanced = false;
+        let mut advanced = seen.start_warnings(now_ms);
         for mark in marks {
             advanced |= seen.advance(mark);
         }

@@ -583,6 +583,25 @@ fn live_pass_and_detail_read_on_a_large_data_directory() {
         show(stage, times);
     }
 
+    let month_ago = now - 30 * crate::DAY_MS;
+    let seen_dir = dir.join("seen-a-month-ago");
+    fs::create_dir_all(&seen_dir).unwrap();
+    fs::write(
+        seen_dir.join(crate::paths::SEEN_FILE),
+        format!(
+            r#"{{"version":1,"baseline_ms":{month_ago},"tasks":{{}},"sessions":{{}},"warnings_since_ms":{month_ago}}}"#
+        ),
+    )
+    .unwrap();
+    let seen_a_month_ago = SeenStore::new(&seen_dir).read_or_create(now).unwrap();
+    let mut month = vec![];
+    for _ in 0..RUNS {
+        let start = Instant::now();
+        black_box(logs.catch_up(&snapshot, &seen_a_month_ago));
+        month.push(start.elapsed());
+    }
+    show("Catch Up with every turn of 30 days new", month);
+
     let recaps = RecapPolicy::default();
     let live_transcript = &data.agents[0].transcript;
     let (mut cold, mut warm) = (vec![], vec![]);

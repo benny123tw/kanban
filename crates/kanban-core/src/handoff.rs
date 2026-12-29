@@ -513,9 +513,12 @@ fn still_running(task: &TaskView) -> Option<String> {
 
 fn warning_line(warning: &TaskWarning) -> String {
     let advice = match warning {
-        TaskWarning::SharedWorktree { .. } => {
-            "Both turns are open, so they may change the same files. Ask the user before you change files there."
-        }
+        TaskWarning::SharedWorktree {
+            sessions, others, ..
+        } => match sessions.len() + others.len() {
+            2 => "Both turns are open, so they may change the same files. Ask the user before you change files there.",
+            _ => "All of their turns are open, so they may change the same files. Ask the user before you change files there.",
+        },
         TaskWarning::BranchChanged { .. } => {
             "Kanban can't tell who switched it. Ask the user before you work there."
         }

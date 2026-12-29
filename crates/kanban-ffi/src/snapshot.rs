@@ -308,6 +308,7 @@ impl From<core::SessionView> for SessionView {
             assignment,
             notifiable: _,
             asking_since_ms: _,
+            recorded_git: _,
         } = view;
         Self {
             key,

@@ -15,8 +15,8 @@ use kanban_core::{
     reader::{log_fingerprint, EventLogCache, FileFingerprint, LogFingerprint},
     rotate::{rotate_events, ROTATE_BYTES},
     session::{claude_transcript_shows_interrupt, SessionState},
-    BoardError as CoreError, BoardLogs, BoardSnapshot, CommandGitResolver, Kanban, Project,
-    SeenStore, TaskIssue, TaskPull, TaskView,
+    BoardError as CoreError, BoardLogs, BoardSnapshot, CleanWorktrees, CommandGitResolver, Kanban,
+    Project, SeenStore, TaskIssue, TaskPull, TaskView,
 };
 
 use super::{watch::DirectoryWatch, Publication, Shared};
@@ -85,6 +85,8 @@ struct Worker<'a> {
     pull_copies: Known<PullCopies>,
     issue: Option<BoardIssue>,
     git: CommandGitResolver,
+    /// Outlives each resolver, so that a done task's worktree that a round found clean stays so for the app run.
+    clean: CleanWorktrees,
     git_deadline: Instant,
     dropped_history: bool,
 }
@@ -110,6 +112,7 @@ impl<'a> Worker<'a> {
         revision: &'a AtomicU64,
         observer: &'a dyn BoardObserver,
     ) -> Self {
+        let clean = CleanWorktrees::default();
         Worker {
             kanban: Kanban::open(path.clone()),
             seen,
@@ -126,7 +129,8 @@ impl<'a> Worker<'a> {
             issue_copies: Known::default(),
             pull_copies: Known::default(),
             issue: None,
-            git: CommandGitResolver::new(),
+            git: CommandGitResolver::remembering(clean.clone()),
+            clean,
             git_deadline: Instant::now() + GIT_TTL,
             dropped_history: false,
         }
@@ -253,7 +257,7 @@ impl<'a> Worker<'a> {
 
     fn reset_git(&mut self, now: Instant) {
         kanban_core::git::forget_access_failures();
-        self.git = CommandGitResolver::new();
+        self.git = CommandGitResolver::remembering(self.clean.clone());
         self.git_deadline = now + GIT_TTL;
     }
 

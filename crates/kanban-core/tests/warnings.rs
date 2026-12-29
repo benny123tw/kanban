@@ -208,14 +208,15 @@ fn a_stale_or_needs_input_turn_follows_its_effective_state() {
     assert_eq!(warnings(&board(&events, &ops, &git, 20), "KAN-35"), []);
 }
 
-fn branch_changed(from: &str, to: Option<&str>, minute: u64) -> TaskWarning {
+fn branch_changed(from: &str, to: Option<&str>, since: u64, changed: u64) -> TaskWarning {
     TaskWarning::BranchChanged {
         worktree: WEB_2.into(),
         session: "claude:c".into(),
         agent: "claude".into(),
         from: from.into(),
         to: to.map(Into::into),
-        since_ms: T0 + minute * MIN,
+        since_ms: T0 + since * MIN,
+        changed_ms: T0 + changed * MIN,
     }
 }
 
@@ -238,13 +239,13 @@ fn leaving_a_feature_branch_between_turns_warns_until_the_folder_is_back() {
 
     assert_eq!(
         warnings(&board(&events, &ops, &git, 4), "KAN-35"),
-        [branch_changed("fix/login", Some("main"), 2)]
+        [branch_changed("fix/login", Some("main"), 2, 2)]
     );
 
     events.extend(turn("claude:c", 5, Some(6), WEB_2, "fix/other"));
     assert_eq!(
         warnings(&board(&events, &ops, &git, 7), "KAN-35"),
-        [branch_changed("fix/login", Some("fix/other"), 2)],
+        [branch_changed("fix/login", Some("fix/other"), 2, 2)],
         "main on the way is not where it left from"
     );
 
@@ -278,7 +279,7 @@ fn an_open_turn_whose_folder_git_now_names_another_branch_warns_at_once() {
 
     assert_eq!(
         warnings(&board(&events, &ops, &git, 1), "KAN-35"),
-        [branch_changed("fix/login", Some("main"), 0)]
+        [branch_changed("fix/login", Some("main"), 0, 0)]
     );
 }
 
@@ -312,6 +313,7 @@ fn done_with(records: &[(&str, &str, u32)]) -> TaskOp {
             worktree: (*worktree).into(),
             branch: (*branch).into(),
             files: *files,
+            head: None,
         })
         .collect();
     op
@@ -330,6 +332,7 @@ fn a_done_task_warns_while_its_worktree_has_changes_on_the_recorded_branch() {
             API,
             WorktreeStatus::Listed {
                 branch: Some(branch.into()),
+                head: None,
                 files,
             },
         )
@@ -406,6 +409,7 @@ fn the_done_check_asks_each_worktree_once_on_the_branch_its_newest_session_had()
     ];
     let listed = |branch: &str, files: Vec<ChangedFile>| WorktreeStatus::Listed {
         branch: Some(branch.into()),
+        head: None,
         files,
     };
     let git = StaticGitResolver::default()
@@ -422,11 +426,13 @@ fn the_done_check_asks_each_worktree_once_on_the_branch_its_newest_session_had()
             UncommittedWorktree {
                 worktree: API.into(),
                 branch: "feat/audit-paging".into(),
+                head: None,
                 files: Some(two),
             },
             UncommittedWorktree {
                 worktree: slow.into(),
                 branch: "feat/slow".into(),
+                head: None,
                 files: None,
             },
         ]
@@ -444,6 +450,7 @@ fn done_records_only_the_worktrees_whose_changes_are_known() {
         UncommittedWorktree {
             worktree: API.into(),
             branch: "feat/audit-paging".into(),
+            head: None,
             files: Some(vec![
                 file(FileChange::Changed, "src/audit/list.rs"),
                 file(FileChange::New, "docs/audit-paging.md"),
@@ -452,6 +459,7 @@ fn done_records_only_the_worktrees_whose_changes_are_known() {
         UncommittedWorktree {
             worktree: "/src/acme/slow".into(),
             branch: "feat/slow".into(),
+            head: None,
             files: None,
         },
     ];
@@ -484,10 +492,238 @@ fn a_done_op_reads_with_and_without_the_field_and_with_fields_still_to_come() {
         worktree: API.into(),
         branch: "feat/audit-paging".into(),
         files: 3,
+        head: None,
     };
     assert_eq!(ops[1].uncommitted, std::slice::from_ref(&record));
     assert_eq!(ops[2].uncommitted, [record]);
     assert!(!serde_json::to_string(&ops[0])
         .unwrap()
         .contains("uncommitted"));
+}
+
+#[test]
+fn a_switch_during_a_turn_keeps_its_change_time_when_the_turn_ends() {
+    let ops = [
+        create("KAN-35", Some("fix/login")),
+        claim("KAN-35", "claude:c"),
+    ];
+    let mut events = turn("claude:c", 0, Some(1), WEB_2, "fix/login");
+    events.extend(turn("claude:c", 5, None, WEB_2, "fix/login"));
+    let live = folders(&[(WEB_2, WEB_2, "main")]);
+    assert_eq!(
+        warnings(&board(&events, &ops, &live, 6), "KAN-35"),
+        [branch_changed("fix/login", Some("main"), 5, 5)]
+    );
+
+    events.extend(recorded("claude:c", "Stop", 7, WEB_2, Some("main")));
+    assert_eq!(
+        warnings(&board(&events, &ops, &live, 8), "KAN-35"),
+        [branch_changed("fix/login", Some("main"), 5, 5)]
+    );
+}
+
+#[test]
+fn a_switch_between_turns_changes_at_the_prompt_that_shows_it() {
+    let ops = [
+        create("KAN-35", Some("fix/login")),
+        claim("KAN-35", "claude:c"),
+    ];
+    let mut events = turn("claude:c", 0, Some(1), WEB_2, "fix/login");
+    events.extend(turn("claude:c", 10, Some(11), WEB_2, "main"));
+
+    assert_eq!(
+        warnings(
+            &board(&events, &ops, &StaticGitResolver::default(), 12),
+            "KAN-35"
+        ),
+        [branch_changed("fix/login", Some("main"), 1, 10)]
+    );
+}
+
+#[test]
+fn a_detached_head_during_a_rebase_or_bisect_is_not_a_branch_change() {
+    let ops = [
+        create("KAN-35", Some("fix/login")),
+        claim("KAN-35", "claude:c"),
+    ];
+    let mut events = turn("claude:c", 0, Some(1), WEB_2, "fix/login");
+    events.extend(turn("claude:c", 2, None, WEB_2, "fix/login"));
+    let detached = StaticGitResolver::default().with(WEB_2, REPO, WEB_2, None);
+
+    assert_eq!(
+        warnings(
+            &board(&events, &ops, &detached.clone().rebasing(WEB_2), 3),
+            "KAN-35"
+        ),
+        []
+    );
+    assert_eq!(
+        warnings(&board(&events, &ops, &detached, 3), "KAN-35"),
+        [branch_changed("fix/login", None, 2, 2)]
+    );
+}
+
+fn dirty(branch: &str, head: Option<&str>) -> StaticGitResolver {
+    StaticGitResolver::default().with_status(
+        API,
+        WorktreeStatus::Listed {
+            branch: Some(branch.into()),
+            head: head.map(Into::into),
+            files: vec![file(FileChange::Changed, "src/audit/list.rs")],
+        },
+    )
+}
+
+#[test]
+fn a_done_on_a_default_branch_is_not_checked_again() {
+    let ops = [create("KAN-31", None), done_with(&[(API, "main", 3)])];
+    assert_eq!(
+        warnings(&board(&[], &ops, &dirty("main", None), 11), "KAN-31"),
+        []
+    );
+}
+
+#[test]
+fn a_commit_after_the_done_ends_the_warning() {
+    let mut done = done_with(&[(API, "feat/audit-paging", 1)]);
+    done.uncommitted[0].head = Some("4b825dc".into());
+    let ops = [create("KAN-31", None), done];
+
+    let same = dirty("feat/audit-paging", Some("4b825dc"));
+    assert_eq!(warnings(&board(&[], &ops, &same, 11), "KAN-31").len(), 1);
+    let moved = dirty("feat/audit-paging", Some("9f3e21a"));
+    assert_eq!(warnings(&board(&[], &ops, &moved, 11), "KAN-31"), []);
+}
+
+#[test]
+fn a_turn_that_begins_in_the_worktree_after_the_done_ends_the_warning() {
+    let ops = [
+        create("KAN-31", None),
+        claim("KAN-31", "claude:c"),
+        done_with(&[(API, "feat/audit-paging", 1)]),
+    ];
+    let git = dirty("feat/audit-paging", None);
+    let marking = turn("claude:c", 8, Some(12), API, "feat/audit-paging");
+    assert_eq!(
+        warnings(&board(&marking, &ops, &git, 13), "KAN-31").len(),
+        1,
+        "the turn that marked it done began before"
+    );
+
+    let elsewhere = [
+        marking.clone(),
+        turn("codex:x", 14, Some(15), WEB, "fix/login"),
+    ]
+    .concat();
+    assert_eq!(
+        warnings(&board(&elsewhere, &ops, &git, 16), "KAN-31").len(),
+        1
+    );
+    let there = [
+        marking,
+        turn("codex:x", 14, Some(15), API, "feat/audit-paging"),
+    ]
+    .concat();
+    assert_eq!(warnings(&board(&there, &ops, &git, 16), "KAN-31"), []);
+}
+
+#[test]
+fn a_worktree_found_clean_once_stays_clean_while_the_memory_lasts() {
+    let ops = [
+        create("KAN-31", None),
+        done_with(&[(API, "feat/audit-paging", 1)]),
+    ];
+    let memory = kanban_core::CleanWorktrees::default();
+    let clean = StaticGitResolver {
+        clean: memory.clone(),
+        ..StaticGitResolver::default().with_status(
+            API,
+            WorktreeStatus::Listed {
+                branch: Some("feat/audit-paging".into()),
+                head: None,
+                files: vec![],
+            },
+        )
+    };
+    assert_eq!(warnings(&board(&[], &ops, &clean, 11), "KAN-31"), []);
+
+    let dirty_again = StaticGitResolver {
+        clean: memory,
+        ..dirty("feat/audit-paging", None)
+    };
+    assert_eq!(warnings(&board(&[], &ops, &dirty_again, 12), "KAN-31"), []);
+    let forgotten = dirty("feat/audit-paging", None);
+    assert_eq!(
+        warnings(&board(&[], &ops, &forgotten, 12), "KAN-31").len(),
+        1
+    );
+}
+
+#[test]
+fn the_done_check_goes_by_the_recorded_branch_except_for_a_turn_that_began_on_main() {
+    let ops = [create("KAN-31", None), claim("KAN-31", "claude:c")];
+    let status = |branch: &str| WorktreeStatus::Listed {
+        branch: Some(branch.into()),
+        head: None,
+        files: vec![file(FileChange::New, "docs/audit-paging.md")],
+    };
+    let found = |events: &[Event], live: &str| {
+        let git = StaticGitResolver::default()
+            .with(API, REPO, API, Some(live))
+            .with_status(API, status(live));
+        let snapshot = board(events, &ops, &git, 3);
+        uncommitted_changes(snapshot.task("KAN-31").unwrap(), &git)
+    };
+
+    let on_feature = turn("claude:c", 2, None, API, "feat/audit-paging");
+    assert_eq!(
+        found(&on_feature, "feat/next"),
+        [],
+        "another branch is other work"
+    );
+    let on_main = turn("claude:c", 2, None, API, "main");
+    assert_eq!(
+        found(&on_main, "feat/audit-paging"),
+        [UncommittedWorktree {
+            worktree: API.into(),
+            branch: "feat/audit-paging".into(),
+            head: None,
+            files: Some(vec![file(FileChange::New, "docs/audit-paging.md")]),
+        }]
+    );
+}
+
+#[test]
+fn a_done_whose_records_this_version_cannot_read_still_counts() {
+    let odd = r#"{"v":1,"ts_ms":1800000000000,"op":"done","task":"KAN-31","uncommitted":[{"worktree":"/src/acme/api"},{"branch":"x"},7,{"worktree":"/w","files":"three"}]}"#;
+    let shapeless = r#"{"v":1,"ts_ms":1800000000000,"op":"done","task":"KAN-32","uncommitted":{"worktrees":2}}"#;
+    let create = |id: &str| {
+        format!(r#"{{"v":1,"ts_ms":1799999999999,"op":"create","task":"{id}","text":"Paging"}}"#)
+    };
+
+    let text = [
+        create("KAN-31"),
+        create("KAN-32"),
+        odd.into(),
+        shapeless.into(),
+    ]
+    .join("\n");
+    let (ops, bad) = parse_task_ops(&text);
+
+    assert_eq!(bad, 0);
+    assert_eq!(
+        ops[2].uncommitted,
+        [UncommittedRecord {
+            worktree: API.into(),
+            branch: String::new(),
+            files: 0,
+            head: None,
+        }]
+    );
+    assert_eq!(ops[3].uncommitted, []);
+    let ledger = fold_tasks(&ops);
+    assert!(ledger
+        .tasks
+        .iter()
+        .all(|task| task.status == kanban_core::TaskStatus::Done));
 }

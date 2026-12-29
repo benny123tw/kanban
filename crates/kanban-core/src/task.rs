@@ -72,15 +72,38 @@ pub struct TaskOp {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pull: Option<PullKey>,
     /// On `done`: each worktree that had changes that were not committed
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[serde(
+        default,
+        deserialize_with = "lenient_records",
+        skip_serializing_if = "Vec::is_empty"
+    )]
     pub uncommitted: Vec<UncommittedRecord>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct UncommittedRecord {
     pub worktree: String,
+    /// Empty when a later version recorded none
+    #[serde(default)]
     pub branch: String,
+    #[serde(default)]
     pub files: u32,
+    /// The commit that HEAD named, so that a commit after the `done` ends the warning
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub head: Option<String>,
+}
+
+/// An entry that this version cannot read is left out, so that the `done` of a later version still counts.
+fn lenient_records<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> Result<Vec<UncommittedRecord>, D::Error> {
+    let serde_json::Value::Array(entries) = serde_json::Value::deserialize(deserializer)? else {
+        return Ok(Vec::new());
+    };
+    Ok(entries
+        .into_iter()
+        .filter_map(|entry| serde_json::from_value(entry).ok())
+        .collect())
 }
 
 impl TaskOp {
@@ -128,7 +151,11 @@ pub struct TaskNote {
     pub session: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub issue: Option<IssueKey>,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[serde(
+        default,
+        deserialize_with = "lenient_records",
+        skip_serializing_if = "Vec::is_empty"
+    )]
     pub uncommitted: Vec<UncommittedRecord>,
     #[serde(skip)]
     pub by: Option<String>,

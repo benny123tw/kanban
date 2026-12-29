@@ -6,7 +6,7 @@ use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
-use std::sync::{mpsc, Mutex};
+use std::sync::{mpsc, Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -55,6 +55,43 @@ pub trait GitResolver {
     fn status(&self, _worktree: &str) -> Option<WorktreeStatus> {
         None
     }
+
+    /// Whether a rebase or a bisect is under way in `worktree`, which detaches HEAD for a while. False when the folder
+    /// did not answer in time.
+    fn rebasing_or_bisecting(&self, _worktree: &str) -> bool {
+        false
+    }
+
+    /// Remembers that `worktree` had no changes at `at_ms`, for as long as the resolver's owner keeps the memory.
+    fn note_clean(&self, _worktree: &str, _at_ms: u64) {}
+
+    /// The last time that `worktree` had no changes, as far as the memory goes
+    fn clean_at(&self, _worktree: &str) -> Option<u64> {
+        None
+    }
+}
+
+/// The worktrees that a check found clean, shared by the resolvers of one app run
+#[derive(Debug, Clone, Default)]
+pub struct CleanWorktrees(Arc<Mutex<HashMap<String, u64>>>);
+
+impl CleanWorktrees {
+    fn note(&self, worktree: &str, at_ms: u64) {
+        let mut clean = self
+            .0
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let known = clean.entry(worktree.to_owned()).or_default();
+        *known = (*known).max(at_ms);
+    }
+
+    fn at(&self, worktree: &str) -> Option<u64> {
+        let clean = self
+            .0
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        clean.get(worktree).copied()
+    }
 }
 
 pub(crate) fn unanswered_error(cwd: &str) -> BoardError {
@@ -67,6 +104,8 @@ pub(crate) fn unanswered_error(cwd: &str) -> BoardError {
 pub struct StaticGitResolver {
     pub map: HashMap<String, GitInfo>,
     pub statuses: HashMap<String, WorktreeStatus>,
+    pub rebasing: HashSet<String>,
+    pub clean: CleanWorktrees,
 }
 
 impl StaticGitResolver {
@@ -86,6 +125,11 @@ impl StaticGitResolver {
         self.statuses.insert(worktree.to_string(), status);
         self
     }
+
+    pub fn rebasing(mut self, worktree: &str) -> Self {
+        self.rebasing.insert(worktree.to_string());
+        self
+    }
 }
 
 impl GitResolver for StaticGitResolver {
@@ -95,6 +139,18 @@ impl GitResolver for StaticGitResolver {
 
     fn status(&self, worktree: &str) -> Option<WorktreeStatus> {
         self.statuses.get(worktree).cloned()
+    }
+
+    fn rebasing_or_bisecting(&self, worktree: &str) -> bool {
+        self.rebasing.contains(worktree)
+    }
+
+    fn note_clean(&self, worktree: &str, at_ms: u64) {
+        self.clean.note(worktree, at_ms);
+    }
+
+    fn clean_at(&self, worktree: &str) -> Option<u64> {
+        self.clean.at(worktree)
     }
 }
 
@@ -285,6 +341,8 @@ pub struct CommandGitResolver {
     cache: RefCell<HashMap<String, (u64, Found)>>,
     /// Also when the folder did not answer, so that a folder is asked once in each round.
     statuses: RefCell<HashMap<String, Option<WorktreeStatus>>>,
+    rebasing: RefCell<HashMap<String, bool>>,
+    clean: CleanWorktrees,
     /// Kept out of `cache`, so that a late answer counts soon.
     unanswered: RefCell<HashSet<String>>,
     /// A lookup that takes longer leaves `MIN_WAIT` for each of the others, because the folders of one volume that does
@@ -389,12 +447,29 @@ impl Default for CommandGitResolver {
 
 impl CommandGitResolver {
     pub fn new() -> Self {
+        Self::remembering(CleanWorktrees::default())
+    }
+
+    /// With the memory of the resolvers before it, so that a done task's worktree that was clean once stays so
+    pub fn remembering(clean: CleanWorktrees) -> Self {
         Self {
             cache: RefCell::default(),
             statuses: RefCell::default(),
+            rebasing: RefCell::default(),
+            clean,
             unanswered: RefCell::default(),
             patience: Cell::new(BOARD_PATIENCE),
         }
+    }
+
+    fn waiting<T>(&self, ask: impl FnOnce(Duration) -> T) -> T {
+        let patience = self.patience.get();
+        let asked = Instant::now();
+        let answer = ask(patience);
+        if asked.elapsed() >= patience {
+            self.patience.set(MIN_WAIT);
+        }
+        answer
     }
 
     pub fn is_unanswered(&self, cwd: &str) -> bool {
@@ -606,17 +681,44 @@ impl GitResolver for CommandGitResolver {
         if let Some(known) = self.statuses.borrow().get(worktree) {
             return known.clone();
         }
-        let patience = self.patience.get();
-        let asked = Instant::now();
-        let answer = status::status_within(worktree, patience);
-        if asked.elapsed() >= patience {
-            self.patience.set(MIN_WAIT);
-        }
+        let answer = self.waiting(|patience| status::status_within(worktree, patience));
         self.statuses
             .borrow_mut()
             .insert(worktree.to_string(), answer.clone());
         answer
     }
+
+    fn rebasing_or_bisecting(&self, worktree: &str) -> bool {
+        if let Some(known) = self.rebasing.borrow().get(worktree) {
+            return *known;
+        }
+        let folder = worktree.to_owned();
+        let answer = self
+            .waiting(|patience| within(patience, move || Some(rebasing_or_bisecting_in(&folder))))
+            .unwrap_or(false);
+        self.rebasing
+            .borrow_mut()
+            .insert(worktree.to_string(), answer);
+        answer
+    }
+
+    fn note_clean(&self, worktree: &str, at_ms: u64) {
+        self.clean.note(worktree, at_ms);
+    }
+
+    fn clean_at(&self, worktree: &str) -> Option<u64> {
+        self.clean.at(worktree)
+    }
+}
+
+/// Git keeps these in the worktree's own Git folder while the operation lasts.
+fn rebasing_or_bisecting_in(worktree: &str) -> bool {
+    let Some(Ok(git_dir)) = find_git_dir(worktree) else {
+        return false;
+    };
+    ["rebase-merge", "rebase-apply", "BISECT_LOG"]
+        .iter()
+        .any(|marker| fs::symlink_metadata(git_dir.join(marker)).is_ok())
 }
 
 #[cfg(all(test, unix))]
@@ -992,10 +1094,12 @@ mod tests {
             change,
             path: path.into(),
         };
+        let head = run_git(worktree, &["rev-parse", "HEAD"]).ok().unwrap();
         assert_eq!(
             status,
             Some(WorktreeStatus::Listed {
                 branch: Some("feat/audit-paging".into()),
+                head: Some(head.trim().to_owned()),
                 files: vec![
                     file(FileChange::Changed, "list.rs"),
                     file(FileChange::Deleted, "old.rs"),
@@ -1014,6 +1118,62 @@ mod tests {
             CommandGitResolver::new().status(outside.to_str().unwrap()),
             Some(WorktreeStatus::Gone)
         );
+    }
+
+    #[test]
+    fn a_rebase_or_a_bisect_shows_in_the_git_folder_of_its_worktree() {
+        let root = tempfile::tempdir().unwrap();
+        let repository = root.path().join("web");
+        fs::create_dir(&repository).unwrap();
+        git_in(&repository, &["init", "-q", "-b", "fix/webhook-retry"]);
+        fs::write(repository.join("README"), "x\n").unwrap();
+        git_in(&repository, &["add", "."]);
+        git_in(
+            &repository,
+            &[
+                "-c",
+                "user.name=t",
+                "-c",
+                "user.email=t@t",
+                "commit",
+                "-qm",
+                "first",
+            ],
+        );
+        let linked = root.path().join("web-2");
+        git_in(
+            &repository,
+            &[
+                "worktree",
+                "add",
+                "-q",
+                "--detach",
+                linked.to_str().unwrap(),
+            ],
+        );
+        let worktree = repository.to_str().unwrap();
+        let other = linked.to_str().unwrap();
+        assert!(!CommandGitResolver::new().rebasing_or_bisecting(worktree));
+
+        fs::create_dir(repository.join(".git/rebase-merge")).unwrap();
+        assert!(CommandGitResolver::new().rebasing_or_bisecting(worktree));
+        assert!(
+            !CommandGitResolver::new().rebasing_or_bisecting(other),
+            "a rebase belongs to its own worktree"
+        );
+        fs::write(repository.join(".git/worktrees/web-2/BISECT_LOG"), "").unwrap();
+        assert!(CommandGitResolver::new().rebasing_or_bisecting(other));
+    }
+
+    #[test]
+    fn resolvers_that_share_a_memory_know_which_worktree_was_clean() {
+        let clean = CleanWorktrees::default();
+        CommandGitResolver::remembering(clean.clone()).note_clean("/src/acme/api", 20);
+        CommandGitResolver::remembering(clean.clone()).note_clean("/src/acme/api", 10);
+        let later = CommandGitResolver::remembering(clean);
+        assert_eq!(later.clean_at("/src/acme/api"), Some(20));
+        assert_eq!(later.clean_at("/src/acme/web"), None);
+        assert_eq!(CommandGitResolver::new().clean_at("/src/acme/api"), None);
     }
 
     #[cfg(unix)]

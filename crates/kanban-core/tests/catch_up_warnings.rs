@@ -188,9 +188,9 @@ fn a_shared_worktree_is_news_once_and_its_overlap_stays_until_you_look() {
     board.event(12, "codex:x", "Stop", UI, "fix/login");
     let rows = board.rows(13);
     let kan_35 = rows.iter().find(|row| row.contains(" KAN-35:")).unwrap();
-    assert!(
-        kan_35.ends_with(": claude and codex worked in /src/acme/ui at the same time, 5–12"),
-        "{kan_35}"
+    assert_eq!(
+        kan_35, "Other KAN-35: claude and codex worked in /src/acme/ui at the same time, 5–12",
+        "an overlap alone is another change"
     );
 
     board.visit("KAN-35", 13);
@@ -222,6 +222,7 @@ fn done_with_uncommitted_files_needs_you_until_the_worktree_is_clean() {
     );
     let listed = |files: Vec<ChangedFile>| WorktreeStatus::Listed {
         branch: Some("feat/audit-paging".into()),
+        head: None,
         files,
     };
     let changed = ChangedFile {
@@ -238,5 +239,135 @@ fn done_with_uncommitted_files_needs_you_until_the_worktree_is_clean() {
     assert_eq!(
         board.rows(3),
         ["Finished KAN-31: Some(\"claude\") done with 3 in /src/acme/api +0"]
+    );
+}
+
+impl Board {
+    /// What a version without warnings leaves: no `warnings` map and no time for them
+    fn seen_by_an_older_version(&self, minute: u64) {
+        let through = START + minute * MIN;
+        let seen = json!({
+            "version": 1, "baseline_ms": START,
+            "tasks": {"KAN-35": through, "KAN-36": through},
+            "sessions": {"claude:c": through, "codex:x": through},
+        });
+        std::fs::write(
+            self.dir.path().join(kanban_core::paths::SEEN_FILE),
+            seen.to_string(),
+        )
+        .unwrap();
+    }
+
+    fn overlap(&self, from: u64, to: u64) {
+        self.event(from, "claude:c", "UserPromptSubmit", UI, "fix/login");
+        self.event(from + 1, "codex:x", "UserPromptSubmit", UI, "fix/login");
+        self.event(to, "claude:c", "Stop", UI, "fix/login");
+        self.event(to + 1, "codex:x", "Stop", UI, "fix/login");
+    }
+}
+
+#[test]
+fn overlaps_from_before_warnings_existed_are_not_news_after_an_upgrade_or_an_older_version() {
+    let mut board = Board::new();
+    board.task("KAN-35", &["claude:c"]);
+    board.task("KAN-36", &["codex:x"]);
+    board.git = StaticGitResolver::default().with(UI, REPO, UI, Some("fix/login"));
+    board.overlap(1, 10);
+    board.seen_by_an_older_version(20);
+
+    assert_eq!(board.rows(300), Vec::<String>::new(), "the upgrade");
+
+    board.overlap(301, 310);
+    let rows = board.rows(320);
+    assert!(
+        rows.iter()
+            .any(|row| row.ends_with("at the same time, 302–310")),
+        "{rows:?}"
+    );
+
+    board.seen_by_an_older_version(320);
+    board.overlap(330, 340);
+    let rows = board.rows(400);
+    assert!(
+        rows.iter().all(|row| row.ends_with(": ")),
+        "an older version wrote the file: {rows:?}"
+    );
+}
+
+#[test]
+fn a_branch_change_after_a_look_at_the_task_is_news() {
+    let mut board = Board::new();
+    board.task("KAN-35", &["claude:c"]);
+    board.op(0, json!({"op": "claim", "task": "KAN-35", "session": "claude:c", "by": "agent", "repo_id": REPO, "worktree": UI, "branch": "fix/login"}));
+    board.event(1, "claude:c", "UserPromptSubmit", UI, "fix/login");
+    board.event(2, "claude:c", "Stop", UI, "fix/login");
+    board.event(3, "codex:x", "UserPromptSubmit", UI, "fix/login");
+    board.tool(4, "claude:c", UI);
+    board.event(5, "claude:c", "UserPromptSubmit", UI, "fix/login");
+    board.git = StaticGitResolver::default().with(UI, REPO, UI, Some("fix/login"));
+    board.visit("KAN-35", 6);
+    board.event(7, "claude:c", "Stop", UI, "fix/login");
+    board.event(8, "codex:x", "Stop", UI, "fix/login");
+    board.visit("KAN-35", 9);
+
+    board.event(20, "claude:c", "UserPromptSubmit", UI, "main");
+    board.git = StaticGitResolver::default().with(UI, REPO, UI, Some("main"));
+    let rows = board.rows(21);
+    assert!(
+        rows.contains(
+            &"NeedsYou KAN-35: claude: /src/acme/ui from fix/login to Some(\"main\")".to_owned()
+        ),
+        "{rows:?}"
+    );
+}
+
+#[test]
+fn alternating_turns_of_two_sessions_make_one_overlap_line() {
+    let mut board = Board::new();
+    board.task("KAN-35", &["claude:c"]);
+    board.task("KAN-36", &["codex:x"]);
+    board.git = StaticGitResolver::default().with(UI, REPO, UI, Some("fix/login"));
+    for start in [1, 11, 21, 31] {
+        board.overlap(start, start + 5);
+    }
+    board.overlap(100, 105);
+
+    let rows = board.rows(120);
+    let kan_35 = rows.iter().find(|row| row.contains(" KAN-35:")).unwrap();
+    assert_eq!(
+        kan_35,
+        "Finished KAN-35: claude and codex worked in /src/acme/ui at the same time, 101–105 | claude and codex worked in /src/acme/ui at the same time, 2–36",
+        "turns 30 minutes or more apart are another stretch"
+    );
+}
+
+#[test]
+fn a_done_line_needs_you_only_while_its_own_worktree_has_the_changes() {
+    let mut board = Board::new();
+    board.task("KAN-31", &[]);
+    board.op(
+        2,
+        json!({"op": "done", "task": "KAN-31", "by": "agent", "session": "claude:c",
+        "uncommitted": [
+            {"worktree": API, "branch": "feat/audit-paging", "files": 3},
+            {"worktree": UI, "branch": "feat/audit-paging", "files": 1},
+        ]}),
+    );
+    let listed = |files: Vec<ChangedFile>| WorktreeStatus::Listed {
+        branch: Some("feat/audit-paging".into()),
+        head: None,
+        files,
+    };
+    let changed = ChangedFile {
+        change: FileChange::Changed,
+        path: "src/audit/list.rs".into(),
+    };
+    board.git = StaticGitResolver::default()
+        .with_status(API, listed(vec![]))
+        .with_status(UI, listed(vec![changed]));
+
+    assert_eq!(
+        board.rows(3),
+        ["Finished KAN-31: Some(\"claude\") done with 3 in /src/acme/api +1"]
     );
 }

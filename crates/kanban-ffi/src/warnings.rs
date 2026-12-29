@@ -62,6 +62,9 @@ fn files<T, U: From<T>>(files: Option<Vec<T>>) -> Option<Vec<U>> {
 pub struct UncommittedWorktree {
     pub worktree: String,
     pub branch: String,
+    /// The commit that HEAD named, which the `done` op records
+    #[uniffi(default)]
+    pub head: Option<String>,
     /// None when the folder did not answer in time, so its changes are not known
     pub files: Option<Vec<ChangedFile>>,
 }
@@ -71,6 +74,7 @@ impl From<core::UncommittedWorktree> for UncommittedWorktree {
         Self {
             worktree: found.worktree,
             branch: found.branch,
+            head: found.head,
             files: files(found.files),
         }
     }
@@ -81,6 +85,7 @@ impl From<UncommittedWorktree> for core::UncommittedWorktree {
         Self {
             worktree: found.worktree,
             branch: found.branch,
+            head: found.head,
             files: files(found.files),
         }
     }
@@ -138,6 +143,8 @@ pub enum TaskWarning {
         to: Option<String>,
         /// The last Git record that had `from`
         since_ms: u64,
+        /// The start of the turn in which the new branch first showed
+        changed_ms: u64,
     },
     /// The task was marked done with changes that are still not committed on that branch.
     Uncommitted {
@@ -172,6 +179,7 @@ impl From<core::TaskWarning> for TaskWarning {
                 from,
                 to,
                 since_ms,
+                changed_ms,
             } => Self::BranchChanged {
                 worktree,
                 session_key: session,
@@ -179,6 +187,7 @@ impl From<core::TaskWarning> for TaskWarning {
                 from,
                 to,
                 since_ms,
+                changed_ms,
             },
             core::TaskWarning::Uncommitted {
                 worktree,
@@ -271,4 +280,10 @@ impl From<core::catch_up::WarningNews> for WarningNews {
             },
         }
     }
+}
+
+/// A folder on this branch is checked when its task is marked done but not watched afterwards.
+#[uniffi::export]
+pub fn is_default_branch(branch: String) -> bool {
+    core::git::is_default_branch(&branch)
 }

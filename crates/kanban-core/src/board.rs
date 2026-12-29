@@ -51,6 +51,9 @@ pub struct SessionView {
     pub notifiable: bool,
     #[serde(skip)]
     pub asking_since_ms: Option<u64>,
+    /// The hook's last Git record, which the done check goes by
+    #[serde(skip)]
+    pub recorded_git: Option<GitInfo>,
 }
 
 impl SessionView {
@@ -549,6 +552,7 @@ pub fn build_board(
                         && change.kind == SessionChangeKind::NeedsInput
                 })
                 .map(|change| change.ts_ms),
+            recorded_git: s.recorded_git().map(|recorded| recorded.info.clone()),
         };
         match task_idx {
             Some(i) => per_task[i].push(view),
@@ -567,10 +571,10 @@ pub fn build_board(
     let (mut tasks, mut archived_tasks): (Vec<_>, Vec<_>) = ledger
         .tasks
         .iter()
-        .zip(per_task.iter().cloned())
+        .zip(per_task)
         .map(|(t, mut sessions)| {
             sessions.sort_by_key(|session| std::cmp::Reverse(session.last_event_ms));
-            let warnings = task_warnings(t, &sessions, &open_turns, &by_key, git);
+            let warnings = task_warnings(t, &sessions, &open_turns, &by_key, git, now_ms);
             let rollup = rollup(t, &sessions);
             let updated_ms = sessions
                 .iter()

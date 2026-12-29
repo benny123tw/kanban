@@ -39,8 +39,8 @@ pub use detail::{
 };
 pub use error::BoardError;
 pub use git::{
-    ChangedFile, CommandGitResolver, FileChange, GitInfo, GitResolver, NoGit, StaticGitResolver,
-    WorktreeStatus,
+    ChangedFile, CleanWorktrees, CommandGitResolver, FileChange, GitInfo, GitResolver, NoGit,
+    StaticGitResolver, WorktreeStatus,
 };
 pub use issues::{
     FailedRead, IssueKey, IssueProblem, IssueServers, IssueSystem, IssueValues, TaskIssue, TypedKey,

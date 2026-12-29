@@ -852,6 +852,7 @@ fn mark_done_records_the_uncommitted_changes_that_the_check_found_and_the_card_k
         [UncommittedWorktree {
             worktree: worktree.into(),
             branch: "feat/audit-paging".into(),
+            head: None,
             files: Some(vec![new_file.clone()]),
         }]
     );
