@@ -98,6 +98,7 @@ The app resolves colors from the application-wide appearance (§4.8). Light uses
 | `waiting` | `#808189` | `#676972` | Waiting-for-next glyph |
 | `done` | `#63646A` | `#767781` | Done glyph |
 | `success` | `#2FA866` | `#1D944F` | Setup checks and Copied, with a white check. Not a task status: Done stays gray |
+| `warning` | `#E8B04B` | `#9A6700` | The triangle of a parallel-work warning (§4.18). Not a task status: the words beside it always say what it means |
 | `link` | `linkColor` | `linkColor` | The key of the detail's issue, which opens it in the browser. Not a task status |
 
 ### 2.2 Status glyphs
@@ -523,7 +524,7 @@ The board window keeps keyboard focus at its root so replacing or closing the de
   - **Recap**, omitted when there is none: “Recap · from Claude, 2h ago” or “Recap · Codex thread title, 3d ago”, then the text in the Intent style (13.5, `inkBody`, at most 560 pt wide, selectable). Without a time, the heading has no age. The recap is read-only, and only the detail read has it ([DESIGN §6](DESIGN.md#6-intent--next-step-fields-what-pitwall-does-not-have)).
   - **Sessions · N**: rows of status glyph, agent, state, last active, the resume command in SF Mono (truncated in the middle), and **Copy**, which copies exactly the Rust `resume_command`. A session without a command shows “No resume command” and no button. “No sessions yet.” when empty.
   - **Activity**: the timeline newest first, with a 1 pt rule, a marker per entry (session: hollow circle; note: filled light dot; block: red square; done: gray dot; other ops: small gray square), “Who did what”, optional text, and the time on the trailing edge (today `14:02`, this week `Fri`, older `Dec 3`). Who: “You” for `by = "user"` or an op without a session, “Kanban” for `by = "auto"` (the automatic archive, §4.8), the agent for agent ops, and “Claude 7f3a” (agent and the first four characters of the session ID) for session rows. Text: notes, block reasons, and the session title on a session’s start row. An ended session always has an end row at its `SessionEnd` time (a late hook does not move it), after its start row even when both share a timestamp. Rows with the same timestamp read newest first like the rest of the list, so “ended” sits above “started”.
-- **Properties column** (300 pt, `properties`): the **Issue** section (§4.15) and a hairline, then Status, Snoozed (until when, §3.8), Blocked (when blocked), Branch, Worktree (home as `~`), Agents, Latest note with “Agent · 6m”, Updated, and Created (“Thu 14:20 by you”). Rows without a value are omitted. When notifications are off or were never allowed, Snoozed adds “Notifications are off, so look for it in Catch Up.” in small `inkTertiary`. Catch Up lists every snooze that ended, and Needs you only a task that waits for you. There is no dialog, and snoozing never asks macOS for the permission: Settings does (§10).
+- **Properties column** (300 pt, `properties`): the **Issue** section (§4.15) and a hairline, then Status, Snoozed (until when, §3.8), Blocked (when blocked), Branch, Worktree (home as `~`, or Worktrees when a warning names another folder, §4.18), Agents, Latest note with “Agent · 6m”, Updated, and Created (“Thu 14:20 by you”). Rows without a value are omitted. When notifications are off or were never allowed, Snoozed adds “Notifications are off, so look for it in Catch Up.” in small `inkTertiary`. Catch Up lists every snooze that ended, and Needs you only a task that waits for you. There is no dialog, and snoozing never asks macOS for the permission: Settings does (§10).
 
 ### 9.1 Back and forward
 
@@ -1284,6 +1285,10 @@ Empty groups are hidden. In each group, tasks come before sessions, and the newe
 | A pull request was merged or closed | “#476 was merged”, “#476 was closed” |
 | A reviewer approved | “Sam Ortiz approved #485” |
 | Every check passed | “#485: every check passed” |
+| Another session started in the task's worktree (M7) | “Codex on KAN-36 started working in the same worktree, ~/src/acme/web” on the row of the task that was there, “Codex started working where KAN-35’s Claude is working, ~/src/acme/web” on the row of the one that came |
+| The branch of a session's folder changed (M7) | “The branch in ~/src/acme/web-2 changed from fix/AUTH-123-redirect to main during Claude’s turn” |
+| An agent marked the task done with uncommitted changes (M7) | “Claude marked it done with 3 uncommitted files in ~/src/acme/api” |
+| Two sessions shared a worktree and no longer do (M7) | “Claude and Codex worked in ~/src/acme/ui at the same time, 13:05–13:12” |
 
 A change of a task without an agent drops the name: “Noted: …”, “Blocked: …”, “Marked done”.
 
@@ -1537,6 +1542,48 @@ A task shows the pull requests of its branches on Gitea and on github.com, and t
 **Catch Up and archiving** (step 3). A failed check, a request for changes, a conflict, a merge or close, an approval, and every check passed join the task's row in Catch Up (§4.12). A done task with an open pull request stays on the board until its pull requests are merged or closed, unless you archive it, for 30 days past the last read at most, and its detail says “Kept on the board while #482 is open.” below the status while **Archive done tasks** is on, with “(last checked 3 days ago)” when the read after it failed (§4.8). A conflict joins Catch Up once a second read still has it. [DESIGN §5.9](DESIGN.md#59-pull-requests--m6-pullsrs-and-crateskanban-issuessrcpullsrs) has the rules.
 
 **Rounds.** Each round of issues (§4.15) reads the pull requests after the issues, and not beside them. A task without an issue counts too: while a connected Gitea or GitHub has pull requests to read (`BoardSnapshot.reads_pulls`), the app starts the rounds, and without any it sends no request, reads no token, and keeps no timer. The first time there are some, a round starts at once. Turning on the switch in Settings reads the board again and starts a round too, also when other pull requests were already being read. A round whose server didn't answer, also for one listing only, is tried again after 15 s. **Refresh Issue** reads no pull request. **Refresh Pull Request** reads one, and so does the read after **Add Pull Request…**. 💡 Each read of pull requests waits for the one before it, so a read of one never runs beside a round. A round sends up to 4 requests at once to each server, and a read of one pull request up to 5 more to Gitea or 8 to GitHub. After a round, the open detail is read again when it shows a pull request, as for an issue, because a read that changes only its time publishes no revision (§4.16).
+
+### 4.18 Parallel-work warnings (M7)
+
+Kanban warns when two sessions work in one worktree, when the branch of a session's folder changes during the session, and when a task is marked done with changes that are not committed ([roadmap M7](roadmap.md#m7--parallel-work-and-task-dependencies)). The core decides what is true and when it clears. The app shows what the snapshot has (`TaskView.warnings`, newest first). The layout follows the M7 mockups.
+
+**On a card**, one line shows the most recent warning, below the blocked reason and above the issue's line. A task without a warning has no such line.
+
+- The `exclamationmark.triangle.fill` glyph in `warning`, then the words in 11.5 medium `inkBody`, on one line cut off at the end. The color never says it alone.
+
+| Warning | Line | Tooltip |
+| --- | --- | --- |
+| Two sessions of the task in one worktree | “Claude and Codex both working in web”, “Two Claude sessions working in web”, or “3 sessions working in web” | “Both turns are open in ~/src/acme/web, so they may change the same files.” and “Since 14:20 · clears when one finishes its turn” |
+| A session of another task, or one without a task | “KAN-35 is also working in web”, or “An unassigned Claude session is also working in web” | The same |
+| The branch changed | “Codex’s folder is now on main”, or “… on a detached HEAD” | “The branch in ~/src/acme/ui changed from 52-new-tokens to main during Codex’s turn.” and “At 14:40 · Kanban can’t tell who switched it” |
+| Done with uncommitted changes | “3 uncommitted files in api” | “~/src/acme/api still has 3 uncommitted files on feat/audit-paging.” and “Since 13:10 · clears when the folder is clean” |
+
+- The line names the folder by its last part. The tooltip has the whole path, with `~` for home. With three or more turns the tooltip reads “3 turns are open …” and “clears when all but one finish their turns”.
+- When the other session belongs to a task, the words open that task, with an underline and `ink` under the pointer. The rest of the line belongs to the card. With several other sessions, the line names one of a task before one without.
+- “+2” after the words counts the other warnings, in `inkTertiary`, with “2 more in the task’s detail” as its tooltip.
+- A folder that didn't answer the check of a done task keeps the count it had, and the tooltip says “The folder didn’t answer, so Kanban couldn’t check them again.”
+- A done card with a warning shows the line too, dimmed with the card.
+- VoiceOver reads “warning: KAN-35 is also working in web, and 1 more warning” with the card, and the card has the action “Open KAN-35” when the line opens a task.
+
+**In the detail**, every warning has a box between the title and the issue suggestion (§4.15), above the next step, newest first.
+
+- A box on `card` with a `cardBorder` hairline: the glyph, a title in 13 medium `ink`, and a sentence in 12.5 `inkSecondary`. Paths and branches are in 11.5 mono.
+- Two sessions in one worktree: “Codex on KAN-36 is also working in `~/src/acme/web`”, or “Claude and Codex are both working in …” for the task's own sessions, then “Both turns have been open since 14:20, so they may change the same files. This clears when one of them finishes its turn.” When the other session belongs to a task, **Open KAN-36** opens it.
+- A branch change: “The branch in `~/src/acme/web-2` changed to `main`”, then “It was `fix/AUTH-123-redirect` until 14:40, during Claude’s second session. Kanban can’t tell who switched it.” The session is “Claude’s session” when the task has one Claude session, and is counted in the order they started when it has more.
+- Uncommitted changes: “3 uncommitted files in `~/src/acme/api`”, then “The task was marked done at 13:10 with changes on `feat/audit-paging` that are still not committed. This clears when the folder is clean, on another branch, or gone.” and the files, as in the Done sheet. A folder that didn't answer has no list, and says so.
+- Each session row in the warning gets a gray tag after its last activity: “Shares the folder with KAN-36”, “Shares the folder with Codex”, or “Folder now on main”.
+- The properties column's **Worktree** row lists the resume context's folder, then each folder a warning names, as **Worktrees**. Under each path, a note in `inkTertiary` says what the warnings say about it: “also KAN-36, Codex working”, “Claude and Codex both working”, “now on main”, or “3 uncommitted files”.
+- The warnings come from what Git says now, so they are not in Activity.
+
+**The Done sheet.** **Mark done** in the detail and in ⌘K first asks the core for the uncommitted changes of the task's worktrees (`Board.uncommittedChanges`), off the main thread. With none, the task is done at once, as before. Otherwise a sheet asks first.
+
+- “Mark KAN-31 as done?”, 520 pt wide. For each worktree: “`~/src/acme/api` has changes that are not committed, on `feat/audit-paging`:”, and up to five files in mono with their marker, `M` changed, `?` new, `D` deleted, then “and 12 more”. Then “The task’s card will say so until that folder is clean.”
+- A folder that didn't answer within the limits of the core reads “`~/src/acme/api` on `feat/audit-paging` wasn’t checked, because it didn’t answer in time.”, never as clean. Both buttons stay.
+- **Mark Done Anyway** marks the task done and passes back the worktrees that the check found, so the `done` op records them as `kan done` does. **Cancel** is the default, so Return keeps the task open, and so does Esc.
+- 💡 **The detail's actions wait for the check**, as they do for a write. `git status` can take seconds in a large worktree, and a second click would ask twice.
+- 💡 **The footnote counts only folders with files.** The core records only those, so a folder that wasn't checked puts no line on the card.
+
+**Catch Up.** A warning joins its task's row in Catch Up (§4.12) once, when it starts: a shared worktree, a branch change, or a task an agent marked done with uncommitted changes, under Needs you. An overlap that has already ended joins Other changes with its times. Each task's row reads the overlap from its own side. The words never say who switched a branch. A task you marked done yourself brings no line, as for every change of yours. Warnings send no notification and add nothing to the sidebar's Needs you or the menu bar, but the sidebar's count of Catch Up includes their rows. Opening the task marks them seen with its other changes.
 
 ## 12. Deferred to M3
 
