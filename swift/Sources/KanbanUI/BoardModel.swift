@@ -103,13 +103,19 @@ public final class BoardModel {
   var addPullSheet: AddPullSheetModel? {
     didSet { if addPullSheet != nil { shortcutsOpen = false } }
   }
+  var doneQuestion: DoneQuestion? {
+    didSet { if doneQuestion != nil { shortcutsOpen = false } }
+  }
   var choosingFolder = false
   public var sheetOpen: Bool {
-    newTaskRequested || projectSheet != nil || linkSheet != nil || addPullSheet != nil || choosingFolder
+    newTaskRequested || projectSheet != nil || linkSheet != nil || addPullSheet != nil || doneQuestion != nil
+      || choosingFolder
   }
 
   public func requestNewTask() {
-    guard projectSheet == nil, linkSheet == nil, addPullSheet == nil, !choosingFolder else { return }
+    guard projectSheet == nil, linkSheet == nil, addPullSheet == nil, doneQuestion == nil, !choosingFolder else {
+      return
+    }
     newTaskRequested = true
   }
   public var paletteOpen = false {
@@ -1220,9 +1226,29 @@ public final class BoardModel {
     }
   }
 
+  /// The check runs `git status` and can take seconds, so the detail's actions wait for it as they do for a write.
   public func markDone(on clicked: String? = nil) async {
-    guard let taskID = actionTarget(clicked) else { return }
-    await updateOpenTask(taskID) { board, taskID in try board.markDone(taskId: taskID) }
+    guard let taskID = actionTarget(clicked), let board, !isSavingDetail else { return }
+    isSavingDetail = true
+    detailActionError = nil
+    let found = await readLedger { try board.uncommittedChanges(taskId: taskID) }
+    isSavingDetail = false
+    switch found {
+    case .success(let found) where found.isEmpty:
+      await updateOpenTask(taskID) { board, taskID in try board.markDone(taskId: taskID, uncommitted: []) }
+    case .success(let found):
+      guard !sheetOpen else { return }
+      doneQuestion = DoneQuestion(taskID: taskID, found: found)
+    case .failure(let error):
+      await actionFailed(error, on: taskID)
+    }
+  }
+
+  func markDone(_ question: DoneQuestion) async {
+    doneQuestion = nil
+    await updateOpenTask(question.taskID) { board, taskID in
+      try board.markDone(taskId: taskID, uncommitted: question.found)
+    }
   }
 
   public func reopen(on clicked: String? = nil) async {
@@ -1557,13 +1583,17 @@ public final class BoardModel {
       await refresh()
       return true
     case .failure(let error):
-      let message = Self.message(for: error)
-      let shown = openTaskID == taskID ? message : "\(taskID) was not updated: \(message)"
-      detailActionError = shown
-      announce(shown)
-      if case .NotFound = error as? BoardError { await refresh() }
+      await actionFailed(error, on: taskID)
       return false
     }
+  }
+
+  private func actionFailed(_ error: any Error, on taskID: String) async {
+    let message = Self.message(for: error)
+    let shown = openTaskID == taskID ? message : "\(taskID) was not updated: \(message)"
+    detailActionError = shown
+    announce(shown)
+    if case .NotFound = error as? BoardError { await refresh() }
   }
 
   private func endDetailEditing() {

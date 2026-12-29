@@ -90,6 +90,9 @@ public struct TaskCard: Identifiable, Hashable, Sendable {
   let suggestion: IssueSuggestion?
   let pull: PullRequest?
   let otherPulls: Int
+  /// Newest first, so this is the most recent
+  let warning: TaskWarning?
+  let otherWarnings: Int
 
   init(task: TaskView) {
     id = task.id
@@ -120,6 +123,8 @@ public struct TaskCard: Identifiable, Hashable, Sendable {
     suggestion = task.suggestion
     pull = task.pulls.first.map(PullRequest.init)
     otherPulls = max(task.pulls.count - 1, 0)
+    warning = task.warnings.first
+    otherWarnings = max(task.warnings.count - 1, 0)
   }
 
   /// Core already falls back from a next step to the newest note, so the source decides the prefix.
@@ -155,6 +160,7 @@ public struct TaskCard: Identifiable, Hashable, Sendable {
     parts += spokenMarks(pinned: pinned, snoozedUntilMs: snoozedUntilMs, now: now, times: times)
     if let blockedReason { parts.append(blockedReason) }
     if speakingIssue {
+      parts += spokenWarning()
       parts += issue?.spoken(now: now) ?? []
       if let suggestion { parts.append("suggested \(suggestion.system.name) issue \(suggestion.key)") }
       parts += pull?.spoken(now: now, others: otherPulls) ?? []

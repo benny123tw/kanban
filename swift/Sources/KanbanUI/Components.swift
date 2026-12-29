@@ -554,6 +554,7 @@ struct TaskCardView: View {
   var dropSession: ((String) -> Bool)? = nil
   let openIssue: (LinkedIssue) -> Void
   let openPull: (PullRequest) -> Void
+  let openTask: (String) -> Void
   let select: () -> Void
   @State private var hovering = false
   @State private var dropTargeted = false
@@ -580,6 +581,9 @@ struct TaskCardView: View {
             .foregroundStyle(Theme.blockedText)
             .lineLimit(2)
             .multilineTextAlignment(.leading)
+        }
+        if let warning = card.warning {
+          CardWarningLine(warning: warning, others: card.otherWarnings, now: now, openTask: openTask)
         }
         if let issue = card.issue {
           CardIssueLine(issue: issue, now: now) { openIssue(issue) }
@@ -628,6 +632,9 @@ struct TaskCardView: View {
       if let pull = card.pull, pull.page != nil {
         Button(pull.openTitle) { openPull(pull) }
       }
+      if let task = card.warning?.otherTask {
+        Button("Open \(task)") { openTask(task) }
+      }
     }
     // After the opacity, so a Done card's ring stays at full strength.
     .selectionRing(selected && !dropTargeted, cornerRadius: Theme.Metric.cardRadius)
@@ -668,7 +675,7 @@ extension TaskCardView: @MainActor Equatable {
 
 extension TaskCard {
   /// Whether the card shows at `now` what `other` shows at `otherNow`. Its views read `updatedMs` and `now` only
-  /// through `RelativeTime`, the ages of the issue and the pull request, and the snooze.
+  /// through `RelativeTime`, the ages of the issue and the pull request, the snooze, and the warning's time.
   func showsSame(as other: TaskCard, now: UInt64, otherNow: UInt64, times: SnoozeTimes) -> Bool {
     var aligned = other
     aligned.updatedMs = updatedMs
@@ -677,6 +684,7 @@ extension TaskCard {
       && issue?.ageStep(now: now) == other.issue?.ageStep(now: otherNow)
       && pull?.ageSteps(now: now) == other.pull?.ageSteps(now: otherNow)
       && snoozedUntilMs.map { times.until($0, now: now) == times.until($0, now: otherNow) } ?? true
+      && warning.map { $0.cardHelp(now: now) == $0.cardHelp(now: otherNow) } ?? true
   }
 }
 

@@ -66,14 +66,16 @@ extension CatchUpRow {
     self.status = entry.group == .needsYou && status != .blocked ? .needsYou : status
     self.agent = agent
     changedMs = entry.changedMs
+    let taskID: String? = if case .task(let id) = entry.subject { id } else { nil }
     lines =
-      entry.changes.map(Self.line)
+      entry.changes.map { Self.line($0, task: taskID) }
       + (entry.moreChanges == 0 ? [] : ["\(entry.moreChanges) more changes"])
       + [nextStep].compactMap(\.self)
     marks = entry.marks
   }
 
-  static func line(_ change: CatchUpChange) -> String {
+  /// `task` is the row's, which decides who a shared worktree's line names.
+  static func line(_ change: CatchUpChange, task: String? = nil) -> String {
     let agent = change.agent.map { AgentBadge(agent: $0).name }
     let text = change.text.flatMap { $0.trimmingCharacters(in: .whitespacesAndNewlines).nilIfEmpty }
     func op(_ byAgent: String, _ alone: String) -> String {
@@ -93,6 +95,34 @@ extension CatchUpRow {
     case .turnStopped: "\(session) stopped before its turn ended"
     case .snoozeEnded: "Snooze ended"
     case .pull: change.pull.map(line) ?? ""
+    case .warning: change.warning.map { line($0, agent: agent, task: task) } ?? ""
+    }
+  }
+
+  static func line(_ news: WarningNews, agent: String?, task: String?) -> String {
+    typealias W = WarningWords
+    switch news {
+    case .sharedWorktree(let worktree, let started, let working):
+      let path = W.path(worktree)
+      guard task != nil, started.taskId == task else {
+        return "\(W.sentence(W.session(started))) started working in the same worktree, \(path)"
+      }
+      let other =
+        working.taskId == task
+        ? W.agent(working.agent)
+        : working.taskId.map { "\($0)’s \(W.agent(working.agent))" } ?? W.session(working)
+      return "\(W.agent(started.agent)) started working where \(other) is working, \(path)"
+    case .sharedWorktreeEnded(let worktree, let first, let second, let startMs, let endMs):
+      let who = first == second ? "Two \(W.agent(first)) sessions" : "\(W.agent(first)) and \(W.agent(second))"
+      return "\(who) worked in \(W.path(worktree)) at the same time, "
+        + "\(AbsoluteTime.clock(startMs))–\(AbsoluteTime.clock(endMs))"
+    case .branchChanged(let worktree, let agent, let from, let to):
+      return "The branch in \(W.path(worktree)) changed from \(from) to \(W.branch(to)) during "
+        + "\(W.agent(agent))’s turn"
+    case .doneUncommitted(let worktree, let files, let moreWorktrees):
+      let more = moreWorktrees == 0 ? "" : ", and more in \(W.count(Int(moreWorktrees), "other worktree"))"
+      let what = "with \(W.count(Int(files), "uncommitted file")) in \(W.path(worktree))\(more)"
+      return agent.map { "\($0) marked it done \(what)" } ?? "Marked done \(what)"
     }
   }
 
