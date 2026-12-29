@@ -101,7 +101,7 @@ kan: KAN-31 was marked done with 3 uncommitted files in /src/acme/api on feat/au
   D src/audit/old.rs
 ```
 
-`M` is changed, `?` new, and `D` deleted. A folder where Git doesn't answer in time is named as not checked. The task warns until the folder is clean, on another branch, or gone. [DESIGN §5.10](DESIGN.md#510-parallel-work-warnings--m7-step-1-warningsrs) has the rules.
+`M` is changed, `?` new, and `D` deleted. A folder where Git doesn't answer in time is named as not checked. The task warns until the folder is clean, on another branch or gone, gets a commit, or a turn starts there. Changes left on `main` are listed but not watched afterwards. [DESIGN §5.10](DESIGN.md#510-parallel-work-warnings--m7-step-1-warningsrs) has the rules.
 
 ## Clear finished tasks
 
