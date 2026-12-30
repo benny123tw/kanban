@@ -50,7 +50,7 @@ Kanban checks for updates once a day and installs them when you agree. The [inst
    kan done --task KAN-1                                # the agent finished the task
    ```
 
-   Agents track work on the board only when you or the project's instructions ask for it.
+   Agents track work on the board only when you give a Kanban task ID or a Jira or Gitea issue key, ask to track it, or the project's instructions enable Kanban.
 
 After a claim on any branch except `main`, later sessions on that branch join the task without a claim. Run `kan` to see the board in your terminal.
 
