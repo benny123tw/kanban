@@ -1,6 +1,6 @@
 ## Kanban
 
-- Track work only when the user gives a Kanban task ID, asks to track it, or project instructions enable Kanban.
+- Track work only when the user gives a Kanban task ID or a Jira or Gitea issue key, asks to track it, or project instructions enable Kanban.
 - Start with `kan whoami --json`. Check existing tasks with `kan show <ID>`.
 - If the session or task is unclear, ask before writing. Report tracking failures without repeated retries.
 - Run `kan claim <ID>` for the matching unfinished task unless this session already claims it.

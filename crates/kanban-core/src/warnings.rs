@@ -411,7 +411,7 @@ struct Left {
     seen_ms: Option<u64>,
 }
 
-/// The branch other than `main` that the folder left last, while it has not come back to it. `now` is where the
+/// The first branch other than `main` that the folder left, while it has not come back to it. `now` is where the
 /// session is now, which an open turn reads from Git, so it can differ from the last record.
 fn left_branch(records: &[RecordedGit], now: &GitInfo) -> Option<Left> {
     let live = records.last().is_none_or(|last| &last.info != now);
@@ -426,12 +426,14 @@ fn left_branch(records: &[RecordedGit], now: &GitInfo) -> Option<Left> {
             if last.worktree != info.worktree {
                 left = None;
             } else if last.branch != info.branch {
-                if let Some(from) = last.branch.as_deref().filter(|b| !is_default_branch(b)) {
-                    left = Some(Left {
-                        from: from.to_owned(),
-                        since_ms: last_ms,
-                        seen_ms: first_ms,
-                    });
+                if left.is_none() {
+                    if let Some(from) = last.branch.as_deref().filter(|b| !is_default_branch(b)) {
+                        left = Some(Left {
+                            from: from.to_owned(),
+                            since_ms: last_ms,
+                            seen_ms: first_ms,
+                        });
+                    }
                 }
                 if left
                     .as_ref()
