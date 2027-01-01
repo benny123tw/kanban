@@ -88,7 +88,7 @@ A task has the pull requests of its branches on the connected Gitea server and o
 
 ## Warnings about parallel work
 
-A task warns when two sessions have a turn open in one worktree, when the branch of a session's folder changed during the session, and when it was marked done with changes that are not committed. `kan list` prints the newest on a line of its own, `⚠ Codex on KAN-36 is also working in /src/acme/ui +1`. `kan show` prints each with its age, and the handoff names them, so the next agent knows. `kan list --json` and `kan show --json` have them as `warnings`.
+A task warns when two sessions have a turn open in one worktree, when the folder of one of its sessions left a branch other than `main` while the session was on, and when it was marked done with changes that are not committed. `kan list` prints the newest on a line of its own, `⚠ Codex on KAN-36 is also working in /src/acme/ui +1`. `kan show` prints each with its age, and the handoff names them, so the next agent knows. `kan list --json` and `kan show --json` have them as `warnings`.
 
 `kan done` marks the task done at once. When a worktree that the task's sessions used still has changes on the same branch, `kan` lists them on stderr, so that the agent sees them and can commit. The exit code stays 0:
 
