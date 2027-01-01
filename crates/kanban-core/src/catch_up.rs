@@ -445,7 +445,6 @@ fn who_started(
     Some((started.clone(), working))
 }
 
-/// A marking done with changes needs you while the worktree still has some, and is only finished once it has none.
 /// A turn ends by its session's last event, so a task whose sessions were quiet since `through_ms` has no new overlap.
 fn worked_since(task: &TaskView, through_ms: u64) -> bool {
     task.sessions
