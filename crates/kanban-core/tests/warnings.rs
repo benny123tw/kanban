@@ -254,6 +254,31 @@ fn leaving_a_feature_branch_between_turns_warns_until_the_folder_is_back() {
 }
 
 #[test]
+fn a_move_on_to_a_third_branch_keeps_the_first_from() {
+    let ops = [
+        create("KAN-35", Some("feat/a")),
+        claim("KAN-35", "claude:c"),
+    ];
+    let mut events = turn("claude:c", 0, Some(1), WEB_2, "feat/a");
+    events.extend(turn("claude:c", 2, Some(3), WEB_2, "feat/b"));
+    let git = StaticGitResolver::default();
+
+    assert_eq!(
+        warnings(&board(&events, &ops, &git, 4), "KAN-35"),
+        [branch_changed("feat/a", Some("feat/b"), 1, 2)]
+    );
+
+    events.extend(turn("claude:c", 5, Some(6), WEB_2, "feat/c"));
+    assert_eq!(
+        warnings(&board(&events, &ops, &git, 7), "KAN-35"),
+        [branch_changed("feat/a", Some("feat/c"), 1, 2)]
+    );
+
+    events.extend(turn("claude:c", 8, Some(9), WEB_2, "feat/a"));
+    assert_eq!(warnings(&board(&events, &ops, &git, 10), "KAN-35"), []);
+}
+
+#[test]
 fn starting_on_main_and_moving_to_a_bound_branch_are_not_flagged() {
     let mut bind = claim("KAN-35", "claude:c");
     bind.repo_id = Some(REPO.into());

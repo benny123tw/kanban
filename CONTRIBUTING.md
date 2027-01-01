@@ -6,7 +6,7 @@ Report a bug or propose a change in [GitHub Issues](https://github.com/benny123t
 
 | Path | What it is |
 |---|---|
-| `crates/kanban-core` | Core library: event schema v1, log reader, session state machine, task layer (`tasks.jsonl`), assignment, notification rules, handoff, Catch Up, and pull requests |
+| `crates/kanban-core` | Core library: event schema v1, log reader, session state machine, task layer (`tasks.jsonl`), assignment, notification rules, handoff, Catch Up, pull requests, and parallel-work warnings |
 | `crates/kanban-issues` | Reads issues from Jira and Gitea, and pull requests with their checks and reviews from Gitea and GitHub, and keeps their tokens in the keychain. The only crate with network code |
 | `crates/kanban-hook` | Hook shim (`kanban-hook --agent claude\|codex`): prints `{}` first, 800ms watchdog, always exits 0, truncates, `KANBAN_INTERNAL` guard against recursion |
 | `crates/kanban-cli` | `kan` CLI |

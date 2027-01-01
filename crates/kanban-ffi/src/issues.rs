@@ -58,12 +58,6 @@ impl From<core::ServerSystem> for ServerSystem {
     }
 }
 
-impl From<IssueSystem> for ServerSystem {
-    fn from(system: IssueSystem) -> Self {
-        core::ServerSystem::from(core::IssueSystem::from(system)).into()
-    }
-}
-
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
 pub struct IssueServerAddress {
     pub url: String,

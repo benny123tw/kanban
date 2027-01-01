@@ -17,7 +17,7 @@ The mockups live in a private Claude canvas (page “v3 Linear + Glass”, appro
 ## 1. Principles
 
 1. **Dense and quiet.** Both appearances use neutral surfaces, gray text, and hairline separators. The app follows the dense, keyboard-first style of tools like Linear without copying any product's branding, colors, or layout.
-2. **Color only means status.** Color appears in 8 pt status glyphs, the blocked reason text, and the needs-you count. Nothing else is tinted. There are no colored chips, tinted cards, or colored section headers. The selected card's ring is the one exception. It uses the system accent, as the macOS focus ring does (§4.9). An issue's own status is always gray (§4.15). The detail's link to it has the system's link color, and values that could not be refreshed have a warning triangle in `needsYou`.
+2. **Color only means status.** Color appears in 8 pt status glyphs, the blocked reason text, and the needs-you count. Nothing else is tinted. There are no colored chips, tinted cards, or colored section headers. The selected card's ring is the one exception. It uses the system accent, as the macOS focus ring does (§4.9). An issue's own status is always gray (§4.15). The detail's link to it has the system's link color, and values that could not be refreshed have a warning triangle in `needsYou`. A parallel-work warning's triangle is in `warning` (§4.18).
 3. **Shape and word, never color alone.** Each status has its own glyph shape, and its name always appears next to it or in its column header.
 4. **Keyboard first.** Frequent actions have shortcuts, and buttons show them.
 5. **Glass only on floating layers.** The menu bar popover uses system Liquid Glass (§5) and the ⌘K palette uses regular glass (§4.7). The Settings sidebar is the floating Liquid Glass sidebar that macOS 26 draws for `NavigationSplitView`, and Kanban paints no glass of its own there (§4.8). The board, cards, and detail use solid surfaces.
@@ -213,7 +213,8 @@ Sort each column by `updated_ms`, newest first, with pinned tasks before the oth
 | Agents | Distinct `session.agent` values, in order of first session. Show a 18 pt avatar with one letter: `claude` → C (“Claude”), `codex` → X (“Codex”), anything else → its first letter, capitalized. Avatars overlap by 4 pt |
 | Title | `task.title` |
 | Blocked reason | `task.blocked_reason`, Blocked column only, `blockedText`, at most two lines |
-| Issue | Only for a linked task: the key and the issue's status, below the blocked reason (§4.15) |
+| Warning | Only for a task with one: the most recent of `task.warnings`, below the blocked reason (§4.18) |
+| Issue | Only for a linked task: the key and the issue's status, below the warning when present, else the blocked reason (§4.15) |
 | Pull request | Only for a task with one: the number and one tag for the pull request that most needs you, below the issue, with “+N” for the others (§4.17) |
 | Label | Waiting-for-next only, from §3.1 |
 | Branch | `branch` of the session with the latest `last_event_ms` that has one; otherwise the latest binding’s branch; otherwise hidden |
@@ -515,7 +516,7 @@ The board window keeps keyboard focus at its root so replacing or closing the de
 - **Back and forward**: see §9.1.
 - **Main column** (max 980 pt including 32 × 48 padding):
   - Title (22 semibold).
-  - **Mark done** for unfinished tasks. A done task has **Reopen** and **Archive**. An archived task has **Reopen** and **Unarchive**, and its Status reads “Archived”. Reopen clears the archive and returns the task to Open. Unarchive returns it to the Done list. These actions require the current detail to be loaded and the editor to be closed. The activity timeline records “archived” and “unarchived”.
+  - **Mark done** for unfinished tasks. A done task has **Reopen** and **Archive**. An archived task has **Reopen** and **Unarchive**, and its Status reads “Archived”. Reopen clears the archive and returns the task to Open. Unarchive returns it to the Done list. These actions require the current detail to be loaded and the editor to be closed. The activity timeline records “archived” and “unarchived”. The Done sheet is in §4.18.
   - A pin icon button and **Snooze** stand before **Mark done**, under the same conditions (§3.8). The pin is filled while the task is pinned, and its tooltip reads “Pin to the top” or “Unpin”. A done task has neither. The button always reads **Snooze**, because the properties say until when, and the four buttons already fill the row at the minimum window width.
   - **Copy handoff** comes before them for every task (§6). It also waits for the current detail, but an open editor does not disable it, because copying changes nothing.
   - The buttons sit to the right of the title. When that would leave the title less than 160 pt, as at the minimum window width, they move below it. A session's page follows the same rule (§9.2).
@@ -1260,10 +1261,10 @@ It sits below Done in the sidebar as ⌥⌘6. The six page keys are ⌥⌘1 to �
 
 | Group | Glyph | Rows |
 | --- | --- | --- |
-| Needs you | Needs you | Tasks and sessions that wait for you, blocked tasks, tasks whose snooze ended, and tasks with a failed check, a request for changes, or a conflict on a pull request |
-| Finished | Done | Tasks that are done, tasks and sessions whose last turn ended, and tasks with a pull request that was merged or closed |
+| Needs you | Needs you | Tasks and sessions that wait for you, blocked tasks, tasks whose snooze ended, tasks with a failed check, a request for changes, or a conflict on a pull request, and tasks with a shared worktree, a branch change, or an agent marking them done with uncommitted files while that warning holds |
+| Finished | Done | Tasks that are done, tasks and sessions whose last turn ended, tasks with a pull request that was merged or closed, and a task an agent marked done with uncommitted files once that warning is over |
 | Still working | Working | Tasks and sessions with a turn in progress |
-| Other changes | None | The rest, such as an open task with a new note, a turn that was stopped, an approval, every check passed, or anything about a snoozed task that would be in Needs you |
+| Other changes | None | The rest, such as an open task with a new note, a turn that was stopped, an approval, every check passed, anything about a snoozed task that would be in Needs you, or a row whose only news is an overlap of two turns that is over |
 
 Empty groups are hidden. In each group, tasks come before sessions, and the newest change comes first.
 
@@ -1424,7 +1425,7 @@ For a changed certificate it is titled “The certificate of jira.acme.test chan
 
 A task can be linked to one Jira or Gitea issue ([#246](https://github.com/benny123tw/kanban/issues/246)). The app shows the last values that Kanban read, and never changes the issue. The layout follows the M5 mockups. [DESIGN §5.8](DESIGN.md#58-issue-links--m5-issuesrs-and-crateskanban-issues) has the rules for the requests and when they run.
 
-**On a card**, one more line shows the issue, below the blocked reason and above the branch. A task without an issue has no such line.
+**On a card**, one more line shows the issue, below the warning when present, else the blocked reason, and above the branch. A task without an issue has no such line.
 
 - The system's icon (`ticket` for Jira, `smallcircle.filled.circle` for Gitea) and the key, in `inkNav`. A click opens the issue in the browser and does not open the task. The rest of the line belongs to the card. The key gets an underline and `ink` under the pointer.
 - The issue's status in the server's own words, as a tag that is always gray. The colors belong to the status of tasks, and Jira lets each team name its own.
@@ -1545,7 +1546,7 @@ A task shows the pull requests of its branches on Gitea and on github.com, and t
 
 ### 4.18 Parallel-work warnings (M7)
 
-Kanban warns when two sessions work in one worktree, when the branch of a session's folder changes during the session, and when a task is marked done with changes that are not committed ([roadmap M7](roadmap.md#m7--parallel-work-and-task-dependencies)). The core decides what is true and when it clears. The app shows what the snapshot has (`TaskView.warnings`, newest first). The layout follows the M7 mockups.
+Kanban warns when two sessions have a turn open in one worktree, when the folder of one of a task's sessions left a branch other than `main` while the session was on, and when a task is marked done with changes that are not committed ([roadmap M7](roadmap.md#m7--parallel-work-and-task-dependencies)). The core decides what is true and when it clears. The app shows what the snapshot has (`TaskView.warnings`, newest first). The layout follows the M7 mockups.
 
 **On a card**, one line shows the most recent warning, below the blocked reason and above the issue's line. A task without a warning has no such line.
 
